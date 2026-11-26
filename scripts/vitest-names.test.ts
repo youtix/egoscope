@@ -361,6 +361,18 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
     );
   });
 
+  it('lets an object given to another call of Vitest hold a function of its own', async () => {
+    const body = [
+      '  type Reader = Readonly<{ skip: (count: number) => number }>;',
+      "  bench('reads', () => undefined, { setup: (cursor: Reader): number => cursor.skip(1) });",
+    ].join('\n');
+    const code = inTest(body, "import { bench, describe } from 'vitest';");
+
+    expect(await ruleIds('src/lib/probe/probe.test.ts', code)).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
   it.each([
     [
       'a nested key of the test context',
