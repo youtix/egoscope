@@ -34,7 +34,7 @@ function setProcessRegistry(registry: Map<string, Opened>): void {
 
 describe('the database guard of the tests', () => {
   it('loads in both projects, right after the network guard', () => {
-    const setupFiles = config.test.projects?.map((project) =>
+    const setupFiles = config.test?.projects?.map((project) =>
       typeof project === 'object' && 'test' in project ? project.test.setupFiles : undefined,
     );
 
