@@ -177,7 +177,7 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
         feedItem({ identifier: 'urn:item:7', link: `${LINK}-updated`, title: 'A new title' }),
       );
 
-      expect(second).toStrictEqual(first);
+      expect(second).toStrictEqual({ ...first, kind: 'known' });
       expect(await storedArticles()).toHaveLength(1);
     });
 
@@ -215,7 +215,8 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
         NOW_MS + SIX_HOURS_MS,
       );
 
-      expect([earlier, later]).toStrictEqual([first, first]);
+      const known = { ...first, kind: 'known' };
+      expect([earlier, later]).toStrictEqual([known, known]);
       expect(await storedArticles()).toHaveLength(1);
     });
 
@@ -444,11 +445,13 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
       await record(feedItem(), aggregator);
       await record(feedItem({ link: `${LINK}-4`, title: 'Next day' }), media, NOW_MS + 5 * HOUR_MS);
 
-      expect(await stored((row) => row.processingStatus)).toStrictEqual([
-        'to_analyze',
-        'to_analyze',
-        'to_analyze',
-        'to_analyze',
+      expect(
+        await stored((row) => [row.processingStatus, row.retainedPublishedAtPrecision]),
+      ).toStrictEqual([
+        ['to_analyze', 'exact'],
+        ['to_analyze', 'approximate'],
+        ['to_analyze', 'exact'],
+        ['to_analyze', 'exact'],
       ]);
       expect(await dailyCounts()).toStrictEqual([
         {
