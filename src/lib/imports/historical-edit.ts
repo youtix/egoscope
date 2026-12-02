@@ -7,7 +7,7 @@ import { applyCorrection, deleteHistorical as deleteHistoricalEvent, getEvent } 
 import { record } from '@/lib/journal';
 import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
-import { requestRecalculation } from '@/lib/sensitivity';
+import { eraseEventData, requestRecalculation } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
 import { wakeAt } from '@/lib/wake-plan';
 
@@ -166,8 +166,10 @@ export async function correctHistorical(
  * `tx`, for one of the closed reasons of IMP-33, `other` with its short precision, if its
  * version is still the one the page showed (CL-IHM-18): `events.deleteHistorical` refuses
  * any other reason, a detected or calendar-derived event and a stale version, and keeps
- * the trace of the deletion date, the reason, the type and the public date. A deletion is
- * journaled and recalculates the player's profiles of its type (IMP-33, CL-SEN-17).
+ * the trace of the deletion date, the reason, the type and the public date. The case that
+ * the deletion empties goes with it, and a case that keeps other events stays as it was
+ * (IMP-33, CL-VUE-03); the import's trace stays (IMP-31). A deletion is journaled and
+ * recalculates the player's profiles of its type (IMP-33, CL-SEN-17).
  */
 export async function deleteHistorical(
   tx: Transaction,
@@ -176,6 +178,7 @@ export async function deleteHistorical(
 ): Promise<Result<ErasedEvent, DeletionRefusal>> {
   const deleted = await deleteHistoricalEvent(tx, eventId, deletion);
   if (deleted.ok) {
+    await eraseEventData(tx, deleted.value.caseId, 'manual_deletion');
     await record(tx, { messageKey: 'historical_event_deleted' });
     await recalculate(tx, deleted.value.playerId, [deleted.value.eventTypeId]);
   }

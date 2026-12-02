@@ -189,7 +189,7 @@ describe(
       };
     }
 
-    it.each<ErasureCause>(['withdrawal', 'player_deletion'])(
+    it.each<ErasureCause>(['withdrawal', 'player_deletion', 'manual_deletion'])(
       '[DSN-27] [JOU-24] deletes a case left with no event, with its criteria, flags, decisions and history (%s)',
       async (cause) => {
         const { row, event } = await profiledCase(0);
@@ -320,17 +320,20 @@ describe(
       },
     );
 
-    it('[JOU-24] [CL-SUI-17] rebuilds no case at a player-data deletion', async () => {
-      const { row, event } = await profiledCase(0);
-      await detectedIn(row.id, at(20));
-      await traceOf(row, at(10), 'ejection');
-      const before = await tracesOf(row.id);
+    it.each<ErasureCause>(['player_deletion', 'manual_deletion'])(
+      '[JOU-24] [CL-SUI-17] [IMP-33] [CL-VUE-03] rebuilds no case at a %s',
+      async (cause) => {
+        const { row, event } = await profiledCase(0);
+        await detectedIn(row.id, at(20));
+        await traceOf(row, at(10), 'ejection');
+        const before = await tracesOf(row.id);
 
-      await erase(event, 'player_deletion');
+        await erase(event, cause);
 
-      expect(await caseOf(row.id)).toStrictEqual(row);
-      expect(await tracesOf(row.id)).toStrictEqual(before);
-    });
+        expect(await caseOf(row.id)).toStrictEqual(row);
+        expect(await tracesOf(row.id)).toStrictEqual(before);
+      },
+    );
 
     it('[DSN-27] leaves every case as it was for an event that had no case', async () => {
       const before = await db.select().from(cases).orderBy(asc(cases.id));
