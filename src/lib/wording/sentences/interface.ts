@@ -157,5 +157,22 @@ export const interfaceSentences = {
   passwordTooShort: 'This password is too short: use at least {k} {k|character|characters}.',
   passwordNotStored: 'The app cannot save your password right now: try again in a few minutes.',
 
+  // The Players screen: its search by name, the button that applies the status filter and
+  // the search, the move between its pages (IHM-18); the empty state without any player,
+  // which recalls the selection criteria of JOU-01 (IHM-54), and the one of a status or a
+  // search that no player matches (IHM-56)
+  searchByName: 'Search by name',
+  showPlayers: 'Show the players',
+  playerPages: 'Pages of the players',
+  pageNumber: 'Page {n}',
+  previousPage: 'Previous page',
+  nextPage: 'Next page',
+  noPlayerFollowed: 'No player followed yet',
+  noPlayerReason:
+    'You follow no player yet, so there is nothing to measure. Choose NBA players with talent and large, regular playing time, whom the English and French press cover widely.',
+  noPlayerToShow: 'No player to show',
+  noPlayerMatches:
+    'No player has this status or matches this search. Choose another status or change the search.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

@@ -5,6 +5,7 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
+  insertHistoricalEvent,
   insertPlayer,
   insertProfile,
   insertValidCase,
@@ -12,7 +13,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { validCaseTotals } from './valid-case-totals';
+import { withValidCaseTotal } from './valid-case-totals';
 
 import type { Database } from '@/lib/db';
 import type { ProfiledPlayer } from '@/lib/testing';
@@ -31,16 +32,22 @@ async function database(): Promise<Database> {
   return opened.db;
 }
 
-/** Valid cases of the calendar-derived birthday type, measured at his first measured games. */
+/** Valid cases of the calendar-derived birthday type and their events, measured at his first measured games. */
 async function birthdayCases(db: Database, profiled: ProfiledPlayer): Promise<void> {
   await insertCalendarType(db);
   for (const measured of profiled.cases.slice(0, BIRTHDAY_CASES)) {
     const event = profiled.events.find(({ caseId }) => caseId === measured.id);
-    await insertValidCase(db, {
+    const eventOn = event?.referenceDateOn ?? '';
+    const birthday = await insertValidCase(db, {
       playerId: profiled.player.id,
       measuredGameId: measured.measuredGameId ?? 0,
-      eventOn: event?.referenceDateOn ?? '',
+      eventOn,
       overrides: { eventTypeId: BIRTHDAY },
+    });
+    await insertHistoricalEvent(db, {
+      playerId: profiled.player.id,
+      originImportId: profiled.imported.id,
+      overrides: { eventTypeId: BIRTHDAY, referenceDateOn: eventOn, caseId: birthday.id },
     });
   }
 }
@@ -56,23 +63,27 @@ describe('the total of valid cases of many players', { timeout: DATABASE_TEST_TI
     await insertProfile(db, { playerId, view: 'historical_only' });
     const unprofiled = await insertPlayer(db, { source: 'p04' });
 
-    const totals = await validCaseTotals(db, [unprofiled.id, playerId, UNKNOWN_PLAYER]);
+    const read = await withValidCaseTotal(db, [
+      { id: unprofiled.id },
+      { id: playerId, displayName: 'Ansel Varga' },
+      { id: UNKNOWN_PLAYER },
+    ]);
 
-    expect([...totals]).toStrictEqual([
-      [unprofiled.id, 0],
-      [playerId, 9],
-      [UNKNOWN_PLAYER, 0],
+    expect(read).toStrictEqual([
+      { id: unprofiled.id, validCaseCount: 0 },
+      { id: playerId, displayName: 'Ansel Varga', validCaseCount: 9 },
+      { id: UNKNOWN_PLAYER, validCaseCount: 0 },
     ]);
   });
 
-  it('[JOU-28] reads only the players asked for', async () => {
+  it('[JOU-28] reads only the players given', async () => {
     const db = await database();
     const profiled = await profiledPlayer(db);
     await insertProfile(db, { playerId: profiled.player.id, view: 'all_cases' });
     const asked = await insertPlayer(db, { source: 'p04' });
 
-    const totals = await validCaseTotals(db, [asked.id]);
+    const read = await withValidCaseTotal(db, [{ id: asked.id }]);
 
-    expect([...totals]).toStrictEqual([[asked.id, 0]]);
+    expect(read).toStrictEqual([{ id: asked.id, validCaseCount: 0 }]);
   });
 });

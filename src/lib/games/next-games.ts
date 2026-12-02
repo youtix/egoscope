@@ -18,6 +18,9 @@ import type { Result } from '@/lib/result';
 import type { NextGame, NoGameScheduled, PlayerId, SeasonSpan } from '@/lib/stats-engine';
 import type { EpochMs, IsoDate } from '@/lib/time';
 
+// What the next game reads of a player that is not followed: no team, so no game.
+const NOT_FOLLOWED = { teamId: null, lastGamePlayedOn: null } as const;
+
 /** Why no next game can be read: the stored spans cannot tell the season of the day (CL-STA-28). */
 export type ScheduleNotRead = Extract<ReadRefusal, Readonly<{ kind: 'schedule_not_read' }>>;
 
@@ -40,17 +43,19 @@ function currentSeasonOf(
 }
 
 /**
- * The next game at `at` of each followed player of `playerIds` that exists, by his id
- * (STA-26, STA-28, CL-STA-20, JOU-28): what `nextGame` gives each of them, read from one
- * reading of the stored schedule, so that the number of queries does not grow with the
- * players. Refused when the spans cannot tell the season of the day of `at`.
+ * The players given, each with his next game at `at` (STA-26, STA-28, CL-STA-20, JOU-28):
+ * what `nextGame` gives him, read from one reading of the stored schedule for all of them,
+ * so that the number of queries does not grow with the players; a player that is not
+ * followed has no team. Refused when the spans cannot tell the season of the day of `at`.
  */
-export async function nextGames(
+export async function withNextGame<P extends Readonly<{ id: PlayerId }>>(
   db: Reader,
-  playerIds: readonly PlayerId[],
+  players: readonly P[],
   at: EpochMs,
-): Promise<Result<ReadonlyMap<PlayerId, NextGame | NoGameScheduled>, ScheduleNotRead>> {
-  const players = await db
+): Promise<
+  Result<readonly (P & Readonly<{ nextGame: NextGame | NoGameScheduled }>)[], ScheduleNotRead>
+> {
+  const rows = await db
     .select({
       id: followedPlayers.id,
       teamId: followedPlayers.currentTeamId,
@@ -58,7 +63,12 @@ export async function nextGames(
     })
     .from(followedPlayers)
     .leftJoin(playerIndicators, eq(playerIndicators.playerId, followedPlayers.id))
-    .where(inArray(followedPlayers.id, [...playerIds]));
+    .where(
+      inArray(
+        followedPlayers.id,
+        players.map(({ id }) => id),
+      ),
+    );
   const current = currentSeasonOf(await seasonSpans(db), gameDay(at));
   if (!current.ok) {
     return current;
@@ -67,5 +77,11 @@ export async function nextGames(
     season: await scheduleOf(db, current.value),
     nextSeasonGames: await gamesOf(db, [seasonFrom(current.value, 1)]),
   };
-  return ok(new Map(players.map(({ id, ...player }) => [id, nextGameOf(player, schedule, at)])));
+  const known = new Map(rows.map(({ id, ...player }) => [id, player]));
+  return ok(
+    players.map((player) => ({
+      ...player,
+      nextGame: nextGameOf(known.get(player.id) ?? NOT_FOLLOWED, schedule, at),
+    })),
+  );
 }
