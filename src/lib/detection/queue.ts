@@ -280,7 +280,9 @@ export async function readQueue(
   const items = eligible.map((group) => itemOf(group));
   const games = await nextGamesOf(db, new Set(items.flatMap((item) => item.playerIds)), at);
   const horizonHours = await getParam(db, 'detection.priorityHorizonHours');
-  const gameStarts = new Map(games.map(({ playerId, game }) => [playerId, game.scheduledStartAt]));
+  const gameStarts = new Map(
+    games.map(({ playerId, game }) => [playerId, toEpochMs(game.scheduledStartAt)]),
+  );
   return {
     eligible: orderQueue(items, gameStarts, toEpochMs(at + horizonHours * HOUR_MS)),
     failed: failed.map((group) => failedItemOf(group)).toSorted(byTies),
