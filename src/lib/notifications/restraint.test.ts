@@ -267,9 +267,11 @@ describe('isUrgent', () => {
     expect(isUrgent({ ...alert, tipOff: at('2026-01-15', '07:59') }, on)).toBe(true);
   });
 
-  it('[TEL-21] is never urgent outside quiet hours', () => {
+  it('[TEL-21] [CL-TEL-22] is never urgent when composed outside quiet hours, about a game inside them too', () => {
     const afternoon = { ...on, at: at('2026-01-14', '15:00') };
     expect(isUrgent({ ...alert, tipOff: at('2026-01-14', '16:00') }, afternoon)).toBe(false);
+    const evening = { ...on, at: at('2026-01-14', '22:00') };
+    expect(isUrgent({ ...alert, tipOff: at('2026-01-15', '00:30') }, evening)).toBe(false);
   });
 
   it('[TEL-21] [CL-TEL-22] makes urgent at 23:00 a message about a game before 08:00', () => {
@@ -365,6 +367,7 @@ describe('groupPass', () => {
 describe('digestLines', () => {
   it('[TEL-19] [CL-TEL-11] orders the lines by kind, then the nearest game, then creation', () => {
     const facts = [
+      fact(10, 'deadline_changed'),
       fact(1, 'incident_start', { createdMinute: 1 }),
       fact(2, 'new_type_proposal', { createdMinute: 2 }),
       fact(3, 'tracked_game_result', { tipOff: '02:00', createdMinute: 3 }),
@@ -374,7 +377,6 @@ describe('digestLines', () => {
       fact(7, 'alert', { tipOff: '04:00', createdMinute: 5 }),
       fact(8, 'alert', { tipOff: '02:00', createdMinute: 9 }),
       fact(9, 'export_reminder'),
-      fact(10, 'deadline_changed'),
       fact(11, 'incident_end'),
     ];
     const lines = digestLines(facts, MAX_DETAILED + 1);
@@ -397,6 +399,16 @@ describe('digestLines', () => {
     const lines = digestLines(facts, MAX_DETAILED);
     expect(ids(lines.detailed)).toStrictEqual([6, 2, 5, 8, 3, 7, 9, 4, 1]);
     expect(lines.moreCount).toBe(0);
+  });
+
+  it('[TEL-19] [CL-TEL-11] orders an incident start, an incident reminder, an incident end and an export reminder by creation alone', () => {
+    const facts = [
+      fact(4, 'export_reminder', { createdMinute: 4 }),
+      fact(3, 'incident_end', { createdMinute: 3 }),
+      fact(2, 'incident_reminder', { createdMinute: 2 }),
+      fact(1, 'incident_start', { createdMinute: 1 }),
+    ];
+    expect(ids(digestLines(facts, MAX_DETAILED).detailed)).toStrictEqual([1, 2, 3, 4]);
   });
 
   it('[TEL-19] details at most the set number of facts and sums up the rest', () => {
@@ -447,9 +459,8 @@ describe('the daily cap', () => {
     expect(capDecision('alert', fresh, DAILY_CAP)).toBe('send');
     expect(capDecision('alert', reached, DAILY_CAP)).toBe('send_cap_message');
     expect(capDecision('deadline_reminder', capped, DAILY_CAP)).toBe('discard');
-    expect(capDecision('pass_digest', { ...capped, sentCount: DAILY_CAP + 1 }, DAILY_CAP)).toBe(
-      'discard',
-    );
+    const beyond = { ...capped, sentCount: DAILY_CAP + 1 };
+    expect(capDecision('pass_digest', beyond, DAILY_CAP)).toBe('discard');
   });
 
   it('[TEL-22] [CL-TEL-07] always sends the link confirmation and the cap message', () => {
@@ -473,29 +484,21 @@ describe('nextAttempt', () => {
     failureCount,
     retryAfterMs,
   });
+  const retryAt = (minutes: number) => ({ kind: 'retry', at: plusMinutes(failedAt, minutes) });
 
   it('[TEL-35] waits 1, 5, 15, 30 then 60 minutes, then fails the message', () => {
     const attempts = RETRY_INTERVALS.map((_, index) =>
       nextAttempt(failure(index + 1), RETRY_INTERVALS),
     );
-    expect(attempts).toStrictEqual(
-      RETRY_INTERVALS.map((minutes) => ({ kind: 'retry', at: plusMinutes(failedAt, minutes) })),
-    );
-    expect(nextAttempt(failure(RETRY_INTERVALS.length + 1), RETRY_INTERVALS)).toStrictEqual({
-      kind: 'failed',
-    });
+    expect(attempts).toStrictEqual(RETRY_INTERVALS.map((minutes) => retryAt(minutes)));
+    const afterTheLast = failure(RETRY_INTERVALS.length + 1);
+    expect(nextAttempt(afterTheLast, RETRY_INTERVALS)).toStrictEqual({ kind: 'failed' });
   });
 
   it('[TEL-35] waits the delay Telegram asks for when it is longer than the interval', () => {
     const twoMinutes = 2 * MS_PER_MINUTE;
-    expect(nextAttempt(failure(1, twoMinutes), RETRY_INTERVALS)).toStrictEqual({
-      kind: 'retry',
-      at: plusMinutes(failedAt, 2),
-    });
-    expect(nextAttempt(failure(2, twoMinutes), RETRY_INTERVALS)).toStrictEqual({
-      kind: 'retry',
-      at: plusMinutes(failedAt, 5),
-    });
+    expect(nextAttempt(failure(1, twoMinutes), RETRY_INTERVALS)).toStrictEqual(retryAt(2));
+    expect(nextAttempt(failure(2, twoMinutes), RETRY_INTERVALS)).toStrictEqual(retryAt(5));
   });
 });
 
@@ -521,11 +524,8 @@ describe('catchUpDueAt', () => {
   });
 
   it('[TEL-36] [CL-TEL-12] tries right after another send succeeds', () => {
-    const state = {
-      createdAt,
-      lastFailureAt: at('2026-01-15', '10:01'),
-      lastSuccessAt: at('2026-01-15', '10:03'),
-    };
+    const lastFailureAt = at('2026-01-15', '10:01');
+    const state = { createdAt, lastFailureAt, lastSuccessAt: at('2026-01-15', '10:03') };
     expect(catchUpDueAt(state, context)).toBe(context.now);
   });
 
