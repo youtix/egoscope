@@ -155,7 +155,7 @@ describe('languageModel', () => {
       ['groq', FALLBACK_MODEL],
     ]);
     expect(answering).toBe('groq');
-    expect(sent.map(({ url, headers }) => [url, headers.authorization])).toStrictEqual([
+    expect(sent.map(({ url, headers }) => [url, headers['authorization']])).toStrictEqual([
       [WORKERS_AI_ENDPOINT, `Bearer ${TOKEN}`],
       [GROQ_ENDPOINT, `Bearer ${GROQ_KEY}`],
     ]);
