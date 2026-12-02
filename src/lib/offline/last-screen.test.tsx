@@ -63,6 +63,7 @@ describe('useLastScreen', () => {
       push: vi.fn(),
       refresh: vi.fn(),
       replace,
+      bfcacheId: 'home',
     };
     vi.mocked(useRouter).mockReturnValue(router);
     scrollTo = vi.fn<(x: number, y: number) => void>();

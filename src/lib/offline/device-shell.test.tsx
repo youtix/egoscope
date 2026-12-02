@@ -58,6 +58,7 @@ describe('DeviceShell', () => {
       push: vi.fn(),
       refresh: vi.fn(),
       replace: vi.fn(),
+      bfcacheId: 'players',
     });
     health = vi.fn<typeof fetch>(async () =>
       later(() => Response.json({ status: 'ok', version: 'dpl_build1' })),

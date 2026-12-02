@@ -85,6 +85,7 @@ describe('useRefreshOnReturn', () => {
       push: vi.fn(),
       refresh,
       replace: vi.fn(),
+      bfcacheId: 'players',
     });
     vi.mocked(usePathname).mockReturnValue('/players');
     vi.stubGlobal('indexedDB', new IDBFactory());

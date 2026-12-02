@@ -3,24 +3,26 @@
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 
+import type { Route } from 'next';
+
 // The device's storage of the last screen shown and its scroll position (CL-IHM-06), which
 // a logout erases with the rest (IHM-08).
 const LAST_SCREEN_KEY = 'egoscope.last-screen';
 // The address that the app opens on from its icon (src/app/manifest.ts) or its address.
 const HOME = '/';
 
-type LastScreen = Readonly<{ path: string; scrollY: number }>;
+type LastScreen = Readonly<{ path: Route; scrollY: number }>;
 
 const currentPath = (): string => `${location.pathname}${location.search}`;
 
 /** Keeps the screen shown and its scroll position, as the app leaves the foreground. */
 function keepLastScreen(): void {
-  const last: LastScreen = { path: currentPath(), scrollY: Math.round(globalThis.scrollY) };
+  const last = { path: currentPath(), scrollY: Math.round(globalThis.scrollY) };
   localStorage.setItem(LAST_SCREEN_KEY, JSON.stringify(last));
 }
 
 /** Whether `path` is an address of this app, never of another site. */
-const isAppPath = (path: string): boolean => path.startsWith(HOME) && !path.startsWith('//');
+const isAppPath = (path: string): path is Route => path.startsWith(HOME) && !path.startsWith('//');
 
 /** Whether `value` is a last screen as `keepLastScreen` keeps it. */
 function isLastScreen(value: unknown): value is LastScreen {
