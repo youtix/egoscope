@@ -15,7 +15,7 @@ import {
   MEDIA_STORM,
   profiledPlayer,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { reviewItems } from './review';
 import { todoCount, todoList } from './todo-list';
@@ -213,7 +213,7 @@ describe(
         flag: 'ejection',
         type: { id: MEDIA_STORM, name: 'Media storm' },
         player: { id: playerId, displayName: 'Ansel Varga' },
-        gameDay: '2026-11-25',
+        gameDay: toIsoDate('2026-11-25'),
         raisedAt: AT,
       };
       const reaction = vi
@@ -314,7 +314,7 @@ describe(
           eventTypeId: 'unknown-type',
           flag: 'ejection',
           measuredGameId: 1,
-          gameDay: '2026-11-25',
+          gameDay: toIsoDate('2026-11-25'),
           raisedAt: AT,
         },
       ]);

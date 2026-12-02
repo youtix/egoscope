@@ -6,6 +6,8 @@ import { toEpochMs } from '@/lib/time';
 
 import { SECTIONS_IN_ORDER, todoCount, todoList } from './todo-list';
 
+import type { IncidentTodoItem } from './incidents';
+import type { TodoItem } from './todo-list';
 import type { Database } from '@/lib/db';
 import type { IncidentKind } from '@/lib/incidents';
 
@@ -41,6 +43,9 @@ const CONSEQUENCES: readonly (readonly [IncidentKind, string])[] = [
   ['telegram_link_broken', 'Telegram messages are not delivered.'],
   ['export_reminder', 'Your data has no recent full export.'],
 ];
+
+const incidentsIn = (items: readonly TodoItem[] = []): readonly IncidentTodoItem[] =>
+  items.filter((item): item is IncidentTodoItem => 'incidentKind' in item);
 
 describe('the to-do list', { timeout: 60_000 }, () => {
   let db: Database;
@@ -117,7 +122,9 @@ describe('the to-do list', { timeout: 60_000 }, () => {
     const list = await todoList(db, 1);
     const section = list.sections[0];
 
-    expect(section?.items.map((item) => item.serviceRole)).toStrictEqual(['language_model']);
+    expect(incidentsIn(section?.items).map((item) => item.serviceRole)).toStrictEqual([
+      'language_model',
+    ]);
   });
 
   it('[IHM-20] [CL-IHM-20] leaves a hidden incident out and counts it among the hidden incidents', async () => {
@@ -146,7 +153,7 @@ describe('the to-do list', { timeout: 60_000 }, () => {
     const list = await todoList(db, 1);
 
     expect(list.sections).toHaveLength(1);
-    expect(list.sections[0]?.items.map((item) => item.incidentKind)).toStrictEqual([
+    expect(incidentsIn(list.sections[0]?.items).map((item) => item.incidentKind)).toStrictEqual([
       'backup_failed',
     ]);
     expect(list.sections[0]?.hiddenCount).toBe(2);
@@ -200,7 +207,7 @@ describe('the to-do list', { timeout: 60_000 }, () => {
     it('[IHM-20] leaves the Lot 2 causes out, hidden ones included, while Lot 1 is active', async () => {
       const list = await todoList(db, 1);
 
-      expect(list.sections[0]?.items.map((item) => item.incidentKind)).toStrictEqual([
+      expect(incidentsIn(list.sections[0]?.items).map((item) => item.incidentKind)).toStrictEqual([
         'backup_failed',
       ]);
       expect(list.sections[0]?.hiddenCount).toBe(0);
@@ -214,7 +221,7 @@ describe('the to-do list', { timeout: 60_000 }, () => {
     it('[IHM-20] lists the Lot 2 causes when Lot 2 is active', async () => {
       const list = await todoList(db, 2);
 
-      expect(list.sections[0]?.items.map((item) => item.incidentKind)).toStrictEqual([
+      expect(incidentsIn(list.sections[0]?.items).map((item) => item.incidentKind)).toStrictEqual([
         'backup_failed',
         'press_source_down',
         'collection_impossible',
@@ -241,8 +248,8 @@ describe('the to-do list', { timeout: 60_000 }, () => {
     const list = await todoList(db, 2);
     const items = list.sections.flatMap((section) => section.items);
 
-    expect(new Map(items.map((item) => [item.incidentKind, item.consequence]))).toStrictEqual(
-      new Map(CONSEQUENCES),
-    );
+    expect(
+      new Map(incidentsIn(items).map((item) => [item.incidentKind, item.consequence])),
+    ).toStrictEqual(new Map(CONSEQUENCES));
   });
 });
