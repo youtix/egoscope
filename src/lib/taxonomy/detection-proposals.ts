@@ -329,8 +329,10 @@ export async function proposalArticleReferences(
     })
     .from(typeOccurrences)
     .where(eq(typeOccurrences.eventTypeId, typeId))
+    // DISTINCT ON needs its link first, in either direction: descending, so that only the
+    // final order below puts articles published at the same instant in the order of their links.
     .orderBy(
-      asc(typeOccurrences.articleUrl),
+      desc(typeOccurrences.articleUrl),
       desc(typeOccurrences.recordedAt),
       desc(typeOccurrences.id),
     )
