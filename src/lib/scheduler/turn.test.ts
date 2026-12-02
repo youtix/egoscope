@@ -190,6 +190,57 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it('[TRV-28] [CL-TRV-07] journals no postponement of the occurrence that the running scheduled run of a computed task stands for', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const { execute } = await load();
+    const clock = fixedClock(utc(10));
+    onTestFinished(installFakeClock(clock));
+    let isDone = false;
+    // A link check due at 10:00 UTC until its run ends, whose first chunk spends the pass's budget.
+    const check: ScheduledTask = {
+      key: 'link-check',
+      schedules: [
+        {
+          kind: 'computed',
+          nextDueAt: async () => {
+            await Promise.resolve();
+            return isDone ? null : utc(10);
+          },
+        },
+      ],
+      run: async ({ cursor }) => {
+        await Promise.resolve();
+        isDone = cursor !== null;
+        clock.advance(isDone ? MINUTE : PASS_BUDGET_MS + MINUTE);
+        return isDone ? { kind: 'done', result: 'succeeded' } : { kind: 'more', cursor: 'c' };
+      },
+    };
+    // The run outlives the pass of 10:00, and the pass of 10:08, its occurrence still due, ends it.
+    await execute(db, [check]);
+    clock.advance(3 * MINUTE);
+    await execute(db, [check]);
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    expect({
+      runs: runs.map(({ dueAt, startedAt, cursor, result }) => ({
+        dueAt: dueAt.getTime(),
+        startedAt: startedAt?.getTime(),
+        cursor,
+        result,
+      })),
+      entries: entries.map(({ messageKey, taskRunId, occurredAt }) => ({
+        messageKey,
+        taskRunId,
+        at: occurredAt.getTime(),
+      })),
+    }).toStrictEqual({
+      runs: [{ dueAt: utc(10), startedAt: utc(10), cursor: 'c', result: 'succeeded' }],
+      entries: [{ messageKey: 'task_run_succeeded', taskRunId: runs[0]?.id, at: utc(10, 9) }],
+    });
+  });
+
   it('[TRV-28] [TRV-33] [CL-TRV-07] journals each occurrence that an on-demand run holds back, the one that came before it was asked and the next one, then starts the scheduled run', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
