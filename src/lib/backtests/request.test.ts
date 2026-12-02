@@ -7,7 +7,6 @@ import {
   backtestRequestTypes,
   createTestDatabase,
   eventTypes,
-  imports,
   journalEntries,
   outboxFacts,
   playerIndicators,
@@ -522,7 +521,7 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     }
   });
 
-  it('[VUE-07] [CA-VUE-07] [CA-TEL-03] [TEL-18] calls nothing out, notifies nothing and journals the creation by the request alone', async () => {
+  it('[VUE-07] [CA-VUE-07] [CA-TEL-03] [TEL-18] calls nothing out, leaves the request to do, notifies nothing and journals the creation by the request alone', async () => {
     await insertEventType(db);
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     onTestFinished(() => {
@@ -532,7 +531,7 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     const id = await createdId(player.id);
 
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(await db.select().from(imports)).toStrictEqual([]);
+    expect(await requestOf(id)).toMatchObject({ status: 'to_do', importedAt: null });
     expect(await db.select().from(outboxFacts)).toStrictEqual([]);
     expect(await creationEntries()).toStrictEqual([
       { backtestRequestId: id, playerId: null, eventTypeId: null, importId: null, params: {} },
@@ -541,7 +540,7 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
 });
 
 describe('insertRequest', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[BKT-05] [BKT-06] writes the type or the import that triggered the request', async () => {
+  it('[BKT-12] writes the type or the import that triggered a request that a validation or an incomplete import calls for', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
     onTestFinished(installFakeClock(fixedClock(CREATED_AT)));
