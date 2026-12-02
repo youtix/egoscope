@@ -38,8 +38,6 @@ const LOT_2 = [
   'notifications',
 ];
 
-const { eslint, project, remove } = createProbes();
-
 /** The fixture file of a module, which a probe lints as a file of that module. */
 const probe = (module: string): string => `src/lib/${module}/probe.ts`;
 const TEST_PROBE = 'src/lib/events/probe.test.ts';
@@ -62,7 +60,9 @@ const IMPORTERS = [
 ];
 // Written before the first lint, so that the TypeScript project service sees them.
 const TEST_PROBES = [TEST_PROBE, MACHINERY_TEST_PROBE, PORT_TEST_PROBE];
-for (const file of [...IMPORTERS.map((module) => probe(module)), ...TEST_PROBES, ROUTE_PROBE]) {
+const OWN_PROBES = [...IMPORTERS.map((module) => probe(module)), ...TEST_PROBES, ROUTE_PROBE];
+const { eslint, project, remove } = createProbes(OWN_PROBES);
+for (const file of OWN_PROBES) {
   mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
   writeFileSync(path.join(project, file), 'export {};\n');
 }
