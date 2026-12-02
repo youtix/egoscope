@@ -167,11 +167,11 @@ for (const colorScheme of THEMES) {
       // The summary is found by its text, which it holds itself, and keys go to it as to a button.
       const summary = page.getByText('Show the detail of the sample', { exact: true });
       const body = page.getByText('The detail of the sample, shown on demand.');
-      // The chevron's transform, which turns when the block is open.
+      // The chevron's rotation, which turns when the block is open.
       const angle = async (): Promise<string> =>
         summary.evaluate((element) => {
           const chevron = element.lastElementChild;
-          return chevron === null ? '' : globalThis.getComputedStyle(chevron).transform;
+          return chevron === null ? '' : globalThis.getComputedStyle(chevron).rotate;
         });
       await expect(body).toBeHidden();
       const closedAngle = await angle();
