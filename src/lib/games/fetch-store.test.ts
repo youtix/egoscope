@@ -43,6 +43,8 @@ const RUNNING = {
 } as const;
 const SOURCE = 'sportsdataverse_espn';
 const LAST_SEASON = '2025-26';
+// A day before the first game of the last season.
+const FOLLOWED_SINCE = Date.UTC(2025, 9, 1);
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
 // A birthday that no invented player has, given by the source.
@@ -265,8 +267,13 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(log).toStrictEqual([]);
   });
 
-  it('[JOU-13] [STA-25] dates the team change that the lines give by the first game with the new team', async () => {
-    await readLastSeasonOfTwo();
+  it('[JOU-13] [STA-25] dates a team change that the lines and the player file both give by the first game with the new team', async () => {
+    // Followed since before the season, so that its games tell his team history.
+    await insertPlayer(db, { source: 'p02', overrides: { addedAt: new Date(FOLLOWED_SINCE) } });
+    await games(LAST_SEASON);
+    await lastSeasonBoxScores();
+    await records();
+    await run();
     const [third] = await db
       .select({ teamId: teamSourceRefs.teamId })
       .from(teamSourceRefs)
@@ -395,6 +402,15 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
   it("[CL-JOU-11] [CL-JOU-25] gives a player's first record of an identity, and only it, the birthday the source gives", async () => {
     await insertPlayer(db, { source: 'p02', overrides: ODD_BIRTHDAY });
+    // The current season's games give the teams that the player file names, its directory the identities.
+    await games('2026-27');
+    await queue.enqueue(db, {
+      kind: 'season_players',
+      season: '2026-27',
+      isManualRefetch: false,
+      priority: 5,
+    });
+    await run();
     await records();
     await run();
     const first = await birthdayOfP02();

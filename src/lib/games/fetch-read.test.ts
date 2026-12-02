@@ -227,7 +227,8 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     expect(calls.map(({ operation, request }) => [operation, request.knownVersion])).toStrictEqual([
       ['box_scores', 'season_box_scores 2025-26 r1'],
       ['directory', 'season_box_scores 2025-26 r1'],
-      ['records', 'player_records 2026-27 r1'],
+      // The stored spans make 2025-26 the current season: the invented league never ends its Finals.
+      ['records', 'player_records 2025-26 r1'],
     ]);
     await expect(units()).resolves.toStrictEqual([]);
   });
@@ -260,6 +261,10 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
   it('[TRV-30] asks the player file again without the identities no file lists, and a run that takes the unit over resumes from its cursor', async () => {
     await insertPlayer(db, { source: 'p01' });
+    // The current season's games give the teams that the player file names.
+    await games('2026-27');
+    await run();
+    calls.length = 0;
     await followUnlisted();
     await records();
     // The source is unavailable at the second read of the player file, which leaves the unit waiting.
