@@ -73,6 +73,18 @@ async function caseStatuses(db: Database, playerId: string, typeIds: readonly st
   return statuses;
 }
 
+/**
+ * The order of the list, newest first: by the day shown, in the owner's zone, so that the
+ * days read in order whatever the zone, then by instant within a day, then the later
+ * recorded first (IHM-22, IHM-14).
+ */
+function newestFirst(a: ListedEvent, b: ListedEvent): number {
+  if (a.day !== b.day) {
+    return a.day < b.day ? 1 : -1;
+  }
+  return b.at === a.at ? b.event.playerEventId - a.event.playerEventId : b.at - a.at;
+}
+
 /** The player's events of every origin, newest first, each with its type and its case's status. */
 async function listedEvents(db: Database, playerId: string): Promise<readonly ListedEvent[]> {
   const events = await eventsOfPlayer(db, playerId);
@@ -87,9 +99,7 @@ async function listedEvents(db: Database, playerId: string): Promise<readonly Li
       ...referenceOf(event, zone),
       caseStatus: event.caseId === null ? null : (statuses.get(event.caseId) ?? null),
     }))
-    .toSorted((a, b) =>
-      b.at === a.at ? b.event.playerEventId - a.event.playerEventId : b.at - a.at,
-    );
+    .toSorted(newestFirst);
 }
 
 /** One event: its type, linking to its page, a dismissed detected event's status, its day and its case's status. */
