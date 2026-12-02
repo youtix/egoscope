@@ -1,7 +1,8 @@
 // Proves the Next.js configuration: the service worker that each production build bundles
-// and serves, and the build folders: every build goes to .next/ and is type-checked with
+// and serves, the build folders: every build goes to .next/ and is type-checked with
 // tsconfig.json, but the one that the end-to-end harness makes for the Lot 2 hermetic
-// server, which goes to a folder of its own with its own route types.
+// server, which goes to a folder of its own with its own route types, and the body limit
+// of a Server Action, which lets the largest pasted text through.
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,10 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
+
+import { createTestDatabase } from '@/lib/db';
+import { listRegistry } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 
 import nextConfig from './next.config';
 
@@ -27,6 +32,14 @@ const SHELL_CACHE = /^egoscope-shell-[\da-f]{16}$/u;
 // Where Next.js writes the route types of a build, under the folder of that build.
 const ROUTE_TYPES = /^\.next\//u;
 
+// A megabyte of pasted text is 1,000,000 bytes of UTF-8 (CL-IMP-27).
+const BYTES_PER_MEGABYTE = 1_000_000;
+// The least room that the transport needs beside the text: Next.js's guide on
+// `serverActions.bodySizeLimit` puts a multipart body's own bytes at 10 to 20 KB.
+const LEAST_TRANSPORT_ROOM_BYTES = 20_000;
+// The upper bound in the allowed values of a decimal parameter: "0.5 to 4 MB, step 0.5".
+const UPPER_BOUND = / to (?<bound>\d+(?:\.\d+)?) MB, step /u;
+
 // The part of a TypeScript configuration that says which files it type-checks.
 const withInclude = z.object({ include: z.array(z.string()) });
 
@@ -38,6 +51,15 @@ function includeOf(file: string): readonly string[] {
   );
   expect(read.error).toBeUndefined();
   return withInclude.parse(read.config).include;
+}
+
+/** The largest value, in MB, that the registry lets the owner give `imports.maxPastedTextMegabytes`. */
+async function largestPastedMegabytes(): Promise<number> {
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  const rows = await listRegistry(database.db, 1);
+  const allowed = rows.find(({ key }) => key === 'imports.maxPastedTextMegabytes')?.allowed;
+  return Number(UPPER_BOUND.exec(allowed ?? '')?.groups?.['bound']);
 }
 
 /** Runs `call` once the current turn ends, as an answer of the browser does. */
@@ -201,5 +223,16 @@ describe('next.config.ts', () => {
     expect(includeOf('tsconfig.lot2.json')).toStrictEqual(
       usual.map((pattern) => pattern.replace(ROUTE_TYPES, '.next/lot2/')),
     );
+  });
+});
+
+describe('the body limit of a Server Action', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[IMP-02] [CL-IMP-27] lets a Server Action receive the largest text that the pasted-size parameter allows, with room for the transport', async () => {
+    const largest = await largestPastedMegabytes();
+    const limit = nextConfig.experimental?.serverActions?.bodySizeLimit;
+
+    expect(largest).toBeGreaterThan(0);
+    expect(typeof limit).toBe('number');
+    expect(limit).toBeGreaterThanOrEqual(largest * BYTES_PER_MEGABYTE + LEAST_TRANSPORT_ROOM_BYTES);
   });
 });
