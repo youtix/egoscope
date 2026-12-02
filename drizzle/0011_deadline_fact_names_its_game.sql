@@ -1,0 +1,1 @@
+ALTER TABLE "notification_message_facts" ADD CONSTRAINT "notification_message_facts_deadline_game_check" CHECK (("notification_message_facts"."message_kind" IN ('deadline_changed', 'deadline_reminder')) = ("notification_message_facts"."deadline_game_id" IS NOT NULL));
