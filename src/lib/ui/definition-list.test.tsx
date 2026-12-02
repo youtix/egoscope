@@ -24,13 +24,15 @@ const WITH_GLOSSARY_TERM = [
 ];
 
 /**
- * Hides the definitions that are not open, as the browser's own style sheet does. jsdom
- * has neither that rule nor the popover API, so a definition is never open here: a real
- * browser opens and closes the one of a term in e2e/ui-gallery.spec.ts.
+ * Shows the definitions as the browser shows an open one. jsdom's own style sheet hides a
+ * popover that is not open, as a browser's does, but jsdom has no popover API, so a tap
+ * never opens it here: a real browser opens and closes it in e2e/ui-gallery.spec.ts.
  */
-function hideClosedDefinitions(): void {
+function showDefinitionsAsOpen(): void {
   const rule = document.createElement('style');
-  rule.textContent = '[popover] { display: none; }';
+  // The selector of jsdom's own rule, which a rule of the page outweighs.
+  rule.textContent =
+    '[popover]:not(:popover-open):not(dialog[open]) { display: block !important; }';
   document.head.append(rule);
   onTestFinished(() => {
     rule.remove();
@@ -52,7 +54,6 @@ describe('DefinitionList', () => {
   });
 
   it('[IHM-15] takes a term that is not a text, such as the first label of a glossary term, keyed by its text', async () => {
-    hideClosedDefinitions();
     render(<DefinitionList items={WITH_GLOSSARY_TERM} />);
 
     const [first] = screen.getAllByRole('term');
@@ -74,7 +75,6 @@ describe('DefinitionList', () => {
   });
 
   it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules with a glossary term, its definition closed', async () => {
-    hideClosedDefinitions();
     const { container } = render(<DefinitionList items={WITH_GLOSSARY_TERM} />);
 
     expect(screen.getByText(PLAYER_DEFINITION, { exact: true })).not.toBeVisible();
@@ -82,6 +82,7 @@ describe('DefinitionList', () => {
   });
 
   it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules with a glossary term, its definition shown as an open one is', async () => {
+    showDefinitionsAsOpen();
     const { container } = render(<DefinitionList items={WITH_GLOSSARY_TERM} />);
 
     expect(screen.getByText(PLAYER_DEFINITION, { exact: true })).toBeVisible();
