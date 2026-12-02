@@ -6,17 +6,28 @@
  * - pureCoreImports: the files that a file of the pure core, a test included, imports,
  *   which are the fixtures of data/ that its tests import as `@data/...`;
  * - setupImports: the files that the configurations of the mutation run
- *   (MUTATION_CONFIGURATIONS) import, directly or through another local file.
+ *   (MUTATION_CONFIGURATIONS) import or name, directly or through another local file.
  *
- * Files are parsed with the TypeScript compiler, so a comment or a string that names a
- * file imports nothing. Only static imports and re-exports are read (`import x from`,
- * `import '…'`, `export … from`), of a relative path or of a path that tsconfig.json
- * maps; packages are left aside. A test of mutation-imports.test.ts refuses every other
- * way to read a file in the pure core and every other import in the configurations, which
- * would escape this count: a dynamic import, a `require`, a loader of Vitest, and a
- * specifier that is neither relative, one of PATH_ALIASES, a `node:` module nor a package
- * that package.json lists from a registry, such as a `#` import of package.json or a path
- * that another alias of tsconfig.json or of Vite would map.
+ * Files are parsed with the TypeScript compiler, so a comment that names a file imports
+ * nothing. Only static imports and re-exports are read (`import x from`, `import '…'`,
+ * `export … from`), of a relative path or of a path that tsconfig.json maps; packages are
+ * left aside. A test of mutation-imports.test.ts refuses every other way to read a file in
+ * the pure core and every other import in the configurations, which would escape this
+ * count: a dynamic import, a `require`, a loader of Vitest, and a specifier that is
+ * neither relative, one of PATH_ALIASES, a `node:` module nor a package that package.json
+ * lists from a registry, such as a `#` import of package.json or a path that another alias
+ * of tsconfig.json or of Vite would map.
+ *
+ * A configuration also loads files that it names in an option rather than imports:
+ * Vitest's `setupFiles` and `globalSetup`, the target of a `resolve.alias`, Stryker's
+ * `tsconfigFile`, a local plugin or the script of its `buildCommand`. So the setup also
+ * counts every file that a string of a configuration, or of a file of code that the setup
+ * holds, names as a whole or by one of its words, read from the repository's root or from
+ * the folder of that file. This over-counts, which is safe: a string that names a file
+ * the run never loads only makes the run start once more. A file that git ignores is left
+ * aside, a package for example, which package.json and bun.lock stand for, so that the
+ * setup is the same in every checkout. A path built from several strings is not seen: a
+ * configuration names a file in one string.
  *
  * The walk reads the imports of every file of code that it reaches, and a fixture ends
  * it: data/ holds no code (CLAUDE.md, and the structure check refuses code there), so a
@@ -25,8 +36,10 @@
  * The head's imports are enough. A fixture that the base imported and the head no longer
  * does stops being imported only through a change of a file of the pure core, which is in
  * the scope itself; and a fixture that the head imports but that is missing still counts,
- * since its specifier names it.
+ * since its specifier names it. The same holds for a file that the setup names: the
+ * string that stops or starts naming it is in a file of the setup.
  */
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -62,6 +75,12 @@ const EXTENSIONS: readonly string[] = [
 const CODE = /\.[cm]?[jt]sx?$/u;
 // The extension of the files of the pure core that Stryker and Vitest read.
 const PURE_CORE_EXTENSION = '.ts';
+// What separates the words of a string, such as the command of Stryker's `buildCommand`.
+const WHITESPACE = /\s+/u;
+// How a repository-relative path that leaves the repository starts.
+const OUTSIDE = '../';
+// The status of `git check-ignore --quiet` when git ignores the path.
+const GIT_IGNORED = 0;
 
 const byPath = (left: string, right: string): number => left.localeCompare(right, 'en');
 
@@ -77,9 +96,8 @@ function withoutQuery(specifier: string): string {
   return query === -1 ? specifier : specifier.slice(0, query);
 }
 
-/** The specifiers of the static imports and re-exports of `text`, the source of `file`. */
-function moduleSpecifiers(file: string, text: string): readonly string[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+/** The specifiers of the static imports and re-exports of `source`. */
+function moduleSpecifiers(source: ts.SourceFile): readonly string[] {
   return source.statements.flatMap((statement) => {
     if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) {
       return [];
@@ -121,20 +139,79 @@ function resolveImport(root: string, from: string, specifier: string): readonly 
   return found === undefined ? tried : [found];
 }
 
-/** The local files that `file` imports, if it is code that exists. */
-function importsOf(root: string, file: string): readonly string[] {
-  if (!CODE.test(file) || !isFile(root, file)) {
-    return [];
-  }
-  const text = readFileSync(path.join(root, file), 'utf8');
-  return moduleSpecifiers(file, text).flatMap((specifier) => resolveImport(root, file, specifier));
+/** The text of every string of `source` that holds no substitution. */
+function stringsOf(source: ts.SourceFile): readonly string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      found.push(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
 }
 
-/** The local files that `entries` import, directly or through other local files, sorted. */
-function importClosure(root: string, entries: readonly string[]): readonly string[] {
+/** Says whether git ignores `file` under `root`; outside a repository, or without git, it does not. */
+const isIgnoredByGit = (root: string, file: string): boolean =>
+  spawnSync('git', ['check-ignore', '--quiet', '--', file], { cwd: root, stdio: 'ignore' })
+    .status === GIT_IGNORED;
+
+/**
+ * The files that git does not ignore which `text`, a string of `from`, names as a whole
+ * or by one of its words, read from the root or from the folder of `from`.
+ */
+function namedFiles(root: string, from: string, text: string): readonly string[] {
+  return [text, ...text.split(WHITESPACE)]
+    .flatMap((word) =>
+      word === ''
+        ? []
+        : [path.posix.normalize(word), path.posix.join(path.posix.dirname(from), word)],
+    )
+    .filter((file) => !file.startsWith(OUTSIDE) && !path.posix.isAbsolute(file))
+    .filter((file) => isFile(root, file) && !isIgnoredByGit(root, file));
+}
+
+/** The parsed source of `file` under `root`, if it is code that exists. */
+function codeAt(root: string, file: string): ts.SourceFile | undefined {
+  if (!CODE.test(file) || !isFile(root, file)) {
+    return undefined;
+  }
+  const text = readFileSync(path.join(root, file), 'utf8');
+  return ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+}
+
+/** The local files that `file` imports, if it is code that exists. */
+function importsOf(root: string, file: string): readonly string[] {
+  const source = codeAt(root, file);
+  return source === undefined
+    ? []
+    : moduleSpecifiers(source).flatMap((specifier) => resolveImport(root, file, specifier));
+}
+
+/** The local files that `file` imports or names in a string, if it is code that exists. */
+function importsAndNamesOf(root: string, file: string): readonly string[] {
+  const source = codeAt(root, file);
+  return source === undefined
+    ? []
+    : [
+        ...moduleSpecifiers(source).flatMap((specifier) => resolveImport(root, file, specifier)),
+        ...stringsOf(source).flatMap((text) => namedFiles(root, file, text)),
+      ];
+}
+
+/**
+ * The local files that `entries` reach, directly or through other local files, sorted:
+ * `follow` says which files one file reaches.
+ */
+function closure(
+  root: string,
+  entries: readonly string[],
+  follow: (root: string, file: string) => readonly string[],
+): readonly string[] {
   const reached = new Set<string>();
   const visit = (file: string): void => {
-    for (const imported of importsOf(root, file)) {
+    for (const imported of follow(root, file)) {
       if (reached.has(imported)) {
         continue;
       }
@@ -164,13 +241,13 @@ export function pureCoreFiles(root: string): readonly string[] {
  * directly or not: the fixtures of data/ that its tests read, repository-relative.
  */
 export function pureCoreImports(root: string): readonly string[] {
-  return importClosure(root, pureCoreFiles(root)).filter((file) => !isInPureCore(file));
+  return closure(root, pureCoreFiles(root), importsOf).filter((file) => !isInPureCore(file));
 }
 
 /**
- * The files under `root` that the configurations of the mutation run import, directly
- * or through another local file, repository-relative.
+ * The files under `root` that the configurations of the mutation run import or name in
+ * a string, directly or through another local file of code, repository-relative.
  */
 export function setupImports(root: string): readonly string[] {
-  return importClosure(root, MUTATION_CONFIGURATIONS);
+  return closure(root, MUTATION_CONFIGURATIONS, importsAndNamesOf);
 }

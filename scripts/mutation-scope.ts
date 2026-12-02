@@ -10,8 +10,8 @@
  * the mutation tests, from scratch, when such a change differs from their base, and
  * only then, which keeps the common gate fast (scripts/mutation-gate.ts).
  *
- * The fixtures and the files that the configurations of the run import are read from
- * the imports of the head being tested (scripts/mutation-imports.ts), never listed by
+ * The fixtures and the files that the configurations of the run import or name are read
+ * from the head being tested (scripts/mutation-imports.ts), never listed by
  * hand. This file imports nothing, so that Node's own loader can load it for the
  * configurations.
  */
@@ -36,8 +36,8 @@ export const INCREMENTAL_FILE = 'reports/stryker-incremental.json';
 /**
  * The configurations of the mutation run: Stryker's, the Vitest configuration that it
  * runs the tests with and the project's, which that one extends, and the script that
- * starts Stryker. Every file that they import, directly or not, belongs to the setup
- * too (scripts/mutation-imports.ts).
+ * starts Stryker. Every file that they import, or name in a string such as a setup file,
+ * directly or not, belongs to the setup too (scripts/mutation-imports.ts).
  */
 export const MUTATION_CONFIGURATIONS: readonly string[] = [
   'stryker.config.ts',
@@ -67,8 +67,8 @@ export const isInPureCore = (path: string): boolean =>
 /**
  * The paths among `changed` (repository-relative) whose change can change what
  * mutation testing finds: a file of the pure core, a named file of the setup, or one
- * of `imported`, the files that the pure core and the configurations import
- * (scripts/mutation-imports.ts). The mutation tests run when there is one.
+ * of `imported`, the files that the pure core imports and the configurations import or
+ * name (scripts/mutation-imports.ts). The mutation tests run when there is one.
  */
 export function mutationTriggers(
   changed: readonly string[],
