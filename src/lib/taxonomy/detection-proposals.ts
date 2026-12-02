@@ -1,13 +1,13 @@
 import 'server-only';
 
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { eventTypes, eventTypeStatusChanges, typeOccurrences } from '@/lib/db';
 import { record } from '@/lib/journal';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
-import { createProposal } from './proposals';
+import { createProposal, insertProposal } from './proposals';
 import { instant } from './queries';
 
 import type { InvalidProposalFields, ProposalSheet } from './proposals';
@@ -136,16 +136,18 @@ async function withNoFitReason(
  * now, the transmission instant, with the suggested name and definition, no « sujet
  * intime » mark, which only the owner sets, and the fact's justification as the reason
  * why no validated type fits; and its originating occurrence, which copies the fact's
- * player, article reference and justification. Its identifier is allocated, and the save
- * journaled, by `createProposal`. Reports `created`, on which detection emits the one
- * `type_proposal_new` fact in the same transaction (TEL-14); taxonomy emits none. Refused
- * as `createProposal` refuses a sheet.
+ * player, article reference and justification. Its identifier is allocated by
+ * `insertProposal`. An automatic write, it leaves no entry of the owner's actions: the
+ * detection pass journals the proposals it hands over (TRV-41, DET-55, CL-DET-25).
+ * Reports `created`, on which detection emits the one `type_proposal_new` fact in the
+ * same transaction (TEL-14); taxonomy emits none. Refused as `insertProposal` refuses a
+ * sheet.
  */
 export async function receiveDetectionProposal(
   tx: Transaction,
   proposal: DetectionProposal,
 ): Promise<Result<ReceivedFact, InvalidProposalFields>> {
-  const created = await createProposal(tx, 'detection', {
+  const created = await insertProposal(tx, 'detection', {
     name: proposal.name,
     definition: proposal.definition,
   });
@@ -306,16 +308,19 @@ export async function eraseOccurrencesOf(
 
 /**
  * The references of the articles that gave rise to the type `typeId` and to its
- * occurrences, each once, by publication then by link, for the targeted exploration
- * prompt (TAX-16, TAX-18, DSN-09): link, outlet, title and publication instant with its
- * precision, copied by the occurrences, never a text; they outlive the article's purge.
+ * occurrences, for the targeted exploration prompt (TAX-16, TAX-18, DSN-09): link,
+ * outlet, title and publication instant with its precision, copied by the occurrences,
+ * never a text; they outlive the article's purge. Each article, known by its link, comes
+ * once, as the latest recorded occurrence copied it (the latest recording, then the
+ * highest identifier), since each occurrence copies the article as it stood when its
+ * fact was handed over; then by that copy's publication, then by link.
  */
 export async function proposalArticleReferences(
   db: Reader,
   typeId: string,
 ): Promise<readonly ArticleReference[]> {
-  const rows = await db
-    .selectDistinct({
+  const latestCopies = db
+    .selectDistinctOn([typeOccurrences.articleUrl], {
       url: typeOccurrences.articleUrl,
       outlet: typeOccurrences.articleOutlet,
       title: typeOccurrences.articleTitle,
@@ -324,6 +329,17 @@ export async function proposalArticleReferences(
     })
     .from(typeOccurrences)
     .where(eq(typeOccurrences.eventTypeId, typeId))
-    .orderBy(asc(typeOccurrences.articlePublishedAt), asc(typeOccurrences.articleUrl));
+    // DISTINCT ON needs its link first, in either direction: descending, so that only the
+    // final order below puts articles published at the same instant in the order of their links.
+    .orderBy(
+      desc(typeOccurrences.articleUrl),
+      desc(typeOccurrences.recordedAt),
+      desc(typeOccurrences.id),
+    )
+    .as('latest_copies');
+  const rows = await db
+    .select()
+    .from(latestCopies)
+    .orderBy(asc(latestCopies.publishedAt), asc(latestCopies.url));
   return rows.map((row) => ({ ...row, publishedAt: instant(row.publishedAt) }));
 }
