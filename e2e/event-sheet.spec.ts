@@ -18,8 +18,13 @@ test.describe('the event page', () => {
   }) => {
     await page.goto(`/players/${PLAYER_ID}`);
     await expect(page.getByRole('heading', { name: 'Events' })).toBeVisible();
-    const listed = page.getByRole('listitem').filter({ hasText: 'Reference date' });
-    await expect(listed).toHaveCount(7);
+    // Other journeys may add events to him on the shared server: check the seven measured
+    // media storms that this journey seeded, never his whole list.
+    const listed = page
+      .getByRole('listitem')
+      .filter({ hasText: 'Reference date' })
+      .filter({ hasText: 'Measured' });
+    await expect(listed.nth(6)).toBeVisible();
 
     await listed.first().getByRole('link', { name: 'Media storm' }).click();
 
