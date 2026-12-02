@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, isNotNull } from 'drizzle-orm';
 
 import { backtestRequests, followedPlayers } from '@/lib/db';
 import { getParam, getUiSetting } from '@/lib/params';
@@ -151,7 +151,8 @@ const isCopied = <Row extends Readonly<{ lastCopiedAt: Date | null }>>(
  * The request in progress, the one to do whose prompt was copied most recently, with the
  * number of the other copied requests to do (IHM-40, CL-IHM-13, CL-BKT-12); nothing when
  * no request to do was copied, or while the owner hid the banner with "Later" and no prompt
- * of any request, to do or not, was copied since (the next copy of any request shows it again). Read from the stored copy time, so that every device shows the same.
+ * of any request, to do or not, was copied since (the next copy of any request shows it
+ * again). Read from the stored copy time, so that every device shows the same.
  */
 export async function inProgress(db: Reader): Promise<InProgress | null> {
   const rows = await db
@@ -165,6 +166,7 @@ export async function inProgress(db: Reader): Promise<InProgress | null> {
     })
     .from(backtestRequests)
     .innerJoin(followedPlayers, eq(followedPlayers.id, backtestRequests.playerId))
+    .where(isNotNull(backtestRequests.lastCopiedAt))
     .orderBy(desc(backtestRequests.lastCopiedAt), desc(backtestRequests.id));
   const copied = rows.filter(isCopied);
   const [latest, ...others] = copied.filter(({ status }) => status === 'to_do');

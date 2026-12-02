@@ -1,4 +1,4 @@
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -261,10 +261,30 @@ describe('a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     it('[BKT-16] gives nothing for an identifier that is no Postgres integer instead of failing', async () => {
       const created = await requestOfPlayer();
 
-      for (const requestId of [0, -1, 1.5, NaN, Infinity, 2 ** 31]) {
+      for (const requestId of [0, -1, 1.5, NaN, Infinity, 2 ** 31, -(2 ** 31) - 1]) {
         await expect(get(db, requestId, NOW)).resolves.toBeNull();
       }
       await expect(get(db, created.id, NOW)).resolves.toMatchObject({ id: created.id });
+    });
+
+    it('[BKT-16] finds the request whose identifier is the first one, 1', async () => {
+      const created = await requestOfPlayer();
+
+      expect(created.id).toBe(1);
+      await expect(get(db, 1, NOW)).resolves.toMatchObject({ id: 1 });
+    });
+
+    it('[BKT-16] finds the request whose identifier is the largest Postgres integer', async () => {
+      const largest = 2_147_483_647;
+      // The next identifier that the sequence gives is the largest; the test database
+      // restarts its sequences when it closes.
+      await db.execute(
+        sql`select setval(pg_get_serial_sequence('backtest_requests', 'id'), 2147483646)`,
+      );
+      const created = await requestOfPlayer();
+
+      expect(created.id).toBe(largest);
+      await expect(get(db, largest, NOW)).resolves.toMatchObject({ id: largest });
     });
 
     it('[BKT-17] gives the rank of a request to do in the to-do list, and none to another', async () => {

@@ -23,16 +23,15 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { coverage, inheritCoverage, isProfiled, recordImport } from './coverage';
+import { coverage, isProfiled, recordImport } from './coverage';
 
-import type { CoverageInheritance, TypeCoverageEntry } from './coverage';
+import type { TypeCoverageEntry } from './coverage';
 import type { Database } from '@/lib/db';
 import type { RetainedPeriod } from '@/lib/stats-engine';
 import type { RequestRow } from '@/lib/testing';
 
 const IMPORTED_AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const LATER_AT = toEpochMs(Date.UTC(2026, 10, 24, 9, 30));
-const MERGED_AT = toEpochMs(Date.UTC(2026, 10, 25, 10, 0));
 const CANCELED_AT = new Date(Date.UTC(2026, 10, 10, 12, 0));
 const CANCELLATION = {
   status: 'canceled',
@@ -42,23 +41,9 @@ const CANCELLATION = {
 } as const;
 const FEUD = 'public-feud';
 const SLUMP = 'scoring-slump';
-const PRESS_FEUD = 'press-feud';
 const FIRST_GAME_ON = '2019-10-23';
 const SEASONS = ['2023-10-24', '2025-06-30'] as const;
 const REQUESTED = { startOn: '2023-10-24', endOn: '2026-11-02' } as const;
-// The merge of the public feud into the media storm, at its first version (TAX-27).
-const MERGE = {
-  kind: 'merge',
-  survivorTypeId: MEDIA_STORM,
-  absorbedTypeIds: [FEUD],
-  survivorVersionBeforeMerge: 1,
-} as const;
-// The split of the media storm into the public feud and the press feud (TAX-29).
-const SPLIT = {
-  kind: 'split',
-  originalTypeId: MEDIA_STORM,
-  resultingTypeIds: [FEUD, PRESS_FEUD],
-} as const;
 
 /** A period that an import retained for a type (IMP-10). */
 const retained = (eventTypeId: string, startOn: string, endOn: string): RetainedPeriod => ({
@@ -68,11 +53,19 @@ const retained = (eventTypeId: string, startOn: string, endOn: string): Retained
 });
 
 /**
- * An entry of the coverage with its periods written as tuples of their values, from
- * `startOn` to `recordedAt`, to compare whole.
+ * An entry of the coverage with its periods written as tuples of their fields, named one
+ * by one in this order: `startOn`, `endOn`, `sheetVersionNumber`, `origin`, `importId`
+ * and `recordedAt`, to compare whole.
  */
 function summary(entry: TypeCoverageEntry) {
-  const coveredPeriods = entry.coveredPeriods.map((period) => Object.values(period));
+  const coveredPeriods = entry.coveredPeriods.map((period) => [
+    period.startOn,
+    period.endOn,
+    period.sheetVersionNumber,
+    period.origin,
+    period.importId,
+    period.recordedAt,
+  ]);
   return { ...entry, coveredPeriods };
 }
 
@@ -176,19 +169,6 @@ describe('the backtest coverage of a player', { timeout: DATABASE_TEST_TIMEOUT_M
         [entry.isIncluded, entry.isCoveredUnderEarlierVersion, entry.firstUncoveredOn],
       ]),
     );
-  }
-
-  /** Records a merge or a split as its screen does, in a transaction of its own. */
-  async function inherit(inheritance: CoverageInheritance) {
-    await db.transaction(async (tx) => inheritCoverage(tx, inheritance));
-  }
-
-  /** Marks the first version of `typeId`, born of a split, as broadening (CL-BKT-06). */
-  async function broadenAtBirth(typeId: string) {
-    await db
-      .update(typeSheetVersions)
-      .set({ isBroadening: true })
-      .where(eq(typeSheetVersions.eventTypeId, typeId));
   }
 
   /** Gives `typeId` a later version of its sheet, broadening or not (TAX-20, TAX-24). */
@@ -459,129 +439,6 @@ describe('the backtest coverage of a player', { timeout: DATABASE_TEST_TIMEOUT_M
       await expect(situations(player)).resolves.toStrictEqual({
         [MEDIA_STORM]: [true, true, FIRST_GAME_ON],
         [FEUD]: [true, false, '2025-07-01'],
-      });
-    });
-
-    it('[BKT-10] reads the sheet versions of the covered types only', async () => {
-      await covered(await insertRequest(db, { playerId: player }), MEDIA_STORM, SEASONS);
-      const statements: string[] = [];
-      const logQuery = (query: string) => {
-        statements.push(query);
-      };
-      Object.assign(db._.session, { logger: { logQuery } });
-
-      await coverage(db, player);
-
-      expect(statements.filter((query) => query.includes('"type_sheet_versions"'))).toHaveLength(1);
-    });
-  });
-
-  describe('inheritCoverage', () => {
-    it('[CL-BKT-06] gives the survivor of a merge the days covered for every merged type, under its version before the merge', async () => {
-      await insertEventType(db, { id: SLUMP, name: 'Scoring slump' });
-      await addVersion(MEDIA_STORM, 2, false);
-      await addVersion(MEDIA_STORM, 3, false);
-      const request = await insertRequest(db, { playerId: player });
-      // Neither version 1 nor the rows' own version 2: the one given before the merge.
-      await covered(request, MEDIA_STORM, ['2023-10-24', '2024-10-31', 2]);
-      await covered(request, FEUD, ['2025-03-01', '2025-04-30']);
-      await covered(request, FEUD, ['2024-07-01', '2024-12-31']);
-      await covered(request, FEUD, ['2023-01-01', '2024-03-31']);
-      await covered(request, FEUD, ['2023-02-01', '2023-03-01']);
-      await covered(request, FEUD, ['2024-03-31', '2024-05-31']);
-      await covered(request, SLUMP, ['2020-01-01', '2026-06-30']);
-      await covered(await insertRequest(db, { playerId: other }), MEDIA_STORM, SEASONS);
-      const restore = installFakeClock(fixedClock(MERGED_AT));
-
-      await inherit({ ...MERGE, survivorVersionBeforeMerge: 3 });
-
-      restore();
-      await expect(storedPeriods(MEDIA_STORM)).resolves.toStrictEqual([
-        [player, '2023-10-24', '2024-05-31', 3, 'merge', null, MERGED_AT],
-        [player, '2024-07-01', '2024-10-31', 3, 'merge', null, MERGED_AT],
-      ]);
-      await expect(storedPeriods(FEUD)).resolves.toHaveLength(5);
-      await expect(storedPeriods(SLUMP)).resolves.toHaveLength(1);
-    });
-
-    it('[CL-BKT-06] [TAX-27] keeps for a merge of three types the days that each covered, down to a single day', async () => {
-      await insertEventType(db, { id: SLUMP, name: 'Scoring slump' });
-      const request = await insertRequest(db, { playerId: player });
-      await covered(request, MEDIA_STORM, ['2024-01-01', '2024-12-31']);
-      await covered(request, FEUD, ['2024-03-01', '2024-12-31']);
-      await covered(request, SLUMP, ['2024-01-01', '2024-03-01']);
-
-      await inherit({ ...MERGE, absorbedTypeIds: [FEUD, SLUMP] });
-
-      // Without the scoring slump, the days would run to 2024-12-31.
-      await expect(storedPeriods(MEDIA_STORM)).resolves.toStrictEqual([
-        [player, '2024-03-01', '2024-03-01', 1, 'merge', null, IMPORTED_AT],
-      ]);
-    });
-
-    it('[CL-BKT-06] [CL-BKT-05] stops the inherited days counting when the merge broadened the survivor', async () => {
-      await knowFirstGame(player);
-      const request = await insertRequest(db, { playerId: player });
-      await covered(request, MEDIA_STORM, [FIRST_GAME_ON, '2025-06-30']);
-      await covered(request, FEUD, [FIRST_GAME_ON, '2025-06-30']);
-      await inherit(MERGE);
-      await db.insert(typeSheetVersions).values({
-        eventTypeId: MEDIA_STORM,
-        versionNumber: 2,
-        kind: 'merge',
-        mergeCoversUnion: true,
-        isBroadening: true,
-        content: { name: MEDIA_STORM },
-      });
-      await db
-        .update(eventTypes)
-        .set({
-          status: 'withdrawn',
-          withdrawalReasonKind: 'merged_into',
-          mergedIntoTypeId: MEDIA_STORM,
-        })
-        .where(eq(eventTypes.id, FEUD));
-
-      await expect(situations(player)).resolves.toStrictEqual({
-        [MEDIA_STORM]: [true, true, FIRST_GAME_ON],
-      });
-    });
-
-    it('[CL-BKT-06] gives each type born of a split the periods of the split type under version 0', async () => {
-      await insertEventType(db, { id: SLUMP, name: 'Scoring slump' });
-      await insertEventType(db, { id: PRESS_FEUD, name: 'Press feud' });
-      await addVersion(MEDIA_STORM, 2, false);
-      const request = await insertRequest(db, { playerId: player });
-      await covered(request, MEDIA_STORM, ['2023-10-24', '2024-06-30']);
-      await covered(request, MEDIA_STORM, ['2024-07-01', '2025-06-30', 2]);
-      await covered(request, SLUMP, ['2020-01-01', '2026-06-30']);
-
-      await inherit(SPLIT);
-
-      const inherited = [
-        [player, '2023-10-24', '2024-06-30', 0, 'split', null, IMPORTED_AT],
-        [player, '2024-07-01', '2025-06-30', 0, 'split', null, IMPORTED_AT],
-      ];
-      await expect(storedPeriods(FEUD)).resolves.toStrictEqual(inherited);
-      await expect(storedPeriods(PRESS_FEUD)).resolves.toStrictEqual(inherited);
-      await expect(storedPeriods(MEDIA_STORM)).resolves.toHaveLength(2);
-      await expect(storedPeriods(SLUMP)).resolves.toHaveLength(1);
-    });
-
-    it('[CL-BKT-06] counts the periods a split type inherited before its broadening version 1 only', async () => {
-      await insertEventType(db, { id: PRESS_FEUD, name: 'Press feud' });
-      await broadenAtBirth(PRESS_FEUD);
-      await covered(await insertRequest(db, { playerId: player }), MEDIA_STORM, SEASONS);
-      await inherit(SPLIT);
-
-      await db
-        .update(eventTypes)
-        .set({ status: 'withdrawn', withdrawalReasonKind: 'split_into' })
-        .where(eq(eventTypes.id, MEDIA_STORM));
-
-      await expect(situations(player)).resolves.toStrictEqual({
-        [FEUD]: [true, false, '2025-07-01'],
-        [PRESS_FEUD]: [true, true, null],
       });
     });
   });

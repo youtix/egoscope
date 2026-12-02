@@ -19,7 +19,13 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { sheetContent } from './queries';
-import { eventsToReview, getType, sheetHistory, versionCounters } from './type-detail';
+import {
+  broadeningVersions,
+  eventsToReview,
+  getType,
+  sheetHistory,
+  versionCounters,
+} from './type-detail';
 
 import type { Database } from '@/lib/db';
 import type { EventTypeRow } from '@/lib/testing';
@@ -28,6 +34,16 @@ const START = toEpochMs(Date.UTC(2026, 10, 25, 9, 0));
 const HOUR = 3_600_000;
 const hourOf = (n: number) => new Date(START + n * HOUR);
 const NARROWED = 'Three outlets or more write about the player within one day.';
+
+/** A later version of the sheet of `typeId`, broadening or narrowing it (TAX-24). */
+const changed = (typeId: string, versionNumber: number, isBroadening: boolean) => ({
+  eventTypeId: typeId,
+  versionNumber,
+  kind: 'substantive_change' as const,
+  substantiveScope: isBroadening ? ('broadens' as const) : ('narrows' as const),
+  isBroadening,
+  content: { name: typeId },
+});
 
 describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -227,6 +243,39 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
 
       await expect(sheetHistory(db, MEDIA_STORM)).rejects.toThrow(/expected boolean/u);
+    });
+  });
+
+  describe('broadeningVersions', () => {
+    it('[TAX-24] [CL-BKT-05] gives each listed type its broadening versions in ascending order, and none to another type', async () => {
+      await insertEventType(db, { id: 'public-feud', name: 'Public feud' });
+      await insertEventType(db, { id: 'press-feud', name: 'Press feud' });
+      await insertEventType(db, { id: 'scoring-slump', name: 'Scoring slump' });
+      await db
+        .insert(typeSheetVersions)
+        .values([
+          changed(MEDIA_STORM, 4, true),
+          changed('public-feud', 2, true),
+          changed(MEDIA_STORM, 2, true),
+          changed('press-feud', 2, false),
+          changed(MEDIA_STORM, 3, false),
+          changed('scoring-slump', 2, true),
+        ]);
+
+      const versions = await broadeningVersions(db, [MEDIA_STORM, 'public-feud', 'press-feud']);
+
+      expect(versions).toStrictEqual(
+        new Map([
+          [MEDIA_STORM, [2, 4]],
+          ['public-feud', [2]],
+        ]),
+      );
+    });
+
+    it('[TAX-24] gives no entry for an empty list', async () => {
+      await db.insert(typeSheetVersions).values(changed(MEDIA_STORM, 2, true));
+
+      await expect(broadeningVersions(db, [])).resolves.toStrictEqual(new Map());
     });
   });
 

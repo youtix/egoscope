@@ -119,7 +119,13 @@ export type {
   TypeWithdrawalReasonKind,
   ValidatedSheet,
 } from './queries';
-export { eventsToReview, getType, sheetHistory, versionCounters } from './type-detail';
+export {
+  broadeningVersions,
+  eventsToReview,
+  getType,
+  sheetHistory,
+  versionCounters,
+} from './type-detail';
 export type {
   EventToReview,
   SheetChangeContent,

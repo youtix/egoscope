@@ -20,16 +20,17 @@ export type {
 
 // prompt.ts: recordPromptCopied, hideInProgressBanner, outdatedPrompts
 
-// coverage.ts
-export { coverage, inheritCoverage, isProfiled, recordImport } from './coverage';
+// coverage.ts, with coverage-inheritance.ts beside it for the size limits
+export { coverage, isProfiled, recordImport } from './coverage';
 export type {
-  CoverageInheritance,
   CoverageOrigin,
   CoveragePeriod,
   ImportRecordRefusal,
   SavedImport,
   TypeCoverageEntry,
 } from './coverage';
+export { inheritCoverage } from './coverage-inheritance';
+export type { CoverageInheritance } from './coverage-inheritance';
 
 // supplements.ts: acceptSupplement, proposedSupplements
 

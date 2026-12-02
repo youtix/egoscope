@@ -3,7 +3,7 @@
 // to review. Apart from queries.ts only to keep each file within the size limits.
 import 'server-only';
 
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
@@ -157,6 +157,36 @@ export async function versionCounters(
     .where(eq(typeSheetVersions.eventTypeId, typeId))
     .orderBy(asc(typeSheetVersions.versionNumber));
   return rows.map((row) => ({ ...row, createdAt: instant(row.createdAt) }));
+}
+
+/**
+ * The numbers of the broadening versions of the listed types, in ascending order, read in
+ * one query: the versions that TAX-24 applies to, a merge's or a split's included, from
+ * which the backtest coverage tells which periods still count (CL-BKT-05 rule 1,
+ * CL-BKT-06). A listed type without a broadening version has no entry.
+ */
+export async function broadeningVersions(
+  db: Reader,
+  typeIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly number[]>> {
+  const rows = await db
+    .select({
+      eventTypeId: typeSheetVersions.eventTypeId,
+      versionNumber: typeSheetVersions.versionNumber,
+    })
+    .from(typeSheetVersions)
+    .where(
+      and(
+        inArray(typeSheetVersions.eventTypeId, [...typeIds]),
+        eq(typeSheetVersions.isBroadening, true),
+      ),
+    )
+    .orderBy(asc(typeSheetVersions.versionNumber));
+  const versions = new Map<string, number[]>();
+  for (const { eventTypeId, versionNumber } of rows) {
+    versions.set(eventTypeId, [...(versions.get(eventTypeId) ?? []), versionNumber]);
+  }
+  return versions;
 }
 
 // A history entry's content: the sheet's, plus the switched-off criterion (TAX-21, CL-TAX-17).
