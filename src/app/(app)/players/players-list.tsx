@@ -1,5 +1,5 @@
 import { paths } from '@/lib/navigation';
-import { formatDate, formatGameTime, formatZoneStatement, userDay } from '@/lib/time';
+import { formatDate, formatGameTime, formatZoneStatement, toEpochMs, userDay } from '@/lib/time';
 import {
   EmptyState,
   GlossaryTerm,
@@ -17,7 +17,6 @@ import type { PlayerLine, PlayersPage, PlayersQuery } from './queries';
 import type { PlayerBacktestState } from '@/lib/backtests';
 import type { TeamName } from '@/lib/games';
 import type { NoNextGameReason } from '@/lib/stats-engine';
-import type { SentenceKey } from '@/lib/wording';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
@@ -38,19 +37,19 @@ function backtestText(backtest: PlayerBacktestState, zone: string): string {
 }
 
 /** The label of the reason why no game is scheduled (STA-26, CL-STA-20). */
-function reasonKey(reason: NoNextGameReason): SentenceKey {
+function reasonText(reason: NoNextGameReason): string {
   switch (reason) {
     case 'offseason': {
-      return 'statistics.offseason';
+      return sentence('statistics.offseason');
     }
     case 'team_eliminated': {
-      return 'statistics.teamEliminated';
+      return sentence('statistics.teamEliminated');
     }
     case 'player_without_team': {
-      return 'statistics.playerWithoutTeam';
+      return sentence('statistics.playerWithoutTeam');
     }
     case 'schedule_not_published': {
-      return 'statistics.scheduleNotPublished';
+      return sentence('statistics.scheduleNotPublished');
     }
   }
 }
@@ -64,14 +63,16 @@ function NextGameText({
   zone,
 }: Readonly<{ nextGame: PlayerLine['nextGame']; zone: string }>): ReactNode {
   if (nextGame?.kind === 'game') {
-    return formatGameTime(nextGame, zone, 'short');
+    const tipOff = {
+      scheduledStartAt: toEpochMs(nextGame.scheduledStartAt),
+      isStartTimeTbd: nextGame.isStartTimeTbd,
+    };
+    return formatGameTime(tipOff, zone, 'short');
   }
   return (
     <span className="flex flex-wrap gap-x-2">
       <span>{sentence('statistics.noGameScheduled')}</span>
-      {nextGame !== null && (
-        <span className="text-ink-muted">{sentence(reasonKey(nextGame.reason))}</span>
-      )}
+      {nextGame !== null && <span className="text-ink-muted">{reasonText(nextGame.reason)}</span>}
     </span>
   );
 }
