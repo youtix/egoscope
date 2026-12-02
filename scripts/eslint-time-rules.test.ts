@@ -9,7 +9,7 @@
 // Deliberate violations are linted in the probe project of lint-probes.ts.
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const { lint, ruleIds, remove } = createProbes();
 const RULE = 'egoscope/no-ambient-time';
@@ -22,7 +22,9 @@ async function refusals(file: string, code: string): Promise<readonly (string | 
   return messages.filter((message) => message.ruleId === RULE).map(({ messageId }) => messageId);
 }
 
-describe('no-ambient-time: Temporal, the timer and server modules', { timeout: 120_000 }, () => {
+const PROBE_SUITE = { timeout: PROBE_TIMEOUT_MS };
+
+describe('no-ambient-time: Temporal, the timer and server modules', PROBE_SUITE, () => {
   afterAll(remove);
 
   describe('only src/lib/time imports temporal-polyfill', () => {

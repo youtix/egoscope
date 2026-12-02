@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, incidents } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { hiddenCount, listOpen } from './read';
@@ -12,14 +13,14 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 24, 7));
 const HOUR = 3_600_000;
 const hoursBefore = (hours: number) => new Date(NOW - hours * HOUR);
 
-describe('the reading of the open incidents', { timeout: 60_000 }, () => {
+describe('the reading of the open incidents', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[TRV-45] [IHM-20] lists the open incidents oldest first, hidden ones included, and leaves the closed ones out', async () => {
     await db.insert(incidents).values([

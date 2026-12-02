@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, databaseActivityMinutes } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { activeMs, computeEstimate } from './compute';
@@ -31,7 +32,7 @@ async function newInstance() {
   return import('./compute');
 }
 
-describe('the database compute estimate', { timeout: 60_000 }, () => {
+describe('the database compute estimate', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -41,7 +42,7 @@ describe('the database compute estimate', { timeout: 60_000 }, () => {
     clock = fixedClock(AT);
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const minutes = async () => {
     const rows = await db

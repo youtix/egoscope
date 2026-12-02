@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { accounts, incidents, journalEntries, loginFailures, sessions } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 
 import {
   check,
@@ -52,7 +53,9 @@ async function change(
   return on.request(async () => auth.changePassword({ currentPassword, newPassword }));
 }
 
-describe('the lockout of logins at a password change', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the lockout of logins at a password change', DATABASE_SUITE, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -62,7 +65,7 @@ describe('the lockout of logins at a password change', { timeout: 60_000 }, () =
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
     onTestFinished(server.restoreClock);
     return server.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   // Wrong passwords two minutes apart, from a stranger's devices.
   const wrongLogins = async (auth: Auth, times: number): Promise<void> => {

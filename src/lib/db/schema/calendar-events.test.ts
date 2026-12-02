@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { calendarDerivationRequests } from './calendar-events';
 import { followedPlayers } from './players';
@@ -71,7 +71,7 @@ const PENDING_TWICE = {
   cause: { code: '23505', constraint: 'calendar_derivation_requests_scope_key' },
 } as const;
 
-describe('the calendar derivation requests', { timeout: 60_000 }, () => {
+describe('the calendar derivation requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -79,7 +79,7 @@ describe('the calendar derivation requests', { timeout: 60_000 }, () => {
     db = database.db;
     await insertParents(db);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that events-and-cases.md gives the table', async () => {
     const table = ['calendar_derivation_requests'];

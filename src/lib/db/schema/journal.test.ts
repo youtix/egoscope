@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { backtestRequests, imports } from './backtests';
 import { events } from './events';
@@ -32,7 +32,7 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the journal tables', { timeout: 60_000 }, () => {
+describe('the journal tables', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -40,7 +40,7 @@ describe('the journal tables', { timeout: 60_000 }, () => {
     db = database.db;
     await insertParents(db);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('records an entry with the defaults of the data model, naming nothing', async () => {
     await db.insert(journalEntries).values(REFUSED_TRIGGER);

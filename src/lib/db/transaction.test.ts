@@ -6,7 +6,7 @@ import { err, ok } from '@/lib/result';
 
 import { getDb } from './database';
 import { sequenceCounters } from './schema';
-import { createTestDatabase } from './test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
 import { transaction } from './transaction';
 
 import type { SequenceName } from './sequence';
@@ -32,7 +32,7 @@ async function committedCounters(reader: Database | Transaction): Promise<readon
   return rows.map((row) => row.name);
 }
 
-describe('transaction', { timeout: 60_000 }, () => {
+describe('transaction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -40,7 +40,7 @@ describe('transaction', { timeout: 60_000 }, () => {
     db = database.db;
     vi.mocked(getDb).mockResolvedValue({ ok: true, db });
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('commits the writes of work that succeeds, and returns its value', async () => {
     const result = await transaction(async (tx) => {

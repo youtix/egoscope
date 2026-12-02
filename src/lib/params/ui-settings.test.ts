@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
 import { createTestDatabase, uiState } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { getUiSetting, setUiSetting } from './ui-settings';
@@ -11,14 +12,14 @@ import type { Database } from '@/lib/db';
 const VIEWED_AT = toEpochMs(Date.UTC(2026, 10, 23, 9, 0));
 const HIDDEN_AT = toEpochMs(Date.UTC(2026, 10, 23, 21, 30));
 
-describe('the interface settings', { timeout: 60_000 }, () => {
+describe('the interface settings', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves `value` as the interface setting `key`, in a transaction of its own. */
   async function save<K extends UiSettingKey>(key: K, value: UiSettings[K], version: number) {

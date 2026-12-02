@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { createTestDatabase, quotaUsage } from '@/lib/db';
 import { listOpen } from '@/lib/incidents';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { recordProbeCalls } from './probe-calls';
@@ -30,7 +31,7 @@ const LOCK_COUNTS = z.object({ all: z.number(), role: z.number() });
 const LOCKS_RESULT = z.object({ rows: z.array(LOCK_COUNTS) });
 const locksOf = (result: unknown) => LOCKS_RESULT.parse(result).rows;
 
-describe('the calls of the database-free probes', { timeout: 60_000 }, () => {
+describe('the calls of the database-free probes', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -38,7 +39,7 @@ describe('the calls of the database-free probes', { timeout: 60_000 }, () => {
     db = database.db;
     onTestFinished(installFakeClock(fixedClock(PASS)));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const usage = async () => {
     const rows = await db.select().from(quotaUsage).orderBy(asc(quotaUsage.periodStartAt));

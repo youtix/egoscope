@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { createTestDatabase, databaseActivityMinutes, databaseSizeSamples } from '@/lib/db';
 import { listOpen } from '@/lib/incidents';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { databaseVolume, recordDatabaseSize } from './volume';
@@ -17,7 +18,7 @@ const PURGE = toEpochMs(Date.UTC(2026, 10, 25, 3));
 const DAY = toIsoDate('2026-11-25');
 const MEGABYTE = 1_000_000;
 
-describe('the database volume', { timeout: 60_000 }, () => {
+describe('the database volume', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
   const versions = new Map<string, number>();
@@ -29,7 +30,7 @@ describe('the database volume', { timeout: 60_000 }, () => {
     versions.clear();
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const enter = async <K extends OverridableKey>(key: K, value: ParamValue<K>) => {
     const expectedVersion = versions.get(key) ?? 0;

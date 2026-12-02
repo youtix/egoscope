@@ -41,6 +41,9 @@ function repository(files: Readonly<Record<string, string>>): string {
   return root;
 }
 
+// The time limit of the suite: git processes are started.
+const TIMEOUT_MS = 30_000;
+
 describe('parseNameStatus', () => {
   it('reads additions, changes, deletions, renames and copies', () => {
     const output = [
@@ -343,7 +346,7 @@ describe('stepsFor', () => {
 });
 
 // Each test starts git, which a busy machine can slow down past the default timeout.
-describe('listChanges', { timeout: 30_000 }, () => {
+describe('listChanges', { timeout: TIMEOUT_MS }, () => {
   beforeEach(() => {
     // git reads neither the machine's nor the user's configuration, and commits under
     // a neutral identity.

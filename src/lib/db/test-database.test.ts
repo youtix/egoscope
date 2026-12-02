@@ -10,7 +10,13 @@ import { z } from 'zod';
 
 import { followedPlayers, installation, sequenceCounters, teams } from './schema';
 import { nextValue } from './sequence';
-import { buildTemplate, createTestDatabase, templateKey, testDatabases } from './test-database';
+import {
+  buildTemplate,
+  createTestDatabase,
+  DATABASE_TEST_TIMEOUT_MS,
+  templateKey,
+  testDatabases,
+} from './test-database';
 
 import type { TemplateStore, TestDatabase } from './test-database';
 import type { Database } from './types';
@@ -159,7 +165,7 @@ async function writtenAndClosed(): Promise<string> {
   return start;
 }
 
-describe('createTestDatabase', { timeout: 60_000 }, () => {
+describe('createTestDatabase', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-76] gives a database with every migration applied and no rows', async () => {
     const { db } = await openTestDatabase();
 
@@ -485,7 +491,7 @@ async function workerDatabase(store: TemplateStore): Promise<void> {
   }
 }
 
-describe('the stored template', { timeout: 60_000 }, () => {
+describe('the stored template', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-76] is built by the first worker only, and loaded by the next', async () => {
     const { store, builds } = await countedStore('first');
 

@@ -8,7 +8,7 @@
 // lint-probes.ts; the other probes of eslint.config.ts are in eslint.config.test.ts.
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const { ruleIds, remove } = createProbes();
 const SPEC = 'e2e/smoke.spec.ts';
@@ -27,7 +27,7 @@ const inTest = (statement: string): string =>
 /** An end-to-end spec whose one test bears `title`. */
 const titled = (title: string): string => inSpec(`  test('${title}', () => undefined);`);
 
-describe('the Playwright override', { timeout: 120_000 }, () => {
+describe('the Playwright override', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   it.each([

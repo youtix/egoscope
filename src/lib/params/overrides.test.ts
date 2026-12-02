@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { createTestDatabase, eventTypes, parameterChanges, parameterOverrides } from '@/lib/db';
 import { list, record } from '@/lib/journal';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { getParam, lastCalculationChange, listRegistry } from './accessors';
@@ -71,7 +72,7 @@ async function deployment() {
   return { ...wakePlan, ...params };
 }
 
-describe('the overrides of the parameters', { timeout: 60_000 }, () => {
+describe('the overrides of the parameters', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -82,7 +83,7 @@ describe('the overrides of the parameters', { timeout: 60_000 }, () => {
       restoreClock();
       await database.close();
     };
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves `value` as the value of `key`, in a transaction of its own. */
   async function save<K extends OverridableKey>(key: K, value: ParamValue<K>, version: number) {

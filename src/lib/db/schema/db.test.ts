@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { installation, sequenceCounters } from './db';
 
 import type { Database } from '../types';
@@ -16,14 +16,14 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the tables of the db module', { timeout: 60_000 }, () => {
+describe('the tables of the db module', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('records the first start as an absolute instant and reads it back unchanged', async () => {
     await db.insert(installation).values({ id: 1, firstStartedAt: GO_LIVE });

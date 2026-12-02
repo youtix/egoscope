@@ -7,6 +7,7 @@ import { pgSchema, text } from 'drizzle-orm/pg-core';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { startPglite } from './pglite';
+import { DATABASE_TEST_TIMEOUT_MS } from './test-database';
 
 import type { PgliteDatabase } from './pglite';
 
@@ -74,7 +75,7 @@ async function publicTables(pglite: PgliteDatabase): Promise<readonly (string | 
   return rows.map((row) => row.name);
 }
 
-describe('the migrations', { timeout: 60_000 }, () => {
+describe('the migrations', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-76] build the tables and columns of the db module from an empty database', async () => {
     const pglite = await emptyDatabase();
 

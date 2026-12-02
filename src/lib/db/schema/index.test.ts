@@ -12,7 +12,7 @@ import {
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import * as schema from '.';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 
 type Column = Readonly<{ table: string; name: string; type: string }>;
 // A column as the catalog describes it; an identity column has no default but its generation.
@@ -406,7 +406,7 @@ describe('the schema', () => {
 
   it(
     'builds the indexes that the data model gives the machinery tables',
-    { timeout: 60_000 },
+    { timeout: DATABASE_TEST_TIMEOUT_MS },
     async () => {
       const database = await createTestDatabase();
       onTestFinished(database.close);
@@ -423,7 +423,7 @@ describe('the schema', () => {
 
   it(
     'builds the columns that the data model gives the machinery tables, each with its type, its null and its default',
-    { timeout: 60_000 },
+    { timeout: DATABASE_TEST_TIMEOUT_MS },
     async () => {
       const database = await createTestDatabase();
       onTestFinished(database.close);

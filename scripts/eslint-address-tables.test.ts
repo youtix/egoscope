@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import config from '../eslint.config';
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const { ruleIds, remove } = createProbes();
 const RULE = 'sonarjs/no-hardcoded-ip';
@@ -15,7 +15,7 @@ const ADDRESS = "export const ADDRESS = '10.0.0.1';\n";
 // added to that list fails the probes below.
 const TABLES = ['src/lib/link-check/address-rules.ts', 'src/lib/link-check/address-rules.test.ts'];
 
-describe('the address tables of the link check', { timeout: 120_000 }, () => {
+describe('the address tables of the link check', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   it.each(TABLES)('lets %s hold an IP literal', async (file) => {

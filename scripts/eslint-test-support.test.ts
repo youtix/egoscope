@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { NO_TEST_SUPPORT_IN_PRODUCTION } from './eslint-test-support';
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const { lint, remove } = createProbes();
 const RULE = 'import-x/no-restricted-paths';
@@ -17,7 +17,7 @@ async function refusals(file: string, code: string): Promise<readonly string[]> 
   return messages.filter((message) => message.ruleId === RULE).map(({ message }) => message);
 }
 
-describe('the test support stays out of production code', { timeout: 120_000 }, () => {
+describe('the test support stays out of production code', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   it.each([

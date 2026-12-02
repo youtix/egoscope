@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { classificationIncidentDetails, detectionRuns, exposureCounts } from './detection-runs';
 import { incidents } from './incidents';
@@ -104,7 +104,9 @@ const duplicateOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23505', constraint },
 });
 
-describe('the counts, runs and incidents of detection', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the counts, runs and incidents of detection', DATABASE_SUITE, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -116,7 +118,7 @@ describe('the counts, runs and incidents of detection', { timeout: 60_000 }, () 
       .values({ taskKey: 'detection', trigger: 'on_demand', dueAt: sql`now()` });
     await db.insert(incidents).values(QUOTA_REACHED);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that detection.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

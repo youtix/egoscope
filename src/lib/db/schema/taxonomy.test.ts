@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { eventTypes, eventTypeStatusChanges } from './taxonomy';
 
 import type { Database } from '../types';
@@ -107,14 +107,14 @@ const restrictionOf = (constraint: string): Readonly<Record<string, unknown>> =>
   cause: { code: '23001', constraint },
 });
 
-describe('the event-type tables', { timeout: 60_000 }, () => {
+describe('the event-type tables', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that event-types.md gives its tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);
