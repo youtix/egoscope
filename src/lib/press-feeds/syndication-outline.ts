@@ -71,7 +71,7 @@ export type XmlElement = Readonly<{
 }>;
 
 /** A document in a syndication format: its root, as far as it is kept, and its format. */
-export type KeptFeed = Readonly<{ root: XmlElement; format: Format }>;
+type KeptFeed = Readonly<{ root: XmlElement; format: Format }>;
 
 /** The outline of a document: its syndication root and what is kept below it, if it has one, and the errors met. */
 export type DocumentOutline = Readonly<{ feed: KeptFeed | undefined; errors: number }>;
