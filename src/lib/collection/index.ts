@@ -62,4 +62,5 @@ export type {
   SourceRead,
   SourceReadResult,
 } from './collection-journal';
-// erase.ts: eraseDetachedArticles, eraseArticlesWithoutRole
+// erase.ts
+export { eraseArticlesWithoutRole, eraseDetachedArticles } from './erase';
