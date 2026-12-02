@@ -1,5 +1,7 @@
+import { createElement } from 'react';
+
 import { coverage } from '@/lib/backtests';
-import { getDb } from '@/lib/db';
+import { getDb, isUuid } from '@/lib/db';
 import { remainingRefusalSum } from '@/lib/imports';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
@@ -18,9 +20,11 @@ import {
 } from '@/lib/ui';
 import { formatCount, sentence } from '@/lib/wording';
 
+import { lineWarnings } from './line-warnings';
+
 import type { TypeCoverageEntry } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
-import type { CalculationValues, ProfileDetail, ProfileWarning } from '@/lib/sensitivity';
+import type { CalculationValues, ProfileDetail } from '@/lib/sensitivity';
 import type { TypeRef } from '@/lib/taxonomy';
 import type { ReactElement, ReactNode } from 'react';
 
@@ -43,12 +47,15 @@ type ShownTerm = 'verdict' | 'range' | 'remainingRefusals';
 
 /**
  * What every line reads besides its own: the sum of the player's remaining refusals, the
- * owner's zone, and whether a term's label was already shown on the screen.
+ * owner's zone, whether a term's label was already shown on the screen, and the levels of
+ * the line's heading and of its trend's, one lower under the "Archived" heading.
  */
 type LineContext = Readonly<{
   refusals: number;
   timeZone: string;
   isShownBefore: (term: ShownTerm) => boolean;
+  lineHeading: 'h3' | 'h4';
+  trendHeading: 'h4' | 'h5';
 }>;
 
 /**
@@ -66,49 +73,6 @@ function firstLabels(): (term: ShownTerm) => boolean {
 
 const isBelowThreshold = (profile: ProfileDetail): boolean =>
   profile.notices.includes('below_threshold');
-
-/**
- * Whether the coverage of an included type is incomplete (SEN-46, BKT-06, TAX-24,
- * CL-BKT-05): covered only under sheet versions older than its latest broadening, or a
- * period that ends on or after the first day of his career that no counting period holds,
- * so that a hole lies before it.
- */
-function isIncomplete(entry: TypeCoverageEntry): boolean {
-  const { firstUncoveredOn } = entry;
-  return (
-    entry.isCoveredUnderEarlierVersion ||
-    (firstUncoveredOn !== null &&
-      entry.coveredPeriods.some((period) => period.endOn >= firstUncoveredOn))
-  );
-}
-
-/** The coverage warnings of a research type (SEN-46), none for a type that the coverage never lists (CL-JOU-23, CL-SEN-03). */
-function coverageWarnings(entry: TypeCoverageEntry | undefined): readonly string[] {
-  if (entry === undefined) {
-    return [];
-  }
-  if (!entry.isIncluded) {
-    return [sentence('sensitivity.typeNotCovered')];
-  }
-  return isIncomplete(entry) ? [sentence('sensitivity.incompleteProfile')] : [];
-}
-
-/**
- * The mention of a calendar-derived profile, in place of the coverage warnings
- * (CL-SEN-03, CL-STA-24, CL-JOU-16, CL-JOU-18); the other warnings of a profile show on
- * its detail (IHM-24).
- */
-function calendarMention(warning: ProfileWarning): readonly string[] {
-  if (warning.kind === 'birthday_not_recorded') {
-    return [sentence('sensitivity.birthdayNotRecorded')];
-  }
-  if (warning.kind === 'birthday_counted_from') {
-    return [sentence('sensitivity.birthdayCountedFrom', { season: warning.season })];
-  }
-  return warning.kind === 'team_history_from'
-    ? [sentence('sensitivity.teamHistoryFrom', { season: warning.season })]
-    : [];
-}
 
 /** The summary line: the profiles by verdict level, those below the case threshold, and the research types not covered (IHM-23). */
 function summaryOf(lines: readonly BlockLine[]): string {
@@ -167,6 +131,11 @@ function belowThreshold(profile: ProfileDetail, context: LineContext): ReactNode
   const { values, trend } = profile;
   const k = formatCount(values.tally.validCount);
   const n = formatCount(values.validCaseThreshold);
+  const trendTitle = createElement(
+    context.trendHeading,
+    { className: 'font-semibold first-letter:uppercase' },
+    sentence('sensitivity.generalTrendTitle'),
+  );
   return (
     <>
       <p className="font-semibold first-letter:uppercase">
@@ -176,9 +145,7 @@ function belowThreshold(profile: ProfileDetail, context: LineContext): ReactNode
       {originsOf(values)}
       {trend !== null && (
         <div className="flex flex-col gap-1 rounded-lg border border-line p-3">
-          <h4 className="font-semibold first-letter:uppercase">
-            {sentence('sensitivity.generalTrendTitle')}
-          </h4>
+          {trendTitle}
           {verdictOf(trend.values, context)}
           {meanGapOf(trend.values, context)}
           <p className="text-sm text-ink-muted">{sentence('sensitivity.generalTrendReminder')}</p>
@@ -226,10 +193,9 @@ function noProfile(entry: TypeCoverageEntry | undefined, timeZone: string): Reac
   return <p className="first-letter:uppercase">{sentence('interface.noEventOfType', { date })}</p>;
 }
 
-/** The warnings of a line, its coverage's first, then its calendar mentions. */
+/** The warnings of a line, in a list while there are some (IHM-23, SEN-46). */
 function warningsOf({ profile, coverage: entry }: BlockLine): ReactNode {
-  const mentions = (profile?.warnings ?? []).flatMap((warning) => calendarMention(warning));
-  const texts = [...coverageWarnings(entry), ...mentions];
+  const texts = lineWarnings(profile?.warnings ?? [], entry);
   return texts.length === 0 ? null : (
     <ul className="flex flex-col gap-1 text-sm">
       {texts.map((text) => (
@@ -290,11 +256,10 @@ function profileParts(line: ProfiledLine, context: LineContext): ReactNode {
 function lineItem(line: BlockLine, context: LineContext): ReactElement {
   const { profile } = line;
   const id = `profiles-block-${line.typeId}`;
+  const heading = { id, className: 'text-base font-semibold' };
   return (
     <li key={id} aria-labelledby={id} className="flex flex-col gap-2 border-t border-line pt-4">
-      <h3 id={id} className="text-base font-semibold">
-        {line.typeName}
-      </h3>
+      {createElement(context.lineHeading, heading, line.typeName)}
       {profile === null ? (
         <>
           {noProfile(line.coverage, context.timeZone)}
@@ -326,49 +291,62 @@ async function blockData(db: Database, playerId: string) {
   });
   const shown = types.filter((type) => !archivedTypeIds.has(type.id));
   const archivedTypes = archived.map((line) => ({ id: line.eventTypeId, name: line.typeName }));
-  const context: LineContext = { refusals, timeZone, isShownBefore: firstLabels() };
+  const shared = { refusals, timeZone, isShownBefore: firstLabels() };
+  const context: LineContext = { ...shared, lineHeading: 'h3', trendHeading: 'h4' };
+  const archivedContext: LineContext = { ...shared, lineHeading: 'h4', trendHeading: 'h5' };
   return {
+    hasValidatedType: types.length > 0,
     lines: await Promise.all(shown.map(async (type) => lineOf(type))),
     archived: await Promise.all(archivedTypes.map(async (type) => lineOf(type))),
     context,
+    archivedContext,
   };
 }
 
 /**
  * The profiles block of the player page (IHM-23, IHM-45, IHM-46, SEN-19, SEN-31,
- * SEN-46, CL-JOU-23, CL-SEN-03, CL-SEN-22): a summary line, then one line per validated
- * type in the order of the taxonomy, whatever its verdict, with the verdict, the mean
+ * SEN-46, CL-JOU-23, CL-SEN-03, CL-SEN-13, CL-SEN-22): a summary line, even when every
+ * profile is archived, or the empty state while no type is validated; then one line per
+ * validated type in the order of the taxonomy, whatever its verdict, with the verdict, the mean
  * gap with its range, the valid cases split by origin and the profile confidence, or,
  * below the case threshold, "inconclusive for this player" and the type's general trend
- * under its own title; the coverage warnings of a research type and the mentions of a
- * calendar-derived one; and the archived profiles apart, each marked archived.
+ * under its own title; the coverage warnings of a research type, the mentions of a
+ * calendar-derived one and the switched-off criterion of either; and the archived profiles
+ * apart, each marked archived, under a heading one level lower.
  */
 export async function ProfilesBlock({
   playerId,
 }: Readonly<{ playerId: string }>): Promise<ReactNode> {
+  if (!isUuid(playerId)) {
+    // A malformed identifier names no player, and would make Postgres throw.
+    return null;
+  }
   const database = await getDb();
   if (!database.ok) {
     throw new Error(`The profiles cannot be read: ${database.error.kind}.`);
   }
-  const { lines, archived, context } = await blockData(database.db, playerId);
+  const data = await blockData(database.db, playerId);
+  const { lines, archived, context, archivedContext } = data;
   return (
     <Card title={sentence('interface.profiles')}>
-      {lines.length === 0 ? (
+      {data.hasValidatedType ? (
+        <p>{summaryOf(lines)}</p>
+      ) : (
         <EmptyState
           title={sentence('interface.noValidatedType')}
           reason={sentence('backtests.noRequestPossible')}
           headingLevel="h3"
         />
-      ) : (
-        <>
-          <p>{summaryOf(lines)}</p>
-          <ul className="flex flex-col gap-4">{lines.map((line) => lineItem(line, context))}</ul>
-        </>
+      )}
+      {lines.length > 0 && (
+        <ul className="flex flex-col gap-4">{lines.map((line) => lineItem(line, context))}</ul>
       )}
       {archived.length > 0 && (
         <>
           <h3 className="text-lg font-semibold">{sentence('sensitivity.archived')}</h3>
-          <ul className="flex flex-col gap-4">{archived.map((line) => lineItem(line, context))}</ul>
+          <ul className="flex flex-col gap-4">
+            {archived.map((line) => lineItem(line, archivedContext))}
+          </ul>
         </>
       )}
     </Card>

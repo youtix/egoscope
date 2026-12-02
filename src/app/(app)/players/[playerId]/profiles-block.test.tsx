@@ -505,7 +505,9 @@ describe('ProfilesBlock', () => {
       ['Trade rumor', 'Birthday game'],
       [trend],
     ]);
-    expect(screen.getAllByRole('list')).toHaveLength(1);
+    const lists = screen.getAllByRole('list');
+    const empty = lists.filter((list) => within(list).queryAllByRole('listitem').length === 0);
+    expect(empty).toStrictEqual([]);
   });
 
   it('[IHM-48] [SEN-36] says that a calculation is under way, with the date of the last complete values', async () => {
