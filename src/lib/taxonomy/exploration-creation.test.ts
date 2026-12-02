@@ -7,6 +7,7 @@ import {
   drafts,
   eventTypes,
   journalEntries,
+  parameterOverrides,
   typeIllustrationSources,
 } from '@/lib/db';
 import { discardDraft } from '@/lib/drafts';
@@ -36,6 +37,14 @@ const THREE_TYPES = responseOf([FEUD, STANDOFF, BENCHING]);
 /** `type` with the illustration sources given, under the key of the format. */
 const withSources = (type: object, sources: readonly object[]): object =>
   Object.fromEntries([...Object.entries(type), ['illustration_sources', sources]]);
+// The smallest value of imports.maxPastedTextMegabytes, and its size in UTF-8 bytes.
+const SMALLEST_PASTED_MEGABYTES = 0.5;
+const SMALLEST_PASTED_BYTES = 500_000;
+/** The three types after the spaces that make the response `bytes` long in UTF-8. */
+const threeTypesOfSize = (bytes: number): string =>
+  ' '.repeat(bytes - new TextEncoder().encode(THREE_TYPES).length) + THREE_TYPES;
+/** The link of an illustration source that a type held before the exploration. */
+const olderUrl = (position: number): string => `https://www.example.net/older-${String(position)}`;
 const heldLock = z.object({ classid: z.string(), objid: z.string(), objsubid: z.number() });
 const heldLocks = z.object({ rows: z.array(heldLock) });
 
@@ -110,6 +119,20 @@ describe('createFromExploration', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .from(typeIllustrationSources)
       .where(eq(typeIllustrationSources.eventTypeId, id))
       .orderBy(typeIllustrationSources.position);
+  async function positionsOf(id: string) {
+    const sources = await sourcesOf(id);
+    return sources.map(({ position, url }) => [position, url]);
+  }
+  /** Gives the type `id` the sources 1 to `total`, as if stored before the exploration. */
+  const insertOlderSources = async (id: string, total: number) =>
+    db.insert(typeIllustrationSources).values(
+      Array.from({ length: total }, (_, index) => ({
+        eventTypeId: id,
+        position: index + 1,
+        url: olderUrl(index + 1),
+        publicationDateOn: '2026-10-01',
+      })),
+    );
   const savesOf = async (id: string) =>
     db
       .select({ total: count() })
@@ -274,12 +297,9 @@ describe('createFromExploration', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[TAX-03] [TAX-17] copies the elements picked in targeted mode into the proposal through editProposal, keeping the rest of its sheet, the picked sources after its own', async () => {
     const target = await proposal(FULL_SHEET);
-    await db.insert(typeIllustrationSources).values({
-      eventTypeId: target.id,
-      position: 1,
-      url: 'https://www.example.net/older',
-      publicationDateOn: '2026-10-01',
-    });
+    const other = await proposal({ name: 'Trade request' });
+    await insertOlderSources(target.id, 1);
+    await insertOlderSources(other.id, 4);
     await saveDraft(null);
     await saveDraft(target.id);
 
@@ -302,13 +322,59 @@ describe('createFromExploration', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       rowVersion: 2,
     });
     expect(await savesOf(target.id)).toStrictEqual([{ total: 2 }]);
-    const sources = await sourcesOf(target.id);
-    expect(sources.map(({ position, url }) => [position, url])).toStrictEqual([
-      [1, 'https://www.example.net/older'],
+    expect(await positionsOf(target.id)).toStrictEqual([
+      [1, olderUrl(1)],
       [2, TIMED_URL],
       [3, FRENCH.url],
     ]);
     expect(await draftTargets()).toStrictEqual([null]);
+  });
+
+  it('[TAX-03] [CL-TAX-16] [CL-TAX-20] numbers the sources of a ticked type from 1 whatever another type holds, and keeps its known-in-advance mark', async () => {
+    const other = await proposal({ name: 'Trade request' });
+    await insertOlderSources(other.id, 2);
+    // The standoff as a type known in advance, its key written as the format writes it.
+    const known = Object.fromEntries([...Object.entries(STANDOFF), ['known_in_advance', true]]);
+    const announced = withSources(known, [TIMED, FRENCH]);
+
+    await tick(responseOf([announced]), 1);
+
+    expect(await typeOf('contract-standoff')).toMatchObject({
+      name: STANDOFF.name,
+      knownInAdvance: true,
+      origin: 'exploration',
+    });
+    expect(await positionsOf('contract-standoff')).toStrictEqual([
+      [1, TIMED_URL],
+      [2, FRENCH.url],
+    ]);
+    expect(await positionsOf(other.id)).toStrictEqual([
+      [1, olderUrl(1)],
+      [2, olderUrl(2)],
+    ]);
+  });
+
+  it('[IMP-02] [CL-TAX-04] [CA-TAX-08] refuses a response over the overridden imports.maxPastedTextMegabytes, creating nothing and keeping the draft', async () => {
+    await saveDraft(null);
+    await db.insert(parameterOverrides).values({
+      parameterKey: 'imports.maxPastedTextMegabytes',
+      value: SMALLEST_PASTED_MEGABYTES,
+      changedAt: new Date(START),
+    });
+
+    const over = await tick(threeTypesOfSize(SMALLEST_PASTED_BYTES + 1), 1);
+    const afterOver = [await typeCount(), await draftTargets()];
+    const atLimit = await tick(threeTypesOfSize(SMALLEST_PASTED_BYTES), 1);
+
+    expect(over).toStrictEqual({
+      ok: false,
+      error: {
+        kind: 'text_too_large',
+        message: 'The pasted text is 0.51 MB, over the 0.5 MB limit.',
+      },
+    });
+    expect(afterOver).toStrictEqual([0, [null]]);
+    expect([atLimit.ok, await typeCount(), await draftTargets()]).toStrictEqual([true, 1, []]);
   });
 
   it('[TAX-17] fills a bare proposal with the picked name and difficulty, a later pick winning, and leaves a proposal of which nothing is picked untouched', async () => {
@@ -376,6 +442,7 @@ describe('createFromExploration', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await pick(target.id, [{ element: 'definition', position: 4 }]),
       await pick('gone', [{ element: 'definition', position: 1 }]),
       await pick('media-storm', [{ element: 'definition', position: 1 }]),
+      await pick('media-storm', [{ element: 'illustrationSources', position: 1 }]),
       await pick(target.id, [{ element: 'definition', position: 1 }], 2),
     ];
 
@@ -388,8 +455,10 @@ describe('createFromExploration', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { kind: 'not_in_response', position: 4 },
       { kind: 'no_longer_exists' },
       { kind: 'not_proposed', status: 'validated' },
+      { kind: 'not_proposed', status: 'validated' },
       { kind: 'changed_elsewhere', current: target },
     ]);
     expect(await typeCount()).toBe(2);
+    expect(await sourcesOf('media-storm')).toStrictEqual([]);
   });
 });

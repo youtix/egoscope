@@ -25,6 +25,9 @@ const START = toEpochMs(Date.UTC(2026, 10, 26, 9, 0));
 const CREATED_AT = new Date(START);
 // The default of imports.maxPastedTextMegabytes.
 const MAX_PASTED_MEGABYTES = 2;
+// The smallest value of imports.maxPastedTextMegabytes, and its size in UTF-8 bytes.
+const SMALLEST_PASTED_MEGABYTES = 0.5;
+const SMALLEST_PASTED_BYTES = 500_000;
 const MEDIA_STORM_DEFINITION = 'Wide coverage of one player by the press in a short time.';
 const { feud: FEUD, standoff: STANDOFF, benching: BENCHING } = fixture.types;
 const SOURCES = fixture.sources;
@@ -36,6 +39,9 @@ const responseOf = (types: readonly object[]): string =>
 const withSources = (type: object, sources: readonly object[]): object =>
   Object.fromEntries([...Object.entries(type), ['illustration_sources', sources]]);
 const THREE_TYPES = responseOf([FEUD, STANDOFF, BENCHING]);
+/** The three types after the spaces that make the response `bytes` long in UTF-8. */
+const threeTypesOfSize = (bytes: number): string =>
+  ' '.repeat(bytes - new TextEncoder().encode(THREE_TYPES).length) + THREE_TYPES;
 
 /** The lines of point 5 of a prompt, the existing types. */
 const existingTypes = (prompt: string): readonly string[] =>
@@ -129,12 +135,18 @@ describe('the exploration prompt and preview', { timeout: DATABASE_TEST_TIMEOUT_
         createdAt: CREATED_AT,
       });
 
-      const lines = existingTypes(await prompt({ mode: 'general' }));
+      const general = await prompt({ mode: 'general' });
 
-      expect([lines[2], lines.at(-1)]).toStrictEqual([
+      expect(existingTypes(general)).toStrictEqual([
+        '5. EXISTING TYPES',
+        '5.1 Validated types, by name and definition:',
         `- Player's birthday: ${MEDIA_STORM_DEFINITION}`,
+        '5.2 Pending proposals, not to propose again: none.',
+        '5.3 Rejected types, not to propose again, with their rejection reason: none.',
+        '5.4 Withdrawn types, not to propose again:',
         `- First game against a former team: ${MEDIA_STORM_DEFINITION}`,
       ]);
+      expect(general).not.toContain('Too few games.');
     });
 
     it('[TAX-16] targets a trimmed idea, or a proposed type by its current name and definition, which stays not to propose again', async () => {
@@ -365,6 +377,31 @@ describe('the exploration prompt and preview', { timeout: DATABASE_TEST_TIMEOUT_
       expect(overridden?.warnings.slice(0, 2)).toStrictEqual([
         { kind: 'source_dropped', position: 3, cause: 'disallowed_domain' },
         { kind: 'source_dropped', position: 4, cause: 'home_page' },
+      ]);
+    });
+
+    it('[IMP-02] [CL-TAX-04] bounds the whole response by imports.maxPastedTextMegabytes, an override included', async () => {
+      const atLimit = threeTypesOfSize(SMALLEST_PASTED_BYTES);
+      const over = threeTypesOfSize(SMALLEST_PASTED_BYTES + 1);
+      const typeCountOf = async (text: string) => {
+        const preview = await previewExplorationResponse(db, text);
+        return preview.ok ? preview.value.proposedTypes.length : preview.error;
+      };
+
+      const byDefault = await typeCountOf(over);
+      await db.insert(parameterOverrides).values({
+        parameterKey: 'imports.maxPastedTextMegabytes',
+        value: SMALLEST_PASTED_MEGABYTES,
+        changedAt: CREATED_AT,
+      });
+
+      expect([byDefault, await typeCountOf(atLimit), await typeCountOf(over)]).toStrictEqual([
+        3,
+        3,
+        {
+          kind: 'text_too_large',
+          message: 'The pasted text is 0.51 MB, over the 0.5 MB limit.',
+        },
       ]);
     });
   });
