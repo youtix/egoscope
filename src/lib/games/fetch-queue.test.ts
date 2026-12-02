@@ -31,6 +31,13 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
+// The run of the statistics fetch that reads the queue, started when it was due.
+const RUNNING = {
+  trigger: 'scheduled',
+  dueAt: new Date(NOW),
+  startedAt: new Date(NOW),
+  passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
+} as const;
 const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 26));
 const FAR = toEpochMs(NOW + 3 * DAY);
 // The wake plan a pass left: only the purge is due, three days later.
@@ -105,7 +112,7 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     calls = [];
     const runs = await db
       .insert(taskRuns)
-      .values({ taskKey: 'statistics-fetch', trigger: 'scheduled', dueAt: new Date(NOW) })
+      .values({ taskKey: 'statistics-fetch', ...RUNNING })
       .returning({ id: taskRuns.id });
     taskRunId = runs[0]?.id ?? 0;
   }, DATABASE_TEST_TIMEOUT_MS);
