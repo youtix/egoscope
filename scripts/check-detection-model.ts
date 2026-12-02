@@ -66,10 +66,7 @@ type Sample = Readonly<{
 type UnusablePart = Extract<CheckedPart, Readonly<{ kind: 'unusable' }>>;
 
 /** What the check of one article found, and the lines that say it. */
-type ArticleCheck = Readonly<{ articleId: string; isMatch: boolean; lines: readonly string[] }>;
-
-/** What the whole check found: whether every article was classified as expected, and the lines to print. */
-export type ModelCheck = Readonly<{ isPassed: boolean; lines: readonly string[] }>;
+type ArticleCheck = Readonly<{ isMatch: boolean; lines: readonly string[] }>;
 
 const SAMPLES: readonly Sample[] = samples;
 
@@ -193,7 +190,6 @@ function answeredCheck(
   });
   const isMatch = players.every((player) => player.isMatch);
   return {
-    articleId: sample.id,
     isMatch,
     lines: [
       `  answered by ${answer.provider}, model ${answer.model}`,
@@ -225,7 +221,6 @@ async function checkArticle(model: LanguageModel, sample: Sample): Promise<Artic
   const check = classification.ok
     ? answeredCheck(sample, classification.value, classification.answer)
     : {
-        articleId: sample.id,
         isMatch: false,
         lines: [
           `  ✖ no usable answer (${classification.error.kind})`,
@@ -237,26 +232,37 @@ async function checkArticle(model: LanguageModel, sample: Sample): Promise<Artic
 
 /**
  * Sends each sample article, one after the other, through `model` and compares the facts
- * obtained with the facts expected (CA-DET-11, DET-19): passed when every article got a
- * usable answer with exactly its expected facts, each validated-type fact by its type and
- * its novelty; the lines say, per article, who answered, what was expected and obtained,
- * or why no answer was usable, then the articles that failed.
+ * obtained with the facts expected (CA-DET-11, DET-19), printing with `print`, per article,
+ * who answered, what was expected and what was obtained, or why no answer was usable, then
+ * the articles that failed. Its exit code is 0 when every article got a usable answer with
+ * exactly its expected facts, each validated-type fact by its type and its novelty, and 1
+ * otherwise.
  */
-export async function checkDetectionModel(model: LanguageModel): Promise<ModelCheck> {
-  const checks: ArticleCheck[] = [];
+export async function checkDetectionModel(
+  model: LanguageModel,
+  print: (line: string) => void,
+): Promise<number> {
+  const failed: string[] = [];
   for (const sample of SAMPLES) {
     // One call at a time, within the providers' minute limits.
-    checks.push(await checkArticle(model, sample));
+    const check = await checkArticle(model, sample);
+    for (const line of check.lines) {
+      print(line);
+    }
+    if (!check.isMatch) {
+      failed.push(sample.id);
+    }
   }
-  const failed = checks.filter((check) => !check.isMatch).map((check) => check.articleId);
-  const verdict =
-    failed.length === 0
-      ? `✔ check-detection-model: the ${String(SAMPLES.length)} sample articles were classified as expected.`
-      : `✖ check-detection-model: ${String(failed.length)} of ${String(SAMPLES.length)} sample articles were not classified as expected: ${failed.join(', ')}.`;
-  return {
-    isPassed: failed.length === 0,
-    lines: [...checks.flatMap((check) => check.lines), verdict],
-  };
+  if (failed.length === 0) {
+    print(
+      `✔ check-detection-model: the ${String(SAMPLES.length)} sample articles were classified as expected.`,
+    );
+    return 0;
+  }
+  print(
+    `✖ check-detection-model: ${String(failed.length)} of ${String(SAMPLES.length)} sample articles were not classified as expected: ${failed.join(', ')}.`,
+  );
+  return 1;
 }
 
 async function main(): Promise<number> {
@@ -267,9 +273,9 @@ async function main(): Promise<number> {
     );
     return 1;
   }
-  const check = await checkDetectionModel(access.model);
-  console.info(check.lines.join('\n'));
-  return check.isPassed ? 0 : 1;
+  return checkDetectionModel(access.model, (line) => {
+    console.info(line);
+  });
 }
 
 if (import.meta.main) {

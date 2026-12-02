@@ -58,6 +58,17 @@ function answeringModel(changedArticle: string | null = null): Readonly<{
   return { model: createChain([provider]), received };
 }
 
+/** Runs the check on `model`: its exit code, and the lines it printed. */
+async function run(
+  model: LanguageModel,
+): Promise<Readonly<{ code: number; lines: readonly string[] }>> {
+  const lines: string[] = [];
+  const code = await checkDetectionModel(model, (line) => {
+    lines.push(line);
+  });
+  return { code, lines };
+}
+
 /** The `count` lines of the article whose header is `header`, header included. */
 function articleLines(lines: readonly string[], header: string, count: number): readonly string[] {
   const at = lines.indexOf(header);
@@ -75,9 +86,9 @@ describe('the check of the detection model', () => {
   it('[CA-DET-11] passes when the model classifies each sample article as expected, the 40-point game changing nothing', async () => {
     const { model } = answeringModel();
 
-    const check = await checkDetectionModel(model);
+    const check = await run(model);
 
-    expect(check.isPassed).toBe(true);
+    expect(check.code).toBe(0);
     expect(check.lines).toStrictEqual([
       CRITICISM,
       '  answered by workersAi, model check-model',
@@ -106,7 +117,7 @@ describe('the check of the detection model', () => {
   it('sends each sample article alone, in order, with the instructions and the answer schema', async () => {
     const { model, received } = answeringModel();
 
-    await checkDetectionModel(model);
+    await run(model);
 
     expect(received.map((request) => request.articles.map(({ id }) => id))).toStrictEqual([
       ['criticism'],
@@ -129,7 +140,7 @@ describe('the check of the detection model', () => {
   it('sends the candidate sheets as validated types, the calendar-derived ones as calendar types, and the article with its players', async () => {
     const { model, received } = answeringModel();
 
-    await checkDetectionModel(model);
+    await run(model);
 
     const sent: unknown = JSON.parse(received[0]?.articles[0]?.text ?? '');
     expect(sent).toHaveProperty('instructions_version', '1.0');
@@ -153,9 +164,9 @@ describe('the check of the detection model', () => {
   it('[CA-DET-11] fails and names the article when the model judges the article with the 40-point game differently', async () => {
     const { model } = answeringModel('criticism-then-40-points');
 
-    const check = await checkDetectionModel(model);
+    const check = await run(model);
 
-    expect(check.isPassed).toBe(false);
+    expect(check.code).toBe(1);
     expect(articleLines(check.lines, PAIR, 5)).toStrictEqual([
       PAIR,
       '  answered by workersAi, model check-model',
@@ -171,9 +182,9 @@ describe('the check of the detection model', () => {
   it('counts a fact of the expected type but another novelty as a mismatch', async () => {
     const { model } = answeringModel('criticism');
 
-    const check = await checkDetectionModel(model);
+    const check = await run(model);
 
-    expect(check.isPassed).toBe(false);
+    expect(check.code).toBe(1);
     expect(articleLines(check.lines, CRITICISM, 5).slice(3)).toStrictEqual([
       '  player-a obtained: public-humiliation (old_fact)',
       '  ✖ not as expected',
@@ -183,9 +194,9 @@ describe('the check of the detection model', () => {
   it('counts a fact of no validated type as a mismatch', async () => {
     const { model } = answeringModel('team-criticism');
 
-    const check = await checkDetectionModel(model);
+    const check = await run(model);
 
-    expect(check.isPassed).toBe(false);
+    expect(check.code).toBe(1);
     expect(articleLines(check.lines, TEAM, 5).slice(3)).toStrictEqual([
       '  player-b obtained: new_type',
       '  ✖ not as expected',
@@ -199,9 +210,9 @@ describe('the check of the detection model', () => {
     const fake = createFakeLanguageModel();
     fake.setFallback(true);
 
-    const check = await checkDetectionModel(createChain(fake.providers()));
+    const check = await run(createChain(fake.providers()));
 
-    expect(check.isPassed).toBe(false);
+    expect(check.code).toBe(1);
     expect(articleLines(check.lines, CRITICISM, 4)).toStrictEqual([
       CRITICISM,
       '  ✖ no usable answer (attempts_exhausted)',
@@ -215,7 +226,7 @@ describe('the check of the detection model', () => {
     const fake = createFakeLanguageModel();
     fake.primary.failNext({ kind: 'unavailable' });
 
-    const check = await checkDetectionModel(createChain(fake.providers()));
+    const check = await run(createChain(fake.providers()));
 
     expect(articleLines(check.lines, CRITICISM, 4)).toStrictEqual([
       CRITICISM,
@@ -228,7 +239,7 @@ describe('the check of the detection model', () => {
   it('says why an answer about a player the request did not send is unusable', async () => {
     const { model } = answeringModel('game-recap');
 
-    const check = await checkDetectionModel(model);
+    const check = await run(model);
 
     expect(articleLines(check.lines, RECAP, 4)).toStrictEqual([
       RECAP,
