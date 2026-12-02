@@ -43,20 +43,22 @@ type BeatCall = Readonly<{ run: number; at: number; passAt: number }>;
 
 // The sequences that one run of the postponement property tries.
 const BEAT_SEQUENCES = 30;
-// The purge every ten minutes from 04:00 to 04:50 in Paris, 03:00 to 03:50 UTC, and its
+// The purge every twenty minutes from 04:00 to 04:40 in Paris, 03:00 to 03:40 UTC, and its
 // occurrences from the last one of the 23rd, the latest that has come at 02:55 on the 24th.
-const EVERY_TEN_MINUTES = ['04:00', '04:10', '04:20', '04:30', '04:40', '04:50'];
+// Twenty minutes apart, an occurrence often comes before a pass in which the owner asks for a
+// run, and the next pass before the next occurrence.
+const EVERY_TWENTY_MINUTES = ['04:00', '04:20', '04:40'];
 const OCCURRENCES: readonly number[] = [
-  nov(23, 3, 50),
-  ...[0, 10, 20, 30, 40, 50].map((minute) => utc(3, minute)),
+  nov(23, 3, 40),
+  ...[0, 20, 40].map((minute) => utc(3, minute)),
 ];
 /** The purge's latest occurrence at `at`. */
 const latestAt = (at: number) => Math.max(...OCCURRENCES.filter((due) => due <= at));
-// Up to eight passes one to fifteen minutes apart from 02:55: two hours at most, inside the
-// margin of 03:00, so that no occurrence is missed.
+// Up to eight passes one to ten minutes apart from 02:55, each over within five minutes: the
+// last one by 04:50, before the margin of 03:00 ends, so that no occurrence is missed.
 const anyBeats = fc.array(
   fc.record({
-    minutes: fc.integer({ min: 1, max: 15 }),
+    minutes: fc.integer({ min: 1, max: 10 }),
     isAsked: fc.boolean(),
     isLong: fc.boolean(),
   }),
@@ -75,7 +77,7 @@ async function playBeats(db: Database, api: Api, beats: readonly Beat[]) {
   let beat = { passAt: clock.now(), isLong: false };
   const purge: ScheduledTask = {
     key: 'purge',
-    schedules: [{ kind: 'daily', times: () => EVERY_TEN_MINUTES }],
+    schedules: [{ kind: 'daily', times: () => EVERY_TWENTY_MINUTES }],
     run: async ({ runId, cursor }) => {
       await Promise.resolve();
       calls.push({ run: runId, at: clock.now(), passAt: beat.passAt });
