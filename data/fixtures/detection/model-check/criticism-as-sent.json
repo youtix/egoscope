@@ -1,0 +1,15 @@
+{
+  "article_id": "criticism",
+  "title": "Owls coach says Malcove is overrated",
+  "excerpt": "Before Wednesday's game against the Portside Comets, the head coach of the Ridgeline Owls told reporters that Dorian Malcove is overrated and would not start for a contender. The Comets forward did not respond.",
+  "outlet": "Harbor City Ledger",
+  "published_at": "2026-03-03T18:30:00-05:00",
+  "published_precision": "exact",
+  "players": [
+    {
+      "player_id": "player-a",
+      "names": ["Dorian Malcove", "Malcove"],
+      "events": []
+    }
+  ]
+}

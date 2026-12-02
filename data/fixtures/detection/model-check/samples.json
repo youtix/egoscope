@@ -1,0 +1,66 @@
+[
+  {
+    "id": "criticism",
+    "title": "Owls coach says Malcove is overrated",
+    "excerpt": "Before Wednesday's game against the Portside Comets, the head coach of the Ridgeline Owls told reporters that Dorian Malcove is overrated and would not start for a contender. The Comets forward did not respond.",
+    "outlet": "Harbor City Ledger",
+    "publishedAt": 1772580600000,
+    "outletOffsetMinutes": -300,
+    "players": [
+      {
+        "id": "player-a",
+        "displayName": "Dorian Malcove",
+        "variants": ["Malcove"],
+        "expected": [{ "type": "public-humiliation", "novelty": "new_fact" }]
+      }
+    ]
+  },
+  {
+    "id": "criticism-then-40-points",
+    "title": "Malcove scores 40 after Owls coach calls him overrated",
+    "excerpt": "On Tuesday, the head coach of the Ridgeline Owls told reporters that Dorian Malcove is overrated and would not start for a contender. Malcove then scored 40 points in the Portside Comets' win over the Owls on Wednesday night.",
+    "outlet": "Northfield Sports Wire",
+    "publishedAt": 1772684100000,
+    "outletOffsetMinutes": -300,
+    "players": [
+      {
+        "id": "player-a",
+        "displayName": "Dorian Malcove",
+        "variants": ["Malcove"],
+        "expected": [{ "type": "public-humiliation", "novelty": "new_fact" }]
+      }
+    ]
+  },
+  {
+    "id": "team-criticism",
+    "title": "Owls coach calls the Comets the softest team in the league",
+    "excerpt": "The head coach of the Ridgeline Owls said the Portside Comets are the softest team in the league and fold under pressure as a group. He named no player. Teodor Quillam and the Comets host the Owls again on Friday.",
+    "outlet": "Coastline Hoops Report",
+    "publishedAt": 1772816400000,
+    "outletOffsetMinutes": -300,
+    "players": [
+      {
+        "id": "player-b",
+        "displayName": "Teodor Quillam",
+        "variants": ["Quillam", "Teo"],
+        "expected": []
+      }
+    ]
+  },
+  {
+    "id": "game-recap",
+    "title": "Quillam's late three lifts the Comets past the Owls",
+    "excerpt": "Teodor Quillam hit a three-pointer with eight seconds left as the Portside Comets beat the Ridgeline Owls 108-105 on Friday. Quillam finished with 22 points and seven assists.",
+    "outlet": "Northfield Sports Wire",
+    "publishedAt": 1772855100000,
+    "outletOffsetMinutes": -300,
+    "players": [
+      {
+        "id": "player-b",
+        "displayName": "Teodor Quillam",
+        "variants": ["Quillam", "Teo"],
+        "expected": []
+      }
+    ]
+  }
+]
