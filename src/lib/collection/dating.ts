@@ -65,9 +65,16 @@ const EARLIEST_ZONE = 'Etc/GMT-14';
 const LAST_MILLISECOND = 1;
 // A language tag names its language first, before a region or a script: `en-US`, `fr_CA`.
 const SUBTAG_SEPARATOR = /[-_]/u;
+// The standards say `en` and `fr`, but a feed that writes the three-letter code (`eng`;
+// `fra` and `fre`, the terminologic and bibliographic codes of French, ISO 639-2) would
+// lose every item, counted as an unsupported language and told to no one (COL-17).
+// The match is on the whole primary subtag: `engl` and `english` stay unsupported.
 const SUPPORTED_LANGUAGES: ReadonlyMap<string, Language> = new Map([
   ['en', 'en'],
+  ['eng', 'en'],
   ['fr', 'fr'],
+  ['fra', 'fr'],
+  ['fre', 'fr'],
 ]);
 
 const isBlank = (text: string | null): boolean => text === null || text.trim() === '';
@@ -82,8 +89,10 @@ function supportedLanguage(tag: string): Language | undefined {
  * Checks a feed item before it is dated: an item without a link or a title is
  * `incomplete` (COL-18); otherwise its language is the one it declares, else its
  * source's (COL-17), and an item declared in a language other than English or French
- * is `unsupported_language`. A tag counts by its primary subtag (`en-US` is `en`);
- * nothing detects the language of the text (CL-COL-11). Both are counted, not stored.
+ * is `unsupported_language`. A tag counts by its primary subtag (`en-US` is `en`), in
+ * any letter case; the three-letter codes `eng` (English) and `fra` and `fre` (French)
+ * count as `en` and `fr`, and the language kept is always `en` or `fr`. Nothing detects
+ * the language of the text (CL-COL-11). Both are counted, not stored.
  */
 export function checkItem(
   item: Pick<FeedItem, 'link' | 'title' | 'language'>,
@@ -138,7 +147,7 @@ function cautiousInstant(
 
 /**
  * The earliest instant compatible with an item's date, which decides a date anomaly
- * (CL-COL-03): an instant with its offset as it is; for a date alone, 00:00 of that
+ * (COL-22, CL-COL-03): an instant with its offset as it is; for a date alone, 00:00 of that
  * date; for a wall time, its first occurrence; the last two in the outlet's zone when
  * the source declares one, otherwise at UTC+14, where a day starts the earliest.
  */
