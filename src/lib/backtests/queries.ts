@@ -151,28 +151,31 @@ const isCopied = <Row extends Readonly<{ lastCopiedAt: Date | null }>>(
  * The request in progress, the one to do whose prompt was copied most recently, with the
  * number of the other copied requests to do (IHM-40, CL-IHM-13, CL-BKT-12); nothing when
  * no request to do was copied, or while the owner hid the banner with "Later" and no prompt
- * was copied since. Read from the stored copy time, so that every device shows the same.
+ * of any request, to do or not, was copied since (the next copy of any request shows it again). Read from the stored copy time, so that every device shows the same.
  */
 export async function inProgress(db: Reader): Promise<InProgress | null> {
   const rows = await db
     .select({
       id: backtestRequests.id,
       reference: backtestRequests.reference,
+      status: backtestRequests.status,
       lastCopiedAt: backtestRequests.lastCopiedAt,
       playerId: followedPlayers.id,
       playerName: followedPlayers.displayName,
     })
     .from(backtestRequests)
     .innerJoin(followedPlayers, eq(followedPlayers.id, backtestRequests.playerId))
-    .where(eq(backtestRequests.status, 'to_do'))
     .orderBy(desc(backtestRequests.lastCopiedAt), desc(backtestRequests.id));
-  const [latest, ...others] = rows.filter(isCopied);
+  const copied = rows.filter(isCopied);
+  const [latest, ...others] = copied.filter(({ status }) => status === 'to_do');
   if (latest === undefined) {
     return null;
   }
   const lastCopiedAt = instant(latest.lastCopiedAt);
   const { value: hiddenAt } = await getUiSetting(db, 'inProgressBannerHiddenAt');
-  if (hiddenAt !== null && lastCopiedAt <= hiddenAt) {
+  // The next copy of any request ends the hide, even of one that has left the to-do list.
+  const latestOfAny = Math.max(...copied.map((row) => row.lastCopiedAt.getTime()));
+  if (hiddenAt !== null && latestOfAny <= hiddenAt) {
     return null;
   }
   return {

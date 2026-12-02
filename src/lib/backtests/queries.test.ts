@@ -1,11 +1,12 @@
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, gt, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { backtestRequests, createTestDatabase } from '@/lib/db';
+import { backtestRequests, createTestDatabase, games, teamSourceRefs } from '@/lib/db';
 import { setParam, setUiSetting } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertEventType,
+  insertLeagueSeason,
   insertPlayer,
   insertRequest,
   leaguePlayerId,
@@ -38,6 +39,63 @@ const playerRequest = (row: RequestRow, status: RequestRow['status'], ageMs: num
   status,
   createdAt: NOW - ageMs,
 });
+
+/** The team of the league that the source names `ref`. */
+async function teamIdOf(db: Database, ref: string): Promise<number> {
+  const [team] = await db
+    .select({ id: teamSourceRefs.teamId })
+    .from(teamSourceRefs)
+    .where(eq(teamSourceRefs.sourceTeamRef, ref));
+  if (team === undefined) {
+    throw new Error(`The team ${ref} is missing from the league`);
+  }
+  return team.id;
+}
+
+/** The first game of the league's team `ref` that is scheduled after now. */
+async function nextGameOf(db: Database, ref: string) {
+  const teamId = await teamIdOf(db, ref);
+  const ofTeam = or(eq(games.homeTeamId, teamId), eq(games.awayTeamId, teamId));
+  const later = gt(games.scheduledStartAt, new Date(NOW));
+  const [game] = await db
+    .select()
+    .from(games)
+    .where(and(ofTeam, eq(games.status, 'scheduled'), later))
+    .orderBy(asc(games.scheduledStartAt))
+    .limit(1);
+  if (game === undefined) {
+    throw new Error(`The team ${ref} has no game left`);
+  }
+  return game;
+}
+
+/** Follows p01 on team 1, p02 on team 2 and p03 without a team, and asks for the requests of the lists. */
+async function leagueRequests(db: Database) {
+  await insertLeagueSeason(db, '2025-26');
+  await insertLeagueSeason(db, '2026-27');
+  await insertPlayer(db, { source: 'p01', overrides: { currentTeamId: await teamIdOf(db, '1') } });
+  await insertPlayer(db, { source: 'p02', overrides: { currentTeamId: await teamIdOf(db, '2') } });
+  await insertPlayer(db, { source: 'p03' });
+  const requests = {
+    firstOfP01: await insertRequest(db, {
+      playerId: leaguePlayerId('p01'),
+      overrides: { createdAt: ago(5 * DAY) },
+    }),
+    ofP02: await insertRequest(db, {
+      playerId: leaguePlayerId('p02'),
+      overrides: { createdAt: ago(4 * DAY) },
+    }),
+    secondOfP01: await insertRequest(db, {
+      playerId: leaguePlayerId('p01'),
+      overrides: { createdAt: ago(3 * DAY) },
+    }),
+    ofP03: await insertRequest(db, {
+      playerId: leaguePlayerId('p03'),
+      overrides: { createdAt: ago(2 * DAY) },
+    }),
+  };
+  return requests;
+}
 
 /** The identifiers of a read's requests, in its order. */
 const idsOf = (requests: readonly Readonly<{ id: number }>[]) => requests.map(({ id }) => id);
@@ -210,6 +268,79 @@ describe('the lists of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
+  describe('the last page of the list', () => {
+    it('[IHM-18] has no next page when the last page holds exactly display.listPageSize requests', async () => {
+      await db.transaction(async (tx) =>
+        setParam(tx, { key: 'display.listPageSize', value: PAGE_SIZE, expectedVersion: 0 }),
+      );
+      const written: RequestRow[] = [];
+      for (let age = 1; age <= PAGE_SIZE; age += 1) {
+        written.push(await imported('p01', age * DAY));
+      }
+
+      const exact = await list(db, NOW, { status: 'imported' });
+      const beyond = await list(db, NOW, { status: 'imported', page: 2 });
+
+      expect(idsOf(exact.requests)).toStrictEqual(idsOf(written));
+      expect(exact).toMatchObject({ page: 1, hasNextPage: false });
+      expect(beyond).toStrictEqual({ requests: [], page: 2, hasNextPage: false });
+    });
+  });
+
+  describe('the deadline of the lists', () => {
+    it('[BKT-16] [BKT-17] gives each request the next game of its own player in the to-do list and in the list by status', async () => {
+      const requests = await leagueRequests(db);
+      const [gameOfP01, gameOfP02] = [await nextGameOf(db, '1'), await nextGameOf(db, '2')];
+      const gameFor = (game: typeof gameOfP01, teamId: number) => ({
+        deadline: { kind: 'game', scheduledStartAt: game.scheduledStartAt.getTime() },
+        nextGame: {
+          gameId: game.id,
+          phase: game.phase,
+          venue: game.homeTeamId === teamId ? 'home' : 'away',
+        },
+      });
+      const expectedOfP01 = gameFor(gameOfP01, await teamIdOf(db, '1'));
+      const expectedOfP02 = gameFor(gameOfP02, await teamIdOf(db, '2'));
+      const expectedOfP03 = {
+        deadline: { kind: 'no_game_scheduled', reason: 'player_without_team' },
+        nextGame: null,
+      };
+      // The two players have different next games, so that mixing them up shows.
+      expect(gameOfP02.id).not.toBe(gameOfP01.id);
+
+      const todo = await requestsToDo(db, NOW);
+      const page = await list(db, NOW);
+
+      const expected = [
+        { id: requests.firstOfP01.id, ...expectedOfP01 },
+        { id: requests.ofP02.id, ...expectedOfP02 },
+        { id: requests.secondOfP01.id, ...expectedOfP01 },
+        { id: requests.ofP03.id, ...expectedOfP03 },
+      ];
+      expect(todo).toMatchObject(expected);
+      expect(page.requests).toMatchObject(expected.toReversed());
+    });
+
+    it('[BKT-16] gives the deadline in the lists of the requests that are not to do', async () => {
+      const requests = await leagueRequests(db);
+      const gameOfP02 = await nextGameOf(db, '2');
+      await db
+        .update(backtestRequests)
+        .set({ status: 'imported', importedAt: new Date(NOW) })
+        .where(eq(backtestRequests.id, requests.ofP02.id));
+
+      const imports = await list(db, NOW, { status: 'imported' });
+
+      expect(imports.requests).toMatchObject([
+        {
+          id: requests.ofP02.id,
+          deadline: { kind: 'game', scheduledStartAt: gameOfP02.scheduledStartAt.getTime() },
+          nextGame: { gameId: gameOfP02.id },
+        },
+      ]);
+    });
+  });
+
   describe('the request in progress', () => {
     it('[IHM-40] [CL-IHM-13] gives the request to do copied most recently with the number of the other copied ones', async () => {
       const first = await request('p01', 9 * DAY);
@@ -262,6 +393,54 @@ describe('the lists of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
       await copy(second.id, hiddenAt + 1);
       await expect(inProgress(db)).resolves.toMatchObject({ id: second.id, otherCount: 1 });
+    });
+  });
+
+  describe('the banner after a copy of a request that has left the to-do list', () => {
+    it('[IHM-40] [CL-IHM-13] shows the banner again once any request, even one since imported, is copied after the owner hid it', async () => {
+      const kept = await request('p01', 3 * DAY);
+      const gone = await request('p02', 2 * DAY);
+      await copy(kept.id, NOW - 3 * HOUR);
+      await db.transaction(async (tx) =>
+        setUiSetting(tx, {
+          key: 'inProgressBannerHiddenAt',
+          value: toEpochMs(NOW - 2 * HOUR),
+          expectedVersion: 0,
+        }),
+      );
+      expect(await inProgress(db)).toBeNull();
+
+      await copy(gone.id, NOW - HOUR);
+      await db
+        .update(backtestRequests)
+        .set({ status: 'imported', importedAt: new Date(NOW) })
+        .where(eq(backtestRequests.id, gone.id));
+
+      await expect(inProgress(db)).resolves.toMatchObject({
+        id: kept.id,
+        lastCopiedAt: NOW - 3 * HOUR,
+        otherCount: 0,
+      });
+    });
+
+    it('[IHM-40] [CL-IHM-13] keeps the banner hidden when the only copy since the owner hid it is none: copies before it, of any request, change nothing', async () => {
+      const kept = await request('p01', 3 * DAY);
+      const gone = await request('p02', 2 * DAY);
+      await copy(kept.id, NOW - 4 * HOUR);
+      await copy(gone.id, NOW - 3 * HOUR);
+      await db
+        .update(backtestRequests)
+        .set({ status: 'canceled', canceledAt: new Date(NOW) })
+        .where(eq(backtestRequests.id, gone.id));
+      await db.transaction(async (tx) =>
+        setUiSetting(tx, {
+          key: 'inProgressBannerHiddenAt',
+          value: toEpochMs(NOW - 2 * HOUR),
+          expectedVersion: 0,
+        }),
+      );
+
+      expect(await inProgress(db)).toBeNull();
     });
   });
 
