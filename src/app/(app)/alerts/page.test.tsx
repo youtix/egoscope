@@ -3,14 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-// One mock for every fresh import of the page: the file resets the modules for each lot.
 // The guard proves itself on a database of its own (screen-guard.test.ts): the page owns
-// the path it passes.
-const { guardScreen } = vi.hoisted(() => ({ guardScreen: vi.fn() }));
-vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  guardScreen,
-}));
+// the path it passes. One mock for every fresh import of the page, since the file resets
+// the modules for each lot.
+const guardScreen = vi.fn();
 
 // What `notFound()` throws, which Next.js answers with the not-found screen.
 const NOT_FOUND = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' };
@@ -19,6 +15,12 @@ const NOT_FOUND = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' };
 async function alertsOfLot(lot: '1' | '2') {
   vi.stubEnv('EGOSCOPE_LOT', lot);
   vi.resetModules();
+  // Mocked afresh after the reset, so that the rest of the module, `isLotActive` among it,
+  // reads the lot of this test.
+  vi.doMock(import('@/lib/navigation'), async (importOriginal) => ({
+    ...(await importOriginal()),
+    guardScreen,
+  }));
   guardScreen.mockResolvedValue({
     id: 4,
     device: 'Phone',
