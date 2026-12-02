@@ -204,7 +204,10 @@ describe('UpdateBanner', () => {
 
     await user.click(await screen.findByRole('button', { name: RELOAD }));
 
-    expect(waiting.posted).toStrictEqual(['apply-new-version']);
+    // The banner first looks on the device for a draft not yet saved, then asks the worker.
+    await waitFor(() => {
+      expect(waiting.posted).toStrictEqual(['apply-new-version']);
+    });
     expect(reloaded).not.toHaveBeenCalled();
 
     act(() => {
@@ -261,7 +264,9 @@ describe('UpdateBanner', () => {
     });
     await user.click(await screen.findByRole('button', { name: RELOAD }));
 
-    expect(reloaded).toHaveBeenCalledOnce();
+    await waitFor(() => {
+      expect(reloaded).toHaveBeenCalledOnce();
+    });
   });
 
   it('[IHM-03] where no worker runs, waits for the network to reload by itself after the draft is saved', async () => {
