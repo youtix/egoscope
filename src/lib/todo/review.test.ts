@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { caseReviewFlags, createTestDatabase, events, games } from '@/lib/db';
-import { acknowledgeReviewFlag } from '@/lib/sensitivity';
+import { acknowledgeReviewFlag, reviewFlags } from '@/lib/sensitivity';
 import { distributeEvent, requalifyEvent } from '@/lib/taxonomy';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -25,6 +25,12 @@ import type { Database } from '@/lib/db';
 import type { EventRow } from '@/lib/events';
 import type { DistributionChoice, RequalificationChoice } from '@/lib/taxonomy';
 import type { ProfiledPlayer } from '@/lib/testing';
+
+// The real read of the flags, which one test replaces once by an inconsistent answer.
+vi.mock(import('@/lib/sensitivity'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, reviewFlags: vi.fn(actual.reviewFlags) };
+});
 
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 10, 0));
 const HOUR = 3_600_000;
@@ -295,6 +301,26 @@ describe(
         'manual_decision_to_review',
         'first_game_with_new_team',
       ]);
+    });
+
+    it('[IHM-20] [SEN-16] refuses loudly a flag whose type is unknown, which only a bug could read', async () => {
+      vi.mocked(reviewFlags).mockResolvedValueOnce([
+        {
+          id: 1,
+          caseId: 1,
+          playerId: world.player.id,
+          playerName: 'Ansel Varga',
+          eventTypeId: 'unknown-type',
+          flag: 'ejection',
+          measuredGameId: 1,
+          gameDay: '2026-11-25',
+          raisedAt: AT,
+        },
+      ]);
+
+      await expect(reviewItems(db, 1)).rejects.toThrow(
+        'The type unknown-type of a review item does not exist.',
+      );
     });
 
     it('[IHM-20] [SEN-16] drops an acknowledged flag from the list while it stays on its case', async () => {
