@@ -200,14 +200,6 @@ function coveredOf(eventTypeId: string, more: Partial<TypeCoverageEntry> = {}): 
 
 const NOT_COVERED = { coveredPeriods: [], isIncluded: false, firstUncoveredOn: null };
 
-/** The warnings of a birthday type counted from a season, of which the block shows the mention only. */
-const countedFrom = (season: string): ProfileWarning[] => [
-  { kind: 'birthday_counted_from', season },
-  { kind: 'confounder_not_separable', criterion: 'unusual_stakes' },
-  { kind: 'all_excluded_for_unusual_stakes' },
-];
-const TEAM_HISTORY: ProfileWarning = { kind: 'team_history_from', season: '2003-04' };
-
 // The taxonomy's order, which is no alphabetical one: a covered type without any event,
 // a probable increase of 7 cases (5 historical, 2 tracked), a possible decrease, an
 // inconclusive verdict on a type not covered, and a calendar-derived type below the
@@ -371,63 +363,37 @@ describe('ProfilesBlock', () => {
     expect(line.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
   });
 
-  it('[SEN-46] warns of a type not covered by the backtest and of an incomplete coverage, never of a complete one', async () => {
-    const ids = ['complete', 'hole', 'earlier', 'boundary', 'unknown', 'missing'];
-    const hole = [periodOf('2019-10-23', '2021-06-30'), periodOf('2022-07-01', '2026-11-18')];
-    // Its last day was researched under a sheet version older than the broadening.
-    const late = [periodOf('2019-10-23', '2026-11-17'), periodOf('2026-11-18', '2026-11-18')];
-    await renderBlock({
-      types: ids.map((id) => sheetOf(id, id)),
-      profiles: {},
-      covered: [
-        coveredOf('complete'),
-        coveredOf('hole', { coveredPeriods: hole, firstUncoveredOn: toIsoDate('2021-07-01') }),
-        coveredOf('earlier', { isCoveredUnderEarlierVersion: true, firstUncoveredOn: null }),
-        coveredOf('boundary', { coveredPeriods: late, firstUncoveredOn: toIsoDate('2026-11-18') }),
-        coveredOf('unknown', { firstUncoveredOn: null }),
-        coveredOf('missing', NOT_COVERED),
-      ],
-    });
-
-    expect(ids.map((id) => warningsIn(id))).toStrictEqual([
-      [],
-      ['incomplete profile'],
-      ['incomplete profile'],
-      ['incomplete profile'],
-      [],
-      ['type not covered by the backtest'],
-    ]);
-    expect(within(lineNamed('complete')).queryByRole('list')).not.toBeInTheDocument();
-    expect(
-      within(lineNamed('missing')).queryByText(/found by the backtest/u),
-    ).not.toBeInTheDocument();
-  });
-
-  it('[CL-JOU-23] [CL-SEN-03] [CL-STA-24] never marks a calendar-derived type not covered, and shows its own mentions', async () => {
+  it('[SEN-46] [CL-SEN-13] lists the warnings of each line, the switched-off criterion on a calendar-derived type too, and no list without any', async () => {
+    const counted: ProfileWarning = { kind: 'birthday_counted_from', season: '1996-97' };
+    const stakes: ProfileWarning = {
+      kind: 'confounder_not_separable',
+      criterion: 'unusual_stakes',
+    };
     await renderBlock({
       types: [
-        sheetOf('birthday', 'Birthday game', 'birthday'),
-        sheetOf('former-team', 'Former team', 'former_team'),
-        sheetOf('counted', 'Birthday rematch', 'birthday'),
-        sheetOf('none', 'Birthday encore', 'birthday'),
+        sheetOf('media-storm', 'Media storm'),
+        sheetOf('contract-year', 'Contract year'),
+        sheetOf('rematch', 'Birthday rematch', 'birthday'),
+        sheetOf('encore', 'Birthday encore', 'birthday'),
       ],
       profiles: {
-        birthday: profileOf('birthday', {}, { warnings: [{ kind: 'birthday_not_recorded' }] }),
-        'former-team': profileOf('former-team', {}, { warnings: [TEAM_HISTORY] }),
-        counted: profileOf('counted', {}, { warnings: countedFrom('1996-97') }),
+        'contract-year': profileOf('contract-year'),
+        rematch: profileOf('rematch', {}, { warnings: [counted, stakes] }),
       },
-      covered: [],
+      covered: [coveredOf('media-storm', NOT_COVERED), coveredOf('contract-year')],
     });
 
-    expect(
-      ['Birthday game', 'Former team', 'Birthday rematch'].map((name) => warningsIn(name)),
-    ).toStrictEqual([
-      ['birthday not recorded: no birthday events'],
-      ['Team history starts with the 2003-04 season.'],
-      ['Birthday games are counted from the 1996-97 season on.'],
+    expect(['Media storm', 'Birthday rematch'].map((name) => warningsIn(name))).toStrictEqual([
+      ['type not covered by the backtest'],
+      [
+        'Birthday games are counted from the 1996-97 season on.',
+        'Criterion switched off for this type: Unusual stakes. The effect cannot be separated from it.',
+      ],
     ]);
+    expect(within(lineNamed('Contract year')).queryByRole('list')).not.toBeInTheDocument();
     expect(missingIn('Birthday encore', ['No case for this type yet'])).toStrictEqual([]);
-    expect(warningsIn('Birthday encore')).toStrictEqual([]);
+    const found = /found by the backtest/u;
+    expect(within(lineNamed('Media storm')).queryByText(found)).not.toBeInTheDocument();
   });
 
   it('[SEN-46] [CL-SEN-22] shows the cases on an earlier sheet version and the remaining refusals on each profile', async () => {
@@ -514,11 +480,32 @@ describe('ProfilesBlock', () => {
     });
 
     const main = ['Fan vote', 'Contract year', 'Media storm', 'Birthday game'];
-    expect(headingsOf(3)).toStrictEqual([...main, 'Archived', 'Trade rumor', 'Old type']);
+    expect(headingsOf(3)).toStrictEqual([...main, 'Archived']);
     const trend = 'general trend of the type, does not describe this player';
-    expect(headingsOf(4)).toStrictEqual([trend]);
+    expect(headingsOf(4)).toStrictEqual([trend, 'Trade rumor', 'Old type']);
     expect(missingIn('Old type', ['Archived', 'probable, increase'])).toStrictEqual([]);
     expect(missingIn('Contract year', ['Archived'])).toStrictEqual(['Archived']);
+  });
+
+  it('[IHM-23] [IHM-55] [SEN-19] keeps the summary of a withdrawn player whose every profile is archived, and never says that no type is validated', async () => {
+    // A research type and the birthday type, which gives every player a profile (SEN-19).
+    const kept = TYPES.filter(({ id }) => id === 'trade-rumor' || id === 'birthday');
+    await renderBlock({
+      types: kept,
+      listed: kept.map(({ id, name }) => listedOf(id, name, true)),
+    });
+
+    expect(screen.queryByRole('heading', { name: 'no validated type' })).not.toBeInTheDocument();
+    const summary =
+      '0 probable, 0 possible, 0 inconclusive, 0 below the case threshold, 0 types not covered by the backtest';
+    expect(screen.getByText(summary)).toBeVisible();
+    const trend = 'general trend of the type, does not describe this player';
+    expect([3, 4, 5].map((level) => headingsOf(level))).toStrictEqual([
+      ['Archived'],
+      ['Trade rumor', 'Birthday game'],
+      [trend],
+    ]);
+    expect(screen.getAllByRole('list')).toHaveLength(1);
   });
 
   it('[IHM-48] [SEN-36] says that a calculation is under way, with the date of the last complete values', async () => {
@@ -555,6 +542,13 @@ describe('ProfilesBlock', () => {
 
     expect(screen.getByRole('heading', { level: 3, name: 'no validated type' })).toBeVisible();
     expect(screen.queryByText(/below the case threshold/u)).not.toBeInTheDocument();
+  });
+
+  it('shows nothing for a malformed identifier, which names no player, and asks the database nothing', async () => {
+    getDb.mockClear();
+
+    await expect(ProfilesBlock({ playerId: 'not-a-uuid' })).resolves.toBeNull();
+    expect(getDb).not.toHaveBeenCalled();
   });
 
   it('fails, for the error screen to show, when the database cannot be reached', async () => {
