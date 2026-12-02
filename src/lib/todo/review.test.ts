@@ -157,6 +157,7 @@ describe(
 
       expect(await reviewItems(db, 1)).toMatchObject([
         {
+          ref: { kind: 'type_review', id: MEDIA_STORM },
           eventId: event.id,
           type: { id: MEDIA_STORM, name: 'Media storm' },
           referenceDateOn: null,
