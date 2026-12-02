@@ -41,13 +41,29 @@ function useLockout(lockout: Lockout | null): Lockout | null {
 }
 
 /**
+ * Loads the login page at `address` as a new document, once the action gives one: the
+ * browser itself then asks for the step that erases the device's data and receives its
+ * Clear-Site-Data (IHM-08, CL-IHM-10, CL-TRV-05). A redirect of the action would show that
+ * page in the document of the form, without a title while the page sends it on to the step.
+ */
+function useReload(address: LogInState['reloadAt']): void {
+  useEffect(() => {
+    if (address !== undefined) {
+      globalThis.location.replace(address);
+    }
+  }, [address]);
+}
+
+/**
  * The login form (IHM-06, IHM-07): one field, the password, which the owner can show in
  * clear and the phone's password manager can fill; while logins are locked, until when,
- * and a button that sends nothing and says why.
+ * and a button that sends nothing and says why. A device whose session the owner ended
+ * loads the login page again, which has it erase its data first (IHM-08).
  */
 export function LogInForm({ action, initial }: LogInFormProps): ReactNode {
   const [state, dispatch] = useActionState(action, initial);
   const lockout = useLockout(state.lockout);
+  useReload(state.reloadAt);
   return (
     <Form
       action={dispatch}

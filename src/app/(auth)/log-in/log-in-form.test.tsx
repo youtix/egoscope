@@ -21,6 +21,19 @@ const LOCKOUT = {
 const MEANWHILE = 'Logins are refused after repeated wrong passwords, until the time shown above.';
 const WRONG = 'This password is wrong: type it again.';
 const PASSWORD = 'chosen-meadow-violet-quartz';
+const NOT_CHECKED = 'The app cannot check your password right now: try again in a few minutes.';
+// The login page for /players/12?tab=cases, which the device loads again to erase its data.
+const LOG_IN_AGAIN = '/log-in?next=%2Fplayers%2F12%3Ftab%3Dcases';
+
+/** A stand-in for the address of the document, whose `replace` the form may call, until the test ends. */
+function stubbedLocation() {
+  const replace = vi.fn<(address: string) => void>();
+  vi.stubGlobal('location', { replace });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  return replace;
+}
 
 describe('the login form', () => {
   type Action = (previous: LogInState, formData: FormData) => Promise<LogInState>;
@@ -101,6 +114,42 @@ describe('the login form', () => {
     expect(screen.getByRole('button', { name: 'Log in' })).toBeEnabled();
     expect(action).toHaveBeenCalledOnce();
   });
+
+  it('[IHM-08] [CL-IHM-10] [CL-TRV-05] loads the login page that the action gives as a new document, and nothing before', async () => {
+    const replace = stubbedLocation();
+    const user = userEvent.setup();
+    const action = vi.fn<Action>().mockResolvedValue({ reloadAt: LOG_IN_AGAIN, lockout: null });
+    render(<LogInForm action={action} initial={{ lockout: null }} />);
+    expect(replace).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Password'), PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Log in' }));
+
+    await waitFor(() => {
+      expect(replace.mock.calls).toStrictEqual([[LOG_IN_AGAIN]]);
+    });
+  });
+
+  it.each([
+    ['a wrong password', { errors: { password: WRONG }, lockout: null }, WRONG],
+    ['a lockout', { errors: { password: WRONG }, lockout: LOCKOUT }, LOCKOUT.notice],
+    ['a server that cannot check passwords', { message: NOT_CHECKED, lockout: null }, NOT_CHECKED],
+  ] satisfies [string, LogInState, string][])(
+    '[IHM-08] stays on its document after %s',
+    async (_case, state, shown) => {
+      const replace = stubbedLocation();
+      const user = userEvent.setup();
+      const action = vi.fn<Action>().mockResolvedValue(state);
+      render(<LogInForm action={action} initial={{ lockout: null }} />);
+
+      await user.type(screen.getByLabelText('Password'), PASSWORD);
+      await user.click(screen.getByRole('button', { name: 'Log in' }));
+
+      const [first] = await screen.findAllByText(shown);
+      expect(first).toBeVisible();
+      expect(replace).not.toHaveBeenCalled();
+    },
+  );
 
   it('[IHM-07] lifts at once a lockout that ended before the form showed', async () => {
     const user = userEvent.setup();

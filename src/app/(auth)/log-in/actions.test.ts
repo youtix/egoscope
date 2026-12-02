@@ -75,8 +75,8 @@ const START = toEpochMs(Date.UTC(2026, 10, 23, 9));
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 const NEXT = '/players/12?tab=cases';
-// The login page for `NEXT`, without how the session ended, which sends the device through
-// the step that erases its data (IHM-08).
+// The login page for `NEXT`, without how the session ended, which the device loads again to
+// go through the step that erases its data (IHM-08).
 const LOG_IN_AGAIN = '/log-in?next=%2Fplayers%2F12%3Ftab%3Dcases';
 const NOTHING_YET: LogInState = { lockout: null };
 const WRONG_PASSWORD = { password: 'This password is wrong: type it again.' };
@@ -343,7 +343,7 @@ describe('the login action', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await db.transaction(async (tx) => actions.endAllSessions(tx, reason));
 
       await expect(submit(actions, password, { cookie: phone })).resolves.toStrictEqual({
-        to: LOG_IN_AGAIN,
+        state: { reloadAt: LOG_IN_AGAIN, lockout: null },
         cookie: undefined,
       });
       await expect(db.select().from(loginFailures)).resolves.toStrictEqual([]);
@@ -357,7 +357,7 @@ describe('the login action', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await wrongTimes(actions, 5);
 
     await expect(submit(actions, CHOSEN, { cookie: phone })).resolves.toStrictEqual({
-      to: LOG_IN_AGAIN,
+      state: { reloadAt: LOG_IN_AGAIN, lockout: null },
       cookie: undefined,
     });
     await expect(keys()).resolves.not.toContain('login_refused_while_locked');
@@ -374,7 +374,7 @@ describe('the login action', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await db.transaction(async (tx) => actions.endAllSessions(tx, 'restored'));
 
       await expect(submit(actions, CHOSEN, { next, cookie: phone })).resolves.toStrictEqual({
-        to: '/log-in?next=%2F',
+        state: { reloadAt: '/log-in?next=%2F', lockout: null },
         cookie: undefined,
       });
     },
