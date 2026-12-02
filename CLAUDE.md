@@ -104,7 +104,12 @@ gives no difference.
   Paris) for tasks and displays, a game's day (`gameDay`, its US Eastern date) for games. Only
   client code reads the device's zone, with `deviceTimeZone()`; lint refuses it in a server-only
   module, a module that starts with `'use server'` and a route handler (`route.ts`).
-- Tests set the time with `fixedClock` and `installFakeClock`, and restore the clock afterwards.
+- A test's result never depends on the date, the time of day or the time zone of the machine.
+  The unit suite runs on a pinned clock and zone (`vitest.pinned-clock.ts`): the pinned instant
+  is later than every date that a test needs in the past and only ever moves forward, and no
+  test relies on it being a particular date. A test that compares with a date installs its own
+  clock at an instant derived from its constants, with `fixedClock` and `installFakeClock`, sets
+  the instant columns it reads, and restores the clock afterwards.
 - People read dates through the `time` formatters, machines in ISO 8601. Nowhere does code call
   `toLocale*`, `localeCompare` or an `Intl` constructor without an explicit locale.
 
@@ -177,6 +182,8 @@ gives no difference.
   reader find them, never by CSS, XPath or a test id, and act on them as a person does, never
   with `dispatchEvent`, before which the watch cannot check the page. No sleeps and no waiting
   for the network to go quiet: wait with web-first assertions for what the owner would see.
+  A spec whose result depends on a date sets the server's clock through `/api/test/clock` and
+  the page's through `page.clock`.
 - The hermetic mode, `EGOSCOPE_FAKES=all`: every outside service is a fake, and without a
   database URL the database is PGlite in memory, fresh at each start. `EGOSCOPE_FAKES` beside
   a real credential, which `src/lib/env/server-env.ts` marks as such, or on a production
