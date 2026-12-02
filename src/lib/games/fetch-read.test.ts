@@ -30,6 +30,8 @@ const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+// The default retry interval of the statistics source (STA-36).
+const RETRY_INTERVAL_MS = 4 * HOUR;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
@@ -155,6 +157,11 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       .from(statsSourceVersions)
       .orderBy(asc(statsSourceVersions.resource));
   const units = async () => db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id));
+  const fileReadAt = async (playerId: string) =>
+    db
+      .select({ readAt: statsSourceMappings.playerFileReadAt })
+      .from(statsSourceMappings)
+      .where(eq(statsSourceMappings.playerId, playerId));
   /** Follows p03 under an identity that no file of the source lists. */
   const followUnlisted = async () => {
     await insertPlayer(db, { source: 'p03' });
@@ -294,12 +301,52 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       ['p01'],
     ]);
     await expect(units()).resolves.toStrictEqual([]);
-    await expect(
-      db
-        .select({ readAt: statsSourceMappings.playerFileReadAt })
-        .from(statsSourceMappings)
-        .where(eq(statsSourceMappings.playerId, P01)),
-    ).resolves.toStrictEqual([{ readAt: new Date(NOW + HOUR) }]);
+    await expect(fileReadAt(P01)).resolves.toStrictEqual([{ readAt: new Date(NOW + HOUR) }]);
+  });
+
+  it("[STA-36] [JOU-13] keeps a player file whose teams are not stored yet, reads its season's games first, and stores the file at its next attempt", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await records();
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect(calls.map(({ operation }) => operation)).toStrictEqual(['records', 'games']);
+    await expect(units()).resolves.toMatchObject([
+      {
+        kind: 'player_records',
+        leaseExpiresAt: null,
+        nextAttemptAt: new Date(NOW + RETRY_INTERVAL_MS),
+      },
+    ]);
+    clock.advance(RETRY_INTERVAL_MS);
+    await run();
+    await expect(fileReadAt(P01)).resolves.toStrictEqual([
+      { readAt: new Date(NOW + RETRY_INTERVAL_MS) },
+    ]);
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it('[CL-STA-27] reads nothing for a requested player whose record the answer does not hold, and applies the others', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await insertPlayer(db, { source: 'p02' });
+    await games('2026-27');
+    await run();
+    await records();
+    const withoutP02: StatsSource = {
+      ...fake,
+      getPlayerRecords: async (ctx, request) => {
+        const outcome = await fake.getPlayerRecords(ctx, request);
+        if (!outcome.ok || outcome.value.kind === 'not_modified') {
+          return outcome;
+        }
+        const data = outcome.value.data.filter((record) => record.player !== 'p02');
+        return { ...outcome, value: { ...outcome.value, data } };
+      },
+    };
+
+    await expect(run(withoutP02)).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    await expect(fileReadAt(P01)).resolves.toStrictEqual([{ readAt: new Date(NOW) }]);
+    await expect(fileReadAt(P02)).resolves.toStrictEqual([{ readAt: null }]);
+    await expect(units()).resolves.toStrictEqual([]);
   });
 
   it('[TRV-30] finishes a player-file unit with no player left to ask', async () => {

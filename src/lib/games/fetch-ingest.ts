@@ -7,7 +7,7 @@
 import { and, asc, eq, isNull, ne, notInArray } from 'drizzle-orm';
 
 import { boxScores, games, statsSourceMappings, statsSourceVersions } from '@/lib/db';
-import { ok } from '@/lib/result';
+import { mapResult, ok } from '@/lib/result';
 
 import { STATS_SOURCE, storeDirectory } from './directory';
 import { casesChange, NO_CHANGE } from './fetch-changes';
@@ -95,6 +95,7 @@ async function ingestGames(
     return ok(NOTHING_STORED);
   }
   await storeVersion(tx, ingestion, { resource: 'season_games', version: answer.games.version });
+  const mappings = await establishedMappings(tx);
   const ingested = await ingestSeasonGames(tx, {
     season: answer.season,
     statsSource: STATS_SOURCE,
@@ -102,16 +103,13 @@ async function ingestGames(
     fetchedAt: answer.readAt,
     taskRunId: ctx.taskRunId,
   });
-  if (!ingested.ok) {
-    return ingested;
-  }
-  const { newGameIds, modifiedGameIds } = ingested.value;
-  const mappings = await establishedMappings(tx);
-  const changed = casesChange('baseline_updated', {
-    playerIds: Array.from(mappings, ([playerId]) => playerId),
-    gameIds: [...newGameIds, ...modifiedGameIds],
+  return mapResult(ingested, ({ newGameIds, modifiedGameIds }) => {
+    const changed = casesChange('baseline_updated', {
+      playerIds: Array.from(mappings, ([playerId]) => playerId),
+      gameIds: [...newGameIds, ...modifiedGameIds],
+    });
+    return { ...NOTHING_STORED, cases: changed === null ? [] : [changed], isDerived: true };
   });
-  return ok({ ...NOTHING_STORED, cases: changed === null ? [] : [changed], isDerived: true });
 }
 
 /** A season's directory, then the candidates of the mappings to establish that it may add (STA-03, JOU-10). */
@@ -169,22 +167,27 @@ async function linesOf(
   return lines.filter((line) => line.game === ref);
 }
 
+/** Whether an update of a player's team changed his team history. */
+type TeamUpdate = Readonly<{ playerId: PlayerId; isHistoryChanged: boolean }>;
+
+/** The players whose team history an update changed, in the order of the updates. */
+const historyChangedOf = (updates: readonly TeamUpdate[]): readonly PlayerId[] =>
+  updates.filter(({ isHistoryChanged }) => isHistoryChanged).map(({ playerId }) => playerId);
+
 /** The team that each player's games give, applied after his lines (JOU-13); the players whose team history changed. */
 async function updateTeams(
   tx: Transaction,
   playerIds: readonly PlayerId[],
 ): Promise<Result<readonly PlayerId[], PlayerNotFound>> {
-  const changed: PlayerId[] = [];
+  const updates: TeamUpdate[] = [];
   for (const playerId of playerIds) {
     const update = await updateTeamFromGames(tx, playerId);
     if (!update.ok) {
       return update;
     }
-    if (update.value.teamHistoryChanged) {
-      changed.push(playerId);
-    }
+    updates.push({ playerId, isHistoryChanged: update.value.teamHistoryChanged });
   }
-  return ok(changed);
+  return ok(historyChangedOf(updates));
 }
 
 /**
@@ -204,19 +207,17 @@ async function ingestSeasonLines(
     isManualRefetch: unit.isManualRefetch,
   });
   const teams = await updateTeams(tx, change.changed.playerIds);
-  if (!teams.ok) {
-    return teams;
-  }
+  const historyStored = await playersWithLines(tx, answer.season, before);
   const cases = [
     casesChange('stats_correction', change.corrected),
     casesChange('new_cases', change.changed),
   ].filter((item): item is CasesChange => item !== null);
-  return ok({
+  return mapResult(teams, (changed) => ({
     cases,
-    teamHistory: [...change.teamHistoryChanged, ...teams.value],
-    historyStored: await playersWithLines(tx, answer.season, before),
+    teamHistory: [...change.teamHistoryChanged, ...changed],
+    historyStored,
     isDerived: true,
-  });
+  }));
 }
 
 /**
@@ -280,7 +281,7 @@ async function applyRecords(
   }>,
 ): Promise<Result<readonly PlayerId[], StoreRefusal>> {
   const byIdentity = new Map(records.map((record) => [record.player, record]));
-  const teamHistory: PlayerId[] = [];
+  const updates: TeamUpdate[] = [];
   for (const [ref, playerId] of players) {
     const record = byIdentity.get(ref);
     if (record === undefined) {
@@ -296,11 +297,9 @@ async function applyRecords(
     if (!applied.ok) {
       return applied;
     }
-    if (applied.value.teamHistoryChanged) {
-      teamHistory.push(playerId);
-    }
+    updates.push({ playerId, isHistoryChanged: applied.value.teamHistoryChanged });
   }
-  return ok(teamHistory);
+  return ok(historyChangedOf(updates));
 }
 
 /** The current season's player file, with its version (CL-STA-27, STA-42). */
@@ -314,7 +313,7 @@ async function ingestRecords(
   }
   await storeVersion(tx, ingestion, { resource: 'player_records', version: records.version });
   const teamHistory = await applyRecords(tx, { players, records: records.data, readAt });
-  return teamHistory.ok ? ok({ ...NOTHING_STORED, teamHistory: teamHistory.value }) : teamHistory;
+  return mapResult(teamHistory, (changed) => ({ ...NOTHING_STORED, teamHistory: changed }));
 }
 
 /**
