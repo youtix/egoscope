@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
@@ -32,6 +32,12 @@ async function alertsOfLot(lot: '1' | '2') {
 }
 
 describe('AlertsPage', () => {
+  // Loads the page's modules once, outside the tests, as a static import does: each test
+  // then imports them afresh for its lot, which takes milliseconds once they are loaded.
+  beforeAll(async () => {
+    await import('./page');
+  });
+
   it('[IHM-16] answers not found while the lot is 1, before any session check', async () => {
     const AlertsPage = await alertsOfLot('1');
 
