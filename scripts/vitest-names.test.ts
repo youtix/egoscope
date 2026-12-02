@@ -139,6 +139,80 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
         ].join('\n'),
       ),
     ],
+    [
+      'a skip from the context of a fixture of it.extend() in a tuple with its options',
+      inTest(
+        [
+          '  it.extend<{ seed: number }>({',
+          '    seed: [',
+          '      async ({ skip }, use) => {',
+          '        skip();',
+          '        await use(1);',
+          '      },',
+          '      { auto: true },',
+          '    ],',
+          '  });',
+        ].join('\n'),
+      ),
+    ],
+    [
+      'a skip destructured from the test context in the body',
+      inTest("  it('skips', (context) => {\n    const { skip } = context;\n    skip();\n  });"),
+    ],
+    [
+      'a skip destructured under another name from the test context in the body',
+      inTest(
+        "  it('skips', (context) => {\n    const { skip: pass } = context;\n    pass();\n  });",
+      ),
+    ],
+    [
+      'a skip destructured from a member of it',
+      inTest("  const { concurrent: { skip } } = it;\n  skip('runs', () => undefined);"),
+    ],
+    [
+      'a skip from the test context held in a variable',
+      inTest(
+        "  it('skips', (context) => {\n    const current = context;\n    current.skip();\n  });",
+      ),
+    ],
+    [
+      'a skip destructured from the test context held in a variable',
+      inTest(
+        "  it('skips', (context) => {\n    const current = context;\n    const { skip } = current;\n    skip();\n  });",
+      ),
+    ],
+    [
+      'a skip destructured from the test context that it.for gives after the row',
+      inTest(
+        "  it.for([1])('skips', (row, context) => {\n    const { skip } = context;\n    skip(row === 1);\n  });",
+      ),
+    ],
+    [
+      'a skip from the context of a test held in a variable declared from itself',
+      inTest(
+        "  const test: typeof it = test;\n  test('skips', (context) => {\n    context.skip();\n  });",
+      ),
+    ],
+    [
+      'a skip assigned from the test context by destructuring',
+      inTest(
+        "  it('skips', (context) => {\n    let skip = (): void => undefined;\n    ({ skip } = context);\n    skip();\n  });",
+      ),
+    ],
+    ['a skip assigned from it by destructuring', inTest('  let skip = it;\n  ({ skip } = it);')],
+    [
+      'a skip destructured from the test context as the default value of a parameter',
+      inTest(
+        [
+          "  it('skips', (context) => {",
+          '    const run = ({ skip } = context): void => {',
+          '      skip();',
+          '    };',
+          '    run();',
+          '  });',
+        ].join('\n'),
+      ),
+    ],
   ])('rejects %s', async (_kind, code) => {
     expect(await ruleIds('src/lib/probe/probe.test.ts', code)).toContain(
       'egoscope/no-skipped-tests',
@@ -296,6 +370,86 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
     );
   });
 
+  // A fixture is the value of a property of the object given to it.extend(), or the first
+  // element of a tuple there: a function nested any deeper is a value of one's own.
+  it.each([
+    [
+      'in the value of a fixture',
+      '{ helpers: { next: (cursor: Reader): number => cursor.skip(1) } }',
+    ],
+    [
+      'in the first element of a tuple',
+      '{ helpers: [[(cursor: Reader): number => cursor.skip(1)]] }',
+    ],
+    [
+      'after the first element of a tuple',
+      '{ helpers: [1, (cursor: Reader): number => cursor.skip(1)] }',
+    ],
+    ['spread into its object', '{ ...((cursor: Reader): number => cursor.skip(1)) }'],
+  ])('lets it.extend() take a function of its own %s', async (_place, fixtures) => {
+    const body = `  type Reader = Readonly<{ skip: (count: number) => number }>;\n  it.extend(${fixtures});`;
+
+    expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
+  it('lets an object given to another call of Vitest hold a function of its own', async () => {
+    const body = [
+      '  type Reader = Readonly<{ skip: (count: number) => number }>;',
+      "  bench('reads', () => undefined, { setup: (cursor: Reader): number => cursor.skip(1) });",
+    ].join('\n');
+    const code = inTest(body, "import { bench, describe } from 'vitest';");
+
+    expect(await ruleIds('src/lib/probe/probe.test.ts', code)).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
+  it.each([
+    [
+      'a nested key of the test context',
+      '    const { task: { skip } } = context;\n    expect(skip).toBeUndefined();',
+    ],
+    [
+      'a fixture destructured from the test context',
+      '    const { cursor } = context;\n    expect(cursor.skip(2)).toBe(3);',
+    ],
+    [
+      'a name declared from itself',
+      '    const looped: Reader = looped;\n    expect(looped.skip(1)).toBe(2);',
+    ],
+    [
+      'a skip key of each row of a loop',
+      '    for (const { skip } of [{ skip: 1 }]) {\n      expect(skip).toBe(1);\n    }',
+    ],
+  ])('lets a test read %s, which is no skip of the test context', async (_kind, statements) => {
+    const body = [
+      '  type Reader = Readonly<{ skip: (count: number) => number }>;',
+      '  const pagedTest = it.extend({ cursor: { skip: (count: number): number => count + 1 } });',
+      "  pagedTest('reads', (context) => {",
+      statements,
+      '  });',
+    ].join('\n');
+
+    expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
+  it("lets a test destructure a skip key from the context's skip, which is no whole context", async () => {
+    const body = [
+      "  it('reads', ({ skip: pass }) => {",
+      '    const { skip } = pass;',
+      '    expect(skip).toBeUndefined();',
+      '  });',
+    ].join('\n');
+
+    expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
   it('lets a test pass an object with a skip key to a call of its own on a binding named test', async () => {
     const code = [
       "import { describe, expect, it } from 'vitest';",
@@ -341,6 +495,43 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
     ].join('\n');
 
     expect(await ruleIds('src/lib/probe/probe.test.ts', code)).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
+  // Vitest gives each row of a table to the table's callback, and the test context only
+  // after the row of it.for: the skip key of a row is no skip of the test context.
+  it.each([
+    [
+      'it.each',
+      "  it.each([{ skip: 1 }])('reads $skip', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
+    ],
+    [
+      'it.for',
+      "  it.for([{ skip: 1 }])('reads', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
+    ],
+    [
+      'describe.each',
+      "  describe.each([{ skip: 1 }])('suite', (row) => {\n    const { skip } = row;\n    it('reads', () => {\n      expect(skip).toBe(1);\n    });\n  });",
+    ],
+    [
+      'describe.for',
+      "  describe.for([{ skip: 1 }])('suite', (row) => {\n    const { skip } = row;\n    it('reads', () => {\n      expect(skip).toBe(1);\n    });\n  });",
+    ],
+    [
+      'it.each held in a variable',
+      "  const table = it.each([{ skip: 1 }]);\n  table('reads', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
+    ],
+    [
+      'it.each, destructured in the parameter,',
+      "  it.each([{ skip: (count: number): number => count }])('reads', ({ skip }) => {\n    expect(skip(1)).toBe(1);\n  });",
+    ],
+    [
+      'it.each, held in a variable,',
+      "  it.each([{ skip: (count: number): number => count }])('reads', (row) => {\n    const current = row;\n    expect(current.skip(1)).toBe(1);\n  });",
+    ],
+  ])('lets the row of a table made by %s keep a skip key of its own', async (_table, body) => {
+    expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
       'egoscope/no-skipped-tests',
     );
   });

@@ -5,13 +5,17 @@
  * (`import { it as check }`), a member of the vitest namespace (`vitest.it`), or
  * the name of a variable that holds it (`const databaseTest = it.extend({…})`).
  * Also what a name holds of the test context, so that the rule knows the context
- * from the fixtures that come with it.
+ * from the fixtures that come with it, and what a destructuring pattern reads from.
  */
 import { AST_NODE_TYPES, ASTUtils, TSESLint } from '@typescript-eslint/utils';
 
 import type { TSESTree } from '@typescript-eslint/utils';
 
 const VITEST = 'vitest';
+// The members that make a test or a suite run once for each row of a table.
+const TABLE_MEMBERS: ReadonlySet<string> = new Set(['each', 'for']);
+// The hook whose callback receives the test's runner first, then the test context.
+const AROUND_EACH = 'aroundEach';
 
 /** What a name holds of a callback's argument, such as the test context: all of it, or its `skip`. */
 type ArgumentPart = 'whole' | 'skip';
@@ -120,25 +124,30 @@ function withDefault(
 
 /**
  * What `name`, which `definition` binds as a parameter of a callback, holds of the
- * callback's argument, default values aside: the whole of it for the parameter
- * itself (`context`) and for the rest of its object pattern (`{ task, ...context }`),
- * or its `skip` for the name that the pattern's `skip` key binds (`{ skip }`,
- * `{ skip: pass }`). A key that cannot be read without running the code counts by
- * the name it binds (`{ [key]: skip }`). Any other name holds neither, such as a
- * fixture of a test made by `it.extend()` (`{ cursor }`) or a name in a nested pattern.
+ * argument that `argument`, one of the callback's parameters, receives, default values
+ * aside: the whole of it for that parameter itself (`context`) and for the rest of its
+ * object pattern (`{ task, ...context }`), or its `skip` for the name that the pattern's
+ * `skip` key binds (`{ skip }`, `{ skip: pass }`). A key that cannot be read without
+ * running the code counts by the name it binds (`{ [key]: skip }`). Any other name holds
+ * neither, such as a fixture of a test made by `it.extend()` (`{ cursor }`), a name in a
+ * nested pattern, or a name that another parameter binds.
  */
 function argumentPart(
   definition: TSESLint.Scope.Definitions.ParameterDefinition,
   name: string,
+  argument: TSESTree.Parameter | undefined,
 ): ArgumentPart | undefined {
-  const { parent } = withDefault(definition.name);
-  if (parent === definition.node) {
-    return 'whole';
+  const binding = withDefault(definition.name);
+  // Identity checks: sonarjs reads `===` between a parameter's type and a pattern's as a
+  // comparison that always fails.
+  if (binding.parent === definition.node) {
+    return Object.is(binding, argument) ? 'whole' : undefined;
   }
+  const { parent } = binding;
   const pattern = parent.parent;
   if (
     pattern?.type !== AST_NODE_TYPES.ObjectPattern ||
-    withDefault(pattern).parent !== definition.node
+    !Object.is(withDefault(pattern), argument)
   ) {
     return undefined;
   }
@@ -149,77 +158,201 @@ function argumentPart(
   return (ASTUtils.getPropertyName(parent) ?? name) === 'skip' ? 'skip' : undefined;
 }
 
-// The literals that hold a fixture of `it.extend()`: its object, and a tuple with its options.
-const FIXTURE_LITERALS: ReadonlySet<string> = new Set([
-  AST_NODE_TYPES.Property,
-  AST_NODE_TYPES.ObjectExpression,
-  AST_NODE_TYPES.ArrayExpression,
-]);
-
 /** Says whether `node` is `<test>.extend`, which makes a test with fixtures. */
 const isExtend = (node: TSESTree.Node): boolean =>
   node.type === AST_NODE_TYPES.MemberExpression && ASTUtils.getPropertyName(node) === 'extend';
 
-/** The node outside the object and array literals that hold `node`, or its parent. */
-function outsideLiterals(node: TSESTree.Node): TSESTree.Node | undefined {
+/** The array literal that holds `node` as its first element, such as a fixture's tuple. */
+function tupleOf(node: TSESTree.Node): TSESTree.ArrayExpression | undefined {
   const { parent } = node;
-  return parent !== undefined && FIXTURE_LITERALS.has(parent.type)
-    ? outsideLiterals(parent)
-    : parent;
-}
-
-/**
- * The call that `callback` is given to, and whether `callback` is a fixture of it: the call
- * it is an argument of, or, from inside the object and array literals passed to
- * `<test>.extend()` alone, the call that makes a test with that fixture, alone or in a
- * tuple with its options (`it.extend({ seed: [async ({ skip }, use) => …, { auto: true }]
- * })`). The literals of any other call, such as the table rows of `it.each([…])`, hold
- * values of one's own, never a callback that Vitest gives the test context to.
- */
-function receiverOf(
-  callback: TSESTree.Node,
-): Readonly<{ call: TSESTree.CallExpression; isFixture: boolean }> | undefined {
-  const { parent } = callback;
-  if (parent?.type === AST_NODE_TYPES.CallExpression) {
-    return { call: parent, isFixture: false };
+  if (parent?.type !== AST_NODE_TYPES.ArrayExpression) {
+    return undefined;
   }
-  const outside = outsideLiterals(callback);
-  return outside?.type === AST_NODE_TYPES.CallExpression && isExtend(outside.callee)
-    ? { call: outside, isFixture: true }
-    : undefined;
+  // An identity check: sonarjs reads `===` between an element's narrower type and a node's
+  // as a comparison that always fails.
+  return Object.is(parent.elements[0], node) ? parent : undefined;
 }
 
 /**
- * Says whether the first parameter of the function of `definition` binds its name, default
- * value and pattern included: `skip` in `async ({ skip }, use) => …`.
+ * The call `<test>.extend()` that `callback` is a fixture of, if any. A fixture is the value
+ * of a property of the object given to it, alone or as the first element of a tuple with
+ * its options (`it.extend({ seed: [async ({ skip }, use) => …, { auto: true }] })`), and
+ * nothing deeper: a function held anywhere else in that object, such as in the value of a
+ * fixture (`{ helpers: { next: (cursor) => … } }`), is a value of one's own.
  */
-function isFirstParameter(definition: TSESLint.Scope.Definitions.ParameterDefinition): boolean {
-  const [first] = definition.node.params;
-  const { range } = definition.name;
-  return first !== undefined && first.range[0] <= range[0] && range[1] <= first.range[1];
+function fixtureOf(callback: TSESTree.Node): TSESTree.CallExpression | undefined {
+  const fixture = tupleOf(callback) ?? callback;
+  const property = fixture.parent;
+  const call = property?.type === AST_NODE_TYPES.Property ? property.parent.parent : undefined;
+  return call?.type === AST_NODE_TYPES.CallExpression && isExtend(call.callee) ? call : undefined;
 }
 
 /**
- * What `node`, where it is used, holds of the test context (`argumentPart`), if a
- * parameter binds it of a callback given to one of `owners` (`receiverOf`), known by
- * any name it goes by (`vitestNames`): `context` in `it('…', (context) => …)`, and
- * `skip` in the fixture `it.extend({ seed: async ({ skip }, use) => … })`. `scope` is
- * the scope of the whole file.
+ * The call that `callback` is given to: the call it is an argument of, or the call
+ * `<test>.extend()` that it is a fixture of (`fixtureOf`). The literals of any other call,
+ * such as the table rows of `it.each([…])`, hold values of one's own, never a callback that
+ * Vitest gives the test context to.
+ */
+function receiverOf(callback: TSESTree.Node): TSESTree.CallExpression | undefined {
+  const { parent } = callback;
+  return parent?.type === AST_NODE_TYPES.CallExpression ? parent : fixtureOf(callback);
+}
+
+/**
+ * The parameter that `node` names, directly or through the variables that hold it, each
+ * declared with a name as its whole value (`current` after `const current = context`), with
+ * the last name looked up. A cycle of such declarations, or a value of any other kind (a
+ * pattern, a member, a call), leads to no parameter.
+ */
+function parameterBehind(
+  node: TSESTree.Identifier,
+  scope: TSESLint.Scope.Scope,
+):
+  | Readonly<{ definition: TSESLint.Scope.Definitions.ParameterDefinition; name: string }>
+  | undefined {
+  // The variables followed so far, so that a cycle of declarations ends.
+  const followed = new Set<TSESLint.Scope.Variable>();
+  let name = node;
+  let variable = ASTUtils.findVariable(scope, name);
+  while (variable !== null && !followed.has(variable)) {
+    followed.add(variable);
+    const definition = variable.defs[0];
+    if (definition?.type === TSESLint.Scope.DefinitionType.Parameter) {
+      return { definition, name: name.name };
+    }
+    const init =
+      definition?.type === TSESLint.Scope.DefinitionType.Variable &&
+      definition.node.id.type === AST_NODE_TYPES.Identifier
+        ? definition.node.init
+        : null;
+    if (init?.type !== AST_NODE_TYPES.Identifier) {
+      return undefined;
+    }
+    name = init;
+    variable = ASTUtils.findVariable(scope, name);
+  }
+  return undefined;
+}
+
+/**
+ * The value that the variable `name` stands for is declared with, if it has one and was not
+ * followed yet, which it then joins: `it.each([1])` for `table` after
+ * `const table = it.each([1])`.
+ */
+function declaredValue(
+  name: TSESTree.Identifier,
+  scope: TSESLint.Scope.Scope,
+  followed: Set<TSESLint.Scope.Variable>,
+): TSESTree.Node | undefined {
+  const variable = ASTUtils.findVariable(scope, name);
+  const definition = variable?.defs[0];
+  if (
+    variable === null ||
+    followed.has(variable) ||
+    definition?.type !== TSESLint.Scope.DefinitionType.Variable
+  ) {
+    return undefined;
+  }
+  followed.add(variable);
+  return definition.node.init ?? undefined;
+}
+
+/**
+ * The member that makes a table of the chain `callee`, from where it is used back through
+ * the variables that hold it: `each` in `it.concurrent.each([1])` and after
+ * `const table = it.each([1])`, `for` in `it.for([1])`. A cycle of declarations ends.
+ */
+function tableMember(callee: TSESTree.Node, scope: TSESLint.Scope.Scope): string | undefined {
+  // The variables followed so far, so that a cycle of declarations ends.
+  const followed = new Set<TSESLint.Scope.Variable>();
+  let node: TSESTree.Node | undefined = callee;
+  while (node !== undefined) {
+    const member =
+      node.type === AST_NODE_TYPES.MemberExpression ? ASTUtils.getPropertyName(node) : null;
+    if (member !== null && TABLE_MEMBERS.has(member)) {
+      return member;
+    }
+    node =
+      node.type === AST_NODE_TYPES.Identifier
+        ? declaredValue(node, scope, followed)
+        : linkTarget(node);
+  }
+  return undefined;
+}
+
+/**
+ * The parameter of `callback` that Vitest gives the test context to, as `receiver` calls
+ * it: none for the rows of `each` (`it.each([…])('…', (row) => …)`), the second, after the
+ * row, for `it.for([…])('…', (row, context) => …)`, where `describe.for` gives the row
+ * alone, and after the test's runner for `aroundEach((runTest, context) => …)`, and the
+ * first for a test, a suite, the other hooks and a fixture of `it.extend()`.
+ */
+function contextArgument(
+  callback: Readonly<{ params: readonly TSESTree.Parameter[] }>,
+  receiver: TSESTree.CallExpression,
+  scope: TSESLint.Scope.Scope,
+): TSESTree.Parameter | undefined {
+  const table = tableMember(receiver.callee, scope);
+  if (table === 'each') {
+    return undefined;
+  }
+  const isAroundEach = vitestNames(receiver.callee, scope).includes(AROUND_EACH);
+  return callback.params[table === 'for' || isAroundEach ? 1 : 0];
+}
+
+/**
+ * What `node`, where it is used, holds of the test context (`argumentPart`), if the
+ * parameter of a callback given to one of `owners` (`receiverOf`), known by any name it
+ * goes by (`vitestNames`), that receives the context (`contextArgument`) binds it, also
+ * through the variables that hold that parameter (`parameterBehind`): `context` in
+ * `it('…', (context) => …)` and after `const current = context`, and `skip` in the fixture
+ * `it.extend({ seed: async ({ skip }, use) => … })`, but not the row of a table. `scope`
+ * is the scope of the whole file.
  */
 export function contextPart(
   node: TSESTree.Identifier,
   scope: TSESLint.Scope.Scope,
   owners: ReadonlySet<string>,
 ): ArgumentPart | undefined {
-  const definition = ASTUtils.findVariable(scope, node)?.defs[0];
-  if (definition?.type !== TSESLint.Scope.DefinitionType.Parameter) {
+  const parameter = parameterBehind(node, scope);
+  if (parameter === undefined) {
     return undefined;
   }
-  const receiver = receiverOf(definition.node);
-  // A fixture receives the test context in its first parameter alone, beside `use`.
-  const isContext =
-    receiver !== undefined &&
-    (!receiver.isFixture || isFirstParameter(definition)) &&
-    vitestNames(receiver.call.callee, scope).some((name) => owners.has(name));
-  return isContext ? argumentPart(definition, node.name) : undefined;
+  const callback = parameter.definition.node;
+  const receiver = receiverOf(callback);
+  if (receiver === undefined) {
+    return undefined;
+  }
+  const names = vitestNames(receiver.callee, scope);
+  return names.some((name) => owners.has(name))
+    ? argumentPart(parameter.definition, parameter.name, contextArgument(callback, receiver, scope))
+    : undefined;
+}
+
+/** The outermost pattern that holds `pattern` in a property's value: `{ a: { b } }` for `{ b }`. */
+function outermostPattern(pattern: TSESTree.Node): TSESTree.Node {
+  const { parent } = pattern;
+  return parent?.type === AST_NODE_TYPES.Property ? outermostPattern(parent.parent) : pattern;
+}
+
+/**
+ * The value that the pattern holding `property` destructures, read from its outermost
+ * pattern, and whether `property` is a key of that pattern itself: `it`, a key of it, in
+ * `const { skip } = it`, and `it`, not a key of it, in `const { concurrent: { skip } } = it`.
+ * A pattern that a default value follows destructures that value (`{ skip } = {}`).
+ */
+export function destructured(
+  property: TSESTree.Property,
+): Readonly<{ holder: TSESTree.Node; isKey: boolean }> | undefined {
+  const pattern = outermostPattern(property.parent);
+  const { parent } = pattern;
+  const isKey = pattern === property.parent;
+  if (parent?.type === AST_NODE_TYPES.VariableDeclarator && parent.id === pattern) {
+    return parent.init === null ? undefined : { holder: parent.init, isKey };
+  }
+  return (parent?.type === AST_NODE_TYPES.AssignmentExpression ||
+    parent?.type === AST_NODE_TYPES.AssignmentPattern) &&
+    parent.left === pattern
+    ? { holder: parent.right, isKey }
+    : undefined;
 }
