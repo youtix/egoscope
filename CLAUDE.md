@@ -190,6 +190,14 @@ gives no difference.
   against a second start of the same build with an account of its own, so that they never end
   the sessions of the other specs nor lock them out; they log in themselves, with
   `TEST_ACCOUNT_INITIAL`, the dummy initial password of every hermetic server.
+- On a shared hermetic server (Lot 1, Lot 2), a journey asserts only what it seeded or created,
+  never a state of the whole installation (an empty list, the exact total of a list that others
+  add to, "no validated type"), since `/api/test/seed` only adds and journeys seed in any order;
+  it changes or removes only what it created in the same test, since the reference data and a
+  scenario's rows are shared with the other journeys and the other device. A first start is
+  checked in `e2e/first-start/`, on another start of the Lot 1 build with a database of its own,
+  on the desktop and the phone; its specs only read (`scenarios: []`, nothing changed through the
+  app), so they run in any order and in parallel, as `playwright.config.test.ts` guards.
 - A route handler or a proxy rewrite that redirects answers with a relative `Location`, because
   under `next start --hostname 127.0.0.1` Next.js builds `request.url` in a route handler with
   the host `localhost` and treats a proxy rewrite as a request of its own, so an absolute

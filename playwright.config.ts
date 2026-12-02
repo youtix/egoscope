@@ -3,6 +3,8 @@ import { defineConfig, devices } from '@playwright/test';
 import {
   accountServer,
   accountServerUrl,
+  firstStartServer,
+  firstStartServerUrl,
   hermeticServer,
   serverUrl,
 } from './e2e/fixtures/hermetic-server';
@@ -19,6 +21,8 @@ const LOT_2_SPECS = 'lot2/**';
 const GUARD_SPEC = 'hermetic-guard.spec.ts';
 // The journeys that change the account run on a server of their own, in one project.
 const ACCOUNT_SPECS = 'account/**';
+// The journeys of a first start, which only read, run on a server of their own.
+const FIRST_START_SPECS = 'first-start/**';
 
 // The two themes that the app follows (IHM-63), one per device: every page that a
 // spec visits is checked in both.
@@ -55,6 +59,8 @@ export default defineConfig<SessionOptions>({
     hermeticServer(1),
     // Started once the Lot 1 server listens, on the build that it made.
     accountServer(),
+    // Started once the Lot 1 server listens, on the build that it made.
+    firstStartServer(),
     // --- Slot: the Lot 2 server -------------------------------------------------------
     // A second hermetic server, with EGOSCOPE_LOT=2, on a port of its own, from a build
     // in a folder of its own, which it makes once the servers of the Lot 1 build listen.
@@ -63,12 +69,12 @@ export default defineConfig<SessionOptions>({
   projects: [
     {
       name: 'desktop',
-      testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS],
+      testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, FIRST_START_SPECS],
       use: { ...DESKTOP, baseURL: serverUrl(1) },
     },
     {
       name: 'phone',
-      testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, GUARD_SPEC],
+      testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, FIRST_START_SPECS, GUARD_SPEC],
       use: { ...PHONE, baseURL: serverUrl(1) },
     },
     // The account journeys, which open their sessions themselves: one file, whose tests
@@ -77,6 +83,18 @@ export default defineConfig<SessionOptions>({
       name: 'account',
       testMatch: `${ACCOUNT_SPECS}/*.spec.ts`,
       use: { ...DESKTOP, baseURL: accountServerUrl(), signedIn: false },
+    },
+    // The journeys of a first start, signed in, on the desktop and on the phone, so that
+    // the first-start state of each page is checked in both themes.
+    {
+      name: 'desktop-first-start',
+      testMatch: `${FIRST_START_SPECS}/*.spec.ts`,
+      use: { ...DESKTOP, baseURL: firstStartServerUrl() },
+    },
+    {
+      name: 'phone-first-start',
+      testMatch: `${FIRST_START_SPECS}/*.spec.ts`,
+      use: { ...PHONE, baseURL: firstStartServerUrl() },
     },
     // --- Slot: the Lot 2 projects ----------------------------------------------------
     // The specs under e2e/lot2/, and only those, on the desktop and on the phone, against
