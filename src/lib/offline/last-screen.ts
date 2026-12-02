@@ -13,6 +13,10 @@ const HOME = '/';
 
 type LastScreen = Readonly<{ path: Route; scrollY: number }>;
 
+// The last screen that this page restored as the app opened, from the restore until the
+// owner moves to another screen.
+const restored: { path: string | null } = { path: null };
+
 const currentPath = (): string => `${location.pathname}${location.search}`;
 
 /** Keeps the screen shown and its scroll position, as the app leaves the foreground. */
@@ -22,7 +26,8 @@ function keepLastScreen(): void {
 }
 
 /** Whether `path` is an address of this app, never of another site. */
-const isAppPath = (path: string): path is Route => path.startsWith(HOME) && !path.startsWith('//');
+const isAppPath = (path: string): path is Route =>
+  path.startsWith(HOME) && new URL(path, location.origin).origin === location.origin;
 
 /** Whether `value` is a last screen as `keepLastScreen` keeps it. */
 function isLastScreen(value: unknown): value is LastScreen {
@@ -67,7 +72,8 @@ function isOpeningTheApp(): boolean {
  * Brings the owner back where they were (IHM-41, CL-IHM-06): the app keeps the screen
  * shown and its scroll position each time it leaves the foreground, and when it opens on
  * Home again, even after the phone closed it in the background, it shows that screen at
- * that position. A device that holds none, after installation or a logout, stays on Home.
+ * that position. A device that holds none, after installation or a logout, stays on Home,
+ * and so does one whose last screen's object no longer exists (`LastScreenGone`).
  */
 export function useLastScreen(): void {
   const router = useRouter();
@@ -78,6 +84,7 @@ export function useLastScreen(): void {
     const last = keptLastScreen();
     if (last !== null && isOpeningTheApp()) {
       restoring.current = last;
+      restored.path = last.path;
       if (last.path !== HOME) {
         router.replace(last.path, { scroll: false });
       }
@@ -97,10 +104,33 @@ export function useLastScreen(): void {
 
   useEffect(() => {
     const last = restoring.current;
-    if (currentPath() !== last?.path) {
+    const path = currentPath();
+    // A move to another screen after the restore.
+    if (last === null && path !== restored.path) {
+      restored.path = null;
+    }
+    if (last?.path !== path) {
       return;
     }
     restoring.current = null;
     globalThis.scrollTo(0, last.scrollY);
   }, [pathname]);
+}
+
+/**
+ * Opens Home in place of the screen of an object that no longer exists when that screen is
+ * the last screen that the app restored as it opened (CL-IHM-06); that screen shows itself
+ * when a link leads to it (CL-IHM-19). The screen of a missing object renders it; it shows
+ * nothing.
+ */
+export function LastScreenGone(): null {
+  const router = useRouter();
+  useEffect(() => {
+    if (restored.path !== currentPath()) {
+      return;
+    }
+    restored.path = null;
+    router.replace(HOME);
+  }, [router]);
+  return null;
 }

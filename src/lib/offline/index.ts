@@ -46,3 +46,9 @@ export { EraseDeviceData } from './erase-device-data';
 
 // screen-copies.ts: what the page shares with the worker of src/app/sw.ts (F-offline)
 export type { WorkerContract } from './screen-copies';
+
+// not-kept-offline.tsx: the mark of a kept address whose screen the device must not keep (F-offline)
+export { NotKeptOffline } from './not-kept-offline';
+
+// last-screen.ts: the screen of a missing object opens Home in place of a restored last screen (F-offline)
+export { LastScreenGone } from './last-screen';

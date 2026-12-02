@@ -235,6 +235,30 @@ describe('useRefreshOnReturn', () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
+  it('[IHM-57] [IHM-04] contacts the server again at the next move of the owner while the last contact found none, and at no move once it answered', async () => {
+    server('offline');
+    const postMessage = worker('running');
+    const view = renderHook(() => {
+      useRefreshOnReturn();
+    });
+    await settled();
+    const health = server(OPEN);
+
+    vi.mocked(usePathname).mockReturnValue('/more');
+    view.rerender();
+    await settled();
+
+    expect(health).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith('refresh-copies');
+
+    vi.mocked(usePathname).mockReturnValue('/players');
+    view.rerender();
+    await settled();
+
+    expect(health).toHaveBeenCalledOnce();
+  });
+
   it.each(['none', 'not yet'] as const)(
     '[IHM-04] refreshes Home as the app opens in a browser whose page no worker controls: %s',
     async (controller) => {

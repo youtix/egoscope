@@ -29,6 +29,9 @@ type Contact =
 // and the parts of the page that watch them.
 const versions: { first?: string | null; last?: string | null } = {};
 const watchers = new Set<() => void>();
+// Whether the last contact found no server, and the parts of the page that watch it.
+const reach = { isUnreachable: false };
+const reachWatchers = new Set<() => void>();
 
 async function bodyOf(response: Response): Promise<unknown> {
   try {
@@ -62,6 +65,16 @@ function record(version: string | null): void {
   }
 }
 
+function recordReach(isUnreachable: boolean): void {
+  if (reach.isUnreachable === isUnreachable) {
+    return;
+  }
+  reach.isUnreachable = isUnreachable;
+  for (const watcher of reachWatchers) {
+    watcher();
+  }
+}
+
 /**
  * Asks the server whether the device's session is still open, and which build it runs,
  * which `hasServerNewVersion` then compares with the first one of this page (IHM-03,
@@ -72,8 +85,10 @@ export async function contactServer(): Promise<Contact> {
   try {
     response = await fetch(HEALTH, { cache: 'no-store' });
   } catch {
+    recordReach(true);
     return { kind: 'unavailable' };
   }
+  recordReach(false);
   const body = await bodyOf(response);
   if (response.ok) {
     const version = versionOf(body);
@@ -93,10 +108,33 @@ export function hasServerNewVersion(): boolean {
   return versions.first !== versions.last;
 }
 
-/** Calls `onChange` after each answer of the server that gives its build; returns the function that stops. */
+/**
+ * Calls `onChange` after each answer of the server that gives its build, for the update
+ * banner of a device whose browser runs no worker (IHM-03); returns the function that stops.
+ */
 export function watchServerVersion(onChange: () => void): () => void {
   watchers.add(onChange);
   return () => {
     watchers.delete(onChange);
+  };
+}
+
+/**
+ * Whether the last contact found no server, a network without internet access or a server
+ * down, though the browser may count as online: every screen then comes from its copy, and
+ * the device counts as offline until a contact gets an answer (IHM-57, IHM-04).
+ */
+export function isServerUnreachable(): boolean {
+  return reach.isUnreachable;
+}
+
+/**
+ * Calls `onChange` each time a contact finds the server gone or back, for the online status
+ * (IHM-57); returns the function that stops.
+ */
+export function watchServerReach(onChange: () => void): () => void {
+  reachWatchers.add(onChange);
+  return () => {
+    reachWatchers.delete(onChange);
   };
 }

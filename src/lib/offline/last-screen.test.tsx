@@ -1,8 +1,8 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 import { usePathname, useRouter } from 'next/navigation';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { useLastScreen } from './last-screen';
+import { LastScreenGone, useLastScreen } from './last-screen';
 
 import type { Mock } from 'vitest';
 
@@ -15,6 +15,8 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 const LAST_SCREEN_KEY = 'egoscope.last-screen';
 const PLAYER = '/players/7?view=season';
 const SCROLLED_Y = 640;
+// A screen whose object no longer exists.
+const GONE = '/types/withdrawn-type';
 
 /** The owner showing `path` in the app, as the router of Next.js moves to it. */
 function show(path: string): void {
@@ -192,6 +194,10 @@ describe('useLastScreen', () => {
   it.each([
     ['an address of another site', JSON.stringify({ path: '//elsewhere.example/', scrollY: 0 })],
     ['an absolute address', JSON.stringify({ path: 'https://elsewhere.example/', scrollY: 0 })],
+    [
+      'an address that a browser reads as another site',
+      JSON.stringify({ path: '/\\elsewhere.example/', scrollY: 0 }),
+    ],
     ['a position that is no number', JSON.stringify({ path: PLAYER, scrollY: '640' })],
     ['a path that is no text', JSON.stringify({ path: 7, scrollY: 0 })],
     ['a record without a position', JSON.stringify({ path: PLAYER })],
@@ -222,5 +228,53 @@ describe('useLastScreen', () => {
     globalThis.dispatchEvent(new Event('pagehide'));
 
     expect(kept()).toBeNull();
+  });
+
+  it('[CL-IHM-06] opens Home in place of the restored last screen when its object no longer exists', () => {
+    localStorage.setItem(LAST_SCREEN_KEY, JSON.stringify({ path: GONE, scrollY: SCROLLED_Y }));
+    opened('navigate');
+    const view = renderHook(() => {
+      useLastScreen();
+    });
+    expect(replace).toHaveBeenCalledExactlyOnceWith(GONE, { scroll: false });
+
+    // The screen of the missing object shows before the app sees that it moved there.
+    show(GONE);
+    render(<LastScreenGone />);
+    view.rerender();
+
+    expect(replace).toHaveBeenLastCalledWith('/');
+    expect(replace).toHaveBeenCalledTimes(2);
+  });
+
+  it('[CL-IHM-19] [CL-IHM-06] leaves the screen of a missing object shown when a link led to it', () => {
+    localStorage.setItem(LAST_SCREEN_KEY, JSON.stringify({ path: GONE, scrollY: SCROLLED_Y }));
+    opened('navigate', GONE);
+    show(GONE);
+    renderHook(() => {
+      useLastScreen();
+    });
+
+    render(<LastScreenGone />);
+
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('[CL-IHM-19] [CL-IHM-06] leaves the screen of a missing object shown when the owner returns to it after the restore', () => {
+    localStorage.setItem(LAST_SCREEN_KEY, JSON.stringify({ path: GONE, scrollY: SCROLLED_Y }));
+    opened('navigate');
+    const view = renderHook(() => {
+      useLastScreen();
+    });
+    show(GONE);
+    view.rerender();
+    show('/more');
+    view.rerender();
+    show(GONE);
+    view.rerender();
+
+    render(<LastScreenGone />);
+
+    expect(replace).toHaveBeenCalledExactlyOnceWith(GONE, { scroll: false });
   });
 });

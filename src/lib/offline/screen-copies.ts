@@ -17,14 +17,29 @@ const COPIED_AT_HEADER = 'x-egoscope-copied-at';
 export const REFRESH_COPIES_MESSAGE = 'refresh-copies';
 
 /**
+ * The kind of the message that asks the worker to keep a copy of the screen at its `path`,
+ * which the page moved to without loading a document (IHM-57).
+ */
+export const KEEP_COPY_MESSAGE = 'keep-copy';
+
+/**
+ * The attribute of the mark that a screen renders when the device must keep no copy of it,
+ * a request no longer to do or a closed alert sheet: the worker then deletes its copy
+ * (IHM-57, CL-IHM-15).
+ */
+export const NOT_KEPT_ATTRIBUTE = 'data-egoscope-not-kept';
+
+/**
  * What the worker of src/app/sw.ts shares with the page: its messages, the cache of the
- * copies and the header of a copy's date. The worker writes them out under this type,
- * which the compiler holds to the page's values: a value imported from this module would
- * bring React into the worker's script, which a worker cannot run.
+ * copies, the header of a copy's date and the mark of a screen not kept. The worker writes
+ * them out under this type, which the compiler holds to the page's values: a value imported
+ * from this module would bring React into the worker's script, which a worker cannot run.
  */
 export type WorkerContract = Readonly<{
   applyNewVersionMessage: typeof APPLY_NEW_VERSION_MESSAGE;
   refreshCopiesMessage: typeof REFRESH_COPIES_MESSAGE;
+  keepCopyMessage: typeof KEEP_COPY_MESSAGE;
+  notKeptAttribute: typeof NOT_KEPT_ATTRIBUTE;
   screenCopiesCache: typeof SCREEN_COPIES_CACHE;
   copiedAtHeader: typeof COPIED_AT_HEADER;
 }>;

@@ -112,6 +112,50 @@ describe('DeviceShell', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(WITHOUT_COPY);
   });
 
+  it('[IHM-57] [CA-TRV-38] has the worker keep a copy of the screen that the owner moves to', async () => {
+    const register = browserWorkers();
+    const postMessage = vi.fn<(message: unknown) => void>();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { controller: null, register, ready: Promise.resolve({ active: { postMessage } }) },
+    });
+    onTestFinished(() => {
+      history.replaceState(null, '', '/');
+    });
+    const view = render(<DeviceShell timeZone="Europe/Paris" />);
+
+    history.replaceState(null, '', '/more');
+    vi.mocked(usePathname).mockReturnValue('/more');
+    view.rerender(<DeviceShell timeZone="Europe/Paris" />);
+
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith({ kind: 'keep-copy', path: '/more' });
+    });
+  });
+
+  it('[IHM-41] [CL-IHM-06] brings the owner back to the last screen as the app opens on Home', () => {
+    const replace = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({
+      back: vi.fn(),
+      forward: vi.fn(),
+      prefetch: vi.fn(),
+      push: vi.fn(),
+      refresh: vi.fn(),
+      replace,
+      bfcacheId: 'home',
+    });
+    vi.mocked(usePathname).mockReturnValue('/');
+    history.replaceState(null, '', '/');
+    localStorage.setItem('egoscope.last-screen', JSON.stringify({ path: '/more', scrollY: 0 }));
+    onTestFinished(() => {
+      localStorage.clear();
+    });
+
+    render(<DeviceShell timeZone="Europe/Paris" />);
+
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/more', { scroll: false });
+  });
+
   it('[IHM-61] passes the WCAG 2.2 AA rules with both banners', async () => {
     browserWorkers();
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);

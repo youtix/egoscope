@@ -1,11 +1,11 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 
 import { clearDeviceData } from './device-data';
 import { REFRESH_COPIES_MESSAGE } from './screen-copies';
-import { contactServer } from './server-contact';
+import { contactServer, isServerUnreachable } from './server-contact';
 
 // The one screen that the worker answers from its copy first, which the page then refreshes.
 const HOME = '/';
@@ -27,7 +27,8 @@ function refreshCopies(): void {
  * open, the screen shown refreshes, Home as the app opens too since it showed its copy
  * first, and every copy is reloaded and replaced at each connection; a session that the
  * owner ended elsewhere has the device erase its data first (IHM-08, DSN-33), and a refused
- * session leads to the login page. Without an answer, the screen and the copies stay.
+ * session leads to the login page. Without an answer, the screen and the copies stay, and
+ * the device counts as offline until a contact, at the next move of the owner too, gets one.
  */
 export function useRefreshOnReturn(): void {
   const router = useRouter();
@@ -72,4 +73,18 @@ export function useRefreshOnReturn(): void {
       globalThis.removeEventListener('online', reconnected);
     };
   }, []);
+
+  // The screen shown, whose change is a move of the owner.
+  const shown = useRef(pathname);
+  useEffect(() => {
+    if (pathname === shown.current) {
+      return;
+    }
+    shown.current = pathname;
+    // A move that the owner makes while the last contact found no server tries it again,
+    // so that the device stops counting as offline once the server answers.
+    if (isServerUnreachable()) {
+      void refresh('reconnection');
+    }
+  }, [pathname]);
 }

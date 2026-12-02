@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OfflineBanner } from './offline-banner';
+import { contactServer } from './server-contact';
 
 vi.mock(import('next/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -116,6 +117,27 @@ describe('the offline banner', () => {
     expect(reads).toHaveBeenCalledOnce();
 
     connection(true);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('[IHM-57] [IHM-04] dates the copy shown while the server does not answer, though the browser says the device is online, and goes once the server answers', async () => {
+    deviceCaches().keep('/players', COPIED_ON_THURSDAY);
+    render(<OfflineBanner timeZone="Europe/Paris" />);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+
+    await act(async () => {
+      await contactServer();
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Offline — data from Thu 26 Nov 2026 at 14:03',
+    );
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: 'ok' })));
+    await act(async () => {
+      await contactServer();
+    });
+
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 

@@ -32,6 +32,14 @@ async function later<T>(call: () => T): Promise<T> {
   return call();
 }
 
+/** Runs `call` in a later task, as a write of the browser to its disk does. */
+async function inALaterTask<T>(call: () => T): Promise<T> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  return call();
+}
+
 /** The device without connection, as fetch sees it. */
 const offline: Network = async () =>
   later(() => {
@@ -65,7 +73,7 @@ function deviceCaches(network: Network) {
     keys: async () => later(() => Array.from(store.keys(), (url) => new Request(url))),
     match: async (request: RequestInfo | URL) => later(() => store.get(urlOf(request))?.clone()),
     put: async (request: RequestInfo | URL, response: Response) =>
-      later(() => {
+      inALaterTask(() => {
         store.set(urlOf(request), response);
       }),
   });
@@ -190,6 +198,9 @@ function scriptedServer() {
   };
 }
 
+// A missing object that a screen streams after its first part (sw-copies.test.ts has the rest).
+const STREAMED_GONE = '<script>$RX("B:0","NEXT_HTTP_ERROR_FALLBACK;404")</script>';
+
 /** The device's copy of the screen at `path`, with its date and its build, or `undefined`. */
 async function copyOf(device: ReturnType<typeof deviceCaches>, path: string) {
   const copy = device.storeNamed(SCREENS).get(`${ORIGIN}${path}`);
@@ -286,30 +297,6 @@ describe('the service worker', () => {
     expect(await response?.text()).toBe(`${ORIGIN}/players`);
   });
 
-  it('[IHM-57] [CL-TRV-13] keeps a copy of the screens that stay readable offline alone, never of another screen', async () => {
-    const { network } = server();
-    const device = deviceCaches(network);
-    const worker = startWorker(network, device.caches);
-    await worker.install();
-    const kept = [
-      '/',
-      '/players',
-      '/players/7',
-      '/players/7/profiles/media-storm',
-      '/cases/3',
-      '/backtests/12',
-      '/more',
-      '/alerts/5',
-    ];
-    const notKept = ['/players/new', '/players/7/edit', '/cases', '/settings', '/imports/4'];
-
-    for (const path of [...kept, ...notKept]) {
-      await worker.fetch(navigation(path));
-    }
-
-    expect(device.keysOf(SCREENS)).toStrictEqual(kept.map((path) => `${ORIGIN}${path}`));
-  });
-
   it('[IHM-57] [TRV-22] answers a screen that needs the network with the page that says so once the network does not answer, and keeps no copy of it', async () => {
     const online = server();
     let network: Network = online.network;
@@ -398,6 +385,8 @@ describe('the service worker', () => {
 
     const shown = await worker.fetch(navigation('/players'));
 
+    // The browser keeps the worker alive until the copy is written, which the answer extends.
+    expect(device.keysOf(SCREENS)).toStrictEqual([`${ORIGIN}/players`]);
     expect(await shown?.text()).toBe(`players of ${ORIGIN}/players`);
     expect(await copyOf(device, '/players')).toStrictEqual({
       text: `players of ${ORIGIN}/players`,
@@ -574,5 +563,36 @@ describe('the service worker', () => {
       copiedAt: String(COPIED_AT),
       build: null,
     });
+  });
+
+  it('[CL-IHM-15] reads the whole streamed screen, and deletes the copy once the stream says that its object is gone', async () => {
+    const online = scriptedServer();
+    const device = deviceCaches(online.network);
+    const worker = startWorker(online.network, device.caches);
+    device.storeNamed(SCREENS).set(`${ORIGIN}/cases/4`, new Response('old'));
+    online.answers(() => new Response(`<main>${STREAMED_GONE}</main>`));
+
+    await worker.fetch(navigation('/cases/4'));
+
+    expect(device.keysOf(SCREENS)).toStrictEqual([]);
+  });
+
+  it('[IHM-57] [CA-TRV-38] [CL-TRV-13] keeps a copy of a kept screen that the page moved to by its links, loaded as a document without following a redirect, and of no other', async () => {
+    onTestFinished(installFakeClock(fixedClock(COPIED_AT)));
+    const online = scriptedServer();
+    const device = deviceCaches(online.network);
+    const worker = startWorker(online.network, device.caches);
+
+    await worker.message({ kind: 'keep-copy', path: '/settings' });
+    await worker.message({ kind: 'keep-copy', path: '/players?team=foxes' });
+
+    expect(await copyOf(device, '/players?team=foxes')).toStrictEqual({
+      text: `${ORIGIN}/players?team=foxes`,
+      copiedAt: String(COPIED_AT),
+      build: SHELL.version,
+    });
+    expect(online.asked.map((request) => [request.url, request.redirect])).toStrictEqual([
+      [`${ORIGIN}/players?team=foxes`, 'manual'],
+    ]);
   });
 });

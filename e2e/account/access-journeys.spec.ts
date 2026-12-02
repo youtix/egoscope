@@ -68,6 +68,69 @@ function erasures(asked: readonly string[]): number {
   return asked.filter((address) => new URL(address).pathname === ERASE_STEP).length;
 }
 
+// What a device keeps for the owner once it erased its data (IHM-08, DSN-33).
+const NO_DEVICE_DATA = { copies: [], drafts: 0, local: 0, session: 0 };
+
+/**
+ * Keeps on the device of `page` what the app keeps there for the owner: a copy of a screen,
+ * a device copy of a draft, and the last screen in each storage.
+ */
+async function keepDeviceData(page: Page): Promise<void> {
+  await page.evaluate(async (draft) => {
+    const copies = await globalThis.caches.open('egoscope-screens');
+    await copies.put('/players', new Response('<h1>Players</h1>'));
+    const opening = globalThis.indexedDB.open('egoscope-drafts', 1);
+    opening.addEventListener('upgradeneeded', () => {
+      opening.result.createObjectStore('copies', { keyPath: 'key' });
+      opening.result.createObjectStore('contact');
+    });
+    const database = await new Promise<IDBDatabase>((resolve) => {
+      opening.addEventListener('success', () => {
+        resolve(opening.result);
+      });
+    });
+    const writing = database.transaction('copies', 'readwrite');
+    writing.objectStore('copies').put({ key: 'research_result:1', text: draft });
+    await new Promise((resolve) => {
+      writing.addEventListener('complete', resolve);
+    });
+    database.close();
+    localStorage.setItem('egoscope.last-screen', '{"path":"/players","scrollY":0}');
+    sessionStorage.setItem('egoscope.last-screen', '{"path":"/players","scrollY":0}');
+  }, DRAFT);
+}
+
+/** What the device of `page` keeps for the owner: its copies, drafts and storages. */
+async function deviceData(page: Page) {
+  return page.evaluate(async () => {
+    const copies = await globalThis.caches.open('egoscope-screens');
+    const kept = await copies.keys();
+    const opening = globalThis.indexedDB.open('egoscope-drafts', 1);
+    opening.addEventListener('upgradeneeded', () => {
+      opening.result.createObjectStore('copies', { keyPath: 'key' });
+      opening.result.createObjectStore('contact');
+    });
+    const database = await new Promise<IDBDatabase>((resolve) => {
+      opening.addEventListener('success', () => {
+        resolve(opening.result);
+      });
+    });
+    const counting = database.transaction('copies').objectStore('copies').count();
+    const drafts = await new Promise<number>((resolve) => {
+      counting.addEventListener('success', () => {
+        resolve(counting.result);
+      });
+    });
+    database.close();
+    return {
+      copies: kept.map((request) => new URL(request.url).pathname),
+      drafts,
+      local: localStorage.length,
+      session: sessionStorage.length,
+    };
+  });
+}
+
 /** The token of the session cookie that `page`'s browser holds, if any. */
 async function tokenOf(page: Page): Promise<string> {
   const cookies = await page.context().cookies();
@@ -76,7 +139,7 @@ async function tokenOf(page: Page): Promise<string> {
 }
 
 test.describe('the account journeys', () => {
-  test('[TRV-57] [IHM-06] [CA-TRV-30] [CA-IHM-19] [IHM-08] [IHM-10] [IHM-11] [TRV-62] [CL-IHM-10] [CL-TRV-05] opens on the initial password only "Choose your password", then the screen asked for, and has the other devices erase their data, even one that opens the address of the ending or sends a login form left open', async ({
+  test('[TRV-57] [IHM-06] [CA-TRV-30] [CA-IHM-19] [IHM-08] [IHM-10] [IHM-11] [TRV-62] [CL-IHM-10] [CL-TRV-05] [DSN-33] opens on the initial password only "Choose your password", then the screen asked for, and has the other devices erase their data, copies and drafts included, even one whose browser ignores Clear-Site-Data, one that opens the address of the ending or one that sends a login form left open', async ({
     page,
     browser,
     baseURL,
@@ -104,7 +167,31 @@ test.describe('the account journeys', () => {
     await phone.evaluate((draft) => {
       localStorage.setItem('draft', draft);
     }, DRAFT);
+    await keepDeviceData(phone);
     const phoneToken = await tokenOf(phone);
+    // A device whose browser ignores the Clear-Site-Data of the erase step: the login page
+    // then has it erase its data in script.
+    const deafContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
+    let ignoredClearings = 0;
+    await deafContext.route(
+      (url) => url.pathname === ERASE_STEP,
+      async (route) => {
+        const answer = await route.fetch({ maxRedirects: 0 });
+        const headers = Object.fromEntries(
+          Object.entries(answer.headers()).filter(([name]) => name !== 'clear-site-data'),
+        );
+        ignoredClearings += 'clear-site-data' in answer.headers() ? 1 : 0;
+        await route.fulfill({ response: answer, headers });
+      },
+    );
+    const deaf = await deafContext.newPage();
+    await accessibility.watch(deaf);
+    asked.push(addressesOf(deaf));
+    await deaf.goto('/');
+    await logIn(deaf, TEST_ACCOUNT_INITIAL);
+    await expect(deaf).toHaveURL('/choose-password?next=%2F');
+    await keepDeviceData(deaf);
+    const deafToken = await tokenOf(deaf);
     await tablet.goto('/');
     await logIn(tablet, TEST_ACCOUNT_INITIAL);
     await expect(tablet).toHaveURL('/choose-password?next=%2F');
@@ -158,7 +245,15 @@ test.describe('the account journeys', () => {
     await expect(phone).toHaveURL('/log-in?next=%2F&ended=password_changed');
     await expect(phone.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
     expect(await phone.evaluate(() => localStorage.length)).toBe(0);
+    await expect.poll(async () => deviceData(phone)).toStrictEqual(NO_DEVICE_DATA);
     await phoneContext.close();
+
+    await deaf.reload();
+    await expect(deaf).toHaveURL(TOLD_PASSWORD_CHANGED);
+    await expect(deaf.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
+    await expect.poll(async () => deviceData(deaf)).toStrictEqual(NO_DEVICE_DATA);
+    expect(ignoredClearings).toBe(1);
+    await deafContext.close();
 
     await tablet.goto(TOLD_PASSWORD_CHANGED);
     await expect(tablet).toHaveURL(TOLD_PASSWORD_CHANGED);
@@ -190,6 +285,7 @@ test.describe('the account journeys', () => {
       OWNER_CHOICE,
       TOO_SHORT,
       phoneToken,
+      deafToken,
       pageToken,
       tabletToken,
       laptopToken,

@@ -138,4 +138,33 @@ describe('the contact with the server', () => {
 
     expect(watcher).toHaveBeenCalledTimes(2);
   });
+
+  it('[IHM-57] [IHM-04] counts the server as unreachable from a contact that finds no server until one gets an answer, an error included, and tells those who watch at each change', async () => {
+    const contact = await freshPage();
+    const changes: boolean[] = [];
+    const stop = contact.watchServerReach(() => {
+      changes.push(contact.isServerUnreachable());
+    });
+
+    expect(contact.isServerUnreachable()).toBe(false);
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await contact.contactServer();
+    await contact.contactServer();
+
+    expect(contact.isServerUnreachable()).toBe(true);
+
+    server({ status: 503, body: { status: 'unavailable' } }, BUILD_1);
+    await contact.contactServer();
+    await contact.contactServer();
+
+    expect(contact.isServerUnreachable()).toBe(false);
+    expect(changes).toStrictEqual([true, false]);
+
+    stop();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await contact.contactServer();
+
+    expect(changes).toStrictEqual([true, false]);
+  });
 });
