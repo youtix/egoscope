@@ -153,8 +153,8 @@ type Harness = Readonly<{
 
 /**
  * The io of the local side, with the fake gh of `script` and a fake git, on a fake clock that
- * only the waits move. It records what is printed and when, every wait, and every question to GitHub with
- * the time it was asked.
+ * only the waits move. It records what is printed and when, every wait, and every question to
+ * GitHub with the time it was asked.
  */
 export function harness(script: Script = {}, git = fakeGit()): Harness {
   let now = 0;

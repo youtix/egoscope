@@ -354,8 +354,8 @@ async function verdictOf(session: Session, run: Run): Promise<Verdict> {
 
 /**
  * Follows `run` to its end: prints its address, a line when it starts and every five minutes of
- * the wait, the output of the tests and the verdict with the address again, and returns the exit code: 0 when the tests passed, 1
- * when they failed, 2 when the run gave no result.
+ * the wait, the output of the tests and the verdict with the address again, and returns the exit
+ * code: 0 when the tests passed, 1 when they failed, 2 when the run gave no result.
  */
 export async function follow(session: Session, run: Run): Promise<number> {
   const { io, commit } = session;

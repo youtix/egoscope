@@ -27,8 +27,6 @@ import {
 } from './remote-test-fakes';
 import { testOutput } from './remote-test-run';
 
-// The shape of `gh run view --log`: the job, the step and the timestamped text, separated by
-// tabs, with a byte order mark before the first timestamp of each step. The content is invented.
 // A run that never completes is asked about this many times: forty-five minutes, thirty seconds
 // apart.
 const MAX_QUESTIONS = 90;
@@ -49,6 +47,8 @@ const everyThirtySeconds = (count: number): readonly number[] =>
 const repeated = <T>(value: T, count: number): readonly T[] =>
   Array.from({ length: count }, () => value);
 
+// The shape of `gh run view --log`: the job, the step and the timestamped text, separated by
+// tabs, with a byte order mark before the first timestamp of each step. The content is invented.
 const LOG = [
   `remote-test\tSet up job\t\u{FEFF}2026-11-25T10:00:00.1000000Z Current runner version: '2.330.0'`,
   'remote-test\tRun ./.github/actions/setup-project\t2026-11-25T10:00:15.0000000Z 716 packages installed',
@@ -302,8 +302,17 @@ describe('runLocally', () => {
 });
 
 describe('runLocally while the run waits', () => {
-  it('says every five minutes that a run queued for twelve minutes waits for a runner, and nothing else', async () => {
-    const remote = harness({ statuses: [...repeated('queued', 24), 'completed'] });
+  it('says every five minutes that a run queued, waiting or pending for twelve minutes waits for a runner, and nothing else', async () => {
+    const remote = harness({
+      statuses: [
+        ...repeated('queued', 9),
+        'waiting',
+        ...repeated('queued', 9),
+        'pending',
+        ...repeated('queued', 4),
+        'completed',
+      ],
+    });
 
     expect(await runLocally(FILTER, remote.io)).toBe(0);
     expect(remote.out).toStrictEqual([
@@ -337,6 +346,14 @@ describe('runLocally while the run waits', () => {
     const remote = harness({ statuses: [...repeated('queued', 3), 'completed'] });
 
     expect(await runLocally(FILTER, remote.io)).toBe(0);
+    expect(remote.out).toStrictEqual([DISPATCHED, TEST_OUTPUT, PASSED]);
+  });
+
+  it('prints no line of the wait for a run that completes at the very question asked five minutes into the wait', async () => {
+    const remote = harness({ statuses: [...repeated('queued', 9), 'completed'] });
+
+    expect(await runLocally(FILTER, remote.io)).toBe(0);
+    expect(remote.timesOf(STATUS_QUESTION).at(-1)).toBe(300_000);
     expect(remote.out).toStrictEqual([DISPATCHED, TEST_OUTPUT, PASSED]);
   });
 
