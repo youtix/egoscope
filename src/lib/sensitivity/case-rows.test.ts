@@ -89,7 +89,6 @@ function measured(
     baseline: { ...baseline, mean: 0.5, standardDeviation: 0.1, status: 'final', isPartial: false },
     normalizedGap: 1.25,
     gapStatus: 'final',
-    statusWithoutDecision: 'measured',
     ...overrides,
   });
 }
@@ -266,6 +265,7 @@ describe('the rows of an evaluated case', { timeout: DATABASE_TEST_TIMEOUT_MS },
       gapStatus: 'provisional',
       opponentStrengthNotEvaluable: true,
       stakesNotEvaluable: true,
+      statusWithoutDecision: 'excluded',
     } as const;
     await write([measured(second.id, [detected.id], otherwise)]);
     restoreClock();
@@ -305,6 +305,7 @@ describe('the rows of an evaluated case', { timeout: DATABASE_TEST_TIMEOUT_MS },
       measuredGameId: first.id,
       opponentStrengthNotEvaluable: false,
       stakesNotEvaluable: false,
+      statusWithoutDecision: null,
       computedAt: new Date(START),
     });
     expect(await caseOf(caseId)).toStrictEqual({
@@ -485,5 +486,31 @@ describe('the rows of an evaluated case', { timeout: DATABASE_TEST_TIMEOUT_MS },
       { ...measuredOn('measured', 1.5, 'final'), cause: 'baseline_updated' },
       { ...measuredOn('excluded', 1.5, 'final'), cause: 'parameter_change' },
     ]);
+  });
+
+  it('[SEN-27] [CL-SEN-12] [CL-IMP-17] writes a kept case again when only its status without the decision changes, with no history entry, and the same results again not at all', async () => {
+    const { row, gameId, event } = profiled();
+    const reinstated = (statusWithoutDecision: 'measured' | 'excluded') =>
+      measured(gameId, [event.id], { statusWithoutDecision });
+    const historyOf = async () =>
+      db.select().from(caseHistoryEntries).where(eq(caseHistoryEntries.caseId, row.id));
+    await write([reinstated('excluded')]);
+    const before = await historyOf();
+    const first = await caseOf(row.id);
+
+    const restoreClock = installFakeClock(fixedClock(LATER));
+    await write([reinstated('measured')]);
+    const changed = await caseOf(row.id);
+    restoreClock();
+    await write([reinstated('measured')]);
+
+    expect(first).toMatchObject({ statusWithoutDecision: 'excluded', computedAt: new Date(START) });
+    expect(changed).toStrictEqual({
+      ...first,
+      statusWithoutDecision: 'measured',
+      computedAt: new Date(LATER),
+    });
+    expect(await caseOf(row.id)).toStrictEqual(changed);
+    expect(await historyOf()).toStrictEqual(before);
   });
 });

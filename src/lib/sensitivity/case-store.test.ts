@@ -92,7 +92,6 @@ function measured(
     baseline: { ...baseline, mean: 0.5, standardDeviation: 0.1, status: 'final', isPartial: false },
     normalizedGap: 1.25,
     gapStatus: 'final',
-    statusWithoutDecision: 'measured',
     ...overrides,
   });
 }
