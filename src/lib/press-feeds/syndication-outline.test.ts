@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { MAX_FEED_BYTES } from './syndication';
-import { MAX_FEED_DEPTH, MAX_FEED_ITEMS, outlineOf } from './syndication-outline';
+import {
+  MAX_FEED_ATTRIBUTES,
+  MAX_FEED_DEPTH,
+  MAX_FEED_ITEMS,
+  outlineOf,
+} from './syndication-outline';
 import { feedIn } from './syndication-xml';
 
 import type { XmlElement } from './syndication-outline';
@@ -39,13 +44,25 @@ const filling = (unit: string): string =>
 // The digits of the number that sets an attribute apart from the others of its element.
 const NUMBER_DIGITS = 7;
 
+/** `count` distinct attributes, each written by `attribute` from its number. */
+const numbered = (count: number, attribute: (number: string) => string): string =>
+  Array.from({ length: count }, (_, index) =>
+    attribute(String(index).padStart(NUMBER_DIGITS, '0')),
+  ).join('');
+
+/** An attribute with no namespace and an empty value, named by its number. */
+const plain = (number: string): string => ` a${number}=""`;
+/** A namespace declaration of a prefix named by its number. */
+const declaration = (number: string): string => ` xmlns:n${number}="urn:x"`;
+
+/** An RSS 2.0 document whose second item has `count` attributes: those of the root and of the first item count apart. */
+const withAttributes = (count: number): string =>
+  rss(`<item a="" b=""/><item${numbered(count, plain)}><title>Many</title></item>`);
+
 /** Distinct attributes, each written by `attribute` from its number, as many as the byte bound allows beside a root. */
 function distinct(attribute: (number: string) => string): string {
   const unit = attribute('0'.repeat(NUMBER_DIGITS));
-  return Array.from(
-    { length: Math.floor((MAX_FEED_BYTES - ROOT_BYTES) / unit.length) },
-    (_, index) => attribute(String(index).padStart(NUMBER_DIGITS, '0')),
-  ).join('');
+  return numbered(Math.floor((MAX_FEED_BYTES - ROOT_BYTES) / unit.length), attribute);
 }
 
 /** The errors that the outlines of `documents` count, the time they took and the bytes of the largest. */
@@ -98,10 +115,16 @@ describe('outlineOf', () => {
     expect(elapsedMs).toBeLessThan(READ_BUDGET_MS);
   });
 
+  it('[TRV-17] outlines a start tag with as many attributes as the bound, and counts each one more as an error', () => {
+    expect(MAX_FEED_ATTRIBUTES).toBe(256);
+    expect(outlineOf(withAttributes(MAX_FEED_ATTRIBUTES)).errors).toBe(0);
+    expect(outlineOf(withAttributes(MAX_FEED_ATTRIBUTES + 1)).errors).toBe(1);
+  });
+
   it('[TRV-17] stops at a start tag with more attributes than the bound, at once, whether they repeat, lack their namespace or declare one', () => {
     const unbound = distinct((number) => ` p:a${number}=""`);
-    const attributes = distinct((number) => ` a${number}=""`);
-    const declarations = distinct((number) => ` xmlns:n${number}="urn:x"`);
+    const attributes = distinct(plain);
+    const declarations = distinct(declaration);
     const { errors, elapsedMs, largestBytes } = timed([
       rss(`<item${filling(' a=""')}/>`),
       rss(`<item${unbound}/>`),
@@ -118,8 +141,9 @@ describe('outlineOf', () => {
     '[TRV-17] keeps only the elements, attributes and text that the reader looks up, however many a body holds, within a budget of time',
     () => {
       const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry>${filling('<link rel="enclosure" href="/e"/>')}<link href="/a"/></entry></feed>`;
-      const attributes = distinct((number) => ` a${number}=""`);
-      const declarations = distinct((number) => ` xmlns:n${number}="urn:x"`);
+      // Each item with as many attributes, or namespace declarations, as their bound allows.
+      const attributes = numbered(MAX_FEED_ATTRIBUTES - 1, plain);
+      const declarations = numbered(MAX_FEED_ATTRIBUTES, declaration);
       const deeper = filling('<p>Deeper</p>');
       const inner = rss('<item><extra><title>Inner</title></extra><title>Outer</title></item>');
       const documents = [
@@ -130,8 +154,8 @@ describe('outlineOf', () => {
         rss(`<item><description>${deeper}</description></item>`),
         atom,
         `<feed xmlns="http://www.w3.org/2005/Atom"><entry>${filling('<source/>')}</entry></feed>`,
-        rss(`<item xml:lang="fr"${attributes}/>`),
-        rss(`<item${declarations}><title>Kept</title></item>`),
+        rss(filling(`<item xml:lang="fr"${attributes}/>`)),
+        rss(filling(`<item${declarations}><title>Kept</title></item>`)),
         inner,
       ];
       const outlines = documents.map((text) => {
@@ -153,8 +177,12 @@ describe('outlineOf', () => {
         { elements: 4, attributes: 0, characters: deeper.replaceAll(/<\/?p>/gu, '').length },
         { elements: 3, attributes: 1, characters: 0 },
         { elements: 3, attributes: 0, characters: 0 },
-        { elements: 3, attributes: 1, characters: 0 },
-        { elements: 4, attributes: 0, characters: 'Kept'.length },
+        { elements: 2 + MAX_FEED_ITEMS, attributes: MAX_FEED_ITEMS, characters: 0 },
+        {
+          elements: 2 + 2 * MAX_FEED_ITEMS,
+          attributes: 0,
+          characters: 'Kept'.length * MAX_FEED_ITEMS,
+        },
         { elements: 4, attributes: 0, characters: 'Outer'.length },
       ]);
       expect(Math.max(...outlines.map(({ elapsedMs }) => elapsedMs))).toBeLessThan(

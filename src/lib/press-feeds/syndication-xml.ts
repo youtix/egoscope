@@ -25,7 +25,7 @@ import { attributeOf, outlineOf } from './syndication-outline';
 
 import type { PressFeedsError } from './errors';
 import type { Format, Name } from './syndication-names';
-import type { XmlElement } from './syndication-outline';
+import type { DocumentOutline, XmlElement } from './syndication-outline';
 import type { Feed, FeedItem } from './types';
 import type { ParsedTimestamp } from '@/lib/time';
 
@@ -33,8 +33,13 @@ import type { ParsedTimestamp } from '@/lib/time';
 export type FeedDocument =
   Readonly<{ ok: true; feed: Feed }> | Readonly<{ ok: false; error: PressFeedsError }>;
 
+/** A body's text, and whether its bytes are text in their charset. */
+type BodyText = Readonly<{ text: string; isText: boolean }>;
+
 // The XML declaration, which may name the encoding, sits at the very start of a body.
 const DECLARATION_BYTES = 200;
+// ISO-8859-1, in which every byte is a character: the decoder reads it as windows-1252.
+const LATIN_1 = 'latin1';
 const CHARSET = /charset\s*=\s*"?(?<label>[^";\s]+)/iu;
 const XML_ENCODING = /^<\?xml[^>]+encoding\s*=\s*["'](?<label>[\w.:-]+)/u;
 // The start tag of a syndication format's root, wherever a broken document holds it:
@@ -45,6 +50,8 @@ const WEB_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:']);
 
 const UNREADABLE: FeedDocument = { ok: false, error: { kind: 'unreadable' } };
 const NOT_A_FEED: FeedDocument = { ok: false, error: { kind: 'not_a_feed' } };
+// A body that is no text in its charset has a fatal error before its first element.
+const NOT_TEXT: DocumentOutline = { feed: undefined, errors: 1 };
 
 /** The first child of `element` that carries one of `names`, the earlier names first. */
 const childOf = (element: XmlElement | undefined, names: readonly Name[]): XmlElement | undefined =>
@@ -128,43 +135,56 @@ function feedOf(root: XmlElement, format: Format, address: string): Feed {
   };
 }
 
-/** The text of a body in the charset of its answer, else that of its XML declaration, else UTF-8; null when it is none. */
-function decoded(bytes: Uint8Array, contentType: string | null): string | null {
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, DECLARATION_BYTES));
+/** `bytes` as text in the encoding that `label` names, each byte that is no text in it replaced, else in ISO-8859-1, which reads every byte. */
+function leniently(bytes: Uint8Array, label: string | undefined): string {
+  try {
+    return new TextDecoder(label).decode(bytes);
+  } catch {
+    return new TextDecoder(LATIN_1).decode(bytes);
+  }
+}
+
+/**
+ * The text of a body in the charset of its answer, else that of its XML declaration, else
+ * UTF-8, and whether its bytes are text in that charset. When they are not, or when the
+ * charset is one that the decoder does not know, the text is read in a decoding that
+ * cannot fail, in which a feed's start tag, written in ASCII, can still be found.
+ */
+function decoded(bytes: Uint8Array, contentType: string | null): BodyText {
+  const head = new TextDecoder(LATIN_1).decode(bytes.subarray(0, DECLARATION_BYTES));
   const label =
     CHARSET.exec(contentType ?? '')?.groups?.['label'] ??
     XML_ENCODING.exec(head.trimStart())?.groups?.['label'];
   try {
     // Without a label, the decoder reads UTF-8, the encoding of an XML document that names none.
-    return new TextDecoder(label, { fatal: true }).decode(bytes);
+    return { text: new TextDecoder(label, { fatal: true }).decode(bytes), isText: true };
   } catch {
-    return null;
+    return { text: leniently(bytes, label), isText: false };
   }
 }
 
 /**
  * The feed that the body of an answer at `address` holds (COL-41, TRV-17), by one rule:
- * - a body that is not text in its charset is unreadable;
  * - a document that the parser reads to its end without an error is judged by its root
  *   element: the root of a syndication format is read as a feed, any other root is not a
  *   feed;
- * - a document with a parse error (XML that is not well-formed, a reference to an entity
- *   other than XML's five, an element nested past the depth bound) is unreadable when its
- *   text holds the start tag of a syndication format's root anywhere, and not a feed when
- *   it holds none. The parse stops at the first error, and what came before that error,
- *   such as a server's warning or a byte order mark under another charset, does not count.
+ * - a document with a parse error (bytes that are no text in its charset, which XML 1.0
+ *   §4.3.3 makes a fatal error, XML that is not well-formed, a reference to an entity
+ *   other than XML's five, an element nested past the depth bound, a start tag with more
+ *   attributes than their bound) is unreadable when its text holds the start tag of a
+ *   syndication format's root anywhere, and not a feed when it holds none. The parse
+ *   stops at the first error, and what came before that error, such as a server's warning
+ *   or a byte order mark under another charset, does not count. The text of a body that
+ *   is no text in its charset is the one that a decoding that cannot fail gives.
  */
 export function feedIn(
   bytes: Uint8Array,
   contentType: string | null,
   address: string,
 ): FeedDocument {
-  const text = decoded(bytes, contentType);
-  if (text === null) {
-    return UNREADABLE;
-  }
+  const { text, isText } = decoded(bytes, contentType);
   // Whitespace before the XML declaration, which some servers write, is not the feed's.
-  const { feed, errors } = outlineOf(text.trimStart());
+  const { feed, errors } = isText ? outlineOf(text.trimStart()) : NOT_TEXT;
   if (errors > 0) {
     return SYNDICATION_ROOT_TAG.test(text) ? UNREADABLE : NOT_A_FEED;
   }

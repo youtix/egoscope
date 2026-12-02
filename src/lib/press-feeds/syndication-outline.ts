@@ -2,9 +2,9 @@
 // elements below it that the reader looks up, kept as a strict XML parser meets them
 // (TRV-17). The parser reads no DTD and knows only the five entities that XML predefines,
 // so that a stranger's document can neither make it fetch an entity nor expand one. It
-// stops at the first error, an element nested past a bound included, and keeps only the
-// elements and attributes that the reader looks up, among them the first items of a
-// feed, up to a bound.
+// stops at the first error, an element nested past a bound or a start tag with more
+// attributes than a bound included, and keeps only the elements and attributes that the
+// reader looks up, among them the first items of a feed, up to a bound.
 import { SaxesParser } from 'saxes';
 
 import {
@@ -33,9 +33,19 @@ export const MAX_FEED_ITEMS = 500;
  */
 export const MAX_FEED_DEPTH = 64;
 
+/**
+ * The most attributes of one start tag, its namespace declarations included: an element
+ * of a feed carries a few, its root a few dozen declarations, and a start tag with more
+ * is unreadable (TRV-17). The parser checks the attributes of a start tag only at its
+ * end, where it builds an error for each duplicate and for each unbound prefix, so the
+ * bound keeps the read of a body of up to the byte bound short.
+ */
+export const MAX_FEED_ATTRIBUTES = 256;
+
 // The characters given to the parser at a time: a handler cannot stop the parser within
-// a write, so a document that fails, by an error or by a nesting past the depth bound,
-// is dropped at the end of the slice in which it does, a few thousand characters later.
+// a write, so a document that fails, by an error or by a bound, is dropped at the end of
+// the slice in which it does, a few thousand characters later. The parser then builds no
+// error for the attributes of a start tag that it has not read to its end.
 const PARSE_SLICE_CHARS = 4096;
 
 /** What a kept element is to the reader. A field is the one kind that keeps its text. */
@@ -123,6 +133,8 @@ class Outline {
   readonly #open: XmlElement[] = [];
   #lookups: Partial<Record<Role, Lookup[]>> = {};
   #depth = 0;
+  // The attributes read so far of the start tag that the parser is in.
+  #attributes = 0;
   #errors = 0;
   // The syndication root of the document and the elements kept below it, if it has one.
   feed: KeptFeed | undefined;
@@ -155,13 +167,26 @@ class Outline {
     return element;
   }
 
-  /** The errors met, each element nested past the depth bound counted as one. */
+  /** The errors met, each element nested past the depth bound and each attribute past the attribute bound counted as one. */
   get errors(): number {
     return this.#errors;
   }
 
   fail(): void {
     this.#errors += 1;
+  }
+
+  /** Starts the count of the attributes of a start tag, which the parser has just named. */
+  startTag(): void {
+    this.#attributes = 0;
+  }
+
+  /** Counts an attribute of the start tag, as the parser reads it. */
+  attribute(): void {
+    this.#attributes += 1;
+    if (this.#attributes > MAX_FEED_ATTRIBUTES) {
+      this.fail();
+    }
   }
 
   /** Keeps a syndication root, or an element that the reader looks up in a kept one. */
@@ -201,8 +226,9 @@ class Outline {
  * The outline of `text` (TRV-17): its syndication root and the elements kept below it,
  * and the number of errors that the parser met. The parser takes `text` a slice at a
  * time and stops after the slice of the first error, which settles the answer, so that a
- * document full of errors, or one nested past the depth bound, whose cost would grow with
- * the square of its depth, costs a slice or two.
+ * document full of errors, one nested past the depth bound, whose cost would grow with
+ * the square of its depth, or one whose start tag holds more attributes than their
+ * bound, each of which could cost an error at the tag's end, costs a slice or two.
  */
 export function outlineOf(text: string): DocumentOutline {
   const parser = new SaxesParser({ xmlns: true });
@@ -212,6 +238,12 @@ export function outlineOf(text: string): DocumentOutline {
   };
   parser.on('error', () => {
     outline.fail();
+  });
+  parser.on('opentagstart', () => {
+    outline.startTag();
+  });
+  parser.on('attribute', () => {
+    outline.attribute();
   });
   parser.on('opentag', (tag: SaxesTagNS) => {
     outline.open(tag);
