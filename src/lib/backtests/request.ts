@@ -44,7 +44,7 @@ export type ProfiledRequestKind = Exclude<BacktestRequestKind, 'initial'>;
  * detection; the validation, reactivation or broadening of the type it names; or the
  * incomplete import it names.
  */
-export type RequestTrigger =
+type RequestTrigger =
   | Readonly<{ trigger: 'manual_action' | 'detection' }>
   | Readonly<{
       trigger: 'type_validated' | 'type_reactivated' | 'type_broadened';
