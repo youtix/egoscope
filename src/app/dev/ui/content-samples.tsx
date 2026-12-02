@@ -4,6 +4,7 @@ import {
   DefinitionList,
   Disclosure,
   EmptyState,
+  GlossaryTerm,
   LinkButton,
   PagedList,
   Pagination,
@@ -58,13 +59,17 @@ const ITEMS = [
   },
 ];
 
-/** Cards, record facts, a disclosure, the empty state and the loading placeholder. */
+/**
+ * Cards, record facts (one of whose terms is the first label of a glossary term, which
+ * opens its definition), a disclosure, the empty state and the loading placeholder.
+ */
 export function BlockSamples(): ReactNode {
   return (
     <div className="flex flex-col gap-4">
       <Card title="A card" headingLevel="h3" actions={<Button label="Card action" />}>
         <DefinitionList
           items={[
+            { term: <GlossaryTerm term="followedPlayer" />, key: 'player', details: 'Kade Orrin' },
             { term: 'Name', details: 'Harbor Gazette' },
             { term: 'State', details: <StatusPill label="Open" tone="success" /> },
             {
