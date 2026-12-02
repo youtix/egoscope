@@ -134,21 +134,17 @@ test.describe('the app offline', () => {
   }) => {
     await keepPlayers(page);
     // An expired session: a token that the server no longer knows, from the same login.
+    // The cookie keeps every attribute of the session's own, its domain and path among them.
     const cookies = await page.context().cookies();
-    const session = cookies.find(({ name }) => name === SESSION_COOKIE);
-    const [, loggedInAt] = (session?.value ?? '').split('.', 2);
-    expect(loggedInAt).toBeDefined();
+    const forgotten = cookies
+      .filter(({ name }) => name === SESSION_COOKIE)
+      .map((cookie) => ({
+        ...cookie,
+        value: `forgotten-token.${cookie.value.split('.', 2)[1] ?? ''}`,
+      }));
+    expect(forgotten).toHaveLength(1);
     await page.context().clearCookies({ name: SESSION_COOKIE });
-    await page.context().addCookies([
-      {
-        name: SESSION_COOKIE,
-        value: `forgotten-token.${loggedInAt ?? ''}`,
-        url: new URL(HOME, page.url()).href,
-        secure: true,
-        httpOnly: true,
-        sameSite: 'Lax',
-      },
-    ]);
+    await page.context().addCookies(forgotten);
 
     await page.goto(PLAYERS);
     await expect(page).toHaveURL(/\/log-in\?/u);

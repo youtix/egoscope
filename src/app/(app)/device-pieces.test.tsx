@@ -18,6 +18,9 @@ vi.mock(import('@/lib/log'), () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock(import('@/lib/params'), () => ({ getParam: vi.fn() }));
+// The record of the database's activity, which the screen guard of `@/lib/navigation` brings
+// with the tables of the journal; the pieces record nothing.
+vi.mock(import('@/lib/quotas'), () => ({ recordDatabaseActivity: vi.fn() }));
 // The pieces themselves, which run in the browser, as the zone reaches them.
 vi.mock(import('@/lib/offline'), () => ({
   DeviceShell: ({ timeZone }: Readonly<{ timeZone: string }>): ReactNode => (
