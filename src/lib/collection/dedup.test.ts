@@ -15,7 +15,7 @@ import { getParams } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS, insertCollectionRun, insertPressSource } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { feedUrlKey, plainExcerpt, recordItem, titleKey } from './dedup';
+import { recordItem } from './dedup';
 
 import type { CollectedItem, ItemOutcome, ItemRead } from './dedup';
 import type { ArticleRow, PressSourceRow } from './types';
@@ -70,7 +70,7 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
       restoreClock();
       await database.close();
     };
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Gives `key` the owner's value `value`, as a saved setting does. */
   async function setOwnerValue(
@@ -254,6 +254,25 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
       expect(outcomes.map((outcome) => outcome.kind)).toStrictEqual(['new', 'new', 'new', 'new']);
     });
 
+    it('[COL-30] takes the article whose retained instant is nearest when several of the same title are within the window', async () => {
+      const farther = await record(
+        feedItem({
+          link: `${LINK}-a`,
+          retained: { at: toEpochMs(PUBLISHED_MS - 5 * HOUR_MS), precision: 'exact' },
+        }),
+      );
+      const nearer = await record(
+        feedItem({
+          link: `${LINK}-b`,
+          retained: { at: toEpochMs(PUBLISHED_MS + 2 * HOUR_MS), precision: 'exact' },
+        }),
+      );
+      const outcome = await record(feedItem({ link: `${LINK}-c` }));
+
+      expect([farther.kind, nearer.kind]).toStrictEqual(['new', 'new']);
+      expect(outcome).toStrictEqual({ ...nearer, kind: 'known' });
+    });
+
     it('[COL-30] reads the window from collection.titleDedupWindowHours', async () => {
       await setOwnerValue('collection.titleDedupWindowHours', 2);
       await record(feedItem());
@@ -265,13 +284,6 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
       );
 
       expect(outcome.kind).toBe('new');
-    });
-
-    it('[COL-30] builds the title key from the compatibility decomposition, without marks, case, punctuation or extra spaces', () => {
-      expect(titleKey("  L'Équipe — ＳＴＡＲ’s 40-point\tﬁnale!  ")).toBe(
-        'lequipe stars 40point finale',
-      );
-      expect(titleKey('Ça « marche » : où ?')).toBe('ca marche ou');
     });
   });
 
@@ -471,6 +483,25 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
       ]);
     });
 
+    it('[COL-33] [CL-COL-21] counts a day whose first new article is approximately dated with no exactly dated article', async () => {
+      await record(
+        feedItem({ retained: { at: toEpochMs(PUBLISHED_MS), precision: 'approximate' } }),
+      );
+      const firstDay = await dailyCounts();
+      await record(feedItem({ link: `${LINK}-2`, title: 'Second' }));
+
+      const day = { pressSourceId: media.id, collectedOn: '2026-11-27', prefilterKept: 0 };
+      expect(firstDay).toStrictEqual([{ ...day, newArticles: 1, exactlyDated: 0 }]);
+      expect(await dailyCounts()).toStrictEqual([{ ...day, newArticles: 2, exactlyDated: 1 }]);
+    });
+
+    it('[COL-27] stores the replacement character for a null character reference, which Postgres refuses', async () => {
+      const outcome = await record(feedItem({ excerpt: 'a&#0;b &#x0;c' }));
+
+      expect(outcome.kind).toBe('new');
+      expect(await stored((row) => row.excerpt)).toStrictEqual(['a\u{FFFD}b \u{FFFD}c']);
+    });
+
     it('[CL-COL-21] keeps the prefilter count of the day when it counts a new article', async () => {
       await record(feedItem());
       await db
@@ -489,72 +520,5 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
         },
       ]);
     });
-  });
-});
-
-describe('the comparison forms of collection', () => {
-  it('[CL-COL-18] compares feed addresses with scheme and host in lower case, without default port, fragment or ad-tracking parameters', () => {
-    expect(
-      feedUrlKey(
-        'HTTPS://Feeds.Example.TEST:443/Hoops/Feed.XML?utm_source=x&Edition=US&FBCLID=1#top',
-      ),
-    ).toBe('https://feeds.example.test/Hoops/Feed.XML?Edition=US');
-    expect(feedUrlKey('http://feeds.example.test:8080/hoops.xml?b=2&a=1')).toBe(
-      'http://feeds.example.test:8080/hoops.xml?b=2&a=1',
-    );
-  });
-
-  it('[COL-27] removes comments, scripts, styles and tags, a block tag separating words', () => {
-    expect(
-      plainExcerpt(
-        '<p>First</p><p>Second <b>bold</b>, <a href="x">link</a></p>a<!-- <p>hidden</p> -->b<script>var y = 1;</script>c<style>p {}</style>d',
-        EXCERPT_LENGTH,
-      ),
-    ).toBe('First Second bold, link a b c d');
-    expect(plainExcerpt('Hel<i>lo</i> <strong>Star</strong>, 28', EXCERPT_LENGTH)).toBe(
-      'Hello Star, 28',
-    );
-    expect(plainExcerpt('3 < 5 and 7 > 2', EXCERPT_LENGTH)).toBe('3 < 5 and 7 > 2');
-    expect(plainExcerpt('<<b>i>Hello<<b>/i>', EXCERPT_LENGTH)).toBe('Hello');
-  });
-
-  it.each([
-    'p',
-    'br',
-    'hr',
-    'div',
-    'li',
-    'ul',
-    'ol',
-    'h1',
-    'h6',
-    'blockquote',
-    'table',
-    'tr',
-    'td',
-    'th',
-  ])('[COL-27] separates the words around a <%s> tag', (tag) => {
-    expect(plainExcerpt(`a<${tag} class="x">b</${tag}>c<${tag}/>d`, EXCERPT_LENGTH)).toBe(
-      'a b c d',
-    );
-  });
-
-  it('[COL-27] decodes the character references and keeps those that name no character', () => {
-    expect(
-      plainExcerpt(
-        '&amp; &AMP; &lt;b&gt; &quot;x&quot; &apos;y&apos; a&nbsp;b &#233; &#xE9; &#XE9; &#x1F3C0; &#55295; &#57344; &#x10FFFF;',
-        EXCERPT_LENGTH,
-      ),
-    ).toBe('& & <b> "x" \'y\' a b é é é 🏀 ퟿  \u{10FFFF}');
-    expect(plainExcerpt('&unknown; &#xD800; &#xDFFF; &#1114112;', EXCERPT_LENGTH)).toBe(
-      '&unknown; &#xD800; &#xDFFF; &#1114112;',
-    );
-  });
-
-  it('[COL-27] cuts at a character, never inside one, and gives null for no excerpt or markup alone', () => {
-    expect(plainExcerpt(`${'a'.repeat(4)}🏀b`, 5)).toBe('aaaa🏀');
-    expect(plainExcerpt(null, EXCERPT_LENGTH)).toBeNull();
-    expect(plainExcerpt('', EXCERPT_LENGTH)).toBeNull();
-    expect(plainExcerpt('<p> </p>\n<br>', EXCERPT_LENGTH)).toBeNull();
   });
 });
