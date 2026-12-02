@@ -11,9 +11,11 @@ import type { EpochMs, GameId } from '../types';
 import type { CaseStatus } from './case-state';
 
 /**
- * A manual decision as the engine reads it (SEN-17, CL-SEN-12): its id, which orders two
- * decisions of one instant; its kind, the exclusion of a measured case or the
- * reinstatement of an excluded one; its instant; and the measured game it was made on.
+ * A manual decision as the engine reads it (SEN-17, CL-SEN-12): its id, given in the order
+ * the owner recorded the decisions, which alone orders them; its kind, the exclusion of a
+ * measured case or the reinstatement of an excluded one; its instant, which the owner
+ * reads and which orders nothing, since a system clock may step back between two
+ * decisions; and the measured game it was made on.
  */
 export type ManualDecision = Readonly<{
   id: number;
@@ -43,15 +45,14 @@ const DECIDED_STATUS: Readonly<Record<ManualDecision['kind'], 'excluded' | 'meas
   reinstate: 'measured',
 };
 
-/** By instant, then by id. */
+/** In the order the decisions were recorded: by id. */
 function inDecisionOrder(left: ManualDecision, right: ManualDecision): number {
-  const byInstant = left.decidedAt - right.decidedAt;
-  return byInstant === 0 ? left.id - right.id : byInstant;
+  return left.id - right.id;
 }
 
 /**
- * The latest of `decisions`, whatever their order (SEN-17, CL-SEN-12): by instant, of
- * two at one instant the one of the greater id; null without any.
+ * The latest of `decisions`, whatever their order (SEN-17, CL-SEN-12): the last one
+ * recorded, of the greatest id, whatever their instants; null without any.
  */
 export function latestDecision<D extends ManualDecision>(decisions: readonly D[]): D | null {
   return decisions.toSorted(inDecisionOrder).at(-1) ?? null;

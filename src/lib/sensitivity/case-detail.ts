@@ -156,7 +156,10 @@ async function eventDetails(db: Reader, caseId: number): Promise<CaseEventDetail
   }));
 }
 
-/** The criteria of a case with their values, its flags, decisions and history, each oldest first. */
+/**
+ * The criteria of a case with their values, its flags and history, each oldest first, and
+ * its decisions in the order they were recorded, by id, whatever their instants (CL-SEN-12).
+ */
 async function caseRecords(db: Reader, caseId: number) {
   const criteria = await db
     .select()
@@ -172,7 +175,7 @@ async function caseRecords(db: Reader, caseId: number) {
     .select()
     .from(caseManualDecisions)
     .where(eq(caseManualDecisions.caseId, caseId))
-    .orderBy(asc(caseManualDecisions.decidedAt), asc(caseManualDecisions.id));
+    .orderBy(asc(caseManualDecisions.id));
   const history = await db
     .select()
     .from(caseHistoryEntries)

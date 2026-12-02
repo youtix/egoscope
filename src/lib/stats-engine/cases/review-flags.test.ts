@@ -75,6 +75,12 @@ const decision = (
   measuredGameId: number,
 ): ManualDecision => ({ id, kind, decidedAt: Date.UTC(2024, 0, 1) + id * HOUR, measuredGameId });
 
+/** `made` as made at `hour` UTC on 10 January 2024, whatever its id. */
+const atHour = (made: ManualDecision, hour: number): ManualDecision => ({
+  ...made,
+  decidedAt: Date.UTC(2024, 0, 10, hour),
+});
+
 /** What the source says of an ejection from the measured game, and the case's decisions. */
 type CaseMarks = Readonly<{
   ejected?: boolean | null;
@@ -183,6 +189,16 @@ describe('caseReviewFlags', () => {
       status: 'excluded',
       decision: exclusion,
     });
+  });
+
+  it('[SEN-17] [CL-SEN-12] reads the latest decision by id, even when the clock stepped back between two', () => {
+    // Recorded first on another game at 12:00, then on the measured game at 11:00.
+    const decisions = [
+      atHour(decision(1, 'exclude', NEW_FIRST.game.id), 12),
+      atHour(decision(2, 'exclude', NEW_SECOND.game.id), 11),
+    ];
+    expect(flagsOf(NEW_SECOND, TRADED, { decisions })).toStrictEqual([]);
+    expect(flagsOf(NEW_SECOND, TRADED, { decisions: decisions.toReversed() })).toStrictEqual([]);
   });
 
   it('[SEN-16] [CL-SEN-11] [CL-SEN-12] lists every flag that holds, in the order of the glossary', () => {

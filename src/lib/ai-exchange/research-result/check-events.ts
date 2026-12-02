@@ -19,6 +19,7 @@ import type {
   ScopeWarning,
 } from './check-scope';
 import type { CheckedSource, SourceCheckRules, SourceWarning } from './check-sources';
+import type { DateWarning } from './dates';
 import type { GameStakes, InjuryReturn, ResearchConfidence, ResearchEvent } from './format';
 
 /**
@@ -69,7 +70,7 @@ export type ImportWarning =
       field: 'outlet' | 'title';
       sourcePosition: number;
     }>
-  | Readonly<{ kind: 'non_standard_date' | 'time_ignored'; sourcePosition: number }>
+  | Readonly<{ kind: DateWarning; sourcePosition: number }>
   | Readonly<{
       kind: 'text_too_long_ignored';
       field: 'unverified_note' | 'detail';
