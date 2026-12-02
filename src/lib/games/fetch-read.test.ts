@@ -1,0 +1,336 @@
+import { asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import {
+  boxScores,
+  createTestDatabase,
+  fetchQueueItems,
+  statsSourceMappings,
+  statsSourceVersions,
+  taskRuns,
+} from '@/lib/db';
+import { ok } from '@/lib/result';
+import { createFakeStatsSource } from '@/lib/stats-source';
+import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { changeMapping, confirmMapping } from './mapping';
+
+import type { FetchQueueHooks } from './types';
+import type { Database } from '@/lib/db';
+import type {
+  CallContext,
+  FakeStatsSource,
+  PlayersRequest,
+  SeasonRequest,
+  StatsSource,
+} from '@/lib/stats-source';
+
+const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
+const SOURCE = 'sportsdataverse_espn';
+const P01 = leaguePlayerId('p01');
+const P02 = leaguePlayerId('p02');
+const P03 = leaguePlayerId('p03');
+// What a refused call costs: one request, no file read.
+const REFUSED_CALL = { httpRequests: 1, bytesReceived: 0, fileRequests: 0 };
+/** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
+async function accepted() {
+  await Promise.resolve();
+  return ok(undefined);
+}
+const QUIET: FetchQueueHooks = {
+  onCasesChanged: async () => accepted(),
+  onTeamHistoryChanged: async () => accepted(),
+  onHistoryStored: async () => accepted(),
+};
+const byCodeUnits = (left: string, right: string): number => (left < right ? -1 : 1);
+
+/** One read that the source was asked: its operation, request and call context. */
+type Call = Readonly<{
+  operation: string;
+  request: SeasonRequest & Partial<Pick<PlayersRequest, 'players'>>;
+  ctx: CallContext;
+}>;
+
+/** The fake, every read it is asked recorded in `calls`. */
+function recorded(fake: StatsSource, calls: Call[]): StatsSource {
+  return {
+    ...fake,
+    getSeasonGames: async (ctx, request) => {
+      calls.push({ operation: 'games', request, ctx });
+      return fake.getSeasonGames(ctx, request);
+    },
+    getSeasonBoxScores: async (ctx, request) => {
+      calls.push({ operation: 'box_scores', request, ctx });
+      return fake.getSeasonBoxScores(ctx, request);
+    },
+    getSeasonPlayers: async (ctx, request) => {
+      calls.push({ operation: 'directory', request, ctx });
+      return fake.getSeasonPlayers(ctx, request);
+    },
+    getPlayerRecords: async (ctx, request) => {
+      calls.push({ operation: 'records', request, ctx });
+      return fake.getPlayerRecords(ctx, request);
+    },
+  };
+}
+
+/** What a call asked, without its context. */
+const asked = ({ operation, request }: Call) => ({ operation, ...request });
+
+/** The fetch queue, over a fresh fake of the runtime cache. */
+async function load() {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_fetch_read');
+  return import('./fetch-queue');
+}
+
+describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let clock: ReturnType<typeof fixedClock>;
+  let fake: FakeStatsSource;
+  let calls: Call[];
+  let queue: Awaited<ReturnType<typeof load>>;
+  let taskRunId: number;
+
+  beforeEach(async () => {
+    vi.stubGlobal(PROCESS_FAKE, undefined);
+    clock = fixedClock(NOW);
+    onTestFinished(installFakeClock(clock));
+    queue = await load();
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+    fake = createFakeStatsSource();
+    calls = [];
+    const runs = await db
+      .insert(taskRuns)
+      .values({ taskKey: 'statistics-fetch', trigger: 'scheduled', dueAt: new Date(NOW) })
+      .returning({ id: taskRuns.id });
+    taskRunId = runs[0]?.id ?? 0;
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  const run = async (source: StatsSource = recorded(fake, calls)) =>
+    queue.processFetchQueue(
+      {
+        db,
+        source,
+        deadline: toEpochMs(clock.now() + DAY),
+        signal: new AbortController().signal,
+        taskRunId,
+      },
+      QUIET,
+    );
+  const games = async (season: string, isManualRefetch = false) =>
+    queue.enqueue(db, { kind: 'season_games', season, isManualRefetch, priority: 2 });
+  const lastSeasonBoxScores = async () =>
+    queue.enqueue(db, {
+      kind: 'season_box_scores',
+      season: '2025-26',
+      isManualRefetch: false,
+      priority: 3,
+    });
+  const records = async () =>
+    queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 3 });
+  const versions = async () =>
+    db
+      .select({
+        resource: statsSourceVersions.resource,
+        season: statsSourceVersions.season,
+        version: statsSourceVersions.version,
+        fetchedAt: statsSourceVersions.fetchedAt,
+      })
+      .from(statsSourceVersions)
+      .orderBy(asc(statsSourceVersions.resource));
+  const units = async () => db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id));
+  /** Follows p03 under an identity that no file of the source lists. */
+  const followUnlisted = async () => {
+    await insertPlayer(db, { source: 'p03' });
+    await db
+      .update(statsSourceMappings)
+      .set({ sourcePlayerRef: 'x99' })
+      .where(eq(statsSourceMappings.playerId, P03));
+  };
+
+  it('[STA-42] sends the stored version, stores nothing of a "not modified" answer, and sends none for a manual refetch', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games('2026-27');
+    await run();
+    const first = await versions();
+    clock.advance(HOUR);
+    await games('2026-27');
+    await run();
+    const unchanged = await versions();
+    await games('2026-27', true);
+    await run();
+
+    expect(calls.map((call) => asked(call))).toStrictEqual([
+      { operation: 'games', season: '2026-27', knownVersion: null },
+      { operation: 'games', season: '2026-27', knownVersion: 'season_games 2026-27 r1' },
+      { operation: 'games', season: '2026-27', knownVersion: null },
+    ]);
+    expect(first).toStrictEqual([
+      {
+        resource: 'season_games',
+        season: '2026-27',
+        version: 'season_games 2026-27 r1',
+        fetchedAt: new Date(NOW),
+      },
+    ]);
+    expect(unchanged).toStrictEqual(first);
+    await expect(versions()).resolves.toMatchObject([{ fetchedAt: new Date(NOW + HOUR) }]);
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it('[STA-42] reads the box scores and the player file in full once a player is confirmed again after their versions were read, the files unchanged', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await insertPlayer(db, { source: 'p02' });
+    await games('2025-26');
+    await lastSeasonBoxScores();
+    await records();
+    await run();
+    clock.advance(MINUTE);
+    const confirmed = await db.transaction(async (tx) => {
+      await changeMapping(tx, { playerId: P02 });
+      return confirmMapping(tx, { playerId: P02, sourcePlayerRef: 'p02' });
+    });
+    calls.length = 0;
+    await lastSeasonBoxScores();
+    await records();
+    await run();
+    const again = calls
+      .splice(0)
+      .map(({ operation, request }) => [operation, request.knownVersion]);
+    clock.advance(MINUTE);
+    await lastSeasonBoxScores();
+    await records();
+    await run();
+
+    expect(confirmed.ok).toBe(true);
+    expect(again).toStrictEqual([
+      ['box_scores', null],
+      ['directory', null],
+      ['records', null],
+    ]);
+    expect(calls.map(({ operation, request }) => [operation, request.knownVersion])).toStrictEqual([
+      ['box_scores', 'season_box_scores 2025-26 r1'],
+      ['directory', 'season_box_scores 2025-26 r1'],
+      ['records', 'player_records 2026-27 r1'],
+    ]);
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it("[STA-42] reads a season's lines and directory in one call context with one version, as one download", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games('2025-26');
+    await lastSeasonBoxScores();
+    await run();
+    clock.advance(MINUTE);
+    await lastSeasonBoxScores();
+    await run();
+
+    const [, firstLines, firstDirectory, lines, directory] = calls;
+    expect(calls.map(({ operation }) => operation)).toStrictEqual([
+      'games',
+      'box_scores',
+      'directory',
+      'box_scores',
+      'directory',
+    ]);
+    expect(firstDirectory?.ctx).toBe(firstLines?.ctx);
+    expect(directory?.ctx).toBe(lines?.ctx);
+    expect(lines?.ctx).not.toBe(firstLines?.ctx);
+    expect([lines?.request.knownVersion, directory?.request.knownVersion]).toStrictEqual([
+      'season_box_scores 2025-26 r1',
+      'season_box_scores 2025-26 r1',
+    ]);
+  });
+
+  it('[TRV-30] asks the player file again without the identities no file lists, and a run that takes the unit over resumes from its cursor', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await followUnlisted();
+    await records();
+    // The source is unavailable at the second read of the player file, which leaves the unit waiting.
+    let asks = 0;
+    const failing: StatsSource = {
+      ...fake,
+      getPlayerRecords: async (ctx, request) => {
+        asks += 1;
+        return asks === 2
+          ? { ok: false, error: { kind: 'unavailable' }, call: REFUSED_CALL }
+          : fake.getPlayerRecords(ctx, request);
+      },
+    };
+
+    await expect(run(recorded(failing, calls))).resolves.toStrictEqual(
+      ok({ processed: 1, drained: true }),
+    );
+    await expect(units()).resolves.toMatchObject([
+      { cursor: '["x99"]', waitReason: 'outage', nextAttemptAt: new Date(NOW + HOUR) },
+    ]);
+    clock.advance(HOUR);
+    await run();
+
+    expect(calls.map(({ request }) => request.players?.toSorted(byCodeUnits))).toStrictEqual([
+      ['p01', 'x99'],
+      ['p01'],
+      ['p01'],
+    ]);
+    await expect(units()).resolves.toStrictEqual([]);
+    await expect(
+      db
+        .select({ readAt: statsSourceMappings.playerFileReadAt })
+        .from(statsSourceMappings)
+        .where(eq(statsSourceMappings.playerId, P01)),
+    ).resolves.toStrictEqual([{ readAt: new Date(NOW + HOUR) }]);
+  });
+
+  it('[TRV-30] finishes a player-file unit with no player left to ask', async () => {
+    await records();
+    await run();
+    await followUnlisted();
+    await records();
+    await run();
+
+    expect(calls.map(({ request }) => request.players)).toStrictEqual([['x99']]);
+    await expect(units()).resolves.toStrictEqual([]);
+    await expect(versions()).resolves.toStrictEqual([]);
+  });
+
+  it('[CL-STA-15] stores none of the lines of a season whose directory cannot be read with them', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    fake.inject({ kind: 'schema_changed', resource: 'season_players', season: '2025-26' });
+    await games('2025-26');
+    await lastSeasonBoxScores();
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    await expect(db.select().from(boxScores)).resolves.toStrictEqual([]);
+    await expect(versions()).resolves.toMatchObject([{ resource: 'season_games' }]);
+    await expect(units()).resolves.toMatchObject([
+      { kind: 'season_box_scores', schemaChangedAt: new Date(NOW), leaseExpiresAt: null },
+    ]);
+  });
+
+  it('[STA-42] sends the box scores of every followed player, the second one included', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await insertPlayer(db, { source: 'p02' });
+    await games('2025-26');
+    await lastSeasonBoxScores();
+    await run();
+
+    const [, lines] = calls;
+    expect(lines?.request.players?.toSorted(byCodeUnits)).toStrictEqual(['p01', 'p02']);
+    await expect(
+      db
+        .selectDistinct({ playerId: boxScores.playerId })
+        .from(boxScores)
+        .where(eq(boxScores.statsSource, SOURCE))
+        .orderBy(asc(boxScores.playerId)),
+    ).resolves.toStrictEqual([P01, P02].toSorted(byCodeUnits).map((playerId) => ({ playerId })));
+  });
+});

@@ -4,7 +4,7 @@
 // give through teams.ts, its directory through directory.ts and the player file through
 // player-records.ts; a "not modified" answer stores nothing. Gives what the rows changed
 // for the hooks. Internal to games, used by fetch-store.ts.
-import { and, asc, eq, ne, notInArray } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne, notInArray } from 'drizzle-orm';
 
 import { boxScores, games, statsSourceMappings, statsSourceVersions } from '@/lib/db';
 import { ok } from '@/lib/result';
@@ -12,6 +12,7 @@ import { ok } from '@/lib/result';
 import { STATS_SOURCE, storeDirectory } from './directory';
 import { casesChange, NO_CHANGE } from './fetch-changes';
 import { ingestSeasonGames, meetSeason } from './ingest';
+import { only } from './ingest-teams';
 import { ingestLines } from './lines';
 import { establishedMappings, refreshPendingCandidates } from './mapping';
 import { applyPlayerRecord } from './player-records';
@@ -162,11 +163,10 @@ async function linesOf(
   if (unit.gameId === null) {
     return lines;
   }
-  const [game] = await tx
-    .select({ ref: games.sourceGameRef })
-    .from(games)
-    .where(eq(games.id, unit.gameId));
-  return lines.filter((line) => line.game === game?.ref);
+  const { ref } = only(
+    await tx.select({ ref: games.sourceGameRef }).from(games).where(eq(games.id, unit.gameId)),
+  );
+  return lines.filter((line) => line.game === ref);
 }
 
 /** The team that each player's games give, applied after his lines (JOU-13); the players whose team history changed. */
@@ -248,17 +248,18 @@ async function ingestBoxScores(
  * mapping, or one that `changeMapping` emptied for another identity (CL-JOU-11, CL-JOU-25).
  */
 async function isFirstRecord(tx: Transaction, playerId: PlayerId): Promise<boolean> {
-  const [mapping] = await tx
-    .select({ readAt: statsSourceMappings.playerFileReadAt })
+  const [unread] = await tx
+    .select({ id: statsSourceMappings.id })
     .from(statsSourceMappings)
     .where(
       and(
         eq(statsSourceMappings.playerId, playerId),
         eq(statsSourceMappings.statsSource, STATS_SOURCE),
         eq(statsSourceMappings.status, 'established'),
+        isNull(statsSourceMappings.playerFileReadAt),
       ),
     );
-  return mapping?.readAt === null;
+  return unread !== undefined;
 }
 
 /**
