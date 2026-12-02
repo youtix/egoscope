@@ -10,7 +10,7 @@ import { asc, inArray, sql } from 'drizzle-orm';
 import { fetchQueueItems } from '@/lib/db';
 import { getParams } from '@/lib/params';
 import { err, ok } from '@/lib/result';
-import { now, toEpochMs } from '@/lib/time';
+import { now, toEpochMs, toIsoDate } from '@/lib/time';
 import { wakeAt } from '@/lib/wake-plan';
 
 import { STATS_SOURCE } from './directory';
@@ -160,7 +160,7 @@ async function settle(
     season: reading.season,
     currentSeason: reading.current,
     wasPublished: (await storedVersion(ctx.db, unit.kind, reading.season)) !== undefined,
-    firstGameDay: span?.firstGameOn ?? null,
+    firstGameDay: span === undefined ? null : toIsoDate(span.firstGameOn),
     cutoff: params.get('scheduler.statsUpdateCutoff'),
     timeZone: params.get('display.timeZone'),
   };

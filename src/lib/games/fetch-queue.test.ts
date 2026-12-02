@@ -299,7 +299,10 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     await db
       .insert(fetchQueueItems)
-      .values([leased('2025-26', NOW - MINUTE), leased('2024-25', NOW + MINUTE)]);
+      .values([
+        leased('2025-26', toEpochMs(NOW - MINUTE)),
+        leased('2024-25', toEpochMs(NOW + MINUTE)),
+      ]);
 
     await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
     expect(calls).toStrictEqual([{ operation: 'games', season: '2025-26', knownVersion: null }]);
