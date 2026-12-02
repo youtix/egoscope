@@ -59,11 +59,9 @@ const FIXTURES_TEST = 'e2e/fixtures/test';
 const SEED_PATH = '/api/test/seed';
 // Each word that may bring a module into a file: an import, a re-export, a require.
 const LOADING = /\b(?:import|export|require)\b/gu;
-// What comes before the module of a statement: a quote ends it, a call or a value forbids it.
+// The quote that ends what comes before the module of a statement.
 const QUOTE = /['"]/u;
-const CALL_OR_VALUE = /[()=]/u;
-// The clause of a static import or re-export, and of an `import type`.
-const STATIC_CLAUSE_START = /^(?:import|export)\s/u;
+// The end of the clause of a static import or re-export, and the start of an `import type`.
 const STATIC_CLAUSE_END = /\sfrom$/u;
 const TYPE_CLAUSE_START = /^import\s+type\s/u;
 // The clause of an import for its side effects alone.
@@ -90,14 +88,10 @@ function canImport(file: string, module: string, isTypeOnly: boolean): boolean {
  * the start of `text`, and whether it imports types alone; undefined for any other form.
  */
 function importedModule(text: string): { module: string; isTypeOnly: boolean } | undefined {
-  const end = text.indexOf(';');
-  const [head = '', module = ''] = (end === -1 ? text : text.slice(0, end)).split(QUOTE);
+  const [statement = ''] = text.split(';', 1);
+  const [head = '', module = ''] = statement.split(QUOTE);
   const clause = head.trimEnd();
-  const isStatic =
-    STATIC_CLAUSE_START.test(clause) &&
-    STATIC_CLAUSE_END.test(clause) &&
-    !CALL_OR_VALUE.test(clause);
-  return isStatic || clause === BARE_CLAUSE
+  return clause === BARE_CLAUSE || STATIC_CLAUSE_END.test(clause)
     ? { module, isTypeOnly: TYPE_CLAUSE_START.test(clause) }
     : undefined;
 }
