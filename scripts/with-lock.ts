@@ -15,6 +15,12 @@
  *   takes whichever slot is free, trying slot 2 first, and when both are busy it waits
  *   and takes the first that frees. So one whole-project command runs at a time, with
  *   at most one narrow command beside it, or two narrow commands run together.
+ * - Waiters take their turn in arrival order (scripts/lock-queue.ts). Each has a ticket,
+ *   a file in `egoscope-heavy-queue` beside the lock files that it rewrites at every
+ *   poll, and tries a slot only when no older live ticket names it. A ticket that has
+ *   not polled for 20 seconds is frozen and passed over. The older wrappers write no
+ *   ticket and read none: they stay outside the line, and `flock` alone keeps them and
+ *   this one apart, as before.
  * - The command holds its slot itself, on a file descriptor it inherits, so the
  *   slot stays taken as long as the command (and anything it leaves running), even
  *   when this wrapper is killed. The wrapper catches SIGINT, SIGTERM and SIGHUP from
@@ -25,14 +31,16 @@
  *   travels on a pipe of its own, so no exit code makes the command run again.
  * - CI never locks, and neither does a command started by a run that already holds
  *   a slot, whichever it is: `bun run gate` takes slot 1 once for all its steps.
- * - A waiter says whom it waits for, the holder of every slot it may take, and for
- *   how long, and gives up as soon as one of them has held its slot for more than
- *   30 minutes. A slot whose lock file cannot be used is passed over, and only when
- *   no slot that the command may take can be used does it run without the lock.
+ * - A waiter says its place in line, whom it waits for, the holder of every slot it may
+ *   take and the runs ahead of it, and for how long, and gives up as soon as one holder
+ *   has held its slot for more than 30 minutes. A holder with no live record is judged
+ *   from the first of the attempts in a row that found its slot busy, never by the
+ *   waiter's own wait. A slot whose lock file cannot be used is passed over, and only
+ *   when no slot that the command may take can be used does it run without the lock.
  * - Watch, UI and dev-server modes are refused: they would hold a slot until stopped.
  *
- * Tests override the lock folder and the limit with EGOSCOPE_LOCK_DIR and
- * EGOSCOPE_LOCK_LIMIT_SECONDS.
+ * Tests override the lock folder, the limit and the frozen delay with EGOSCOPE_LOCK_DIR,
+ * EGOSCOPE_LOCK_LIMIT_SECONDS and EGOSCOPE_LOCK_FROZEN_SECONDS.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
@@ -42,24 +50,37 @@ import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promi
 import { fileURLToPath } from 'node:url';
 
 import { commandScope } from './command-scope';
+import {
+  checkWait,
+  formatDuration,
+  isAlive,
+  joinQueue,
+  readDelays,
+  unknownSince,
+} from './lock-queue';
 import { catchSignals, endOf, runUnlocked } from './signal-relay';
 
+import type { Delays, Holder, Place, SlotState } from './lock-queue';
 import type { Command, Relay } from './signal-relay';
 import type { ChildProcess, StdioOptions } from 'node:child_process';
 
-export type Holder = Readonly<{ pid: number; startedAt: number; command: string; cwd: string }>;
-
 type Env = Readonly<Record<string, string | undefined>>;
-type Attempt = Readonly<{ state: 'held' | 'busy' | 'unlockable'; code: number }>;
-/** A slot that a run may take, since when the run waits, and the run's signals. */
-type Lock = Readonly<{ lockPath: string; waitStart: number; relay: Relay }>;
-type Timing = Readonly<{ now: number; waitStart: number; limitMs: number }>;
+/** What came of one slot at one poll: the line may have kept the run from trying it. */
+type Trial = Readonly<{ state: 'held' | 'busy' | 'unlockable' | 'deferred'; code: number }>;
+/** A run's wait: the slots it may take, in order, since when, its signals and place in line. */
+type Wait = Readonly<{
+  lockPaths: readonly string[];
+  waitStart: number;
+  limitMs: number;
+  relay: Relay;
+  place: Place;
+}>;
+/** A slot that a waiter waits for, and whether its last attempt found it busy. */
+type Waiting = Readonly<{ lockPath: string; busy: boolean }>;
 
 const HELD = 'EGOSCOPE_LOCK_HELD';
 const SLOT_1 = 'egoscope-heavy.lock';
 const SLOT_2 = 'egoscope-heavy-2.lock';
-const SLOT_RULE =
-  'Heavy scripts take turns across worktrees on two slots: a whole-project one takes the first alone, a narrow one either.';
 const CI_OFF_VALUES: ReadonlySet<string> = new Set(['', '0', 'false']);
 // `-w` is the short form of `--watch` for Vitest and tsc.
 const WATCH_FLAGS: ReadonlySet<string> = new Set(['--watch', '-w', '--ui', '--hot']);
@@ -70,13 +91,15 @@ const GO_AHEAD = 'read -r go <&3 || exit 1';
 // The shell that runs the command under the lock. It opens the lock file on
 // descriptor 9 and tries once to lock it (flock exits with 1 when another run holds
 // it). It then reports "busy" on descriptor 3, or records the holder, reports "held"
-// and becomes the command, which keeps descriptor 9 and so holds the lock itself.
+// and becomes the command, which keeps descriptor 9 and so holds the lock itself. The
+// record goes to a file named with the shell's pid, renamed over the record, so that a
+// reader finds the old record or the new one, never an empty one.
 const HOLD_SCRIPT = [
   GO_AHEAD,
   'exec 9>>"$1" || exit 1',
   'flock --nonblock 9',
   'case $? in 0) ;; 1) printf busy >&3; exit 0 ;; *) exit 1 ;; esac',
-  'printf \'{"pid":%s,%s\' "$$" "$3" > "$2"',
+  'printf \'{"pid":%s,%s\' "$$" "$3" > "$2.$$" && mv -f "$2.$$" "$2"',
   'printf held >&3 || exit 1',
   'exec 3>&-',
   'shift 3',
@@ -87,9 +110,7 @@ const SHELL_STDIO: StdioOptions = ['inherit', 'inherit', 'inherit', 'pipe'];
 const POLL_MS = 1000;
 // A waiter reports on its first poll, then about every 30 seconds.
 const POLLS_PER_REPORT = 30;
-const DEFAULT_LIMIT_SECONDS = 1800;
-const MS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
+const DEFERRED: Trial = { state: 'deferred', code: 0 };
 const EXIT_USAGE = 2;
 
 /**
@@ -130,14 +151,6 @@ export function watchMode(command: readonly string[]): string | undefined {
   return isDevServer ? '`next dev`' : undefined;
 }
 
-/** Formats a duration as minutes and seconds, such as "2m 05s" or "45s". */
-export function formatDuration(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.round(milliseconds / MS_PER_SECOND));
-  const minutes = Math.floor(totalSeconds / SECONDS_PER_MINUTE);
-  const seconds = String(totalSeconds % SECONDS_PER_MINUTE);
-  return minutes === 0 ? `${seconds}s` : `${String(minutes)}m ${seconds.padStart(2, '0')}s`;
-}
-
 /** Reads the record that the lock holder writes, if it is complete. */
 export function parseHolder(text: string): Holder | undefined {
   try {
@@ -155,35 +168,6 @@ export function parseHolder(text: string): Holder | undefined {
       : undefined;
   } catch {
     return undefined;
-  }
-}
-
-/**
- * Says whether a waiter gives up: the known holder has kept the lock longer than
- * the limit, or, when the holder is unknown, the waiter itself has waited that long.
- */
-export function isOverLimit(holder: Holder | undefined, timing: Timing): boolean {
-  const since = holder === undefined ? timing.waitStart : holder.startedAt;
-  return timing.now - since > timing.limitMs;
-}
-
-/**
- * Describes the run that holds the lock at `lockPath`, and for how long it has held
- * it as of `now`. With no live holder on record, the lock is held by a process that
- * a finished command left behind, which inherited the lock from it.
- */
-export function describeHolder(holder: Holder | undefined, now: number, lockPath: string): string {
-  return holder === undefined
-    ? `a process that an earlier command left running in the background, which still holds the lock (find it with \`fuser -v ${lockPath}\`)`
-    : `"${holder.command}" in ${holder.cwd} (pid ${String(holder.pid)}), which has held the lock for ${formatDuration(now - holder.startedAt)}`;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && 'code' in error && error.code === 'EPERM';
   }
 }
 
@@ -237,17 +221,18 @@ function lockFolder(env: Env): string | undefined {
 }
 
 /**
- * Tries once to take the lock and, if it is free, runs the command under it.
- * The state comes from the lock pipe alone, never from an exit code.
+ * Tries once to take the lock at `lockPath` and, if it is free, leaves the line and
+ * runs the command under it. The state comes from the lock pipe alone, never from an
+ * exit code.
  */
-async function attempt(command: readonly string[], lock: Lock): Promise<Attempt> {
-  const infoPath = `${lock.lockPath}.json`;
+async function attempt(command: Command, lockPath: string, wait: Wait): Promise<Trial> {
+  const infoPath = `${lockPath}.json`;
   const record = JSON.stringify({
     startedAt: monotonicNow(),
     command: command.join(' '),
     cwd: process.cwd(),
   });
-  const holdArgs = ['-c', HOLD_SCRIPT, 'sh', lock.lockPath, infoPath, record.slice(1)];
+  const holdArgs = ['-c', HOLD_SCRIPT, 'sh', lockPath, infoPath, record.slice(1)];
   const child = spawn('sh', [...holdArgs, ...command], {
     stdio: SHELL_STDIO,
     env: { ...process.env, [HELD]: '1' },
@@ -256,7 +241,11 @@ async function attempt(command: readonly string[], lock: Lock): Promise<Attempt>
   let reply = '';
   pipe?.on('data', (chunk: Buffer) => {
     reply += chunk.toString();
-    const waited = monotonicNow() - lock.waitStart;
+    const waited = monotonicNow() - wait.waitStart;
+    if (reply === 'held') {
+      // Before the command works, so that its run keeps nobody waiting in line.
+      wait.place.leave();
+    }
     if (reply === 'held' && waited >= POLL_MS) {
       console.error(`[lock] Got the lock after waiting ${formatDuration(waited)}.`);
     }
@@ -270,7 +259,7 @@ async function attempt(command: readonly string[], lock: Lock): Promise<Attempt>
       resolve(undefined);
     }
   });
-  const code = await letRun(child, command[0] ?? 'the command', lock.relay);
+  const code = await letRun(child, command[0], wait.relay);
   await pipeClosed;
   if (reply === 'held' && child.pid !== undefined && readRecord(infoPath)?.pid === child.pid) {
     rmSync(infoPath, { force: true });
@@ -279,85 +268,124 @@ async function attempt(command: readonly string[], lock: Lock): Promise<Attempt>
 }
 
 /**
- * Returns what to tell a waiter now, and whether it must give up: as soon as the
- * holder of one of the slots it may take is over the limit, each slot on its own.
+ * What a waiter knows, after a poll, of each slot it waits for, given what it knew
+ * `before`: the slot's live holder, or how long it has found the slot busy without one.
  */
-function checkWait(
-  locks: readonly Lock[],
-  timing: Timing,
-): Readonly<{ giveUp: boolean; message: string }> {
-  const slots = locks.map(({ lockPath }) => ({ lockPath, holder: readHolder(`${lockPath}.json`) }));
-  const describe = ({ holder, lockPath }: (typeof slots)[number]): string =>
-    describeHolder(holder, timing.now, lockPath);
-  const waited = formatDuration(timing.now - timing.waitStart);
-  const stuck = slots.find(({ holder }) => isOverLimit(holder, timing));
-  return stuck === undefined
-    ? {
-        giveUp: false,
-        message: `[lock] Waiting for ${slots.map((slot) => describe(slot)).join(', and for ')}; waited ${waited} so far. ${SLOT_RULE}`,
-      }
-    : {
-        giveUp: true,
-        message: `[lock] Gave up after waiting ${waited}: ${describe(stuck)}, more than the ${formatDuration(timing.limitMs)} limit (${stuck.lockPath}). If that run is stuck, stop it, then run this command again.`,
-      };
+function viewSlots(
+  waiting: readonly Waiting[],
+  before: readonly SlotState[],
+  now: number,
+): SlotState[] {
+  const counts = new Map(before.map((slot) => [slot.lockPath, slot.unknownSince]));
+  return waiting.map(({ lockPath, busy }) => {
+    const holder = readHolder(`${lockPath}.json`);
+    const since = unknownSince(counts.get(lockPath), { holder, busy, now });
+    return { lockPath, holder, unknownSince: since };
+  });
 }
 
 /**
- * Tries each slot of `locks` once, in order, and settles the run: the command's exit
- * code if it ran on one, or if it never will under the lock (the wrapper was told to
- * stop, or no slot's lock file is usable). Otherwise it returns the slots that another
- * run holds, for which the run waits: an unusable slot is passed over while another
- * one may be taken.
+ * Tries once each slot of the wait that its turn in line lets it try, in order, and
+ * settles the run: the command's exit code if it ran on one, or the run's status if the
+ * wrapper was told to stop. Otherwise it returns the slots for which the run waits, those
+ * that another run holds and those that it may not try yet, or nothing when no slot's
+ * lock file is usable: an unusable slot is passed over while another one may be taken.
  */
 async function tryEach(
   command: Command,
-  locks: readonly Lock[],
-  relay: Relay,
-): Promise<number | readonly Lock[]> {
-  const busy: Lock[] = [];
-  for (const lock of locks) {
-    const { state, code } = await attempt(command, lock);
+  wait: Wait,
+  mayTry: readonly string[],
+): Promise<number | readonly Waiting[] | undefined> {
+  const waiting: Waiting[] = [];
+  for (const lockPath of wait.lockPaths) {
+    const isTurn = mayTry.includes(path.basename(lockPath));
+    const { state, code } = isTurn ? await attempt(command, lockPath, wait) : DEFERRED;
     if (state === 'held') {
       return code;
     }
-    const stopStatus = relay.stopStatus();
+    const stopStatus = wait.relay.stopStatus();
     if (stopStatus !== undefined) {
       return stopStatus;
     }
-    if (state === 'busy') {
-      busy.push(lock);
+    if (state !== 'unlockable') {
+      waiting.push({ lockPath, busy: state === 'busy' });
     }
   }
-  if (busy.length > 0) {
-    return busy;
-  }
-  const paths = locks.map(({ lockPath }) => lockPath).join(' or ');
-  console.error(`[lock] Cannot lock ${paths}: running without the shared lock.`);
-  return runUnlocked(command, relay);
+  return waiting.length > 0 ? waiting : undefined;
 }
 
-async function waitAndRun(argv: Command, folder: string, relay: Relay): Promise<number> {
-  const waitStart = monotonicNow();
-  const limitSeconds = Number(process.env['EGOSCOPE_LOCK_LIMIT_SECONDS'] ?? DEFAULT_LIMIT_SECONDS);
-  const timing = { waitStart, limitMs: limitSeconds * MS_PER_SECOND };
-  // The slots that the command may take, in the order it tries them.
-  const slots = commandScope(argv, process.cwd()) === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
-  const locks = slots.map((slot) => ({ lockPath: path.join(folder, slot), waitStart, relay }));
+/**
+ * Waits in line for a slot and runs the command on the first one it takes. Resolves to
+ * the command's exit code, to 1 when the run gives up, to the run's status when it is
+ * told to stop, or to undefined when no slot's lock file is usable.
+ */
+async function waitInLine(command: Command, wait: Wait): Promise<number | undefined> {
+  let slots: readonly SlotState[] = [];
   for (let poll = 0; ; poll += 1) {
-    const tried = await tryEach(argv, locks, relay);
-    if (typeof tried === 'number') {
+    const turn = wait.place.poll(monotonicNow());
+    const tried = await tryEach(command, wait, turn.mayTry);
+    if (typeof tried !== 'object') {
       return tried;
     }
-    const verdict = checkWait(tried, { ...timing, now: monotonicNow() });
+    const now = monotonicNow();
+    slots = viewSlots(tried, slots, now);
+    const verdict = checkWait(slots, turn.ahead, { ...wait, now });
     if (verdict.giveUp || poll % POLLS_PER_REPORT === 0) {
       console.error(verdict.message);
     }
     if (verdict.giveUp) {
       return 1;
     }
-    // A termination signal cuts the pause short, and the next attempt ends the run.
-    await Promise.allSettled([sleep(POLL_MS, undefined, { signal: relay.stopped })]);
+    // A termination signal cuts the pause short, and the next poll ends the run.
+    await Promise.allSettled([sleep(POLL_MS, undefined, { signal: wait.relay.stopped })]);
   }
+}
+
+/**
+ * Joins the line of the lock folder `folder`, waits for a slot and runs the command,
+ * and leaves the line on every way out of the wait; runs the command without the lock
+ * when no slot's lock file is usable.
+ */
+async function waitAndRun(
+  argv: Command,
+  relay: Relay,
+  line: Delays & Readonly<{ folder: string }>,
+): Promise<number> {
+  const waitStart = monotonicNow();
+  const cwd = process.cwd();
+  // The slots that the command may take, in the order it tries them.
+  const slots = commandScope(argv, cwd) === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
+  const own = { pid: process.pid, arrivedAt: waitStart, slots, command: argv.join(' '), cwd };
+  const place = joinQueue(line.folder, own, line);
+  const lockPaths = slots.map((slot) => path.join(line.folder, slot));
+  const wait = { lockPaths, waitStart, limitMs: line.limitMs, relay, place };
+  let code: number | undefined;
+  try {
+    code = await waitInLine(argv, wait);
+  } finally {
+    place.leave();
+  }
+  if (code !== undefined) {
+    return code;
+  }
+  console.error(`[lock] Cannot lock ${lockPaths.join(' or ')}: running without the shared lock.`);
+  return runUnlocked(argv, relay);
+}
+
+/** Runs the command under the lock, once its delays are valid and the lock can be used. */
+async function lockAndRun(argv: Command, relay: Relay): Promise<number> {
+  const settings = readDelays(process.env);
+  if (!settings.ok) {
+    console.error(settings.error);
+    return EXIT_USAGE;
+  }
+  const folder = lockFolder(process.env);
+  const hasFlock = spawnSync('flock', ['--version']).status === 0;
+  if (folder === undefined || !hasFlock) {
+    console.error('[lock] No git directory or no flock here: running without the shared lock.');
+    return runUnlocked(argv, relay);
+  }
+  return waitAndRun(argv, relay, { folder, ...settings.delays });
 }
 
 /** Says whether the command line names a program to run. */
@@ -375,16 +403,7 @@ async function main(argv: readonly string[], relay: Relay): Promise<number> {
     );
     return EXIT_USAGE;
   }
-  if (!shouldLock(process.env)) {
-    return runUnlocked(argv, relay);
-  }
-  const folder = lockFolder(process.env);
-  const hasFlock = spawnSync('flock', ['--version']).status === 0;
-  if (folder === undefined || !hasFlock) {
-    console.error('[lock] No git directory or no flock here: running without the shared lock.');
-    return runUnlocked(argv, relay);
-  }
-  return waitAndRun(argv, folder, relay);
+  return shouldLock(process.env) ? lockAndRun(argv, relay) : runUnlocked(argv, relay);
 }
 
 if (

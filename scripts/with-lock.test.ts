@@ -1,108 +1,33 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
+import { parseHolder, shouldLock, watchMode } from './with-lock';
 import {
-  describeHolder,
-  formatDuration,
-  isOverLimit,
-  parseHolder,
-  shouldLock,
-  watchMode,
-} from './with-lock';
+  holdLikeOlderWrapper,
+  isLocked,
+  LOCK,
+  LOCK_2,
+  lockFolder,
+  narrowCommands,
+  queueFiles,
+  SCRIPT,
+  start,
+  until,
+  untilHeld,
+  untilWaiting,
+  whole,
+  withLock,
+} from './with-lock-test-support';
 
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-
-const SCRIPT = path.join(import.meta.dirname, 'with-lock.ts');
-const LOCK = 'egoscope-heavy.lock';
-const LOCK_2 = 'egoscope-heavy-2.lock';
 const HOLDER = { pid: 4242, startedAt: 1_000_000, command: 'vitest run', cwd: '/work/tree' };
 const MISSING_PROGRAM = 'egoscope-missing-program';
 // The older wrapper's attempt on slot 1, which exits with 1 when another run holds it.
 const OLDER_ATTEMPT = 'exec 9>>"$1"; flock -n 9';
-
-type Child = ChildProcessWithoutNullStreams;
-type Env = Readonly<Record<string, string>>;
-type Outcome = Readonly<{
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  endedAt: number;
-}>;
-type Run = Readonly<{
-  child: Child;
-  stderr: () => string;
-  /** Settles when the wrapper process ends, while its command may still write output. */
-  exited: Promise<unknown>;
-  /** Settles once the output is complete: the wrapper and its command have both ended. */
-  outcome: Promise<Outcome>;
-}>;
-
-/** A whole-project command: `script` in a shell, with `args` as its `$1`, `$2`… */
-const whole = (script: string, ...args: string[]): string[] => ['sh', '-c', script, 'sh', ...args];
-
-/** A fresh lock folder for one test, so tests never touch the real machine-wide lock. */
-function lockFolder(): string {
-  const folder = mkdtempSync(path.join(tmpdir(), 'egoscope-lock-'));
-  onTestFinished(() => {
-    rmSync(folder, { recursive: true, force: true });
-  });
-  return folder;
-}
-
-/** Starts the script outside CI and outside any held lock, with `extra` variables. */
-function start(args: readonly string[], folder: string, extra: Env = {}): Run {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CI: undefined,
-    EGOSCOPE_LOCK_HELD: undefined,
-    EGOSCOPE_LOCK_DIR: folder,
-    ...extra,
-  };
-  const child = spawn('bun', [SCRIPT, ...args], { env });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => {
-    stdout += chunk.toString();
-  });
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr += chunk.toString();
-  });
-  const exited = new Promise((resolve) => {
-    child.on('exit', resolve);
-  });
-  const outcome = new Promise<Outcome>((resolve) => {
-    child.on('close', (code, signal) => {
-      resolve({ code, signal, stdout, stderr, endedAt: performance.now() });
-    });
-  });
-  return { child, stderr: () => stderr, exited, outcome };
-}
-
-async function withLock(...args: Parameters<typeof start>): Promise<Outcome> {
-  return start(...args).outcome;
-}
-
-async function until(isDone: () => boolean): Promise<void> {
-  while (!isDone()) {
-    await sleep(50);
-  }
-}
-
-/** Resolves once a run holds the slot `lock` in `folder`. */
-async function untilHeld(folder: string, lock = LOCK): Promise<void> {
-  await until(() => existsSync(path.join(folder, `${lock}.json`)));
-}
-
-/** Resolves once `run` waits for a slot. */
-async function untilWaiting(run: Run): Promise<void> {
-  await until(() => run.stderr().includes('[lock] Waiting for'));
-}
+const LIMIT_VARIABLE = 'EGOSCOPE_LOCK_LIMIT_SECONDS';
+const FROZEN_VARIABLE = 'EGOSCOPE_LOCK_FROZEN_SECONDS';
 
 /**
  * Resolves once process `pid` has taken delivery of the signals sent to it, so that
@@ -143,25 +68,6 @@ function slowGit(folder: string, reply: string): SlowGit {
   };
 }
 
-/** Says whether a process holds the slot `lock` in `folder`, by trying to take it. */
-function isLocked(folder: string, lock = LOCK): boolean {
-  return spawnSync('flock', ['--nonblock', path.join(folder, lock), 'true']).status !== 0;
-}
-
-/**
- * Holds the slot `lock` in `folder` the way the older wrapper holds slot 1, with an
- * flock on its lock file alone and no holder record, until its input ends or the
- * test does.
- */
-async function holdLikeOlderWrapper(folder: string, lock = LOCK): Promise<Child> {
-  const holder = spawn('flock', [path.join(folder, lock), 'cat']);
-  onTestFinished(() => {
-    holder.stdin.end();
-  });
-  await until(() => isLocked(folder, lock));
-  return holder;
-}
-
 function parentOf(pid: number): number {
   const status = readFileSync(`/proc/${String(pid)}/status`, 'utf8');
   return Number(/^PPid:\s+(?<parent>\d+)$/mu.exec(status)?.groups?.['parent']);
@@ -194,23 +100,11 @@ async function occupyOthers(folder: string, slot: Slot): Promise<void> {
 }
 
 describe('with-lock', { timeout: 30_000 }, () => {
-  // A stand-in for ESLint, which makes a command narrow: it runs its arguments, here
-  // the shell of a whole-project command, whose words name paths (`sh`), none of them `.`.
-  let fakeEslint = '';
-  const narrow: typeof whole = (...words) => [fakeEslint, ...whole(...words)];
+  const narrow = narrowCommands();
   const slots: [string, Slot][] = [
     ['slot 1, which a whole-project command takes', { lock: LOCK, others: [], command: whole }],
     ['slot 2, taken first by a narrow command', { lock: LOCK_2, others: [LOCK], command: narrow }],
   ];
-
-  beforeAll(() => {
-    const bin = mkdtempSync(path.join(tmpdir(), 'egoscope-eslint-'));
-    fakeEslint = path.join(bin, 'eslint');
-    writeFileSync(fakeEslint, '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
-    return () => {
-      rmSync(bin, { recursive: true, force: true });
-    };
-  });
 
   it.each([
     [{}, true],
@@ -222,42 +116,11 @@ describe('with-lock', { timeout: 30_000 }, () => {
     expect(shouldLock(env)).toBe(expected);
   });
 
-  it.each([
-    [0, '0s'],
-    [45_000, '45s'],
-    [125_000, '2m 05s'],
-    [1_800_000, '30m 00s'],
-    [-5000, '0s'],
-  ])('formats %i ms as %s', (milliseconds, expected) => {
-    expect(formatDuration(milliseconds)).toBe(expected);
-  });
-
   it('reads a complete holder record and rejects anything else', () => {
     expect(parseHolder(JSON.stringify(HOLDER))).toStrictEqual(HOLDER);
     expect(parseHolder(JSON.stringify({ ...HOLDER, pid: 'x' }))).toBeUndefined();
     expect(parseHolder('null')).toBeUndefined();
     expect(parseHolder('{"pid":')).toBeUndefined();
-  });
-
-  it('gives up on a holder past the limit, or on its own wait when the holder is unknown', () => {
-    const timing = { now: HOLDER.startedAt + 61_000, waitStart: HOLDER.startedAt + 50_000 };
-
-    expect(isOverLimit(HOLDER, { ...timing, limitMs: 60_000 })).toBe(true);
-    expect(isOverLimit(HOLDER, { ...timing, limitMs: 62_000 })).toBe(false);
-    expect(isOverLimit(undefined, { ...timing, limitMs: 10_000 })).toBe(true);
-    expect(isOverLimit(undefined, { ...timing, limitMs: 12_000 })).toBe(false);
-  });
-
-  it('names the holder, where it runs and for how long', () => {
-    expect(describeHolder(HOLDER, HOLDER.startedAt + 90_000, '/git/egoscope-heavy.lock')).toBe(
-      '"vitest run" in /work/tree (pid 4242), which has held the lock for 1m 30s',
-    );
-  });
-
-  it('says that a process left in the background holds the lock when no run is recorded', () => {
-    expect(describeHolder(undefined, 0, '/git/egoscope-heavy.lock')).toBe(
-      'a process that an earlier command left running in the background, which still holds the lock (find it with `fuser -v /git/egoscope-heavy.lock`)',
-    );
   });
 
   it.each([
@@ -398,6 +261,96 @@ describe('with-lock', { timeout: 30_000 }, () => {
     // Run without the lock, the command would take slot 1 itself and end with 0.
     await expect(withLock(command, folder)).resolves.toMatchObject({ code: 9 });
   });
+
+  it('leaves the line before it runs a command without the lock, when no slot it may take can be locked', async () => {
+    const folder = lockFolder();
+    mkdirSync(path.join(folder, LOCK));
+    const queue = path.join(folder, 'egoscope-heavy-queue');
+
+    // The command lists the line: its own ticket is gone by then.
+    const outcome = await withLock(whole('ls -A "$1"; exit 7', queue), folder);
+
+    expect(outcome.code).toBe(7);
+    expect(outcome.stdout).toBe('');
+    expect(outcome.stderr).toContain(
+      `[lock] Cannot lock ${path.join(folder, LOCK)}: running without the shared lock.\n`,
+    );
+  });
+
+  it('stops waiting on SIGTERM with status 143 behind a run ahead in line, and leaves the line', async () => {
+    const folder = lockFolder();
+    const ran = path.join(folder, 'ran');
+    const holder = start(whole('exec cat'), folder);
+    await untilHeld(folder);
+    const first = start(whole('true'), folder);
+    await untilWaiting(first);
+    // Behind the first waiter, the second one may try no slot at all.
+    const second = start(whole('touch "$1"', ran), folder);
+    await untilWaiting(second);
+
+    second.child.kill('SIGTERM');
+    // The holder keeps the slot until the second run has ended.
+    const stopped = await second.outcome;
+    holder.child.stdin.end();
+    await Promise.all([holder.outcome, first.outcome]);
+
+    expect(stopped.code).toBe(143);
+    expect(existsSync(ran)).toBe(false);
+    expect(queueFiles(folder)).toStrictEqual([]);
+  });
+
+  it('writes the holder record to a file of its own, renamed over the record, and leaves no such file', async () => {
+    const folder = lockFolder();
+    const record = path.join(folder, `${LOCK}.json`);
+    const [other, started] = [path.join(folder, 'other'), path.join(folder, 'started')];
+    writeFileSync(other, 'untouched');
+    // A write through the record's path would change `other` as well.
+    linkSync(other, record);
+    const run = start(whole('echo "$$" > "$1"; exec cat', started), folder);
+    await until(() => existsSync(started) && readFileSync(started, 'utf8').endsWith('\n'));
+
+    expect(readFileSync(other, 'utf8')).toBe('untouched');
+    expect(parseHolder(readFileSync(record, 'utf8'))?.pid).toBe(
+      Number(readFileSync(started, 'utf8')),
+    );
+    run.child.stdin.end();
+    await expect(run.outcome).resolves.toMatchObject({ code: 0 });
+    expect(new Set(readdirSync(folder))).toStrictEqual(
+      new Set([LOCK, 'egoscope-heavy-queue', 'other', 'started']),
+    );
+  });
+
+  it.each(
+    [LIMIT_VARIABLE, FROZEN_VARIABLE].flatMap((name) =>
+      ['', 'abc', '0', '-5', 'Infinity'].map((value) => [name, value]),
+    ),
+  )('refuses %s set to %j with status 2, and runs nothing', async (name, value) => {
+    const folder = lockFolder();
+    const ran = path.join(folder, 'ran');
+
+    const outcome = await withLock(whole('touch "$1"', ran), folder, { [name]: value });
+
+    expect(outcome.code).toBe(2);
+    expect(outcome.stderr).toBe(
+      `[lock] ${name} must be a positive number of seconds, not "${value}".\n`,
+    );
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it.each([LIMIT_VARIABLE, FROZEN_VARIABLE])(
+    'accepts %s set to 1.5 seconds, and reads it only for a run that locks',
+    async (name) => {
+      const folder = lockFolder();
+      const ran = path.join(folder, 'ran');
+
+      const accepted = await withLock(whole('touch "$1"', ran), folder, { [name]: '1.5' });
+      const inCi = await withLock(['true'], folder, { [name]: 'abc', CI: 'true' });
+
+      expect(accepted).toMatchObject({ code: 0, stderr: '' });
+      expect(existsSync(ran)).toBe(true);
+      expect(inCi).toMatchObject({ code: 0, stderr: '' });
+    },
+  );
 
   it('never locks in CI', async () => {
     const folder = lockFolder();
