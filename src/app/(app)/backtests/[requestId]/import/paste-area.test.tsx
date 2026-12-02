@@ -5,7 +5,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import fc from 'fast-check';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { checkPastedTextSize } from '@/lib/ai-exchange';
+import { pastedTextMegabytes } from '@/lib/ai-exchange';
 import { draftKey } from '@/lib/device-drafts';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { formatMegabytes } from '@/lib/wording';
@@ -30,11 +30,23 @@ const TWO_BYTES = 'é';
 const AT_THE_LIMIT = TWO_BYTES.repeat(1_000_000);
 const OVER_THE_LIMIT = `${AT_THE_LIMIT}x`;
 const OVER_MESSAGE = 'The pasted text is 2.01 MB, over the 2 MB limit.';
-// The size that the size check gives a text against a limit of 0 MB, which refuses any text.
-const SIZE_OF_TEXT = /^The pasted text is (?<size>[\d.]+) MB, over the 0 MB limit\.$/u;
-// Sizes in bytes at the edges of a hundredth of a megabyte and of the 2 MB of the limit.
-const SIZE_BOUNDS = [1, 9999, 10_000, 10_001, 1_999_999, 2_000_000, 2_000_001, 2_010_000];
-const SIZES = fc.oneof(fc.constantFrom(...SIZE_BOUNDS), fc.integer({ min: 1, max: 5_000_000 }));
+// Sizes in bytes at the edges of a hundredth of a megabyte and of the 2 MB of the limit,
+// with the size in MB that the refusal of a text and that of a file both write for each.
+const SIZE_BOUNDS: readonly (readonly [number, string])[] = [
+  [1, '0.01'],
+  [9999, '0.01'],
+  [10_000, '0.01'],
+  [10_001, '0.02'],
+  [1_999_999, '2'],
+  [2_000_000, '2'],
+  [2_000_001, '2.01'],
+  [2_010_000, '2.01'],
+];
+// Above this size the size of a refused file takes the thousands comma of IHM-13 ("1,000")
+// and that of a refused text does not ("1000"). No refused text gets there: its limit is at
+// most 4 MB and a file of ten times the limit or more is refused unread, so the refusal of a
+// text writes at most 40 MB.
+const LARGEST_SIZE_WRITTEN_ALIKE = 999_990_000;
 
 // The work that a test started and that has not ended: the IndexedDB connections open and
 // the calls over the network. The paste area saves without waiting, and the store opens the
@@ -352,16 +364,29 @@ describe('the research-result paste area', () => {
   );
 
   it('[CL-IMP-27] writes the size of a refused file as the size check writes that of a text of as many UTF-8 bytes', () => {
-    fc.assert(
-      fc.property(SIZES, (bytes) => {
-        // Four bytes for each emoji, then one for each letter.
-        const text = `${'😀'.repeat(Math.floor(bytes / 4))}${'x'.repeat(bytes % 4)}`;
-        const checked = checkPastedTextSize(text, 0);
-        const message = checked.ok ? '' : checked.error.message;
+    const sizes = fc.oneof(
+      fc.constantFrom(...SIZE_BOUNDS.map(([bytes]) => bytes)),
+      fc.integer({ min: 0, max: LARGEST_SIZE_WRITTEN_ALIKE }),
+    );
 
-        expect(SIZE_OF_TEXT.exec(message)?.groups?.['size']).toBe(formatMegabytes(bytes));
+    fc.assert(
+      fc.property(sizes, (bytes) => {
+        expect(pastedTextMegabytes(bytes)).toBe(formatMegabytes(bytes));
       }),
     );
+  });
+
+  it.each(SIZE_BOUNDS)(
+    '[IMP-02] [CL-IMP-27] writes %i bytes as %s MB in the refusal of a text and in that of a file',
+    (bytes, written) => {
+      expect(pastedTextMegabytes(bytes)).toBe(written);
+      expect(formatMegabytes(bytes)).toBe(written);
+    },
+  );
+
+  it('[CL-IMP-27] writes the thousands comma in the size of a file alone, above any size that a refused text can have', () => {
+    expect(pastedTextMegabytes(LARGEST_SIZE_WRITTEN_ALIKE + 1)).toBe('1000');
+    expect(formatMegabytes(LARGEST_SIZE_WRITTEN_ALIKE + 1)).toBe('1,000');
   });
 
   it('[IMP-02] says when a chosen file cannot be read as text', async () => {
