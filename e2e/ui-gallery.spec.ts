@@ -161,6 +161,40 @@ for (const colorScheme of THEMES) {
       await expect(page.getByText('Text copied, to paste where you want')).toBeVisible();
     });
 
+    test('[IHM-61] opens and closes the disclosure by a tap, by Enter and by Space, showing its state beyond color', async ({
+      page,
+    }) => {
+      // The summary is found by its text, which it holds itself, and keys go to it as to a button.
+      const summary = page.getByText('Show the detail of the sample', { exact: true });
+      const body = page.getByText('The detail of the sample, shown on demand.');
+      // The chevron's transform, which turns when the block is open.
+      const angle = async (): Promise<string> =>
+        summary.evaluate((element) => {
+          const chevron = element.lastElementChild;
+          return chevron === null ? '' : globalThis.getComputedStyle(chevron).transform;
+        });
+      await expect(body).toBeHidden();
+      const closedAngle = await angle();
+
+      await summary.click();
+      await expect(body).toBeVisible();
+      await expect.poll(angle).not.toBe(closedAngle);
+      await summary.click();
+      await expect(body).toBeHidden();
+
+      await summary.press('Enter');
+      await expect(body).toBeVisible();
+      await summary.press('Enter');
+      await expect(body).toBeHidden();
+
+      await summary.press('Space');
+      await expect(body).toBeVisible();
+      await expect(summary).toBeFocused();
+      await summary.press('Space');
+      await expect(body).toBeHidden();
+      await expect.poll(angle).toBe(closedAngle);
+    });
+
     test('[IHM-61] shows the error summary and the field errors, then a saved sample', async ({
       page,
     }) => {

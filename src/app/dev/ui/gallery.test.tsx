@@ -74,11 +74,15 @@ describe('Gallery', () => {
     expect(within(notices).getByText('State to watch')).toBeVisible();
   });
 
-  it('shows the blocks: a card, an empty state and a loading placeholder', () => {
+  it('shows the blocks: a card, a closed disclosure, an empty state and a loading placeholder', () => {
     render(<Gallery />);
 
     const blocks = screen.getByRole('region', { name: 'Blocks' });
     expect(within(blocks).getByRole('heading', { name: 'A card' })).toBeVisible();
+    expect(within(blocks).getByText('Show the detail of the sample')).toBeVisible();
+    expect(
+      within(blocks).getByText('The detail of the sample, shown on demand.'),
+    ).not.toBeVisible();
     expect(within(blocks).getByRole('heading', { name: 'Nothing here yet' })).toBeVisible();
     expect(within(blocks).getByRole('status')).toHaveTextContent('Loading the samples');
   });
