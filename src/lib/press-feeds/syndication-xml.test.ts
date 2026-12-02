@@ -86,7 +86,8 @@ type Kind = 'read' | PressFeedsErrorKind;
 const kindOf = (document: FeedDocument): Kind => (document.ok ? 'read' : document.error.kind);
 
 // What comes before a document's root, and the content type of its answer. The byte order
-// mark of UTF-8 is read as three characters under the ISO-8859-1 that the answer names.
+// mark of UTF-8 is read as three characters under the ISO-8859-1 that the answer names, and
+// the one byte of an é in ISO-8859-1 is no text in the UTF-8 that the answer names.
 const BEFORE = {
   nothing: { text: '', type: XML_TYPE },
   textWarning: {
@@ -101,6 +102,7 @@ const BEFORE = {
   comment: { text: '<!-- cached -->\n', type: XML_TYPE },
   byteOrderMark: { text: 'ï»¿', type: 'application/rss+xml; charset=ISO-8859-1' },
   brokenMarkup: { text: 'Unclosed <b>markup</p>\n'.repeat(400), type: XML_TYPE },
+  strayByte: { text: 'é', type: 'application/xml; charset=utf-8' },
 } as const;
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>\n';
 // The documents, in ASCII alone, so that their bytes are the same in UTF-8 and in ISO-8859-1.
@@ -164,6 +166,7 @@ const EXPECTED_KINDS = {
   comment: BROKEN_BEFORE,
   byteOrderMark: BROKEN_BEFORE,
   brokenMarkup: BROKEN_BEFORE,
+  strayByte: BROKEN_BEFORE,
 };
 
 describe('feedIn', () => {
@@ -428,6 +431,41 @@ describe('feedIn', () => {
     expect(titleOf(latin(''), 'text/xml; charset=no-such-charset')).toStrictEqual({
       kind: 'unreadable',
     });
+  });
+
+  it('[COL-41] [TRV-17] answers a body that is no text in its charset by the start tag of a feed in its text', () => {
+    const page =
+      '<!DOCTYPE html>\n<html lang="fr"><head><meta charset="windows-1252"><title>Le Courtside</title></head><body><p>Défaite à domicile, la première de la saison.</p></body></html>\n';
+    const inWindows1252 = Buffer.from(page, 'latin1');
+    const strayByte = Uint8Array.from([...bytesOf(page), 0xe9]);
+    const image = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xd8]);
+    // A body cut inside the name of the encoding that its declaration gives, from `U` to `UTF-`.
+    const labelAt = DECLARATION.indexOf('encoding="') + 'encoding="'.length;
+    const cutInLabel = ['U', 'UT', 'UTF', 'UTF-'].map((label) =>
+      bytesOf(DOCUMENTS.rss2.slice(0, labelAt + label.length)),
+    );
+    const bodies: readonly (readonly [Uint8Array, string])[] = [
+      [inWindows1252, 'text/html'],
+      [inWindows1252, 'text/html; charset=windows-1252'],
+      [strayByte, 'text/html; charset=utf-8'],
+      [image, 'image/png'],
+      [bytesOf(page), 'text/html; charset=no-such-charset'],
+      ...cutInLabel.map((bytes) => [bytes, XML_TYPE] as const),
+      [latin(''), 'application/rss+xml; charset=utf-8'],
+      [latin(''), 'text/xml; charset=no-such-charset'],
+    ];
+
+    expect(cutInLabel.map((bytes) => Buffer.from(bytes).toString('latin1'))).toStrictEqual([
+      '<?xml version="1.0" encoding="U',
+      '<?xml version="1.0" encoding="UT',
+      '<?xml version="1.0" encoding="UTF',
+      '<?xml version="1.0" encoding="UTF-',
+    ]);
+    expect(bodies.map(([bytes, type]) => kindOf(feedIn(bytes, type, COURTSIDE)))).toStrictEqual([
+      ...Array.from({ length: 5 + cutInLabel.length }, () => 'not_a_feed'),
+      'unreadable',
+      'unreadable',
+    ]);
   });
 });
 

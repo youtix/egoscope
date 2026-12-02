@@ -98,6 +98,22 @@ describe('outlineOf', () => {
     expect(elapsedMs).toBeLessThan(READ_BUDGET_MS);
   });
 
+  it('[TRV-17] stops at a start tag with more attributes than the bound, at once, whether they repeat, lack their namespace or declare one', () => {
+    const unbound = distinct((number) => ` p:a${number}=""`);
+    const attributes = distinct((number) => ` a${number}=""`);
+    const declarations = distinct((number) => ` xmlns:n${number}="urn:x"`);
+    const { errors, elapsedMs, largestBytes } = timed([
+      rss(`<item${filling(' a=""')}/>`),
+      rss(`<item${unbound}/>`),
+      rss(`<item xml:lang="fr"${attributes}/>`),
+      rss(`<item${declarations}><title>Kept</title></item>`),
+    ]);
+
+    expect(largestBytes).toBeLessThanOrEqual(MAX_FEED_BYTES);
+    expect(errors.map((count) => count > 0)).toStrictEqual([true, true, true, true]);
+    expect(elapsedMs).toBeLessThan(READ_BUDGET_MS);
+  });
+
   it(
     '[TRV-17] keeps only the elements, attributes and text that the reader looks up, however many a body holds, within a budget of time',
     () => {
