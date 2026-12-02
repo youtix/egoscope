@@ -17,6 +17,9 @@ const ROOT = path.join(import.meta.dirname, '..');
 const DATA_ALIAS = '@data/';
 // Every file that the scanner tries, in this order, after a specifier that names no file.
 const TRIED_SUFFIXES = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'];
+// A test on this tree parses every file of the pure core, twice, on a runner that other
+// shards and the coverage instrumentation slow down: one took 8 s in CI.
+const TREE_TIMEOUT_MS = 30_000;
 
 /** A throwaway tree that holds `files` (repository-relative path to text), removed when the test ends. */
 function treeWith(files: Readonly<Record<string, string>>): string {
@@ -303,7 +306,7 @@ describe('setupImports', () => {
   });
 });
 
-describe('pureCoreImports', () => {
+describe('pureCoreImports', { timeout: TREE_TIMEOUT_MS }, () => {
   it('finds the files outside the pure core that its .ts files import, its own files aside', () => {
     const root = treeWith({
       'src/lib/ai-exchange/extract.test.ts': [
@@ -339,10 +342,11 @@ describe('pureCoreImports', () => {
           .map((specifier) => `data/${specifier.slice(DATA_ALIAS.length)}`),
       ),
     );
+    const imported = pureCoreImports(ROOT);
 
     expect(named).toContain('data/fixtures/ai-exchange/extract-json/comment.json');
-    expect(new Set(pureCoreImports(ROOT))).toStrictEqual(named);
-    expect(pureCoreImports(ROOT)).toHaveLength(named.size);
+    expect(new Set(imported)).toStrictEqual(named);
+    expect(imported).toHaveLength(named.size);
   });
 
   it('finds on this tree no other way for the pure core to read a file, which the count would miss', () => {
