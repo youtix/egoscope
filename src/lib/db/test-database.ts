@@ -51,15 +51,7 @@ type KeptDatabase = Readonly<{
 const HASH = 'sha256';
 const DIGEST_LENGTH = 32;
 
-// The stored templates, in a folder that git ignores and that every test worker of the
-// checkout reads, and the manifests that say which versions are installed of PGlite, which
-// writes the template's files, and of drizzle-orm, whose migrator writes its records there.
-const TEMPLATE_FOLDER = ['node_modules', '.cache', 'egoscope', 'test-database'];
-const MANIFESTS = [
-  ['node_modules', '@electric-sql', 'pglite', 'package.json'],
-  ['node_modules', 'drizzle-orm', 'package.json'],
-];
-const JOURNAL = ['meta', '_journal.json'];
+// The endings of a stored template and of one still being written.
 const STORED = '.tar';
 const PARTIAL = '.partial';
 
@@ -118,11 +110,21 @@ function digestOf(bytes: Uint8Array): Buffer {
  */
 export async function templateKey(): Promise<string> {
   const config = migrationConfig();
-  const files = [
-    ...MANIFESTS.map((manifest) => path.join(process.cwd(), ...manifest)),
-    path.join(config.migrationsFolder, ...JOURNAL),
-  ];
-  const contents = await Promise.all(files.map(async (file) => readFile(file)));
+  // The manifests that say which versions are installed of PGlite, which writes the
+  // template's files, and of drizzle-orm, whose migrator writes its records there, then the
+  // journal of the migrations of `migrationConfig()`, in the folder `drizzle` of the
+  // project root. Each call reads a path written out in full, segment by segment from the
+  // project root, so that the build traces these three files alone: a path that the build
+  // cannot work out, such as one passed through a variable or built on the migrations
+  // folder of `config`, makes it trace the whole project.
+  const pgliteManifest = readFile(
+    path.join(process.cwd(), 'node_modules', '@electric-sql', 'pglite', 'package.json'),
+  );
+  const drizzleManifest = readFile(
+    path.join(process.cwd(), 'node_modules', 'drizzle-orm', 'package.json'),
+  );
+  const journal = readFile(path.join(process.cwd(), 'drizzle', 'meta', '_journal.json'));
+  const contents = await Promise.all([pgliteManifest, drizzleManifest, journal]);
   const hash = createHash(HASH);
   for (const content of contents) {
     hash.update(content);
@@ -345,9 +347,12 @@ export function testDatabases(store: TemplateStore): TestDatabases {
 }
 
 // The databases of this test file, which Vitest runs in a worker of its own, from the
-// template that the first worker of a run stores for the others.
+// template that the first worker of a run stores for the others. The stored templates sit
+// in a folder that git ignores and that every test worker of the checkout reads, its path
+// written out, segment by segment, so that the build traces that folder alone and not the
+// whole project.
 const fileDatabases = testDatabases({
-  folder: path.join(process.cwd(), ...TEMPLATE_FOLDER),
+  folder: path.join(process.cwd(), 'node_modules', '.cache', 'egoscope', 'test-database'),
   key: templateKey,
   build: buildTemplate,
 });

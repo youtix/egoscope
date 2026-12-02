@@ -11,7 +11,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "bun scripts/with-lock.ts next build",
+    "build": "bun scripts/with-lock.ts bun scripts/next-build.ts",
     "start": "next start",
     "typegen": "next typegen",
     "typecheck": "bun scripts/with-lock.ts sh -c 'next typegen && tsc --noEmit && tsc --noEmit -p tsconfig.pure-core.json'",
@@ -44,7 +44,7 @@
     "db:migrate": "bun --no-env-file --conditions=react-server scripts/migrate.ts",
     "db:seed": "NODE_ENV=development bun --no-env-file --conditions=react-server scripts/seed.ts",
     "db:check": "bun --no-env-file scripts/check-migrations.ts",
-    "vercel-build": "bun run db:migrate && next build"
+    "vercel-build": "bun run db:migrate && bun scripts/next-build.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

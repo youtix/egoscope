@@ -94,15 +94,16 @@ export function serverUrl(lot: Lot): string {
 }
 
 /**
- * The web server of `lot`: `next build`, then `next start` on a port that the
- * system picks, so that runs in other worktrees never collide. Playwright reads
+ * The web server of `lot`: `next build`, through the guard of scripts/next-build.ts
+ * that fails a build which traces the whole project, then `next start` on a port
+ * that the system picks, so that runs in other worktrees never collide. Playwright reads
  * the port from the line where Next.js says where it listens, into the variable
  * that `serverUrl` reads in the workers it starts afterwards.
  */
 export function hermeticServer(lot: Lot): WebServer {
   return {
     name: `lot ${String(lot)}`,
-    command: 'next build && next start --hostname 127.0.0.1 --port 0',
+    command: 'bun scripts/next-build.ts && next start --hostname 127.0.0.1 --port 0',
     env: { ...hermeticEnvironment(lot) },
     wait: { stdout: listening(portVariable(lot)) },
     // What the build and the server print, so that a failure explains itself.

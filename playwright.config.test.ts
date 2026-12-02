@@ -196,7 +196,7 @@ describe('playwright.config.ts', () => {
     ).toStrictEqual([
       {
         name: 'lot 1',
-        command: 'next build && next start --hostname 127.0.0.1 --port 0',
+        command: 'bun scripts/next-build.ts && next start --hostname 127.0.0.1 --port 0',
         env: HERMETIC_ENV,
         stdout: 'pipe',
         timeout: 300_000,
@@ -217,7 +217,7 @@ describe('playwright.config.ts', () => {
       },
       {
         name: 'lot 2',
-        command: 'next build && next start --hostname 127.0.0.1 --port 0',
+        command: 'bun scripts/next-build.ts && next start --hostname 127.0.0.1 --port 0',
         env: LOT_2_ENV,
         stdout: 'pipe',
         timeout: 300_000,
