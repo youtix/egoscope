@@ -12,6 +12,8 @@ const CREATED_AT = 1000;
 const START = 10_000;
 const BEFORE = START - 500;
 const AFTER = START + 500;
+// The start of a later measured game, when the expected game was postponed or missed (SUI-18).
+const LATER_START = START + 2000;
 
 const FORECAST: Forecast = {
   source: 'player_profile',
@@ -184,5 +186,24 @@ describe('casePlace', () => {
     expect(kindOf({ expectedGameStartAt: null, outcome: PENDING, decisions })).toBe(
       'awaiting_game',
     );
+  });
+
+  it('[SUI-18] [SUI-24] [SUI-25] [CL-SUI-03] [CL-SUI-13] judges the recording timing against a later measured game once established, not the expected game', () => {
+    const later: TrackedCaseOutcome = { ...MEASURED, measuredGameStartAt: LATER_START };
+    const laterGap: CaseGap = { ...MEASURED_GAP, measuredGameScheduledStartAt: LATER_START };
+    // Created after the expected game's start but before the measured game's: in time.
+    expect(placeOf({ createdAt: AFTER, outcome: later })).toStrictEqual({
+      kind: 'testing',
+      gap: laterGap,
+    });
+    expect(placeOf({ createdAt: LATER_START - 1, outcome: later })).toStrictEqual({
+      kind: 'testing',
+      gap: laterGap,
+    });
+    // Created at the measured game's start: recorded after tip-off.
+    expect(placeOf({ createdAt: LATER_START, outcome: later })).toStrictEqual({
+      kind: 'recorded_after_tip_off',
+      gap: laterGap,
+    });
   });
 });
