@@ -36,6 +36,7 @@ import unicorn from 'eslint-plugin-unicorn';
 import tseslint from 'typescript-eslint';
 
 import { ADDRESS_TABLES } from './scripts/eslint-address-tables';
+import { DOCUMENT_TITLE_SYNTAX } from './scripts/eslint-document-title';
 import { E2E_SYNTAX, E2E_TEST_IMPORT } from './scripts/eslint-playwright';
 import { egoscopePlugin } from './scripts/eslint-plugin';
 import { testSupportZone } from './scripts/eslint-test-support';
@@ -423,14 +424,20 @@ const LIB_SUBFOLDER_IMPORTS = [
   NO_RELATIVE_EXIT_FROM_SUBFOLDER,
 ];
 
-// Later areas override earlier ones on the files they share.
+// Later areas override earlier ones on the files they share. Every file of src/app keeps
+// one title in each document (scripts/eslint-document-title.ts), route shells included.
 const MODULE_AREAS: readonly Area[] = [
-  { name: 'app', files: [`src/app/**/*.${TS}`], imports: APP_IMPORTS },
+  {
+    name: 'app',
+    files: [`src/app/**/*.${TS}`],
+    imports: APP_IMPORTS,
+    syntax: DOCUMENT_TITLE_SYNTAX,
+  },
   ...SHELL_KINDS.map((kind, index) => ({
     name: `route-shells-${String(index + 1)}`,
     files: [kind.glob],
     imports: APP_IMPORTS,
-    syntax: [...SHELL_SYNTAX, ...shellExports(kind.exports)],
+    syntax: [...SHELL_SYNTAX, ...shellExports(kind.exports), ...DOCUMENT_TITLE_SYNTAX],
   })),
   { name: 'lib-module-root', files: [`src/lib/*/*.${TS}`], imports: LIB_ROOT_IMPORTS },
   { name: 'lib-module-subfolder', files: [`src/lib/*/*/*.${TS}`], imports: LIB_SUBFOLDER_IMPORTS },
