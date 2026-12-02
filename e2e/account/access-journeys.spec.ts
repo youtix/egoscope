@@ -4,6 +4,7 @@
 // account that the one before left.
 import { devices } from '@playwright/test';
 
+import { recordTitleGaps } from '../fixtures/document-titles';
 import { TEST_ACCOUNT_INITIAL } from '../fixtures/hermetic-server';
 import { expect, test } from '../fixtures/test';
 
@@ -87,9 +88,11 @@ test.describe('the account journeys', () => {
     });
     const phone = await phoneContext.newPage();
     await accessibility.watch(phone);
+    const phoneGaps = await recordTitleGaps(phone);
     const tabletContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
     const tablet = await tabletContext.newPage();
     await accessibility.watch(tablet);
+    const tabletGaps = await recordTitleGaps(tablet);
     const tabletAsked = addressesOf(tablet);
     const asked = [addressesOf(page), addressesOf(phone), tabletAsked];
 
@@ -97,6 +100,7 @@ test.describe('the account journeys', () => {
     await expect(phone).toHaveURL('/log-in?next=%2F');
     await logIn(phone, TEST_ACCOUNT_INITIAL);
     await expect(phone).toHaveURL('/choose-password?next=%2F');
+    expect(await phoneGaps()).toStrictEqual([]);
     await phone.evaluate((draft) => {
       localStorage.setItem('draft', draft);
     }, DRAFT);
@@ -104,6 +108,7 @@ test.describe('the account journeys', () => {
     await tablet.goto('/');
     await logIn(tablet, TEST_ACCOUNT_INITIAL);
     await expect(tablet).toHaveURL('/choose-password?next=%2F');
+    expect(await tabletGaps()).toStrictEqual([]);
     await tablet.evaluate((draft) => {
       localStorage.setItem('draft', draft);
     }, DRAFT);
@@ -112,8 +117,10 @@ test.describe('the account journeys', () => {
     const laptopContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
     const oldForm = await laptopContext.newPage();
     await accessibility.watch(oldForm);
+    const oldFormGaps = await recordTitleGaps(oldForm);
     const laptop = await laptopContext.newPage();
     await accessibility.watch(laptop);
+    const laptopGaps = await recordTitleGaps(laptop);
     const oldFormAsked = addressesOf(oldForm);
     asked.push(oldFormAsked, addressesOf(laptop));
     await oldForm.goto('/log-in?next=%2F');
@@ -122,14 +129,17 @@ test.describe('the account journeys', () => {
     await laptop.goto('/');
     await logIn(laptop, TEST_ACCOUNT_INITIAL);
     await expect(laptop).toHaveURL('/choose-password?next=%2F');
+    expect(await laptopGaps()).toStrictEqual([]);
     await laptop.evaluate((draft) => {
       localStorage.setItem('draft', draft);
     }, DRAFT);
     const laptopToken = await tokenOf(laptop);
 
+    const pageGaps = await recordTitleGaps(page);
     await page.goto('/');
     await logIn(page, TEST_ACCOUNT_INITIAL);
     await expect(page).toHaveURL('/choose-password?next=%2F');
+    expect(await pageGaps()).toStrictEqual([]);
     await expect(
       page.getByRole('heading', { level: 1, name: 'Choose your password' }),
     ).toBeVisible();
@@ -141,6 +151,7 @@ test.describe('the account journeys', () => {
     await page.getByLabel('New password').fill(OWNER_CHOICE);
     await page.getByRole('button', { name: 'Save the password' }).click();
     await expect(page).toHaveURL('/');
+    expect(await pageGaps()).toStrictEqual([]);
     const pageToken = await tokenOf(page);
 
     await phone.reload();
@@ -157,6 +168,7 @@ test.describe('the account journeys', () => {
     expect(erasures(tabletAsked)).toBe(1);
     await logIn(tablet, OWNER_CHOICE);
     await expect(tablet).toHaveURL('/');
+    expect(await tabletGaps()).toStrictEqual([]);
     expect(erasures(tabletAsked)).toBe(1);
     await tabletContext.close();
 
@@ -168,6 +180,7 @@ test.describe('the account journeys', () => {
     expect(erasures(oldFormAsked)).toBe(1);
     await logIn(oldForm, OWNER_CHOICE);
     await expect(oldForm).toHaveURL('/');
+    expect(await oldFormGaps()).toStrictEqual([]);
     expect(erasures(oldFormAsked)).toBe(1);
     await laptopContext.close();
 
@@ -193,6 +206,7 @@ test.describe('the account journeys', () => {
   }) => {
     await clock(request, { at: MONDAY });
     await page.clock.install({ time: MONDAY });
+    const gaps = await recordTitleGaps(page);
     const earlier = await page.context().newPage();
     await accessibility.watch(earlier);
     await earlier.goto('/log-in?next=%2F');
@@ -216,6 +230,7 @@ test.describe('the account journeys', () => {
     await expect(page.getByText(notice)).toBeHidden();
     await logIn(page, OWNER_CHOICE);
     await expect(page).toHaveURL('/');
+    expect(await gaps()).toStrictEqual([]);
   });
 
   test('[IHM-11] [TRV-62] [IHM-08] leads a device whose session expired to the login page, keeps its data and its cookie, stays there when it opens that page again, and returns it to the screen it asked for', async ({
@@ -223,9 +238,11 @@ test.describe('the account journeys', () => {
     request,
   }) => {
     await clock(request, { at: TUESDAY });
+    const gaps = await recordTitleGaps(page);
     await page.goto('/log-in?next=%2F%3Fsection%3Dtoday');
     await logIn(page, OWNER_CHOICE);
     await expect(page).toHaveURL('/?section=today');
+    expect(await gaps()).toStrictEqual([]);
     await page.evaluate((draft) => {
       localStorage.setItem('draft', draft);
     }, DRAFT);
@@ -248,5 +265,6 @@ test.describe('the account journeys', () => {
     expect(await page.evaluate(() => localStorage.getItem('draft'))).toBe(DRAFT);
     await logIn(page, OWNER_CHOICE);
     await expect(page).toHaveURL('/?section=today');
+    expect(await gaps()).toStrictEqual([]);
   });
 });
