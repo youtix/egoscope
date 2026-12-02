@@ -139,6 +139,26 @@ describe('the check of the detection model', () => {
     expect(first?.schema.name).toBe('classification_answer');
   });
 
+  it('[CL-TAX-14] sends the media-storm sheet with its coverage threshold appended to its dating rule, and the sheets without one as they are', async () => {
+    const { model, received } = answeringModel();
+
+    await run(model);
+
+    const sent: unknown = JSON.parse(received[0]?.articles[0]?.text ?? '');
+    // The validated types in the order of their ids: bereavement, media-storm, …,
+    // public-humiliation fifth.
+    expect(sent).toHaveProperty(['validated_types', 1, 'id'], 'media-storm');
+    expect(sent).toHaveProperty(
+      ['validated_types', 1, 'dating_rule'],
+      'The moment the coverage threshold is reached, that is the publication of the article that crosses it; one triggering fact gives only one event. Coverage threshold: 3 distinct outlets within 2 days.',
+    );
+    expect(sent).toHaveProperty(['validated_types', 4, 'id'], 'public-humiliation');
+    expect(sent).toHaveProperty(
+      ['validated_types', 4, 'dating_rule'],
+      'The moment the remark or act becomes public (live broadcast, publication), established by the first dated article that reports it.',
+    );
+  });
+
   it('sends the candidate sheets as validated types, the calendar-derived ones as calendar types, and the article with its players', async () => {
     const { model, received } = answeringModel();
 
@@ -257,6 +277,9 @@ describe('the check of the detection model', () => {
 
 type Outcome = Readonly<{ status: number | null; output: string }>;
 
+const NOT_CONFIGURED =
+  '✖ check-detection-model: the language model is not configured: enter CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_API_TOKEN, and GROQ_API_KEY for the fallback, then run it again.';
+
 /**
  * Runs the command as the owner does, with these variables only: it inherits the
  * environment of the test, where every variable of the server environment starts unset
@@ -276,9 +299,24 @@ describe('the command of the check', { timeout: 60_000 }, () => {
     const { status, output } = runCommand({});
 
     expect(status).toBe(1);
-    expect(output.trim()).toBe(
-      '✖ check-detection-model: the language model is not configured: enter CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_API_TOKEN, and GROQ_API_KEY for the fallback, then run it again.',
-    );
+    expect(output.trim()).toBe(NOT_CONFIGURED);
+  });
+
+  it('[TRV-64] prints none of the credentials it is given', () => {
+    // Made-up values, beside the fakes, so that no run of this test reaches a provider.
+    const credentials = {
+      CLOUDFLARE_ACCOUNT_ID: 'fedcba9876543210fedcba9876543210',
+      CLOUDFLARE_AI_API_TOKEN: 'a made-up Workers AI token of the model check',
+      GROQ_API_KEY: 'a made-up Groq key of the model check',
+    };
+
+    const { status, output } = runCommand({ EGOSCOPE_FAKES: 'all', ...credentials });
+
+    expect(status).toBe(1);
+    for (const value of Object.values(credentials)) {
+      expect(output).not.toContain(value);
+    }
+    expect(output.trim().split('\n').at(-1)).toBe(NOT_CONFIGURED);
   });
 
   it('runs every sample article through the fake providers, and exits non-zero naming each article when no answer is usable', () => {
