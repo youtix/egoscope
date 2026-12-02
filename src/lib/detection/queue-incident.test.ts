@@ -304,6 +304,21 @@ describe('the summaries of the classification queue', { timeout: DATABASE_TEST_T
     });
   });
 
+  it('[DET-11] [CL-DET-05] plans the resumption at the next collection while the open incident waits on no eligible item, before the end of the run closes it', async () => {
+    const [part = 0] = await queued(db, { pressSourceId }, [{ playerId: SECOND }]);
+    await stop(db, 'not_answering');
+    await db
+      .update(articleParts)
+      .set({ classificationFailedAt: new Date(NOW) })
+      .where(eq(articleParts.id, part));
+
+    await expect(classificationIncidentSummary(db, ['workersAi'])).resolves.toMatchObject({
+      eligible: 0,
+      nearest: { kind: 'none_known' },
+      plannedResumptionAt: EVENING_COLLECTION,
+    });
+  });
+
   it('[DET-10] [CL-DET-04] [CL-DET-05] plans the resumption at the next run of classification-resume or of a collection, whichever comes first, or at the known quota reset', async () => {
     await queued(db, { pressSourceId }, [{ playerId: SECOND }]);
     await insertCollectionRun(db, {

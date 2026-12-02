@@ -4,7 +4,7 @@
 // items are derived at each read, never stored (detection data model §1.5).
 import 'server-only';
 
-import { and, asc, countDistinct, eq, inArray, isNull, max, sql } from 'drizzle-orm';
+import { and, asc, countDistinct, eq, inArray, isNotNull, isNull, max, sql } from 'drizzle-orm';
 
 import {
   articleParts,
@@ -26,6 +26,7 @@ import type { QuotaIncidentCause } from '@/lib/incidents';
 import type { ProviderName } from '@/lib/language-model';
 import type { NextGame } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
+import type { SQL } from 'drizzle-orm';
 
 type Reader = Database | Transaction;
 
@@ -299,13 +300,23 @@ export async function queue(db: Reader): Promise<ClassificationQueue> {
   return { eligible, failed };
 }
 
-/** The number of eligible items, articles holding a pending part not marked failed (CL-DET-04, DET-11). */
-export async function eligibleCount(db: Reader): Promise<number> {
+/** The number of articles holding a pending part whose mark of failure meets `mark`. */
+async function pendingArticleCount(db: Reader, mark: SQL): Promise<number> {
   const [row] = await db
     .select({ count: countDistinct(articleParts.articleId) })
     .from(articleParts)
-    .where(and(eq(articleParts.status, 'pending'), isNull(articleParts.classificationFailedAt)));
+    .where(and(eq(articleParts.status, 'pending'), mark));
   return row?.count ?? 0;
+}
+
+/** The number of eligible items, articles holding a pending part not marked failed (CL-DET-04, DET-11). */
+export async function eligibleCount(db: Reader): Promise<number> {
+  return pendingArticleCount(db, isNull(articleParts.classificationFailedAt));
+}
+
+/** The number of failed items, articles holding a pending part marked « classification en échec » (DET-22, TRV-46). */
+export async function failedCount(db: Reader): Promise<number> {
+  return pendingArticleCount(db, isNotNull(articleParts.classificationFailedAt));
 }
 
 /** The classification incident while it is open, with its current cause (CL-DET-04, CL-DET-05). */

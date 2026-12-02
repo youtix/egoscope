@@ -4,15 +4,20 @@
 // (DET-11, CL-DET-04, CL-DET-05). Split from queue.ts for its size.
 import 'server-only';
 
-import { and, countDistinct, eq, isNotNull } from 'drizzle-orm';
-
-import { articleParts, classificationIncidentDetails } from '@/lib/db';
+import { classificationIncidentDetails } from '@/lib/db';
 import { close, open, updateQuotaCauses } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
 import { localOccurrenceInstant, now, toEpochMs, userDay } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
-import { eligibleCount, nextDueAt, openIncident, quotaResetAt, readQueue } from './queue';
+import {
+  eligibleCount,
+  failedCount,
+  nextDueAt,
+  openIncident,
+  quotaResetAt,
+  readQueue,
+} from './queue';
 
 import type { PlayerGame } from './queue';
 import type { Database, Transaction } from '@/lib/db';
@@ -143,13 +148,9 @@ export async function queueSummary(
   chain: readonly ProviderName[],
 ): Promise<QueueSummary> {
   const eligible = await eligibleCount(db);
-  const [failed] = await db
-    .select({ count: countDistinct(articleParts.articleId) })
-    .from(articleParts)
-    .where(and(eq(articleParts.status, 'pending'), isNotNull(articleParts.classificationFailedAt)));
   return {
     eligible,
-    failed: failed?.count ?? 0,
+    failed: await failedCount(db),
     nextResumptionAt: eligible === 0 ? null : await plannedResumptionAt(db, chain, now()),
   };
 }
