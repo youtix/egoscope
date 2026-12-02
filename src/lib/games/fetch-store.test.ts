@@ -34,6 +34,13 @@ const DAY = 24 * HOUR;
 // The default retry interval of the statistics source (STA-36).
 const RETRY_INTERVAL_MS = 4 * HOUR;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
+// The run of the statistics fetch that reads the queue, started when it was due.
+const RUNNING = {
+  trigger: 'scheduled',
+  dueAt: new Date(NOW),
+  startedAt: new Date(NOW),
+  passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
+} as const;
 const SOURCE = 'sportsdataverse_espn';
 const LAST_SEASON = '2025-26';
 const P01 = leaguePlayerId('p01');
@@ -107,7 +114,7 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     log = [];
     const runs = await db
       .insert(taskRuns)
-      .values({ taskKey: 'statistics-fetch', trigger: 'scheduled', dueAt: new Date(NOW) })
+      .values({ taskKey: 'statistics-fetch', ...RUNNING })
       .returning({ id: taskRuns.id });
     taskRunId = runs[0]?.id ?? 0;
   }, DATABASE_TEST_TIMEOUT_MS);
