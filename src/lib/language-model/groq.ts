@@ -4,6 +4,7 @@
 // and Groq's answers mapped to the port's failures and call metadata (CL-TRV-12).
 import { z } from 'zod';
 
+import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
 
 import { messagesOf } from './types';
@@ -17,6 +18,7 @@ import type {
   ProviderOutcome,
 } from './types';
 import type { Secret } from '@/lib/env';
+import type { Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
 
 /** What the provider needs: the key, without which it is absent; the model ID (`languageModel.fallbackModel`); and the HTTP client. */
@@ -58,7 +60,6 @@ const UNIT_MS: Readonly<Record<string, number>> = {
 const SNAKE_CASE_JOINT = /_([a-z])/gu;
 const SECONDS = /^\d+(?:\.\d+)?$/u;
 
-const QUOTA_REFUSED: LanguageModelError = { kind: 'quota_refused' };
 const SCHEMA_NOT_MET: LanguageModelError = { kind: 'schema_not_met' };
 const UNAVAILABLE: LanguageModelError = { kind: 'unavailable' };
 const TIMEOUT: LanguageModelError = { kind: 'timeout' };
@@ -179,15 +180,15 @@ function isDaily(headers: Headers, details: ErrorDetails | null): boolean {
 
 /**
  * What a refusal stands for: a 429 of the requests or tokens a day a refusal for quota
- * (TRV-06), another 429 a minute limit with its delay, a 400 for an answer off the schema
- * `schema_not_met`, and any other failure, a rejected key included, `unavailable`.
+ * (TRV-06), another 429 a minute limit, each with the delay of its `retry-after`, a 400 for
+ * an answer off the schema `schema_not_met`, and any other failure, a rejected key
+ * included, `unavailable`.
  */
 function errorOf({ status, headers, text }: Answer): LanguageModelError {
   const details = parsed(errorSchema, text)?.error ?? null;
   if (status === TOO_MANY_REQUESTS) {
-    return isDaily(headers, details)
-      ? QUOTA_REFUSED
-      : { kind: 'rate_limited', retryAfterMs: retryAfterMs(headers) };
+    const kind = isDaily(headers, details) ? 'quota_refused' : 'rate_limited';
+    return { kind, retryAfterMs: retryAfterMs(headers) };
   }
   return status === BAD_REQUEST && details?.code === SCHEMA_FAILURE_CODE
     ? SCHEMA_NOT_MET
@@ -222,11 +223,11 @@ function outcomeOf(answer: Answer): ProviderOutcome {
 }
 
 /** Sends `request` with the key, and reads the answer whole before the call ends. */
-async function send(
+async function exchange(
   { apiKey, fetch: post, model }: KeyedConfig,
   ctx: CallContext,
   request: ClassificationRequest,
-): Promise<ProviderOutcome> {
+): Promise<Result<Answer, LanguageModelError>> {
   const timeLeft = AbortSignal.timeout(Math.max(0, ctx.deadline - now()));
   const signal = AbortSignal.any([ctx.signal, timeLeft]);
   try {
@@ -237,11 +238,25 @@ async function send(
       body: JSON.stringify(bodyOf(model, request)),
       signal,
     });
+    const text = await response.text();
     const { ok: isSuccess, status, headers } = response;
-    return outcomeOf({ isSuccess, status, headers, text: await response.text() });
+    return ok({ isSuccess, status, headers, text });
   } catch {
-    return { ok: false, error: signal.aborted ? TIMEOUT : UNAVAILABLE, call: SENT };
+    return err(signal.aborted ? TIMEOUT : UNAVAILABLE);
   }
+}
+
+/**
+ * The outcome of one request: only the exchange fails as `timeout` or `unavailable`, and
+ * a bug while reading its answer is thrown, never taken for a failure of the provider.
+ */
+async function send(
+  config: KeyedConfig,
+  ctx: CallContext,
+  request: ClassificationRequest,
+): Promise<ProviderOutcome> {
+  const answer = await exchange(config, ctx, request);
+  return answer.ok ? outcomeOf(answer.value) : { ok: false, error: answer.error, call: SENT };
 }
 
 /**
@@ -252,8 +267,8 @@ async function send(
  * about 7,000 tokens with its maximum output is never sent, and fails as `unavailable`.
  * Each answer reports its tokens without the cached ones, and the instants that the
  * requests a day and the tokens a minute refill, from `x-ratelimit-reset-requests` and
- * `x-ratelimit-reset-tokens` (TRV-03, CL-TRV-12); a 429 is a minute limit with its
- * `retry-after` delay, or a refusal for quota when it names a daily allowance (TRV-06);
+ * `x-ratelimit-reset-tokens` (TRV-03, CL-TRV-12); a 429 is a minute limit, or a refusal
+ * for quota when it names a daily allowance (TRV-06), each with its `retry-after` delay;
  * the call ends at its deadline or its signal as `timeout`, and is not sent when its
  * deadline has come or its signal has cancelled it before it began. The key goes into the
  * Authorization header alone, and into no outcome (TRV-64).

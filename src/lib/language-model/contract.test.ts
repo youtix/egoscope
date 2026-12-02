@@ -12,6 +12,9 @@ import type { CallMetadata, LanguageModelProvider, ProviderOutcome } from './typ
 // signal fails that case.
 const SLOW_MS = 2000;
 const MINUTE_DELAY_MS = 30_000;
+// The contract's case that reads the articles an answer names.
+const NAMES_EACH_ARTICLE =
+  '[DET-12] answers a request of several articles with JSON that names each one';
 const CALL: CallMetadata = {
   httpRequests: 1,
   tokens: 0,
@@ -25,11 +28,20 @@ function fakeHarness(
 ): ProviderHarness {
   const provider = pick(createFakeLanguageModel());
   const faults: Readonly<Record<ContractFault, () => void>> = {
-    quotaRefused: () => provider.failNext({ kind: 'quota_refused' }),
+    quotaRefused: () => provider.failNext({ kind: 'quota_refused', retryAfterMs: null }),
     minuteLimit: () => provider.failNext({ kind: 'rate_limited', retryAfterMs: MINUTE_DELAY_MS }),
     slow: () => provider.slowNext(SLOW_MS),
   };
   return { provider, inject: (fault) => faults[fault]() };
+}
+
+/** The case of the contract titled `title`. */
+function contractCase(title: string): (typeof LANGUAGE_MODEL_CONTRACT)[string] {
+  const run = LANGUAGE_MODEL_CONTRACT[title];
+  if (run === undefined) {
+    throw new Error(`The contract has no case titled ${title}.`);
+  }
+  return run;
 }
 
 /** A harness whose provider answers every call with `answer`, whatever was injected. */
@@ -105,4 +117,13 @@ describe('the language-model contract against providers that break it', () => {
       expect(observed).not.toStrictEqual(promised);
     },
   );
+
+  it('[DET-12] fails a provider whose answer is prose, not JSON, since it names no article', async () => {
+    const { observed, promised } = await contractCase(NAMES_EACH_ARTICLE)(
+      harnessAnswering(() => ({ ok: true, value: 'Thinking...', call: CALL }), 0),
+    );
+
+    expect(observed).toStrictEqual([]);
+    expect(observed).not.toStrictEqual(promised);
+  });
 });

@@ -78,7 +78,10 @@ const USES_ATTEMPT: ReadonlySet<Scripted> = new Set([
 // What the provider answers to a call that meets each outcome; a deferred call never reaches it.
 const USABLE: ProviderOutcome = { ok: true, value: 'usable', call: CALL };
 const ANSWERS: ReadonlyMap<Scripted, ProviderOutcome> = new Map<Scripted, ProviderOutcome>([
-  ['quota_refused', { ok: false, error: { kind: 'quota_refused' }, call: CALL }],
+  [
+    'quota_refused',
+    { ok: false, error: { kind: 'quota_refused', retryAfterMs: null }, call: CALL },
+  ],
   ['rate_limited', { ok: false, error: { kind: 'rate_limited', retryAfterMs: null }, call: CALL }],
   ['unavailable', { ok: false, error: { kind: 'unavailable' }, call: CALL }],
   ['timeout', { ok: false, error: { kind: 'timeout' }, call: CALL }],

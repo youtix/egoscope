@@ -252,7 +252,16 @@ describe('the controls of the Lot 2 fakes', () => {
     });
 
     it.each([
-      ['a refusal for quota before the declared limit', 'primary', { kind: 'quota_refused' }],
+      [
+        'a refusal for quota before the declared limit',
+        'primary',
+        { kind: 'quota_refused', retryAfterMs: null },
+      ],
+      [
+        'a refusal for quota of the tokens a day, until its retry-after',
+        'fallback',
+        { kind: 'quota_refused', retryAfterMs: 2_950_000 },
+      ],
       [
         'the limit of the minute, until the next one',
         'primary',
@@ -448,6 +457,14 @@ describe('the controls of the Lot 2 fakes', () => {
     ],
     [
       { control: 'language-model.fail-next', provider: 'primary', error: { kind: 'rate_limited' } },
+      ['command.error.retryAfterMs: Invalid input: expected number, received undefined'],
+    ],
+    [
+      {
+        control: 'language-model.fail-next',
+        provider: 'fallback',
+        error: { kind: 'quota_refused' },
+      },
       ['command.error.retryAfterMs: Invalid input: expected number, received undefined'],
     ],
     [

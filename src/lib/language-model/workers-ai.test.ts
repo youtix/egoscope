@@ -107,6 +107,26 @@ function replay() {
   return { provider: created.value, turns, sent };
 }
 
+/** The provider of `accountId`, which records the address of each request it sends. */
+function recordingProvider(accountId: string) {
+  const urls: string[] = [];
+  const recording: typeof fetch = async (input, init) => {
+    urls.push(new Request(input, init).url);
+    await Promise.resolve();
+    return replayed(answer);
+  };
+  const created = createWorkersAiProvider({
+    accountId,
+    token: secret(),
+    model: MODEL,
+    fetch: recording,
+  });
+  if (!created.ok) {
+    throw new Error('The known model is refused.');
+  }
+  return { provider: created.value, urls };
+}
+
 const context = (deadlineMs = DEADLINE_MS): CallContext => ({
   deadline: toEpochMs(now() + deadlineMs),
   signal: new AbortController().signal,
@@ -217,16 +237,18 @@ describe('createWorkersAiProvider', () => {
     ]);
   });
 
-  it('[TRV-06] maps the daily neuron allowance used up to quota_refused, and another 429 to rate_limited with its retry-after or a minute', async () => {
+  it('[TRV-06] maps the daily neuron allowance used up to quota_refused without a delay, and another 429 to rate_limited with its retry-after or a minute', async () => {
     const errors = [
       await outcomeAfter(failures.neurons_used_up),
+      await outcomeAfter(withRetryAfter(failures.neurons_used_up, '12')),
       await outcomeAfter(failures.out_of_capacity),
       await outcomeAfter(withRetryAfter(failures.out_of_capacity, '12')),
       await outcomeAfter(withRetryAfter(failures.out_of_capacity, '0')),
     ].map((outcome) => !outcome.ok && outcome.error);
 
     expect(errors).toStrictEqual([
-      { kind: 'quota_refused' },
+      { kind: 'quota_refused', retryAfterMs: null },
+      { kind: 'quota_refused', retryAfterMs: null },
       { kind: 'rate_limited', retryAfterMs: 60_000 },
       { kind: 'rate_limited', retryAfterMs: 12_000 },
       { kind: 'rate_limited', retryAfterMs: 60_000 },
@@ -295,6 +317,15 @@ describe('createWorkersAiProvider', () => {
         calls.map(({ outcome }) => outcome),
       ]),
     ).not.toContain(TOKEN);
+  });
+
+  it('writes the account ID as one segment of the address, whatever it holds', async () => {
+    const { provider, urls } = recordingProvider('a/../b?c#d');
+    await provider.complete(context(), REQUEST);
+
+    expect(urls).toStrictEqual([
+      'https://api.cloudflare.com/client/v4/accounts/a%2F..%2Fb%3Fc%23d/ai/run/@cf/zai-org/glm-4.7-flash',
+    ]);
   });
 
   it('refuses at configuration a model whose neuron rates it does not know', () => {
