@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+
+import { feedUrlKey, plainExcerpt, titleKey } from './item-forms';
+
+// The default length of an excerpt, collection.excerptMaxLength (H-COL-03).
+const EXCERPT_LENGTH = 500;
+// The tags that end a line or a block, with the first and the last heading.
+const BLOCK_TAGS = 'p br hr div li ul ol h1 h6 blockquote table tr td th'.split(' ');
+
+describe('the forms in which collection compares and keeps an item', () => {
+  it('[CL-COL-18] compares feed addresses with scheme and host in lower case, without default port, fragment or ad-tracking parameters', () => {
+    expect(
+      feedUrlKey(
+        'HTTPS://Feeds.Example.TEST:443/Hoops/Feed.XML?utm_source=x&Edition=US&FBCLID=1#top',
+      ),
+    ).toBe('https://feeds.example.test/Hoops/Feed.XML?Edition=US');
+    expect(feedUrlKey('http://feeds.example.test:8080/hoops.xml?b=2&a=1')).toBe(
+      'http://feeds.example.test:8080/hoops.xml?b=2&a=1',
+    );
+  });
+
+  it('[COL-30] builds the title key from the compatibility decomposition, without marks, case, punctuation or extra spaces', () => {
+    expect(titleKey("  L'Équipe — ＳＴＡＲ’s 40-point\tﬁnale!  ")).toBe(
+      'lequipe stars 40point finale',
+    );
+    expect(titleKey('Ça « marche » : où ?')).toBe('ca marche ou');
+    // An enclosing mark (U+20DD) and a spacing mark (U+0903) go as a nonspacing one does.
+    expect(titleKey('Ace\u{20DD} Star\u{903}')).toBe('ace star');
+  });
+
+  it('[COL-27] removes comments, scripts, styles and tags, a block tag separating words', () => {
+    expect(
+      plainExcerpt(
+        '<p>First</p><p>Second <b>bold</b>, <a href="x">link</a></p>a<!-- <p>hidden</p> -->b<script>var y = 1;</script>c<style>p {}</style>d',
+        EXCERPT_LENGTH,
+      ),
+    ).toBe('First Second bold, link a b c d');
+    expect(plainExcerpt('Hel<i>lo</i> <strong>Star</strong>, 28', EXCERPT_LENGTH)).toBe(
+      'Hello Star, 28',
+    );
+    expect(plainExcerpt('3 < 5 and 7 > 2', EXCERPT_LENGTH)).toBe('3 < 5 and 7 > 2');
+    expect(plainExcerpt('<<b>i>Hello<<b>/i>', EXCERPT_LENGTH)).toBe('Hello');
+  });
+
+  it.each(BLOCK_TAGS)('[COL-27] separates the words around a <%s> tag', (tag) => {
+    expect(plainExcerpt(`a<${tag} class="x">b</${tag}>c<${tag}/>d`, EXCERPT_LENGTH)).toBe(
+      'a b c d',
+    );
+  });
+
+  it('[COL-27] decodes the character references as HTML does and keeps a name that names none', () => {
+    expect(
+      plainExcerpt(
+        '&amp; &AMP; &lt;b&gt; &quot;x&quot; &apos;y&apos; a&nbsp;b &#233; &#xE9; &#XE9; &#x1F3C0; &#55295; &#57344; &#x10FFFF;',
+        EXCERPT_LENGTH,
+      ),
+    ).toBe('& & <b> "x" \'y\' a b é é é 🏀 \u{D7FF} \u{E000} \u{10FFFF}');
+    expect(
+      plainExcerpt('L&rsquo;&eacute;quipe &hellip; &mdash; &laquo;x&raquo; &copy;', EXCERPT_LENGTH),
+    ).toBe('L’équipe … — «x» ©');
+    // HTML reads 128 to 159 as Windows-1252, and a null, surrogate or out-of-range code
+    // point as U+FFFD: Postgres refuses U+0000 in a text.
+    expect(plainExcerpt('&#146; &#128; &#x9F;', EXCERPT_LENGTH)).toBe('’ € Ÿ');
+    expect(plainExcerpt('&unknown; &#0; &#xD800; &#xDFFF; &#1114112; AT&T', EXCERPT_LENGTH)).toBe(
+      '&unknown; \u{FFFD} \u{FFFD} \u{FFFD} \u{FFFD} AT&T',
+    );
+  });
+
+  it('[COL-27] cuts at a character, never inside one, and gives null for no excerpt or markup alone', () => {
+    expect(plainExcerpt(`${'a'.repeat(4)}🏀b`, 5)).toBe('aaaa🏀');
+    expect(plainExcerpt(null, EXCERPT_LENGTH)).toBeNull();
+    expect(plainExcerpt('', EXCERPT_LENGTH)).toBeNull();
+    expect(plainExcerpt('<p> </p>\n<br>', EXCERPT_LENGTH)).toBeNull();
+  });
+
+  it('[COL-27] counts the decoded characters toward the cut and leaves no space at its end', () => {
+    expect(plainExcerpt('&eacute;&eacute;&eacute;', 2)).toBe('éé');
+    expect(plainExcerpt('abcd efgh', 5)).toBe('abcd');
+  });
+});
