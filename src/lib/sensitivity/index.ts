@@ -104,5 +104,7 @@ export type {
 // erase.ts: eraseEventData, erasePlayerJobs, purgeValueVersions
 export { eraseEventData, erasePlayerJobs } from './erase';
 export type { ErasureCause } from './erase';
+// valid-case-totals.ts, for the list of followed players: validCaseTotals
+export { validCaseTotals } from './valid-case-totals';
 
 // detected-case.ts: createCaseOfDetectedEvent (Lot 2)
