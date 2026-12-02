@@ -131,17 +131,31 @@ function decodeReference(reference: string): string {
 }
 
 /**
+ * A text without its markup, removed again until none is left, since a removal can join
+ * the pieces of another tag, as `<<b>i>` gives `<i>`.
+ */
+function withoutMarkup(markup: string): string {
+  let text = markup;
+  let previous: string;
+  do {
+    previous = text;
+    text = text
+      .replaceAll(COMMENT, ' ')
+      .replaceAll(SCRIPT_OR_STYLE, ' ')
+      .replaceAll(BLOCK_TAG, ' ')
+      .replaceAll(OTHER_TAG, '');
+  } while (text !== previous);
+  return text;
+}
+
+/**
  * An excerpt as COL-27 keeps it: its markup removed, its character references decoded,
  * its white space collapsed, then cut to `maxLength` characters
  * (`collection.excerptMaxLength`); null when the feed gives none or only markup, so that
  * the article keeps its title alone.
  */
 export function plainExcerpt(excerpt: string | null, maxLength: number): string | null {
-  const text = (excerpt ?? '')
-    .replaceAll(COMMENT, ' ')
-    .replaceAll(SCRIPT_OR_STYLE, ' ')
-    .replaceAll(BLOCK_TAG, ' ')
-    .replaceAll(OTHER_TAG, '')
+  const text = withoutMarkup(excerpt ?? '')
     .replaceAll(CHARACTER_REFERENCE, (reference) => decodeReference(reference))
     .replaceAll(WHITE_SPACE, ' ')
     .trim();

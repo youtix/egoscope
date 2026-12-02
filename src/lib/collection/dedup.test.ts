@@ -515,6 +515,7 @@ describe('the comparison forms of collection', () => {
       'Hello Star, 28',
     );
     expect(plainExcerpt('3 < 5 and 7 > 2', EXCERPT_LENGTH)).toBe('3 < 5 and 7 > 2');
+    expect(plainExcerpt('<<b>i>Hello<<b>/i>', EXCERPT_LENGTH)).toBe('Hello');
   });
 
   it.each([
