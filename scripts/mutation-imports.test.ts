@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { z } from 'zod';
 
 import { PATH_ALIASES, pureCoreFiles, pureCoreImports, setupImports } from './mutation-imports';
 import { MUTATION_CONFIGURATIONS } from './mutation-scope';
@@ -32,12 +33,70 @@ function treeWith(files: Readonly<Record<string, string>>): string {
 
 // The names under which code may load a file with CommonJS.
 const REQUIRE_NAMES: ReadonlySet<string> = new Set(['require', 'createRequire']);
+// The functions of Vitest that load a module named by any expression, a built one included.
+const VITEST_LOADERS: ReadonlySet<string> = new Set([
+  'importActual',
+  'importMock',
+  'mock',
+  'doMock',
+]);
+// A relative specifier, which the scanner reads: `.`, `..`, `./x` or `../x`.
+const RELATIVE_SPECIFIER = /^\.\.?(?:\/|$)/u;
+// The specifiers of the modules that Node.js and Bun build in, which name no file.
+const BUILT_IN_PREFIX = 'node:';
+// The versions of package.json that stand for a local folder instead of a registry's package.
+const LOCAL_VERSION = /^(?:file|link|workspace|portal):/u;
+
+const packageJsonSchema = z.object({
+  name: z.string(),
+  dependencies: z.record(z.string(), z.string()).optional(),
+  devDependencies: z.record(z.string(), z.string()).optional(),
+  optionalDependencies: z.record(z.string(), z.string()).optional(),
+  peerDependencies: z.record(z.string(), z.string()).optional(),
+});
+
+/** The packages that the package.json `text` lists from a registry, itself aside. */
+function registryPackages(text: string): ReadonlySet<string> {
+  const listed = packageJsonSchema.parse(JSON.parse(text));
+  const versions = [
+    listed.dependencies,
+    listed.devDependencies,
+    listed.optionalDependencies,
+    listed.peerDependencies,
+  ].flatMap((group) => Object.entries(group ?? {}));
+  return new Set(
+    versions
+      .filter(([name, version]) => name !== listed.name && !LOCAL_VERSION.test(version))
+      .map(([name]) => name),
+  );
+}
+
+const PACKAGES = registryPackages(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+/** The package that the bare `specifier` names: `@scope/name` or `name`, without a subpath. */
+function packageOf(specifier: string): string {
+  const [first = '', second = ''] = specifier.split('/', 2);
+  return specifier.startsWith('@') ? `${first}/${second}` : first;
+}
+
+/**
+ * Says whether the scanner reads `specifier` as it is: a relative path or one of
+ * PATH_ALIASES, which it follows, or a `node:` module or a listed package, which name no
+ * file of the repository. Any other specifier, such as a `#` import of package.json, the
+ * package itself or a path that another alias maps, may load a local file unseen.
+ */
+const isKnownSpecifier = (specifier: string, packages: ReadonlySet<string>): boolean =>
+  RELATIVE_SPECIFIER.test(specifier) ||
+  [...PATH_ALIASES].some(([prefix]) => specifier.startsWith(prefix)) ||
+  specifier.startsWith(BUILT_IN_PREFIX) ||
+  packages.has(packageOf(specifier));
 
 /** What a walk of every node of a file finds. */
 type Reads = Readonly<{
   // The specifiers of the static imports and re-exports, which the scanner reads.
   specifiers: readonly string[];
-  // Every other import, as `file:line: what`.
+  // Every other import, and every static specifier that the scanner does not know, as
+  // `file:line: what`.
   otherImports: readonly string[];
   // Every use of import.meta, and every string outside a specifier that names data/.
   otherReads: readonly string[];
@@ -63,6 +122,9 @@ function otherImport(node: ts.Node): string | undefined {
   if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
     return 'an import = require()';
   }
+  if (ts.isPropertyAccessExpression(node) && VITEST_LOADERS.has(node.name.text)) {
+    return `a use of ${node.name.text}`;
+  }
   return ts.isIdentifier(node) && REQUIRE_NAMES.has(node.text)
     ? `a use of ${node.text}`
     : undefined;
@@ -80,8 +142,8 @@ function otherRead(node: ts.Node): string | undefined {
     : undefined;
 }
 
-/** Walks every node of `text`, the source of `file`. */
-function readsOf(file: string, text: string): Reads {
+/** Walks every node of `text`, the source of `file`, in a package that lists `packages`. */
+function readsOf(file: string, text: string, packages: ReadonlySet<string> = PACKAGES): Reads {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const specifiers: string[] = [];
   const otherImports: string[] = [];
@@ -93,6 +155,9 @@ function readsOf(file: string, text: string): Reads {
   const visit = (node: ts.Node): void => {
     if (ts.isStringLiteral(node) && isStaticSpecifier(node)) {
       specifiers.push(node.text);
+      if (!isKnownSpecifier(node.text, packages)) {
+        otherImports.push(at(node, `a specifier that the scanner does not map: "${node.text}"`));
+      }
     }
     const imported = otherImport(node);
     if (imported !== undefined) {
@@ -107,6 +172,10 @@ function readsOf(file: string, text: string): Reads {
   visit(source);
   return { specifiers, otherImports, otherReads };
 }
+
+/** What the walk reports for `specifier`, on line `line` of scripts/probe.ts, which the scanner does not map. */
+const unmapped = (line: number, specifier: string): string =>
+  `scripts/probe.ts:${String(line)}: a specifier that the scanner does not map: "${specifier}"`;
 
 const readsOfFile = (file: string): Reads =>
   readsOf(file, readFileSync(path.join(ROOT, file), 'utf8'));
@@ -173,6 +242,35 @@ describe('setupImports', () => {
       'data/fixtures/t.txt',
       'scripts/y.ts',
       'src/lib/thing/index.ts',
+    ]);
+  });
+
+  it('maps a relative or aliased specifier with `./` and `../` segments to the path that git lists', () => {
+    const root = treeWith({
+      'vitest.config.ts': [
+        "import b from '@data/fixtures/a/../b.json';",
+        "import c from '@data/./fixtures/c.json';",
+        "import { start } from './scripts/nested/deep/start';",
+      ].join('\n'),
+      'scripts/nested/deep/start.ts': [
+        "import { up } from '../../up';",
+        "import { parent } from '..';",
+        "import { here } from '.';",
+      ].join('\n'),
+      'scripts/up.ts': '',
+      'scripts/nested/index.ts': '',
+      'scripts/nested/deep/index.ts': '',
+      'data/fixtures/b.json': '{}',
+      'data/fixtures/c.json': '{}',
+    });
+
+    expect(setupImports(root)).toStrictEqual([
+      'data/fixtures/b.json',
+      'data/fixtures/c.json',
+      'scripts/nested/deep/index.ts',
+      'scripts/nested/deep/start.ts',
+      'scripts/nested/index.ts',
+      'scripts/up.ts',
     ]);
   });
 
@@ -257,16 +355,19 @@ describe('pureCoreImports', () => {
     expect(reads).toStrictEqual([]);
   });
 
-  it('maps the specifiers as tsconfig.json maps its paths', () => {
+  it('maps the specifiers as tsconfig.json maps its paths, which it maps no other way', () => {
     const read = ts.readConfigFile(path.join(ROOT, 'tsconfig.json'), (file) =>
       ts.sys.readFile(file),
     );
-    const config: unknown = read.config;
+    // The options as Bun reads them, those of a configuration that it extends included.
+    const { options } = ts.parseJsonConfigFileContent(read.config, ts.sys, ROOT);
     const paths = Object.fromEntries(
       [...PATH_ALIASES].map(([prefix, folder]) => [`${prefix}*`, [`./${folder}*`]]),
     );
 
-    expect(config).toMatchObject({ compilerOptions: { paths } });
+    expect(options.paths).toStrictEqual(paths);
+    // A base folder would let a bare specifier name a local file.
+    expect(Object.keys(options)).not.toContain('baseUrl');
     expect(paths).toStrictEqual({ '@/*': ['./src/*'], '@data/*': ['./data/*'] });
   });
 });
@@ -282,6 +383,10 @@ describe('the walk that guards the scope', () => {
       "const named = 'data/fixtures/j.json';",
       'const built = `../data/${here}`;',
       '// data/fixtures/k.json, in a comment, reads nothing.',
+      "const actual = await vi.importActual('@data' + '/fixtures/l.json');",
+      "vi.mock('./m');",
+      "vi.doMock('./n');",
+      "const mocked = await vi.importMock('./o');",
     ].join('\n');
 
     expect(readsOf('src/lib/stats-engine/probe.test.ts', text)).toStrictEqual({
@@ -290,6 +395,10 @@ describe('the walk that guards the scope', () => {
         'src/lib/stats-engine/probe.test.ts:2: a dynamic import()',
         'src/lib/stats-engine/probe.test.ts:3: a use of require',
         'src/lib/stats-engine/probe.test.ts:4: an import = require()',
+        'src/lib/stats-engine/probe.test.ts:9: a use of importActual',
+        'src/lib/stats-engine/probe.test.ts:10: a use of mock',
+        'src/lib/stats-engine/probe.test.ts:11: a use of doMock',
+        'src/lib/stats-engine/probe.test.ts:12: a use of importMock',
       ],
       otherReads: [
         'src/lib/stats-engine/probe.test.ts:2: a string that names data/: "@data/fixtures/g.json"',
@@ -298,5 +407,55 @@ describe('the walk that guards the scope', () => {
         'src/lib/stats-engine/probe.test.ts:7: a string that names data/: "../data/"',
       ],
     });
+  });
+
+  it('reports each static specifier that is neither relative, an alias of the scanner, a `node:` module nor a package listed from a registry', () => {
+    const packages = registryPackages(
+      JSON.stringify({
+        name: 'example-app',
+        dependencies: { zod: '4.0.0', '@scope/kit': '1.0.0', local: 'file:./scripts/local' },
+        devDependencies: { linked: 'link:../linked', member: 'workspace:*', ported: 'portal:./p' },
+        optionalDependencies: { optional: '1.0.0' },
+        peerDependencies: { peer: '1.0.0' },
+      }),
+    );
+    const text = [
+      "import a from '.';",
+      "import b from '..';",
+      "import c from './c';",
+      "import d from '../d';",
+      "import e from '@/lib/e';",
+      "import f from '@data/fixtures/f.json';",
+      "import path from 'node:path';",
+      "import { z } from 'zod';",
+      "import { kit } from '@scope/kit/sub/path';",
+      "import { optional } from 'optional';",
+      "export { peer } from 'peer';",
+      "import probe from '#probe/helper.ts';",
+      "import scripts from '@scripts/helper';",
+      "import based from 'scripts/helper';",
+      "import self from 'example-app/helper';",
+      "import local from 'local';",
+      "import linked from 'linked';",
+      "import member from 'member/x';",
+      "import ported from 'ported';",
+      "import other from '@scope/other';",
+      "import bare from 'path';",
+      "import dotted from '.hidden/x';",
+    ].join('\n');
+
+    expect(readsOf('scripts/probe.ts', text, packages).otherImports).toStrictEqual([
+      unmapped(12, '#probe/helper.ts'),
+      unmapped(13, '@scripts/helper'),
+      unmapped(14, 'scripts/helper'),
+      unmapped(15, 'example-app/helper'),
+      unmapped(16, 'local'),
+      unmapped(17, 'linked'),
+      unmapped(18, 'member/x'),
+      unmapped(19, 'ported'),
+      unmapped(20, '@scope/other'),
+      unmapped(21, 'path'),
+      unmapped(22, '.hidden/x'),
+    ]);
   });
 });

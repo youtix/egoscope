@@ -289,6 +289,29 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       expect(calls()).toStrictEqual([RUNS_REQUEST]);
     });
 
+    it('runs them without the token, which only the request for the last success needs', () => {
+      vi.stubEnv('GH_TOKEN', 'example-token');
+      vi.stubEnv('OTHER_VARIABLE', 'kept');
+      const root = repositoryWith({
+        'package.json': JSON.stringify({
+          scripts: {
+            'test:mutation': 'echo test:mutation "token=$GH_TOKEN" "other=$OTHER_VARIABLE"',
+          },
+        }),
+      });
+      const success = gitIn(root, 'rev-parse', 'HEAD');
+      write(root, { [CORE_FILE]: 'changed\n' });
+      commit(root, 'change the pure core');
+      const calls = standInGh(runOn(success));
+
+      expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
+        lastSuccess(success),
+        `Mutation tests from scratch, because of ${CORE_FILE}.`,
+        'test:mutation token= other=kept --force',
+      ]);
+      expect(calls()).toStrictEqual([RUNS_REQUEST]);
+    });
+
     it('does not run them when nothing in their scope changed since the last success', () => {
       const root = repositoryWith();
       const success = gitIn(root, 'rev-parse', 'HEAD');
