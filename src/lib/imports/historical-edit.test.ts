@@ -9,7 +9,6 @@ import {
   journalEntries,
   parameterOverrides,
   recalculationJobs,
-  tallyExits,
 } from '@/lib/db';
 import { uncheckedSources } from '@/lib/events';
 import {
@@ -92,17 +91,6 @@ describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOU
     return db.transaction(async (tx) =>
       loaded.edit.correctHistorical(tx, event.id, {
         ...changes,
-        expectedVersion: event.rowVersion,
-      }),
-    );
-  }
-
-  /** Deletes `event` in a transaction of its own, with the version it holds. */
-  async function remove(event: EventRow, reason: string, detail: string | null = null) {
-    return db.transaction(async (tx) =>
-      loaded.edit.deleteHistorical(tx, event.id, {
-        reason,
-        detail,
         expectedVersion: event.rowVersion,
       }),
     );
@@ -472,80 +460,6 @@ describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOU
         })),
       );
       await expectUnchanged(calendar);
-    });
-
-    it('[IMP-33] refuses to delete it, writing nothing', async () => {
-      await expect(remove(calendar, 'duplicate')).resolves.toStrictEqual({
-        ok: false,
-        error: { kind: 'not_historical' },
-      });
-
-      await expectUnchanged(calendar);
-      expect(await db.select().from(tallyExits)).toStrictEqual([]);
-    });
-  });
-
-  describe('deleteHistorical', () => {
-    it('[IMP-33] deletes for a closed reason, keeping the date, reason, type and public date, then journals and recalculates', async () => {
-      const outcome = await remove(historical, 'duplicate');
-
-      expect(outcome).toStrictEqual({
-        ok: true,
-        value: { playerId, eventTypeId: MEDIA_STORM, caseId: null },
-      });
-      await expect(storedEvent(historical.id)).resolves.toBeUndefined();
-      const exits = await db
-        .select({
-          exitedAt: tallyExits.exitedAt,
-          deletionReason: tallyExits.deletionReason,
-          deletionDetail: tallyExits.deletionDetail,
-          eventTypeId: tallyExits.eventTypeId,
-          publicDateOn: tallyExits.publicDateOn,
-        })
-        .from(tallyExits);
-      expect(exits).toStrictEqual([
-        {
-          exitedAt: new Date(AT),
-          deletionReason: 'duplicate',
-          deletionDetail: null,
-          eventTypeId: MEDIA_STORM,
-          publicDateOn: '2024-11-20',
-        },
-      ]);
-      expect(await journaled()).toStrictEqual([
-        { messageKey: 'historical_event_deleted', playerEventId: null },
-      ]);
-      expect(await jobs()).toStrictEqual([jobOf(playerId, [MEDIA_STORM])]);
-    });
-
-    it('[IMP-33] keeps the short precision of the reason other', async () => {
-      await expect(remove(historical, 'other', 'Reported twice.')).resolves.toMatchObject({
-        ok: true,
-      });
-
-      const [exit] = await db.select().from(tallyExits);
-      expect(exit).toMatchObject({ deletionReason: 'other', deletionDetail: 'Reported twice.' });
-    });
-
-    it('[IMP-33] [CL-IHM-18] refuses another reason, other without precision, a stale version and an event of another origin, writing nothing', async () => {
-      await expect(remove(historical, 'bad_game')).resolves.toStrictEqual({
-        ok: false,
-        error: { kind: 'invalid_reason' },
-      });
-      await expect(remove(historical, 'other', '  ')).resolves.toStrictEqual({
-        ok: false,
-        error: { kind: 'detail_required' },
-      });
-      await expect(
-        remove({ ...historical, rowVersion: historical.rowVersion + 1 }, 'duplicate'),
-      ).resolves.toMatchObject({ ok: false, error: { kind: 'changed_elsewhere' } });
-      const detected = await insertDetectedEvent(db, { playerId });
-      await expect(remove(detected, 'duplicate')).resolves.toStrictEqual({
-        ok: false,
-        error: { kind: 'not_historical' },
-      });
-      await expectUnchanged(historical);
-      expect(await db.select().from(tallyExits)).toStrictEqual([]);
     });
   });
 });

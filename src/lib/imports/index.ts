@@ -18,9 +18,8 @@ export type {
 
 // correction-message.ts: correctionMessage
 
-// historical-edit.ts: correctHistorical, deleteHistorical, with historical-checks.ts beside it
-// for the size limits
-export { correctHistorical, deleteHistorical } from './historical-edit';
+// historical-edit.ts: correctHistorical, with historical-checks.ts beside it for the size limits
+export { correctHistorical } from './historical-edit';
 export type { HistoricalCorrectionRefusal } from './historical-edit';
 export type {
   CorrectionProblem,
@@ -29,6 +28,9 @@ export type {
   TypedDate,
   TypedSource,
 } from './historical-checks';
+
+// historical-delete.ts: deleteHistorical
+export { deleteHistorical } from './historical-delete';
 
 // link-checks.ts: processLinkChecks, nextDueAt
 
