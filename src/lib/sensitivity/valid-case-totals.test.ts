@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
@@ -11,7 +13,7 @@ import {
   insertValidCase,
   profiledPlayer,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { withValidCaseTotal } from './valid-case-totals';
 
@@ -37,7 +39,8 @@ async function birthdayCases(db: Database, profiled: ProfiledPlayer): Promise<vo
   await insertCalendarType(db);
   for (const measured of profiled.cases.slice(0, BIRTHDAY_CASES)) {
     const event = profiled.events.find(({ caseId }) => caseId === measured.id);
-    const eventOn = event?.referenceDateOn ?? '';
+    assert.ok(event !== undefined);
+    const eventOn = toIsoDate(event.referenceDateOn);
     const birthday = await insertValidCase(db, {
       playerId: profiled.player.id,
       measuredGameId: measured.measuredGameId ?? 0,
