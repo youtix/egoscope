@@ -7,12 +7,16 @@ import {
   cases,
   caseTriggeredCriteria,
   createTestDatabase,
+  events,
   importEventOutcomes,
   journalEntries,
   recalculationJobs,
+  tallyExits,
 } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertCalendarType,
+  insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -28,6 +32,8 @@ import type { EventRow } from '@/lib/testing';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
+const LATER = toEpochMs(AT + 3_600_000);
+const PLAN = { computedAt: AT, entries: [{ task: 'purge', dueAt: LATER }], probes: [] } as const;
 const MINUTE_MS = 60_000;
 const CAUSE = 'event_corrected_or_removed';
 
@@ -44,36 +50,88 @@ function jobOf(playerId: string) {
   };
 }
 
-/** The historical-edit module, over a fresh fake of the runtime cache that the wake plan writes to. */
+/** The deletion module and the wake plan, over a fresh fake of the runtime cache. */
 async function load() {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_historical_delete');
-  return import('./historical-edit');
+  return {
+    deletion: await import('./historical-delete'),
+    wakePlan: await import('@/lib/wake-plan'),
+  };
 }
 
-describe('the deletion of a historical event that belongs to a case', () => {
+describe('the owner’s deletion of a historical event', () => {
   let db: Database;
   let playerId: string;
   let importId: number;
   let gameId: number;
-  let edit: Awaited<ReturnType<typeof load>>;
+  let historical: EventRow;
+  let loaded: Awaited<ReturnType<typeof load>>;
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
     onTestFinished(installFakeClock(fixedClock(AT)));
-    edit = await load();
+    loaded = await load();
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
+    await loaded.wakePlan.writePlan(PLAN);
     await insertEventType(db);
     ({ id: playerId } = await insertPlayer(db));
     ({ id: importId } = await insertImport(db, {
       request: await insertRequest(db, { playerId }),
     }));
+    historical = await insertHistoricalEvent(db, { playerId, originImportId: importId });
     const games = await insertLeagueSeason(db, '2024-25');
     [gameId = 0] = games.values();
   }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** Deletes `event` in a transaction of its own, with the version it holds. */
+  async function remove(event: EventRow, reason = 'duplicate', detail: string | null = null) {
+    return db.transaction(async (tx) =>
+      loaded.deletion.deleteHistorical(tx, event.id, {
+        reason,
+        detail,
+        expectedVersion: event.rowVersion,
+      }),
+    );
+  }
+
+  async function storedEvent(eventId: number) {
+    const [row] = await db.select().from(events).where(eq(events.id, eventId));
+    return row;
+  }
+
+  async function jobs() {
+    return db
+      .select({
+        scope: recalculationJobs.scope,
+        playerIds: recalculationJobs.playerIds,
+        eventTypeIds: recalculationJobs.eventTypeIds,
+        cause: recalculationJobs.cause,
+      })
+      .from(recalculationJobs)
+      .orderBy(asc(recalculationJobs.id));
+  }
+
+  async function journaled() {
+    return db
+      .select({
+        messageKey: journalEntries.messageKey,
+        playerEventId: journalEntries.playerEventId,
+      })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'historical_event_deleted'));
+  }
+
+  /** Nothing of a refused deletion was written: the event, a job, a journal entry or a tally exit. */
+  async function expectUnchanged(event: EventRow) {
+    await expect(storedEvent(event.id)).resolves.toStrictEqual(event);
+    expect(await jobs()).toStrictEqual([]);
+    expect(await journaled()).toStrictEqual([]);
+    expect(await db.select().from(tallyExits)).toStrictEqual([]);
+  }
 
   /** A case of the player created at `at(0)`, with a criterion, a history row and a review flag, each dated `at(0)`. */
   async function caseWithTraces() {
@@ -136,30 +194,102 @@ describe('the deletion of a historical event that belongs to a case', () => {
     };
   }
 
-  /** Deletes `event` in a transaction of its own, with the version it holds. */
-  async function remove(event: EventRow) {
-    return db.transaction(async (tx) =>
-      edit.deleteHistorical(tx, event.id, {
-        reason: 'duplicate',
-        detail: null,
-        expectedVersion: event.rowVersion,
-      }),
-    );
-  }
+  it('[IMP-33] deletes for a closed reason, keeping the date, reason, type and public date, then journals and recalculates', async () => {
+    const outcome = await remove(historical);
 
-  async function jobs() {
-    return db
+    expect(outcome).toStrictEqual({
+      ok: true,
+      value: { playerId, eventTypeId: MEDIA_STORM, caseId: null },
+    });
+    await expect(storedEvent(historical.id)).resolves.toBeUndefined();
+    const exits = await db
       .select({
-        scope: recalculationJobs.scope,
-        playerIds: recalculationJobs.playerIds,
-        eventTypeIds: recalculationJobs.eventTypeIds,
-        cause: recalculationJobs.cause,
+        exitedAt: tallyExits.exitedAt,
+        deletionReason: tallyExits.deletionReason,
+        deletionDetail: tallyExits.deletionDetail,
+        eventTypeId: tallyExits.eventTypeId,
+        publicDateOn: tallyExits.publicDateOn,
       })
-      .from(recalculationJobs)
-      .orderBy(asc(recalculationJobs.id));
-  }
+      .from(tallyExits);
+    expect(exits).toStrictEqual([
+      {
+        exitedAt: new Date(AT),
+        deletionReason: 'duplicate',
+        deletionDetail: null,
+        eventTypeId: MEDIA_STORM,
+        publicDateOn: '2024-11-20',
+      },
+    ]);
+    expect(await journaled()).toStrictEqual([
+      { messageKey: 'historical_event_deleted', playerEventId: null },
+    ]);
+    expect(await jobs()).toStrictEqual([jobOf(playerId)]);
+  });
 
-  it('[IMP-33] deletes the case that its only event leaves empty, with its criteria, history and flags, then journals and recalculates', async () => {
+  it('[IMP-33] keeps the short precision of the reason other', async () => {
+    await expect(remove(historical, 'other', 'Reported twice.')).resolves.toMatchObject({
+      ok: true,
+    });
+
+    const [exit] = await db.select().from(tallyExits);
+    expect(exit).toMatchObject({ deletionReason: 'other', deletionDetail: 'Reported twice.' });
+  });
+
+  it('[IMP-33] [CL-IHM-18] refuses another reason, other without precision, a stale version and an event of another origin, writing nothing', async () => {
+    await expect(remove(historical, 'bad_game')).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'invalid_reason' },
+    });
+    await expect(remove(historical, 'other', '  ')).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'detail_required' },
+    });
+    await expect(
+      remove({ ...historical, rowVersion: historical.rowVersion + 1 }),
+    ).resolves.toMatchObject({ ok: false, error: { kind: 'changed_elsewhere' } });
+    const detected = await insertDetectedEvent(db, { playerId });
+    await expect(remove(detected)).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'not_historical' },
+    });
+    await expectUnchanged(historical);
+  });
+
+  describe('of a calendar-derived event', () => {
+    let calendar: EventRow;
+
+    beforeEach(async () => {
+      await insertCalendarType(db);
+      const [written] = await db
+        .insert(events)
+        .values({
+          playerId,
+          eventTypeId: 'birthday',
+          sheetEventTypeId: 'birthday',
+          sheetVersionNumber: 1,
+          origin: 'calendar',
+          referenceDateOn: '2024-11-20',
+          description: 'The player plays on his birthday.',
+          derivedGameId: gameId,
+        })
+        .returning();
+      if (written === undefined) {
+        throw new Error('The calendar-derived event is missing.');
+      }
+      calendar = written;
+    }, DATABASE_TEST_TIMEOUT_MS);
+
+    it('[IMP-33] refuses to delete it, writing nothing', async () => {
+      await expect(remove(calendar)).resolves.toStrictEqual({
+        ok: false,
+        error: { kind: 'not_historical' },
+      });
+
+      await expectUnchanged(calendar);
+    });
+  });
+
+  it('[IMP-33] deletes the case that its only event leaves empty, with its criteria, history and flags', async () => {
     const caseId = await caseWithTraces();
     const only = await eventIn(caseId, at(1));
 
@@ -170,11 +300,9 @@ describe('the deletion of a historical event that belongs to a case', () => {
       value: { playerId, eventTypeId: MEDIA_STORM, caseId },
     });
     expect(await caseHeld(caseId)).toStrictEqual({ row: [], criteria: [], history: [], flags: [] });
-    const journal = await db
-      .select({ messageKey: journalEntries.messageKey })
-      .from(journalEntries)
-      .where(eq(journalEntries.messageKey, 'historical_event_deleted'));
-    expect(journal).toStrictEqual([{ messageKey: 'historical_event_deleted' }]);
+    expect(await journaled()).toStrictEqual([
+      { messageKey: 'historical_event_deleted', playerEventId: null },
+    ]);
     expect(await jobs()).toStrictEqual([jobOf(playerId)]);
   });
 
