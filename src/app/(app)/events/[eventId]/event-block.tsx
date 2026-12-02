@@ -70,6 +70,10 @@ async function readSheet(db: Database, event: PlayerEvent) {
   return {
     player,
     type,
+    sheetType:
+      event.sheetEventTypeId === type.id
+        ? type
+        : kept(await getType(db, event.sheetEventTypeId), 'a sheet type'),
     held: await caseOfEvent(db, event.playerEventId),
     history,
     names: await namesOfValues(db, history),
@@ -78,6 +82,18 @@ async function readSheet(db: Database, event: PlayerEvent) {
 }
 
 type Sheet = Awaited<ReturnType<typeof readSheet>>;
+
+/**
+ * The version of the sheet that the event was qualified under (TAX-23): its number alone
+ * when the sheet is its type's own, and the sheet's type besides when the qualification
+ * names another type's sheet, such as an absorbed one (CL-TAX-08).
+ */
+function sheetVersionOf(event: PlayerEvent, sheet: Sheet): string {
+  const version = formatCount(event.sheetVersionNumber);
+  return sheet.sheetType === sheet.type
+    ? version
+    : sentence('interface.versionOfSheet', { version, type: sheet.sheetType.sheet.name });
+}
 
 /** The player, linking to his page (VUE-04, CA-VUE-04), the type and its sheet version (TAX-23). */
 function qualificationFacts(event: PlayerEvent, sheet: Sheet): readonly DefinitionItem[] {
@@ -95,7 +111,7 @@ function qualificationFacts(event: PlayerEvent, sheet: Sheet): readonly Definiti
     {
       term: <GlossaryTerm term="sheetVersion" />,
       key: 'sheet-version',
-      details: formatCount(event.sheetVersionNumber),
+      details: sheetVersionOf(event, sheet),
     },
     { term: sentence('interface.eventOrigin'), details: ORIGIN_LABELS[event.origin] },
   ];
