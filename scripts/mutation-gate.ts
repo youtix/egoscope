@@ -47,9 +47,8 @@ function eventOf(argv: readonly string[]): string | undefined | false {
  * base needs, so that neither Stryker nor a test that it runs can read it.
  */
 function fromScratch(): number {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => name !== TOKEN_VARIABLE),
-  );
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  Reflect.deleteProperty(env, TOKEN_VARIABLE);
   return (
     spawnSync('bun', ['run', 'test:mutation', '--force'], { stdio: 'inherit', env }).status ?? 1
   );
