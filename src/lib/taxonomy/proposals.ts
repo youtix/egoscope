@@ -240,20 +240,21 @@ export function sheetColumns(sheet: ProposalSheet, isCalendarDerived: boolean): 
 }
 
 /**
- * Creates the proposal `sheet`, of origin `origin`, in the caller's transaction `tx`
- * (TAX-01, TAX-02, TAX-15, CL-TAX-02, CL-TAX-14, CL-TAX-20, ADR 0016): proposed, dated
- * now, incomplete if need be, only the name being required (the completeness that its
- * validation needs is checked there, TAX-12). Its identifier comes from its English
- * name, NFKD with the diacritics removed, lowercase, the runs of other characters one
- * hyphen, cut at a hyphen to 40 characters, then the smallest suffix `-2`, `-3`… that
- * no type of any status holds, the fixed `merge` and `explore` of the type routes
- * counting as held: a rejected type's identifier is never given again (CA-TAX-05). The
- * identifier never changes afterwards. Journals the save. Refused, field by field, for
- * a blank name or one with no letter or digit to build an identifier from, a coverage
- * threshold outside 2 to 10 outlets within 1 to 7 days, and co-occurring cases switched
- * off while their parameter is off.
+ * Inserts the proposal `sheet`, of origin `origin`, in the caller's transaction `tx`: the
+ * one place where proposals are inserted, which journals nothing, since who acts decides
+ * the journal entry (TAX-01, TAX-02, TAX-15, CL-TAX-02, CL-TAX-14, CL-TAX-20, ADR 0016):
+ * proposed, dated now, incomplete if need be, only the name being required (the
+ * completeness that its validation needs is checked there, TAX-12). Its identifier comes
+ * from its English name, NFKD with the diacritics removed, lowercase, the runs of other
+ * characters one hyphen, cut at a hyphen to 40 characters, then the smallest suffix `-2`,
+ * `-3`… that no type of any status holds, the fixed `merge` and `explore` of the type
+ * routes counting as held: a rejected type's identifier is never given again (CA-TAX-05).
+ * The identifier never changes afterwards. Refused, field by field, for a blank name or
+ * one with no letter or digit to build an identifier from, a coverage threshold outside
+ * 2 to 10 outlets within 1 to 7 days, and co-occurring cases switched off while their
+ * parameter is off.
  */
-export async function createProposal(
+export async function insertProposal(
   tx: Transaction,
   origin: ProposalOrigin,
   sheet: ProposalSheet,
@@ -281,8 +282,25 @@ export async function createProposal(
   if (created === undefined) {
     throw new Error('The insert of a proposal returned no row.');
   }
-  await record(tx, { messageKey: 'type_proposal_saved', eventTypeId: created.id });
   return ok(created);
+}
+
+/**
+ * Creates the proposal `sheet` that the owner saves, of origin `origin`, in the caller's
+ * transaction `tx`, as `insertProposal` inserts it (TAX-01, TAX-02, TAX-15, CL-TAX-02,
+ * CL-TAX-14, CL-TAX-20, ADR 0016), and journals the owner's save, one entry of the owner's
+ * actions (TRV-41). Refused as `insertProposal` refuses a sheet, and then journals nothing.
+ */
+export async function createProposal(
+  tx: Transaction,
+  origin: ProposalOrigin,
+  sheet: ProposalSheet,
+): Promise<Result<EventTypeRow, InvalidProposalFields>> {
+  const created = await insertProposal(tx, origin, sheet);
+  if (created.ok) {
+    await record(tx, { messageKey: 'type_proposal_saved', eventTypeId: created.value.id });
+  }
+  return created;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { and, asc, count, eq } from 'drizzle-orm';
+import { asc, count, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -36,6 +36,7 @@ import type { Database } from '@/lib/db';
 const START = toEpochMs(Date.UTC(2026, 10, 25, 9, 0));
 const EARLIER = toEpochMs(Date.UTC(2026, 10, 23, 18, 30));
 const LATER = toEpochMs(Date.UTC(2026, 10, 24, 7, 15));
+const REDATED = toEpochMs(Date.UTC(2026, 10, 23, 21, 0));
 const FIRST_PLAYER = leaguePlayerId('p01');
 const SECOND_PLAYER = leaguePlayerId('p02');
 const NO_FIT_REASON = 'The player publicly refused to travel with his team.';
@@ -57,6 +58,14 @@ const SECOND_ARTICLE = {
   outlet: null,
   title: null,
   publishedAt: LATER,
+  publicationPrecision: 'approximate',
+} as const;
+// The first article as a later fact copied it, once its title, outlet and dating had changed.
+const REDATED_FIRST_ARTICLE = {
+  url: FIRST_ARTICLE.url,
+  outlet: 'Example Sports',
+  title: 'The guard explains his refusal to travel',
+  publishedAt: REDATED,
   publicationPrecision: 'approximate',
 } as const;
 
@@ -128,32 +137,23 @@ describe(
     /** Every occurrence, in the order recorded; its identifier is left to `toMatchObject`. */
     const occurrences = async () =>
       db.select().from(typeOccurrences).orderBy(asc(typeOccurrences.id));
-    const occurrenceIds = async (typeId: string) =>
-      db
-        .select({ id: typeOccurrences.id })
-        .from(typeOccurrences)
-        .where(eq(typeOccurrences.eventTypeId, typeId))
-        .orderBy(asc(typeOccurrences.id));
+    const occurrencesOf = async (typeId: string) => {
+      const all = await occurrences();
+      return all.filter((occurrence) => occurrence.eventTypeId === typeId);
+    };
 
     /** The occurrence count of a type's sheet: its occurrences other than its originating fact (TAX-18). */
     const occurrenceCount = async (typeId: string) => {
-      const [row] = await db
-        .select({ total: count() })
-        .from(typeOccurrences)
-        .where(
-          and(
-            eq(typeOccurrences.eventTypeId, typeId),
-            eq(typeOccurrences.isOriginatingFact, false),
-          ),
-        );
-      return row?.total;
+      const ofType = await occurrencesOf(typeId);
+      return ofType.filter((occurrence) => !occurrence.isOriginatingFact).length;
     };
 
-    const journaled = async (messageKey: 'type_proposal_saved' | 'type_rejected') =>
+    /** The entries of the owner's actions in the journal (TRV-41). */
+    const userActions = async () =>
       db
-        .select({ eventTypeId: journalEntries.eventTypeId })
+        .select({ messageKey: journalEntries.messageKey, eventTypeId: journalEntries.eventTypeId })
         .from(journalEntries)
-        .where(eq(journalEntries.messageKey, messageKey));
+        .where(eq(journalEntries.category, 'user_action'));
 
     const insertRejected = async () =>
       insertEventType(db, {
@@ -171,15 +171,6 @@ describe(
         withdrawalReasonKind: 'entered',
         withdrawalReason: 'It overlapped the media storm.',
       });
-
-    /** A detection proposal of origin `SUGGESTION`, received, with its identifier. */
-    async function received(): Promise<string> {
-      const result = await receive();
-      if (!result.ok) {
-        throw new Error(`The proposal was refused: ${JSON.stringify(result.error)}`);
-      }
-      return result.value.typeId;
-    }
 
     describe('receiveDetectionProposal', () => {
       it('[TAX-18] [CL-TEL-10] [CL-DET-19] creates a detection proposal with the suggested name and definition, no intimate-subject mark and the reason no validated type fits, and reports it created', async () => {
@@ -208,16 +199,13 @@ describe(
         expect(await occurrenceCount(CONTRACT_DISPUTE)).toBe(0);
       });
 
-      it('[TAX-18] journals the proposal through the creation of proposals, and gives a second one of the same name another identifier', async () => {
+      it('[TAX-18] [TRV-41] writes no entry of the owner’s actions for two received proposals, and gives the second one of the same name another identifier', async () => {
         await receive();
         expect(await receive()).toStrictEqual({
           ok: true,
           value: { typeId: `${CONTRACT_DISPUTE}-2`, created: true },
         });
-        expect(await journaled('type_proposal_saved')).toStrictEqual([
-          { eventTypeId: CONTRACT_DISPUTE },
-          { eventTypeId: `${CONTRACT_DISPUTE}-2` },
-        ]);
+        expect(await userActions()).toStrictEqual([]);
       });
 
       it('[TAX-18] refuses a blank suggested name, and records neither a proposal nor an occurrence', async () => {
@@ -236,7 +224,7 @@ describe(
 
     describe('addOccurrence', () => {
       it('[CA-TAX-09] [TAX-18] adds an occurrence to a pending detection proposal, creates no proposal, reports created = false and grows its occurrence count', async () => {
-        await received();
+        await receive();
         const before = await typeCount();
         expect(await add(CONTRACT_DISPUTE, SECOND_FACT)).toStrictEqual({
           ok: true,
@@ -304,7 +292,7 @@ describe(
       it('[TAX-18] [H-TAX-12] moves the proposal’s occurrences to the entry as ordinary occurrences, the entry’s own staying', async () => {
         await insertRejected();
         await add(REJECTED_TYPE, FIRST_FACT);
-        await received();
+        await receive();
         await add(CONTRACT_DISPUTE, SECOND_FACT);
         expect(await attach(CONTRACT_DISPUTE, REJECTED_TYPE)).toStrictEqual({ ok: true, value: 2 });
         expect(await occurrences()).toMatchObject([
@@ -317,7 +305,7 @@ describe(
       });
 
       it('[TAX-18] [H-TAX-12] [TAX-02] rejects the proposal as a duplicate of an existing type, with its dated transition', async () => {
-        await received();
+        await receive();
         await db.transaction(async (tx) => createProposal(tx, 'exploration', { name: 'Holdout' }));
         expect(await attach(CONTRACT_DISPUTE, 'holdout')).toStrictEqual({ ok: true, value: 1 });
         expect(await typeOf(CONTRACT_DISPUTE)).toMatchObject({
@@ -337,11 +325,13 @@ describe(
         ]);
       });
 
-      it('[TAX-18] [H-TAX-12] [TAX-02] journals the rejection, the identifier of the rejected proposal staying taken', async () => {
+      it('[TAX-18] [H-TAX-12] [TAX-02] [TRV-41] journals the rejection as the one entry of the owner’s actions, the identifier of the rejected proposal staying taken', async () => {
         await insertRejected();
-        await received();
+        await receive();
         await attach(CONTRACT_DISPUTE, REJECTED_TYPE);
-        expect(await journaled('type_rejected')).toStrictEqual([{ eventTypeId: CONTRACT_DISPUTE }]);
+        expect(await userActions()).toStrictEqual([
+          { messageKey: 'type_rejected', eventTypeId: CONTRACT_DISPUTE },
+        ]);
         expect(await receive()).toStrictEqual({
           ok: true,
           value: { typeId: `${CONTRACT_DISPUTE}-2`, created: true },
@@ -360,6 +350,12 @@ describe(
           proposalId: REJECTED_TYPE,
           entryId: CONTRACT_DISPUTE,
           error: { kind: 'not_proposed', status: 'rejected' },
+        },
+        {
+          refused: 'a validated type as the proposal',
+          proposalId: VALIDATED_TYPE,
+          entryId: CONTRACT_DISPUTE,
+          error: { kind: 'not_proposed', status: 'validated' },
         },
         {
           refused: 'a proposal not from detection',
@@ -403,7 +399,7 @@ describe(
             status: 'proposed',
             origin: 'exploration',
           });
-          await received();
+          await receive();
           expect(await attach(proposalId, entryId)).toStrictEqual({ ok: false, error });
           expect(await typeOf(CONTRACT_DISPUTE)).toMatchObject({
             status: 'proposed',
@@ -417,11 +413,11 @@ describe(
     });
 
     describe('detachOccurrence', () => {
-      it('[TAX-18] [H-TAX-12] [CL-DET-19] turns an occurrence into a distinct detection proposal that carries it as its originating fact', async () => {
+      it('[TAX-18] [H-TAX-12] [CL-DET-19] [TRV-41] turns an occurrence into a distinct detection proposal that carries it as its originating fact', async () => {
         await insertRejected();
         await add(REJECTED_TYPE, FIRST_FACT);
         await add(REJECTED_TYPE, SECOND_FACT);
-        const [, second] = await occurrenceIds(REJECTED_TYPE);
+        const [, second] = await occurrencesOf(REJECTED_TYPE);
         const detached = await detach(second?.id ?? 0, 'Travel refusal');
         expect(detached).toMatchObject({
           ok: true,
@@ -439,8 +435,8 @@ describe(
         ]);
         expect(await occurrenceCount(REJECTED_TYPE)).toBe(1);
         expect({ ok: true, value: await typeOf('travel-refusal') }).toStrictEqual(detached);
-        expect(await journaled('type_proposal_saved')).toStrictEqual([
-          { eventTypeId: 'travel-refusal' },
+        expect(await userActions()).toStrictEqual([
+          { messageKey: 'type_proposal_saved', eventTypeId: 'travel-refusal' },
         ]);
       });
 
@@ -466,9 +462,9 @@ describe(
       ] as const)(
         '[TAX-18] [H-TAX-12] refuses $refused, and moves nothing',
         async ({ position, name, error }) => {
-          await received();
+          await receive();
           await add(CONTRACT_DISPUTE, SECOND_FACT);
-          const [originating, added] = await occurrenceIds(CONTRACT_DISPUTE);
+          const [originating, added] = await occurrencesOf(CONTRACT_DISPUTE);
           const ids = [originating?.id ?? 0, added?.id ?? 0, (added?.id ?? 0) + 1];
           expect(await detach(ids[position] ?? 0, name)).toStrictEqual({ ok: false, error });
           expect(await typeOf('travel-refusal')).toBeUndefined();
@@ -483,7 +479,7 @@ describe(
     describe('eraseOccurrencesOf', () => {
       it('[DSN-34] [TAX-18] deletes every occurrence that copied an erased article’s link, the originating one included, and keeps the others', async () => {
         await insertRejected();
-        await received();
+        await receive();
         await add(CONTRACT_DISPUTE, SECOND_FACT);
         await add(REJECTED_TYPE, { ...SECOND_FACT, playerId: FIRST_PLAYER });
         await add(REJECTED_TYPE, FIRST_FACT);
@@ -498,17 +494,22 @@ describe(
     });
 
     describe('proposalArticleReferences', () => {
-      it('[TAX-18] [DSN-09] gives link, outlet, title and publication of each article of the type once, by publication, never a text, with no article kept', async () => {
+      it('[TAX-18] [DSN-09] gives link, outlet, title and publication of each article of the type once, as its latest recorded occurrence copied it, by publication, never a text, with no article kept', async () => {
         await insertRejected();
         await add(REJECTED_TYPE, {
           ...FIRST_FACT,
           article: { ...FIRST_ARTICLE, url: 'https://other.example.net/a' },
         });
-        await received();
+        await receive();
         await add(CONTRACT_DISPUTE, SECOND_FACT);
         await add(CONTRACT_DISPUTE, { ...SECOND_FACT, playerId: FIRST_PLAYER });
+        await add(CONTRACT_DISPUTE, { ...FIRST_FACT, article: REDATED_FIRST_ARTICLE });
+        // A copy recorded after the others but dated earlier, by a clock set back: the latest recording wins.
+        const restoreClock = installFakeClock(fixedClock(EARLIER));
+        await add(CONTRACT_DISPUTE, FIRST_FACT);
+        restoreClock();
         expect(await proposalArticleReferences(db, CONTRACT_DISPUTE)).toStrictEqual([
-          FIRST_ARTICLE,
+          REDATED_FIRST_ARTICLE,
           SECOND_ARTICLE,
         ]);
         expect(await db.select({ total: count() }).from(articles)).toStrictEqual([{ total: 0 }]);
@@ -516,7 +517,7 @@ describe(
 
       it('[TAX-18] orders the articles published at the same instant by their link', async () => {
         const sameInstant = { ...SECOND_ARTICLE, publishedAt: EARLIER };
-        await received();
+        await receive();
         await add(CONTRACT_DISPUTE, { ...SECOND_FACT, article: sameInstant });
         expect(await proposalArticleReferences(db, CONTRACT_DISPUTE)).toStrictEqual([
           sameInstant,
@@ -526,7 +527,7 @@ describe(
     });
 
     it('[CL-JOU-06] [TAX-18] deletes the occurrences of a player with his data, and keeps the others', async () => {
-      await received();
+      await receive();
       await add(CONTRACT_DISPUTE, SECOND_FACT);
       await db.delete(followedPlayers).where(eq(followedPlayers.id, SECOND_PLAYER));
       expect(await occurrences()).toMatchObject([
