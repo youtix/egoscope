@@ -79,7 +79,7 @@ describe('checkItem', () => {
     });
   });
 
-  it.each(['de', 'es-ES', 'english', 'it'])(
+  it.each(['de', 'es-ES', 'english', 'it', 'deu', 'ger', 'spa', 'engl'])(
     '[COL-17] rejects an item declared %s as an unsupported language',
     (language) => {
       expect(checkItem({ ...COMPLETE, language }, 'en')).toStrictEqual({
@@ -95,6 +95,13 @@ describe('checkItem', () => {
     { language: 'en-US', source: 'fr', expected: 'en' },
     { language: 'FR_ca', source: 'en', expected: 'fr' },
     { language: ' en-GB ', source: 'fr', expected: 'en' },
+    { language: 'eng', source: 'fr', expected: 'en' },
+    { language: 'fra', source: 'en', expected: 'fr' },
+    { language: 'fre', source: 'en', expected: 'fr' },
+    { language: 'ENG', source: 'fr', expected: 'en' },
+    { language: 'Fra', source: 'en', expected: 'fr' },
+    { language: 'FRE_ca', source: 'en', expected: 'fr' },
+    { language: ' eng-GB ', source: 'fr', expected: 'en' },
   ] as const)(
     '[COL-17] keeps the language $language that an item declares over its source language $source',
     ({ language, source, expected }) => {
@@ -215,6 +222,8 @@ describe('retainedInstant', () => {
   it.each([
     row(['the 25-hour day in Paris', '2026-10-25', PARIS, '2026-10-25T22:59:59.999Z']),
     row(['the 23-hour day in New York', '2026-03-08', NEW_YORK, '2026-03-09T03:59:59.999Z']),
+    row(['the 23-hour day in Paris', '2026-03-29', PARIS, '2026-03-29T21:59:59.999Z']),
+    row(['the 25-hour day in New York', '2026-11-01', NEW_YORK, '2026-11-02T04:59:59.999Z']),
   ])('[COL-21] [CL-COL-02] ends a date alone at the end of $name', ({ text, zone, expected }) => {
     expect(retainedInstant(published(text), zone, LATE).at).toBe(at(expected));
   });
@@ -406,6 +415,18 @@ describe('oldestItemInstant', () => {
     expect(oldestItemInstant(items, NO_ZONE)).toBe(at('2026-11-11T08:00:00Z'));
     expect(oldestItemInstant(items.slice(0, 2), NO_ZONE)).toBe(at('2026-11-11T11:59:59.999Z'));
     expect(oldestItemInstant(items.slice(0, 2), PARIS)).toBe(at('2026-11-10T22:59:59.999Z'));
+  });
+
+  it('[CL-COL-13] ignores an undated item that comes after, or between, dated ones', () => {
+    const earliest = at('2026-11-11T08:00:00Z');
+    expect(oldestItemInstant([published('2026-11-11T08:00:00Z'), UNDATED], NO_ZONE)).toBe(earliest);
+    const items = [
+      published('2026-11-11T10:00:00Z'),
+      UNDATED,
+      published('2026-11-11T08:00:00Z'),
+      UNDATED,
+    ];
+    expect(oldestItemInstant(items, NO_ZONE)).toBe(earliest);
   });
 
   it('[CL-COL-13] gives no instant to a feed without a dated item', () => {
