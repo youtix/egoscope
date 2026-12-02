@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, parameterOverrides } from '@/lib/db';
 import {
   birthdayOnNextGameDay,
   DATABASE_TEST_TIMEOUT_MS,
@@ -103,6 +103,47 @@ describe('EventsBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const links = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
     expect(links).toStrictEqual(
       [dismissed, timed, calendar, sameDay, older].map(({ id }) => `/events/${String(id)}`),
+    );
+  });
+
+  it('[IHM-22] [IHM-14] lists the days in order in a zone west of US Eastern, by the day shown before the instant', async () => {
+    const db = await servedDatabase();
+    const player = await insertPlayer(db);
+    await insertEventType(db);
+    const request = await insertRequest(db, { playerId: player.id });
+    const imported = await insertImport(db, { request });
+    const historical = async (at: Date | null) =>
+      insertHistoricalEvent(db, {
+        playerId: player.id,
+        originImportId: imported.id,
+        overrides:
+          at === null
+            ? { referenceDateOn: '2026-11-05' }
+            : {
+                referenceDateOn: '2026-11-05',
+                referenceAt: at,
+                referenceOffsetMinutes: 0,
+                referenceDatePrecision: 'exact',
+              },
+      });
+    // 06:00 UTC on 5 November 2026 is 22:00 on the 4th in Los Angeles, yet after 05:00 UTC,
+    // the start of the US day of 5 November, by which a date without a time is placed.
+    const westernEvening = await historical(new Date(Date.UTC(2026, 10, 5, 6)));
+    const dateAlone = await historical(null);
+    const afternoon = await historical(new Date(Date.UTC(2026, 10, 5, 18)));
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: 'America/Los_Angeles' });
+
+    render(await EventsBlock({ playerId: player.id }));
+
+    expect(listedFacts().map(([, day]) => day)).toStrictEqual([
+      'Thu 5 Nov 2026',
+      'Thu 5 Nov 2026',
+      'Wed 4 Nov 2026',
+    ]);
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toStrictEqual(
+      [afternoon, dateAlone, westernEvening].map(({ id }) => `/events/${String(id)}`),
     );
   });
 
