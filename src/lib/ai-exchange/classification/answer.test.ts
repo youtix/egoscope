@@ -141,6 +141,9 @@ const withNewType = (changes: Json): string =>
   withLists({ newTypeFacts: [{ ...NEW_TYPE, ...changes }] });
 const knownEvent = (eventId: unknown): string =>
   withFact({ novelty: 'known_event', playerEventId: eventId });
+const entry = (entryId: string): string =>
+  withLists({ knownEntryFacts: [{ ...KNOWN_ENTRY, entryId }] });
+const calendar = (calendarType: string): string => withLists({ calendarFacts: [{ calendarType }] });
 const textOf = (fixture: Readonly<{ text: readonly string[] }>): string => fixture.text.join('\n');
 
 const check = (text: string, request: ClassificationRequest = REQUEST): readonly CheckedPart[] =>
@@ -272,36 +275,36 @@ describe('checkAnswer', () => {
     },
   );
 
+  const ENTRY = listAt('known_entry_facts', 'entry_id');
+  const CALENDAR = listAt('calendar_facts', 'calendar_type');
+  // A type, an event, an entry and a calendar type that the request did not send at that place.
   it.each([
-    {
-      sent: 'a type',
-      text: withFact({ eventType: 'trade-request' }),
-      path: at('event_type'),
-      value: 'trade-request',
-    },
-    { sent: 'an event', text: knownEvent('999'), path: at('player_event_id'), value: '999' },
-    {
-      sent: "another player's event",
-      text: knownEvent('502'),
-      path: at('player_event_id'),
-      value: '502',
-    },
-    {
-      sent: 'an entry',
-      text: withLists({ knownEntryFacts: [{ ...KNOWN_ENTRY, entryId: 'birthday' }] }),
-      path: listAt('known_entry_facts', 'entry_id'),
-      value: 'birthday',
-    },
-    {
-      sent: 'a calendar type',
-      text: withLists({ calendarFacts: [{ calendarType: 'trade-rumor' }] }),
-      path: listAt('calendar_facts', 'calendar_type'),
-      value: 'trade-rumor',
-    },
-  ])('[DET-16] makes $sent that was not sent unusable', ({ text, path, value }) => {
+    ['trade-request', at('event_type'), withFact({ eventType: 'trade-request' })],
+    ['999', at('player_event_id'), knownEvent('999')],
+    ['birthday', ENTRY, entry('birthday')],
+    ['public-humiliation', ENTRY, entry('public-humiliation')],
+    ['trade-rumor', CALENDAR, calendar('trade-rumor')],
+    ['public-humiliation', CALENDAR, calendar('public-humiliation')],
+  ])('[DET-16] makes %s, not sent for %j, unusable', (value, path, text) => {
     expect(check(text, BATCH).slice(0, 1)).toStrictEqual(
       unusable({ kind: 'unknown_identifier', path, value }),
     );
+  });
+
+  it("[DET-16] [CL-DET-02] reads an event of the article for its own player only, not another's", () => {
+    const known: Json = { ...FACT, novelty: 'known_event', playerEventId: '502' };
+    const designating = (playerId: string): Json => part({ validatedTypeFacts: [known] }, playerId);
+    const path = ['results', 1, 'players', 0, 'validated_type_facts', 0, 'player_event_id'];
+    const facts = [{ ...CHECKED, novelty: 'known_event', playerEventId: '502' }];
+
+    expect(outcome(designating(PLAYER_A), part({}, PLAYER_B))).toStrictEqual([
+      ofSecond(PLAYER_A, unusableOf({ kind: 'unknown_identifier', path, value: '502' })),
+      ofSecond(PLAYER_B, NO_FACT),
+    ]);
+    expect(outcome(EMPTY_PART, designating(PLAYER_B))).toStrictEqual([
+      ofSecond(PLAYER_A, NO_FACT),
+      ofSecond(PLAYER_B, { kind: 'facts', facts }),
+    ]);
   });
 
   it.each([
@@ -341,14 +344,19 @@ describe('checkAnswer', () => {
     },
   );
 
+  // The publication day itself is kept, whether the date sent is an instant or a day alone.
   it.each([
-    ['2026-11-25', null],
-    ['2026-11-24', '2026-11-24'],
-    ['2026-11-23', '2026-11-23'],
+    ['2026-11-25', '2026-11-24T14:30:00-05:00', null],
+    ['2026-11-24', '2026-11-24T14:30:00-05:00', '2026-11-24'],
+    ['2026-11-23', '2026-11-24T14:30:00-05:00', '2026-11-23'],
+    ['2026-11-25', '2026-11-24', null],
+    ['2026-11-24', '2026-11-24', '2026-11-24'],
   ])(
-    '[CL-DET-02] [CL-DET-06] reads the timing hint %s of an article of 2026-11-24 as %s',
-    (hint, read) => {
-      expect(check(withFact({ timingHint: hint }))).toStrictEqual(
+    '[CL-DET-02] [CL-DET-06] reads the timing hint %s of an article published %s as %s',
+    (hint, publishedAt, read) => {
+      const sent = { ...article('1024', [player(PLAYER_A, '501')]), publishedAt };
+      const request: ClassificationRequest = { ...REQUEST, articles: [sent] };
+      expect(check(withFact({ timingHint: hint }), request)).toStrictEqual(
         usable({ ...CHECKED, timingHintOn: read }),
       );
     },
@@ -454,6 +462,11 @@ describe('checkAnswer', () => {
       ofSecond(PLAYER_A, unusableOf({ kind: 'several_parts' })),
       ofSecond(PLAYER_B, NO_FACT),
     ]);
+    // Player B is sent in article 1025 only: naming him in article 1024 names a player not sent.
+    const strayB = answer(result('1024', [part({}, PLAYER_B)]));
+    expect(check(strayB, BATCH).slice(0, 1)).toStrictEqual(
+      unusable({ kind: 'unknown_player', playerId: PLAYER_B }),
+    );
   });
 
   it('[CL-DET-02] reads an answer with prose or code fences around its JSON', () => {
@@ -475,7 +488,8 @@ describe('checkAnswer', () => {
 });
 
 const MAX = 30;
-const UNIT = fc.constantFrom('a', 'e', 'é', 'z', ' ', "'", '’');
+// '𝒜' (U+1D49C) is one code point written with two UTF-16 units: the maximum counts code points.
+const UNIT = fc.constantFrom('a', 'e', 'é', 'z', ' ', "'", '’', '𝒜');
 const text = (minLength: number, maxLength: number): fc.Arbitrary<string> =>
   fc.string({ unit: UNIT, minLength, maxLength, size: 'max' });
 // Texts that start and end with a letter: of 2 to MAX code points, or longer than MAX.

@@ -172,7 +172,10 @@ export function readSentId(field: Field, ids: readonly string[]): Checked<string
     : refuse({ kind: 'unknown_identifier', path: field.path, value: read.value });
 }
 
-/** The identifier that an element of the answer names under `key`, when it is an object. */
+/**
+ * The identifier that an element of the answer names under `key`, when it is an object: the
+ * article or the player a result or a part is for (CL-DET-02).
+ */
 export function idOf(field: Field, key: string): unknown {
   return isRecord(field.value) ? field.value[key] : undefined;
 }

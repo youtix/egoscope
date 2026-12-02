@@ -167,9 +167,9 @@ function readTimingHint(
   if (!date.ok || date.date.kind !== 'date') {
     return refuse({ kind: 'invalid_date', path: field.path, value: read.value });
   }
-  // A day `YYYY-MM-DD` sorts after the instant that the article's date starts exactly when
-  // it is a later day: on the same day, it is the shorter of the two texts.
-  // Stryker disable next-line EqualityOperator: a day of ten characters never equals the longer instant text, so > and >= agree on every input
+  // A day `YYYY-MM-DD` sorts after the date `YYYY-MM-DD…` that the article starts with exactly
+  // when it is a later day: the publication day itself, a prefix of that text or equal to it,
+  // is kept.
   return accept(read.value > article.publishedAt ? null : read.value);
 }
 
