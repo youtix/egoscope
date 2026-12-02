@@ -7,10 +7,10 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { createProbes } from './lint-probes';
 
-const { eslint, project, ruleIds, remove } = createProbes();
 const RULE = 'egoscope/no-ad-hoc-format';
 // A file of the wording module, which the probe project copies from src/ with the rest.
 const WORDING_FILE = 'src/lib/wording/numbers.ts';
+const { eslint, project, ruleIds, remove } = createProbes([WORDING_FILE]);
 
 /** The rules that report a problem in `code`, linted as `file`, any file of the probe project. */
 async function rulesIn(file: string, code: string): Promise<readonly (string | null)[]> {
