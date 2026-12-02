@@ -467,11 +467,89 @@ describe('feedIn', () => {
       'unreadable',
     ]);
   });
+
+  it('[TRV-17] [COL-26] resolves the link of an item against the bases of its root, its channel, itself and its alternate link, in this order', () => {
+    const document = [
+      '<rss version="2.0" xml:base="https://mirror.example.test/a/">',
+      '<channel xml:base="b/"><item xml:base="c/"><link>d</link></item>',
+      '<item><atom:link xmlns:atom="http://www.w3.org/2005/Atom" xml:base="e/" href="f"/></item>',
+      '</channel></rss>',
+    ].join('');
+
+    expect(feedIn(bytesOf(document), XML_TYPE, COURTSIDE)).toStrictEqual({
+      ok: true,
+      feed: {
+        language: null,
+        items: [
+          item({ link: 'https://mirror.example.test/a/b/c/d' }),
+          item({ link: 'https://mirror.example.test/a/b/e/f' }),
+        ],
+      },
+    });
+  });
+
+  it('[TRV-17] [COL-06] [COL-17] [COL-19] [COL-27] gives each field of an item by the first of its names, whatever their order in the item', () => {
+    const namespaces = [
+      'xmlns:atom="http://www.w3.org/2005/Atom"',
+      'xmlns:dc="http://purl.org/dc/elements/1.1/"',
+      'xmlns:content="http://purl.org/rss/1.0/modules/content/"',
+    ].join(' ');
+    const reversed = [
+      '<atom:id>later-id</atom:id><guid>first-id</guid>',
+      '<atom:link href="https://courtside.example.test/alternate"/>',
+      '<link>https://courtside.example.test/main</link>',
+      '<atom:title>Later title</atom:title><title>First title</title>',
+      '<dc:date>2026-11-03</dc:date><atom:published>2026-11-02T08:00:00Z</atom:published>',
+      '<pubDate>Sun, 01 Nov 2026 08:00:00 GMT</pubDate>',
+      '<dc:language>en</dc:language><language>fr</language>',
+      '<atom:source><atom:title>Later outlet</atom:title></atom:source>',
+      '<source url="https://wire.example.test/rss">First outlet</source>',
+      '<content:encoded>Later excerpt</content:encoded><description>First excerpt</description>',
+    ].join('');
+    const middle = [
+      '<dc:date>2026-11-03</dc:date><atom:published>2026-11-02T08:00:00Z</atom:published>',
+      '<atom:content>Content</atom:content><content:encoded>Encoded</content:encoded>',
+      '<atom:summary>Summary</atom:summary>',
+    ].join('');
+    const items = `<item ${namespaces}>${reversed}</item><item ${namespaces}>${middle}</item>`;
+    const entry =
+      '<feed xmlns="http://www.w3.org/2005/Atom"><entry><content>Content</content><summary>Summary</summary></entry></feed>';
+
+    const body = bytesOf(rss(items));
+
+    expect(feedIn(body, XML_TYPE, COURTSIDE)).toStrictEqual({
+      ok: true,
+      feed: {
+        language: null,
+        items: [
+          {
+            identifier: 'first-id',
+            link: 'https://courtside.example.test/main',
+            title: 'First title',
+            publishedAt: at('Sun, 01 Nov 2026 08:00:00 GMT'),
+            updatedAt: null,
+            language: 'fr',
+            originOutlet: 'First outlet',
+            excerpt: 'First excerpt',
+          },
+          item({ publishedAt: at('2026-11-02T08:00:00Z'), excerpt: 'Summary' }),
+        ],
+      },
+    });
+    expect(feedIn(bytesOf(entry), XML_TYPE, BASELINE)).toStrictEqual({
+      ok: true,
+      feed: { language: null, items: [item({ excerpt: 'Summary' })] },
+    });
+  });
 });
 
 describe('webAddress', () => {
   it('[COL-26] gives web addresses only, made absolute against their base', () => {
     expect(webAddress(' /a/b ', 'https://x.example.test/feed')).toBe('https://x.example.test/a/b');
+    // The address parser trims ASCII spaces alone, and would keep no-break spaces in the path.
+    expect(webAddress('\u{A0}/a/b\u{A0}', 'https://x.example.test/feed')).toBe(
+      'https://x.example.test/a/b',
+    );
     expect(webAddress('http://x.example.test/a')).toBe('http://x.example.test/a');
     expect(
       ['file:///etc/hosts', 'mailto:desk@x.example.test', 'no address', null].map((text) =>

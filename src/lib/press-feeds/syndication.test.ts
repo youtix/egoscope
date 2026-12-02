@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { now, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
 import { PRESS_FEEDS_CONTRACT } from './contract';
 import { createSyndicationPressFeeds, FEED_USER_AGENT, MAX_FEED_BYTES } from './syndication';
@@ -250,6 +250,9 @@ describe('createSyndicationPressFeeds', () => {
   });
 
   it('[COL-41] answers unreachable for no web address, a passed deadline, a stopped call or a body that breaks off', async () => {
+    // The clock stands still, so that a deadline at the instant of the call has passed.
+    const restoreClock = installFakeClock(fixedClock(now()));
+    onTestFinished(restoreClock);
     const hanging = 'https://hanging.example.test/rss';
     const cut = 'https://cut.example.test/rss';
     const stopping = 'https://stopping.example.test/rss';
@@ -287,6 +290,7 @@ describe('createSyndicationPressFeeds', () => {
     const outcomes = await Promise.all([
       feeds.readFeed(context(), { url: 'file:///etc/hosts', knownVersion }),
       feeds.readFeed(context(-1), { url: COURTSIDE, knownVersion }),
+      feeds.readFeed(context(0), { url: COURTSIDE, knownVersion }),
       feeds.readFeed(context(20), { url: hanging, knownVersion }),
       feeds.readFeed(context(), { url: cut, knownVersion }),
       feeds.readFeed(context(DEADLINE_MS, stopper.signal), { url: stopping, knownVersion }),
@@ -294,6 +298,7 @@ describe('createSyndicationPressFeeds', () => {
     ]);
 
     expect(outcomes).toStrictEqual([
+      unreachable(0),
       unreachable(0),
       unreachable(0),
       unreachable(1),

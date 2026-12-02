@@ -10,7 +10,7 @@ import { now } from '@/lib/time';
 import { feedIn, webAddress } from './syndication-xml';
 
 import type { PressFeedsError } from './errors';
-import type { CallContext, CallMetadata, FeedRead, PressFeeds, PressFeedsOutcome } from './types';
+import type { CallMetadata, FeedRead, PressFeeds, PressFeedsOutcome } from './types';
 
 /** The user agent of every read: a browser's generic form, naming neither the owner nor the app (TRV-66). */
 export const FEED_USER_AGENT = 'Mozilla/5.0 (compatible; FeedFetch/1.0)';
@@ -113,15 +113,14 @@ async function discard(body: ReadableStream | ReadableStreamDefaultReader | null
   }
 }
 
-/** One read of a feed, which ends at its context's deadline or abort, and what it cost. */
+/** One read of a feed, which ends when its time runs out or its signal aborts, and what it cost. */
 class FeedCall {
   readonly #signal: AbortSignal;
   #httpRequests = 0;
   #bytesReceived = 0;
 
-  constructor({ deadline, signal }: CallContext) {
-    const timeLeft = AbortSignal.timeout(Math.max(0, deadline - now()));
-    this.#signal = AbortSignal.any([signal, timeLeft]);
+  constructor(signal: AbortSignal, timeLeftMs: number) {
+    this.#signal = AbortSignal.any([signal, AbortSignal.timeout(timeLeftMs)]);
   }
 
   /**
@@ -215,11 +214,14 @@ export function createSyndicationPressFeeds(): PressFeeds {
   return {
     readFeed: async (ctx, { url, knownVersion }): Promise<PressFeedsOutcome<FeedRead>> => {
       const address = webAddress(url);
-      // A stopped call fails as unreachable before its first request, as FeedCall checks.
-      if (address === null || now() >= ctx.deadline) {
+      // The clock is read once, so that the time given to the call is the time checked here.
+      const timeLeftMs = ctx.deadline - now();
+      // A call past its deadline fails as unreachable before its first request, as a stopped
+      // one does in FeedCall.
+      if (address === null || timeLeftMs <= 0) {
         return { ok: false, error: UNREACHABLE, call: NO_CALL };
       }
-      const call = new FeedCall(ctx);
+      const call = new FeedCall(ctx.signal, timeLeftMs);
       const step = await call.read(address, knownVersion);
       return step.ok
         ? { ok: true, value: step.value, call: call.metadata }
