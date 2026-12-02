@@ -33,17 +33,25 @@ export type Pass = Readonly<{
 type Turn = Readonly<{ pass: Pass; task: ScheduledTask; state: TaskState; context: DueContext }>;
 
 /**
- * Journals that the task of `turn` came due while `running` runs, once per postponed
- * occurrence, whichever run it waits for: the resumption of a cut run journals it no more
- * than the run did. The occurrence waits for that run's end (TRV-28, CL-TRV-07).
+ * Whether `run` stands for the occurrence due at `dueAt`: a scheduled run stands for the
+ * occurrence it is due for and the earlier ones, an on-demand run for none, since it never
+ * replaces the next scheduled run (TRV-33).
+ */
+const doesStandFor = (run: RunRow, dueAt: EpochMs) =>
+  run.trigger === 'scheduled' && dueAt <= epochOf(run.dueAt);
+
+/**
+ * Journals that the task of `turn` is held back by `running`, once per postponed occurrence,
+ * whichever run it waits for: the occurrence that comes after the task's last scheduled one
+ * and has come, unless `running` stands for it. The resumption of a cut run journals it no
+ * more than the run did, and an on-demand run holds back the occurrences that came before it
+ * started as those that come while it runs. The occurrence waits for that run's end (TRV-28,
+ * CL-TRV-07).
  */
 async function journalPostponement(turn: Turn, running: RunRow): Promise<void> {
   const { task, state, context } = turn;
-  const runningDueAt = epochOf(running.dueAt);
-  const lastScheduledDueAt = toEpochMs(Math.max(state.lastScheduledDueAt ?? 0, runningDueAt));
-  const since = { lastScheduledDueAt, lastStartedAt: sinceOf(state).lastStartedAt };
-  const next = await nextOccurrence(task, since, context);
-  if (next === null || next.dueAt > context.at || next.dueAt <= runningDueAt) {
+  const next = await nextOccurrence(task, sinceOf(state), context);
+  if (next === null || next.dueAt > context.at || doesStandFor(running, next.dueAt)) {
     return;
   }
   const { db } = context;

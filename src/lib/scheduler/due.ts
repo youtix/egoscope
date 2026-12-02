@@ -26,7 +26,7 @@ export type DueContext = Readonly<{
 /** An occurrence: when it is due, and for a chained one, the parent run it follows. */
 type Due = Readonly<{ dueAt: EpochMs; parent: RunRow | null }>;
 
-/** From where a task's next occurrence counts: its last scheduled occurrence and its last start. */
+/** From where a task's next occurrence counts: its last scheduled occurrence and start. */
 type Since = Readonly<{ lastScheduledDueAt: EpochMs | null; lastStartedAt: EpochMs | null }>;
 
 /** The parameter that holds the owner's zone, in which the timed tasks run (TRV-27). */
@@ -50,7 +50,7 @@ function timedDue(schedule: TimedSchedule, since: Since, context: DueContext): D
   return due(next !== null && next > at ? next : latestOccurrenceAtOrBefore(at, local, timeZone));
 }
 
-/** The last success of a parent of `after` that ended since the task last started (TRV-26). */
+/** The last success of a parent of `after` that ended since the task's last scheduled start (TRV-26). */
 function chainedDue(after: readonly TaskKey[], since: Since, context: DueContext): Due | null {
   let found: Due | null = null;
   for (const key of after) {
@@ -106,12 +106,15 @@ export async function nextOccurrence(
   return { dueAt, parent: found.find((one) => one.parent !== null)?.parent ?? null };
 }
 
-/** Where a task's next occurrence counts from, given its runs: on-demand runs aside (TRV-33). */
+/**
+ * Where a task's next occurrence counts from, given its runs: its last scheduled occurrence
+ * and the start of its last scheduled run, on-demand runs aside, since an on-demand run never
+ * replaces the next scheduled run (TRV-33).
+ */
 export function sinceOf(state: TaskState): Since {
-  const startedAt = state.latest?.startedAt ?? null;
   return {
     lastScheduledDueAt: state.lastScheduledDueAt,
-    lastStartedAt: startedAt === null ? null : epochOf(startedAt),
+    lastStartedAt: state.lastScheduledStartedAt,
   };
 }
 
