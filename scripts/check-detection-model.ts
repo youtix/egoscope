@@ -80,8 +80,19 @@ const PARAMETERS = {
 };
 const ATTEMPTS = storedValueOf('detection.classificationAttempts', undefined);
 
-// The candidate sheets taken as validated; the calendar-derived ones go as calendar-handled
-// types, which the request leaves out of the validated types (ADR 0015, CL-DET-22).
+// A sheet's coverage threshold, when the seed gives both of its values, as the stored
+// sheet holds it (CL-TAX-14).
+function coverageThresholdOf(
+  outlets: number | undefined,
+  days: number | undefined,
+): ClassificationTypeSheet['coverageThreshold'] {
+  return outlets === undefined || days === undefined ? null : { outlets, days };
+}
+
+// The candidate sheets taken as validated, each with its coverage threshold, which the
+// request appends to its dating rule (CL-TAX-14); the calendar-derived ones go as
+// calendar-handled types, which the request leaves out of the validated types (ADR 0015,
+// CL-DET-22).
 const VALIDATED_TYPES: readonly ClassificationTypeSheet[] = candidateSheets.map((sheet) => ({
   id: sheet.id,
   name: sheet.name,
@@ -91,7 +102,10 @@ const VALIDATED_TYPES: readonly ClassificationTypeSheet[] = candidateSheets.map(
   datingRule: sheet.datingRule,
   knownInAdvance: sheet.knownInAdvance,
   isCalendarDerived: sheet.calendarDerivation !== null,
-  coverageThreshold: null,
+  coverageThreshold: coverageThresholdOf(
+    sheet.coverageThresholdOutlets,
+    sheet.coverageThresholdDays,
+  ),
   genericExample: sheet.genericExample,
 }));
 const CALENDAR_TYPES: readonly ClassificationListEntry[] = VALIDATED_TYPES.filter(
