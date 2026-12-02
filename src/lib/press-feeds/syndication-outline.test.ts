@@ -30,12 +30,15 @@ const nested = (levels: number): string =>
 // Room left beside the repeated content for a document's root, within the byte bound.
 const ROOT_BYTES = 128;
 // A body up to the byte bound that stops at its first error is outlined in far less time
-// than this; one that the parser reads to its end, element by element, takes about a
-// second on a GitHub runner, and far less than the longer budget.
+// than this. One that the parser reads to its end, element by element, takes about a
+// second on a GitHub runner alone, and up to four in a CI shard that runs other test files
+// beside it with coverage on. The longer budget leaves room for that load, and stays far
+// below the 52 seconds and more that a body nested past the depth bound took without the
+// stop at the first error.
 const READ_BUDGET_MS = 1000;
-const FULL_READ_BUDGET_MS = 4000;
-// A test that reads nine such bodies to their end takes about eight seconds.
-const FULL_READS_TIMEOUT_MS = 40_000;
+const FULL_READ_BUDGET_MS = 10_000;
+// A test that reads ten such bodies to their end, each within its budget.
+const FULL_READS_TIMEOUT_MS = 100_000;
 
 /** `unit` repeated as often as the byte bound allows beside a root. */
 const filling = (unit: string): string =>
