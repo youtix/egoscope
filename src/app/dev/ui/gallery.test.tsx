@@ -105,6 +105,20 @@ describe('Gallery', () => {
     expect(within(blocks).getByRole('status')).toHaveTextContent('Loading the samples');
   });
 
+  it("[IHM-15] shows the card's facts, the first term the first label of a glossary term", () => {
+    render(<Gallery />);
+
+    const blocks = screen.getByRole('region', { name: 'Blocks' });
+    const terms = within(blocks).getAllByRole('term');
+    expect(terms.map((term) => term.firstChild?.textContent)).toStrictEqual([
+      'Player',
+      'Name',
+      'State',
+      'A longer term that wraps',
+    ]);
+    expect(terms[0]).toContainElement(within(blocks).getByRole('button', { name: 'Player' }));
+  });
+
   it('shows the lists: a table, tabs, a paged list and an empty one', () => {
     render(<Gallery />);
 
