@@ -83,8 +83,24 @@ describe('FigureSamples', () => {
       'Range',
       'Verdict',
       'Profile confidence',
+      'Detected events',
     ]);
     expect(counts(['Range', 'Verdict', 'Profile confidence'])).toStrictEqual([3, 3, 3]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] writes a term in the plural once as a button for its definition, then as plain text', () => {
+    render(<FigureSamples />);
+
+    const term = screen.getByRole('button', { name: 'Detected events', exact: true });
+    const plain = screen
+      .getAllByText('Detected events', { exact: true })
+      .filter((element) => element !== term);
+
+    expect(term).toHaveAttribute(
+      'popovertarget',
+      screen.getByText('An event that the daily detection found in the press.', { exact: true }).id,
+    );
+    expect(plain.map((element) => element.tagName)).toStrictEqual(['SPAN']);
   });
 });
 

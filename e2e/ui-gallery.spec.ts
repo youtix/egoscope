@@ -370,6 +370,28 @@ for (const colorScheme of THEMES) {
       }
     });
 
+    test("[IHM-15] [CL-IHM-26] opens the definition of a term written in the plural, which is the term's own", async ({
+      page,
+    }) => {
+      const figures = page.getByRole('region', { name: 'Figures' });
+      const term = figures.getByRole('button', { name: 'Detected events', exact: true });
+      const definition = page.getByText('An event that the daily detection found in the press.', {
+        exact: true,
+      });
+      await expect(term).toHaveCount(1);
+      await expect(definition).toBeHidden();
+
+      await term.click();
+      await expect(definition).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(definition).toBeHidden();
+
+      await expect(figures.getByText('Detected events', { exact: true })).toHaveCount(2);
+      await expect(
+        figures.getByRole('button', { name: 'Detected event', exact: true }),
+      ).toHaveCount(0);
+    });
+
     test('[IHM-47] [CA-IHM-10] writes "increase" and "decrease" beside gaps of +0.60 and −0.60, both alike', async ({
       page,
     }) => {

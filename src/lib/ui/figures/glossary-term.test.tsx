@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { GlossaryTerm } from './glossary-term';
 
@@ -13,6 +14,22 @@ const VERDICT_DEFINITION =
   'The conclusion of a profile or a trend: probable, possible or inconclusive.';
 const RANGE_DEFINITION =
   'Twice the expected noise on either side of the mean gap, shown with it to show the uncertainty that comes from the number of cases.';
+
+const DETECTED_EVENT_DEFINITION = 'An event that the daily detection found in the press.';
+
+/**
+ * Hides the definitions that are not open, as the browser's own style sheet does. jsdom
+ * has neither that rule nor the popover API, so a definition is never open here: a real
+ * browser opens and closes it in e2e/ui-gallery.spec.ts.
+ */
+function hideClosedDefinitions(): void {
+  const rule = document.createElement('style');
+  rule.textContent = '[popover] { display: none; }';
+  document.head.append(rule);
+  onTestFinished(() => {
+    rule.remove();
+  });
+}
 
 describe('GlossaryTerm', () => {
   it('[IHM-15] [CL-IHM-26] is a button named by the term label, which opens the definition of glossary section 7.7', () => {
@@ -105,5 +122,117 @@ describe('GlossaryTerm', () => {
     const results = await axe.run(container, WCAG_22_AA);
 
     expect(results.violations).toStrictEqual([]);
+  });
+
+  describe('with the words of the screen in `label`', () => {
+    it('[IHM-15] [CL-IHM-26] is one button named by the words, which opens the definition of the term itself', () => {
+      render(
+        <p>
+          <GlossaryTerm term="detectedEvent" label="Detected events" />
+        </p>,
+      );
+
+      const button = screen.getByRole('button', { name: 'Detected events', exact: true });
+      const opened = screen.getByText(DETECTED_EVENT_DEFINITION, { exact: true });
+
+      expect(screen.getAllByRole('button')).toHaveLength(1);
+      expect(
+        screen.queryByRole('button', { name: 'Detected event', exact: true }),
+      ).not.toBeInTheDocument();
+      expect(button).toHaveAttribute('popovertarget', opened.id);
+      expect(opened).toHaveAttribute('popover', 'auto');
+    });
+
+    it('[IHM-15] [CL-IHM-26] keeps the definition of the term whatever the words are', () => {
+      render(
+        <p>
+          <GlossaryTerm term="normalizedGap" label="Gaps" />
+        </p>,
+      );
+
+      expect(screen.getByRole('button', { name: 'Gaps' })).toHaveAttribute(
+        'popovertarget',
+        screen.getByText(GAP_DEFINITION, { exact: true }).id,
+      );
+    });
+
+    it('[IHM-15] [CL-IHM-26] names a heading by the words while the definition is closed', async () => {
+      hideClosedDefinitions();
+      render(
+        <main>
+          <h1>
+            <GlossaryTerm term="detectedEvent" label="Detected events" />
+          </h1>
+        </main>,
+      );
+
+      const heading = screen.getByRole('heading', { level: 1 });
+      expect(heading).toHaveAccessibleName('Detected events');
+      await userEvent.tab();
+
+      expect(within(heading).getByRole('button', { name: 'Detected events' })).toHaveFocus();
+      expect(screen.getByText(DETECTED_EVENT_DEFINITION, { exact: true })).not.toBeVisible();
+    });
+
+    it('[IHM-15] [CL-IHM-26] writes a plain term as the words, with no button and no definition in the page', () => {
+      render(
+        <p>
+          <GlossaryTerm term="detectedEvent" label="Detected events" plain />
+        </p>,
+      );
+
+      expect(screen.getByText('Detected events', { exact: true }).tagName).toBe('SPAN');
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(DETECTED_EVENT_DEFINITION, { exact: true }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("[IHM-15] [CL-IHM-26] writes the glossary's own label when the words are absent", () => {
+      render(
+        <p>
+          <GlossaryTerm term="detectedEvent" label={undefined} />
+          <GlossaryTerm term="verdict" label={undefined} plain />
+        </p>,
+      );
+
+      expect(screen.getByRole('button', { name: 'Detected event', exact: true })).toBeVisible();
+      expect(screen.getByText('Verdict', { exact: true }).tagName).toBe('SPAN');
+    });
+
+    it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules in a heading while the definition is closed', async () => {
+      hideClosedDefinitions();
+      const { container } = render(
+        <main>
+          <h1>
+            <GlossaryTerm term="detectedEvent" label="Detected events" />
+          </h1>
+        </main>,
+      );
+
+      await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    });
+
+    it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules in a heading while the definition is not hidden', async () => {
+      const { container } = render(
+        <main>
+          <h1>
+            <GlossaryTerm term="detectedEvent" label="Detected events" />
+          </h1>
+        </main>,
+      );
+
+      await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    });
+
+    it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules, plain as well', async () => {
+      const { container } = render(
+        <p>
+          <GlossaryTerm term="detectedEvent" label="Detected events" plain />: 7
+        </p>,
+      );
+
+      await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    });
   });
 });
