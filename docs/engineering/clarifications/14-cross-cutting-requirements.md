@@ -375,7 +375,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 
 ## CL-TRV-28 — How quota consumption is counted
 
-- **Affects:** TRV-03, TRV-04, TRV-05, TRV-06, TRV-07, TRV-46, STA-39; CL-TRV-12, CL-IHM-04; CL-DET-04, CL-DET-05 (file 04 rulings); the service sheets
+- **Affects:** TRV-03, TRV-04, TRV-05, TRV-06, TRV-07, TRV-46, STA-39; CL-TRV-12, CL-IHM-04; CL-DET-04, CL-DET-05 (file 04 rulings); the service sheets; register row TRV-04
 - **Problem:** the service sheets give each limit in the provider's own units and terms, and the specs do not say how the application counts them, which incident a deferral opens for each kind of service, nor which calls count.
 - **Ruling:**
   - A megabyte is 1,000,000 bytes, for every limit and capacity given in megabytes.
