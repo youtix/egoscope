@@ -25,7 +25,7 @@ const DETECTED_EVENT_DEFINITION = 'An event that the daily detection found in th
  */
 function showDefinitions(): void {
   const rule = document.createElement('style');
-  rule.textContent = '[popover] { display: block; }';
+  rule.textContent = '[popover] { display: block !important; }';
   document.head.append(rule);
   onTestFinished(() => {
     rule.remove();
