@@ -424,6 +424,10 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(rows()).resolves.toMatchObject([
       { kind: 'season_box_scores', season: '2026-27', schemaChangedAt: new Date(NOW) },
     ]);
+    // No answer held a file of 2027-28: it has no row, which would record a first publication.
+    await expect(db.select({ season: seasons.season }).from(seasons)).resolves.toStrictEqual([
+      { season: '2026-27' },
+    ]);
   });
 
   it('[TRV-30] stops at the deadline of the run and at its signal, leaving every unit due', async () => {

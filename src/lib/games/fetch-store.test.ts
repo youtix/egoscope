@@ -11,6 +11,7 @@ import {
   playerDirectoryEntries,
   playerIndicators,
   playerTeamChanges,
+  seasons,
   statCorrections,
   statsSourceVersions,
   taskRuns,
@@ -268,21 +269,32 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
   });
 
   it('[JOU-13] [STA-25] dates a team change that the lines and the player file both give by the first game with the new team', async () => {
-    // Followed since before the season, so that its games tell his team history.
     await insertPlayer(db, { source: 'p02', overrides: { addedAt: new Date(FOLLOWED_SINCE) } });
     await games(LAST_SEASON);
+    await run();
+    const teamOf = async (ref: string) => {
+      const [team] = await db
+        .select({ teamId: teamSourceRefs.teamId })
+        .from(teamSourceRefs)
+        .where(eq(teamSourceRefs.sourceTeamRef, ref));
+      return team?.teamId ?? 0;
+    };
+    const third = await teamOf('3');
+    // Followed before the season with team 2, as the owner entered him.
+    await db.insert(playerTeamChanges).values({
+      playerId: P02,
+      changedAt: new Date(FOLLOWED_SINCE),
+      newTeamId: await teamOf('2'),
+      origin: 'entered',
+    });
     await lastSeasonBoxScores();
     await records();
     await run();
-    const [third] = await db
-      .select({ teamId: teamSourceRefs.teamId })
-      .from(teamSourceRefs)
-      .where(eq(teamSourceRefs.sourceTeamRef, '3'));
     const [firstWithThird] = await db
       .select({ gameId: boxScores.gameId, at: gameRows.scheduledStartAt })
       .from(boxScores)
       .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
-      .where(and(eq(boxScores.playerId, P02), eq(boxScores.teamId, third?.teamId ?? 0)))
+      .where(and(eq(boxScores.playerId, P02), eq(boxScores.teamId, third)))
       .orderBy(asc(gameRows.scheduledStartAt))
       .limit(1);
     const changes = await db
@@ -297,7 +309,7 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .orderBy(asc(playerTeamChanges.changedAt));
 
     expect(changes.at(-1)).toStrictEqual({
-      newTeamId: third?.teamId,
+      newTeamId: third,
       gameId: firstWithThird?.gameId,
       changedAt: firstWithThird?.at,
       origin: 'observed',
@@ -400,6 +412,28 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(hooksCalled('history')).toStrictEqual([]);
   });
 
+  it('[STA-42] [CL-STA-30] writes the row of a season at the first answer that holds its file, its coverage pending until its games', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games(LAST_SEASON);
+    await queue.enqueue(db, {
+      kind: 'season_box_scores',
+      season: '2024-25',
+      isManualRefetch: false,
+      priority: 3,
+    });
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    await expect(
+      db
+        .select({ season: seasons.season, coverageFetchedAt: seasons.coverageFetchedAt })
+        .from(seasons)
+        .orderBy(asc(seasons.season)),
+    ).resolves.toStrictEqual([
+      { season: '2024-25', coverageFetchedAt: null },
+      { season: LAST_SEASON, coverageFetchedAt: new Date(NOW) },
+    ]);
+  });
+
   it("[CL-JOU-11] [CL-JOU-25] gives a player's first record of an identity, and only it, the birthday the source gives", async () => {
     await insertPlayer(db, { source: 'p02', overrides: ODD_BIRTHDAY });
     // The current season's games give the teams that the player file names, its directory the identities.
@@ -478,31 +512,6 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
     await expect(run({ hooks: throwing })).rejects.toThrow('a bug in a hook');
     await expect(gameIdsOf('2026-27')).resolves.toStrictEqual([]);
-  });
-
-  it('[STA-40] keeps a unit whose scope is requested again while it is read, and reads it again', async () => {
-    await insertPlayer(db, { source: 'p01' });
-    await games(LAST_SEASON);
-    await run();
-    await lastSeasonBoxScores();
-    let asks = 0;
-    const requestedMeanwhile: StatsSource = {
-      ...fake,
-      getSeasonBoxScores: async (ctx, request) => {
-        asks += 1;
-        if (asks === 1) {
-          clock.advance(MINUTE);
-          await lastSeasonBoxScores();
-        }
-        return fake.getSeasonBoxScores(ctx, request);
-      },
-    };
-
-    await expect(run({ source: requestedMeanwhile })).resolves.toStrictEqual(
-      ok({ processed: 2, drained: true }),
-    );
-    expect(asks).toBe(2);
-    await expect(units()).resolves.toStrictEqual([]);
   });
 
   it('[STA-42] keeps a unit when a player is mapped while it is read, and reads his lines at once', async () => {

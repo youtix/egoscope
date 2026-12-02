@@ -345,4 +345,29 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
         .orderBy(asc(boxScores.playerId)),
     ).resolves.toStrictEqual([P01, P02].toSorted(byCodeUnits).map((playerId) => ({ playerId })));
   });
+
+  it('[STA-40] keeps a unit whose scope is requested again while it is read, and reads it again', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games('2025-26');
+    await run();
+    await lastSeasonBoxScores();
+    let asks = 0;
+    const requestedMeanwhile: StatsSource = {
+      ...fake,
+      getSeasonBoxScores: async (ctx, request) => {
+        asks += 1;
+        if (asks === 1) {
+          clock.advance(MINUTE);
+          await lastSeasonBoxScores();
+        }
+        return fake.getSeasonBoxScores(ctx, request);
+      },
+    };
+
+    await expect(run(requestedMeanwhile)).resolves.toStrictEqual(
+      ok({ processed: 2, drained: true }),
+    );
+    expect(asks).toBe(2);
+    await expect(units()).resolves.toStrictEqual([]);
+  });
 });
