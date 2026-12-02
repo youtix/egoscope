@@ -102,7 +102,9 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
   });
 });
 
-describe('the files of src/ that the program of the probes leaves out', () => {
+// The first test parses every file of src/, over a thousand, which a busy runner can slow
+// down past the default timeout.
+describe('the files of src/ that the program of the probes leaves out', { timeout: 30_000 }, () => {
   it('are modules with no ambient declaration, so none changes the types of a probe', () => {
     const problems = filesBelow(path.join(ROOT, 'src'))
       .filter((file) => SOURCES.test(file))
