@@ -507,7 +507,7 @@ describe('the classification queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await stop(db, 'limit_reached');
 
     expect([withoutIncident, notAnswering]).toStrictEqual([hoursFromNow(6), hoursFromNow(6)]);
-    await expect(nextDueAt(db, BOTH)).resolves.toBe(NEXT_UTC_DAY);
+    await expect(nextDueAt(db, ['workersAi'])).resolves.toBe(NEXT_UTC_DAY);
   });
 });
 
