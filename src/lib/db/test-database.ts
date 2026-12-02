@@ -112,14 +112,19 @@ export async function templateKey(): Promise<string> {
   const config = migrationConfig();
   // The manifests that say which versions are installed of PGlite, which writes the
   // template's files, and of drizzle-orm, whose migrator writes its records there, then the
-  // migration journal. Each path is written out, segment by segment, so that the build
-  // traces these three files alone and not the whole project.
-  const files = [
+  // journal of the migrations of `migrationConfig()`, in the folder `drizzle` of the
+  // project root. Each call reads a path written out in full, segment by segment from the
+  // project root, so that the build traces these three files alone: a path that the build
+  // cannot work out, such as one passed through a variable or built on the migrations
+  // folder of `config`, makes it trace the whole project.
+  const pgliteManifest = readFile(
     path.join(process.cwd(), 'node_modules', '@electric-sql', 'pglite', 'package.json'),
+  );
+  const drizzleManifest = readFile(
     path.join(process.cwd(), 'node_modules', 'drizzle-orm', 'package.json'),
-    path.join(config.migrationsFolder, 'meta', '_journal.json'),
-  ];
-  const contents = await Promise.all(files.map(async (file) => readFile(file)));
+  );
+  const journal = readFile(path.join(process.cwd(), 'drizzle', 'meta', '_journal.json'));
+  const contents = await Promise.all([pgliteManifest, drizzleManifest, journal]);
   const hash = createHash(HASH);
   for (const content of contents) {
     hash.update(content);
