@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, ne, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
@@ -346,6 +346,7 @@ describe('the cases table', { timeout: 60_000 }, () => {
     const stored = db
       .select({ status: cases.status, statusWithoutDecision: cases.statusWithoutDecision })
       .from(cases)
+      .where(ne(cases.id, PARENTS.caseId))
       .orderBy(cases.id);
     await expect(stored).resolves.toStrictEqual([
       { status: 'awaiting_game', statusWithoutDecision: null },
