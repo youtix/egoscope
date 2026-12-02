@@ -161,9 +161,11 @@ export const interfaceSentences = {
   // CL-DSN-15): the labels of an event's facts and of its derived game, after glossary
   // section 3.3; the labels of the glossary's EventOrigin, DatePrecision, InjuryReturn,
   // GameStakes, ContextIndicationOrigin, GameVenue and EventCorrectionField sets, named
-  // after their code values (the other fields keep the labels of their facts); how an
-  // indication names its origin, a correction its values and a derivation its basis; the
-  // actions; why a block shows nothing, and what fills the player's empty list
+  // after their code values (the other fields keep the labels of their facts); how a sheet
+  // version names another type's sheet (CL-TAX-08), an indication its origin, a correction
+  // its values and a derivation its basis; the actions; why a block shows nothing, and what
+  // fills the player's empty list
+  versionOfSheet: '{version}, sheet of {type}',
   eventOrigin: 'Origin',
   originHistorical: 'Historical',
   originDetected: 'Detected',
