@@ -12,6 +12,7 @@ import {
   LOCK_2,
   lockFolder,
   narrowCommands,
+  queueFiles,
   SCRIPT,
   start,
   until,
@@ -274,6 +275,28 @@ describe('with-lock', { timeout: 30_000 }, () => {
     expect(outcome.stderr).toContain(
       `[lock] Cannot lock ${path.join(folder, LOCK)}: running without the shared lock.\n`,
     );
+  });
+
+  it('stops waiting on SIGTERM with status 143 behind a run ahead in line, and leaves the line', async () => {
+    const folder = lockFolder();
+    const ran = path.join(folder, 'ran');
+    const holder = start(whole('exec cat'), folder);
+    await untilHeld(folder);
+    const first = start(whole('true'), folder);
+    await untilWaiting(first);
+    // Behind the first waiter, the second one may try no slot at all.
+    const second = start(whole('touch "$1"', ran), folder);
+    await untilWaiting(second);
+
+    second.child.kill('SIGTERM');
+    // The holder keeps the slot until the second run has ended.
+    const stopped = await second.outcome;
+    holder.child.stdin.end();
+    await Promise.all([holder.outcome, first.outcome]);
+
+    expect(stopped.code).toBe(143);
+    expect(existsSync(ran)).toBe(false);
+    expect(queueFiles(folder)).toStrictEqual([]);
   });
 
   it('writes the holder record to a file of its own, renamed over the record, and leaves no such file', async () => {
