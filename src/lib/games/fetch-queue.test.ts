@@ -1,0 +1,455 @@
+import { asc } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import {
+  createTestDatabase,
+  fetchQueueItems,
+  seasons,
+  statsSourceVersions,
+  taskRuns,
+} from '@/lib/db';
+import { setParam } from '@/lib/params';
+import { withQuota } from '@/lib/quotas';
+import { ok } from '@/lib/result';
+import { createFakeStatsSource } from '@/lib/stats-source';
+import { DATABASE_TEST_TIMEOUT_MS, insertPlayer } from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import type { FetchQueueHooks } from './types';
+import type { Database } from '@/lib/db';
+import type {
+  FakeStatsSource,
+  Season,
+  SeasonRequest,
+  SourceVersion,
+  StatsSource,
+} from '@/lib/stats-source';
+import type { EpochMs } from '@/lib/time';
+
+const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
+// The run of the statistics fetch that reads the queue, started when it was due.
+const RUNNING = {
+  trigger: 'scheduled',
+  dueAt: new Date(NOW),
+  startedAt: new Date(NOW),
+  passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
+} as const;
+const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 26));
+const FAR = toEpochMs(NOW + 3 * DAY);
+// The wake plan a pass left: only the purge is due, three days later.
+const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: FAR }], probes: [] } as const;
+const SOURCE = 'sportsdataverse_espn';
+/** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
+async function accepted() {
+  await Promise.resolve();
+  return ok(undefined);
+}
+const QUIET: FetchQueueHooks = {
+  onCasesChanged: async () => accepted(),
+  onTeamHistoryChanged: async () => accepted(),
+  onHistoryStored: async () => accepted(),
+};
+
+/** One read that the source answered: its operation, season and the version it was sent. */
+type Call = Readonly<{ operation: string; season: Season; knownVersion: SourceVersion | null }>;
+
+/** The fake, every read it is asked recorded in `calls`. */
+function recorded(fake: FakeStatsSource, calls: Call[]): StatsSource {
+  const note = (operation: string, { season, knownVersion }: SeasonRequest): void => {
+    calls.push({ operation, season, knownVersion });
+  };
+  return {
+    ...fake,
+    getSeasonGames: async (ctx, request) => {
+      note('games', request);
+      return fake.getSeasonGames(ctx, request);
+    },
+    getSeasonBoxScores: async (ctx, request) => {
+      note('box_scores', request);
+      return fake.getSeasonBoxScores(ctx, request);
+    },
+    getSeasonPlayers: async (ctx, request) => {
+      note('directory', request);
+      return fake.getSeasonPlayers(ctx, request);
+    },
+    getPlayerRecords: async (ctx, request) => {
+      note('records', request);
+      return fake.getPlayerRecords(ctx, request);
+    },
+  };
+}
+
+/** The fetch queue and the wake plan, over a fresh fake of the runtime cache. */
+async function load() {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_fetch_queue');
+  return { queue: await import('./fetch-queue'), wakePlan: await import('@/lib/wake-plan') };
+}
+
+describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let clock: ReturnType<typeof fixedClock>;
+  let fake: FakeStatsSource;
+  let calls: Call[];
+  let loaded: Awaited<ReturnType<typeof load>>;
+  let taskRunId: number;
+
+  beforeEach(async () => {
+    vi.stubGlobal(PROCESS_FAKE, undefined);
+    clock = fixedClock(NOW);
+    onTestFinished(installFakeClock(clock));
+    loaded = await load();
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+    await loaded.wakePlan.writePlan(PLAN);
+    fake = createFakeStatsSource();
+    calls = [];
+    const runs = await db
+      .insert(taskRuns)
+      .values({ taskKey: 'statistics-fetch', ...RUNNING })
+      .returning({ id: taskRuns.id });
+    taskRunId = runs[0]?.id ?? 0;
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  const run = async (budget: Partial<{ deadline: EpochMs; signal: AbortSignal }> = {}) =>
+    loaded.queue.processFetchQueue(
+      {
+        db,
+        source: recorded(fake, calls),
+        deadline: toEpochMs(clock.now() + DAY),
+        signal: new AbortController().signal,
+        taskRunId,
+        ...budget,
+      },
+      QUIET,
+    );
+  const units = async () =>
+    db
+      .select({
+        kind: fetchQueueItems.kind,
+        season: fetchQueueItems.season,
+        gameId: fetchQueueItems.gameId,
+        isManualRefetch: fetchQueueItems.isManualRefetch,
+        priority: fetchQueueItems.priority,
+      })
+      .from(fetchQueueItems)
+      .orderBy(asc(fetchQueueItems.id));
+  const rows = async () => db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id));
+  const planEntries = async () => {
+    const reading = await loaded.wakePlan.readPlan(clock.now());
+    return reading.ok ? reading.plan.entries : reading.error;
+  };
+  const seasonUnit =
+    (kind: 'season_games' | 'season_box_scores' | 'season_players') =>
+    async (season: Season, priority: 1 | 2 | 3 | 4 | 5) =>
+      loaded.queue.enqueue(db, { kind, season, isManualRefetch: false, priority });
+  const games = seasonUnit('season_games');
+  const boxScores = seasonUnit('season_box_scores');
+  const directory = seasonUnit('season_players');
+  const records = async (priority: 1 | 2 | 3 | 4 | 5) =>
+    loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority });
+
+  it('[STA-40] keeps one pending unit per scope, raising its level instead of adding one', async () => {
+    await games('2025-26', 4);
+    await games('2025-26', 2);
+    await games('2025-26', 5);
+    await loaded.queue.enqueue(db, {
+      kind: 'season_games',
+      season: '2025-26',
+      isManualRefetch: true,
+      priority: 3,
+    });
+    await boxScores('2025-26', 3);
+    await records(2);
+    await records(1);
+
+    await expect(units()).resolves.toStrictEqual([
+      {
+        kind: 'season_games',
+        season: '2025-26',
+        gameId: null,
+        isManualRefetch: false,
+        priority: 2,
+      },
+      { kind: 'season_games', season: '2025-26', gameId: null, isManualRefetch: true, priority: 3 },
+      {
+        kind: 'season_box_scores',
+        season: '2025-26',
+        gameId: null,
+        isManualRefetch: false,
+        priority: 3,
+      },
+      { kind: 'player_records', season: null, gameId: null, isManualRefetch: false, priority: 1 },
+    ]);
+  });
+
+  it("[STA-40] [TRV-30] pulls the wake plan to the unit's next attempt, which a unit waiting after a setback keeps", async () => {
+    const retryAt = toEpochMs(NOW + 2 * HOUR);
+    await db.insert(fetchQueueItems).values({
+      statsSource: SOURCE,
+      kind: 'season_games',
+      season: '2025-26',
+      priority: 4,
+      attempts: 1,
+      waitReason: 'outage',
+      failingSince: new Date(NOW - HOUR),
+      nextAttemptAt: new Date(retryAt),
+      requestedAt: new Date(NOW - HOUR),
+    });
+
+    await expect(games('2025-26', 2)).resolves.toBe(retryAt);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: retryAt },
+    ]);
+    await expect(rows()).resolves.toMatchObject([
+      { priority: 2, attempts: 1, waitReason: 'outage', nextAttemptAt: new Date(retryAt) },
+    ]);
+
+    await expect(records(3)).resolves.toBe(NOW);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NOW },
+    ]);
+  });
+
+  it('[TRV-30] gives the earliest due unit, a leased one when its lease lapses, and leaves the probe out', async () => {
+    await expect(loaded.queue.nextDueAt(db)).resolves.toBeNull();
+
+    await db.insert(fetchQueueItems).values([
+      {
+        statsSource: SOURCE,
+        kind: 'publication_probe',
+        priority: 1,
+        nextAttemptAt: new Date(NOW - HOUR),
+      },
+      {
+        statsSource: SOURCE,
+        kind: 'season_games',
+        season: '2025-26',
+        priority: 3,
+        nextAttemptAt: new Date(NOW + 3 * HOUR),
+      },
+      {
+        statsSource: SOURCE,
+        kind: 'season_players',
+        season: '2024-25',
+        priority: 5,
+        nextAttemptAt: new Date(NOW - HOUR),
+        leaseExpiresAt: new Date(NOW + 2 * HOUR),
+      },
+    ]);
+
+    await expect(loaded.queue.nextDueAt(db)).resolves.toBe(NOW + 2 * HOUR);
+  });
+
+  it("[STA-40] reads by level, the newest season first and a season's games first, the player file after the seasons of its level", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await directory('2024-25', 5);
+    await games('2025-26', 3);
+    await boxScores('2025-26', 3);
+    await records(3);
+    await games('2026-27', 2);
+    await boxScores('2024-25', 3);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 6, drained: true }));
+    expect(calls).toStrictEqual([
+      { operation: 'games', season: '2026-27', knownVersion: null },
+      { operation: 'games', season: '2025-26', knownVersion: null },
+      { operation: 'box_scores', season: '2025-26', knownVersion: null },
+      { operation: 'directory', season: '2025-26', knownVersion: null },
+      { operation: 'box_scores', season: '2024-25', knownVersion: null },
+      { operation: 'directory', season: '2024-25', knownVersion: null },
+      { operation: 'records', season: '2026-27', knownVersion: null },
+      { operation: 'directory', season: '2024-25', knownVersion: 'season_players 2024-25 r1' },
+    ]);
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it("[JOU-13] [STA-40] reads the player file after the current season's due box scores, whatever their level", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await records(1);
+    await boxScores('2026-27', 3);
+    await games('2026-27', 2);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 3, drained: true }));
+    expect(calls.map(({ operation, season }) => `${operation} ${season}`)).toStrictEqual([
+      'games 2026-27',
+      'box_scores 2026-27',
+      'directory 2026-27',
+      'records 2026-27',
+    ]);
+  });
+
+  it('[TRV-30] takes over a unit whose lease lapsed and leaves one that another run holds', async () => {
+    const leased = (
+      season: Season,
+      leaseExpiresAt: EpochMs,
+    ): typeof fetchQueueItems.$inferInsert => ({
+      statsSource: SOURCE,
+      kind: 'season_games',
+      season,
+      priority: 3,
+      nextAttemptAt: new Date(NOW - HOUR),
+      requestedAt: new Date(NOW - HOUR),
+      leaseExpiresAt: new Date(leaseExpiresAt),
+    });
+    await db
+      .insert(fetchQueueItems)
+      .values([
+        leased('2025-26', toEpochMs(NOW - MINUTE)),
+        leased('2024-25', toEpochMs(NOW + MINUTE)),
+      ]);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect(calls).toStrictEqual([{ operation: 'games', season: '2025-26', knownVersion: null }]);
+    await expect(rows()).resolves.toMatchObject([
+      { season: '2024-25', leaseExpiresAt: new Date(NOW + MINUTE) },
+    ]);
+    await expect(loaded.queue.nextDueAt(db)).resolves.toBe(NOW + MINUTE);
+  });
+
+  it('[CL-STA-22] drops a unit of a season that the source does not cover, without calling it', async () => {
+    await games('2023-24', 5);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect(calls).toStrictEqual([]);
+    await expect(units()).resolves.toStrictEqual([]);
+    await expect(db.select().from(seasons)).resolves.toStrictEqual([]);
+  });
+
+  it('[STA-40] leaves the publication probe to the daily update', async () => {
+    await db.insert(fetchQueueItems).values({
+      statsSource: SOURCE,
+      kind: 'publication_probe',
+      priority: 1,
+      nextAttemptAt: new Date(NOW - HOUR),
+    });
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 0, drained: true }));
+    await expect(units()).resolves.toMatchObject([{ kind: 'publication_probe' }]);
+  });
+
+  /** Sets the day's quota of the source at 10 requests, then uses 9, all but the reserve (STA-39). */
+  const hasUsedAllButTheReserve = async () => {
+    const entered = await db.transaction(async (tx) =>
+      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 10, expectedVersion: 0 }),
+    );
+    const call = { deadline: FAR, signal: new AbortController().signal };
+    for (let used = 0; used < 9; used += 1) {
+      await withQuota(
+        db,
+        { service: 'statsSource', estimate: { requests: 1 }, priority: false },
+        async () => fake.getSeasonGames(call, { season: '2024-25', knownVersion: null }),
+      );
+    }
+    await directory('2024-25', 5);
+    await games('2026-27', 2);
+    await loaded.wakePlan.writePlan(PLAN);
+    return entered.ok;
+  };
+
+  it('[STA-39] [CA-STA-13] keeps the reserve of the quota for levels 1 and 2, a unit of another level deferred to its renewal', async () => {
+    const isEntered = await hasUsedAllButTheReserve();
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect([
+      isEntered,
+      ...calls.map(({ operation, season }) => `${operation} ${season}`),
+    ]).toStrictEqual([true, 'games 2026-27']);
+    await expect(rows()).resolves.toMatchObject([
+      {
+        kind: 'season_players',
+        waitReason: 'quota',
+        nextAttemptAt: new Date(NEXT_UTC_DAY),
+        leaseExpiresAt: null,
+      },
+    ]);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NEXT_UTC_DAY },
+    ]);
+  });
+
+  it('[STA-39] [CA-STA-13] reads a unit deferred for quota once the quota renews, never losing it', async () => {
+    await hasUsedAllButTheReserve();
+    await run();
+    clock.advance(NEXT_UTC_DAY - NOW + MINUTE);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect(calls.at(-1)).toStrictEqual({
+      operation: 'directory',
+      season: '2024-25',
+      knownVersion: null,
+    });
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it('[STA-36] [CL-STA-15] makes a unit that met an outage wait an hour, pulls the wake plan to it, then reads it', async () => {
+    fake.inject({ kind: 'outage', times: 1 });
+    await games('2026-27', 2);
+    await loaded.wakePlan.writePlan(PLAN);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    await expect(rows()).resolves.toMatchObject([
+      {
+        attempts: 1,
+        waitReason: 'outage',
+        nextAttemptAt: new Date(NOW + HOUR),
+        leaseExpiresAt: null,
+      },
+    ]);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NOW + HOUR },
+    ]);
+
+    clock.advance(HOUR);
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    await expect(
+      Promise.all([
+        units(),
+        db.select({ resource: statsSourceVersions.resource }).from(statsSourceVersions),
+      ]),
+    ).resolves.toStrictEqual([[], [{ resource: 'season_games' }]]);
+  });
+
+  it('[CL-STA-30] drops a coming-season file not published yet, and stops a current-season file past its due date', async () => {
+    fake.inject({ kind: 'not_published', resource: 'season_box_scores', season: '2026-27' });
+    await games('2026-27', 1);
+    await boxScores('2026-27', 3);
+    await games('2027-28', 4);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 3, drained: true }));
+    await expect(rows()).resolves.toMatchObject([
+      { kind: 'season_box_scores', season: '2026-27', schemaChangedAt: new Date(NOW) },
+    ]);
+    // No answer held a file of 2027-28: it has no row, which would record a first publication.
+    await expect(db.select({ season: seasons.season }).from(seasons)).resolves.toStrictEqual([
+      { season: '2026-27' },
+    ]);
+  });
+
+  it('[TRV-30] stops at the deadline of the run and at its signal, leaving every unit due', async () => {
+    await games('2025-26', 3);
+    const stopped = new AbortController();
+    stopped.abort();
+
+    await expect(run({ deadline: NOW })).resolves.toStrictEqual(
+      ok({ processed: 0, drained: false }),
+    );
+    await expect(run({ signal: stopped.signal })).resolves.toStrictEqual(
+      ok({ processed: 0, drained: false }),
+    );
+    expect(calls).toStrictEqual([]);
+    await expect(rows()).resolves.toMatchObject([
+      { season: '2025-26', leaseExpiresAt: null, nextAttemptAt: new Date(NOW) },
+    ]);
+  });
+});
