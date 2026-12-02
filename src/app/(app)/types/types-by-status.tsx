@@ -1,9 +1,8 @@
 import { paths } from '@/lib/navigation';
 import { EmptyState, GlossaryTerm, LinkButton, PageHeader, TextLink } from '@/lib/ui';
-import { formatCount, label, sentence } from '@/lib/wording';
+import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
-import type { EventTypeOrigin, EventTypeStatus, ListedType, StatusGroup } from '@/lib/taxonomy';
-import type { SentenceKey } from '@/lib/wording';
+import type { EventTypeStatus, ListedType, StatusGroup } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
 
 // The states in the order of the Types screen (IHM-31), and the order without a validated
@@ -19,13 +18,6 @@ const PROPOSALS_FIRST: readonly EventTypeStatus[] = [
 // The fewest validated research types that a merge takes (TAX-27); calendar-derived types
 // take part in none (CL-TAX-20).
 const MERGE_MINIMUM = 2;
-
-// The UI label of each origin of the EventTypeOrigin set (TAX-15, glossary section 4.1).
-const ORIGIN_LABELS = {
-  scoping: 'taxonomy.originScoping',
-  exploration: 'taxonomy.originExploration',
-  detection: 'taxonomy.originDetection',
-} as const satisfies Record<EventTypeOrigin, SentenceKey>;
 
 const isCalendarDerived = (type: ListedType): boolean => type.calendarDerivation !== null;
 
@@ -53,7 +45,10 @@ function TypeItem({ type, plainDatingRule }: TypeItemProps): ReactNode {
         <TextLink href={paths.typeSheet(type.id)} label={type.name} />
       </h3>
       <dl className="flex flex-col gap-1">
-        <Fact term={sentence('taxonomy.origin')} details={sentence(ORIGIN_LABELS[type.origin])} />
+        <Fact
+          term={sentence('taxonomy.origin')}
+          details={valueLabel('EventTypeOrigin', type.origin)}
+        />
         {isCalendarDerived(type) && (
           <Fact
             term={<GlossaryTerm term="datingRule" plain={plainDatingRule} />}

@@ -16,3 +16,5 @@ export { sentence } from './sentence';
 export type { SentenceKey } from './sentence';
 export { label } from './states';
 export type { StatusSet, StatusValue } from './states';
+export { valueLabel } from './value-labels';
+export type { SetValue, ValueSet } from './value-labels';
