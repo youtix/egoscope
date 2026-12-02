@@ -53,17 +53,19 @@ function phaseGameOf(row: GameRow): PhaseGame {
 /**
  * One of his team games as the engine reads it (STA-27, CL-SEN-07, CL-SEN-11): his
  * participation and minutes, the end of its US day in Pacific time, his checked line, the
- * placeholder of an unavailable sheet and his ejection; none while a team is still to be
- * determined, since such a placeholder is no team's game (CL-STA-14).
+ * placeholder of an unavailable sheet and his ejection. `teamGames` gives no placeholder
+ * (CL-STA-14), so a game whose team is still to be determined is a bug and throws.
  */
 function teamGameOf(
   teamGame: TeamGame<StoredGame>,
   facts: Readonly<{ line: BoxScoreRow | undefined; isEliminationGame: boolean | null }>,
-): EvaluationTeamGame | null {
+): EvaluationTeamGame {
   const { game } = teamGame;
   const { homeTeamId, awayTeamId } = game;
   if (homeTeamId === null || awayTeamId === null) {
-    return null;
+    throw new Error(
+      `Game ${String(game.id)} is a team game although a team is still to be determined`,
+    );
   }
   const { line, isEliminationGame } = facts;
   const isUnavailable = line?.status === 'unavailable';
@@ -101,10 +103,10 @@ export async function playerGamesOf(
   const lines = await db.select().from(boxScores).where(eq(boxScores.playerId, playerId));
   const lineOfGame = new Map(lines.map((line) => [line.gameId, line]));
   const eliminationOf = new Map(rows.map((row) => [row.id, row.isEliminationGame]));
-  const teamGames = log.flatMap((teamGame) => {
+  const teamGames = log.map((teamGame) => {
     const { id } = teamGame.game;
     const facts = { line: lineOfGame.get(id), isEliminationGame: eliminationOf.get(id) ?? null };
-    return teamGameOf(teamGame, facts) ?? [];
+    return teamGameOf(teamGame, facts);
   });
   const schedules = names.map((season) => ({
     season,

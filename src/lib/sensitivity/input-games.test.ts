@@ -19,6 +19,16 @@ const NOW = toEpochMs(Date.UTC(2026, 0, 20, 17, 0));
 // 1 July 2026, after the 2025-26 Finals, and 10 January 2028, which no stored span tells.
 const JULY = toEpochMs(Date.UTC(2026, 6, 1, 16, 0));
 const JANUARY_2028 = toEpochMs(Date.UTC(2028, 0, 10, 17, 0));
+// 23:00 on 9 June 2026 and 00:00 on 10 June 2026 in New York, an hour before and at the end of
+// the US day that closes 2025-26 (CL-TRV-03).
+const EVENING_AFTER_FINALS = toEpochMs(Date.UTC(2026, 5, 10, 3, 0));
+const MIDNIGHT_AFTER_FINALS = toEpochMs(Date.UTC(2026, 5, 10, 4, 0));
+// 19:30 in New York on the two Sundays of 2026 when the clocks move (the evening after).
+const SPRING_FORWARD_TIP_OFF = Date.UTC(2026, 2, 8, 23, 30);
+const FALL_BACK_TIP_OFF = Date.UTC(2026, 10, 2, 0, 30);
+// 00:00 in Los Angeles the next day: 07:00Z in daylight time, 08:00Z in standard time.
+const END_OF_MARCH_8 = Date.UTC(2026, 2, 9, 7, 0);
+const END_OF_NOVEMBER_1 = Date.UTC(2026, 10, 2, 8, 0);
 // 19:30 in New York, the start of each game of his team.
 const EVENING = {
   jan15: Date.UTC(2026, 0, 16, 0, 30),
@@ -356,6 +366,42 @@ describe(
         boxScore: null,
         ejected: null,
       });
+    });
+
+    it('[STA-45] [CL-STA-22] [CL-SEN-05] [CL-TRV-03] tells the season of the day from its New York date, in the evening after the Finals as at midnight', async () => {
+      await playFinals(world);
+      const spans = await seasonSpans(db);
+      const seasonsAt = async (at: typeof NOW) => {
+        const { unpublishedSeason } = await caseSeasonsOf(db, {
+          spans,
+          at,
+          firstCoveredSeason: FIRST_COVERED,
+        });
+        return unpublishedSeason;
+      };
+      const evening = await seasonsAt(EVENING_AFTER_FINALS);
+      const midnight = await seasonsAt(MIDNIGHT_AFTER_FINALS);
+      expect([evening, midnight]).toStrictEqual([null, '2026-27']);
+    });
+
+    it('[TRV-73] [CL-SEN-07] gives a team game on each day the clocks move in 2026 the end of its US day in Pacific time', async () => {
+      // The first game is of 2025-26; the second is of 2026-27, a season to store, as is his
+      // membership: his stint with the Harbor Herons has no end.
+      await db.insert(seasons).values({ season: '2026-27', statsSource: SOURCE });
+      const { harbor, ridge } = world.teams;
+      const spring = await insertGame(
+        db,
+        gameRow('2025-26', SPRING_FORWARD_TIP_OFF, [harbor, ridge]),
+      );
+      const fall = await insertGame(db, gameRow('2026-27', FALL_BACK_TIP_OFF, [ridge, harbor]));
+      const { teamGames } = await playerGamesOf(db, P01, await seasonSpans(db));
+      const days = teamGames
+        .filter(({ game }) => game.id === spring || game.id === fall)
+        .map(({ game, gameDayOn, endOfDayPacificAt }) => [game.id, gameDayOn, endOfDayPacificAt]);
+      expect(days).toStrictEqual([
+        [spring, '2026-03-08', END_OF_MARCH_8],
+        [fall, '2026-11-01', END_OF_NOVEMBER_1],
+      ]);
     });
   },
 );
