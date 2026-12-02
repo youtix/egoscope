@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { parseTimestamp } from '@/lib/time';
 
 import { MAX_FEED_BYTES } from './syndication';
-import { feedIn, MAX_FEED_DEPTH, MAX_FEED_ITEMS, outlineOf, webAddress } from './syndication-xml';
+import { MAX_FEED_ITEMS } from './syndication-outline';
+import { feedIn, webAddress } from './syndication-xml';
 
 import type { PressFeedsErrorKind } from './errors';
 import type { FeedDocument } from './syndication-xml';
@@ -52,41 +53,16 @@ const rss = (items: string, before = ''): string =>
 const latin = (declaration: string): Uint8Array =>
   Buffer.from(`${declaration}${rss('<item><title>Crónica</title></item>')}`, 'latin1');
 
-/** An RSS 2.0 document whose one item's description holds `levels` nested elements around its text. */
-const nested = (levels: number): Uint8Array =>
-  bytesOf(
-    rss(
-      `<item><description>${'<em>'.repeat(levels)}Deep${'</em>'.repeat(levels)}</description></item>`,
-    ),
-  );
-
 // Room left beside the repeated content for a document's root, within the byte bound.
 const ROOT_BYTES = 128;
-// A body up to the byte bound that stops at its first error is read in far less time than
-// this; one that the parser reads to its end, element by element, takes about a second on a
-// GitHub runner, and far less than the longer budget.
+// A body up to the byte bound that stops at its first error is read in far less time than this.
 const READ_BUDGET_MS = 1000;
-const FULL_READ_BUDGET_MS = 4000;
-// A test that reads nine such bodies to their end takes about eight seconds.
-const FULL_READS_TIMEOUT_MS = 40_000;
 const UNREADABLE = { ok: false, error: { kind: 'unreadable' } } as const;
 const NOT_A_FEED = { ok: false, error: { kind: 'not_a_feed' } } as const;
 
 /** `unit` repeated as often as the byte bound allows beside a root. */
 const filling = (unit: string): string =>
   unit.repeat(Math.floor((MAX_FEED_BYTES - ROOT_BYTES) / unit.length));
-
-// The digits of the number that sets an attribute apart from the others of its element.
-const NUMBER_DIGITS = 7;
-
-/** Distinct attributes, each written by `attribute` from its number, as many as the byte bound allows beside a root. */
-function distinct(attribute: (number: string) => string): string {
-  const unit = attribute('0'.repeat(NUMBER_DIGITS));
-  return Array.from(
-    { length: Math.floor((MAX_FEED_BYTES - ROOT_BYTES) / unit.length) },
-    (_, index) => attribute(String(index).padStart(NUMBER_DIGITS, '0')),
-  ).join('');
-}
 
 /** What `documents` give, the time they took to read and the bytes of the largest. */
 function timed(
@@ -108,23 +84,6 @@ function titleOf(bytes: Uint8Array, contentType: string | null): unknown {
 /** What a body gives: `read` for a feed, else the kind of its failure. */
 type Kind = 'read' | PressFeedsErrorKind;
 const kindOf = (document: FeedDocument): Kind => (document.ok ? 'read' : document.error.kind);
-
-type Kept = NonNullable<ReturnType<typeof outlineOf>['feed']>['root'];
-/** The elements kept of a document, its root and every element kept below it, and the attributes they keep. */
-function keptIn(
-  element: Kept,
-): Readonly<{ elements: number; attributes: number; characters: number }> {
-  let elements = 1;
-  let attributes = element.attributes.length;
-  let characters = element.text.join('').length;
-  for (const child of element.children) {
-    const kept = keptIn(child);
-    elements += kept.elements;
-    attributes += kept.attributes;
-    characters += kept.characters;
-  }
-  return { elements, attributes, characters };
-}
 
 // What comes before a document's root, and the content type of its answer. The byte order
 // mark of UTF-8 is read as three characters under the ISO-8859-1 that the answer names.
@@ -408,34 +367,6 @@ describe('feedIn', () => {
     });
   });
 
-  it('[TRV-17] reads a feed nested down to the depth bound and answers a deeper one as unreadable', () => {
-    // The nested elements sit in rss > channel > item > description.
-    const around = 4;
-
-    expect(MAX_FEED_DEPTH).toBe(64);
-    expect(feedIn(nested(MAX_FEED_DEPTH - around), XML_TYPE, COURTSIDE)).toStrictEqual({
-      ok: true,
-      feed: { language: null, items: [item({ excerpt: 'Deep' })] },
-    });
-    expect(feedIn(nested(MAX_FEED_DEPTH - around + 1), XML_TYPE, COURTSIDE)).toStrictEqual({
-      ok: false,
-      error: { kind: 'unreadable' },
-    });
-  });
-
-  it('[TRV-17] answers an RSS or Atom document nested as deep as the byte bound allows as unreadable, at once', () => {
-    const levels = Math.floor((MAX_FEED_BYTES - ROOT_BYTES) / '<a></a>'.length);
-    const nesting = `${'<a>'.repeat(levels)}${'</a>'.repeat(levels)}`;
-    const { answers, elapsedMs, largestBytes } = timed([
-      `<rss version="2.0">${nesting}</rss>`,
-      `<feed xmlns="http://www.w3.org/2005/Atom">${nesting}</feed>`,
-    ]);
-
-    expect(largestBytes).toBeLessThanOrEqual(MAX_FEED_BYTES);
-    expect(answers).toStrictEqual([UNREADABLE, UNREADABLE]);
-    expect(elapsedMs).toBeLessThan(READ_BUDGET_MS);
-  });
-
   it('[TRV-17] [COL-41] stops at the first error of a body full of them, then looks for the start tag of a feed in one scan of its text', () => {
     const { answers, elapsedMs, largestBytes } = timed([
       `<rss version="2.0">${filling('&x;')}</rss>`,
@@ -458,61 +389,6 @@ describe('feedIn', () => {
     ]);
     expect(elapsedMs).toBeLessThan(READ_BUDGET_MS);
   });
-
-  it(
-    '[TRV-17] keeps only the elements, attributes and text that the reader looks up, however many a body holds, within a budget of time',
-    () => {
-      const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><entry>${filling('<link rel="enclosure" href="/e"/>')}<link href="/a"/></entry></feed>`;
-      const attributes = distinct((number) => ` a${number}=""`);
-      const declarations = distinct((number) => ` xmlns:n${number}="urn:x"`);
-      const deeper = filling('<p>Deeper</p>');
-      const inner = rss('<item><extra><title>Inner</title></extra><title>Outer</title></item>');
-      const documents = [
-        rss(filling('<x/>')),
-        `<rss version="2.0">${filling('<channel/>')}</rss>`,
-        rss(filling('<item><item/></item>')),
-        rss(`<item>${filling('<title>Again</title>')}</item>`),
-        rss(`<item><description>${deeper}</description></item>`),
-        atom,
-        `<feed xmlns="http://www.w3.org/2005/Atom"><entry>${filling('<source/>')}</entry></feed>`,
-        rss(`<item xml:lang="fr"${attributes}/>`),
-        rss(`<item${declarations}><title>Kept</title></item>`),
-        inner,
-      ];
-      const outlines = documents.map((text) => {
-        const started = performance.now();
-        const root = outlineOf(text).feed?.root;
-        const elapsedMs = performance.now() - started;
-        return { kept: root === undefined ? null : keptIn(root), elapsedMs };
-      });
-
-      expect(Math.max(...documents.map((text) => bytesOf(text).byteLength))).toBeLessThanOrEqual(
-        MAX_FEED_BYTES,
-      );
-      expect(outlines.map(({ kept }) => kept)).toStrictEqual([
-        { elements: 2, attributes: 0, characters: 0 },
-        { elements: 2, attributes: 0, characters: 0 },
-        { elements: 2 + MAX_FEED_ITEMS, attributes: 0, characters: 0 },
-        { elements: 4, attributes: 0, characters: 'Again'.length },
-        // A field keeps the text of everything it holds, and none of its elements.
-        { elements: 4, attributes: 0, characters: deeper.replaceAll(/<\/?p>/gu, '').length },
-        { elements: 3, attributes: 1, characters: 0 },
-        { elements: 3, attributes: 0, characters: 0 },
-        { elements: 3, attributes: 1, characters: 0 },
-        { elements: 4, attributes: 0, characters: 'Kept'.length },
-        { elements: 4, attributes: 0, characters: 'Outer'.length },
-      ]);
-      expect(Math.max(...outlines.map(({ elapsedMs }) => elapsedMs))).toBeLessThan(
-        FULL_READ_BUDGET_MS,
-      );
-      // The one alternate link kept is the one the reader gives, and so is the title of the item.
-      expect(feedIn(bytesOf(atom), XML_TYPE, BASELINE)).toMatchObject({
-        feed: { items: [{ link: 'https://baseline.example.test/a' }] },
-      });
-      expect(titleOf(bytesOf(inner), XML_TYPE)).toBe('Outer');
-    },
-    FULL_READS_TIMEOUT_MS,
-  );
 
   it('[COL-41] answers a broken body as unreadable when it holds the start tag of a feed, else as not a feed, whatever comes before the root', () => {
     const kinds = Object.entries(BEFORE).map(([name, before]) => [

@@ -1,38 +1,38 @@
 // The documents of the syndication adapter (syndication.ts): the body of a feed's
-// answer, decoded in its charset and parsed by a strict XML parser into an RSS 2.0,
-// RSS 1.0 or Atom feed (TRV-17). The parser reads no DTD and knows only the five
-// entities that XML predefines, so that a stranger's document can neither make it
-// fetch an entity nor expand one. It stops at the first error, an element nested past a
-// bound included, and keeps only the elements and attributes that the reader looks up,
-// among them the first items of a feed, up to a bound.
-import { SaxesParser } from 'saxes';
-
+// answer, decoded in its charset, outlined by a strict XML parser
+// (syndication-outline.ts) and read as an RSS 2.0, RSS 1.0 or Atom feed (TRV-17).
 import { parseTimestamp } from '@/lib/time';
 
+import {
+  ATOM_LINK,
+  ATOM_SOURCE,
+  ATOM_TITLE,
+  EXCERPT,
+  hasName,
+  HREF,
+  IDENTIFIER,
+  LANGUAGE,
+  LINK,
+  PUBLISHED,
+  RDF_ABOUT,
+  RSS_SOURCE,
+  TITLE,
+  UPDATED,
+  XML_BASE,
+  XML_LANG,
+} from './syndication-names';
+import { attributeOf, outlineOf } from './syndication-outline';
+
 import type { PressFeedsError } from './errors';
+import type { Format, Name } from './syndication-names';
+import type { XmlElement } from './syndication-outline';
 import type { Feed, FeedItem } from './types';
 import type { ParsedTimestamp } from '@/lib/time';
-import type { SaxesAttributeNS, SaxesTagNS } from 'saxes';
-
-/** The most items read of one feed: its first ones, in the feed's order (COL-46). */
-export const MAX_FEED_ITEMS = 500;
-
-/**
- * The deepest nesting of elements read, the root at depth 1: a feed nests four or five,
- * the XHTML of an Atom summary a few more, and a deeper document is unreadable (TRV-17).
- * The parser's cost for each element grows with its depth, so the bound keeps the read
- * of a body of up to the byte bound short.
- */
-export const MAX_FEED_DEPTH = 64;
 
 /** What a body holds: a feed, or the failure of a body that holds none. */
 export type FeedDocument =
   Readonly<{ ok: true; feed: Feed }> | Readonly<{ ok: false; error: PressFeedsError }>;
 
-// The characters given to the parser at a time: a handler cannot stop the parser within
-// a write, so a document that fails, by an error or by a nesting past the depth bound,
-// is dropped at the end of the slice in which it does, a few thousand characters later.
-const PARSE_SLICE_CHARS = 4096;
 // The XML declaration, which may name the encoding, sits at the very start of a body.
 const DECLARATION_BYTES = 200;
 const CHARSET = /charset\s*=\s*"?(?<label>[^";\s]+)/iu;
@@ -43,108 +43,14 @@ const XML_ENCODING = /^<\?xml[^>]+encoding\s*=\s*["'](?<label>[\w.:-]+)/u;
 const SYNDICATION_ROOT_TAG = /<(?:rss|(?:[A-Z_a-z][\w.-]*:)?(?:feed|RDF))[\t\n\r />]/u;
 const WEB_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:']);
 
-const ATOM = 'http://www.w3.org/2005/Atom';
-const RSS_1 = 'http://purl.org/rss/1.0/';
-const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
-const DC = 'http://purl.org/dc/elements/1.1/';
-// eslint-disable-next-line unicorn/prefer-https -- a namespace is a name that XML compares as written, not an address to request
-const CONTENT = 'http://purl.org/rss/1.0/modules/content/';
-const XML = 'http://www.w3.org/XML/1998/namespace';
-
-/** A name in its namespace: the namespace's URI, empty for none, and the local name. */
-type Name = readonly [uri: string, local: string];
-
-// Where each field of an item is, by the names that carry it, the earlier ones first.
-const IDENTIFIER: readonly Name[] = [
-  ['', 'guid'],
-  [ATOM, 'id'],
-];
-const LINK: readonly Name[] = [
-  ['', 'link'],
-  [RSS_1, 'link'],
-];
-const TITLE: readonly Name[] = [
-  ['', 'title'],
-  [RSS_1, 'title'],
-  [ATOM, 'title'],
-];
-const PUBLISHED: readonly Name[] = [
-  ['', 'pubDate'],
-  [ATOM, 'published'],
-  [DC, 'date'],
-];
-const UPDATED: readonly Name[] = [[ATOM, 'updated']];
-const LANGUAGE: readonly Name[] = [
-  ['', 'language'],
-  [DC, 'language'],
-];
-// RSS's source names the outlet; Atom's names its feed, whose title is the outlet (COL-06).
-const RSS_SOURCE: readonly Name[] = [['', 'source']];
-// The summary, else the content of an item that gives no summary (COL-27).
-const EXCERPT: readonly Name[] = [
-  ['', 'description'],
-  [RSS_1, 'description'],
-  [ATOM, 'summary'],
-  [CONTENT, 'encoded'],
-  [ATOM, 'content'],
-];
-const FIELDS = [IDENTIFIER, LINK, TITLE, PUBLISHED, UPDATED, LANGUAGE, RSS_SOURCE, EXCERPT];
-const ATOM_SOURCE: Name = [ATOM, 'source'];
-const ATOM_TITLE: Name = [ATOM, 'title'];
-const ATOM_LINK: Name = [ATOM, 'link'];
-const XML_LANG: Name = [XML, 'lang'];
-const XML_BASE: Name = [XML, 'base'];
-const RDF_ABOUT: Name = [RDF, 'about'];
-const HREF: Name = ['', 'href'];
-const REL: Name = ['', 'rel'];
-// The attributes that the reader looks up, the only ones that an element keeps.
-const ATTRIBUTES: readonly Name[] = [XML_LANG, XML_BASE, RDF_ABOUT, HREF, REL];
-
-/** A syndication format: its root element, its channel (none in Atom) and its items. */
-type Format = Readonly<{ root: Name; channel: Name | null; item: Name; itemsInChannel: boolean }>;
-
-const FORMATS: readonly Format[] = [
-  { root: ['', 'rss'], channel: ['', 'channel'], item: ['', 'item'], itemsInChannel: true },
-  { root: [RDF, 'RDF'], channel: [RSS_1, 'channel'], item: [RSS_1, 'item'], itemsInChannel: false },
-  { root: [ATOM, 'feed'], channel: null, item: [ATOM, 'entry'], itemsInChannel: false },
-];
-
-/** What a kept element is to the reader. A field is the one kind that keeps its text. */
-type Role = 'root' | 'channel' | 'item' | 'source' | 'field';
-
-/** An element that the reader looks up in a parent: its name, its role, how many of it the parent keeps, and which. */
-type Lookup = Readonly<{ name: Name; role: Role; most: number; accepts?: Accepts }>;
-type Accepts = (element: XmlElement) => boolean;
-
-/**
- * A kept element: its name, its role, the attributes that the reader looks up, its kept
- * elements and how many it kept of each lookup, and, for a field, the text of everything
- * it holds.
- */
-type XmlElement = Readonly<{
-  uri: string;
-  local: string;
-  role: Role;
-  attributes: readonly SaxesAttributeNS[];
-  children: XmlElement[];
-  counts: Map<Lookup, number>;
-  text: string[];
-}>;
-
 const UNREADABLE: FeedDocument = { ok: false, error: { kind: 'unreadable' } };
 const NOT_A_FEED: FeedDocument = { ok: false, error: { kind: 'not_a_feed' } };
-
-const hasName = (named: Readonly<{ uri: string; local: string }>, [uri, local]: Name): boolean =>
-  named.uri === uri && named.local === local;
 
 /** The first child of `element` that carries one of `names`, the earlier names first. */
 const childOf = (element: XmlElement | undefined, names: readonly Name[]): XmlElement | undefined =>
   names
     .map((name) => element?.children.find((child) => hasName(child, name)))
     .find((child) => child !== undefined);
-
-const attributeOf = (element: XmlElement | undefined, name: Name): string | null =>
-  element?.attributes.find((attribute) => hasName(attribute, name))?.value ?? null;
 
 /** `text` trimmed, or null when nothing is left. */
 function trimmed(text: string | null | undefined): string | null {
@@ -220,166 +126,6 @@ function feedOf(root: XmlElement, format: Format, address: string): Feed {
     language: languageOf(channel) ?? languageOf(root),
     items: items.map((item) => itemOf(item, [root, channel], address)),
   };
-}
-
-/** The first element of a name in a parent, in `role`. */
-const first =
-  (role: Role) =>
-  (name: Name): Lookup => ({ name, role, most: 1 });
-const isAlternate = (link: XmlElement): boolean =>
-  (attributeOf(link, REL) ?? 'alternate') === 'alternate';
-
-/**
- * What the reader looks up in the kept elements of a document in `format`, by their role:
- * in the root and the channel, the channel, the items up to the bound (COL-46) and the
- * language; in an item, the first element of each name of a field, the first alternate
- * link and the source; in a source, its title. A field keeps no element.
- */
-function lookupsOf({ channel, item, itemsInChannel }: Format): Partial<Record<Role, Lookup[]>> {
-  const items: Lookup[] = [{ name: item, role: 'item', most: MAX_FEED_ITEMS }];
-  const channels = channel === null ? [] : [first('channel')(channel)];
-  const languages = LANGUAGE.map(first('field'));
-  return {
-    root: [...channels, ...(itemsInChannel ? [] : items), ...languages],
-    channel: [...(itemsInChannel ? items : []), ...languages],
-    item: [
-      ...FIELDS.flat().map(first('field')),
-      { name: ATOM_LINK, role: 'field', most: 1, accepts: isAlternate },
-      first('source')(ATOM_SOURCE),
-    ],
-    source: [first('field')(ATOM_TITLE)],
-  };
-}
-
-/** A new kept element for `tag` in `role`, with the attributes that the reader looks up, as yet with no elements and no text. */
-const elementOf = ({ uri, local, attributes }: SaxesTagNS, role: Role): XmlElement => ({
-  uri,
-  local,
-  role,
-  attributes: Object.values(attributes).filter((attribute) =>
-    ATTRIBUTES.some((name) => hasName(attribute, name)),
-  ),
-  children: [],
-  counts: new Map(),
-  text: [],
-});
-
-/** A document in a syndication format: its root, as far as it is kept, and its format. */
-type KeptFeed = Readonly<{ root: XmlElement; format: Format }>;
-
-/**
- * The elements of a document that the reader looks up below a syndication root, kept as
- * the parser meets them, and the errors met on the way. Once an error is met, the answer
- * no longer depends on the elements, and the parse ends with the slice.
- */
-class Outline {
-  // The kept elements around the parser's position, from the root.
-  readonly #open: XmlElement[] = [];
-  #lookups: Partial<Record<Role, Lookup[]>> = {};
-  #depth = 0;
-  #errors = 0;
-  // The syndication root of the document and the elements kept below it, if it has one.
-  feed: KeptFeed | undefined;
-
-  /** The root of a document in a syndication format, whose format says what is kept below it. */
-  #root(tag: SaxesTagNS): XmlElement | undefined {
-    const format = FORMATS.find(({ root }) => hasName(tag, root));
-    if (format === undefined) {
-      return undefined;
-    }
-    const root = elementOf(tag, 'root');
-    this.feed = { root, format };
-    this.#lookups = lookupsOf(format);
-    return root;
-  }
-
-  /** An element that the reader looks up in `parent`, unless `parent` keeps it already as often as it may. */
-  #child(parent: XmlElement, tag: SaxesTagNS): XmlElement | undefined {
-    const lookup = this.#lookups[parent.role]?.find(({ name }) => hasName(tag, name));
-    if (lookup === undefined) {
-      return undefined;
-    }
-    const element = elementOf(tag, lookup.role);
-    const count = parent.counts.get(lookup) ?? 0;
-    if (count >= lookup.most || lookup.accepts?.(element) === false) {
-      return undefined;
-    }
-    parent.counts.set(lookup, count + 1);
-    parent.children.push(element);
-    return element;
-  }
-
-  /** The errors met, each element nested past the depth bound counted as one. */
-  get errors(): number {
-    return this.#errors;
-  }
-
-  fail(): void {
-    this.#errors += 1;
-  }
-
-  /** Keeps a syndication root, or an element that the reader looks up in a kept one. */
-  open(tag: SaxesTagNS): void {
-    this.#depth += 1;
-    if (this.#depth > MAX_FEED_DEPTH) {
-      this.fail();
-    }
-    // An element below one that is not kept is not kept either.
-    if (this.#depth !== this.#open.length + 1) {
-      return;
-    }
-    const parent = this.#open.at(-1);
-    const element = parent === undefined ? this.#root(tag) : this.#child(parent, tag);
-    if (element !== undefined) {
-      this.#open.push(element);
-    }
-  }
-
-  close(): void {
-    if (this.#depth === this.#open.length) {
-      this.#open.pop();
-    }
-    this.#depth -= 1;
-  }
-
-  /** Gives `chunk` to the kept field around it, if any, which gathers the text of everything it holds. */
-  gather(chunk: string): void {
-    const element = this.#open.at(-1);
-    if (element?.role === 'field') {
-      element.text.push(chunk);
-    }
-  }
-}
-
-/**
- * The outline of `text` (TRV-17): its syndication root and the elements kept below it,
- * and the number of errors that the parser met. The parser takes `text` a slice at a
- * time and stops after the slice of the first error, which settles the answer, so that a
- * document full of errors, or one nested past the depth bound, whose cost would grow with
- * the square of its depth, costs a slice or two.
- */
-export function outlineOf(text: string): Readonly<{ feed: KeptFeed | undefined; errors: number }> {
-  const parser = new SaxesParser({ xmlns: true });
-  const outline = new Outline();
-  const gather = (chunk: string): void => {
-    outline.gather(chunk);
-  };
-  parser.on('error', () => {
-    outline.fail();
-  });
-  parser.on('opentag', (tag: SaxesTagNS) => {
-    outline.open(tag);
-  });
-  parser.on('closetag', () => {
-    outline.close();
-  });
-  parser.on('text', gather);
-  parser.on('cdata', gather);
-  for (let start = 0; start < text.length && outline.errors === 0; start += PARSE_SLICE_CHARS) {
-    parser.write(text.slice(start, start + PARSE_SLICE_CHARS));
-  }
-  parser.close();
-  return { feed: outline.feed, errors: outline.errors };
 }
 
 /** The text of a body in the charset of its answer, else that of its XML declaration, else UTF-8; null when it is none. */
