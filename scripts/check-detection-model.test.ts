@@ -19,6 +19,8 @@ import type {
 } from '@/lib/language-model';
 
 const ROOT = path.join(import.meta.dirname, '..');
+// The command's file, by its full path, which Knip does not take for an import to resolve.
+const COMMAND = path.join(import.meta.dirname, 'check-detection-model.ts');
 const CALL: CallMetadata = {
   httpRequests: 1,
   tokens: 0,
@@ -261,11 +263,11 @@ type Outcome = Readonly<{ status: number | null; output: string }>;
  * (vitest.config.ts).
  */
 function runCommand(variables: Readonly<Record<string, string>>): Outcome {
-  const result = spawnSync(
-    'bun',
-    ['--no-env-file', '--conditions=react-server', 'scripts/check-detection-model.ts'],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ...variables } },
-  );
+  const result = spawnSync('bun', ['--no-env-file', '--conditions=react-server', COMMAND], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, ...variables },
+  });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
