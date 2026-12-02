@@ -585,10 +585,10 @@ describe('readResult', () => {
       let text = replaced(pasted(), '"covered_types":[', `"covered_types":[${deep},`);
       text = replaced(text, '"events":[', `"events":[${deep},`);
       text = replaced(text, '"limitations":[', `"stats":${deep},"limitations":[${deep},`);
-      // The deep list in place of the first event reads as an event without any member.
-      const none = { eventType: undefined, description: undefined, researchConfidence: undefined };
-      const empty = { publicDate: MISSING_DATE, sources: [], context: NO_CONTEXT };
-      const noEvent: ResearchEvent = { ...HUMILIATION_READ, ...none, ...empty };
+      // The deep list in front of the example's events reads as an event without any member.
+      const unset = { eventType: undefined, description: undefined, researchConfidence: undefined };
+      const defaulted = { publicDate: MISSING_DATE, sources: [], context: NO_CONTEXT };
+      const noEvent: ResearchEvent = { ...HUMILIATION_READ, ...unset, ...defaulted };
       const events = [noEvent, ...EXAMPLE_RESULT.events];
       const declaredLimitations = [undefined, ...EXAMPLE_RESULT.declaredLimitations];
       const warning: ReadResultWarning = { kind: 'unknown_fields', detail: 1 };
