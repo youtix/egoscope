@@ -155,6 +155,28 @@ async function nextDraftCheck(): Promise<void> {
   });
 }
 
+/**
+ * Lets a check that the banner started end, with all that follows it: its read of the
+ * drafts, which the device answers before a read that starts later, then the reload.
+ */
+async function checkEnded(): Promise<void> {
+  await act(async () => {
+    await hasUnsentDeviceDrafts();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  });
+}
+
+/** The server, which answers /api/health with `builds` in turn, one per contact. */
+function serverBuilds(...builds: readonly string[]): void {
+  const queue = [...builds];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => later(() => Response.json({ status: 'ok', version: queue.shift() }))),
+  );
+}
+
 describe('UpdateBanner', () => {
   let UpdateBanner: typeof Banner.UpdateBanner;
   let contactServer: typeof ServerContact.contactServer;
@@ -316,6 +338,7 @@ describe('UpdateBanner', () => {
 
     await draftSaved(drafts.accept);
     await nextDraftCheck();
+    await checkEnded();
 
     expect(reloaded).not.toHaveBeenCalled();
 
@@ -324,6 +347,80 @@ describe('UpdateBanner', () => {
     await vi.waitFor(() => {
       expect(reloaded).toHaveBeenCalledOnce();
     });
+  });
+
+  it('[IHM-03] [IHM-57] where no worker runs, waits for the server to answer to reload by itself after the draft is saved', async () => {
+    const user = userEvent.setup();
+    serverBuilds('dpl_build1', 'dpl_build2');
+    const drafts = draftServer();
+    await pasteDraftBeingSent(drafts.server);
+    render(<UpdateBanner />);
+    await act(async () => {
+      await contactServer();
+      await contactServer();
+    });
+    const reload = await screen.findByRole('button', { name: RELOAD });
+    pacedDraftChecks();
+    await user.click(reload);
+    await screen.findByText(WAITS_FOR_DRAFT);
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await act(async () => {
+      await contactServer();
+    });
+
+    await draftSaved(drafts.accept);
+    await nextDraftCheck();
+    await checkEnded();
+
+    expect(reloaded).not.toHaveBeenCalled();
+
+    serverBuilds('dpl_build2');
+    await act(async () => {
+      await contactServer();
+    });
+
+    await vi.waitFor(() => {
+      expect(reloaded).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('[IHM-03] [IHM-04] looks on the device for nothing, and reloads nothing, while no reload waits', async () => {
+    serverBuilds('dpl_build1', 'dpl_build2');
+    render(<UpdateBanner />);
+    await act(async () => {
+      await contactServer();
+      await contactServer();
+    });
+    await screen.findByRole('button', { name: RELOAD });
+    pacedDraftChecks();
+
+    await nextDraftCheck();
+    await nextDraftCheck();
+    await checkEnded();
+
+    expect(reloaded).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-03] offers no reload before the browser has registered the worker, though the server runs another build, and leaves the new version to the worker', async () => {
+    const registered = Promise.withResolvers<undefined>();
+    const registration = new FakeRegistration(null);
+    browserWorkers(registration, registered.promise);
+    serverBuilds('dpl_build1', 'dpl_build2');
+    render(<UpdateBanner />);
+
+    await act(async () => {
+      await contactServer();
+      await contactServer();
+    });
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    registered.resolve(undefined);
+    await waitFor(() => {
+      expect(registration.update).toHaveBeenCalledOnce();
+    });
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('stops watching for a new version once the page no longer shows the banner, even before the worker is registered', async () => {

@@ -1,7 +1,7 @@
 import { now } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
-import type { WorkerContract } from '@/lib/offline';
+import { copyEffect, inTurns, isKeptScreen, PAGE, screenToKeep } from './sw-copies';
 
 // The service worker of the installable app (TRV-21, TRV-22; module map section 3.1).
 // After each production build, next.config.ts bundles this file into /sw.js and starts it
@@ -9,7 +9,8 @@ import type { WorkerContract } from '@/lib/offline';
 // screen shows when the device has no connection and no copy of it. The offline page is
 // built here, a static page with no data, never a route. Beside them, it keeps a copy of
 // each screen that stays readable offline (module map section 3.3), as the network last
-// answered it to a signed-in owner, and nothing before login (IHM-57, CL-TRV-13).
+// answered it to a signed-in owner, and nothing before login (IHM-57, CL-TRV-13), by the
+// rules of sw-copies.ts.
 
 /** The static files of one build, which the worker precaches, and their version. */
 export type Shell = Readonly<{ version: string; files: readonly string[] }>;
@@ -57,29 +58,9 @@ const TITLE_SEPARATOR = ' · ';
 const HOME = '/';
 // The header of a copy that names the build whose static files it needs.
 const BUILD_HEADER = 'x-egoscope-build';
-// The answer of a screen whose object no longer exists, whose copy goes (CL-IHM-15).
-const NOT_FOUND = 404;
-// What the page shares with the worker, written out as its type says: a value of
-// @/lib/offline would bring React into this script, which a worker cannot run.
-const PAGE: WorkerContract = {
-  applyNewVersionMessage: 'apply-new-version',
-  refreshCopiesMessage: 'refresh-copies',
-  screenCopiesCache: 'egoscope-screens',
-  copiedAtHeader: 'x-egoscope-copied-at',
-};
-// The screens of module map section 3.3 whose Offline column says "cached" (IHM-57): Home,
-// the players and a player's page, a profile, a case, a backtest request, More and, in
-// Lot 2, an alert sheet. "new" is the static sibling of a player's identifier.
-const KEPT_SCREENS: readonly RegExp[] = [
-  /^\/$/u,
-  /^\/players$/u,
-  /^\/players\/(?!new$)[^/]+$/u,
-  /^\/players\/[^/]+\/profiles\/[^/]+$/u,
-  /^\/cases\/[^/]+$/u,
-  /^\/backtests\/[^/]+$/u,
-  /^\/more$/u,
-  /^\/alerts\/[^/]+$/u,
-];
+// How many copies the worker reloads at once as the page asks for all of them, each one a
+// whole screen that the server renders: the first seconds after an opening stay light.
+const COPY_RELOADS_AT_ONCE = 3;
 
 const OFFLINE_PAGE_STYLE = [
   'body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}',
@@ -107,12 +88,6 @@ function offlinePage(message: string): Response {
 }
 
 const shellCacheName = (shell: Shell): string => SHELL_CACHE_PREFIX + shell.version;
-
-/** Whether the screen at `url` stays readable offline from its copy (IHM-57). */
-const isKeptScreen = (url: string): boolean => {
-  const { pathname } = new URL(url);
-  return KEPT_SCREENS.some((screen) => screen.test(pathname));
-};
 
 /**
  * Puts the offline page and the build's static files in the build's cache. A file that an
@@ -170,23 +145,26 @@ type ScreenAnswer = Readonly<{ url: string; answer: Response }>;
 /**
  * Replaces the copy of the screen at `url` whole with the network's `answer` to the signed-in
  * owner, marked with its instant and its build; deletes it when the screen's object no
- * longer exists; and keeps it with its date for any other answer, a redirect to the login
- * page or a server error (IHM-57, IHM-59, DSN-33, CL-IHM-15, CL-DSN-18).
+ * longer exists or the screen is no longer kept; and keeps it with its date for any other
+ * answer, a redirect to the login page or a server error, before or inside the stream
+ * (IHM-57, IHM-59, DSN-33, CL-IHM-15, CL-DSN-18).
  */
 async function keepCopy(
   copies: ShellCache,
   shell: Shell,
   { url, answer }: ScreenAnswer,
 ): Promise<void> {
-  if (answer.ok) {
+  const html = await answer.text();
+  const { status, statusText } = answer;
+  const effect = copyEffect({ code: status, ok: answer.ok }, html);
+  if (effect === 'replace') {
     const headers = new Headers(answer.headers);
     headers.set(PAGE.copiedAtHeader, String(now()));
     headers.set(BUILD_HEADER, shell.version);
     // The copy answers its address alone, whatever headers ask for it.
     headers.delete('Vary');
-    const { status, statusText } = answer;
-    await copies.put(url, new Response(answer.body, { status, statusText, headers }));
-  } else if (answer.status === NOT_FOUND) {
+    await copies.put(url, new Response(html, { status, statusText, headers }));
+  } else if (effect === 'delete') {
     await copies.delete(url);
   }
 }
@@ -219,27 +197,45 @@ async function keptScreen(
 }
 
 /**
- * Reloads every copy from the network, as the page asks at each connection, and replaces
- * each whole; a copy whose screen no longer stays readable offline goes, and one that the
- * network cannot reach stays with its date (CL-IHM-15, CL-DSN-18).
+ * Loads the screen at `url` from the network as a document, without following a redirect,
+ * and keeps its copy as `keepCopy` says; without an answer, the copy stays with its date
+ * (CL-DSN-18).
+ */
+async function reloadCopy(
+  scope: WorkerScope,
+  shell: Shell,
+  { copies, url }: Readonly<{ copies: ShellCache; url: string }>,
+): Promise<void> {
+  try {
+    const answer = await scope.fetch(new Request(url, { redirect: 'manual' }));
+    await keepCopy(copies, shell, { url, answer });
+  } catch {
+    // No connection: the copy stays with its date.
+  }
+}
+
+/**
+ * Reloads every copy from the network, as the page asks at each connection, a few at a
+ * time, and replaces each whole; a copy whose screen no longer stays readable offline goes,
+ * and one that the network cannot reach stays with its date (CL-IHM-15, CL-DSN-18).
  */
 async function refreshCopies(scope: WorkerScope, shell: Shell): Promise<void> {
   const copies = await scope.caches.open(PAGE.screenCopiesCache);
   const requests = await copies.keys();
-  await Promise.all(
-    requests.map(async ({ url }) => {
-      if (!isKeptScreen(url)) {
-        await copies.delete(url);
-        return;
-      }
-      try {
-        const answer = await scope.fetch(new Request(url, { redirect: 'manual' }));
-        await keepCopy(copies, shell, { url, answer });
-      } catch {
-        // No connection: the copy stays with its date.
-      }
-    }),
-  );
+  const urls = requests.map(({ url }) => url);
+  await inTurns(urls, COPY_RELOADS_AT_ONCE, async (url) => {
+    await (isKeptScreen(url) ? reloadCopy(scope, shell, { copies, url }) : copies.delete(url));
+  });
+}
+
+/**
+ * Keeps a copy of the screen that the page moved to without loading a document, a move by
+ * its links, which reaches the worker as data of the screen and never as the screen itself
+ * (IHM-57, CA-TRV-38).
+ */
+async function keepScreen(scope: WorkerScope, shell: Shell, url: string): Promise<void> {
+  const copies = await scope.caches.open(PAGE.screenCopiesCache);
+  await reloadCopy(scope, shell, { copies, url });
 }
 
 /** A static file of the build from the cache, or from the network if the cache lost it. */
@@ -252,10 +248,10 @@ async function shellFile(scope: WorkerScope, shell: Shell, request: Request): Pr
  * Starts the worker in `scope`, its global scope, with the static files of its build
  * (TRV-21, TRV-22): it precaches them with the offline page as it installs, keeps a copy of
  * each screen that stays readable offline and answers it from there when the network does
- * not, reloading every copy when the page asks (IHM-57, CL-IHM-15), answers any other
- * screen that the network cannot reach with the offline page, and serves the static files
- * from the cache. Everything else goes to the network untouched. A new version waits until
- * the page applies it (`applyNewVersion` of `@/lib/offline`).
+ * not, reloading every copy, or the one of a screen that the page moved to, when the page
+ * asks (IHM-57, CL-IHM-15), answers any other screen that the network cannot reach with the
+ * offline page, and serves the static files from the cache. Everything else goes to the
+ * network untouched. A new version waits until the page applies it (`applyNewVersion` of `@/lib/offline`).
  */
 export function startServiceWorker(scope: WorkerScope, shell: Shell): void {
   const shellUrls = new Set(shell.files.map((file) => new URL(file, scope.location.origin).href));
@@ -278,6 +274,11 @@ export function startServiceWorker(scope: WorkerScope, shell: Shell): void {
       event.waitUntil(scope.skipWaiting());
     } else if (event.data === PAGE.refreshCopiesMessage) {
       event.waitUntil(refreshCopies(scope, shell));
+    } else {
+      const url = screenToKeep(scope.location.origin, event.data);
+      if (url !== null) {
+        event.waitUntil(keepScreen(scope, shell, url));
+      }
     }
   });
 }

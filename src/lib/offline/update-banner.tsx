@@ -6,6 +6,7 @@ import { hasUnsentDeviceDrafts } from '@/lib/device-drafts';
 import { Banner, Button } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { deviceMode } from './online-status';
 import { registerServiceWorker } from './register';
 import { reloadPage } from './reload';
 import { hasServerNewVersion, watchServerVersion } from './server-contact';
@@ -91,7 +92,7 @@ export function UpdateBanner(): ReactNode {
   };
   const retry = useEffectEvent(() => {
     // Offline, the draft cannot reach the server, and a reload without a worker would fail.
-    if (navigator.onLine) {
+    if (deviceMode() === 'online') {
       void reload();
     }
   });
