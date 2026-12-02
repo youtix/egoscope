@@ -1,11 +1,12 @@
 // A model-based scenario test of the scheduler (module map §4; TRV-28 to TRV-31, CA-TRV-09,
 // CA-TRV-10, CL-TRV-07, CL-TRV-08, CL-TRV-23): random sequences of steps on one test database
 // — time that passes across the schedule times, the margins and the 23- and 25-hour days of
-// the clock changes; passes at a tick, at an owner's request, at an opening of the app, and two
-// at once; handlers that succeed, fail, or stop after writing a cursor, by the budget or by a
-// cut; a ready guard that lets go, waits or throws; a task that becomes active; schedule times
-// that change. After each step the database must keep the invariants of those documents,
-// which a small model of the schedule and of the handlers' calls checks.
+// the clock changes; passes at a tick, at an owner's request, before a tick or beside one, at
+// an opening of the app, and two at once; handlers that succeed, fail, or stop at their first
+// call or after writing a cursor, by the budget or by a cut; a ready guard that lets go, waits
+// or throws; a task that becomes active; schedule times that change. After each step the
+// database must keep the invariants of those documents, which a small model of the schedule
+// and of the handlers' calls checks.
 import { and, asc, eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -48,11 +49,13 @@ const KEYS = ['purge', 'statistics-update', 'backup'] as const;
 // The statistics update at 15:00 and the backup, which becomes active, at 05:00 in Paris.
 const FIXED_TIMES = { 'statistics-update': ['15:00'], backup: ['05:00'] } as const;
 const RESULTS = { succeeds: 'succeeded', fails: 'failed', late: 'source_late' } as const;
-// What a handler does in a pass step: success weighs three times as much.
-const OUTCOMES = ['succeeds', 'succeeds', 'succeeds', 'fails', 'more', 'cut'] as const;
+// What a handler does in a pass step: success weighs three times as much; a cut stops the
+// function once the handler has written a cursor in the step, a stop at its first call.
+const OUTCOMES = ['succeeds', 'succeeds', 'succeeds', 'fails', 'more', 'cut', 'stops'] as const;
 // The calls of a pass step: a tick, twice as often as the others; an opening's check; two at
-// once; an owner's request, then the tick.
+// once; an owner's request, then the tick; and that request beside a tick, in both orders.
 const CALLS = [['tick'], ['opening'], ['tick', 'tick'], ['opening', 'tick'], ['request']] as const;
+const BESIDE = [['request', 'tick'] as const, ['tick', 'request'] as const];
 const ANSWERS = ['ready', 'ready', 'waits', 'throws'] as const;
 // From a task's next occurrence: at it, or just before, at or after the end of its margin, two
 // hours, or of the statistics update's cut-off plus the margin, seven hours.
@@ -129,7 +132,7 @@ function handlerOf(world: World, turn: Turn, key: Key) {
     const call: Call = { run: runId, cursor, returned: null };
     world.calls.push(call);
     const outcome = turn.step.outcomes[key];
-    if (outcome === 'cut' && turn.wrote.has(key)) {
+    if (outcome === 'stops' || (outcome === 'cut' && turn.wrote.has(key))) {
       turn.cut('cut');
       // The function stops: this call never returns, and its pass never ends.
       return new Promise<never>(() => undefined);
@@ -567,7 +570,7 @@ async function playScenario(env: Env, scenario: Scenario): Promise<void> {
 const anyOutcome = fc.constantFrom(...OUTCOMES);
 const anyPassStep = fc.record({
   kind: fc.constant('pass' as const),
-  calls: fc.constantFrom(CALLS[0], ...CALLS),
+  calls: fc.constantFrom(CALLS[0], ...CALLS, ...BESIDE),
   outcomes: fc.record({
     purge: anyOutcome,
     'statistics-update': fc.constantFrom(...OUTCOMES, 'late' as const),

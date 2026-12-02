@@ -1,5 +1,5 @@
 import { asc } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, journalEntries, schedulerLease, taskRuns } from '@/lib/db';
 import { getParams } from '@/lib/params';
@@ -14,7 +14,8 @@ import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
-const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 /** An instant of November 2026 in UTC, by its day, its hour and its minute. */
 const nov = (day: number, hour: number, minute = 0) =>
   toEpochMs(Date.UTC(2026, 10, day, hour, minute));
@@ -208,6 +209,186 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           messageParams: { task: 'purge', trigger: 'scheduled' },
         },
         { messageKey: 'incident_closed', messageParams: { incident: { kind: 'task_not_run' } } },
+      ],
+    });
+  });
+
+  it('[TRV-30] [CA-TRV-09] [CL-TRV-07] [CL-TRV-08] resumes the cut runs of a chained task and of the statistics update as their catch-up runs, with their parent run and their competition day', async () => {
+    const { execute } = await load();
+    const calls: { task: string; cursor: string | null }[] = [];
+    const resumable = (task: ScheduledTask): ScheduledTask => ({
+      ...task,
+      run: async ({ cursor }) => {
+        calls.push({ task: task.key, cursor });
+        return answer({ kind: 'done', result: 'succeeded' } as const)();
+      },
+    });
+    // Detection, chained to the news collection, which succeeded at 03:01 UTC.
+    const chained = { kind: 'chained', after: ['news-collection'] } as const;
+    const detection = resumable({ ...purge, key: 'detection', schedules: [chained] });
+    const [collection] = await db
+      .insert(taskRuns)
+      .values({
+        taskKey: 'news-collection',
+        trigger: 'scheduled',
+        dueAt: new Date(nov(25, 3)),
+        startedAt: new Date(nov(25, 3)),
+        finishedAt: new Date(nov(25, 3, 1)),
+        result: 'succeeded',
+        passId: PASS,
+      })
+      .returning();
+    // Each run wrote its cursor, then its function stopped: detection, due at the
+    // collection's end, at 03:02; the day's statistics update, which began its work, at 14:04.
+    const cut = { trigger: 'scheduled', passId: PASS } as const;
+    await db.insert(taskRuns).values([
+      {
+        ...cut,
+        taskKey: 'detection',
+        dueAt: new Date(nov(25, 3, 1)),
+        startedAt: new Date(nov(25, 3, 1)),
+        progressAt: new Date(nov(25, 3, 2)),
+        parentRunId: collection?.id,
+        cursor: 'd',
+      },
+      {
+        ...cut,
+        taskKey: 'statistics-update',
+        dueAt: new Date(nov(25, 14)),
+        startedAt: new Date(nov(25, 14)),
+        progressAt: new Date(nov(25, 14, 4)),
+        competitionDayOn: '2026-11-24',
+        cursor: 's',
+      },
+    ]);
+    // No pass comes before 21:05, past detection's margin and the update's cut-off plus its margin.
+    const restore = installFakeClock(fixedClock(nov(25, 21, 5)));
+    try {
+      await execute(db, [detection, resumable(statisticsUpdate)]);
+    } finally {
+      restore();
+    }
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    const resumptions = runs.slice(3);
+    expect({
+      calls,
+      misses: entries.flatMap(({ messageKey, messageParams }) =>
+        messageKey === 'task_run_missed' ? [messageParams] : [],
+      ),
+      resumptions: resumptions.map((run) => ({
+        taskKey: run.taskKey,
+        trigger: run.trigger,
+        dueAt: run.dueAt,
+        startedAt: run.startedAt,
+        passId: run.passId,
+        parentRunId: run.parentRunId,
+        competitionDayOn: run.competitionDayOn,
+        cursor: run.cursor,
+        result: run.result,
+      })),
+    }).toStrictEqual({
+      calls: [
+        { task: 'detection', cursor: 'd' },
+        { task: 'statistics-update', cursor: 's' },
+      ],
+      misses: [
+        { task: 'detection', dueAt: nov(25, 3, 1) },
+        { task: 'statistics-update', dueAt: nov(25, 14) },
+      ],
+      resumptions: [
+        {
+          taskKey: 'detection',
+          trigger: 'scheduled',
+          dueAt: new Date(nov(25, 3, 1)),
+          startedAt: new Date(nov(25, 21, 5)),
+          passId: PASS,
+          parentRunId: collection?.id,
+          competitionDayOn: null,
+          cursor: 'd',
+          result: 'succeeded',
+        },
+        {
+          taskKey: 'statistics-update',
+          trigger: 'scheduled',
+          dueAt: new Date(nov(25, 14)),
+          startedAt: new Date(nov(25, 21, 5)),
+          passId: PASS,
+          parentRunId: null,
+          competitionDayOn: '2026-11-24',
+          cursor: 's',
+          result: 'succeeded',
+        },
+      ],
+    });
+  });
+
+  it('[TRV-31] [CL-TRV-08] starts in the same pass, under its id, the catch-up run of an occurrence that the end of the pass finds missed while budget remains', async () => {
+    const { execute } = await load();
+    const passAt = nov(25, 4, 59);
+    const clock = fixedClock(passAt);
+    onTestFinished(installFakeClock(clock));
+    // The day's purge failed, and its margin ends at 05:00 UTC, during the pass of 04:59 and
+    // after the purge's turn in it.
+    await db.insert(taskRuns).values({
+      taskKey: 'purge',
+      trigger: 'scheduled',
+      dueAt: new Date(nov(25, 3)),
+      startedAt: new Date(nov(25, 3)),
+      finishedAt: new Date(nov(25, 3, 1)),
+      result: 'failed',
+      passId: PASS,
+    });
+    // A link check due at 04:59 until it has run, whose run lasts two minutes.
+    let isDue = true;
+    const slow: ScheduledTask = {
+      key: 'link-check',
+      schedules: [{ kind: 'computed', nextDueAt: async () => answer(isDue ? passAt : null)() }],
+      run: async () => {
+        isDue = false;
+        clock.advance(2 * MINUTE);
+        return answer({ kind: 'done', result: 'succeeded' } as const)();
+      },
+    };
+    const pass = await execute(db, [slow, purge]);
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    const passId = runs[1]?.passId;
+    expect({
+      pass,
+      runs: runs.slice(1).map(({ taskKey, dueAt, startedAt, passId: id, result }) => ({
+        taskKey,
+        dueAt,
+        startedAt,
+        passId: id,
+        result,
+      })),
+      journal: entries.map(({ messageKey }) => messageKey),
+    }).toStrictEqual({
+      pass: { ok: true, passId },
+      runs: [
+        {
+          taskKey: 'link-check',
+          dueAt: new Date(passAt),
+          startedAt: new Date(passAt),
+          passId,
+          result: 'succeeded',
+        },
+        // The catch-up run, due at the missed occurrence.
+        {
+          taskKey: 'purge',
+          dueAt: new Date(nov(25, 3)),
+          startedAt: new Date(nov(25, 5, 1)),
+          passId,
+          result: 'succeeded',
+        },
+      ],
+      journal: [
+        'task_run_succeeded',
+        'task_run_missed',
+        'incident_opened',
+        'task_run_succeeded',
+        'incident_closed',
       ],
     });
   });
