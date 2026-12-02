@@ -45,7 +45,9 @@ function periodStartingOn(day: IsoDate, quietHours: TimeRange, zone: string): Qu
  * read in the owner's zone, start included and end excluded (CL-TEL-22); a range across
  * midnight is one period; equal start and end mean no quiet hours. Each bound is the instant
  * of its wall-clock time on its day, so a period lasts an hour more or less across a clock
- * change, and a bound that the change skips moves to the end of the gap (TRV-70).
+ * change, and a bound that the change skips moves to the end of the gap (TRV-70). A bound
+ * that the change repeats takes its first occurrence: on the night clocks go back, quiet
+ * hours that end inside the repeated hour end the first time the clock reads their end.
  */
 export function quietPeriodAt(
   at: EpochMs,

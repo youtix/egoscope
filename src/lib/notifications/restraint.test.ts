@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
+import { notificationMessages } from '@/lib/db';
 import { localOccurrenceInstant, toEpochMs, toIsoDate, toZoned } from '@/lib/time';
 
 import {
@@ -28,6 +29,9 @@ type Fact = Readonly<{
   createdAt: EpochMs;
 }>;
 type Message = Readonly<{ id: number; kind: Kind; isUrgent: boolean }>;
+
+// Every kind of message, as the schema checks it.
+const KINDS: readonly Kind[] = notificationMessages.kind.enumValues;
 
 const PARIS = 'Europe/Paris';
 const NEW_YORK = 'America/New_York';
@@ -153,6 +157,15 @@ describe('quietPeriodAt', () => {
     });
   });
 
+  it('[TEL-20] [TRV-70] ends the first time the clock reads the end when the clock change repeats it', () => {
+    const range: TimeRange = { start: '23:00', end: '02:30' };
+    expect(quietPeriodAt(at('2026-10-24', '22:00', UTC), range, PARIS)).toStrictEqual({
+      start: at('2026-10-24', '21:00', UTC),
+      end: at('2026-10-25', '00:30', UTC),
+    });
+    expect(quietPeriodAt(at('2026-10-25', '01:15', UTC), range, PARIS)).toBeUndefined();
+  });
+
   // Zones whose offsets and clock changes are whole hours, each with the dates of its 2026
   // changes, so that a range of whole hours can be checked against the wall clock.
   const zonesAndChanges = fc.constantFrom(
@@ -228,20 +241,8 @@ describe('isUrgent', () => {
   });
 
   it('[TEL-21] [CL-TEL-18] makes urgent only requests, deadline changes, reminders, alerts and their updates', () => {
-    const kinds: readonly Kind[] = [
-      'backtest_request_to_do',
-      'deadline_changed',
-      'deadline_reminder',
-      'alert',
-      'alert_update',
-      'tracked_game_result',
-      'new_type_proposal',
-      'incident_start',
-      'test_message',
-      'pass_digest',
-      'catch_up',
-    ];
-    expect(kinds.filter((kind) => isUrgent({ ...alert, kind }, on))).toStrictEqual([
+    expect(KINDS).toHaveLength(18);
+    expect(KINDS.filter((kind) => isUrgent({ ...alert, kind }, on))).toStrictEqual([
       'backtest_request_to_do',
       'deadline_changed',
       'deadline_reminder',
@@ -327,6 +328,27 @@ describe('groupPass', () => {
     expect(ids(grouping.digest)).toStrictEqual([1, 2, 3]);
   });
 
+  it('[TEL-19] [CL-TEL-11] groups alert updates like the other messages and never counts them as alerts', () => {
+    const updates = [
+      message(1, 'alert'),
+      message(2, 'alert_update'),
+      message(3, 'alert'),
+      message(4, 'alert_update'),
+    ];
+    const twoAndTwo = groupPass(updates, ALERT_THRESHOLD);
+    expect(ids(twoAndTwo.alone)).toStrictEqual([1, 3]);
+    expect(ids(twoAndTwo.digest)).toStrictEqual([2, 4]);
+    const threeAndOne = [
+      message(1, 'alert'),
+      message(2, 'alert'),
+      message(3, 'alert_update'),
+      message(4, 'alert'),
+    ];
+    const grouping = groupPass(threeAndOne, ALERT_THRESHOLD);
+    expect(ids(grouping.alone)).toStrictEqual([1, 2, 3, 4]);
+    expect(ids(grouping.digest)).toStrictEqual([]);
+  });
+
   it('[TEL-19] lets a single other message leave alone', () => {
     const pass = [message(1, 'alert'), message(2, 'tracked_game_result'), message(3, 'alert')];
     const grouping = groupPass(pass, ALERT_THRESHOLD);
@@ -357,6 +379,23 @@ describe('digestLines', () => {
     ];
     const lines = digestLines(facts, MAX_DETAILED + 1);
     expect(ids(lines.detailed)).toStrictEqual([8, 7, 6, 5, 4, 10, 3, 2, 9, 11, 1]);
+    expect(lines.moreCount).toBe(0);
+  });
+
+  it('[TEL-19] [CL-TEL-11] orders the kinds that share a rank by the nearest game, then creation, as one kind', () => {
+    const facts = [
+      fact(1, 'incident_start', { createdMinute: 4 }),
+      fact(2, 'alert', { tipOff: '02:00', createdMinute: 1 }),
+      fact(3, 'backtest_request_to_do', { tipOff: '03:00', createdMinute: 1 }),
+      fact(4, 'incident_reminder', { createdMinute: 3 }),
+      fact(5, 'deadline_changed', { tipOff: '01:00', createdMinute: 3 }),
+      fact(6, 'alert_update', { tipOff: '01:00', createdMinute: 2 }),
+      fact(7, 'incident_end', { createdMinute: 1 }),
+      fact(8, 'deadline_reminder', { tipOff: '02:00', createdMinute: 2 }),
+      fact(9, 'export_reminder', { createdMinute: 2 }),
+    ];
+    const lines = digestLines(facts, MAX_DETAILED);
+    expect(ids(lines.detailed)).toStrictEqual([6, 2, 5, 8, 3, 7, 9, 4, 1]);
     expect(lines.moreCount).toBe(0);
   });
 
@@ -394,22 +433,11 @@ describe('digestLines', () => {
 
 describe('the daily cap', () => {
   it('[TEL-22] [CL-TEL-07] counts every sent message once, a digest and the test message too, never the link confirmation nor the cap message', () => {
-    const sent: readonly Kind[] = [
-      'pass_digest',
-      'alert',
-      'test_message',
+    expect(KINDS.filter((kind) => !isCountedTowardCap(kind))).toStrictEqual([
       'link_confirmation',
-      'catch_up',
       'daily_cap_reached',
-      'chat_unlinked_notice',
-    ];
-    expect(sent.filter((kind) => isCountedTowardCap(kind))).toStrictEqual([
-      'pass_digest',
-      'alert',
-      'test_message',
-      'catch_up',
-      'chat_unlinked_notice',
     ]);
+    expect(KINDS.filter((kind) => isCountedTowardCap(kind))).toHaveLength(16);
   });
 
   it('[TEL-22] [CL-TEL-07] sends below the cap, then the cap message once, then nothing, urgent ones included', () => {
@@ -510,5 +538,22 @@ describe('catchUpDueAt', () => {
     expect(catchUpDueAt(state, night)).toBe(releaseAt(night.now, NIGHT, PARIS));
     const success = { ...state, lastSuccessAt: at('2026-01-15', '02:00') };
     expect(catchUpDueAt(success, { ...night, now: at('2026-01-15', '02:01') })).toBe(end);
+  });
+
+  it('[TEL-36] [CL-TEL-12] [TEL-20] waits for the end of quiet hours when it fell due just before they began', () => {
+    const atStart = { ...context, now: at('2026-01-14', '23:00') };
+    const end = at('2026-01-15', '08:00');
+    const succeededBefore = {
+      createdAt: at('2026-01-14', '21:00'),
+      lastFailureAt: at('2026-01-14', '22:00'),
+      lastSuccessAt: at('2026-01-14', '22:59'),
+    };
+    expect(catchUpDueAt(succeededBefore, atStart)).toBe(end);
+    const neverFailed = {
+      createdAt: at('2026-01-14', '22:58'),
+      lastFailureAt: undefined,
+      lastSuccessAt: undefined,
+    };
+    expect(catchUpDueAt(neverFailed, atStart)).toBe(end);
   });
 });
