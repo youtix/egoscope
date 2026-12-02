@@ -378,9 +378,10 @@ describe('digestLines', () => {
       fact(8, 'alert', { tipOff: '02:00', createdMinute: 9 }),
       fact(9, 'export_reminder'),
       fact(11, 'incident_end'),
+      fact(12, 'tracked_game_result', { createdMinute: 3 }),
     ];
-    const lines = digestLines(facts, MAX_DETAILED + 1);
-    expect(ids(lines.detailed)).toStrictEqual([8, 7, 6, 5, 4, 10, 3, 2, 9, 11, 1]);
+    const lines = digestLines(facts, MAX_DETAILED + 2);
+    expect(ids(lines.detailed)).toStrictEqual([8, 7, 6, 5, 4, 10, 3, 12, 2, 9, 11, 1]);
     expect(lines.moreCount).toBe(0);
   });
 
