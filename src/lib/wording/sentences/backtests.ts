@@ -9,5 +9,13 @@ export const backtestsSentences = {
   noRequestPossible:
     'To request a backtest, first validate an event type that research can look for. Types derived from the calendar need no backtest.',
 
+  // Why "Request a backtest" created nothing on a player's page: "Fill gaps" found every
+  // research type covered up to today, and offers "Redo" (CL-BKT-05 rule 6); or his first
+  // NBA game comes after today, which leaves an initial request or a full redo no day to
+  // research (BKT-08, CL-BKT-10)
+  coverageComplete: 'Coverage is complete up to today. Redo the backtest instead?',
+  careerNotStarted:
+    "The player's first NBA game comes after today, so there is nothing to research yet.",
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
