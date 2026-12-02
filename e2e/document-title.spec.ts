@@ -131,13 +131,14 @@ test.describe('the title of the documents', () => {
     const texts = await links.allInnerTexts();
     const names = texts.map((text) => text.trim().split(/\s/u, 1)[0] ?? '');
     const hrefs = await addressesOf(links);
+    const entries = names.map((name, index) => ({ name, href: hrefs[index] ?? '' }));
     // From Home, to each other entry, then back to Home.
-    const moves = names.map((_name, index) => (index + 1) % names.length);
+    const moves = [...entries.slice(1), ...entries.slice(0, 1)];
 
     expect(moves.length).toBeGreaterThan(1);
-    for (const index of moves) {
-      await navigation.getByRole('link', { name: names[index] }).click();
-      await expect(page).toHaveURL(hrefs[index] ?? '');
+    for (const { name, href } of moves) {
+      await navigation.getByRole('link', { name }).click();
+      await expect(page).toHaveURL(href);
       await expect(page).toHaveTitle(TITLE);
     }
     expect(await gaps()).toStrictEqual([]);
