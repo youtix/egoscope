@@ -95,6 +95,25 @@ describe('casePlace', () => {
     });
   });
 
+  it('[SUI-06] [SUI-17] [SUI-25] [CL-SUI-08] counts a case with a late forecast by its post-tip-off decision, then by its recording after tip-off, never in the late-forecast part', () => {
+    const late = { frozenForecast: { state: 'late', forecast: FORECAST } } as const;
+    const enteredAfter = [{ effect: 'entry', decidedAt: AFTER }] as const;
+    expect(placeOf({ ...late, allEventsDismissedAt: BEFORE })).toBeNull();
+    expect(placeOf({ ...late, decisions: enteredAfter })).toStrictEqual({
+      kind: 'entry',
+      gap: MEASURED_GAP,
+    });
+    expect(placeOf({ ...late, allEventsDismissedAt: AFTER })).toStrictEqual({
+      kind: 'exit',
+      gap: MEASURED_GAP,
+    });
+    expect(kindOf({ ...late, createdAt: AFTER, decisions: enteredAfter })).toBe('entry');
+    expect(placeOf({ ...late, createdAt: START })).toStrictEqual({
+      kind: 'recorded_after_tip_off',
+      gap: MEASURED_GAP,
+    });
+  });
+
   it('[SUI-25] [SUI-06] counts a case created at or after tip-off among the cases recorded after it, whatever its status', () => {
     expect(placeOf({ createdAt: START })).toStrictEqual({
       kind: 'recorded_after_tip_off',

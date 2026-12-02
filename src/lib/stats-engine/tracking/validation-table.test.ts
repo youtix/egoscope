@@ -114,11 +114,13 @@ function trackedCase(caseId: number, overrides: Partial<TableTrackedCase> = {}):
   };
 }
 
+const TREND = frozen({ source: 'general_trend' });
+
 /** A measured case with a gap of 1, against a late forecast of an increase of 1. */
-function lateCase(caseId: number): TableTrackedCase {
+function lateCase(caseId: number, overrides: Partial<Forecast> = {}): TableTrackedCase {
   return trackedCase(caseId, {
     outcome: measured(1),
-    frozenForecast: frozen({ announcedMeanGap: 1 }, 'late'),
+    frozenForecast: frozen({ announcedMeanGap: 1, ...overrides }, 'late'),
   });
 }
 
@@ -191,14 +193,19 @@ function touchedOf({ count, meanGapInForecastDirection: meanGap }: TouchedCount)
   return [count, ...(summaryOf(meanGap) ?? [null, null])];
 }
 
-/** Every case a row counts, in its testing set, its late part or its separate counts. */
-function totalOf({ categoryCounts, latePart, separateCounts }: ValidationRow): number {
+/** How many cases a row counts in its testing set, its late part and each separate count. */
+function placesOf({ categoryCounts, latePart, separateCounts }: ValidationRow): number[] {
   const { exit, entry, measuredGameChange, ...apart } = separateCounts;
   return [
     ...[categoryCounts, latePart.categoryCounts].map((item) => item.withForecast + item.noForecast),
     ...Object.values(apart),
     ...[exit, entry, measuredGameChange].map(({ count }) => count),
-  ].reduce((total, count) => total + count, 0);
+  ];
+}
+
+/** Every case a row counts, in its testing set, its late part or its separate counts. */
+function totalOf(row: ValidationRow): number {
+  return placesOf(row).reduce((total, count) => total + count, 0);
 }
 
 describe('validationRows', () => {
@@ -263,37 +270,33 @@ describe('validationRows', () => {
     ]);
   });
 
-  it('[SUI-24] [SUI-25] [CL-DET-09] counts each case in one place of its row: the testing set, the late-forecast part or a separate count', () => {
+  it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [SUI-28] [CL-DET-09] counts each case in one place of its row and of the sub-row of its frozen or late forecast, a late-forecast case touched or recorded after tip-off in its separate count', () => {
     const rows = tableOf({
       trackedCases: [
         trackedCase(1),
-        lateCase(2),
-        trackedCase(3, { createdAt: START }),
-        trackedCase(4, { outcome: excluded() }),
-        trackedCase(5, { outcome: NOT_MEASURABLE }),
+        lateCase(2, { level: 'probable' }),
+        { ...lateCase(3, { source: 'general_trend' }), createdAt: START },
+        trackedCase(4, { outcome: excluded(), frozenForecast: TREND }),
+        trackedCase(5, { outcome: NOT_MEASURABLE, frozenForecast: null }),
         trackedCase(6, { outcome: PENDING }),
-        trackedCase(7, decidedAfterTipOff('exit')),
+        trackedCase(7, { ...decidedAfterTipOff('exit'), frozenForecast: TREND }),
         trackedCase(8, { allEventsDismissedAt: AFTER }),
         trackedCase(9, { allEventsDismissedAt: BEFORE }),
-        trackedCase(10, decidedAfterTipOff('entry')),
+        { ...lateCase(10, { level: 'probable' }), ...decidedAfterTipOff('entry') },
         trackedCase(11, decidedAfterTipOff('measured_game_change')),
       ],
     });
-    const { categoryCounts, latePart, separateCounts: counts } = rowAt(rows, PAIR_AX);
-    expect({
-      testing: categoryCounts.withForecast,
-      late: latePart.categoryCounts.withForecast,
-      apart: [
-        counts.recordedAfterTipOff,
-        counts.excluded,
-        counts.notMeasurable,
-        counts.awaitingGame,
-      ],
-      touched: [counts.exit.count, counts.entry.count, counts.measuredGameChange.count],
-    }).toStrictEqual({ testing: 1, late: 1, apart: [1, 1, 1, 1], touched: [2, 1, 1] });
+    // Testing set, late part, recorded after tip-off, excluded, not measurable, awaiting its
+    // game, exit, entry, measured game change. Case 5 has no forecast, hence no sub-row.
+    expect([PAIR_AX, ...SUBROWS].map((key) => placesOf(rowAt(rows, key)))).toStrictEqual([
+      [1, 1, 1, 1, 1, 1, 2, 1, 1],
+      [0, 1, 0, 0, 0, 0, 0, 1, 0],
+      [1, 0, 0, 0, 0, 1, 1, 0, 1],
+      [0, 0, 1, 1, 0, 0, 1, 0, 0],
+    ]);
   });
 
-  it('[SUI-24] [CL-SUI-02] sets each row beside the current mean gap of its valid historical cases, every one for the overall row and none for a sub-row', () => {
+  it('[SUI-23] [SUI-24] [CL-SUI-02] sets each row beside the current mean gap of its valid historical cases, every one for the overall row and none for a sub-row, and gives no row to a pair with only historical cases', () => {
     const rows = tableOf({
       trackedCases: [trackedCase(1), trackedCase(2, { playerId: PLAYER_B })],
       historicalCases: [
@@ -322,6 +325,8 @@ describe('validationRows', () => {
       // Player C, without a historical case, and the three sub-rows.
       ...Array.from({ length: 4 }, () => null),
     ]);
+    // Case 102 is the one case of player A and type Y, and it is historical.
+    expect(rows.map((row) => keyOf(row))).not.toContain(pair(PLAYER_A, TYPE_Y));
   });
 
   it('[SUI-24] [CL-STA-09] sums the historical cases in the order of their measured games, to the bit, whatever the input order', () => {
@@ -340,12 +345,14 @@ describe('validationRows', () => {
     ).toStrictEqual([mean, mean]);
   });
 
-  it('[SUI-25] [CL-SUI-08] assesses the late-forecast part of each row apart from its testing set, at the same minimum', () => {
+  it('[SUI-06] [SUI-17] [SUI-25] [CL-SUI-08] assesses the late-forecast part of each row apart from its testing set, at the same minimum, without its cases touched or recorded after tip-off', () => {
     const rows = tableOf({
       trackedCases: [
         ...Array.from({ length: MINIMUM }, (_, index) => lateCase(index + 1)),
         { ...lateCase(MINIMUM + 1), playerId: PLAYER_B },
         trackedCase(MINIMUM + 2, { outcome: measured(0.1) }),
+        { ...lateCase(MINIMUM + 3), ...decidedAfterTipOff('exit'), playerId: PLAYER_B },
+        { ...lateCase(MINIMUM + 4), createdAt: START, playerId: PLAYER_B },
       ],
     });
     expect(
@@ -454,21 +461,17 @@ const removedCases = fc
       trackedCase(1000 + index, { ...seed, allEventsDismissedAt: BEFORE }),
     ),
   );
-const regroupingExits = fc.array(
-  fc.record({
-    playerEventId: fc.integer({ min: 1, max: 5 }),
-    playerId,
-    eventTypeId,
-    overallSubrow: fc.constantFrom(null, ...OVERALL_SUBROW_KINDS),
-    gapInForecastDirection: fc.option(gapArbitrary, { nil: null }),
-  }),
-  { maxLength: 8, size: 'max' },
-);
+const exitSeed = fc.record({
+  playerEventId: fc.integer({ min: 1, max: 5 }),
+  playerId,
+  eventTypeId,
+  overallSubrow: fc.constantFrom(null, ...OVERALL_SUBROW_KINDS),
+  gapInForecastDirection: fc.option(gapArbitrary, { nil: null }),
+});
+const regroupingExits = fc.array(exitSeed, { maxLength: 8, size: 'max' });
+const historicalSeed = fc.record({ playerId, eventTypeId, normalizedGap: gapArbitrary });
 const historicalCases = fc
-  .array(fc.record({ playerId, eventTypeId, normalizedGap: gapArbitrary }), {
-    maxLength: 10,
-    size: 'max',
-  })
+  .array(historicalSeed, { maxLength: 10, size: 'max' })
   .map((seeds) => seeds.map((seed, index) => historicalCase(index + 1, seed)));
 const tableInput = fc.record({ trackedCases, regroupingExits, historicalCases });
 const permutedInput = tableInput.chain((input) =>
@@ -508,26 +511,32 @@ function areConsistent(rows: readonly ValidationRow[]): boolean {
   );
 }
 
-/** The tracked cases that show, and the regrouping exits. */
-function shownCount(input: Pick<ValidationTableInput, 'trackedCases' | 'regroupingExits'>): number {
-  const removed = input.trackedCases.filter(
-    ({ allEventsDismissedAt }) => allEventsDismissedAt === BEFORE,
-  );
-  return input.trackedCases.length - removed.length + input.regroupingExits.length;
+/** How many tracked cases show, with the regrouping exits, then how many of them have a sub-row. */
+function shownCounts({
+  trackedCases: cases,
+  regroupingExits: exits,
+}: Pick<ValidationTableInput, 'trackedCases' | 'regroupingExits'>): readonly [number, number] {
+  const shown = cases.filter(({ allEventsDismissedAt }) => allEventsDismissedAt !== BEFORE);
+  const inSubrow = [
+    ...shown.filter(({ frozenForecast }) => frozenForecast !== null),
+    ...exits.filter(({ overallSubrow }) => overallSubrow !== null),
+  ];
+  return [shown.length + exits.length, inSubrow.length];
 }
 
 describe('validationRows, for any table', () => {
-  it('[SUI-23] [SUI-24] [SUI-25] adds up every row, its categories and its counts, and splits the overall row exactly by type, player and pair', () => {
+  it('[SUI-23] [SUI-24] [SUI-25] [SUI-28] adds up every row, its categories and its counts, splits the overall row exactly by type, player and pair, and its cases with a forecast or a sub-row by sub-row', () => {
     fc.assert(
       fc.property(tableInput, (input) => {
         const rows = tableOf(input);
-        const total = shownCount(input);
+        const [total, inSubrow] = shownCounts(input);
         expect([
           totalOf(rowAt(rows, 'overall')),
           scopeTotal(rows, 'type'),
           scopeTotal(rows, 'player'),
           scopeTotal(rows, 'player_type_pair'),
-        ]).toStrictEqual([total, total, total, total]);
+          scopeTotal(rows, 'overall_subrow'),
+        ]).toStrictEqual([total, total, total, total, inSubrow]);
         expect(areConsistent(rows)).toBe(true);
       }),
     );
