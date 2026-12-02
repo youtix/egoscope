@@ -105,7 +105,7 @@ async function storeCoverage(
  */
 async function journalHeldBack(
   tx: Transaction,
-  { answer, fetchedAt }: SeasonGamesIngestion,
+  { answer, fetchedAt, taskRunId }: SeasonGamesIngestion,
 ): Promise<void> {
   for (const row of answer.heldBack) {
     await record(tx, {
@@ -113,6 +113,7 @@ async function journalHeldBack(
       params: { status: row.status.slice(0, MAX_STATUS_LENGTH) },
       occurredAt: fetchedAt,
       technicalDetails: { sourceGameRef: row.game },
+      ...(taskRunId !== undefined && { taskRunId }),
     });
   }
 }
