@@ -78,7 +78,11 @@ function baselineValuesOf(baseline: EvaluatedCase['baseline']) {
   };
 }
 
-/** The columns of the case `evaluated`, as its row holds them (SEN-07 to SEN-17, CL-SEN-05). */
+/**
+ * The columns of the case `evaluated`, as its row holds them (SEN-07 to SEN-17, CL-SEN-05),
+ * with the status its automatic rules give it when a manual decision rules it, which the
+ * trend's check reads (SEN-27, CL-SEN-12).
+ */
 function valuesOf(evaluated: EvaluatedCase): CaseValues {
   const { referenceInstantAt } = evaluated;
   return {
@@ -98,6 +102,7 @@ function valuesOf(evaluated: EvaluatedCase): CaseValues {
     gapStatus: evaluated.gapStatus,
     opponentStrengthNotEvaluable: evaluated.opponentStrengthNotEvaluable,
     stakesNotEvaluable: evaluated.stakesNotEvaluable,
+    statusWithoutDecision: evaluated.statusWithoutDecision,
   };
 }
 

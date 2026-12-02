@@ -20,6 +20,7 @@ import {
   CASE_STATUS_REASONS,
   CASE_STATUSES,
   cases,
+  DECIDED_STATUSES,
   GAP_STATUSES,
   VERDICT_CHANGE_CAUSES,
 } from './sensitivity';
@@ -50,11 +51,6 @@ const REINSTATEMENT_REASONS = [
   'incorrect_context_indication',
   'criterion_unsuited_to_case',
 ] as const;
-// The status a manual decision leaves: a measured case or an excluded one (SEN-17).
-const DECIDED_STATUSES = [
-  'measured',
-  'excluded',
-] as const satisfies readonly (typeof CASE_STATUSES)[number][];
 
 /**
  * The doubtful-case criteria that apply to an excluded case, each with its triggering

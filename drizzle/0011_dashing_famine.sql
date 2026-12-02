@@ -1,0 +1,3 @@
+ALTER TABLE "cases" ADD COLUMN "status_without_decision" text;--> statement-breakpoint
+ALTER TABLE "cases" ADD CONSTRAINT "cases_status_without_decision_check" CHECK ("cases"."status_without_decision" IN ('measured', 'excluded'));--> statement-breakpoint
+ALTER TABLE "cases" ADD CONSTRAINT "cases_decided_status_check" CHECK ("cases"."status_without_decision" IS NULL OR "cases"."status" IN ('measured', 'excluded'));

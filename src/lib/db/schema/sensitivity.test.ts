@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, ne, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
@@ -44,6 +44,7 @@ const COLUMNS = [
   'cases.stakes_not_evaluable boolean NOT NULL DEFAULT false',
   'cases.computed_at timestamp with time zone NOT NULL DEFAULT now()',
   'cases.row_version integer NOT NULL DEFAULT 1',
+  'cases.status_without_decision text',
 ];
 
 // Its indexes, the primary key and the unique ones included, in the words of the catalog.
@@ -92,6 +93,8 @@ const MEASURED = {
   normalizedGap: 0.7096774193548387,
   gapStatus: 'final',
 } as const;
+// The same case excluded.
+const EXCLUDED = { ...MEASURED, status: 'excluded' } as const;
 // A case that cannot be measured, its walk having reached no game.
 const NOT_MEASURABLE = {
   ...AWAITING,
@@ -320,6 +323,60 @@ describe('the cases table', { timeout: 60_000 }, () => {
       'measurement',
     ],
   ] as const)('[SEN-07] [CL-SEN-05] refuses a case %s', async (_case, aCase, check) => {
+    const insert = db.insert(cases).values(aCase);
+
+    await expect(insert).rejects.toMatchObject(violationOf(`cases_${check}_check`));
+  });
+
+  it('[SEN-17] [CL-SEN-12] stores a case that no decision rules on every status, and each status without the decision on a measured and on an excluded case', async () => {
+    const other = PARENTS.otherPlayerId;
+    await db
+      .insert(cases)
+      .values([
+        AWAITING,
+        NOT_MEASURABLE,
+        MEASURED,
+        { ...EXCLUDED, measuredGameId: 2 },
+        { ...MEASURED, measuredGameId: 3, statusWithoutDecision: 'measured' },
+        { ...MEASURED, playerId: other, statusWithoutDecision: 'excluded' },
+        { ...EXCLUDED, playerId: other, measuredGameId: 2, statusWithoutDecision: 'measured' },
+        { ...EXCLUDED, playerId: other, measuredGameId: 3, statusWithoutDecision: 'excluded' },
+      ]);
+
+    const stored = db
+      .select({ status: cases.status, statusWithoutDecision: cases.statusWithoutDecision })
+      .from(cases)
+      .where(ne(cases.id, PARENTS.caseId))
+      .orderBy(cases.id);
+    await expect(stored).resolves.toStrictEqual([
+      { status: 'awaiting_game', statusWithoutDecision: null },
+      { status: 'not_measurable', statusWithoutDecision: null },
+      { status: 'measured', statusWithoutDecision: null },
+      { status: 'excluded', statusWithoutDecision: null },
+      { status: 'measured', statusWithoutDecision: 'measured' },
+      { status: 'measured', statusWithoutDecision: 'excluded' },
+      { status: 'excluded', statusWithoutDecision: 'measured' },
+      { status: 'excluded', statusWithoutDecision: 'excluded' },
+    ]);
+  });
+
+  it.each([
+    [
+      'measured with a status without a decision the glossary does not list',
+      { ...MEASURED, statusWithoutDecision: OUTSIDE },
+      'status_without_decision',
+    ],
+    [
+      'awaiting its game with a status without a decision',
+      { ...AWAITING, statusWithoutDecision: 'measured' },
+      'decided_status',
+    ],
+    [
+      'not measurable with a status without a decision',
+      { ...NOT_MEASURABLE, statusWithoutDecision: 'measured' },
+      'decided_status',
+    ],
+  ] as const)('[SEN-17] [CL-SEN-12] refuses a case %s', async (_case, aCase, check) => {
     const insert = db.insert(cases).values(aCase);
 
     await expect(insert).rejects.toMatchObject(violationOf(`cases_${check}_check`));
