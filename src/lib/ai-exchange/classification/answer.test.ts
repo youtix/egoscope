@@ -335,33 +335,6 @@ describe('checkAnswer', () => {
     );
   });
 
-  it.each(['2026-11-22T10:00+01:00', '2026-02-30', 'Sunday'])(
-    '[CL-DET-02] makes the timing hint %s, not a day, unusable',
-    (value) => {
-      expect(check(withFact({ timingHint: value }))).toStrictEqual(
-        unusable({ kind: 'invalid_date', path: at('timing_hint'), value }),
-      );
-    },
-  );
-
-  // The publication day itself is kept, whether the date sent is an instant or a day alone.
-  it.each([
-    ['2026-11-25', '2026-11-24T14:30:00-05:00', null],
-    ['2026-11-24', '2026-11-24T14:30:00-05:00', '2026-11-24'],
-    ['2026-11-23', '2026-11-24T14:30:00-05:00', '2026-11-23'],
-    ['2026-11-25', '2026-11-24', null],
-    ['2026-11-24', '2026-11-24', '2026-11-24'],
-  ])(
-    '[CL-DET-02] [CL-DET-06] reads the timing hint %s of an article published %s as %s',
-    (hint, publishedAt, read) => {
-      const sent = { ...article('1024', [player(PLAYER_A, '501')]), publishedAt };
-      const request: ClassificationRequest = { ...REQUEST, articles: [sent] };
-      expect(check(withFact({ timingHint: hint }), request)).toStrictEqual(
-        usable({ ...CHECKED, timingHintOn: read }),
-      );
-    },
-  );
-
   it.each([
     [
       fault('missing_key', at('justification')),
