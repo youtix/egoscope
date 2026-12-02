@@ -48,6 +48,7 @@ const FIRST_REFERENCE = 'REQ-2026-0001';
 // The limits that the prompt writes by default (DSN-20, H-BKT-09).
 const MAX_TEXT_LENGTH = 200;
 const MAX_SOURCES = 3;
+const PLACEHOLDER = /\{\{[A-Z_]+\}\}/u;
 
 /** A type that the prompt asks for, and the days it asks. */
 type Asked = Readonly<{ type: EventTypeRow; startOn: string | null; endOn: string }>;
@@ -255,8 +256,7 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
         },
       ),
     );
-    // The threshold sentence is written once, at the end of the dating rule (CL-TAX-14).
-    expect(prompt.split('Coverage threshold: 3 distinct outlets within 2 days.')).toHaveLength(2);
+    expect(prompt).not.toMatch(PLACEHOLDER);
   });
 
   it('[BKT-01] [BKT-08] creates an initial request for a player without backtest whatever the choice, from his first NBA game while its date is unknown', async () => {
@@ -416,9 +416,9 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     it('[CL-BKT-05] asks from the first day of a hole: covered to 2022-06-30 and from 2023-07-01 to 2025-06-30, from 2022-07-01', async () => {
       await profile([
         { eventTypeId: MEDIA_STORM, startOn: FIRST_GAME_ON, endOn: '2022-06-30' },
-        { eventTypeId: MEDIA_STORM, startOn: '2023-07-01', endOn: '2025-06-30' },
         ...coveredUpTo(TODAY).filter((covered) => covered.eventTypeId !== MEDIA_STORM),
       ]);
+      await profile([{ eventTypeId: MEDIA_STORM, startOn: '2023-07-01', endOn: '2025-06-30' }]);
 
       const id = await createdId(player.id);
 

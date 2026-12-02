@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -34,7 +34,7 @@ import {
 import { inProgress } from './queries';
 import { createRequest } from './request';
 
-import type { PromptCopyOutcome } from './prompt';
+import type { PromptCopyOutcome, SheetedType } from './prompt';
 import type { Database } from '@/lib/db';
 import type { PlayerRow } from '@/lib/testing';
 import type { EpochMs } from '@/lib/time';
@@ -124,18 +124,26 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
   }
 
   /**
-   * Creates a request of two types, then takes the feud out of its prompt, changes both
-   * sheets and learns the player's first NBA game before regenerating its prompt at
-   * REGENERATED_AT (CL-BKT-07, CL-BKT-08).
+   * Creates a request of two types for the player and one for another player, then takes
+   * the feud out of the first one's prompt, changes both sheets and learns the player's
+   * first NBA game before regenerating the first prompt at REGENERATED_AT (CL-BKT-07,
+   * CL-BKT-08).
    */
-  async function regenerateAfterChanges(): Promise<number> {
+  async function regenerateAfterChanges() {
     await insertEventType(db, { id: FEUD, name: 'Public feud' });
+    const other = await insertPlayer(db, { source: 'p02' });
     const created = await db.transaction(async (tx) => createRequest(tx, player.id));
+    const untouched = await db.transaction(async (tx) => createRequest(tx, other.id));
     const id = created.ok ? created.value.id : 0;
     await db
       .update(backtestRequestTypes)
       .set({ isRequested: false })
-      .where(eq(backtestRequestTypes.eventTypeId, FEUD));
+      .where(
+        and(
+          eq(backtestRequestTypes.backtestRequestId, id),
+          eq(backtestRequestTypes.eventTypeId, FEUD),
+        ),
+      );
     await changeSheet(MEDIA_STORM);
     await changeSheet(FEUD);
     const games = await insertLeagueSeason(db, '2024-25');
@@ -150,21 +158,42 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
     at(REGENERATED_AT);
     await db.transaction(async (tx) => regeneratePrompt(tx, id));
-    return id;
+    return { id, otherId: untouched.ok ? untouched.value.id : 0 };
   }
 
-  async function requestOf(id: number) {
+  async function promptOf(id: number) {
     const [request] = await db.select().from(backtestRequests).where(eq(backtestRequests.id, id));
-    return request;
+    return request?.promptText ?? '';
   }
 
-  it('[BKT-20] [CL-BKT-12] records nothing for a share that the owner canceled', async () => {
+  /** The prompt produced for the player, with these types, on 11 November 2026. */
+  async function promptFor(types: readonly SheetedType[]) {
+    return producePrompt(db, {
+      reference: 'REQ-2026-0001',
+      today: '2026-11-11',
+      player: { id: player.id, displayName: player.displayName, firstNbaGameOn: null },
+      types,
+    });
+  }
+
+  /** The validated research sheets, by identifier (TAX-33). */
+  async function researchSheets() {
+    const sheets = await validatedSheets(db, 'research_prompt');
+    return new Map(sheets.map((sheet) => [sheet.id, sheet]));
+  }
+
+  it('[BKT-20] [CL-BKT-12] records nothing for a share that the owner canceled, nor for another request than the one copied', async () => {
     const request = await insertRequest(db, { playerId: player.id });
+    const other = await insertPlayer(db, { source: 'p02' });
+    const copied = await insertRequest(db, { playerId: other.id });
     at(COPIED_AT);
 
     expect(await copy(request.id, 'share_canceled')).toStrictEqual(COPIED);
+    expect(await copy(copied.id, 'copied')).toStrictEqual(COPIED);
     expect(await lastCopiedAt(request.id)).toBeNull();
-    expect(await copyEntries()).toStrictEqual([]);
+    expect(await copyEntries()).toStrictEqual([
+      { backtestRequestId: copied.id, playerId: null, params: {} },
+    ]);
   });
 
   it('[BKT-20] [CL-BKT-12] records a successful Copy and a completed Share, each journaled by the request alone', async () => {
@@ -219,15 +248,29 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
   });
 
   it('[BKT-20] [BKT-12] [CL-BKT-08] regenerates the prompt under the same reference, dated the owner’s day and produced anew', async () => {
-    const id = await regenerateAfterChanges();
+    const { id } = await regenerateAfterChanges();
 
-    const request = await requestOf(id);
-    expect(request).toMatchObject({
-      reference: 'REQ-2026-0001',
-      createdAt: new Date(CREATED_AT),
-      promptProducedAt: new Date(REGENERATED_AT),
-    });
-    const prompt = request?.promptText ?? '';
+    const requests = await db
+      .select({
+        reference: backtestRequests.reference,
+        createdAt: backtestRequests.createdAt,
+        promptProducedAt: backtestRequests.promptProducedAt,
+      })
+      .from(backtestRequests)
+      .orderBy(asc(backtestRequests.id));
+    expect(requests).toStrictEqual([
+      {
+        reference: 'REQ-2026-0001',
+        createdAt: new Date(CREATED_AT),
+        promptProducedAt: new Date(REGENERATED_AT),
+      },
+      {
+        reference: 'REQ-2026-0002',
+        createdAt: new Date(CREATED_AT),
+        promptProducedAt: new Date(CREATED_AT),
+      },
+    ]);
+    const prompt = await promptOf(id);
     expect(prompt).not.toMatch(PLACEHOLDER);
     expect(prompt).toContain("Request reference: REQ-2026-0001\nToday's date: 2026-11-20\n");
     expect(prompt).toContain(
@@ -236,25 +279,27 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
   });
 
   it('[BKT-20] [CL-BKT-07] [CL-BKT-08] regenerates the prompt from the current sheets of the requested types alone, and records their versions', async () => {
-    const id = await regenerateAfterChanges();
+    const { id, otherId } = await regenerateAfterChanges();
 
-    const request = await requestOf(id);
-    const prompt = request?.promptText ?? '';
+    const prompt = await promptOf(id);
     expect(prompt).toContain(NEW_DEFINITION);
     expect(prompt).toContain('["media-storm"]');
     expect(prompt).not.toContain(FEUD);
     expect(prompt).toContain('from his first NBA game to 2026-11-11 inclusive');
     const versions = await db
       .select({
+        requestId: backtestRequestTypes.backtestRequestId,
         eventTypeId: backtestRequestTypes.eventTypeId,
         version: backtestRequestTypes.sheetVersionNumber,
       })
       .from(backtestRequestTypes)
-      .where(eq(backtestRequestTypes.backtestRequestId, id))
-      .orderBy(asc(backtestRequestTypes.eventTypeId));
+      .orderBy(asc(backtestRequestTypes.backtestRequestId), asc(backtestRequestTypes.eventTypeId));
+    // The other request keeps the versions its prompt used (TAX-23).
     expect(versions).toStrictEqual([
-      { eventTypeId: MEDIA_STORM, version: 2 },
-      { eventTypeId: FEUD, version: 1 },
+      { requestId: id, eventTypeId: MEDIA_STORM, version: 2 },
+      { requestId: id, eventTypeId: FEUD, version: 1 },
+      { requestId: otherId, eventTypeId: MEDIA_STORM, version: 1 },
+      { requestId: otherId, eventTypeId: FEUD, version: 1 },
     ]);
   });
 
@@ -276,20 +321,56 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
     await insertCalendarType(db);
     const sheets = await validatedSheets(db, 'calculation');
     const calendar = sheets.filter(({ id }) => id === BIRTHDAY);
-    const subject = {
-      reference: 'REQ-2026-0001',
-      today: '2026-11-11',
-      player: { id: player.id, displayName: player.displayName, firstNbaGameOn: null },
-    };
 
-    await expect(producePrompt(db, { ...subject, types: [] })).rejects.toThrow(
+    await expect(promptFor([])).rejects.toThrow(
       'producePrompt: a request researches one type at least (CL-BKT-03)',
     );
     await expect(
-      producePrompt(db, {
-        ...subject,
-        types: calendar.map((sheet) => ({ sheet, periodStartOn: null, periodEndOn: '2026-11-11' })),
-      }),
+      promptFor(
+        calendar.map((sheet) => ({ sheet, periodStartOn: null, periodEndOn: '2026-11-11' })),
+      ),
     ).rejects.toThrow('No request researches birthday (CL-BKT-03).');
+  });
+
+  it('[BKT-22] writes the overall period from the earliest start of the requested types, his first NBA game first, to their latest end', async () => {
+    await insertEventType(db, { id: FEUD, name: 'Public feud' });
+    const sheets = await researchSheets();
+    const typed = (id: string, periodStartOn: string | null, periodEndOn: string) => {
+      const sheet = sheets.get(id);
+      return sheet === undefined ? [] : [{ sheet, periodStartOn, periodEndOn }];
+    };
+    const dated = typed(MEDIA_STORM, '2025-07-01', '2026-11-11');
+    const earlier = typed(FEUD, '2022-07-01', '2026-11-01');
+    const fromFirstGame = typed(FEUD, null, '2026-11-01');
+
+    expect(await promptFor([...dated, ...earlier])).toContain(
+      'public from 2022-07-01 to 2026-11-11 inclusive, for each',
+    );
+    expect(await promptFor([...earlier, ...dated])).toContain(
+      'public from 2022-07-01 to 2026-11-11 inclusive, for each',
+    );
+    expect(await promptFor([...dated, ...fromFirstGame])).toContain(
+      'public from his first NBA game to 2026-11-11 inclusive, for each',
+    );
+    expect(await promptFor([...fromFirstGame, ...dated])).toContain(
+      'public from his first NBA game to 2026-11-11 inclusive, for each',
+    );
+  });
+
+  it('[TAX-33] [CL-TAX-14] writes the coverage threshold of a sheet once, at the end of its dating rule', async () => {
+    await insertEventType(db, {
+      id: FEUD,
+      name: 'Public feud',
+      coverageThresholdOutlets: 3,
+      coverageThresholdDays: 2,
+    });
+    const sheets = await researchSheets();
+    const feud = sheets.get(FEUD);
+    const types =
+      feud === undefined ? [] : [{ sheet: feud, periodStartOn: null, periodEndOn: '2026-11-11' }];
+
+    const prompt = await promptFor(types);
+
+    expect(prompt.split('Coverage threshold: 3 distinct outlets within 2 days.')).toHaveLength(2);
   });
 });

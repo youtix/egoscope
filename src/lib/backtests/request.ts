@@ -233,9 +233,10 @@ async function extentOf(
   if (kind === 'supplement') {
     return supplementExtent(await coveredTypes(tx, player.id), firstGameOn, createdOn);
   }
+  // The sheets of the research prompt are those of the research types only (CL-BKT-03).
   const types: readonly ResearchType[] = sheets.map((sheet) => ({
     eventTypeId: sheet.id,
-    isCalendarDerived: sheet.calendarDerivation !== null,
+    isCalendarDerived: false,
   }));
   return initialExtent(types, firstGameOn, createdOn);
 }
