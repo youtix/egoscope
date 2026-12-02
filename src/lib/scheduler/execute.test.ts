@@ -189,6 +189,8 @@ describe('a database pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       entries.map(({ messageKey, level, taskRunId }) => ({ messageKey, level, taskRunId })),
     ).toStrictEqual([
       { messageKey: 'task_run_interrupted', level: 'warning', taskRunId: crashed?.id },
+      // The recalculation, due at AT, waits for the resumption of the on-demand run.
+      { messageKey: 'task_run_postponed', level: 'info', taskRunId: runs[1]?.id },
       { messageKey: 'task_run_succeeded', level: 'info', taskRunId: runs[1]?.id },
     ]);
     expect(await leaseOf()).toStrictEqual(FREE_LEASE);

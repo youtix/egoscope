@@ -12,7 +12,7 @@ import { toEpochMs } from '@/lib/time';
 import { wakeAt } from '@/lib/wake-plan';
 
 import { marginOf, pendingMissOf } from './catch-up';
-import { TIME_ZONE_KEY } from './due';
+import { computedDueAt, TIME_ZONE_KEY } from './due';
 import { releaseLease, takeLease } from './lease';
 import { localTimesOf, occurrencesBetween } from './occurrences';
 import { epochOf } from './runs';
@@ -180,7 +180,7 @@ async function occurrencesOf(task: ScheduledTask, floor: EpochMs, check: Check) 
         .flatMap((span) => span.end ?? []);
       found.push(...ends.filter((end) => isChecked(end)));
     } else if (schedule.kind === 'computed') {
-      const dueAt = await schedule.nextDueAt(check.db, check.at);
+      const dueAt = await computedDueAt(task.key, schedule, check);
       found.push(...(dueAt !== null && isChecked(dueAt) ? [dueAt] : []));
     } else {
       const local = localTimesOf(schedule, check.params);

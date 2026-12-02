@@ -1,9 +1,11 @@
-// What the log says of a call that threw inside a pass: a handler or a ready guard.
+// What the log says of a call that threw inside a pass: a handler, a ready guard or a
+// computed schedule.
 import type { LogFields } from '@/lib/log';
 
 /**
  * What the log says of what a handler or a ready guard threw, whose run is recorded as
- * failed (CL-TRV-07): the error's name and, for a failed query, the driver's SQL state, never
+ * failed, or a computed schedule, whose task then has no such occurrence (CL-TRV-07,
+ * CL-TRV-08): the error's name and, for a failed query, the driver's SQL state, never
  * its message, which for a query holds every bound parameter and so the owner's text (module
  * map §2.1 `log`).
  */

@@ -1,8 +1,10 @@
 // When each task comes due (module map §1.9, §4): the next occurrence of its schedules,
 // counted from its runs.
+import { logger } from '@/lib/log';
 import { toEpochMs } from '@/lib/time';
 
 import { catchUpOf } from './catch-up';
+import { thrownFacts } from './faults';
 import { firstOccurrenceAfter, latestOccurrenceAtOrBefore, localTimesOf } from './occurrences';
 import { epochOf } from './runs';
 
@@ -65,24 +67,40 @@ function chainedDue(after: readonly TaskKey[], since: Since, context: DueContext
   return found;
 }
 
-/** The occurrence of one schedule of a task. */
-async function dueOf(
-  schedule: TaskSchedule,
+/** A schedule whose instant the code of the task's owner computes. */
+type ComputedSchedule = Extract<TaskSchedule, Readonly<{ kind: 'computed' }>>;
+
+/**
+ * The instant that the computed schedule of `task` gives at `moment`, or null when the code of
+ * its owner throws, a bug or a lost connection: the error is logged, the task has no such
+ * occurrence until that code answers again, and the pass goes on with the other tasks and
+ * writes its plan, as for a handler or a ready guard that throws (CL-TRV-07, CL-TRV-08).
+ */
+export async function computedDueAt(
+  task: TaskKey,
+  schedule: ComputedSchedule,
+  moment: Readonly<{ db: Database; at: EpochMs }>,
+): Promise<EpochMs | null> {
+  try {
+    return await schedule.nextDueAt(moment.db, moment.at);
+  } catch (error) {
+    logger.error('A computed schedule threw: its task has no occurrence from it for now.', {
+      task,
+      ...thrownFacts(error),
+    });
+    return null;
+  }
+}
+
+/** The occurrence of one chained or timed schedule, counted from `since`. */
+function countedDue(
+  schedule: Exclude<TaskSchedule, ComputedSchedule>,
   since: Since,
   context: DueContext,
-): Promise<Due | null> {
-  switch (schedule.kind) {
-    case 'chained': {
-      return chainedDue(schedule.after, since, context);
-    }
-    case 'computed': {
-      return due(await schedule.nextDueAt(context.db, context.at));
-    }
-    case 'daily':
-    case 'weekly': {
-      return timedDue(schedule, since, context);
-    }
-  }
+): Due | null {
+  return schedule.kind === 'chained'
+    ? chainedDue(schedule.after, since, context)
+    : timedDue(schedule, since, context);
 }
 
 /**
@@ -96,7 +114,11 @@ export async function nextOccurrence(
   context: DueContext,
 ): Promise<Due | null> {
   const dues = await Promise.all(
-    task.schedules.map(async (schedule) => dueOf(schedule, since, context)),
+    task.schedules.map(async (schedule) =>
+      schedule.kind === 'computed'
+        ? due(await computedDueAt(task.key, schedule, context))
+        : countedDue(schedule, since, context),
+    ),
   );
   const found = dues.filter((one): one is Due => one !== null);
   if (found.length === 0) {

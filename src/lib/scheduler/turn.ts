@@ -1,13 +1,10 @@
 // A task's turn in a pass (TRV-26, TRV-28, TRV-30, CL-TRV-07, CL-TRV-08): the run to work
-// on, if any, and the postponement of an occurrence that comes due while a run runs.
-import { and, eq, sql } from 'drizzle-orm';
-
-import { journalEntries } from '@/lib/db';
-import { record } from '@/lib/journal';
+// on, if any, once an occurrence that waits for another run of the task is postponed.
 import { toEpochMs } from '@/lib/time';
 
 import { catchUpOf } from './catch-up';
-import { nextOccurrence, scheduledDue, sinceOf } from './due';
+import { scheduledDue } from './due';
+import { holdingBack, postpone } from './postponement';
 import { epochOf, isRunning, startRequested, startRun } from './runs';
 
 import type { DueContext } from './due';
@@ -33,45 +30,6 @@ export type Pass = Readonly<{
 type Turn = Readonly<{ pass: Pass; task: ScheduledTask; state: TaskState; context: DueContext }>;
 
 /**
- * Whether `run` stands for the occurrence due at `dueAt`: a scheduled run stands for the
- * occurrence it is due for and the earlier ones, an on-demand run for none, since it never
- * replaces the next scheduled run (TRV-33).
- */
-const doesStandFor = (run: RunRow, dueAt: EpochMs) =>
-  run.trigger === 'scheduled' && dueAt <= epochOf(run.dueAt);
-
-/**
- * Journals that the task of `turn` is held back by `running`, once per postponed occurrence,
- * whichever run it waits for: the occurrence that comes after the task's last scheduled one
- * and has come, unless `running` stands for it. The resumption of a cut run journals it no
- * more than the run did, and an on-demand run holds back the occurrences that came before it
- * started as those that come while it runs. The occurrence waits for that run's end (TRV-28,
- * CL-TRV-07).
- */
-async function journalPostponement(turn: Turn, running: RunRow): Promise<void> {
-  const { task, state, context } = turn;
-  const next = await nextOccurrence(task, sinceOf(state), context);
-  if (next === null || next.dueAt > context.at || doesStandFor(running, next.dueAt)) {
-    return;
-  }
-  const { db } = context;
-  const thisPostponement = and(
-    eq(journalEntries.messageKey, 'task_run_postponed'),
-    sql`${journalEntries.messageParams}->>'task' = ${task.key}`,
-    eq(journalEntries.occurredAt, new Date(next.dueAt)),
-  );
-  const journaled = await db
-    .select({ id: journalEntries.id })
-    .from(journalEntries)
-    .where(thisPostponement);
-  if (journaled.length > 0) {
-    return;
-  }
-  const entry = { taskRunId: running.id, occurredAt: next.dueAt, params: { task: task.key } };
-  await db.transaction(async (tx) => record(tx, { messageKey: 'task_run_postponed', ...entry }));
-}
-
-/**
  * The resumption of an interrupted run from its cursor and its progress, in its own pass,
  * with its parent run and its competition day (TRV-30, CA-TRV-09, CL-TRV-07). A scheduled
  * one is the task's catch-up run while one is still to start, and is then due at the
@@ -95,7 +53,9 @@ function resumptionOf(turn: Turn, run: RunRow): RunStart {
 
 /**
  * The one scheduled run of the turn's task per pass, for its due occurrence or its catch-up
- * run (CL-TRV-08), a chained one in its parent's pass (TRV-26).
+ * run (CL-TRV-08), a chained one in its parent's pass (TRV-26). The occurrence is journaled as
+ * postponed when the task's last run ended after it came, in this pass or an earlier one, since
+ * it waited for that run's end (TRV-28, CL-TRV-07).
  */
 async function startScheduled(turn: Turn): Promise<RunRow | null> {
   const { pass, task, state, context } = turn;
@@ -107,6 +67,9 @@ async function startScheduled(turn: Turn): Promise<RunRow | null> {
     return null;
   }
   pass.started.add(task.key);
+  if (state.latest !== null) {
+    await postpone(turn, due.dueAt, state.latest);
+  }
   const start: RunStart = {
     taskKey: task.key,
     trigger: 'scheduled',
@@ -118,31 +81,25 @@ async function startScheduled(turn: Turn): Promise<RunRow | null> {
 }
 
 /**
- * Starts the run that the turn's task is due for, if any, the one place where a run starts:
- * the resumption of an interrupted run (TRV-30), the catch-up run included, the on-demand
- * run that waited (CL-COL-20), or its scheduled run, its catch-up run included (CL-TRV-08).
- */
-async function startDue(turn: Turn): Promise<RunRow | null> {
-  const { pass, state, context } = turn;
-  const { latest, requested } = state;
-  if (latest?.result === 'interrupted') {
-    return startRun(pass.db, resumptionOf(turn, latest), context.at);
-  }
-  if (requested !== null) {
-    return startRequested(pass.db, requested, { passId: pass.id, at: context.at });
-  }
-  return startScheduled(turn);
-}
-
-/**
- * The run of the turn's task to work on now, if any (TRV-28): the one that runs, an
- * occurrence due meanwhile being postponed, or the one it is due for.
+ * The run of the turn's task to work on now, if any, and the one place where a run starts
+ * (TRV-28): the one that runs; the resumption of an interrupted run (TRV-30), the catch-up run
+ * included; the on-demand run that waited (CL-COL-20); or its scheduled run, its catch-up run
+ * included (CL-TRV-08). An occurrence that has come is journaled as postponed whenever another
+ * run of the task goes before it: one of the first three, or the run that ended after it came
+ * (CL-TRV-07).
  */
 export async function nextRun(turn: Turn): Promise<RunRow | null> {
-  const { latest } = turn.state;
+  const { pass, state, context } = turn;
+  const { latest, requested } = state;
   if (isRunning(latest)) {
-    await journalPostponement(turn, latest);
-    return latest;
+    return holdingBack(turn, latest);
   }
-  return startDue(turn);
+  if (latest?.result === 'interrupted') {
+    return holdingBack(turn, await startRun(pass.db, resumptionOf(turn, latest), context.at));
+  }
+  if (requested !== null) {
+    const moment = { passId: pass.id, at: context.at };
+    return holdingBack(turn, await startRequested(pass.db, requested, moment));
+  }
+  return startScheduled(turn);
 }
