@@ -24,7 +24,7 @@ import type { FetchQueueContext, LeasedUnit } from './fetch-lease';
 import type { UnitAnswer } from './fetch-read';
 import type { OtherSourceRefused } from './ingest';
 import type { PlayerNotFound } from './mapping';
-import type { CasesChange, StatsSourceVersionRow } from './types';
+import type { StatsSourceVersionRow } from './types';
 import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { PlayerId } from '@/lib/stats-engine';
@@ -211,7 +211,7 @@ async function ingestSeasonLines(
   const cases = [
     casesChange('stats_correction', change.corrected),
     casesChange('new_cases', change.changed),
-  ].filter((item): item is CasesChange => item !== null);
+  ].filter((item) => item !== null);
   return mapResult(teams, (changed) => ({
     cases,
     teamHistory: [...change.teamHistoryChanged, ...changed],

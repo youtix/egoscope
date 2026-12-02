@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import { fetchQueueItems, statsSourceMappings, statsSourceVersions } from '@/lib/db';
 import { withQuota } from '@/lib/quotas';
-import { now } from '@/lib/time';
+import { now, toEpochMs } from '@/lib/time';
 
 import { STATS_SOURCE } from './directory';
 import { establishedMappings } from './mapping';
@@ -150,7 +150,8 @@ async function knownVersion(
     return null;
   }
   const isByPlayer = resource === 'season_box_scores' || resource === 'player_records';
-  const isNewlyMapped = isByPlayer && (await isMappedSince(ctx.db, stored.fetchedAt.getTime()));
+  const isNewlyMapped =
+    isByPlayer && (await isMappedSince(ctx.db, toEpochMs(stored.fetchedAt.getTime())));
   return isNewlyMapped ? null : stored.version;
 }
 
