@@ -127,7 +127,8 @@ function indicatorsOf(
 /**
  * Every press source by outlet name, with its indicators over the last
  * `collection.indicatorWindowDays` owner's days (in `display.timeZone`), today included,
- * and its possible collection gaps, newest first (COL-11, COL-40, COL-46, CL-COL-21).
+ * and its possible collection gaps, newest first and the last recorded first at one instant
+ * (COL-11, COL-40, COL-46, CL-COL-21).
  * The figures come from the daily counters, which survive the purge, and each article
  * counts for the source that first recorded it; the attached share counts the articles
  * of the window that are attached now. Five queries.
@@ -144,7 +145,10 @@ export async function sources(db: Reader): Promise<readonly SourceOverview[]> {
     .orderBy(asc(pressSources.outletName), asc(pressSources.id));
   const counts = await windowCounts(db, window.firstDay);
   const attached = await attachedCounts(db, window.start);
-  const gapRows = await db.select().from(collectionGaps).orderBy(desc(collectionGaps.detectedAt));
+  const gapRows = await db
+    .select()
+    .from(collectionGaps)
+    .orderBy(desc(collectionGaps.detectedAt), desc(collectionGaps.id));
   const gaps = Map.groupBy(gapRows, (gap) => gap.pressSourceId);
   return rows.map((source) => ({
     source,
@@ -204,7 +208,10 @@ export async function articlesToAnalyze(db: Reader): Promise<readonly Article[]>
     .orderBy(asc(articles.firstCollectedAt), asc(articles.id));
 }
 
-/** The article `articleId` with its sightings, first seen first; null when none is kept (COL-25, COL-31). */
+/**
+ * The article `articleId` with its sightings, first seen first and in the order recorded at
+ * one instant; null when none is kept (COL-25, COL-31).
+ */
 export async function article(db: Reader, articleId: number): Promise<ArticleWithSightings | null> {
   const [row] = await db.select(ARTICLE_COLUMNS).from(articles).where(eq(articles.id, articleId));
   if (row === undefined) {
@@ -214,7 +221,7 @@ export async function article(db: Reader, articleId: number): Promise<ArticleWit
     .select()
     .from(articleSightings)
     .where(eq(articleSightings.articleId, articleId))
-    .orderBy(asc(articleSightings.firstSeenAt));
+    .orderBy(asc(articleSightings.firstSeenAt), asc(articleSightings.id));
   return { ...row, sightings };
 }
 

@@ -42,14 +42,34 @@ const NO_COUNTERS: CollectionCounters = {
   unsupportedLanguage: 0,
   dateAnomalies: 0,
 };
+// Every counter of a read differs from the others, and so does every total of the second
+// run, so that each counter of each read and of the totals can only come from its own column.
 const BAYSIDE_COUNTERS: CollectionCounters = {
-  itemsRead: 10,
-  newArticles: 4,
-  duplicates: 3,
-  tooOld: 1,
+  itemsRead: 20,
+  newArticles: 6,
+  duplicates: 5,
+  tooOld: 4,
+  incomplete: 3,
+  unsupportedLanguage: 2,
+  dateAnomalies: 1,
+};
+const BAYSIDE_CATCH_UP_COUNTERS: CollectionCounters = {
+  itemsRead: 40,
+  newArticles: 13,
+  duplicates: 11,
+  tooOld: 9,
+  incomplete: 4,
+  unsupportedLanguage: 3,
+  dateAnomalies: 2,
+};
+const ATLANTIC_COUNTERS: CollectionCounters = {
+  itemsRead: 24,
+  newArticles: 7,
+  duplicates: 5,
+  tooOld: 2,
   incomplete: 1,
-  unsupportedLanguage: 1,
-  dateAnomalies: 0,
+  unsupportedLanguage: 9,
+  dateAnomalies: 4,
 };
 
 /** A collection incident to write: its kind, when it opened and closed, and its source. */
@@ -137,8 +157,7 @@ async function journal(db: Database) {
     pressSourceId: bayside.id,
     overrides: {
       readAt: at(SECOND_START),
-      itemsRead: 2,
-      newArticles: 2,
+      ...BAYSIDE_CATCH_UP_COUNTERS,
       catchUpReferenceAt: at(SECOND_START - 6 * DAY_MS),
       permanentRedirectUrl: 'https://feeds.example.test/bayside-new.xml',
     },
@@ -148,8 +167,7 @@ async function journal(db: Database) {
     pressSourceId: atlantic.id,
     overrides: {
       readAt: at(SECOND_START),
-      itemsRead: 5,
-      duplicates: 5,
+      ...ATLANTIC_COUNTERS,
       uncollectedPeriodStartAt: at(SECOND_START - 3 * DAY_MS),
       uncollectedPeriodEndAt: at(SECOND_START - HOUR_MS),
       interruptionStartedAt: at(FIRST_START),
@@ -243,7 +261,7 @@ async function entries(db: Database) {
         outletName: 'Bayside Courtside Report',
         readAt: SECOND_START,
         readAttempts: 1,
-        counters: { ...NO_COUNTERS, itemsRead: 2, newArticles: 2 },
+        counters: BAYSIDE_CATCH_UP_COUNTERS,
         uncollectedPeriod: null,
         permanentRedirectUrl: 'https://feeds.example.test/bayside-new.xml',
         interruptionStartedAt: null,
@@ -254,13 +272,21 @@ async function entries(db: Database) {
         outletName: 'Atlantic Rim Hoops',
         readAt: SECOND_START,
         readAttempts: 1,
-        counters: { ...NO_COUNTERS, itemsRead: 5, duplicates: 5 },
+        counters: ATLANTIC_COUNTERS,
         uncollectedPeriod: { startAt: SECOND_START - 3 * DAY_MS, endAt: SECOND_START - HOUR_MS },
         permanentRedirectUrl: null,
         interruptionStartedAt: FIRST_START,
       },
     ],
-    totals: { ...NO_COUNTERS, itemsRead: 7, newArticles: 2, duplicates: 5 },
+    totals: {
+      itemsRead: 64,
+      newArticles: 20,
+      duplicates: 16,
+      tooOld: 11,
+      incomplete: 5,
+      unsupportedLanguage: 12,
+      dateAnomalies: 6,
+    },
     gaps: [],
     incidents: [],
   };

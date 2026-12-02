@@ -77,7 +77,11 @@ export type SourceRead = SourceReadResult &
     interruptionStartedAt: EpochMs | null;
   }>;
 
-/** A source read whose admitted age catch-up lengthened, and that age (COL-45, CL-COL-07). */
+/**
+ * A source read whose admitted age catch-up lengthened, and that age, measured at the run's
+ * start: the maximum age in force then plus the time from the source's reference instant to
+ * the run's start (COL-45, CL-COL-04, CL-COL-07).
+ */
 export type CatchUpRead = Readonly<{
   pressSourceId: number;
   outletName: string;

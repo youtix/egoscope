@@ -141,14 +141,16 @@ async function threeSources(db: Database) {
     retentionClockStartedAt: at(NOW_MS),
   });
   await insertArticle(db, { pressSourceId: atlantic.id, overrides: ATTACHED });
-  // Found last, the older gap comes after the newer one.
+  // Found last, the older gap comes after the newer ones; of two found at one instant, the
+  // one recorded last comes first.
   const newer = await insertGap(db, { pressSourceId: bayside.id });
+  const newerTwin = await insertGap(db, { pressSourceId: bayside.id });
   const older = await insertGap(db, {
     pressSourceId: bayside.id,
     overrides: { detectedAt: at(NOW_MS - DAY_MS) },
   });
   const ofAtlantic = await insertGap(db, { pressSourceId: atlantic.id });
-  return { bayside, atlantic, westwind, gaps: { older, newer, ofAtlantic } };
+  return { bayside, atlantic, westwind, gaps: { older, newer, newerTwin, ofAtlantic } };
 }
 
 /** The kept counts by source and day, in insertion order. */
@@ -218,7 +220,7 @@ describe('the reads and writers of the collection', { timeout: DATABASE_TEST_TIM
             health: 'down',
             healthSince: NOW_MS - 2 * DAY_MS,
           },
-          gaps: [gaps.newer, gaps.older],
+          gaps: [gaps.newerTwin, gaps.newer, gaps.older],
         },
         {
           source: westwind,
@@ -336,21 +338,33 @@ describe('the reads and writers of the collection', { timeout: DATABASE_TEST_TIM
       );
     });
 
-    it('[COL-25] gives one article with the sources it was seen in, first seen first', async () => {
+    it('[COL-25] gives one article with the sources it was seen in, first seen first, then in the order recorded', async () => {
       const first = await insertPressSource(db);
       const second = await insertPressSource(db);
       const third = await insertPressSource(db);
+      const fourth = await insertPressSource(db);
       const stored = await insertArticle(db, { pressSourceId: first.id });
       const seenLast = await insertSighting(db, {
         articleId: stored.id,
         pressSourceId: second.id,
         overrides: { firstSeenAt: at(NOW_MS + 2 * HOUR_MS), feedItemId: 'item-77' },
       });
-      const seenNext = await insertSighting(db, {
+      const seenNextRecorded = await insertSighting(db, {
         articleId: stored.id,
         pressSourceId: third.id,
         overrides: { firstSeenAt: at(NOW_MS + HOUR_MS) },
       });
+      const seenWithIt = await insertSighting(db, {
+        articleId: stored.id,
+        pressSourceId: fourth.id,
+        overrides: { firstSeenAt: at(NOW_MS + HOUR_MS) },
+      });
+      // Changed after its twin was recorded, the sighting recorded first is stored after it.
+      const [seenNext] = await db
+        .update(articleSightings)
+        .set({ feedItemId: 'item-78' })
+        .where(eq(articleSightings.id, seenNextRecorded.id))
+        .returning();
       const other = await insertArticle(db, { pressSourceId: second.id });
       const firstSeen = await db
         .select()
@@ -364,7 +378,7 @@ describe('the reads and writers of the collection', { timeout: DATABASE_TEST_TIM
 
       expect(await article(db, stored.id)).toStrictEqual({
         ...withoutTitleKey(stored),
-        sightings: [...firstSeen, seenNext, seenLast],
+        sightings: [...firstSeen, seenNext, seenWithIt, seenLast],
       });
       expect(await article(db, other.id + 1)).toBeNull();
     });
