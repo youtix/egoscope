@@ -55,11 +55,18 @@ const UNSET_SERVER_VARIABLES = [
 ];
 
 // The environment that every test starts from: no variable of the server set,
-// and NODE_ENV as Vitest sets it.
+// NODE_ENV as Vitest sets it, and the machine's zone pinned, as the clock is
+// (vitest.pinned-clock.ts). The zone is UTC+14, whose date differs from the UTC date
+// fourteen hours a day, so that a test that reads the machine's zone fails on every
+// machine, not on some.
 const serverEnvironment = {
   ...Object.fromEntries(UNSET_SERVER_VARIABLES.map((name) => [name, ''])),
   NODE_ENV: 'test' as const,
+  TZ: 'Pacific/Kiritimati',
 };
+
+// Pins the clock of every test file before anything reads it (CLAUDE.md, "Time").
+const PINNED_CLOCK = './vitest.pinned-clock.ts';
 
 // Refuses every connection a test would make to the network (module map §5), before
 // any test of either project runs.
@@ -87,7 +94,7 @@ const config: ViteUserConfig = defineConfig({
           environment: 'node',
           include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', '*.test.ts'],
           exclude,
-          setupFiles: [NETWORK_GUARD],
+          setupFiles: [PINNED_CLOCK, NETWORK_GUARD],
         },
       },
       {
@@ -96,7 +103,7 @@ const config: ViteUserConfig = defineConfig({
           environment: 'jsdom',
           include: ['src/**/*.test.tsx'],
           exclude,
-          setupFiles: [NETWORK_GUARD, './vitest.dom-setup.ts'],
+          setupFiles: [PINNED_CLOCK, NETWORK_GUARD, './vitest.dom-setup.ts'],
         },
       },
     ],
