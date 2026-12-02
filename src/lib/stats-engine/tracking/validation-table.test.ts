@@ -367,7 +367,7 @@ describe('validationRows', () => {
     ]);
   });
 
-  it('[SUI-25] [CL-SUI-16] counts the regrouping exits among the exits of every row they belong to, each with its stored gap, in no testing set', () => {
+  it('[SUI-25] [CL-SUI-16] counts the regrouping exits among the exits of every row they belong to, each with its stored gap, in no testing set, and gives each row their number', () => {
     const rows = tableOf({
       regroupingExits: [
         exitOf({ playerEventId: 1 }),
@@ -384,22 +384,22 @@ describe('validationRows', () => {
     const keys = ['overall', PAIR_AX, `player:${PLAYER_A}`, `type:${TYPE_X}`, ...SUBROWS];
     expect(
       keys.map((key) => {
-        const row = rowAt(rows, key);
-        return [...touchedOf(row.separateCounts.exit), row.categoryCounts.withForecast];
+        const { separateCounts, categoryCounts, regroupingExitCount: exits } = rowAt(rows, key);
+        return [...touchedOf(separateCounts.exit), categoryCounts.withForecast, exits];
       }),
     ).toStrictEqual([
-      [3, near(0.2), 2, 0],
-      [2, near(0.6), 1, 0],
-      [2, near(0.6), 1, 0],
-      [2, near(0.6), 1, 0],
-      [0, null, null, 0],
-      [1, near(0.6), 1, 0],
-      [1, near(-0.2), 1, 0],
+      [3, near(0.2), 2, 0, 3],
+      [2, near(0.6), 1, 0, 2],
+      [2, near(0.6), 1, 0, 2],
+      [2, near(0.6), 1, 0, 2],
+      [0, null, null, 0, 0],
+      [1, near(0.6), 1, 0, 1],
+      [1, near(-0.2), 1, 0, 1],
     ]);
     expect(rows.map((row) => keyOf(row))).toContain(pair(PLAYER_B, TYPE_Y));
   });
 
-  it('[SUI-16] [CA-SUI-13] [CL-DET-09] [CL-DET-15] shows a case dismissed before tip-off nowhere, and one dismissed at or after it only as an exit with its gap', () => {
+  it('[SUI-16] [CA-SUI-13] [CL-DET-09] [CL-DET-15] shows a case dismissed before tip-off nowhere, and one dismissed at or after it only as an exit with its gap, no regrouping exit', () => {
     const rows = tableOf({
       trackedCases: [
         trackedCase(1, { allEventsDismissedAt: BEFORE }),
@@ -410,7 +410,8 @@ describe('validationRows', () => {
     const overall = rowAt(rows, 'overall');
     expect(rows.map((row) => keyOf(row))).not.toContain(pair(PLAYER_B, TYPE_X));
     expect([totalOf(rowAt(rows, `player:${PLAYER_B}`)), totalOf(overall)]).toStrictEqual([0, 1]);
-    expect(touchedOf(overall.separateCounts.exit)).toStrictEqual([1, near(-0.7), 1]);
+    const exit = touchedOf(overall.separateCounts.exit);
+    expect([...exit, overall.regroupingExitCount]).toStrictEqual([1, near(-0.7), 1, 0]);
   });
 });
 

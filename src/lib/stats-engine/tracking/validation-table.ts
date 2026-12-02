@@ -54,8 +54,9 @@ export type ValidationTableInput = TableRoster &
 /**
  * A row of the validation table (SUI-23 to SUI-25): its place, whether it belongs to the
  * archived part, the values of its testing set, the current mean gap of its valid historical
- * cases, its late-forecast part, its separate counts, and how many of its tracked cases are
- * co-occurring and have a provisional gap.
+ * cases, its late-forecast part, its separate counts, how many of its tracked cases are
+ * co-occurring and have a provisional gap, and how many of its exits are regrouping exits,
+ * which its separate counts count among the cases now out of the counts (CL-SUI-16).
  */
 export type ValidationRow = ValidationRowPlace &
   CaseSetValues &
@@ -66,6 +67,7 @@ export type ValidationRow = ValidationRowPlace &
     separateCounts: SeparateCounts;
     coOccurringCount: number;
     provisionalGapCount: number;
+    regroupingExitCount: number;
   }>;
 
 type ShownCase = RowMember & PlacedCase & Readonly<{ isCoOccurring: boolean }>;
@@ -107,6 +109,7 @@ function rowOf(row: PlacedRow, members: TableMembers, params: EngineParams): Val
     coOccurringCount: cases.filter(({ isCoOccurring }) => isCoOccurring).length,
     provisionalGapCount: cases.filter(({ place: { gap } }) => gap?.gapStatus === 'provisional')
       .length,
+    regroupingExitCount: exitGaps.length,
   };
 }
 
