@@ -16,6 +16,16 @@ export type GlossaryTermProps = Readonly<{
    * its own optional `plain`.
    */
   plain?: boolean | undefined;
+  /**
+   * The words of this occurrence, when the screen writes the term in another form of
+   * its label: the plural, as in "Detected events" for `detectedEvent` or "Backtest
+   * requests" for `backtestRequest`. Never another word: the term still decides the
+   * definition, which is `definition(term).text` whatever the label (IHM-15,
+   * CL-IHM-26). Like every visible text, the words come from `@/lib/wording`, for
+   * instance `sentence('interface.detectedEvents')`; the component has no text of
+   * its own. Absent, or passed as `undefined`, the glossary's own label shows.
+   */
+  label?: string | undefined;
 }>;
 
 /**
@@ -25,11 +35,14 @@ export type GlossaryTermProps = Readonly<{
  * by a dotted underline, not by color alone (IHM-61). The definition opens above
  * the page, centered, and closes with a tap outside it or Escape; the browser says
  * to screen readers whether it is open. It needs no script. With `plain`, a later
- * occurrence of the term, it is the label as text alone (IHM-15, CL-IHM-26).
+ * occurrence of the term, it is the label as text alone (IHM-15, CL-IHM-26). With
+ * `label`, either form shows the words of the screen, such as the plural of a heading,
+ * and the definition stays the term's own.
  */
-export function GlossaryTerm({ term, plain }: GlossaryTermProps): ReactNode {
+export function GlossaryTerm({ term, plain, label: words }: GlossaryTermProps): ReactNode {
   const definitionId = useId();
-  const { label, text } = definition(term);
+  const { label: glossaryLabel, text } = definition(term);
+  const label = words ?? glossaryLabel;
   if (plain === true) {
     return <span>{label}</span>;
   }

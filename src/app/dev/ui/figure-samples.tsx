@@ -2,11 +2,13 @@ import {
   CountOrShare,
   DrillDownLink,
   FilterSummary,
+  GlossaryTerm,
   MeanGap,
   MethodNotice,
   OriginBreakdown,
   Verdict,
 } from '@/lib/ui';
+import { sentence } from '@/lib/wording';
 
 import type { ReactNode } from 'react';
 
@@ -18,9 +20,10 @@ const COUNTS_BELOW_CASES = 20;
  * mean gaps of opposite signs on the same case count and one that rounds to zero,
  * a verdict of each level and each profile confidence, the split by origin with
  * both origins and with one, proportions below and above the case number of SEN-39,
- * filter summaries, a gap that leads to its numbers and the short notice. As on a
- * screen, only the first mean gap and the first verdict open the definitions of
- * their labels; the others are plain (CL-IHM-26).
+ * filter summaries, a gap that leads to its numbers and the short notice, and a
+ * term written in the plural. As on a screen, only the first mean gap, the first
+ * verdict and the first plural term open the definitions of their labels; the
+ * others are plain (CL-IHM-26).
  */
 export function FigureSamples(): ReactNode {
   return (
@@ -69,6 +72,16 @@ export function FigureSamples(): ReactNode {
       <div className="flex flex-col gap-2">
         <FilterSummary filter="probable" count={3} total={41} />
         <FilterSummary filter="probable" count={1} total={1} />
+      </div>
+      <div className="flex flex-col gap-2">
+        <p>
+          First occurrence of a term in the plural:{' '}
+          <GlossaryTerm term="detectedEvent" label={sentence('interface.detectedEvents')} />
+        </p>
+        <p>
+          Later occurrence of a term in the plural:{' '}
+          <GlossaryTerm term="detectedEvent" label={sentence('interface.detectedEvents')} plain />
+        </p>
       </div>
       <p>
         Gap of a sample case: <DrillDownLink gap={0.8} href="/dev/ui" />
