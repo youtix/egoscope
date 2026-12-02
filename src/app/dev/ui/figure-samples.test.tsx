@@ -91,7 +91,7 @@ describe('FigureSamples', () => {
   it('[IHM-15] [CL-IHM-26] writes a term in the plural once as a button for its definition, then as plain text', () => {
     render(<FigureSamples />);
 
-    const term = screen.getByRole('button', { name: 'Detected events', exact: true });
+    const term = screen.getByRole('button', { name: 'Detected events' });
     const plain = screen
       .getAllByText('Detected events', { exact: true })
       .filter((element) => element !== term);

@@ -132,13 +132,11 @@ describe('GlossaryTerm', () => {
         </p>,
       );
 
-      const button = screen.getByRole('button', { name: 'Detected events', exact: true });
+      const button = screen.getByRole('button', { name: 'Detected events' });
       const opened = screen.getByText(DETECTED_EVENT_DEFINITION, { exact: true });
 
       expect(screen.getAllByRole('button')).toHaveLength(1);
-      expect(
-        screen.queryByRole('button', { name: 'Detected event', exact: true }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Detected event' })).not.toBeInTheDocument();
       expect(button).toHaveAttribute('popovertarget', opened.id);
       expect(opened).toHaveAttribute('popover', 'auto');
     });
@@ -196,7 +194,7 @@ describe('GlossaryTerm', () => {
         </p>,
       );
 
-      expect(screen.getByRole('button', { name: 'Detected event', exact: true })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Detected event' })).toBeVisible();
       expect(screen.getByText('Verdict', { exact: true }).tagName).toBe('SPAN');
     });
 
