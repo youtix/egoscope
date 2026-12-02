@@ -29,6 +29,14 @@ import type { AnyPgColumn, CheckBuilder } from 'drizzle-orm/pg-core';
 const CASE_ORIGINS = ['historical', 'tracked'] as const;
 /** CaseStatus (SEN-07). */
 export const CASE_STATUSES = ['awaiting_game', 'measured', 'excluded', 'not_measurable'] as const;
+/**
+ * The status a manual decision leaves, and the one a case that a decision rules has
+ * without it: a measured case or an excluded one (SEN-17, CL-SEN-12).
+ */
+export const DECIDED_STATUSES = [
+  'measured',
+  'excluded',
+] as const satisfies readonly (typeof CASE_STATUSES)[number][];
 // The reasons of a case awaiting its game (CL-SEN-05).
 const AWAITING_REASONS = [
   'game_not_played_yet',
@@ -115,7 +123,8 @@ type CaseColumns = Readonly<
     | 'baselineStatus'
     | 'baselineIsPartial'
     | 'normalizedGap'
-    | 'gapStatus',
+    | 'gapStatus'
+    | 'statusWithoutDecision',
     AnyPgColumn
   >
 >;
@@ -123,8 +132,9 @@ type CaseColumns = Readonly<
 /**
  * The row checks of cases, each named after its rule: a waiting or unmeasurable case
  * has its reason, from its status's own list; a measured or excluded one its game, its
- * baseline and its gap; a reason its game or none; and only a type known in advance a
- * reference with no instant (SEN-07, CL-SEN-02, CL-SEN-05).
+ * baseline and its gap; a reason its game or none; only a type known in advance a
+ * reference with no instant; and only a measured or excluded case a status without the
+ * decision that rules it (SEN-07, SEN-17, CL-SEN-02, CL-SEN-05, CL-SEN-12).
  */
 function caseChecks(table: CaseColumns): CheckBuilder[] {
   return [
@@ -151,6 +161,10 @@ function caseChecks(table: CaseColumns): CheckBuilder[] {
     check(
       'cases_reference_instant_check',
       sql`(${table.referenceInstantOrigin} = 'known_in_advance') = (${table.referenceInstantAt} IS NULL)`,
+    ),
+    check(
+      'cases_decided_status_check',
+      sql`${table.statusWithoutDecision} IS NULL OR ${table.status} IN ('measured', 'excluded')`,
     ),
   ];
 }
@@ -204,6 +218,7 @@ export const cases = pgTable(
     stakesNotEvaluable: boolean('stakes_not_evaluable').notNull().default(false),
     computedAt: timestamptz('computed_at').notNull().defaultNow(),
     rowVersion: integer('row_version').notNull().default(1),
+    statusWithoutDecision: text('status_without_decision', { enum: DECIDED_STATUSES }),
   },
   (table) => [
     check('cases_origin_check', oneOf(table.origin, CASE_ORIGINS)),
@@ -217,6 +232,10 @@ export const cases = pgTable(
     check('cases_baseline_phase_check', oneOf(table.baselinePhase, BASELINE_PHASES)),
     check('cases_baseline_status_check', oneOf(table.baselineStatus, BASELINE_STATUSES)),
     check('cases_gap_status_check', oneOf(table.gapStatus, GAP_STATUSES)),
+    check(
+      'cases_status_without_decision_check',
+      oneOf(table.statusWithoutDecision, DECIDED_STATUSES),
+    ),
     ...caseChecks(table),
     unique('cases_id_player_type_key').on(table.id, table.playerId, table.eventTypeId),
     uniqueIndex('cases_player_type_game_key')

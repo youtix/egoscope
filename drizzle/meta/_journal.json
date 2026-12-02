@@ -99,6 +99,13 @@
       "when": 1796669991388,
       "tag": "0013_tracked_decision_order_index",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796675454585,
+      "tag": "0014_cases_status_without_decision",
+      "breakpoints": true
     }
   ]
 }

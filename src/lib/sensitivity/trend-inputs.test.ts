@@ -1,7 +1,8 @@
-import { asc } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  caseHistoryEntries,
   caseManualDecisions,
   cases,
   caseTriggeredCriteria,
@@ -10,6 +11,8 @@ import {
   parameterOverrides,
   tallyExits,
 } from '@/lib/db';
+import { ok } from '@/lib/result';
+import { evaluateTrend } from '@/lib/stats-engine';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertDetectedEvent,
@@ -24,13 +27,18 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { writePlayerCases } from './case-store';
+import { excludeCase, reinstateCase } from './manual-decisions';
 import { buildTrendInput } from './trend-inputs';
 
 import type { TrendInput } from './trend-inputs';
 import type { Database } from '@/lib/db';
+import type { EvaluatedCase, PlayerEventId } from '@/lib/stats-engine';
 
 const P01 = leaguePlayerId('p01');
 const P07 = leaguePlayerId('p07');
+const P08 = leaguePlayerId('p08');
+const P09 = leaguePlayerId('p09');
 const TRADE_RUMOR = 'trade-rumor';
 const CONTRACT = 'contract-signing';
 // Sunday 8 November 2026, noon in New York.
@@ -38,8 +46,6 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 // Two instants of manual decisions, the second a day later.
 const FIRST_DECISION = Date.UTC(2026, 10, 1, 15, 0);
 const SECOND_DECISION = Date.UTC(2026, 10, 2, 15, 0);
-// A day before the first of them.
-const DAY_BEFORE_DECISIONS = Date.UTC(2026, 9, 31, 15, 0);
 // What a measured or excluded case holds beside its gap (cases_measured_check).
 const MEASUREMENT = {
   status: 'measured',
@@ -53,6 +59,12 @@ const MEASUREMENT = {
   baselineIsPartial: false,
   gapStatus: 'final',
 } as const;
+
+// The verdict of the study's five valid cases: mean gap 1.0, signal-to-noise ratio 2.236.
+const POSSIBLE_INCREASE = { level: 'possible', direction: 'increase' } as const;
+// The owner's comments on a decision: one plain sentence on the context of the game (SEN-17).
+const RESTED = 'The opponent rested its starters that night.';
+const FLIGHT = 'Played the night after a long overnight flight.';
 
 type CaseValues = Partial<typeof cases.$inferInsert> &
   Readonly<{ playerId: string; measuredGameId: number | null }>;
@@ -87,6 +99,52 @@ async function caseOf(db: Database, values: CaseValues): Promise<number> {
     })
     .returning({ id: cases.id });
   return firstOf(rows).id;
+}
+
+/**
+ * R, the media storm of the event `eventId` measured at `gameId` with a gap of 1.0, as the
+ * engine evaluates it.
+ */
+function evaluatedR(
+  eventId: PlayerEventId,
+  gameId: number,
+  overrides: Partial<EvaluatedCase>,
+): EvaluatedCase {
+  const baseline = { season: '2025-26', phase: 'regular_season', gameCount: 9 } as const;
+  return {
+    eventTypeId: MEDIA_STORM,
+    eventIds: [eventId],
+    origin: 'tracked',
+    referenceInstantAt: NOW,
+    referenceInstantOrigin: 'date_only',
+    status: 'measured',
+    statusReason: null,
+    measuredGameId: gameId,
+    teamGamesMissedBefore: 0,
+    playingTimeThresholdMinutes: 15,
+    measuredMinutes: 34,
+    hasRoundedMinutes: false,
+    measuredGameScore: 15.7,
+    performanceIndex: 0.65,
+    baseline: {
+      ...baseline,
+      mean: 0.45,
+      standardDeviation: 0.2,
+      status: 'final',
+      isPartial: false,
+    },
+    normalizedGap: 1,
+    gapStatus: 'final',
+    triggeredCriteria: [],
+    opponentStrengthNotEvaluable: false,
+    stakesNotEvaluable: false,
+    decision: null,
+    statusWithoutDecision: null,
+    reviewFlags: [],
+    isCoOccurring: false,
+    coOccurringTypeIds: [],
+    ...overrides,
+  };
 }
 
 /** Writes a historical media storm of the player in the case `caseId`. */
@@ -319,8 +377,16 @@ describe('the input of a type’s trend', { timeout: DATABASE_TEST_TIMEOUT_MS },
     expect(input.typeStatus).toBe('validated');
   });
 
-  it('[SEN-17] [SEN-27] [CL-SEN-12] gives each measured or excluded case that a decision made on its game rules, with the status its automatic criteria give it, measured once an exclusion made by hand is undone', async () => {
+  it('[SEN-17] [SEN-27] [CL-SEN-12] gives each measured or excluded case that a decision made on its game rules, with the status its automatic criteria give it, as its last recalculation stored it', async () => {
     await fillCases();
+    const decided = [
+      [ids.excluded, 'excluded'],
+      [ids.withdrawnPlayers, 'measured'],
+      [ids.reinstated, 'measured'],
+    ] as const;
+    for (const [caseId, statusWithoutDecision] of decided) {
+      await db.update(cases).set({ statusWithoutDecision }).where(eq(cases.id, caseId));
+    }
     const { input } = await trendOf(MEDIA_STORM);
     expect(input.manuallyDecidedCases).toStrictEqual([
       { caseId: ids.excluded, statusWithoutDecision: 'excluded' },
@@ -329,31 +395,126 @@ describe('the input of a type’s trend', { timeout: DATABASE_TEST_TIMEOUT_MS },
     ]);
   });
 
-  it('[SEN-17] [SEN-27] [CL-SEN-12] gives a reinstated case the status it had before the first decision made on its game, by instant then by id, whatever was decided on another game', async () => {
-    const { g1, g2, g3 } = world.games;
-    const undone = await caseOf(db, { playerId: P07, measuredGameId: g2 });
-    const overridden = await caseOf(db, { playerId: P07, measuredGameId: g3 });
-    // Recorded before the exclusion it undoes, and after a reinstatement on another game.
-    await db
-      .insert(caseManualDecisions)
-      .values([
-        reinstatement(undone, g1, DAY_BEFORE_DECISIONS),
-        reinstatement(undone, g2, SECOND_DECISION),
-        exclusion(undone, g2, FIRST_DECISION),
-      ]);
-    // Automatically excluded, reinstated, excluded at the same instant, then reinstated again.
-    await db
-      .insert(caseManualDecisions)
-      .values([
-        reinstatement(overridden, g3, FIRST_DECISION),
-        exclusion(overridden, g3, FIRST_DECISION),
-        reinstatement(overridden, g3, SECOND_DECISION),
-      ]);
+  it('[SEN-27] [CL-SEN-12] takes the status without the decision as the case stores it, none for a decision that no recalculation has written yet', async () => {
+    const { g2, g3 } = world.games;
+    const set = { statusWithoutDecision: 'excluded' } as const;
+    const stored = await caseOf(db, { playerId: P07, measuredGameId: g2, ...set });
+    const unwritten = await caseOf(db, { playerId: P07, measuredGameId: g3 });
+    await db.insert(caseManualDecisions).values(exclusion(unwritten, g3));
     const { input } = await trendOf(MEDIA_STORM);
-    expect(input.manuallyDecidedCases).toStrictEqual([
-      { caseId: undone, statusWithoutDecision: 'measured' },
-      { caseId: overridden, statusWithoutDecision: 'excluded' },
-    ]);
+    expect(input.manuallyDecidedCases).toStrictEqual([{ caseId: stored, ...set }]);
+  });
+
+  /**
+   * The example of the study: four valid cases of p07 and p08 with gaps 1.5 and 0.5, 1.25
+   * and 0.75, each with an event that counts, and an event of p09, whose case R, with a gap
+   * of 1.0, the case store writes; gives what writes R at each recalculation, with the
+   * latest decision made on it, R holding the only decisions of the type.
+   */
+  async function studyWorld() {
+    const { g1, g2, g3 } = world.games;
+    await insertPlayer(db, { source: 'p08' });
+    await insertPlayer(db, { source: 'p09' });
+    for (const [index, normalizedGap] of [1.5, 0.5, 1.25, 0.75].entries()) {
+      const [playerId, measuredGameId] = [index < 2 ? P07 : P08, index % 2 === 0 ? g2 : g3];
+      const caseId = await caseOf(db, { playerId, measuredGameId, normalizedGap });
+      await insertDetectedEvent(db, { playerId, overrides: { caseId } });
+    }
+    const { id } = await insertDetectedEvent(db, { playerId: P09 });
+    return async (overrides: Partial<EvaluatedCase>): Promise<number> => {
+      const [latest] = await db
+        .select()
+        .from(caseManualDecisions)
+        .orderBy(desc(caseManualDecisions.id))
+        .limit(1);
+      const decision =
+        latest === undefined
+          ? null
+          : { ...latest, decidedAt: toEpochMs(latest.decidedAt.getTime()) };
+      // An exclusion by hand adds its criterion, alone here (CL-SEN-27).
+      const triggeringValues = { decisionId: latest?.id ?? 0 };
+      const manual = { criterion: 'manual', condition: null, triggeringValues } as const;
+      const criteria = decision?.kind === 'exclude' ? [manual] : [];
+      const evaluated = evaluatedR(id, g1, { decision, triggeredCriteria: criteria, ...overrides });
+      const cause = 'recalculation';
+      const results = { playerId: P09, cases: [evaluated], precedences: new Map(), cause } as const;
+      const written = await db.transaction(async (tx) => writePlayerCases(tx, results, []));
+      return firstOf(written.ok ? written.value : []);
+    };
+  }
+
+  /** The reason that the owner chose for a decision, and his comment, if any. */
+  type Choice = Readonly<{ reason: string; comment?: string }>;
+
+  /** The owner's decision `act` on case `id` for `choice`, on the version the page shows. */
+  async function decideOn(id: number, act: typeof excludeCase, choice: Choice) {
+    const [row] = await db.select().from(cases).where(eq(cases.id, id));
+    const { reason, comment = null } = choice;
+    const decision = { reason, comment, expectedVersion: row?.rowVersion ?? 0 };
+    const decided = await db.transaction(async (tx) => act(tx, id, decision));
+    expect(decided).toStrictEqual(ok(undefined));
+  }
+
+  /** The type's manually decided cases, and its trend's verdict over all cases with its check. */
+  async function allCasesTrend() {
+    const { input, params } = await trendOf(MEDIA_STORM);
+    const view = evaluateTrend(input, params)?.views.find((each) => each.view === 'all_cases');
+    return {
+      decided: input.manuallyDecidedCases,
+      verdict: view?.verdict,
+      dependsOnManualExclusions: view?.dependsOnManualExclusions,
+    };
+  }
+
+  it('[SEN-27] [SEN-17] [CL-SEN-12] drops the warning that the verdict depends on manual exclusions once the criteria that a reinstatement overrode no longer exclude the case', async () => {
+    const writeR = await studyWorld();
+    // 31-9: 77.5 %, above 75 %.
+    const triggeringValues = { wins: 31, losses: 9, isPreviousSeason: false };
+    const criterion = {
+      criterion: 'opponent_strength',
+      condition: null,
+      triggeringValues,
+    } as const;
+    const r = await writeR({ status: 'excluded', triggeredCriteria: [criterion] });
+    await decideOn(r, reinstateCase, { reason: 'criterion_unsuited_to_case', comment: RESTED });
+    await writeR({ statusWithoutDecision: 'excluded' });
+    const reinstated = await allCasesTrend();
+    const history = async () =>
+      db.select().from(caseHistoryEntries).where(eq(caseHistoryEntries.caseId, r));
+    const before = await history();
+    // Later in the season, the opponent's record is 44-21: 67.7 %, under 75 %.
+    await writeR({ statusWithoutDecision: 'measured' });
+
+    expect(reinstated).toStrictEqual({
+      decided: [{ caseId: r, statusWithoutDecision: 'excluded' }],
+      verdict: POSSIBLE_INCREASE,
+      dependsOnManualExclusions: true,
+    });
+    expect(await allCasesTrend()).toStrictEqual({
+      decided: [{ caseId: r, statusWithoutDecision: 'measured' }],
+      verdict: POSSIBLE_INCREASE,
+      dependsOnManualExclusions: false,
+    });
+    expect(await history()).toStrictEqual(before);
+  });
+
+  it('[SEN-27] [SEN-17] [CL-SEN-12] shows the warning that the verdict depends on manual exclusions once the criteria of a case reinstated after an exclusion by hand would exclude it', async () => {
+    const writeR = await studyWorld();
+    const r = await writeR({});
+    await decideOn(r, excludeCase, { reason: 'other_confounding_factor', comment: FLIGHT });
+    await writeR({ status: 'excluded', statusWithoutDecision: 'measured' });
+    await decideOn(r, reinstateCase, { reason: 'incorrect_context_indication' });
+    await writeR({ statusWithoutDecision: 'measured' });
+    const reinstated = await allCasesTrend();
+    // The opponent's record is now 50-14: 78.1 %, above 75 %.
+    await writeR({ statusWithoutDecision: 'excluded' });
+
+    expect(reinstated.dependsOnManualExclusions).toBe(false);
+    expect(await allCasesTrend()).toStrictEqual({
+      decided: [{ caseId: r, statusWithoutDecision: 'excluded' }],
+      verdict: POSSIBLE_INCREASE,
+      dependsOnManualExclusions: true,
+    });
   });
 
   it('[SEN-33] [CL-SEN-19] gives the reasons of the type’s events that left the tally, every player’s, and a withdrawn type with no case that counts', async () => {

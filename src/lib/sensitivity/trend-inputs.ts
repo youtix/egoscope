@@ -5,17 +5,8 @@ import 'server-only';
 
 import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 
-import {
-  caseManualDecisions,
-  cases,
-  caseTriggeredCriteria,
-  events,
-  eventTypes,
-  games,
-  tallyExits,
-} from '@/lib/db';
+import { cases, caseTriggeredCriteria, events, eventTypes, games, tallyExits } from '@/lib/db';
 import { err, ok } from '@/lib/result';
-import { effectiveDecision } from '@/lib/stats-engine';
 import { toEpochMs } from '@/lib/time';
 
 import { paramsInForce } from './engine-params';
@@ -26,7 +17,6 @@ import type { Result } from '@/lib/result';
 import type {
   CaseOrigin,
   EngineParams,
-  ManualDecision,
   ManuallyDecidedCase,
   ProfileCase,
   TrendCase,
@@ -49,20 +39,12 @@ type Criterion = Extract<ProfileCase, Readonly<{ status: 'excluded' }>>['trigger
 type CaseOutcomeRow = CaseRow & Readonly<{ startAt: Date | null }>;
 
 /**
- * A manual decision, with the case it was made on and the status that case had when it
- * was made (SEN-17).
- */
-type ManualDecisionRow = ManualDecision &
-  Readonly<{ caseId: number; previousStatus: 'measured' | 'excluded' }>;
-
-/**
  * What the rows of one case hold: the research confidence of each of its events that
- * counts, its criteria, its manual decisions, and whether it co-occurs (SEN-06).
+ * counts, its criteria, and whether it co-occurs (SEN-06).
  */
 type CaseFacts = Readonly<{
   confidences: readonly ProfileCase['events'][number][];
   criteria: readonly Criterion[];
-  decisions: readonly ManualDecisionRow[];
   isCoOccurring: boolean;
 }>;
 
@@ -139,49 +121,13 @@ function trendCaseOf(
   return { ...base, ...outcomeOf(row, facts.criteria) };
 }
 
-/** Whether `left` was made before `right`: by instant, then by id, as the engine orders them. */
-const isEarlier = (left: ManualDecision, right: ManualDecision): boolean =>
-  left.decidedAt < right.decidedAt || (left.decidedAt === right.decidedAt && left.id < right.id);
-
 /**
- * The first of `decisions` made on the game of the ruling decision `ruling`, which is one
- * of them (SEN-17, CL-SEN-12).
+ * A measured or excluded case that a manual decision rules (SEN-17, SEN-27, CL-SEN-12), with
+ * the status its automatic criteria give it, which the case store writes at each
+ * recalculation; none when no decision rules it.
  */
-function firstDecisionOn(
-  ruling: ManualDecisionRow,
-  decisions: readonly ManualDecisionRow[],
-): ManualDecisionRow {
-  let first = ruling;
-  for (const each of decisions) {
-    if (each.measuredGameId === ruling.measuredGameId && isEarlier(each, first)) {
-      first = each;
-    }
-  }
-  return first;
-}
-
-/**
- * A measured or excluded case that a manual decision rules (SEN-17, SEN-27, CL-SEN-12),
- * with the status its automatic criteria give it. For an exclusion, those stored beside
- * the criterion `manual`. A reinstatement drops the criteria it overrides, so for it the
- * status the case had before the first decision made on its game: no decision ruled it
- * then, and an exclusion is made only on a measured case and a reinstatement only on an
- * excluded one. Undoing an exclusion made by hand thus leaves the case measured.
- */
-function decidedCaseOf(row: CaseOutcomeRow, facts: CaseFacts): ManuallyDecidedCase | null {
-  const decision = effectiveDecision(facts.decisions, row.measuredGameId);
-  if (decision === null || row.statusReason !== null) {
-    return null;
-  }
-  if (decision.kind === 'reinstate') {
-    const first = firstDecisionOn(decision, facts.decisions);
-    return { caseId: row.id, statusWithoutDecision: first.previousStatus };
-  }
-  const isAutomaticallyExcluded = facts.criteria.some((criterion) => criterion !== 'manual');
-  return {
-    caseId: row.id,
-    statusWithoutDecision: isAutomaticallyExcluded ? 'excluded' : 'measured',
-  };
+function decidedCaseOf({ id, statusWithoutDecision }: CaseRow): ManuallyDecidedCase | null {
+  return statusWithoutDecision === null ? null : { caseId: id, statusWithoutDecision };
 }
 
 /** The stored cases of the type, every player's, each with its game's scheduled start. */
@@ -231,7 +177,7 @@ async function sharedGamesOf(
 
 /**
  * The facts of each stored case of the type, from one read of each table: its events not
- * dismissed (SEN-48), its criteria, its manual decisions with their game, and whether a
+ * dismissed (SEN-48), its criteria, and whether a
  * case of another validated type of its player shares its game (SEN-06, CL-SEN-29).
  */
 async function factsOf(db: Reader, eventTypeId: string, rows: readonly CaseOutcomeRow[]) {
@@ -247,23 +193,14 @@ async function factsOf(db: Reader, eventTypeId: string, rows: readonly CaseOutco
     .from(caseTriggeredCriteria)
     .where(inArray(caseTriggeredCriteria.caseId, ids))
     .orderBy(asc(caseTriggeredCriteria.id));
-  const decisions = await db
-    .select()
-    .from(caseManualDecisions)
-    .where(inArray(caseManualDecisions.caseId, ids));
   const confidencesOf = byCase(confidences);
   const criteriaOf = byCase(criteria);
-  const decisionsOf = byCase(decisions);
   const sharedGames = await sharedGamesOf(db, eventTypeId, rows);
   return (row: CaseOutcomeRow): CaseFacts => ({
     confidences: (confidencesOf.get(row.id) ?? []).map(({ researchConfidence }) => ({
       researchConfidence,
     })),
     criteria: (criteriaOf.get(row.id) ?? []).map(({ criterion }) => criterion),
-    decisions: (decisionsOf.get(row.id) ?? []).map((decision) => ({
-      ...decision,
-      decidedAt: toEpochMs(decision.decidedAt.getTime()),
-    })),
     isCoOccurring: sharedGames.has(gameKeyOf(row.playerId, row.measuredGameId)),
   });
 }
@@ -294,12 +231,11 @@ export async function buildTrendInput(
     .from(tallyExits)
     .where(eq(tallyExits.eventTypeId, eventTypeId))
     .orderBy(asc(tallyExits.id));
-  const withFacts = rows.map((row) => ({ row, facts: factsOfCase(row) }));
   const input: TrendEvaluationInput = {
     typeStatus: type.status,
-    cases: withFacts.flatMap(({ row, facts }) => trendCaseOf(row, facts) ?? []),
+    cases: rows.flatMap((row) => trendCaseOf(row, factsOfCase(row)) ?? []),
     exitReasons: exits.map(({ reason }) => reason),
-    manuallyDecidedCases: withFacts.flatMap(({ row, facts }) => decidedCaseOf(row, facts) ?? []),
+    manuallyDecidedCases: rows.flatMap((row) => decidedCaseOf(row) ?? []),
   };
   return ok({ input, params: await paramsInForce(db) });
 }
