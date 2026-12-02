@@ -173,6 +173,38 @@ describe('the records of the player file', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
+  it('[CL-JOU-25] [CL-STA-27] [CL-STA-31] takes a release that the player file reads again for no news, even after his game for another team gave him that team', async () => {
+    const [pineValley, redstone] = [await teamOf('2'), await teamOf('3')];
+    const playerId = await follow('p02', '2');
+    await ingest(playerId, '2025-11-02');
+    const release: PlayerRecord = {
+      ...(await recordOf('p02')),
+      currentTeam: { kind: 'without_team' },
+    };
+    moveTo(noon(11, 3));
+    const firstRead = await read(playerId, release);
+    await ingest(playerId, '2025-11-06');
+    const traded = await gameOf(playerId, '2025-11-05');
+    moveTo(noon(11, 8));
+
+    const again = await read(playerId, release);
+
+    expect([firstRead, again]).toStrictEqual([
+      { ok: true, value: { ...MOVED.value, birthdayChanged: true } },
+      NOTHING,
+    ]);
+    await expect(historyOf(playerId)).resolves.toMatchObject([
+      { to: pineValley, origin: 'entered' },
+      observed(noon(11, 3), [pineValley, null], null),
+      observed(traded.start, [null, redstone], traded.id),
+    ]);
+    await expect(playerOf(playerId)).resolves.toMatchObject({
+      teamId: redstone,
+      fileTeamId: null,
+      fileReadAt: noon(11, 8),
+    });
+  });
+
   it('[JOU-13] [CL-JOU-25] [CL-STA-27] [CL-JOU-03] never lets a first player-file read take an entry back when it gives the team of his last game at the entry, a game at its very instant, fetched after it', async () => {
     const [pineValley, redstone] = [await teamOf('2'), await teamOf('3')];
     const granite = await teamOf('5');
