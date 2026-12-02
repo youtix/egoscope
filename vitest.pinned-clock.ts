@@ -11,14 +11,17 @@
 
 /**
  * The instant at which the clock of every test file starts: Monday 11 January 2027,
- * 14:00 UTC. It is later than every constant that a test needs in the past, the latest
- * being the 20 November 2026 of a draft in src/lib/device-drafts/use-paste-draft.test.tsx,
- * and it only ever moves forward. It stands at least two hours from midnight in UTC,
- * US Eastern (09:00) and Europe/Paris (15:00), and in Pacific/Kiritimati (04:00 on the
- * 12th), the zone of the suite; in no week of a change to or from daylight saving time;
- * and in the middle of a month, of a season (2026-27) and of a year. No test relies on
- * it being this instant: a test that compares with a date installs its own clock at an
- * instant derived from its constants.
+ * 14:00 UTC. It only ever moves forward. It is later than every constant that a test
+ * needs in the past, which bound it from below: the latest is `SAVED_AT`, 20 November
+ * 2026, of src/lib/drafts/server-check.test.ts, whose server copies take the clock's
+ * instant when it stands before their own. It stands at least two hours from midnight in
+ * UTC, US Eastern (09:00) and Europe/Paris (15:00), and in Pacific/Kiritimati (04:00 on
+ * the 12th), the zone of the suite; in no week of a change to or from daylight saving
+ * time; in the middle of a month and of the league's season 2026-27; and some weeks
+ * after the constants of the tests being written in December 2026. No test relies on it
+ * being this instant: the whole suite passes with the clock moved to each date of the
+ * sweep of issue #586, from 10 December 2026 to 29 February 2028. A test that compares
+ * with a date installs its own clock at an instant derived from its constants.
  */
 export const PINNED_EPOCH = Date.parse('2027-01-11T14:00:00.000Z');
 
