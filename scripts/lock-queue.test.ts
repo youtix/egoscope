@@ -563,7 +563,7 @@ describe('lock-queue', { timeout: 30_000 }, () => {
     for (const { code, stderr } of outcomes) {
       expect(code).toBe(1);
       expect(stderr).toMatch(
-        /\[lock\] Gave up after waiting \d+s: "sh -c exec cat" in .+ \(pid \d+\), which has held the lock for \d+s, more than the 2s limit/u,
+        /\[lock\] Gave up after waiting \d+s: "sh -c exec cat sh" in .+ \(pid \d+\), which has held the lock for \d+s, more than the 2s limit/u,
       );
     }
     expect(queueFiles(folder)).toStrictEqual([]);
