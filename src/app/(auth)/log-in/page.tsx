@@ -5,10 +5,7 @@ import { sentence } from '@/lib/wording';
 
 import { LogInScreen } from './log-in-screen';
 
-import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-
-export const metadata: Metadata = { title: sentence('interface.logIn') };
 
 /**
  * /log-in, which answers without a session (CL-TRV-13): nothing of it shows before the
