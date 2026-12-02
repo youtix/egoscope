@@ -523,14 +523,14 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
       "  const table = it.each([{ skip: 1 }]);\n  table('reads', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
     ],
     [
-      'it.each, with the row destructured in its parameter',
+      'it.each, destructured in the parameter,',
       "  it.each([{ skip: (count: number): number => count }])('reads', ({ skip }) => {\n    expect(skip(1)).toBe(1);\n  });",
     ],
     [
-      'it.each, through a variable that holds the row',
+      'it.each, held in a variable,',
       "  it.each([{ skip: (count: number): number => count }])('reads', (row) => {\n    const current = row;\n    expect(current.skip(1)).toBe(1);\n  });",
     ],
-  ])('lets a table made by %s read the skip key of its row', async (_table, body) => {
+  ])('lets the row of a table made by %s keep a skip key of its own', async (_table, body) => {
     expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
       'egoscope/no-skipped-tests',
     );

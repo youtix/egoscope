@@ -12,6 +12,10 @@ import { AST_NODE_TYPES, ASTUtils, TSESLint } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
 
 const VITEST = 'vitest';
+// The members that make a test or a suite run once for each row of a table.
+const TABLE_MEMBERS: ReadonlySet<string> = new Set(['each', 'for']);
+// The hook whose callback receives the test's runner first, then the test context.
+const AROUND_EACH = 'aroundEach';
 
 /** What a name holds of a callback's argument, such as the test context: all of it, or its `skip`. */
 type ArgumentPart = 'whole' | 'skip';
@@ -120,25 +124,30 @@ function withDefault(
 
 /**
  * What `name`, which `definition` binds as a parameter of a callback, holds of the
- * callback's argument, default values aside: the whole of it for the parameter
- * itself (`context`) and for the rest of its object pattern (`{ task, ...context }`),
- * or its `skip` for the name that the pattern's `skip` key binds (`{ skip }`,
- * `{ skip: pass }`). A key that cannot be read without running the code counts by
- * the name it binds (`{ [key]: skip }`). Any other name holds neither, such as a
- * fixture of a test made by `it.extend()` (`{ cursor }`) or a name in a nested pattern.
+ * argument that `argument`, one of the callback's parameters, receives, default values
+ * aside: the whole of it for that parameter itself (`context`) and for the rest of its
+ * object pattern (`{ task, ...context }`), or its `skip` for the name that the pattern's
+ * `skip` key binds (`{ skip }`, `{ skip: pass }`). A key that cannot be read without
+ * running the code counts by the name it binds (`{ [key]: skip }`). Any other name holds
+ * neither, such as a fixture of a test made by `it.extend()` (`{ cursor }`), a name in a
+ * nested pattern, or a name that another parameter binds.
  */
 function argumentPart(
   definition: TSESLint.Scope.Definitions.ParameterDefinition,
   name: string,
+  argument: TSESTree.Parameter | undefined,
 ): ArgumentPart | undefined {
-  const { parent } = withDefault(definition.name);
-  if (parent === definition.node) {
-    return 'whole';
+  const binding = withDefault(definition.name);
+  // Identity checks: sonarjs reads `===` between a parameter's type and a pattern's as a
+  // comparison that always fails.
+  if (binding.parent === definition.node) {
+    return Object.is(binding, argument) ? 'whole' : undefined;
   }
+  const { parent } = binding;
   const pattern = parent.parent;
   if (
     pattern?.type !== AST_NODE_TYPES.ObjectPattern ||
-    withDefault(pattern).parent !== definition.node
+    !Object.is(withDefault(pattern), argument)
   ) {
     return undefined;
   }
@@ -226,12 +235,79 @@ function parameterBehind(
 }
 
 /**
- * What `node`, where it is used, holds of the test context (`argumentPart`), if a
- * parameter binds it of a callback given to one of `owners` (`receiverOf`), known by
- * any name it goes by (`vitestNames`), also through the variables that hold that
- * parameter (`parameterBehind`): `context` in `it('…', (context) => …)` and after
- * `const current = context`, and `skip` in the fixture
- * `it.extend({ seed: async ({ skip }, use) => … })`. `scope` is the scope of the whole file.
+ * The value that the variable `name` stands for is declared with, if it has one and was not
+ * followed yet, which it then joins: `it.each([1])` for `table` after
+ * `const table = it.each([1])`.
+ */
+function declaredValue(
+  name: TSESTree.Identifier,
+  scope: TSESLint.Scope.Scope,
+  followed: Set<TSESLint.Scope.Variable>,
+): TSESTree.Node | undefined {
+  const variable = ASTUtils.findVariable(scope, name);
+  const definition = variable?.defs[0];
+  if (
+    variable === null ||
+    followed.has(variable) ||
+    definition?.type !== TSESLint.Scope.DefinitionType.Variable
+  ) {
+    return undefined;
+  }
+  followed.add(variable);
+  return definition.node.init ?? undefined;
+}
+
+/**
+ * The member that makes a table of the chain `callee`, from where it is used back through
+ * the variables that hold it: `each` in `it.concurrent.each([1])` and after
+ * `const table = it.each([1])`, `for` in `it.for([1])`. A cycle of declarations ends.
+ */
+function tableMember(callee: TSESTree.Node, scope: TSESLint.Scope.Scope): string | undefined {
+  // The variables followed so far, so that a cycle of declarations ends.
+  const followed = new Set<TSESLint.Scope.Variable>();
+  let node: TSESTree.Node | undefined = callee;
+  while (node !== undefined) {
+    const member =
+      node.type === AST_NODE_TYPES.MemberExpression ? ASTUtils.getPropertyName(node) : null;
+    if (member !== null && TABLE_MEMBERS.has(member)) {
+      return member;
+    }
+    node =
+      node.type === AST_NODE_TYPES.Identifier
+        ? declaredValue(node, scope, followed)
+        : linkTarget(node);
+  }
+  return undefined;
+}
+
+/**
+ * The parameter of `callback` that Vitest gives the test context to, as `receiver` calls
+ * it: none for the rows of `each` (`it.each([…])('…', (row) => …)`), the second, after the
+ * row, for `it.for([…])('…', (row, context) => …)`, where `describe.for` gives the row
+ * alone, and after the test's runner for `aroundEach((runTest, context) => …)`, and the
+ * first for a test, a suite, the other hooks and a fixture of `it.extend()`.
+ */
+function contextArgument(
+  callback: Readonly<{ params: readonly TSESTree.Parameter[] }>,
+  receiver: TSESTree.CallExpression,
+  scope: TSESLint.Scope.Scope,
+): TSESTree.Parameter | undefined {
+  const table = tableMember(receiver.callee, scope);
+  if (table === 'each') {
+    return undefined;
+  }
+  const isAroundEach = vitestNames(receiver.callee, scope).includes(AROUND_EACH);
+  return callback.params[table === 'for' || isAroundEach ? 1 : 0];
+}
+
+/**
+ * What `node`, where it is used, holds of the test context (`argumentPart`), if the
+ * parameter of a callback given to one of `owners` (`receiverOf`), known by any name it
+ * goes by (`vitestNames`), that receives the context (`contextArgument`) binds it, also
+ * through the variables that hold that parameter (`parameterBehind`): `context` in
+ * `it('…', (context) => …)` and after `const current = context`, and `skip` in the fixture
+ * `it.extend({ seed: async ({ skip }, use) => … })`, but not the row of a table. `scope`
+ * is the scope of the whole file.
  */
 export function contextPart(
   node: TSESTree.Identifier,
@@ -242,10 +318,15 @@ export function contextPart(
   if (parameter === undefined) {
     return undefined;
   }
-  const receiver = receiverOf(parameter.definition.node);
-  const isContext =
-    receiver !== undefined && vitestNames(receiver.callee, scope).some((name) => owners.has(name));
-  return isContext ? argumentPart(parameter.definition, parameter.name) : undefined;
+  const callback = parameter.definition.node;
+  const receiver = receiverOf(callback);
+  if (receiver === undefined) {
+    return undefined;
+  }
+  const names = vitestNames(receiver.callee, scope);
+  return names.some((name) => owners.has(name))
+    ? argumentPart(parameter.definition, parameter.name, contextArgument(callback, receiver, scope))
+    : undefined;
 }
 
 /** The outermost pattern that holds `pattern` in a property's value: `{ a: { b } }` for `{ b }`. */
