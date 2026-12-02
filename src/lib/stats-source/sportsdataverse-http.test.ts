@@ -28,6 +28,7 @@ const CHUNK_BYTES = 65_536;
 const MEMORY_BOUND_BYTES = 8_000_000;
 // The samples of the memory taken while the largest file streams.
 const MEMORY_SAMPLES = 4;
+const PROBE_WAIT_MS = 50;
 
 /** The instant that `text` writes with its offset. */
 function instant(text: string): EpochMs {
@@ -301,8 +302,24 @@ describe('[TRV-15] the requests of the SportsDataverse adapter', () => {
       }
       yield Buffer.from(`${line}\n`);
     });
+    const before = measure();
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    const afterImmediate = measure();
+    await new Promise((resolve) => {
+      setTimeout(resolve, PROBE_WAIT_MS);
+    });
+    const afterTimer = measure();
     const baseline = measure();
     const outcome = await source.getSeasonBoxScores(open(), { ...GAMES, players: ['9000121'] });
+    expect
+      .soft(
+        [before, afterImmediate, afterTimer, ...samples]
+          .map((sample) => sample - baseline)
+          .join(' '),
+      )
+      .toBe('probe');
     expect(outcome).toMatchObject({ ok: true, value: { data: [{ player: '9000121' }] } });
     expect(outcome.call.bytesReceived).toBeGreaterThan(LARGEST_FILE_BYTES);
     expect(samples).toHaveLength(MEMORY_SAMPLES);
