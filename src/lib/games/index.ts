@@ -115,3 +115,6 @@ export type {
   TeamRecords,
 } from './queries';
 export type { CoverageQuery, SeasonCoverage, StoredGame } from './stored-schedule';
+// next-games.ts, for the list of followed players: nextGames
+export { nextGames } from './next-games';
+export type { ScheduleNotRead } from './next-games';
