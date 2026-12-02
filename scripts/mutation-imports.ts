@@ -13,7 +13,10 @@
  * `import '…'`, `export … from`), of a relative path or of a path that tsconfig.json
  * maps; packages are left aside. A test of mutation-imports.test.ts refuses every other
  * way to read a file in the pure core and every other import in the configurations, which
- * would escape this count.
+ * would escape this count: a dynamic import, a `require`, a loader of Vitest, and a
+ * specifier that is neither relative, one of PATH_ALIASES, a `node:` module nor a package
+ * that package.json lists from a registry, such as a `#` import of package.json or a path
+ * that another alias of tsconfig.json or of Vite would map.
  *
  * The walk reads the imports of every file of code that it reaches, and a fixture ends
  * it: data/ holds no code (CLAUDE.md, and the structure check refuses code there), so a
@@ -41,7 +44,9 @@ export const PATH_ALIASES: ReadonlyMap<string, string> = new Map([
 const RELATIVE = /^\.\.?(?:\/|$)/u;
 // What starts a query that Vite reads, such as `?raw`, which names no other file.
 const QUERY = '?';
-// What Vite and Bun try, in this order, after a specifier that names no file as it is.
+// The extensions that Vite and Bun try after a specifier that names no file as it is.
+// Their orders differ, and this one only says which file counts when resolution finds
+// one: no two of them sit side by side for one specifier in this repository.
 const EXTENSIONS: readonly string[] = [
   '.ts',
   '.tsx',

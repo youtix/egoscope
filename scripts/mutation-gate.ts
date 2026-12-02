@@ -29,6 +29,8 @@ import { pureCoreImports, setupImports } from './mutation-imports';
 import { mutationTriggers } from './mutation-scope';
 
 const EVENT_OPTION = '--event';
+// The token of the workflow, which the GitHub CLI reads to find the base (mutation-base.ts).
+const TOKEN_VARIABLE = 'GH_TOKEN';
 const USAGE = `✖ Mutation tests: usage: bun scripts/mutation-gate.ts [${EVENT_OPTION} <event>]`;
 
 /** The event that `argv` names, undefined for none, or false when `argv` is not understood. */
@@ -40,8 +42,17 @@ function eventOf(argv: readonly string[]): string | undefined | false {
   return option === EVENT_OPTION && event !== undefined && rest.length === 0 ? event : false;
 }
 
+/**
+ * Runs every mutant, in an environment without the token that only the choice of the
+ * base needs, so that neither Stryker nor a test that it runs can read it.
+ */
 function fromScratch(): number {
-  return spawnSync('bun', ['run', 'test:mutation', '--force'], { stdio: 'inherit' }).status ?? 1;
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => name !== TOKEN_VARIABLE),
+  );
+  return (
+    spawnSync('bun', ['run', 'test:mutation', '--force'], { stdio: 'inherit', env }).status ?? 1
+  );
 }
 
 /** Runs the mutation tests when their scope differs from `base` (undefined: origin/main). */
