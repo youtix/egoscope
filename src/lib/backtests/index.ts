@@ -15,10 +15,14 @@ export type {
 } from './types';
 
 // request.ts: createRequest, cancel, cancelRequestToDo
+export { createRequest } from './request';
+export type { CreateRequestRefusal, OpenRequest, ProfiledRequestKind } from './request';
 
 // edit.ts: update, reduce, reductionOptions
 
 // prompt.ts: recordPromptCopied, hideInProgressBanner, outdatedPrompts
+export { hideInProgressBanner, recordPromptCopied } from './prompt';
+export type { CopyRefusal, PromptCopyOutcome } from './prompt';
 
 // coverage.ts, with coverage-inheritance.ts beside it for the size limits
 export { coverage, isProfiled, recordImport } from './coverage';
