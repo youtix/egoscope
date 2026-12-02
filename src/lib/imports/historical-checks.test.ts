@@ -244,7 +244,7 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
-  it('[IMP-32] [IMP-11] fails a type that is not validated today, absorbed by a merge, or calendar-derived, as the import ignores it', async () => {
+  it('[IMP-32] [IMP-11] fails a type that is not validated today, absorbed by a merge, withdrawn by a split, or calendar-derived, as the import ignores it', async () => {
     await insertEventType(db, { id: 'trade-rumor', status: 'proposed' });
     await insertEventType(db, {
       id: 'public-feud',
@@ -253,7 +253,23 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       withdrawalReasonKind: 'merged_into',
       mergedIntoTypeId: MEDIA_STORM,
     });
+    await insertEventType(db, {
+      id: 'coaching-change',
+      name: 'Coaching change',
+      definition: 'Coaching change as defined.',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'split_into',
+    });
+    await insertEventType(db, {
+      id: 'coach-fired',
+      name: 'Coach fired',
+      definition: 'Coach fired as defined.',
+      splitFromTypeId: 'coaching-change',
+    });
     await insertCalendarType(db);
+    await expect(problemsOf({ eventTypeId: 'coaching-change' })).resolves.toStrictEqual([
+      { kind: 'ignored', reason: 'type_not_validated' },
+    ]);
 
     await expect(problemsOf({ eventTypeId: 'trade-rumor' })).resolves.toStrictEqual([
       { kind: 'ignored', reason: 'type_not_validated' },

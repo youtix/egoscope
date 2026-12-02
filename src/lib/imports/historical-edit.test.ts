@@ -28,6 +28,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { HistoricalCorrection, TypedDate, TypedSource } from './historical-checks';
 import type { Database } from '@/lib/db';
+import type { CorrectedField } from '@/lib/events';
 import type { EventRow } from '@/lib/testing';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
@@ -39,6 +40,13 @@ const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
 const KEPT_LINK = 'https://daily.example.org/storm';
 const NEW_LINK = 'https://third.example.net/a';
 const CAUSE = 'event_corrected_or_removed';
+/** The shortest maximum description length the owner can set. */
+const SHORT_MAX_DESCRIPTION = 80;
+const TOO_LONG = {
+  reason: 'description_too_long',
+  length: SHORT_MAX_DESCRIPTION + 1,
+  maxLength: SHORT_MAX_DESCRIPTION,
+} as const;
 
 /** A date-only typed date. */
 function day(on: string): TypedDate {
@@ -72,13 +80,15 @@ async function load() {
 }
 
 describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  type Changes = Omit<HistoricalCorrection, 'expectedVersion'>;
+
   let db: Database;
   let playerId: string;
   let historical: EventRow;
   let loaded: Awaited<ReturnType<typeof load>>;
 
   /** Corrects `event` in a transaction of its own, with the version it holds. */
-  async function correct(event: EventRow, changes: Omit<HistoricalCorrection, 'expectedVersion'>) {
+  async function correct(event: EventRow, changes: Changes) {
     return db.transaction(async (tx) =>
       loaded.edit.correctHistorical(tx, event.id, {
         ...changes,
@@ -255,10 +265,18 @@ describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOU
         { eventTypeId: OTHER_TYPE },
         [{ kind: 'ignored', reason: 'type_not_validated' }],
       ],
+      [
+        'a description longer than the owner maximum',
+        { description: 'x'.repeat(SHORT_MAX_DESCRIPTION + 1) },
+        [{ kind: 'refused', refusal: TOO_LONG }],
+      ],
     ] as const)(
       '[IMP-32] [IMP-11] [IMP-13] [IMP-14] refuses %s with the code of the import, writing nothing',
       async (_case, changes, problems) => {
         await insertEventType(db, { id: OTHER_TYPE, status: 'proposed' });
+        await db
+          .insert(parameterOverrides)
+          .values({ parameterKey: 'events.maxDescriptionLength', value: SHORT_MAX_DESCRIPTION });
 
         const outcome = await correct(historical, changes);
 
@@ -317,19 +335,27 @@ describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOU
       expect(await dueTasks()).toStrictEqual(['link-check', 'purge']);
     });
 
-    it('[IMP-17] wakes no link check while it is off, nor for a change that keeps the sources', async () => {
-      await correct(historical, { researchConfidence: 'medium' });
-      expect(await dueTasks()).toStrictEqual(['purge', 'recalculation']);
-
+    it('[IMP-17] wakes no link check while it is off, for a change of the sources', async () => {
       await db
         .insert(parameterOverrides)
         .values({ parameterKey: 'imports.linkCheckEnabled', value: false });
-      const current = await storedEvent(historical.id);
-      await correct(current ?? historical, { sources: [typedSource(NEW_LINK, '2024-11-20')] });
 
+      // The plan's earliest entry is later than the correction: a link-check wake would show.
+      const outcome = await correct(historical, {
+        sources: [typedSource(NEW_LINK, '2024-11-20')],
+      });
+
+      expect(outcome).toMatchObject({ ok: true, value: { changed: ['sources'] } });
       expect(await sourcesOf(historical.id)).toMatchObject([
         { url: NEW_LINK, linkCheckedAt: null },
       ]);
+      expect(await dueTasks()).toStrictEqual(['purge', 'recalculation']);
+    });
+
+    it('[IMP-17] wakes no link check for a change that keeps the sources, while it is on', async () => {
+      const outcome = await correct(historical, { researchConfidence: 'medium' });
+
+      expect(outcome).toMatchObject({ ok: true, value: { changed: ['research_confidence'] } });
       expect(await dueTasks()).toStrictEqual(['purge', 'recalculation']);
     });
 
@@ -420,36 +446,42 @@ describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOU
       });
     });
 
-    it('[CL-IHM-21] [CL-DSN-20] refuses its type, player, date, sources and texts (ADR 0015), writing nothing', async () => {
+    it('[CL-IHM-21] [CL-DSN-20] refuses its type, player, date, sources and texts, together or each alone (ADR 0015), writing nothing', async () => {
       await insertEventType(db, { id: OTHER_TYPE });
+      const fixed: readonly (readonly [CorrectedField, Changes])[] = [
+        ['player', { playerId }],
+        ['event_type', { eventTypeId: OTHER_TYPE }],
+        ['reference_date', { publicDate: day('2024-11-21') }],
+        ['description', { description: 'Another description.' }],
+        ['sources', { sources: [typedSource(NEW_LINK, '2024-11-20')] }],
+        ['research_confidence', { researchConfidence: 'low' }],
+        ['unverified_note', { unverifiedNote: 'A note.' }],
+      ];
+      const outcomes: unknown[] = [];
+      let together: Changes = { injuryReturn: 'yes' };
+      for (const [, changes] of fixed) {
+        outcomes.push(await correct(calendar, changes));
+        together = { ...together, ...changes };
+      }
+      outcomes.push(await correct(calendar, together));
 
-      const outcome = await correct(calendar, {
-        playerId,
-        eventTypeId: OTHER_TYPE,
-        publicDate: day('2024-11-21'),
-        description: 'Another description.',
-        sources: [typedSource(NEW_LINK, '2024-11-20')],
-        researchConfidence: 'low',
-        unverifiedNote: 'A note.',
-        injuryReturn: 'yes',
-      });
-
-      expect(outcome).toStrictEqual({
-        ok: false,
-        error: {
-          kind: 'not_correctable',
-          fields: [
-            'player',
-            'event_type',
-            'reference_date',
-            'description',
-            'sources',
-            'research_confidence',
-            'unverified_note',
-          ],
-        },
-      });
+      expect(outcomes).toStrictEqual(
+        [...fixed.map(([field]) => [field]), fixed.map(([field]) => field)].map((fields) => ({
+          ok: false,
+          error: { kind: 'not_correctable', fields },
+        })),
+      );
       await expectUnchanged(calendar);
+    });
+
+    it('[IMP-33] refuses to delete it, writing nothing', async () => {
+      await expect(remove(calendar, 'duplicate')).resolves.toStrictEqual({
+        ok: false,
+        error: { kind: 'not_historical' },
+      });
+
+      await expectUnchanged(calendar);
+      expect(await db.select().from(tallyExits)).toStrictEqual([]);
     });
   });
 
