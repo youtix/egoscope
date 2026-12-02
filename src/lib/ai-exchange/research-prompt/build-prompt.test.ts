@@ -297,7 +297,14 @@ describe('buildPrompt', () => {
 
     it("[DSN-14] [DSN-18] names none of the player's private matters, for every event", () => {
       expect(rule('2.6')).toContain(
-        "nothing about the player's origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family, home (address or place of residence), private travel or finances;",
+        "nothing about the player's origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family or finances;",
+      );
+    });
+
+    it("[DSN-14] [DSN-18] names the cause of anyone's death, and anyone's postal address, place of residence or private trip", () => {
+      expect(rule('2.6')).toContain('and never the cause of a death, whoever died;');
+      expect(rule('2.6')).toContain(
+        "never a postal address, a place of residence or a private trip, the player's or anyone's;",
       );
     });
 
@@ -309,7 +316,7 @@ describe('buildPrompt', () => {
 
     it('[DSN-12] [DSN-13] [DSN-14] [DSN-16] [DSN-17] [DSN-18] [DSN-19] [DSN-21] [DSN-22] [DSN-24] [BKT-21] names every element of DSN-18 for every event, in the whole rule', () => {
       expect(rule('2.6')).toBe(
-        '2.6 Discretion. Describe each event in one factual, neutral sentence, in English, of at most 200 characters: who, designated by role, did what to the player, and what kind of outlet reported it. Designate every person other than the player by role (an opponent, a teammate, a coach, an executive, a spectator, a loved one), never by name, and say nothing of the age or any other personal detail of a loved one, a child, a spectator, an anonymous author or a complainant. Summarize what was said: no quotation between quotation marks, no insult, racist remark or hateful message copied. No value judgment, no interpretation of the player\'s feelings or intentions, no forecast. No intimate detail: for a bereavement, say only that a loved one died, with no name, family relationship, cause, circumstances or funeral; for racist remarks, not the terms used; no health information (diagnosis, nature of an injury or illness, treatment, mental health); nothing about the player\'s origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family, home (address or place of residence), private travel or finances; for a legal matter, say only that the player is publicly implicated, without the alleged facts or the other parties. These rules also apply to the "detail" and "unverified_note" fields, the leads and the limitations; article titles, however, are copied as published.',
+        '2.6 Discretion. Describe each event in one factual, neutral sentence, in English, of at most 200 characters: who, designated by role, did what to the player, and what kind of outlet reported it. Designate every person other than the player by role (an opponent, a teammate, a coach, an executive, a spectator, a loved one), never by name, and say nothing of the age or any other personal detail of a loved one, a child, a spectator, an anonymous author or a complainant. Summarize what was said: no quotation between quotation marks, no insult, racist remark or hateful message copied. No value judgment, no interpretation of the player\'s feelings or intentions, no forecast. No intimate detail: for a bereavement, say only that a loved one died, with no name, family relationship, cause, circumstances or funeral; for racist remarks, not the terms used; no health information (diagnosis, nature of an injury or illness, treatment, mental health) and never the cause of a death, whoever died; nothing about the player\'s origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family or finances; never a postal address, a place of residence or a private trip, the player\'s or anyone\'s; for a legal matter, say only that the player is publicly implicated, without the alleged facts or the other parties. These rules also apply to the "detail" and "unverified_note" fields, the leads and the limitations; article titles, however, are copied as published.',
       );
     });
 
