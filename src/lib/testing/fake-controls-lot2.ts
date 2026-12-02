@@ -91,8 +91,10 @@ const part = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('missing_field'), fact, field: fact.keyof() }),
   z.object({ kind: z.literal('schema_breaking') }),
 ]);
-const BARE_MODEL_ERRORS = everyOf<Exclude<LanguageModelError['kind'], 'rate_limited'>>()([
-  'quota_refused',
+// The model errors that carry the delay the provider asks to wait, and those that carry nothing.
+type DelayedModelError = 'quota_refused' | 'rate_limited';
+const DELAYED_MODEL_ERRORS = everyOf<DelayedModelError>()(['quota_refused', 'rate_limited']);
+const BARE_MODEL_ERRORS = everyOf<Exclude<LanguageModelError['kind'], DelayedModelError>>()([
   'schema_not_met',
   'unavailable',
   'timeout',
@@ -100,7 +102,7 @@ const BARE_MODEL_ERRORS = everyOf<Exclude<LanguageModelError['kind'], 'rate_limi
 ]);
 const modelError = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(BARE_MODEL_ERRORS) }),
-  z.object({ kind: z.literal('rate_limited'), retryAfterMs: count.nullable() }),
+  z.object({ kind: z.enum(DELAYED_MODEL_ERRORS), retryAfterMs: count.nullable() }),
 ]);
 
 // A Telegram chat, the operations of the bot that call out, and their failures.

@@ -7,6 +7,7 @@ import { setParam } from '@/lib/params';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { nextAvailableAt, withQuota } from './guard';
+import { usageOf } from './readers';
 
 import type { ModelCallMetadata, OutcomeOf } from './readers';
 import type { Database } from '@/lib/db';
@@ -267,5 +268,20 @@ describe('the use that each service reports', { timeout: 60_000 }, () => {
         quotaCauses: ['refused_before_limit'],
       },
     ]);
+  });
+});
+
+describe('the refusal that a language-model outcome reports', () => {
+  it('[TRV-06] holds a Groq refusal for quota until the retry-after of its 429 of the tokens a day', () => {
+    const tokensADayRetryMs = 2_950_000;
+    const outcome: OutcomeOf['groq'] = {
+      ok: false,
+      error: { kind: 'quota_refused', retryAfterMs: tokensADayRetryMs },
+      call: model({}),
+    };
+
+    expect(usageOf('groq', outcome, START).refusal).toStrictEqual({
+      retryAt: START + tokensADayRetryMs,
+    });
   });
 });

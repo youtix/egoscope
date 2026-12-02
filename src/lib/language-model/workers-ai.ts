@@ -75,6 +75,9 @@ const NO_COST: CallMetadata = {
 const ONE_REQUEST: CallMetadata = { ...NO_COST, httpRequests: 1 };
 const TIMEOUT: LanguageModelError = { kind: 'timeout' };
 const UNAVAILABLE: LanguageModelError = { kind: 'unavailable' };
+// The daily neuron allowance renews at 00:00 UTC, the declared boundary that quotas
+// holds: the refusal asks for no delay of its own.
+const NEURONS_REFUSED: LanguageModelError = { kind: 'quota_refused', retryAfterMs: null };
 
 // The answer as the schemas read it: Workers AI writes its keys in snake_case
 // (`prompt_tokens`), which `camelCased` turns into camelCase (`promptTokens`).
@@ -146,7 +149,7 @@ function errorOf({ status, headers, text }: Reply): LanguageModelError {
   }
   if (status === TOO_MANY_REQUESTS) {
     return errors.some(({ code }) => code === NEURONS_USED_UP)
-      ? { kind: 'quota_refused' }
+      ? NEURONS_REFUSED
       : { kind: 'rate_limited', retryAfterMs: retryAfterMs(headers) };
   }
   return status === REQUEST_TIMEOUT ? TIMEOUT : UNAVAILABLE;
@@ -201,7 +204,9 @@ async function send(
       authorization: `Bearer ${config.token.reveal()}`,
       'content-type': 'application/json',
     };
-    const url = `${API}/${config.accountId}/ai/run/${config.model}`;
+    // The account ID stays one segment of the path, whatever the owner entered; the
+    // model, one the adapter knows, keeps its `@` and its slashes.
+    const url = `${API}/${encodeURIComponent(config.accountId)}/ai/run/${config.model}`;
     const response = await config.fetch(url, {
       method: 'POST',
       headers: requestHeaders,
@@ -223,9 +228,10 @@ async function send(
  * answer's JSON schema in strict mode (DET-12, DET-14, TRV-16), the token in its
  * authorization header alone (TRV-64); it returns the model's raw answer, or
  * schema_not_met for one that holds no JSON, with its tokens and the neurons of the
- * model's published rates. The daily neuron allowance used up is quota_refused (TRV-06),
- * another 429 rate_limited, the deadline, a cancellation or a 408 timeout, and any other
- * refusal or network error unavailable.
+ * model's published rates. The daily neuron allowance used up is quota_refused without a
+ * delay, since it renews at 00:00 UTC (TRV-06), another 429 rate_limited, the deadline, a
+ * cancellation or a 408 timeout, and any other refusal or network error unavailable. The
+ * account ID is written as one segment of the address.
  */
 export function createWorkersAiProvider(
   config: WorkersAiConfig,

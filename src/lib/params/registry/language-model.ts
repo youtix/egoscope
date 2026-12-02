@@ -3,8 +3,10 @@ import { modelId } from '../kinds';
 
 import type { FamilyEntries } from '../entry';
 
-// The models of the detection-model service sheet. Their bounds are the engineering's
-// until the language-model adapter lists the models whose rates it knows.
+// The models of the detection-model service sheet. Their bounds stay the engineering's:
+// the Workers AI adapter lists the models whose rates it knows, but `params`, below the
+// lot boundary, never imports a Lot 2 port (module map §1.2, rule 9). The port of the
+// language model answers `unknown_model` for a primary model the adapter does not know.
 const PRIMARY_MODEL = '@cf/zai-org/glm-4.7-flash';
 const FALLBACK_MODEL = 'openai/gpt-oss-120b';
 const LONGEST_MODEL_ID = 200;
