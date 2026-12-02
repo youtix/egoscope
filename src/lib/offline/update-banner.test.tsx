@@ -386,13 +386,14 @@ describe('UpdateBanner', () => {
 
   it('[IHM-03] [IHM-04] looks on the device for nothing, and reloads nothing, while no reload waits', async () => {
     serverBuilds('dpl_build1', 'dpl_build2');
+    // From the first render on, so that a check started as the banner shows itself is seen.
+    pacedDraftChecks();
     render(<UpdateBanner />);
     await act(async () => {
       await contactServer();
       await contactServer();
     });
     await screen.findByRole('button', { name: RELOAD });
-    pacedDraftChecks();
 
     await nextDraftCheck();
     await nextDraftCheck();
