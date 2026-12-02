@@ -18,13 +18,14 @@ const RANGE_DEFINITION =
 const DETECTED_EVENT_DEFINITION = 'An event that the daily detection found in the press.';
 
 /**
- * Hides the definitions that are not open, as the browser's own style sheet does. jsdom
- * has neither that rule nor the popover API, so a definition is never open here: a real
- * browser opens and closes it in e2e/ui-gallery.spec.ts.
+ * Shows the definitions, as a browser shows one that is open. jsdom has no popover API, so
+ * a definition is never open here: its own style sheet gives an unopened one `display:
+ * none`, and this rule shows it, to see the heading that holds it. A real browser opens
+ * and closes it in e2e/ui-gallery.spec.ts.
  */
-function hideClosedDefinitions(): void {
+function showDefinitions(): void {
   const rule = document.createElement('style');
-  rule.textContent = '[popover] { display: none; }';
+  rule.textContent = '[popover] { display: block; }';
   document.head.append(rule);
   onTestFinished(() => {
     rule.remove();
@@ -155,7 +156,6 @@ describe('GlossaryTerm', () => {
     });
 
     it('[IHM-15] [CL-IHM-26] names a heading by the words while the definition is closed', async () => {
-      hideClosedDefinitions();
       render(
         <main>
           <h1>
@@ -199,7 +199,6 @@ describe('GlossaryTerm', () => {
     });
 
     it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules in a heading while the definition is closed', async () => {
-      hideClosedDefinitions();
       const { container } = render(
         <main>
           <h1>
@@ -211,7 +210,8 @@ describe('GlossaryTerm', () => {
       await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     });
 
-    it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules in a heading while the definition is not hidden', async () => {
+    it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules in a heading while the definition is shown', async () => {
+      showDefinitions();
       const { container } = render(
         <main>
           <h1>
@@ -220,6 +220,10 @@ describe('GlossaryTerm', () => {
         </main>,
       );
 
+      expect(screen.getByText(DETECTED_EVENT_DEFINITION, { exact: true })).toBeVisible();
+      expect(screen.getByRole('heading', { level: 1 })).toHaveAccessibleName(
+        `Detected events ${DETECTED_EVENT_DEFINITION}`,
+      );
       await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     });
 
