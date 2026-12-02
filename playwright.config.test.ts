@@ -6,10 +6,11 @@
 // first start, which only read, in two projects, a desktop and a phone; then the Lot 2
 // server, from a build of its own, and two projects that run the specs of e2e/lot2/ alone
 // against it. It also guards that the first-start journeys only read.
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { TEST_ACCOUNT_INITIAL } from './e2e/fixtures/hermetic-server';
 
@@ -69,10 +70,11 @@ const BARE_CLAUSE = 'import';
 // A path of the test controls, as far as it is written in one piece.
 const CONTROL_PATH = /\/api\/test\/[\w/-]*/gu;
 const SCENARIOS = /\bscenarios\b/gu;
-const NO_SCENARIO = /^scenarios\s*:\s*\[\s*\]/u;
-// A call that may write, and the one first argument that this guard lets it have.
-const WRITING_CALL = /\b(?<method>post|put|patch|delete|fetch)\s*\(/gu;
-const SEED_ARGUMENT = /^\s*(?<quote>['"`])\/api\/test\/seed\k<quote>/u;
+const NO_SCENARIO = /^scenarios\s*:\s*\[\s*\]\s*(?=[,}])/u;
+// A name that may write, wherever it stands, and the one call that this guard lets it be: the
+// opening parenthesis, then the seed path in a string whose quote closes.
+const WRITING_CALL = /\b(?<method>post|put|patch|delete|fetch|sendBeacon|XMLHttpRequest)\b/gu;
+const SEED_ARGUMENT = /^\s*\(\s*(?<quote>['"`])\/api\/test\/seed\k<quote>/u;
 
 /** Whether `file` may import `module`: the fixtures, a file of its folder, Playwright's types. */
 function canImport(file: string, module: string, isTypeOnly: boolean): boolean {
@@ -114,8 +116,8 @@ function loadingProblem(file: string, text: string): string | undefined {
  * The problems of the file `file`, of e2e/first-start/, whose text is `source`, against the
  * rule that a first-start journey only reads: it imports only the fixtures of
  * e2e/fixtures/test, the files of its folder and Playwright's types; it names no test
- * control but the seed; it seeds no scenario; and it calls `post`, `put`, `patch`,
- * `delete` and `fetch` only to seed. What the guard does not recognize as allowed is a
+ * control but the seed; it seeds no scenario; and it names `post`, `put`, `patch`,
+ * `delete`, `fetch`, `sendBeacon` and `XMLHttpRequest` only to call the seed. What the guard does not recognize as allowed is a
  * problem. Each problem is "<file>:<line>: <what>", in the order of the lines.
  */
 function readOnlyProblems(file: string, source: string): readonly string[] {
@@ -150,18 +152,15 @@ function readOnlyProblems(file: string, source: string): readonly string[] {
     });
 }
 
-/** Every file under e2e/first-start/, its subfolders included, relative to the repository. */
-function firstStartFiles(): readonly string[] {
-  return readdirSync(path.join(import.meta.dirname, FIRST_START_DIR), {
+/** Every file under e2e/first-start/ of `root`, its subfolders included, relative to `root`. */
+function firstStartFiles(root: string): readonly string[] {
+  return readdirSync(path.join(root, FIRST_START_DIR), {
     recursive: true,
     withFileTypes: true,
   })
     .filter((entry) => entry.isFile())
     .map((entry) =>
-      path
-        .relative(import.meta.dirname, path.join(entry.parentPath, entry.name))
-        .split(path.sep)
-        .join('/'),
+      path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'),
     );
 }
 
@@ -263,10 +262,11 @@ describe('playwright.config.ts', () => {
     const { projects = [] } = await loadConfig();
 
     expect(
-      projects.map(({ name, testMatch, testIgnore, use = {} }) => ({
+      projects.map(({ name, testMatch, testIgnore, dependencies, use = {} }) => ({
         name,
         testMatch,
         testIgnore,
+        dependencies,
         signedIn: use.signedIn,
         baseURL: use.baseURL,
         browser: use.defaultBrowserType,
@@ -279,6 +279,7 @@ describe('playwright.config.ts', () => {
         name: 'desktop',
         testMatch: undefined,
         testIgnore: ['lot2/**', 'account/**', 'first-start/**'],
+        dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43123',
         browser: 'chromium',
@@ -290,6 +291,7 @@ describe('playwright.config.ts', () => {
         name: 'phone',
         testMatch: undefined,
         testIgnore: ['lot2/**', 'account/**', 'first-start/**', 'hermetic-guard.spec.ts'],
+        dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43123',
         browser: 'chromium',
@@ -301,6 +303,7 @@ describe('playwright.config.ts', () => {
         name: 'account',
         testMatch: 'account/**/*.spec.ts',
         testIgnore: undefined,
+        dependencies: undefined,
         signedIn: false,
         baseURL: 'http://127.0.0.1:43124',
         browser: 'chromium',
@@ -312,6 +315,7 @@ describe('playwright.config.ts', () => {
         name: 'desktop-first-start',
         testMatch: 'first-start/**/*.spec.ts',
         testIgnore: undefined,
+        dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43126',
         browser: 'chromium',
@@ -323,6 +327,7 @@ describe('playwright.config.ts', () => {
         name: 'phone-first-start',
         testMatch: 'first-start/**/*.spec.ts',
         testIgnore: undefined,
+        dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43126',
         browser: 'chromium',
@@ -334,6 +339,7 @@ describe('playwright.config.ts', () => {
         name: 'desktop-lot2',
         testMatch: 'lot2/**/*.spec.ts',
         testIgnore: undefined,
+        dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43125',
         browser: 'chromium',
@@ -345,6 +351,7 @@ describe('playwright.config.ts', () => {
         name: 'phone-lot2',
         testMatch: 'lot2/**/*.spec.ts',
         testIgnore: undefined,
+        dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43125',
         browser: 'chromium',
@@ -353,6 +360,12 @@ describe('playwright.config.ts', () => {
         colorScheme: 'dark',
       },
     ]);
+    // No other key: a dependency, a teardown, a grep or a timeout would couple the journeys.
+    expect(
+      [...new Set(projects.flatMap((project) => Object.keys(project)))].toSorted((left, right) =>
+        left.localeCompare(right, 'en'),
+      ),
+    ).toStrictEqual(['name', 'testIgnore', 'testMatch', 'use']);
   });
 
   it('gives the three phone projects a phone-sized viewport', async () => {
@@ -388,9 +401,20 @@ describe('playwright.config.ts', () => {
 });
 
 // The first-start journeys share one server and run in any order and in parallel, which
-// holds only while they read: a guard of what their text shows. It cannot see a write
-// through the app's own pages (a form filled and submitted, a confirmation) nor a path
-// built at run time: reviewers read the specs of e2e/first-start/ for those.
+// holds only while they read: a guard of what their text shows. It refuses by default, and a
+// word counts wherever it stands, in a string or in a comment as well (a title that says
+// "does not delete" is reworded), because stripping comments and strings takes a tokenizer,
+// the weakest part of any such guard. What it cannot see, reviewers read the specs of
+// e2e/first-start/ for:
+// - a write through the app's own pages: a form filled and submitted, a confirmation, a click
+//   on a button that deletes;
+// - a name or a path built at run time: `request['po' + 'st']`, a method read from a variable,
+//   `eval`;
+// - another way to reach the network from `page.evaluate` than the three it refuses (`fetch`,
+//   `sendBeacon`, `XMLHttpRequest`), a WebSocket or an image's `src`, for instance;
+// - a read that the app answers by writing: a `GET` of a route that changes data;
+// - a write that follows the seed's own path, as in `put('/api/test/seed')`: the seed call
+//   passes whatever its method is, as it always has.
 describe('the first-start journeys only read', () => {
   const SAMPLE = 'e2e/first-start/sample.spec.ts';
   const SEED_NOTHING = "await request.post('/api/test/seed', { data: { scenarios: [] } });";
@@ -448,7 +472,7 @@ describe('the first-start journeys only read', () => {
   });
 
   it('finds no problem in the specs of e2e/first-start/, its first-start journey of the Types screen included', () => {
-    const files = firstStartFiles();
+    const files = firstStartFiles(import.meta.dirname);
 
     expect(files).toContain(`${FIRST_START_DIR}/types.spec.ts`);
     expect(
@@ -456,5 +480,109 @@ describe('the first-start journeys only read', () => {
         readOnlyProblems(file, readFileSync(path.join(import.meta.dirname, file), 'utf8')),
       ),
     ).toStrictEqual([]);
+  });
+
+  it('refuses the spellings that hide a call that may write', () => {
+    const hidden = [
+      "await request['post']('/types');",
+      "await request.post.call(request, '/types');",
+      'const { put } = request;',
+      "await request.post('/api/test/seed', { data: { scenarios: [].concat(NAMES) } });",
+      "await page.evaluate(() => navigator.sendBeacon('/types'));",
+      'await page.evaluate(() => new XMLHttpRequest());',
+      "test('[CL-TAX-20] does not delete anything', async () => {});",
+      '// no fetch, no put: this spec only reads',
+    ].join('\n');
+    const NOT_SEED = `with a first argument other than '${SEED_PATH}'`;
+
+    expect(readOnlyProblems(SAMPLE, hidden)).toStrictEqual([
+      `${SAMPLE}:1: calls post ${NOT_SEED}`,
+      `${SAMPLE}:2: calls post ${NOT_SEED}`,
+      `${SAMPLE}:3: calls put ${NOT_SEED}`,
+      `${SAMPLE}:4: gives scenarios something other than []`,
+      `${SAMPLE}:5: calls sendBeacon ${NOT_SEED}`,
+      `${SAMPLE}:6: calls XMLHttpRequest ${NOT_SEED}`,
+      `${SAMPLE}:7: calls delete ${NOT_SEED}`,
+      `${SAMPLE}:8: calls fetch ${NOT_SEED}`,
+      `${SAMPLE}:8: calls put ${NOT_SEED}`,
+    ]);
+  });
+
+  it('lets honest read-only code through the stricter patterns', () => {
+    const honest = [
+      '// puts, patches, deletes and fetches nothing: postal input stays',
+      'await request.post(',
+      "  '/api/test/seed',",
+      '  { data: { scenarios: [], } },',
+      ');',
+      'const body = {',
+      '  scenarios: [],',
+      '};',
+      "await request.post ('/api/test/seed');",
+      'await request.post("/api/test/seed");',
+      'await request.post(`/api/test/seed`);',
+      'const spaced = { scenarios : [ ] , };',
+      'const noscenarios = names; const scenariosList = [1];',
+      'importer(); exporter(); required(); reimport(); unexport(); prerequire();',
+      'import { a } from "../fixtures/test";',
+      "import   type   { A }   from  '@playwright/test';",
+      "export const a = { from: 'x' };",
+    ].join('\n');
+
+    expect(readOnlyProblems(SAMPLE, honest)).toStrictEqual([]);
+    expect(
+      readOnlyProblems(
+        `${FIRST_START_DIR}/steps/x.ts`,
+        "import { test } from '../../fixtures/test';",
+      ),
+    ).toStrictEqual([]);
+  });
+
+  it('refuses an import or a seed call that leaves the rule by one character', () => {
+    const refused = [
+      "import { seed } from '../first-start-helpers/seed';",
+      "import { page } from '../fixtures/test-extra';",
+      "import type { ZodType } from 'zod';",
+      "await request.post('/api/test/seed?scenario=profiled-player');",
+      "export /* import type */ { a } from '@playwright/test';",
+      "import type { Reporter } from '@playwright/test/reporter';",
+      "import typeof Page from '@playwright/test';",
+      "import{a}from'../fixtures/test';",
+      "export const a = 1; export { b } from 'zod';",
+      'const a = { scenarios: names }; const b = { scenarios: [] };',
+      "await request.get('/api/test/e2e-clock');",
+      "await request.get('/api/test/seed/extra');",
+    ].join('\n');
+    const NOT_SEED = `with a first argument other than '${SEED_PATH}'`;
+
+    expect(readOnlyProblems(SAMPLE, refused)).toStrictEqual([
+      `${SAMPLE}:1: imports ../first-start-helpers/seed`,
+      `${SAMPLE}:2: imports ../fixtures/test-extra`,
+      `${SAMPLE}:3: imports zod`,
+      `${SAMPLE}:4: calls post ${NOT_SEED}`,
+      `${SAMPLE}:5: imports @playwright/test`,
+      `${SAMPLE}:6: imports @playwright/test/reporter`,
+      `${SAMPLE}:7: imports @playwright/test`,
+      `${SAMPLE}:8: loads a module in a form that the guard refuses`,
+      `${SAMPLE}:9: imports zod`,
+      `${SAMPLE}:10: gives scenarios something other than []`,
+      `${SAMPLE}:11: names /api/test/e2e-clock`,
+      `${SAMPLE}:12: names /api/test/seed/extra`,
+    ]);
+  });
+
+  it('lists the files of e2e/first-start/ at every depth, relative to the root, and no folder', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'first-start-'));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    mkdirSync(path.join(root, FIRST_START_DIR, 'steps/deep'), { recursive: true });
+    mkdirSync(path.join(root, FIRST_START_DIR, 'empty'));
+    writeFileSync(path.join(root, FIRST_START_DIR, 'a.spec.ts'), '');
+    writeFileSync(path.join(root, FIRST_START_DIR, 'steps/deep/b.ts'), '');
+
+    expect(
+      firstStartFiles(root).toSorted((left, right) => left.localeCompare(right, 'en')),
+    ).toStrictEqual(['e2e/first-start/a.spec.ts', 'e2e/first-start/steps/deep/b.ts']);
   });
 });

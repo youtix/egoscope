@@ -6,8 +6,12 @@ const LOT_2_SCREEN = '/alerts';
 const NOT_FOUND = 404;
 // What the session control answers once the cookie of the session is set.
 const SESSION_OPENED = 204;
-// An invented chat that writes to the fake bot.
-const CHAT = { id: 4242, type: 'private' } as const;
+// An invented chat that writes to the fake bot. This spec alone uses it and no journey may send
+// to it, so the inbox of the bot's messages to this chat is empty whatever else the shared
+// Lot 2 server does; the desktop and the phone both deliver to it and read the same answer.
+// A journey that makes the app send a Telegram message picks a chat id of its own and asserts
+// the messages it provoked, never a whole inbox that it shares.
+const CHAT = { id: 9_100_001, type: 'private' } as const;
 
 test.describe('the Lot 2 hermetic server', () => {
   test('runs in the hermetic mode', async ({ request }) => {
