@@ -232,6 +232,34 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('[SEN-17] [CL-SEN-12] gives the manual decisions of a case in the order they were recorded, even when the clock stepped back between two', async () => {
+    const { id: caseId, measuredGameId: gameId } = present(world.profiled.cases[2]);
+    const measuredGameId = present(gameId ?? undefined);
+    await db.insert(caseManualDecisions).values({
+      caseId,
+      decidedAt: new Date(AT),
+      kind: 'exclude',
+      exclusionReason: 'playing_time',
+      previousStatus: 'measured',
+      measuredGameId,
+    });
+    await db.insert(caseManualDecisions).values({
+      caseId,
+      decidedAt: new Date(AT - HOUR_MS),
+      kind: 'reinstate',
+      reinstatementReason: 'incorrect_context_indication',
+      previousStatus: 'excluded',
+      measuredGameId,
+    });
+
+    const detail = await getCase(db, caseId);
+
+    expect(detail?.decisions.map(({ kind, decidedAt }) => ({ kind, decidedAt }))).toStrictEqual([
+      { kind: 'exclude', decidedAt: AT },
+      { kind: 'reinstate', decidedAt: AT - HOUR_MS },
+    ]);
+  });
+
   it('[SEN-05] [IHM-25] gives each event of a case that groups two its own sources', async () => {
     const { profiled } = world;
     const caseId = present(profiled.cases[1]).id;
