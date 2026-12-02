@@ -16,6 +16,7 @@ import {
   sensitivityProfiles,
 } from '@/lib/db';
 import { lastCalculationChange } from '@/lib/params';
+import { now } from '@/lib/time';
 
 import {
   calculationValues,
@@ -25,7 +26,7 @@ import {
   originOfView,
   switchWarnings,
 } from './calculation-values';
-import { calendarWarnings, firstCoveredSeason } from './calendar-warnings';
+import { calendarWarnings, coveredFromSeason } from './calendar-warnings';
 import { isProfileRecalculating } from './profile-recalculation';
 import { isRecalculating } from './recalculate';
 
@@ -261,7 +262,8 @@ export async function getProfile(db: Reader, key: ProfileKey): Promise<ProfileDe
     }),
     warnings: profileWarnings(values, {
       ...found,
-      firstCoveredSeason: found.calendarDerivation === null ? null : await firstCoveredSeason(db),
+      firstCoveredSeason:
+        found.calendarDerivation === null ? null : await coveredFromSeason(db, now()),
     }),
     trend: trend?.summary ?? null,
     lastCalculationChange: await lastCalculationChange(db),
