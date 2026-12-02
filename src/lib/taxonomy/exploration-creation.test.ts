@@ -330,6 +330,30 @@ describe('createFromExploration', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await draftTargets()).toStrictEqual([null]);
   });
 
+  it('[TAX-03] [TAX-17] copies picked criteria and example into the proposal, keeping its definition, dating rule and known-in-advance mark', async () => {
+    const target = await proposal(FULL_SHEET);
+
+    const saved = await pick(target.id, [
+      { element: 'inclusionCriteria', position: 1 },
+      { element: 'exclusionCriteria', position: 2 },
+      { element: 'genericExample', position: 2 },
+    ]);
+
+    expect(saved.ok).toBe(true);
+    expect(await typeOf(target.id)).toStrictEqual({
+      ...target,
+      inclusionCriteria: FEUD.inclusion_criteria,
+      exclusionCriteria: STANDOFF.exclusion_criteria,
+      genericExample: STANDOFF.generic_example,
+      rowVersion: 2,
+    });
+    expect([target.definition, target.datingRule, target.knownInAdvance]).toStrictEqual([
+      FULL_SHEET.definition,
+      FULL_SHEET.datingRule,
+      true,
+    ]);
+  });
+
   it('[TAX-03] [CL-TAX-16] [CL-TAX-20] numbers the sources of a ticked type from 1 whatever another type holds, and keeps its known-in-advance mark', async () => {
     const other = await proposal({ name: 'Trade request' });
     await insertOlderSources(other.id, 2);

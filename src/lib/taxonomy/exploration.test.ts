@@ -248,6 +248,24 @@ describe('the exploration prompt and preview', { timeout: DATABASE_TEST_TIMEOUT_
       expect(types?.total).toBe(0);
     });
 
+    it('[TAX-17] [CL-TAX-04] passes on the warnings of its reader, a missing version and an unknown field', async () => {
+      const unversioned = `{"format": "egoscope-exploration", "notes": "Two ideas.", "proposed_types": ${JSON.stringify([FEUD])}}`;
+      const read = parseExplorationResponse(unversioned, {
+        maxPastedTextMegabytes: MAX_PASTED_MEGABYTES,
+      });
+
+      const preview = await previewExplorationResponse(db, unversioned);
+
+      expect(preview.ok && preview.value.warnings).toStrictEqual([
+        {
+          kind: 'format_or_version_missing',
+          message: 'Format or version missing: version 1.0 assumed',
+        },
+        { kind: 'unknown_fields', message: 'Unknown fields ignored' },
+      ]);
+      expect(preview.ok && preview.value.warnings).toStrictEqual(read.ok && read.response.warnings);
+    });
+
     it('[CA-TAX-17] [TAX-17] refuses a research result as its reader does', async () => {
       const result = '{"format": "egoscope-backtest", "format_version": "1.0", "events": []}';
 
