@@ -288,9 +288,12 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TRV-30] takes over a unit whose lease lapsed and leaves one that another run holds', async () => {
-    const leased = (season: Season, leaseExpiresAt: EpochMs) => ({
+    const leased = (
+      season: Season,
+      leaseExpiresAt: EpochMs,
+    ): typeof fetchQueueItems.$inferInsert => ({
       statsSource: SOURCE,
-      kind: 'season_games' as const,
+      kind: 'season_games',
       season,
       priority: 3,
       nextAttemptAt: new Date(NOW - HOUR),
