@@ -127,7 +127,7 @@ function standIn(body: readonly string[]): StandIn {
   chmodSync(next, 0o755);
   return {
     folder,
-    env: { ...process.env, PATH: `${folder}${path.delimiter}${process.env.PATH ?? ''}` },
+    env: { ...process.env, PATH: `${folder}${path.delimiter}${process.env['PATH'] ?? ''}` },
   };
 }
 
