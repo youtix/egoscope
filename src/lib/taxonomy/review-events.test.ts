@@ -11,7 +11,9 @@ import {
   typeSheetVersions,
 } from '@/lib/db';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertCalendarType,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -33,6 +35,7 @@ const TATTOO_REVEAL = 'tattoo-reveal';
 const COACHING_CHANGE = 'coaching-change';
 const COACH_HIRED = 'coach-hired';
 const COACH_FIRED = 'coach-fired';
+const FORMER_TEAM = 'former-team';
 const NEW_VERSION = 2;
 const MISSING_EVENT_ID = 999_999;
 const REVIEW_MESSAGES = ['event_requalified', 'event_distributed'] as const;
@@ -208,6 +211,12 @@ describe(
       await addSecondVersion(MEDIA_STORM);
       await insertEventType(db, { id: TRADE_RUMOR, name: 'Trade rumor' });
       await insertEventType(db, { id: TATTOO_REVEAL, name: 'Tattoo reveal', status: 'proposed' });
+      await insertCalendarType(db);
+      await insertCalendarType(db, {
+        id: FORMER_TEAM,
+        calendarDerivation: 'former_team',
+        status: 'proposed',
+      });
       await insertEventType(db, {
         id: COACHING_CHANGE,
         name: 'Coaching change',
@@ -329,30 +338,25 @@ describe(
         expect(await counts()).toStrictEqual({ 'media-storm@2': [2, 1, 1] });
       });
 
-      it('[TAX-25] refuses a reassignment to a type that is not validated, changing nothing', async () => {
-        const event = await markedEvent('to_requalify');
+      it.each([
+        ['a type that is not validated', TATTOO_REVEAL, 'type_not_validated'],
+        ['a type that does not exist', 'no-such-type', 'type_not_validated'],
+        ['the event own type, which only "conforms" gives', MEDIA_STORM, 'own_type'],
+        ['a validated calendar-derived type', BIRTHDAY, 'calendar_derived_type'],
+        ['a proposed calendar-derived type', FORMER_TEAM, 'calendar_derived_type'],
+      ] as const)(
+        '[TAX-25] [CL-TAX-20] refuses a reassignment to %s, changing nothing',
+        async (_target, eventTypeId, kind) => {
+          const event = await markedEvent('to_requalify');
+          const before = await reviewState(event.id);
 
-        expect(
-          await requalify(event, { kind: 'reassigned', eventTypeId: TATTOO_REVEAL }),
-        ).toStrictEqual({ ok: false, error: { kind: 'type_not_validated' } });
-        expect(await storedEvent(event.id)).toMatchObject({
-          eventTypeId: MEDIA_STORM,
-          typeLinkMark: 'to_requalify',
-          rowVersion: event.rowVersion,
-        });
-        expect(await counts()).toStrictEqual({});
-        expect(await jobs()).toStrictEqual([]);
-        expect(await reviewEntries()).toStrictEqual([]);
-      });
-
-      it('[TAX-25] refuses a reassignment to the event own type, which only "conforms" gives', async () => {
-        const event = await markedEvent('to_requalify');
-
-        expect(
-          await requalify(event, { kind: 'reassigned', eventTypeId: MEDIA_STORM }),
-        ).toStrictEqual({ ok: false, error: { kind: 'own_type' } });
-        expect(await counts()).toStrictEqual({});
-      });
+          expect(await requalify(event, { kind: 'reassigned', eventTypeId })).toStrictEqual({
+            ok: false,
+            error: { kind },
+          });
+          expect(await reviewState(event.id)).toStrictEqual(before);
+        },
+      );
 
       it('[TAX-25] refuses an event without the mark "to requalify"', async () => {
         const unmarked = await markedEvent(null);

@@ -57,6 +57,7 @@ export type ReviewRefusal =
   | ChangedElsewhere<EventRow>
   | Readonly<{ kind: 'not_marked' }>
   | Readonly<{ kind: 'own_type' }>
+  | Readonly<{ kind: 'calendar_derived_type' }>
   | Readonly<{ kind: 'not_among_split_types' }>
   | TypeNotValidated;
 
@@ -65,6 +66,7 @@ type LinkMark = NonNullable<EventRow['typeLinkMark']>;
 const NO_LONGER_EXISTS: ReviewRefusal = { kind: 'no_longer_exists' };
 const NOT_MARKED: ReviewRefusal = { kind: 'not_marked' };
 const OWN_TYPE: ReviewRefusal = { kind: 'own_type' };
+const CALENDAR_DERIVED_TYPE: ReviewRefusal = { kind: 'calendar_derived_type' };
 const NOT_AMONG_SPLIT_TYPES: ReviewRefusal = { kind: 'not_among_split_types' };
 
 // The cause of the recalculation that every kept event records (CL-SEN-17).
@@ -135,6 +137,15 @@ async function settle(
   return ok({ kind: 'settled', eventId: event.id });
 }
 
+/** Whether `typeId` is a calendar-derived type, whatever its status; an unknown one is not. */
+async function isCalendarDerived(tx: Transaction, typeId: string): Promise<boolean> {
+  const [type] = await tx
+    .select({ calendarDerivation: eventTypes.calendarDerivation })
+    .from(eventTypes)
+    .where(eq(eventTypes.id, typeId));
+  return type !== undefined && type.calendarDerivation !== null;
+}
+
 /** A move of an event to another type: its target, the count it adds, its journal message. */
 type Move = Readonly<{
   target: string;
@@ -182,7 +193,9 @@ async function toErase(
  * CL-TAX-22). Both clear the mark, add one to the conforming or reassigned count of the
  * type's current version, and record the recalculation of the player's types touched,
  * cause "event corrected or removed" (CL-SEN-16, CL-SEN-17); a reassignment is journaled
- * by the event's reference alone (CL-TRV-10). Does not conform: the mark is cleared, one is
+ * by the event's reference alone (CL-TRV-10). The target is never a calendar-derived
+ * type, validated or not: the derivation decides which games are its events, so an
+ * event put there by hand would mix two kinds of evidence (CL-TAX-20). Does not conform: the mark is cleared, one is
  * added to the erased count of that version, and the event comes back as the erasure that
  * the caller performs with a withdrawal's scope, which records its own recalculation
  * (CL-TAX-09). Until its choice the event keeps its type, version and case, and so keeps
@@ -209,6 +222,9 @@ export async function requalifyEvent(
   }
   if (choice.eventTypeId === event.eventTypeId) {
     return err(OWN_TYPE);
+  }
+  if (await isCalendarDerived(tx, choice.eventTypeId)) {
+    return err(CALENDAR_DERIVED_TYPE);
   }
   return moveTo(tx, event, {
     target: choice.eventTypeId,

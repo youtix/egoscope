@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   createTestDatabase,
   eventTypeStatusChanges,
+  typeOccurrences,
   typeSheetChanges,
   typeSheetVersions,
 } from '@/lib/db';
@@ -109,7 +110,28 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           { at: toEpochMs(hourOf(2).getTime()), from: 'rejected', to: 'proposed' },
           { at: toEpochMs(hourOf(3).getTime()), from: 'proposed', to: 'rejected' },
         ],
+        occurrenceCount: 0,
       });
+    });
+
+    it('[TAX-18] counts the occurrences of the type, its originating one and those of other types not counted', async () => {
+      const { id: playerId } = await insertPlayer(db);
+      const other = await insertEventType(db, { id: 'trade-rumor', name: 'Trade rumor' });
+      const article = {
+        playerId,
+        articleUrl: 'https://example.test/articles/1',
+        articlePublishedAt: hourOf(1),
+        articlePublicationPrecision: 'exact',
+      } as const;
+      await db.insert(typeOccurrences).values([
+        { ...article, eventTypeId: MEDIA_STORM, isOriginatingFact: true },
+        { ...article, eventTypeId: MEDIA_STORM },
+        { ...article, eventTypeId: MEDIA_STORM },
+        { ...article, eventTypeId: other.id },
+      ]);
+
+      expect(await getType(db, MEDIA_STORM)).toMatchObject({ occurrenceCount: 2 });
+      expect(await getType(db, other.id)).toMatchObject({ occurrenceCount: 1 });
     });
 
     it('[TAX-27] [TAX-29] gives the links of merges and splits both ways', async () => {
