@@ -162,9 +162,9 @@ describe('the sheet versions of the prompts', { timeout: DATABASE_TEST_TIMEOUT_M
       [older.id, older.reference, [mediaStorm, tradeRumor]],
       [newer.id, newer.reference, [mediaStorm]],
     ]);
-    expect(outdated.map(({ player }) => player.id)).toStrictEqual([
-      leaguePlayerId('p02'),
-      leaguePlayerId('p01'),
+    expect(outdated.map(({ player }) => player)).toStrictEqual([
+      { id: leaguePlayerId('p02'), displayName: 'Dario Castell' },
+      { id: leaguePlayerId('p01'), displayName: 'Ansel Varga' },
     ]);
   });
 

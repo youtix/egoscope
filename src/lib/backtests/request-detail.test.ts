@@ -258,6 +258,15 @@ describe('a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await expect(get(db, UNKNOWN_REQUEST, NOW)).resolves.toBeNull();
     });
 
+    it('[BKT-16] gives nothing for an identifier that is no Postgres integer instead of failing', async () => {
+      const created = await requestOfPlayer();
+
+      for (const requestId of [0, -1, 1.5, NaN, Infinity, 2 ** 31]) {
+        await expect(get(db, requestId, NOW)).resolves.toBeNull();
+      }
+      await expect(get(db, created.id, NOW)).resolves.toMatchObject({ id: created.id });
+    });
+
     it('[BKT-17] gives the rank of a request to do in the to-do list, and none to another', async () => {
       await insertPlayer(db, { source: 'p02' });
       const older = await insertRequest(db, {

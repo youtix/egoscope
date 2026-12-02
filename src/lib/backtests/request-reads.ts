@@ -55,10 +55,10 @@ export type RequestPlayer = Readonly<{ id: string; displayName: string }>;
 // The rank of the first request of the to-do list.
 const FIRST_RANK = 1;
 
-/** The instant of a `timestamptz` read back, in epoch milliseconds. */
+/** The instant of a `timestamptz` read back, in epoch milliseconds (BKT-16, BKT-17, BKT-20). */
 export const instant = (date: Date): EpochMs => toEpochMs(date.getTime());
 
-/** The instant of a `timestamptz` that may be null, in epoch milliseconds. */
+/** The instant of a `timestamptz` that may be null, in epoch milliseconds (BKT-20). */
 export const optionalInstant = (date: Date | null): EpochMs | null =>
   date === null ? null : instant(date);
 
@@ -141,7 +141,7 @@ export function rankedTodo<T extends Readonly<{ id: number; createdAt: Date }>>(
   ).map(({ row }) => row);
 }
 
-/** The rank, from 1, of each request of a to-do list that `rows` hold in order (BKT-17). */
+/** The rank, from 1, of each request of a to-do list that `rows` hold in order (BKT-17, CL-IHM-16). */
 export const ranksOf = (rows: readonly Readonly<{ id: number }>[]): ReadonlyMap<number, number> =>
   new Map(rows.map((row, index) => [row.id, index + FIRST_RANK]));
 

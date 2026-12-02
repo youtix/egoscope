@@ -69,13 +69,15 @@ async function nextGameOf(db: Database, ref: string) {
   return game;
 }
 
-/** Follows p01 on team 1, p02 on team 2 and p03 without a team, and asks for the requests of the lists. */
+/** Follows p01 and p04 on team 1, p02 on team 2 and p03 without a team, and asks for the requests of the lists. */
 async function leagueRequests(db: Database) {
   await insertLeagueSeason(db, '2025-26');
   await insertLeagueSeason(db, '2026-27');
   await insertPlayer(db, { source: 'p01', overrides: { currentTeamId: await teamIdOf(db, '1') } });
   await insertPlayer(db, { source: 'p02', overrides: { currentTeamId: await teamIdOf(db, '2') } });
   await insertPlayer(db, { source: 'p03' });
+  // A second player of team 1: a player has one request to do at a time.
+  await insertPlayer(db, { source: 'p04', overrides: { currentTeamId: await teamIdOf(db, '1') } });
   const requests = {
     firstOfP01: await insertRequest(db, {
       playerId: leaguePlayerId('p01'),
@@ -85,8 +87,8 @@ async function leagueRequests(db: Database) {
       playerId: leaguePlayerId('p02'),
       overrides: { createdAt: ago(4 * DAY) },
     }),
-    secondOfP01: await insertRequest(db, {
-      playerId: leaguePlayerId('p01'),
+    ofP04: await insertRequest(db, {
+      playerId: leaguePlayerId('p04'),
       overrides: { createdAt: ago(3 * DAY) },
     }),
     ofP03: await insertRequest(db, {
@@ -314,7 +316,7 @@ describe('the lists of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
       const expected = [
         { id: requests.firstOfP01.id, ...expectedOfP01 },
         { id: requests.ofP02.id, ...expectedOfP02 },
-        { id: requests.secondOfP01.id, ...expectedOfP01 },
+        { id: requests.ofP04.id, ...expectedOfP01 },
         { id: requests.ofP03.id, ...expectedOfP03 },
       ];
       expect(todo).toMatchObject(expected);

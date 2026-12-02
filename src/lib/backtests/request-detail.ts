@@ -116,6 +116,10 @@ async function typesOf(
   });
 }
 
+// A request's identifier is a Postgres integer, from 1: any other number names no request.
+const FIRST_ID = 1;
+const MAX_ID = 2_147_483_647;
+
 /**
  * The request `requestId` with what its screen shows, or null when none has that identifier
  * (BKT-15, BKT-16, BKT-20, TAX-23, CA-BKT-17): its player, trigger, kind and derived origin;
@@ -132,6 +136,9 @@ export async function get(
   requestId: number,
   at: EpochMs,
 ): Promise<RequestDetail | null> {
+  if (!Number.isSafeInteger(requestId) || requestId < FIRST_ID || requestId > MAX_ID) {
+    return null;
+  }
   const [row] = await db
     .select({
       ...REQUEST_COLUMNS,
