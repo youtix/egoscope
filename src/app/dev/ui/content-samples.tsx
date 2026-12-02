@@ -2,6 +2,7 @@ import {
   Button,
   Card,
   DefinitionList,
+  Disclosure,
   EmptyState,
   LinkButton,
   PagedList,
@@ -57,7 +58,7 @@ const ITEMS = [
   },
 ];
 
-/** Cards, record facts, the empty state and the loading placeholder. */
+/** Cards, record facts, a disclosure, the empty state and the loading placeholder. */
 export function BlockSamples(): ReactNode {
   return (
     <div className="flex flex-col gap-4">
@@ -73,6 +74,9 @@ export function BlockSamples(): ReactNode {
           ]}
         />
       </Card>
+      <Disclosure summary="Show the detail of the sample">
+        <p>The detail of the sample, shown on demand.</p>
+      </Disclosure>
       <EmptyState
         title="Nothing here yet"
         reason="Samples appear once one is added."

@@ -37,6 +37,7 @@ export { Badge } from './badge';
 export { Card } from './card';
 export { DefinitionList } from './definition-list';
 export type { DefinitionItem } from './definition-list';
+export { Disclosure } from './disclosure';
 export { EmptyState } from './empty-state';
 export type { HeadingLevel } from './heading';
 export { LongText } from './long-text';
