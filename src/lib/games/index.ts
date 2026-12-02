@@ -76,6 +76,9 @@ export type { PlayerRecordRead, RecordUpdate } from './player-records';
 
 // ingest.ts: refreshIndicators
 
+// first-covered-season.ts: firstCoveredSeason
+export { firstCoveredSeason } from './first-covered-season';
+
 // completeness.ts: completeThrough
 export { completeness, completeThrough, consolidate, markUnavailable } from './completeness';
 export type { DayCompleteness, DerivationContext, DerivedChange } from './completeness';
