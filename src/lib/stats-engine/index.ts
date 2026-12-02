@@ -310,7 +310,7 @@ export type { RowAssessment } from './tracking/assessment';
 export type { TooFewTrackedCases } from './tracking/assessment';
 
 // tracking/decisions.ts
-export { decisionStanding, isPostTipOff } from './tracking/decisions';
+export { decisionStanding, isPostTipOff, isPostTipOffDecision } from './tracking/decisions';
 export type { DecisionStanding, DecisionStandingInput, TipOffGames } from './tracking/decisions';
 export type { PostTipOffDecisionEffect, TrackedCaseDecision } from './tracking/decisions';
 

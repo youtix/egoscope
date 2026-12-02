@@ -1,0 +1,2 @@
+ALTER TABLE "tracked_case_decisions" ADD COLUMN "replaced_game_start_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "tracked_case_decisions" ADD CONSTRAINT "tracked_case_decisions_replaced_game_check" CHECK ("tracked_case_decisions"."effect" = 'measured_game_change' OR "tracked_case_decisions"."replaced_game_start_at" IS NULL);

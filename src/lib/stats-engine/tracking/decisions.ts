@@ -1,12 +1,16 @@
 // The owner's decisions that touch a tracked case, as the validation table reads them (SUI-16,
-// SUI-17, CL-DET-09, CL-DET-15, CL-SUI-10). Every decision is stored with its effect whatever
-// its position; whether it came after tip-off is derived on each read, against the measured
-// game once established, else the expected game, else "before", so that a later-established
-// game reclassifies it. A case whose latest decision came after tip-off is touched: it tests
-// nothing and shows once, by the effect of that decision. A case all of whose events are
-// dismissed leaves every calculation: it shows nowhere when the dismissal that left none of
-// them came before tip-off, and only among the cases now out of the counts otherwise. A
-// parameter change is no decision (CL-SUI-04).
+// SUI-17, CL-DET-09, CL-DET-15, CL-SUI-03, CL-SUI-10). Every decision is stored with its effect
+// whatever its position; whether it came after tip-off is derived on each read, against the
+// measured game once established, else the expected game, else "before", so that a
+// later-established game reclassifies it. A measured-game change also keeps the start of the
+// game it replaced, and is a post-tip-off decision when it came at or after that start too: a
+// change made after seeing that game's result stays visible once the case points to a later
+// game (CL-SUI-03). A case is touched as soon as one of its decisions is a post-tip-off
+// decision: it tests nothing and shows once, by the effect of its latest decision, whether
+// that one came after tip-off or not. A case all of whose events are dismissed leaves every
+// calculation: it shows nowhere when no decision touched it and the dismissal that left none
+// of its events came before tip-off, and only among the cases now out of the counts
+// otherwise. A parameter change is no decision (CL-SUI-04).
 
 import { valuesOf } from '../cases/case-state';
 import { isDetectedAfterTipOff } from '../measured-game/late-detection';
@@ -24,10 +28,16 @@ const POST_TIP_OFF_DECISION_EFFECTS = valuesOf(['exit', 'entry', 'measured_game_
  */
 export type PostTipOffDecisionEffect = (typeof POST_TIP_OFF_DECISION_EFFECTS)[number];
 
-/** A decision recorded on a tracked case (SUI-17): its effect and its instant. */
+/**
+ * A decision recorded on a tracked case (SUI-17, CL-SUI-03): its effect, its instant, and,
+ * for a measured-game change, the scheduled start, as known at that instant, of the game it
+ * replaced, the measured game or else the expected game; null when the case pointed to no
+ * game, and for an exit or an entry.
+ */
 export type TrackedCaseDecision = Readonly<{
   effect: PostTipOffDecisionEffect;
   decidedAt: EpochMs;
+  replacedGameStartAt: EpochMs | null;
 }>;
 
 /**
@@ -72,24 +82,43 @@ export function isPostTipOff(instant: EpochMs, games: TipOffGames): boolean {
 }
 
 /**
+ * Whether a decision on a tracked case is a post-tip-off decision (SUI-17, CL-SUI-03,
+ * CL-DET-15): its instant is after tip-off of the case's current game, as `isPostTipOff` says,
+ * or it is a measured-game change at or after the start of the game it replaced. An exit or an
+ * entry is judged against the current game alone.
+ */
+export function isPostTipOffDecision(decision: TrackedCaseDecision, games: TipOffGames): boolean {
+  return (
+    isPostTipOff(decision.decidedAt, games) ||
+    (decision.effect === 'measured_game_change' &&
+      decision.replacedGameStartAt !== null &&
+      decision.replacedGameStartAt <= decision.decidedAt)
+  );
+}
+
+/**
  * Gives where the owner's decisions leave a tracked case (SUI-16, SUI-17, CL-DET-09,
- * CL-DET-15, CL-SUI-10). A case all of whose events are dismissed is `removed` when the
- * dismissal that left none of them came before tip-off, and an `exit` when it came at or
- * after it, whatever its other decisions. Otherwise the case is touched when its latest
- * decision is after tip-off, which it is as soon as one of its decisions is, and stands by
- * that decision's effect, `exit`, `entry` or `measured_game_change`; of two decisions at the
- * same instant, an exit counts as the later, then an entry. A case with no decision after
- * tip-off is `untouched`, so that dismissing or reinstating one event of a case that keeps
- * another counts apart only through the decision recorded for it.
+ * CL-DET-15, CL-SUI-03, CL-SUI-10). The case is touched when any of its decisions is a
+ * post-tip-off decision (`isPostTipOffDecision`). A case all of whose events are dismissed is
+ * `removed` when no decision touched it and the dismissal that left none of them came before
+ * tip-off, and an `exit` otherwise, so that a sorting made after seeing a result stays
+ * visible. Otherwise a touched case stands by the effect of its latest decision, post-tip-off
+ * or not, `exit`, `entry` or `measured_game_change`; of two decisions at the same instant, an
+ * exit counts as the later, then an entry. A case that no decision touched is `untouched`, so
+ * that dismissing or reinstating one event of a case that keeps another counts apart only
+ * through the decision recorded for it.
  */
 export function decisionStanding(input: DecisionStandingInput): DecisionStanding {
-  if (input.allEventsDismissedAt !== null) {
-    return isPostTipOff(input.allEventsDismissedAt, input) ? 'exit' : 'removed';
+  const { decisions, allEventsDismissedAt } = input;
+  const isTouched = decisions.some((decision) => isPostTipOffDecision(decision, input));
+  if (allEventsDismissedAt !== null) {
+    return isTouched || isPostTipOff(allEventsDismissedAt, input) ? 'exit' : 'removed';
   }
-  const afterTipOff = input.decisions.filter((decision) => isPostTipOff(decision.decidedAt, input));
-  const latestAt = Math.max(...afterTipOff.map((decision) => decision.decidedAt));
+  // The latest decisions of a touched case, none for an untouched one.
+  const latestAt = Math.max(...decisions.map(({ decidedAt }) => decidedAt));
+  const latest = decisions.filter((decision) => isTouched && decision.decidedAt === latestAt);
   const latestEffect = POST_TIP_OFF_DECISION_EFFECTS.find((effect) =>
-    afterTipOff.some((decision) => decision.decidedAt === latestAt && decision.effect === effect),
+    latest.some((decision) => decision.effect === effect),
   );
   return latestEffect ?? 'untouched';
 }
