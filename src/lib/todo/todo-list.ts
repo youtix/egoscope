@@ -1,8 +1,12 @@
 import { activeLot } from '@/lib/env';
 
 import { incidentsSection } from './incidents';
+import { reviewItems } from './review';
+import { typeProposalItems } from './type-proposals';
 
 import type { IncidentRef, IncidentTodoItem } from './incidents';
+import type { CaseRef, ReviewTodoItem, TypeReviewRef } from './review';
+import type { TypeProposalTodoItem, TypeSheetRef } from './type-proposals';
 import type { Database, Transaction } from '@/lib/db';
 import type { Lot } from '@/lib/env';
 
@@ -25,10 +29,10 @@ export const SECTIONS_IN_ORDER = [
 export type TodoSectionId = (typeof SECTIONS_IN_ORDER)[number];
 
 /** The object an item opens, which a screen turns into a link; each section adds its own. */
-export type TodoObjectRef = IncidentRef;
+export type TodoObjectRef = IncidentRef | TypeSheetRef | TypeReviewRef | CaseRef;
 
 /** One entry of the to-do list; each section adds its own kind of item. */
-export type TodoItem = IncidentTodoItem;
+export type TodoItem = IncidentTodoItem | TypeProposalTodoItem | ReviewTodoItem;
 
 /** A section with something to show: its items, and the incidents hidden from it (IHM-20). */
 export type TodoSection = Readonly<{
@@ -66,9 +70,13 @@ async function allSections(db: Reader, lot: Lot): Promise<readonly TodoSection[]
 
     emptySection('players'),
 
-    emptySection('proposed_types'),
+    { section: 'proposed_types', items: await typeProposalItems(db), hiddenCount: 0 },
 
-    emptySection('events_and_cases_to_review'),
+    {
+      section: 'events_and_cases_to_review',
+      items: await reviewItems(db, lot),
+      hiddenCount: 0,
+    },
   ];
 }
 
