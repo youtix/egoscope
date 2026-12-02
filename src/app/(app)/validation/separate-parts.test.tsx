@@ -195,6 +195,16 @@ function region(name: string, container: HTMLElement = document.body): HTMLEleme
   return within(container).getByRole('region', { name });
 }
 
+/** Every text that the screen shows, each element's own text apart, as a person reads them. */
+function shownTexts(): string {
+  const texts: string[] = [];
+  screen.queryAllByText((content) => {
+    texts.push(content);
+    return false;
+  });
+  return texts.join(' ');
+}
+
 describe('SeparateParts', () => {
   it('[SUI-25] [CL-SUI-06] shows apart the cases recorded after tip-off, excluded, not measurable and pending, the cases with a provisional gap and the co-occurring ones', () => {
     render(<SeparateParts row={MIXED} plain {...DISPLAY} />);
@@ -291,7 +301,7 @@ describe('SeparateParts', () => {
 
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     expect(() => {
-      assertNoBettingWords(container.textContent);
+      assertNoBettingWords(shownTexts());
     }).not.toThrow();
   });
 });
