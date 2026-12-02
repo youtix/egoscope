@@ -64,17 +64,20 @@ export const clock = (instant: EpochMs, zone: string): string =>
   formatInstant(instant, zone, 'full');
 
 /**
- * A game: its start in the owner's zone with the zone, its US date and part of day when
- * that date differs (TEL-04, CL-TEL-03, CL-IHM-07), and its opponent. The message data carries
- * no "time TBD" flag (notifications domain model §5), so the stored start is shown.
+ * A game's start in the owner's zone with the zone, then its US date and part of day when that
+ * date differs (TEL-04, CL-TEL-03, CL-IHM-07). The message data carries no "time TBD" flag
+ * (notifications domain model §5), so the stored start is shown.
  */
+export const gameStart = (scheduledStartAt: EpochMs, zone: string): string =>
+  formatGameTime({ scheduledStartAt, isStartTimeTbd: false }, zone, 'full');
+
+/** A game: its start as `gameStart` writes it, and its opponent (TEL-04, CL-TEL-03). */
 export function gameText(
   game: Readonly<{ scheduledStartAt: EpochMs; opponentName: string }>,
   zone: string,
 ): string {
-  const tipOff = { scheduledStartAt: game.scheduledStartAt, isStartTimeTbd: false };
   return sentence('notifications.gameAgainst', {
-    start: formatGameTime(tipOff, zone, 'full'),
+    start: gameStart(game.scheduledStartAt, zone),
     opponent: game.opponentName,
   });
 }

@@ -130,6 +130,16 @@ describe('the messages of a backtest request', () => {
     ]);
   });
 
+  it('[TEL-04] [CL-TEL-03] [CL-TEL-18] follows a previous deadline on another US date with that date and part of day', () => {
+    const lines = linesOf(
+      deadlineChanged({ ...DEADLINE_CHANGED, previousDeadlineStartAt: utc(19, 1) }, PARIS),
+    );
+
+    expect(lines[4]).toBe(
+      'Previous deadline: Thursday 19 November 2026, 02:00 Paris time — Wednesday evening in the US.',
+    );
+  });
+
   it('[TEL-09] [TEL-21] [CL-TEL-18] writes an urgent deadline changed without a previous deadline, after tip-off', () => {
     const urgent: DeadlineChangedData = {
       ...DEADLINE_CHANGED,

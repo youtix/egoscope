@@ -122,6 +122,19 @@ describe('the message of a tracked game result', () => {
     ).toStrictEqual(['recorded after tip-off, does not count as a test', 'late forecast']);
   });
 
+  it('[TEL-13] [CA-TEL-21] marks a case recorded after tip-off that has no late forecast', () => {
+    expect(
+      withContent({ recordedAfterTipOff: true, category: 'no_forecast' }).slice(2, 4),
+    ).toStrictEqual(['recorded after tip-off, does not count as a test', 'Category: No forecast.']);
+  });
+
+  it('[TEL-13] marks a late forecast of a case recorded before tip-off without the tip-off mention', () => {
+    expect(withContent({ lateForecast: true }).slice(2, 4)).toStrictEqual([
+      'late forecast',
+      'Category: Confirmed.',
+    ]);
+  });
+
   it('[TEL-13] writes an indicative result with its comparison', () => {
     expect(
       withContent({

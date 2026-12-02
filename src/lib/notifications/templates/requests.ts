@@ -4,7 +4,16 @@
 import { formatDuration } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
-import { clock, eventLine, firstLine, gameText, link, message, plain, urgentLine } from './text';
+import {
+  eventLine,
+  firstLine,
+  gameStart,
+  gameText,
+  link,
+  message,
+  plain,
+  urgentLine,
+} from './text';
 
 import type {
   BacktestRequestToDoData,
@@ -76,7 +85,7 @@ export function deadlineChanged(data: DeadlineChangedData, zone: string): string
   const previousLine =
     previous === null
       ? sentence('notifications.previousDeadlineUnknown')
-      : sentence('notifications.previousDeadline', { at: clock(previous, zone) });
+      : sentence('notifications.previousDeadline', { at: gameStart(previous, zone) });
   return message([
     firstLine(title),
     urgentLine(data.isUrgent),

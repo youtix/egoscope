@@ -108,6 +108,10 @@ const profileLines = (profile: MessageProfile): readonly string[] =>
 const belowThreshold = (values: AlertSection['values']): readonly string[] =>
   linesOf(alertMessage({ ...ALERT, sections: [{ ...SECTION, values }] }, PARIS));
 /** What an update says changed, between its title and its status. */
+/** The lines of the alert after its caveats, with only the given flags of TEL-11 set. */
+const flagLines = (
+  flags: Pick<AlertData, 'isLate' | 'typeNotCovered' | 'complementaryRequest'>,
+): readonly string[] => linesOf(alertMessage({ ...ALERT, ...flags }, PARIS)).slice(8);
 const changed = (change: AlertUpdateData['change']): readonly string[] =>
   linesOf(alertUpdate({ ...UPDATE, change }, PARIS)).slice(1, -2);
 
@@ -217,6 +221,26 @@ describe('the alert messages', () => {
       'Expected game unknown',
       'Late sheet',
       'type not covered by the backtest',
+      'Supplementary request to do',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+  });
+
+  it('[TEL-11] writes each of the late mark, the type not covered and the supplementary request by its own flag alone', () => {
+    const none = { isLate: false, typeNotCovered: false, complementaryRequest: false };
+
+    expect(flagLines({ ...none, isLate: true })).toStrictEqual([
+      'Late sheet',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+    expect(flagLines({ ...none, typeNotCovered: true })).toStrictEqual([
+      'type not covered by the backtest',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+    expect(flagLines({ ...none, complementaryRequest: true })).toStrictEqual([
       'Supplementary request to do',
       SHEET_14_LINK,
       CLOSING_LINE,

@@ -48,6 +48,12 @@ const shown = (fact: DigestLine): string => {
   const anchor = `<a href="${fact.url}">${fact.text.replaceAll('&', '&amp;')}</a>`;
   return fact.afterTipOff ? `${anchor} (after tip-off)` : anchor;
 };
+/** A fact of `length` characters, linked to a case. */
+const factOfLength = (length: number): DigestLine => ({
+  text: 'a'.repeat(length),
+  afterTipOff: false,
+  url: `${BASE}${paths.case(1)}`,
+});
 /** "and N more", linked to Home, or nothing when no fact is left out. */
 const moreLines = (count: number): readonly string[] =>
   count === 0 ? [] : [`<a href="https://egoscope.example/">and ${String(count)} more</a>`];
@@ -159,6 +165,20 @@ describe('the digests', () => {
         () => `<a href="https://egoscope.example/cases/1">${line.text}</a>`,
       ),
       '<a href="https://egoscope.example/">and 5 more</a>',
+    ]);
+  });
+
+  it('[CL-TEL-14] keeps a fact whose digest measures the limit exactly, and drops it one character over', () => {
+    // The title, a line break, then the fact: exactly MESSAGE_MAX_LENGTH characters.
+    const exactLength = MESSAGE_MAX_LENGTH - textLength(PASS_TITLE) - 1;
+    const atTheLimit = digest({ ...PASS_DIGEST, lines: [factOfLength(exactLength)] }, PARIS);
+    const overTheLimit = digest({ ...PASS_DIGEST, lines: [factOfLength(exactLength + 1)] }, PARIS);
+
+    expect(textLength(atTheLimit)).toBe(MESSAGE_MAX_LENGTH);
+    expect(linesOf(atTheLimit)).toStrictEqual([PASS_TITLE, shown(factOfLength(exactLength))]);
+    expect(linesOf(overTheLimit)).toStrictEqual([
+      PASS_TITLE,
+      '<a href="https://egoscope.example/">and 1 more</a>',
     ]);
   });
 
