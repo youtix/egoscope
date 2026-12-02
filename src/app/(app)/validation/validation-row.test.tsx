@@ -161,6 +161,16 @@ function testingRegion(name: string): HTMLElement {
 
 const CATEGORIES = ['Confirmed', 'Refuted', 'Neutral', 'No forecast'];
 
+/** Every text that the screen shows, each element's own text apart, as a person reads them. */
+function shownTexts(): string {
+  const texts: string[] = [];
+  screen.queryAllByText((content) => {
+    texts.push(content);
+    return false;
+  });
+  return texts.join(' ');
+}
+
 describe('ValidationRowBlock', () => {
   it('[IHM-35] is a closed block whose summary gives the row and its assessment, and which opens by a click', async () => {
     const user = userEvent.setup();
@@ -308,7 +318,7 @@ describe('ValidationRowBlock', () => {
     await user.click(screen.getByText('Overall, assessment: refuted'));
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     expect(() => {
-      assertNoBettingWords(container.textContent);
+      assertNoBettingWords(shownTexts());
     }).not.toThrow();
   });
 });
