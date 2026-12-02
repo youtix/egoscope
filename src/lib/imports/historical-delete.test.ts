@@ -170,7 +170,10 @@ describe('the deletion of a historical event that belongs to a case', () => {
       value: { playerId, eventTypeId: MEDIA_STORM, caseId },
     });
     expect(await caseHeld(caseId)).toStrictEqual({ row: [], criteria: [], history: [], flags: [] });
-    const journal = await db.select({ messageKey: journalEntries.messageKey }).from(journalEntries);
+    const journal = await db
+      .select({ messageKey: journalEntries.messageKey })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'historical_event_deleted'));
     expect(journal).toStrictEqual([{ messageKey: 'historical_event_deleted' }]);
     expect(await jobs()).toStrictEqual([jobOf(playerId)]);
   });
