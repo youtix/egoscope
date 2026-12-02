@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { backtestRequests } from './backtests';
 import { drafts } from './drafts';
@@ -45,7 +45,7 @@ const duplicateOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23505', constraint },
 });
 
-describe('the drafts table', { timeout: 60_000 }, () => {
+describe('the drafts table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -53,7 +53,7 @@ describe('the drafts table', { timeout: 60_000 }, () => {
     db = database.db;
     await insertParents(db);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('keeps the server copy of a pasted text, with its last change and its device', async () => {
     await db.insert(drafts).values(IMPORT_DRAFT);

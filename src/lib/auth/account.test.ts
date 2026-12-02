@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { accounts, createTestDatabase, journalEntries, loginFailures, sessions } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { hashPassword, isSamePassword } from './password';
@@ -38,7 +39,7 @@ async function instance(initialPassword: string) {
   return import('./account');
 }
 
-describe('the single account', { timeout: 60_000 }, () => {
+describe('the single account', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -47,7 +48,7 @@ describe('the single account', { timeout: 60_000 }, () => {
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
     onTestFinished(installFakeClock(fixedClock(START)));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const ensure = async (initialPassword: string) => {
     const { ensureAccount } = await instance(initialPassword);

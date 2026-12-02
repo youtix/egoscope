@@ -7,6 +7,7 @@ import {
   parameterOverrides,
   parameterSnapshots,
 } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import registryKeys from '@data/fixtures/params/registry-keys.json';
 import engineParams from '@data/fixtures/stats-engine/engine-params.json';
@@ -44,7 +45,7 @@ const ENGINE_DEFAULTS = Object.fromEntries(
 /** The instant `hours` after the start. */
 const at = (hours: number): EpochMs => toEpochMs(START + hours * HOUR);
 
-describe('the values of the parameters', { timeout: 60_000 }, () => {
+describe('the values of the parameters', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -57,7 +58,7 @@ describe('the values of the parameters', { timeout: 60_000 }, () => {
       restoreClock();
       await database.close();
     };
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves `value` as the value of `key`, in a transaction of its own. */
   async function save<K extends OverridableKey>(key: K, value: ParamValue<K>, version: number) {

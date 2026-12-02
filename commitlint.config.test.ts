@@ -14,7 +14,10 @@ function lint(message: string): Readonly<{ status: number | null; output: string
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-describe('commitlint.config.ts', { timeout: 60_000 }, () => {
+// The time limit of the suite: commitlint is loaded.
+const TIMEOUT_MS = 60_000;
+
+describe('commitlint.config.ts', { timeout: TIMEOUT_MS }, () => {
   it.each([
     'feat: add the player list',
     'chore: merge origin/main into feat/player-list',

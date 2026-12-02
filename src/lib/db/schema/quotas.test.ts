@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { databaseActivityMinutes, databaseSizeSamples, quotaHolds, quotaUsage } from './quotas';
 
 import type { Database } from '../types';
@@ -21,14 +21,14 @@ const duplicateOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23505', constraint },
 });
 
-describe('the quota tables', { timeout: 60_000 }, () => {
+describe('the quota tables', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('counts the usage of a limit in each period instance from zero, past the range of an integer', async () => {
     await db

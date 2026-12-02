@@ -19,7 +19,10 @@ async function rowsOf(criteria: readonly Criterion[]): Promise<readonly string[]
 }
 
 // Each test loads Prettier, which a busy machine can slow down past the default timeout.
-describe('criteriaIndex', { timeout: 30_000 }, () => {
+// The time limit of the suite: the specifications are read.
+const TIMEOUT_MS = 30_000;
+
+describe('criteriaIndex', { timeout: TIMEOUT_MS }, () => {
   it('lists each criterion with its ID, a link to its spec file and its first words', async () => {
     const rows = await rowsOf([
       criterion('CA-VUE-01', 'docs/00-vue-d-ensemble.md', '(VUE-01) Étant donné un joueur suivi.'),

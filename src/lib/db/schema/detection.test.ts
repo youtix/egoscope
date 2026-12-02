@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { pressSources } from './collection';
 import { articles } from './collection-articles';
@@ -123,7 +123,9 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the parts of an article and their classifications', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the parts of an article and their classifications', DATABASE_SUITE, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -133,7 +135,7 @@ describe('the parts of an article and their classifications', { timeout: 60_000 
     await db.insert(pressSources).values(SOURCE);
     await db.insert(articles).values(ARTICLE);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that detection.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

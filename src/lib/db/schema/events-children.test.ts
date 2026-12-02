@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { DETECTED_EVENT, HISTORICAL_EVENT, insertParents, PARENTS } from '../test-parents';
 import { imports } from './backtests';
 import { backtestRequestEvents } from './backtests-events';
@@ -148,7 +148,7 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the tables that hang off an event', { timeout: 60_000 }, () => {
+describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -157,7 +157,7 @@ describe('the tables that hang off an event', { timeout: 60_000 }, () => {
     await insertParents(db);
     await db.insert(events).values({ ...DETECTED_EVENT, referenceAt: PUBLISHED_AT });
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that events-and-cases.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

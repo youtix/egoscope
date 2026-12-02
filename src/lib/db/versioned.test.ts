@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { parameterOverrides, uiState } from './schema';
-import { createTestDatabase } from './test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
 import { updateVersioned } from './versioned';
 
 import type { Database } from './types';
@@ -13,7 +13,7 @@ const CHANGED_AT = new Date(Date.UTC(2026, 10, 20, 9));
 // The version that the screen showed when the owner began to edit the retention.
 const SHOWN_VERSION = 3;
 
-describe('updateVersioned', { timeout: 60_000 }, () => {
+describe('updateVersioned', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -24,7 +24,7 @@ describe('updateVersioned', { timeout: 60_000 }, () => {
       { parameterKey: PAGE_SIZE, value: 20, changedAt: CHANGED_AT, rowVersion: 3 },
     ]);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves 180 as the retention, sent with the version the screen showed. */
   async function saveRetention() {

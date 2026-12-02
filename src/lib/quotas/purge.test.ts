@@ -7,6 +7,7 @@ import {
   databaseSizeSamples,
   quotaUsage,
 } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import { purgeExpired } from './purge';
@@ -17,14 +18,14 @@ import type { Database } from '@/lib/db';
 const PURGE = toEpochMs(Date.UTC(2026, 10, 25, 3));
 const DAY = 86_400_000;
 
-describe('the purge of the quota records', { timeout: 60_000 }, () => {
+describe('the purge of the quota records', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[TRV-08] [TRV-48] deletes the periods and the size samples older than the retention, and the activity minutes before the previous month', async () => {
     const usage = (start: number) => ({

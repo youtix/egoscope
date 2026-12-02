@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, journalEntries } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { recordCountedAttempts } from './attempts';
@@ -13,14 +14,14 @@ import type { Database } from '@/lib/db';
 const at = (hour: number, minute: number) => toEpochMs(Date.UTC(2026, 10, 19, hour, minute));
 const PARIS = 'Europe/Paris';
 
-describe('recordCountedAttempts', { timeout: 60_000 }, () => {
+describe('recordCountedAttempts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Journals `counted` as the next database pass does, and reads back what it wrote. */
   async function journal(counted: CountedAttempts) {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase, databaseActivityMinutes } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { withQuota } from './guard';
@@ -59,7 +60,7 @@ const usage = (key: LimitKey, status: QuotaStatus, text: string): UsageLine => (
 });
 const sent: OutcomeOf['telegram'] = { ok: true, call: { httpRequests: 1, messages: 1 } };
 
-describe('the quota use report', { timeout: 60_000 }, () => {
+describe('the quota use report', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
   const versions = new Map<string, number>();
@@ -71,7 +72,7 @@ describe('the quota use report', { timeout: 60_000 }, () => {
     versions.clear();
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const enter = async <K extends OverridableKey>(key: K, value: ParamValue<K>) => {
     const expectedVersion = versions.get(key) ?? 0;

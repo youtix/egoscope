@@ -8,7 +8,7 @@
 // lint-probes.ts.
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS as TIMEOUT_MS } from './lint-probes';
 
 const { ruleIds, remove } = createProbes();
 
@@ -16,7 +16,7 @@ const { ruleIds, remove } = createProbes();
 const inTest = (body: string, imports = "import { describe, expect, it } from 'vitest';"): string =>
   `${imports}\n\ndescribe('probe', () => {\n${body}\n});\n`;
 
-describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 120_000 }, () => {
+describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: TIMEOUT_MS }, () => {
   afterAll(remove);
 
   it.each([

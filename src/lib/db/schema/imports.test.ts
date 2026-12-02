@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { DETECTED_EVENT, HISTORICAL_EVENT, insertParents, PARENTS } from '../test-parents';
 import { imports } from './backtests';
 import { events } from './events';
@@ -115,7 +115,9 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the outcomes and possible duplicates of an import', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the outcomes and possible duplicates of an import', DATABASE_SUITE, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -126,7 +128,7 @@ describe('the outcomes and possible duplicates of an import', { timeout: 60_000 
       .insert(events)
       .values([{ ...DETECTED_EVENT, referenceAt: DETECTED_AT }, HISTORICAL_EVENT, BEREAVEMENT]);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that backtest-and-import.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

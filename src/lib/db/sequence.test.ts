@@ -3,19 +3,19 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { sequenceCounters } from './schema';
 import { nextValue } from './sequence';
-import { createTestDatabase } from './test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
 
 import type { SequenceName } from './sequence';
 import type { Database } from './types';
 
-describe('nextValue', { timeout: 60_000 }, () => {
+describe('nextValue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Draws the next number of `name` in a transaction of its own, which commits. */
   async function drawCommitted(name: SequenceName): Promise<number> {

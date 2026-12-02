@@ -39,7 +39,10 @@ function markdownlintIgnores(): unknown {
     : undefined;
 }
 
-describe('generated files', { timeout: 60_000 }, () => {
+// The time limit of the suite: a tool is loaded and a process started.
+const TIMEOUT_MS = 60_000;
+
+describe('generated files', { timeout: TIMEOUT_MS }, () => {
   it('starts with drizzle/, where the database task writes its migrations', () => {
     expect(GENERATED_FOLDERS).toStrictEqual(['drizzle/']);
     expect(MIGRATIONS.every((file) => isGeneratedPath(file))).toBe(true);

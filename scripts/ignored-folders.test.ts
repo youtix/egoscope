@@ -116,7 +116,10 @@ function tool(
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-describe('ignored folders', { timeout: 120_000 }, () => {
+// The time limit of the suite: a TypeScript program is built.
+const TIMEOUT_MS = 120_000;
+
+describe('ignored folders', { timeout: TIMEOUT_MS }, () => {
   afterAll(() => {
     // The link goes with the copy; what it points at stays.
     rmSync(PROJECT, { recursive: true, force: true });

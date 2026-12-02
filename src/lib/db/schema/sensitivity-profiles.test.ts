@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { EMPTY_CALCULATION, insertParents, PARENTS } from '../test-parents';
 import { parameterSnapshots } from './params';
 import { followedPlayers } from './players';
@@ -297,7 +297,9 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the profile, trend and recalculation tables', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the profile, trend and recalculation tables', DATABASE_SUITE, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -305,7 +307,7 @@ describe('the profile, trend and recalculation tables', { timeout: 60_000 }, () 
     db = database.db;
     await insertParents(db);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that sensitivity-and-profiles.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

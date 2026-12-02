@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { backtestRequests } from './backtests';
 import { events } from './events';
@@ -22,7 +22,7 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the outbox table', { timeout: 60_000 }, () => {
+describe('the outbox table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -31,7 +31,7 @@ describe('the outbox table', { timeout: 60_000 }, () => {
     await insertParents(db);
     await db.insert(incidents).values({ kind: 'backup_failed', causeKey: 'upload_failed' });
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('records a fact of a pass with the defaults of the data model', async () => {
     await db
