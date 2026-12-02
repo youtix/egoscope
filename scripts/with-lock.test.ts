@@ -1,108 +1,42 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import {
   describeHolder,
   formatDuration,
   isOverLimit,
+  listTestFiles,
   parseHolder,
   shouldLock,
   watchMode,
 } from './with-lock';
+import {
+  holdLikeOlderWrapper,
+  isLocked,
+  LOCK,
+  LOCK_2,
+  lockFolder,
+  narrowCommands,
+  SCRIPT,
+  standIn,
+  start,
+  until,
+  untilHeld,
+  untilWaiting,
+  whole,
+  withLock,
+} from './with-lock-test-support';
 
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-
-const SCRIPT = path.join(import.meta.dirname, 'with-lock.ts');
-const LOCK = 'egoscope-heavy.lock';
-const LOCK_2 = 'egoscope-heavy-2.lock';
 const HOLDER = { pid: 4242, startedAt: 1_000_000, command: 'vitest run', cwd: '/work/tree' };
 const MISSING_PROGRAM = 'egoscope-missing-program';
 // The older wrapper's attempt on slot 1, which exits with 1 when another run holds it.
 const OLDER_ATTEMPT = 'exec 9>>"$1"; flock -n 9';
-
-type Child = ChildProcessWithoutNullStreams;
-type Env = Readonly<Record<string, string>>;
-type Outcome = Readonly<{
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  endedAt: number;
-}>;
-type Run = Readonly<{
-  child: Child;
-  stderr: () => string;
-  /** Settles when the wrapper process ends, while its command may still write output. */
-  exited: Promise<unknown>;
-  /** Settles once the output is complete: the wrapper and its command have both ended. */
-  outcome: Promise<Outcome>;
-}>;
-
-/** A whole-project command: `script` in a shell, with `args` as its `$1`, `$2`… */
-const whole = (script: string, ...args: string[]): string[] => ['sh', '-c', script, 'sh', ...args];
-
-/** A fresh lock folder for one test, so tests never touch the real machine-wide lock. */
-function lockFolder(): string {
-  const folder = mkdtempSync(path.join(tmpdir(), 'egoscope-lock-'));
-  onTestFinished(() => {
-    rmSync(folder, { recursive: true, force: true });
-  });
-  return folder;
-}
-
-/** Starts the script outside CI and outside any held lock, with `extra` variables. */
-function start(args: readonly string[], folder: string, extra: Env = {}): Run {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CI: undefined,
-    EGOSCOPE_LOCK_HELD: undefined,
-    EGOSCOPE_LOCK_DIR: folder,
-    ...extra,
-  };
-  const child = spawn('bun', [SCRIPT, ...args], { env });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => {
-    stdout += chunk.toString();
-  });
-  child.stderr.on('data', (chunk: Buffer) => {
-    stderr += chunk.toString();
-  });
-  const exited = new Promise((resolve) => {
-    child.on('exit', resolve);
-  });
-  const outcome = new Promise<Outcome>((resolve) => {
-    child.on('close', (code, signal) => {
-      resolve({ code, signal, stdout, stderr, endedAt: performance.now() });
-    });
-  });
-  return { child, stderr: () => stderr, exited, outcome };
-}
-
-async function withLock(...args: Parameters<typeof start>): Promise<Outcome> {
-  return start(...args).outcome;
-}
-
-async function until(isDone: () => boolean): Promise<void> {
-  while (!isDone()) {
-    await sleep(50);
-  }
-}
-
-/** Resolves once a run holds the slot `lock` in `folder`. */
-async function untilHeld(folder: string, lock = LOCK): Promise<void> {
-  await until(() => existsSync(path.join(folder, `${lock}.json`)));
-}
-
-/** Resolves once `run` waits for a slot. */
-async function untilWaiting(run: Run): Promise<void> {
-  await until(() => run.stderr().includes('[lock] Waiting for'));
-}
+// A test file of this repository, which a Vitest run that names it alone selects alone.
+const ONE_TEST_FILE = 'scripts/command-scope.test.ts';
 
 /**
  * Resolves once process `pid` has taken delivery of the signals sent to it, so that
@@ -143,25 +77,6 @@ function slowGit(folder: string, reply: string): SlowGit {
   };
 }
 
-/** Says whether a process holds the slot `lock` in `folder`, by trying to take it. */
-function isLocked(folder: string, lock = LOCK): boolean {
-  return spawnSync('flock', ['--nonblock', path.join(folder, lock), 'true']).status !== 0;
-}
-
-/**
- * Holds the slot `lock` in `folder` the way the older wrapper holds slot 1, with an
- * flock on its lock file alone and no holder record, until its input ends or the
- * test does.
- */
-async function holdLikeOlderWrapper(folder: string, lock = LOCK): Promise<Child> {
-  const holder = spawn('flock', [path.join(folder, lock), 'cat']);
-  onTestFinished(() => {
-    holder.stdin.end();
-  });
-  await until(() => isLocked(folder, lock));
-  return holder;
-}
-
 function parentOf(pid: number): number {
   const status = readFileSync(`/proc/${String(pid)}/status`, 'utf8');
   return Number(/^PPid:\s+(?<parent>\d+)$/mu.exec(status)?.groups?.['parent']);
@@ -194,23 +109,17 @@ async function occupyOthers(folder: string, slot: Slot): Promise<void> {
 }
 
 describe('with-lock', { timeout: 30_000 }, () => {
-  // A stand-in for ESLint, which makes a command narrow: it runs its arguments, here
-  // the shell of a whole-project command, whose words name paths (`sh`), none of them `.`.
-  let fakeEslint = '';
-  const narrow: typeof whole = (...words) => [fakeEslint, ...whole(...words)];
+  const narrow = narrowCommands();
+  // A stand-in for Vitest, which runs the shell script of FAKE_VITEST instead of tests.
+  const fakeVitest = standIn('vitest', 'exec sh -c "$FAKE_VITEST"');
   const slots: [string, Slot][] = [
     ['slot 1, which a whole-project command takes', { lock: LOCK, others: [], command: whole }],
     ['slot 2, taken first by a narrow command', { lock: LOCK_2, others: [LOCK], command: narrow }],
   ];
 
-  beforeAll(() => {
-    const bin = mkdtempSync(path.join(tmpdir(), 'egoscope-eslint-'));
-    fakeEslint = path.join(bin, 'eslint');
-    writeFileSync(fakeEslint, '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
-    return () => {
-      rmSync(bin, { recursive: true, force: true });
-    };
-  });
+  /** Starts a Vitest run of one real test file, whose stand-in runs `script` instead. */
+  const startOneFileRun = (folder: string, script: string): ReturnType<typeof start> =>
+    start([fakeVitest(), 'run', ONE_TEST_FILE], folder, { FAKE_VITEST: script });
 
   it.each([
     [{}, true],
@@ -397,6 +306,75 @@ describe('with-lock', { timeout: 30_000 }, () => {
     const command = narrow('flock -n "$1" true || exit 9', path.join(folder, LOCK));
     // Run without the lock, the command would take slot 1 itself and end with 0.
     await expect(withLock(command, folder)).resolves.toMatchObject({ code: 9 });
+  });
+
+  it('runs a test run of one file at once on slot 2 while a whole-project command holds slot 1, each with its own exit code', async () => {
+    const folder = lockFolder();
+    const wholeRun = start(whole('cat > /dev/null; exit 3'), folder);
+    await untilHeld(folder);
+
+    // The run holds slot 2 itself, so a second hold of it fails.
+    const oneFileRun = startOneFileRun(
+      folder,
+      `flock -n '${path.join(folder, LOCK_2)}' true || exit 5`,
+    );
+    const oneFileOutcome = await oneFileRun.outcome;
+    wholeRun.child.stdin.end();
+    const wholeOutcome = await wholeRun.outcome;
+
+    expect(oneFileOutcome.code).toBe(5);
+    expect(oneFileOutcome.stderr).toBe('');
+    expect(wholeOutcome.code).toBe(3);
+  });
+
+  it('runs two test runs of one file together, and makes a third wait until one of them ends', async () => {
+    const folder = lockFolder();
+    const first = startOneFileRun(folder, 'exec cat');
+    await untilHeld(folder, LOCK_2);
+    const second = startOneFileRun(folder, 'exec cat');
+    await untilHeld(folder, LOCK);
+    const third = startOneFileRun(folder, 'exit 6');
+    await untilWaiting(third);
+
+    first.child.stdin.end();
+    // The third run ends while the second still runs: it took the slot that freed.
+    const thirdOutcome = await third.outcome;
+    second.child.stdin.end();
+    const outcomes = await Promise.all([first.outcome, second.outcome]);
+
+    expect(thirdOutcome.code).toBe(6);
+    expect(thirdOutcome.stderr).toMatch(/Got the lock after waiting \d+s/u);
+    expect(outcomes.map(({ code }) => code)).toStrictEqual([0, 0]);
+  });
+
+  it('lists the test files of a worktree, tracked or not, but not those that git ignores', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'egoscope-worktree-'));
+    onTestFinished(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+    // Before `git init`, the folder is no worktree, and git fails.
+    expect(listTestFiles(root)).toBeUndefined();
+    spawnSync('git', ['init', '--quiet', root]);
+    mkdirSync(path.join(root, 'src'));
+    for (const file of [
+      'src/b.test.ts',
+      'src/ä.test.tsx',
+      'src/b.ts',
+      'a.test.ts',
+      'ignored.test.ts',
+    ]) {
+      writeFileSync(path.join(root, file), '');
+    }
+    writeFileSync(path.join(root, '.gitignore'), 'ignored.test.ts\n');
+    spawnSync('git', ['add', 'src/b.test.ts'], { cwd: root });
+
+    const listed = listTestFiles(root);
+
+    expect(listed?.root).toBe(root);
+    expect(listed?.files).toHaveLength(3);
+    expect(new Set(listed?.files)).toStrictEqual(
+      new Set(['a.test.ts', 'src/b.test.ts', 'src/ä.test.tsx']),
+    );
   });
 
   it('never locks in CI', async () => {

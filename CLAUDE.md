@@ -373,11 +373,13 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
 
 - Heavy scripts (`typecheck`, `lint`, `lint:fix`, `test`, `test:coverage`, `test:mutation`,
   `e2e`, `build`, `knip`, `check:changed`, `gate`) queue across worktrees on a lock with two slots in the
-  shared git directory: a whole-project script, every test run included, runs alone on the first,
-  and a narrow one, an eslint run with paths
-  (`bun scripts/with-lock.ts node_modules/.bin/eslint <paths>`), on either, so run the narrowest
-  command that answers your question. The lock refuses watch, UI and dev-server modes; for watch
-  mode, run `bun x vitest`.
+  shared git directory: a whole-project script runs alone on the first, and a narrow one, an eslint
+  run with paths (`bun scripts/with-lock.ts node_modules/.bin/eslint <paths>`) or a test run of one
+  file (`bun run test <file>`), on either, so run the narrowest command that answers your question:
+  one test file rather than its folder, and in a script, one `bun run test <file>` per test run
+  rather than the whole script under the wrapper, since a command started under a held slot does
+  not lock again. The lock refuses watch, UI and dev-server modes; for watch mode, run
+  `bun x vitest`.
 - While developing, run `bun run check:changed` (format, lint and tests for what differs from
   `origin/main`, plus the whole-project type check) and targeted tests: `bun run test <path>`.
 - A targeted test run can also go to a GitHub runner, where it starts within seconds and takes no

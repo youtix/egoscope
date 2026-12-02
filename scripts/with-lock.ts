@@ -11,10 +11,12 @@
  *   Slot 1 keeps the protocol of the older wrapper, which knows that slot alone, so
  *   an older wrapper and this one exclude each other there.
  * - A whole-project command takes slot 1 only. A narrow command (an eslint run with
- *   paths, as scripts/command-scope.ts decides; every Vitest run is whole-project)
- *   takes whichever slot is free, trying slot 2 first, and when both are busy it waits
- *   and takes the first that frees. So one whole-project command runs at a time, with
- *   at most one narrow command beside it, or two narrow commands run together.
+ *   paths or a Vitest run of one test file, as scripts/command-scope.ts decides; every
+ *   other Vitest run is whole-project) takes whichever slot is free, trying slot 2
+ *   first, and when both are busy it waits and takes the first that frees. So one
+ *   whole-project command runs at a time, with at most one narrow command beside it, or
+ *   two narrow commands run together. To tell a Vitest run of one file, the wrapper
+ *   lists the test files of its worktree with git, for a Vitest run alone.
  * - The command holds its slot itself, on a file descriptor it inherits, so the
  *   slot stays taken as long as the command (and anything it leaves running), even
  *   when this wrapper is killed. The wrapper catches SIGINT, SIGTERM and SIGHUP from
@@ -44,6 +46,7 @@ import { fileURLToPath } from 'node:url';
 import { commandScope } from './command-scope';
 import { catchSignals, endOf, runUnlocked } from './signal-relay';
 
+import type { TestFiles } from './command-scope';
 import type { Command, Relay } from './signal-relay';
 import type { ChildProcess, StdioOptions } from 'node:child_process';
 
@@ -91,6 +94,10 @@ const DEFAULT_LIMIT_SECONDS = 1800;
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const EXIT_USAGE = 2;
+// The project's root, which holds vitest.config.ts: the folder above scripts/.
+const PROJECT_ROOT = path.dirname(import.meta.dirname);
+// Every test file that Vitest may run, and more: a superset only makes runs whole-project.
+const TEST_FILES = ['*.test.ts', '*.test.tsx'];
 
 /**
  * The time in milliseconds, on a monotonic clock that no change of the system clock
@@ -100,6 +107,21 @@ const EXIT_USAGE = 2;
  * waiter tells from it how long the holder has held the lock.
  */
 const monotonicNow = (): number => performance.timeOrigin + performance.now();
+
+/**
+ * Lists the test files of the worktree whose root is `root`, tracked or not, as paths
+ * from that root; undefined when git fails.
+ */
+export function listTestFiles(root: string): TestFiles | undefined {
+  const git = spawnSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...TEST_FILES],
+    { cwd: root, encoding: 'utf8' },
+  );
+  return git.status === 0
+    ? { root, files: git.stdout.split('\0').filter((file) => file !== '') }
+    : undefined;
+}
 
 /** Says whether a run with this environment takes the lock: never in CI, never twice. */
 export function shouldLock(env: Env): boolean {
@@ -336,13 +358,21 @@ async function tryEach(
   return runUnlocked(command, relay);
 }
 
+/** The slots that `command`, run in this process's folder, may take, in the order it tries them. */
+function slotsFor(command: Command): readonly string[] {
+  const scope = commandScope(command, process.cwd(), () => listTestFiles(PROJECT_ROOT));
+  return scope === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
+}
+
 async function waitAndRun(argv: Command, folder: string, relay: Relay): Promise<number> {
   const waitStart = monotonicNow();
   const limitSeconds = Number(process.env['EGOSCOPE_LOCK_LIMIT_SECONDS'] ?? DEFAULT_LIMIT_SECONDS);
   const timing = { waitStart, limitMs: limitSeconds * MS_PER_SECOND };
-  // The slots that the command may take, in the order it tries them.
-  const slots = commandScope(argv, process.cwd()) === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
-  const locks = slots.map((slot) => ({ lockPath: path.join(folder, slot), waitStart, relay }));
+  const locks = slotsFor(argv).map((slot) => ({
+    lockPath: path.join(folder, slot),
+    waitStart,
+    relay,
+  }));
   for (let poll = 0; ; poll += 1) {
     const tried = await tryEach(argv, locks, relay);
     if (typeof tried === 'number') {
