@@ -51,15 +51,7 @@ type KeptDatabase = Readonly<{
 const HASH = 'sha256';
 const DIGEST_LENGTH = 32;
 
-// The stored templates, in a folder that git ignores and that every test worker of the
-// checkout reads, and the manifests that say which versions are installed of PGlite, which
-// writes the template's files, and of drizzle-orm, whose migrator writes its records there.
-const TEMPLATE_FOLDER = ['node_modules', '.cache', 'egoscope', 'test-database'];
-const MANIFESTS = [
-  ['node_modules', '@electric-sql', 'pglite', 'package.json'],
-  ['node_modules', 'drizzle-orm', 'package.json'],
-];
-const JOURNAL = ['meta', '_journal.json'];
+// The endings of a stored template and of one still being written.
 const STORED = '.tar';
 const PARTIAL = '.partial';
 
@@ -118,9 +110,14 @@ function digestOf(bytes: Uint8Array): Buffer {
  */
 export async function templateKey(): Promise<string> {
   const config = migrationConfig();
+  // The manifests that say which versions are installed of PGlite, which writes the
+  // template's files, and of drizzle-orm, whose migrator writes its records there, then the
+  // migration journal. Each path is written out, segment by segment, so that the build
+  // traces these three files alone and not the whole project.
   const files = [
-    ...MANIFESTS.map((manifest) => path.join(process.cwd(), ...manifest)),
-    path.join(config.migrationsFolder, ...JOURNAL),
+    path.join(process.cwd(), 'node_modules', '@electric-sql', 'pglite', 'package.json'),
+    path.join(process.cwd(), 'node_modules', 'drizzle-orm', 'package.json'),
+    path.join(config.migrationsFolder, 'meta', '_journal.json'),
   ];
   const contents = await Promise.all(files.map(async (file) => readFile(file)));
   const hash = createHash(HASH);
@@ -345,9 +342,12 @@ export function testDatabases(store: TemplateStore): TestDatabases {
 }
 
 // The databases of this test file, which Vitest runs in a worker of its own, from the
-// template that the first worker of a run stores for the others.
+// template that the first worker of a run stores for the others. The stored templates sit
+// in a folder that git ignores and that every test worker of the checkout reads, its path
+// written out, segment by segment, so that the build traces that folder alone and not the
+// whole project.
 const fileDatabases = testDatabases({
-  folder: path.join(process.cwd(), ...TEMPLATE_FOLDER),
+  folder: path.join(process.cwd(), 'node_modules', '.cache', 'egoscope', 'test-database'),
   key: templateKey,
   build: buildTemplate,
 });
