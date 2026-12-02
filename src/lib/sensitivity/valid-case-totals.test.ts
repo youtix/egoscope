@@ -39,8 +39,9 @@ async function birthdayCases(db: Database, profiled: ProfiledPlayer): Promise<vo
   await insertCalendarType(db);
   for (const measured of profiled.cases.slice(0, BIRTHDAY_CASES)) {
     const event = profiled.events.find(({ caseId }) => caseId === measured.id);
-    assert.ok(event !== undefined);
-    const eventOn = toIsoDate(event.referenceDateOn);
+    const referenceDateOn = event?.referenceDateOn;
+    assert.ok(typeof referenceDateOn === 'string');
+    const eventOn = toIsoDate(referenceDateOn);
     const birthday = await insertValidCase(db, {
       playerId: profiled.player.id,
       measuredGameId: measured.measuredGameId ?? 0,
