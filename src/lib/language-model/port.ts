@@ -1,15 +1,34 @@
-import { adapterFor } from '@/lib/env';
+import 'server-only';
+
+import { adapterFor, readServerEnv } from '@/lib/env';
 
 import { createChain } from './chain';
 import { createFakeLanguageModel } from './fake';
+import { groqProviders } from './groq';
+import { createWorkersAiProvider } from './workers-ai';
 
 import type { FakeLanguageModel } from './fake';
-import type { LanguageModel } from './types';
+import type { LanguageModel, ProviderName } from './types';
+
+/**
+ * The models that the chain calls, the values of the parameters `languageModel.primaryModel`
+ * (Workers AI) and `languageModel.fallbackModel` (Groq), which the caller reads.
+ */
+export type ModelChoice = Readonly<{ primaryModel: string; fallbackModel: string }>;
+
+/**
+ * Why this deployment has no language model: its configuration lacks the primary
+ * provider, or that provider does not know the model it was given, which the error quotes
+ * as the owner entered it with the provider whose parameter names it.
+ */
+export type LanguageModelAccessError =
+  | Readonly<{ kind: 'not_configured' }>
+  | Readonly<{ kind: 'unknown_model'; provider: ProviderName; model: string }>;
 
 /** The language model that this deployment uses, or why it has none. */
 export type LanguageModelAccess =
   | Readonly<{ ok: true; model: LanguageModel }>
-  | Readonly<{ ok: false; error: Readonly<{ kind: 'not_configured' }> }>;
+  | Readonly<{ ok: false; error: LanguageModelAccessError }>;
 
 const NOT_CONFIGURED: LanguageModelAccess = { ok: false, error: { kind: 'not_configured' } };
 
@@ -38,12 +57,36 @@ export function fakeLanguageModel(): FakeLanguageModel {
 
 /**
  * The language model of this server, which `env.adapterFor` chooses (module map §5):
- * the chain of the process's fake providers, the fallback only while configured; the
- * real providers, which this build does not hold yet, are "not configured" meanwhile, so
- * that classification waits without calling anything (DET-08).
+ * under EGOSCOPE_FAKES, the chain of the process's fake providers, which keep their own
+ * model names, the fallback only while configured. Otherwise Workers AI with
+ * `models.primaryModel`, followed by Groq with `models.fallbackModel` only when
+ * GROQ_API_KEY is set (DET-08). Without CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_AI_API_TOKEN,
+ * or on an invalid configuration, it is "not configured", and a primary model that the
+ * adapter does not know is `unknown_model`, even with a Groq key: nothing is called
+ * then. Each request carries only the public data of the classification request
+ * (TRV-16), and no secret reaches the access value or a log line (TRV-64).
  */
-export function languageModel(): LanguageModelAccess {
-  return adapterFor('language-model') === 'fake'
-    ? { ok: true, model: createChain(fakeLanguageModel().providers()) }
-    : NOT_CONFIGURED;
+export function languageModel(models: ModelChoice): LanguageModelAccess {
+  if (adapterFor('language-model') === 'fake') {
+    return { ok: true, model: createChain(fakeLanguageModel().providers()) };
+  }
+  const env = readServerEnv();
+  if (!env.ok) {
+    return NOT_CONFIGURED;
+  }
+  const { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_AI_API_TOKEN: token } = env.env;
+  if (accountId === undefined || token === undefined) {
+    return NOT_CONFIGURED;
+  }
+  const primary = createWorkersAiProvider({ accountId, token, model: models.primaryModel, fetch });
+  if (!primary.ok) {
+    const { model } = primary.error;
+    return { ok: false, error: { kind: 'unknown_model', provider: 'workersAi', model } };
+  }
+  const fallback = groqProviders({
+    apiKey: env.env.GROQ_API_KEY,
+    model: models.fallbackModel,
+    fetch,
+  });
+  return { ok: true, model: createChain([primary.value, ...fallback]) };
 }

@@ -386,3 +386,18 @@ describe('the use that each service reports', { timeout: 60_000 }, () => {
     ]);
   });
 });
+
+describe('the refusal that a language-model outcome reports', () => {
+  it('[TRV-06] holds a Groq refusal for quota until the retry-after of its 429 of the tokens a day', () => {
+    const tokensADayRetryMs = 2_950_000;
+    const outcome: OutcomeOf['groq'] = {
+      ok: false,
+      error: { kind: 'quota_refused', retryAfterMs: tokensADayRetryMs },
+      call: model({}),
+    };
+
+    expect(usageOf('groq', outcome, START).refusal).toStrictEqual({
+      retryAt: START + tokensADayRetryMs,
+    });
+  });
+});
