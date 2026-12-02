@@ -353,6 +353,7 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
       'after the first element of a tuple',
       '{ helpers: [1, (cursor: Reader): number => cursor.skip(1)] }',
     ],
+    ['spread into its object', '{ ...((cursor: Reader): number => cursor.skip(1)) }'],
   ])('lets it.extend() take a function of its own %s', async (_place, fixtures) => {
     const body = `  type Reader = Readonly<{ skip: (count: number) => number }>;\n  it.extend(${fixtures});`;
 
@@ -392,6 +393,19 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
       '  const pagedTest = it.extend({ cursor: { skip: (count: number): number => count + 1 } });',
       "  pagedTest('reads', (context) => {",
       statements,
+      '  });',
+    ].join('\n');
+
+    expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
+  it("lets a test destructure a skip key from the context's skip, which is no whole context", async () => {
+    const body = [
+      "  it('reads', ({ skip: pass }) => {",
+      '    const { skip } = pass;',
+      '    expect(skip).toBeUndefined();',
       '  });',
     ].join('\n');
 
