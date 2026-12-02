@@ -8,6 +8,8 @@ import { articles, articleSightings, dedupTraces, pressSourceDailyCounts } from 
 import { cleanLink } from '@/lib/stats-engine';
 import { userDay } from '@/lib/time';
 
+import { plainExcerpt, titleKey } from './item-forms';
+
 import type { Language, RetainedInstant } from './dating';
 import type { PressSourceRow } from './types';
 import type { Transaction } from '@/lib/db';
@@ -50,35 +52,6 @@ export type ItemOutcome =
 
 const HOUR_MS = 3_600_000;
 
-// The markup of an excerpt (COL-27): a comment; a script or a style with its content; a
-// tag that ends a line or a block, which separates words; any other tag, which does not.
-const COMMENT = /<!--[\s\S]*?-->/gu;
-const SCRIPT_OR_STYLE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu;
-const BLOCK_TAG = /<\/?(?:p|br|hr|div|li|ul|ol|h[1-6]|blockquote|table|tr|td|th)\b[^>]*>/giu;
-const OTHER_TAG = /<\/?[a-z][^>]*>/giu;
-// The character references an excerpt may carry: in decimal, in hexadecimal or by name.
-const CHARACTER_REFERENCE = /&(?:#\d+|#x[\da-f]+|[a-z]+);/giu;
-const NAMED_CHARACTERS: ReadonlyMap<string, string> = new Map([
-  ['amp', '&'],
-  ['lt', '<'],
-  ['gt', '>'],
-  ['quot', '"'],
-  ['apos', "'"],
-  ['nbsp', '\u{A0}'],
-]);
-const HEXADECIMAL = 16;
-// The code points a character reference may name: Unicode scalar values, no surrogate.
-const LAST_CODE_POINT = 0x10_ff_ff;
-const FIRST_SURROGATE = 0xd8_00;
-const LAST_SURROGATE = 0xdf_ff;
-const WHITE_SPACE = /\s+/gu;
-// One character as Postgres counts it (`char_length`, COL-27): a code point, a surrogate
-// pair kept whole.
-const CHARACTER = /./gsu;
-// The title key of COL-30: the marks that NFKD splits from their letters, and punctuation.
-const MARKS = /\p{M}/gu;
-const PUNCTUATION = /\p{P}/gu;
-
 /**
  * An item as deduplication compares it: its link cleaned (COL-28), its outlet (COL-06)
  * and its title key (COL-30), with the item and the read that found it.
@@ -90,78 +63,6 @@ type Candidate = Readonly<{
   item: CollectedItem;
   read: ItemRead;
 }>;
-
-/**
- * The comparison form of a feed address (CL-COL-18, COL-07): the cleaning of COL-28,
- * which lower-cases the scheme and the host and removes a default port, the fragment and
- * the ad-tracking parameters, the path and the remaining query compared exactly. No
- * redirect is followed.
- */
-export function feedUrlKey(feedUrl: string): string {
-  return cleanLink(feedUrl);
-}
-
-/**
- * The form in which COL-30 compares titles: decomposed (NFKD), its diacritics removed,
- * in lower case, its punctuation removed and its white space collapsed.
- */
-export function titleKey(title: string): string {
-  return title
-    .normalize('NFKD')
-    .replaceAll(MARKS, '')
-    .toLowerCase()
-    .replaceAll(PUNCTUATION, '')
-    .replaceAll(WHITE_SPACE, ' ')
-    .trim();
-}
-
-/** The character a reference `&…;` names, or the reference as written when it names none. */
-function decodeReference(reference: string): string {
-  const body = reference.slice(1, -1);
-  if (!body.startsWith('#')) {
-    return NAMED_CHARACTERS.get(body.toLowerCase()) ?? reference;
-  }
-  const isHexadecimal = body.slice(1, 2).toLowerCase() === 'x';
-  const codePoint = isHexadecimal
-    ? Number.parseInt(body.slice(2), HEXADECIMAL)
-    : Number(body.slice(1));
-  const isScalar =
-    codePoint <= LAST_CODE_POINT && (codePoint < FIRST_SURROGATE || codePoint > LAST_SURROGATE);
-  return isScalar ? String.fromCodePoint(codePoint) : reference;
-}
-
-/**
- * A text without its markup, removed again until none is left, since a removal can join
- * the pieces of another tag, as `<<b>i>` gives `<i>`.
- */
-function withoutMarkup(markup: string): string {
-  let text = markup;
-  let previous: string;
-  do {
-    previous = text;
-    text = text
-      .replaceAll(COMMENT, ' ')
-      .replaceAll(SCRIPT_OR_STYLE, ' ')
-      .replaceAll(BLOCK_TAG, ' ')
-      .replaceAll(OTHER_TAG, '');
-  } while (text !== previous);
-  return text;
-}
-
-/**
- * An excerpt as COL-27 keeps it: its markup removed, its character references decoded,
- * its white space collapsed, then cut to `maxLength` characters
- * (`collection.excerptMaxLength`); null when the feed gives none or only markup, so that
- * the article keeps its title alone.
- */
-export function plainExcerpt(excerpt: string | null, maxLength: number): string | null {
-  const text = withoutMarkup(excerpt ?? '')
-    .replaceAll(CHARACTER_REFERENCE, (reference) => decodeReference(reference))
-    .replaceAll(WHITE_SPACE, ' ')
-    .trim();
-  const characters = text.match(CHARACTER) ?? [];
-  return characters.length === 0 ? null : characters.slice(0, maxLength).join('');
-}
 
 /** The SHA-256 of a cleaned link, as a deduplication trace keeps it (COL-34). */
 const linkDigest = (link: string): Uint8Array => createHash('sha256').update(link).digest();
@@ -196,14 +97,16 @@ async function articleWithIdentifier(
 }
 
 /**
- * An article of the same outlet and title key whose retained instant is less than
- * `collection.titleDedupWindowHours` from the item's (COL-30).
+ * The article of the same outlet and title key whose retained instant is less than
+ * `collection.titleDedupWindowHours` from the item's (COL-30), the nearest when several
+ * are.
  */
 async function articleWithTitle(
   tx: Transaction,
   { outletName, key, item, read }: Candidate,
 ): Promise<number | undefined> {
   const window = read.params.get('collection.titleDedupWindowHours') * HOUR_MS;
+  const instant = sql.param(new Date(item.retained.at), articles.retainedPublishedAt);
   const after = new Date(item.retained.at - window);
   const before = new Date(item.retained.at + window);
   const [row] = await tx
@@ -216,6 +119,9 @@ async function articleWithTitle(
         gt(articles.retainedPublishedAt, after),
         lt(articles.retainedPublishedAt, before),
       ),
+    )
+    .orderBy(
+      sql`abs(extract(epoch from ${articles.retainedPublishedAt} - ${instant}::timestamptz))`,
     );
   return row?.id;
 }
