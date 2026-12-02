@@ -11,7 +11,7 @@ import type { EpochMs } from '@/lib/time';
 export const SCREEN_COPIES_CACHE = 'egoscope-screens';
 
 /** The header of a copy that holds the instant it was made, in milliseconds (IHM-57). */
-export const COPIED_AT_HEADER = 'x-egoscope-copied-at';
+const COPIED_AT_HEADER = 'x-egoscope-copied-at';
 
 /** The message that asks the worker to reload every copy and replace each whole (CL-IHM-15). */
 export const REFRESH_COPIES_MESSAGE = 'refresh-copies';
