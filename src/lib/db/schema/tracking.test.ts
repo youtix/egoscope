@@ -59,6 +59,7 @@ const COLUMNS = [
   'tracked_case_decisions.effect text NOT NULL',
   'tracked_case_decisions.player_event_id integer',
   'tracked_case_decisions.decided_at timestamp with time zone NOT NULL',
+  'tracked_case_decisions.replaced_game_start_at timestamp with time zone',
   'tracked_cases.id integer NOT NULL GENERATED ALWAYS AS IDENTITY',
   'tracked_cases.case_id integer NOT NULL',
   'tracked_cases.forecast_state text',
@@ -153,6 +154,9 @@ const DECISION = {
   playerEventId: PARENTS.eventId,
   decidedAt: at(22),
 } as const;
+const ENTRY = { ...DECISION, effect: 'entry' } as const;
+// The start of the game that a measured-game change replaced.
+const REPLACED = { replacedGameStartAt: at(21) } as const;
 const EXIT = {
   playerEventId: PARENTS.eventId,
   playerId: PARENTS.playerId,
@@ -462,6 +466,23 @@ describe('the tracked cases and their history', { timeout: 60_000 }, () => {
     ).resolves.toBe(9);
   });
 
+  it('[SUI-17] [CL-SUI-03] keeps the start of the game that a measured-game change replaced, known or not, and none for an exit or an entry', async () => {
+    const change = { ...DECISION, effect: 'measured_game_change' } as const;
+    await db.insert(trackedCases).values(UNFROZEN);
+    await db
+      .insert(trackedCaseDecisions)
+      .values([DECISION, ENTRY, { ...change, ...REPLACED }, change]);
+
+    const rows = await db.select().from(trackedCaseDecisions).orderBy(trackedCaseDecisions.id);
+
+    expect(rows.map((row) => [row.effect, row.replacedGameStartAt])).toStrictEqual([
+      ['exit', null],
+      ['entry', null],
+      ['measured_game_change', REPLACED.replacedGameStartAt],
+      ['measured_game_change', null],
+    ]);
+  });
+
   it.each([
     ['of a kind outside the list', { ...DECISION, kind: OUTSIDE }, 'kind'],
     ['of an effect outside the list', { ...DECISION, effect: OUTSIDE }, 'effect'],
@@ -475,6 +496,8 @@ describe('the tracked cases and their history', { timeout: 60_000 }, () => {
       { ...DECISION, kind: 'case_reinstated' },
       'case_decision',
     ],
+    ['of an exit with a replaced game', { ...DECISION, ...REPLACED }, 'replaced_game'],
+    ['of an entry with a replaced game', { ...ENTRY, ...REPLACED }, 'replaced_game'],
   ] as const)('[SUI-17] [CL-SUI-10] refuses a decision %s', async (_case, decision, check) => {
     await db.insert(trackedCases).values(UNFROZEN);
 
