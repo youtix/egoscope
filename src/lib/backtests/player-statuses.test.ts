@@ -10,7 +10,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { backtestStatuses } from './player-statuses';
+import { withBacktestStatus } from './player-statuses';
 
 import type { Database } from '@/lib/db';
 
@@ -55,16 +55,11 @@ describe('the backtest status of many players', { timeout: DATABASE_TEST_TIMEOUT
     await insertImport(db, { request: later, importedAt: new Date(LAST_IMPORT_AT) });
     await insertRequest(db, { playerId: canceled.id, overrides: CANCELED });
 
-    const statuses = await backtestStatuses(db, [
-      imported.id,
-      none.id,
-      toDo.id,
-      supplement.id,
-      redo.id,
-      canceled.id,
-    ]);
+    const players = [imported, none, toDo, supplement, redo, canceled];
 
-    expect([...statuses]).toStrictEqual([
+    const read = await withBacktestStatus(db, players);
+
+    expect(read.map(({ id, backtest }) => [id, backtest])).toStrictEqual([
       [imported.id, { status: 'imported', importedAt: LAST_IMPORT_AT }],
       [none.id, { status: 'never_requested' }],
       [toDo.id, { status: 'request_to_do' }],
@@ -72,19 +67,20 @@ describe('the backtest status of many players', { timeout: DATABASE_TEST_TIMEOUT
       [redo.id, { status: 'full_redo_to_do' }],
       [canceled.id, { status: 'never_requested' }],
     ]);
+    expect(read[1]).toStrictEqual({ ...none, backtest: { status: 'never_requested' } });
   });
 
-  it('[JOU-28] reads only the players asked for, and gives an unknown player no request', async () => {
+  it('[JOU-28] reads only the players given, and gives a player that is not followed no request', async () => {
     const db = await database();
     const asked = await insertPlayer(db, { source: 'p01' });
     const other = await insertPlayer(db, { source: 'p02' });
     await insertRequest(db, { playerId: other.id });
 
-    const statuses = await backtestStatuses(db, [asked.id, UNKNOWN_PLAYER]);
+    const read = await withBacktestStatus(db, [{ id: asked.id }, { id: UNKNOWN_PLAYER }]);
 
-    expect([...statuses]).toStrictEqual([
-      [asked.id, { status: 'never_requested' }],
-      [UNKNOWN_PLAYER, { status: 'never_requested' }],
+    expect(read).toStrictEqual([
+      { id: asked.id, backtest: { status: 'never_requested' } },
+      { id: UNKNOWN_PLAYER, backtest: { status: 'never_requested' } },
     ]);
   });
 });

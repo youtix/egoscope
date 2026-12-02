@@ -16,14 +16,15 @@ const DEFAULT_VIEW = 'all_cases';
 const NO_CASE = 0;
 
 /**
- * The total of valid cases of each player of `playerIds` (JOU-28, CL-JOU-23), in one
- * query: the valid cases of his profiles of the default view, every type included, those
- * derived from the calendar among them; 0 for a player without a profile, or unknown.
+ * The players given, each with his total of valid cases (JOU-28, CL-JOU-23), read in one
+ * query for all of them: the valid cases of his profiles of the default view, every type
+ * included, those derived from the calendar among them; 0 for a player without a profile.
  */
-export async function validCaseTotals(
+export async function withValidCaseTotal<P extends Readonly<{ id: string }>>(
   db: Reader,
-  playerIds: readonly string[],
-): Promise<ReadonlyMap<string, number>> {
+  players: readonly P[],
+): Promise<readonly (P & Readonly<{ validCaseCount: number }>)[]> {
+  const ids = players.map(({ id }) => id);
   const rows = await db
     .select({
       playerId: sensitivityProfiles.playerId,
@@ -31,12 +32,9 @@ export async function validCaseTotals(
     })
     .from(sensitivityProfiles)
     .where(
-      and(
-        eq(sensitivityProfiles.view, DEFAULT_VIEW),
-        inArray(sensitivityProfiles.playerId, [...playerIds]),
-      ),
+      and(eq(sensitivityProfiles.view, DEFAULT_VIEW), inArray(sensitivityProfiles.playerId, ids)),
     )
     .groupBy(sensitivityProfiles.playerId);
   const totals = new Map(rows.map(({ playerId, total }) => [playerId, total]));
-  return new Map(playerIds.map((id) => [id, totals.get(id) ?? NO_CASE]));
+  return players.map((player) => ({ ...player, validCaseCount: totals.get(player.id) ?? NO_CASE }));
 }

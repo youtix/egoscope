@@ -58,16 +58,17 @@ function stateOf(
 }
 
 /**
- * The backtest status of each player of `playerIds` (JOU-25, JOU-28, CL-JOU-14), in one
- * query: his request to do by its kind, "request to do", "supplementary request to do" or
- * "full redo to do", since a player has one at most (BKT-07); otherwise "imported" with the
- * instant of his last saved import (IMP-31); otherwise "never requested", which a player
- * whose only requests were canceled, or an unknown player, also gets.
+ * The players given, each with his backtest status (JOU-25, JOU-28, CL-JOU-14), read in
+ * one query for all of them: his request to do by its kind, "request to do",
+ * "supplementary request to do" or "full redo to do", since a player has one at most
+ * (BKT-07); otherwise "imported" with the instant of his last saved import (IMP-31);
+ * otherwise "never requested", which a player whose only requests were canceled, or a
+ * player that is not followed, also gets.
  */
-export async function backtestStatuses(
+export async function withBacktestStatus<P extends Readonly<{ id: string }>>(
   db: Reader,
-  playerIds: readonly string[],
-): Promise<ReadonlyMap<string, PlayerBacktestState>> {
+  players: readonly P[],
+): Promise<readonly (P & Readonly<{ backtest: PlayerBacktestState }>)[]> {
   const rows = await db
     .select({
       playerId: followedPlayers.id,
@@ -80,10 +81,18 @@ export async function backtestStatuses(
       and(eq(backtestRequests.playerId, followedPlayers.id), eq(backtestRequests.status, 'to_do')),
     )
     .leftJoin(imports, eq(imports.playerId, followedPlayers.id))
-    .where(inArray(followedPlayers.id, [...playerIds]))
+    .where(
+      inArray(
+        followedPlayers.id,
+        players.map(({ id }) => id),
+      ),
+    )
     .groupBy(followedPlayers.id, backtestRequests.kind);
   const states = new Map(
     rows.map(({ playerId, toDoKind, lastImportAt }) => [playerId, stateOf(toDoKind, lastImportAt)]),
   );
-  return new Map(playerIds.map((id) => [id, states.get(id) ?? NEVER_REQUESTED]));
+  return players.map((player) => ({
+    ...player,
+    backtest: states.get(player.id) ?? NEVER_REQUESTED,
+  }));
 }

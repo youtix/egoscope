@@ -13,7 +13,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { nextGames } from './next-games';
+import { withNextGame } from './next-games';
 import { nextGame } from './queries';
 
 import type { Database, TestDatabase } from '@/lib/db';
@@ -26,6 +26,7 @@ const P01 = leaguePlayerId('p01');
 const P04 = leaguePlayerId('p04');
 const P09 = leaguePlayerId('p09');
 const UNKNOWN_PLAYER = '00000000-0000-4000-8000-000000000000';
+const WITHOUT_TEAM = { kind: 'no_game_scheduled', reason: 'player_without_team' };
 
 async function teamOf(db: Database, ref: string): Promise<number> {
   const [row] = await db
@@ -70,23 +71,31 @@ describe('the next game of many players', { timeout: DATABASE_TEST_TIMEOUT_MS },
     await database.close();
   });
 
-  it('[STA-26] [JOU-28] gives each player the next game that his own read gives, and leaves an unknown player out', async () => {
+  it('[STA-26] [JOU-28] gives each player the next game that his own read gives, and a player that is not followed none', async () => {
     const one = await nextGame(db, P01, NOW);
     const four = await nextGame(db, P04, NOW);
 
-    const result = await nextGames(db, [P09, P01, UNKNOWN_PLAYER, P04], NOW);
+    const result = await withNextGame(
+      db,
+      [{ id: P09 }, { id: P01, displayName: 'Ansel Varga' }, { id: UNKNOWN_PLAYER }, { id: P04 }],
+      NOW,
+    );
 
     expect(one).toMatchObject({ ok: true, value: { kind: 'game', gameDayOn: '2026-11-10' } });
     expect(four).toMatchObject({ ok: true, value: { kind: 'game' } });
-    expect(result.ok && Object.fromEntries(result.value)).toStrictEqual({
-      [P01]: one.ok && one.value,
-      [P04]: four.ok && four.value,
-      [P09]: { kind: 'no_game_scheduled', reason: 'player_without_team' },
+    expect(result).toStrictEqual({
+      ok: true,
+      value: [
+        { id: P09, nextGame: WITHOUT_TEAM },
+        { id: P01, displayName: 'Ansel Varga', nextGame: one.ok && one.value },
+        { id: UNKNOWN_PLAYER, nextGame: WITHOUT_TEAM },
+        { id: P04, nextGame: four.ok && four.value },
+      ],
     });
   });
 
   it('[CL-STA-28] refuses with both candidate seasons when the season of the day is not read', async () => {
-    const result = await nextGames(db, [P01], UNREAD_SEASON_DAY);
+    const result = await withNextGame(db, [{ id: P01 }], UNREAD_SEASON_DAY);
 
     expect(result).toStrictEqual({
       ok: false,
@@ -96,10 +105,10 @@ describe('the next game of many players', { timeout: DATABASE_TEST_TIMEOUT_MS },
 
   it('[JOU-28] sends as many queries for three players as for one', async () => {
     const statements = statementCounter(db);
-    await nextGames(db, [P01], NOW);
+    await withNextGame(db, [{ id: P01 }], NOW);
     const forOne = statements();
 
-    await nextGames(db, [P01, P04, P09], NOW);
+    await withNextGame(db, [{ id: P01 }, { id: P04 }, { id: P09 }], NOW);
 
     expect(forOne).toBeGreaterThan(0);
     expect(statements() - forOne).toBe(forOne);

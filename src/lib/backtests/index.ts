@@ -60,6 +60,6 @@ export type {
 } from './request-reads';
 export { outdatedPrompts } from './sheet-versions';
 export type { OutdatedPrompt, OutdatedType } from './sheet-versions';
-// player-statuses.ts, for the list of followed players: backtestStatuses
-export { backtestStatuses } from './player-statuses';
+// player-statuses.ts, for the list of followed players: withBacktestStatus
+export { withBacktestStatus } from './player-statuses';
 export type { PlayerBacktestState } from './player-statuses';
