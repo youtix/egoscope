@@ -1,4 +1,4 @@
-// Proves that the pinned clock, which vitest.config.ts loads before every test, starts
+// Proves that the pinned clock, which vitest.config.ts loads first in both projects, starts
 // each test file at PINNED_EPOCH and runs from there, through `Date`, `now()`, fake
 // timers and PGlite's SQL `now()`, without ever going back; that it leaves the rest of
 // `Date` native; that the zone of the suite is pinned; and that a second load of the
@@ -21,6 +21,7 @@ import {
   toEpochMs,
 } from '@/lib/time';
 
+import config from './vitest.config';
 import { PINNED_EPOCH } from './vitest.pinned-clock';
 
 // The epoch's hour, as `toISOString` writes it up to the hour.
@@ -167,6 +168,28 @@ describe('the pinned clock', () => {
     },
     DATABASE_TEST_TIMEOUT_MS,
   );
+
+  it('is the first setup file of both projects, whose tests run in the zone Pacific/Kiritimati', () => {
+    expect(config.test?.projects).toMatchObject([
+      {
+        test: {
+          name: 'node',
+          setupFiles: ['./vitest.pinned-clock.ts', './vitest.network-guard.ts'],
+        },
+      },
+      {
+        test: {
+          name: 'dom',
+          setupFiles: [
+            './vitest.pinned-clock.ts',
+            './vitest.network-guard.ts',
+            './vitest.dom-setup.ts',
+          ],
+        },
+      },
+    ]);
+    expect(config.test?.env).toHaveProperty('TZ', 'Pacific/Kiritimati');
+  });
 
   it('runs in the zone Pacific/Kiritimati, 14 hours ahead of UTC', () => {
     expect(deviceTimeZone()).toBe('Pacific/Kiritimati');
