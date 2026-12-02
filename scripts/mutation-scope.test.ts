@@ -42,6 +42,14 @@ describe('mutationTriggers', () => {
     expect(mutationTriggers([file], new Set())).toStrictEqual([]);
   });
 
+  it.each(['vitest.network-guard.ts', 'vitest.dom-setup.ts'])(
+    'runs them after a change to %s, a setup file that a configuration of the run names',
+    (file) => {
+      expect(mutationTriggers([file], IMPORTED)).toStrictEqual([file]);
+      expect(mutationTriggers([file], new Set())).toStrictEqual([]);
+    },
+  );
+
   it('runs them after a change to a fixture that a test of the pure core imports', () => {
     const fixture = 'data/fixtures/ai-exchange/extract-json/comment.json';
 

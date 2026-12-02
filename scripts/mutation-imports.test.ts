@@ -2,6 +2,7 @@
 // of the tree: in throwaway trees, with exact paths, and on this tree, where a walk of
 // every node of the syntax tree checks that nothing reaches a file in a way that the
 // scanner does not read.
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,8 @@ const TRIED_SUFFIXES = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.
 // A test on this tree parses every file of the pure core, twice, on a runner that other
 // shards and the coverage instrumentation slow down: one took 8 s in CI.
 const TREE_TIMEOUT_MS = 30_000;
+// The files of code, whose imports the scanner reads.
+const CODE = /\.[cm]?[jt]sx?$/u;
 
 /** A throwaway tree that holds `files` (repository-relative path to text), removed when the test ends. */
 function treeWith(files: Readonly<Record<string, string>>): string {
@@ -287,20 +290,91 @@ describe('setupImports', () => {
     expect(setupImports(root)).toHaveLength(tried.length);
   });
 
-  it('pins the files that the configurations of the mutation run import on this tree', () => {
+  it('follows the files that a configuration names in a string: setup files, an alias target, Stryker’s tsconfig, plugin and build command', () => {
+    const root = treeWith({
+      'vitest.stryker.config.ts': [
+        "import path from 'node:path';",
+        "import { defineConfig } from 'vitest/config';",
+        'export default defineConfig({',
+        "  resolve: { alias: { thing: path.join(import.meta.dirname, 'scripts/alias-target.ts') } },",
+        '  test: {',
+        "    projects: [{ test: { name: 'pure-core', setupFiles: ['./setup.ts'], globalSetup: `scripts/global.ts` } }],",
+        '  },',
+        '});',
+      ].join('\n'),
+      'stryker.config.ts': [
+        'export default {',
+        "  tsconfigFile: 'tsconfig.stryker.json',",
+        "  plugins: ['./plugins/local.mjs'],",
+        "  buildCommand: 'bun scripts/build.ts --quiet',",
+        "  checkers: ['typescript'],",
+        "  tempDirName: 'scripts',",
+        "  incrementalFile: 'scripts/missing.json',",
+        '};',
+      ].join('\n'),
+      // A named setup file is code: the walk goes on through its imports and its strings,
+      // which it reads from its own folder too.
+      'setup.ts': "import { helper } from './scripts/helper';\n",
+      'scripts/global.ts': "export const runs = readFileSync('runs.json');\n",
+      'scripts/runs.json': '{}',
+      'scripts/helper.ts': '',
+      'scripts/alias-target.ts': '',
+      'scripts/build.ts': '',
+      'scripts/unnamed.ts': '',
+      'plugins/local.mjs': '',
+      'tsconfig.stryker.json': '{}',
+    });
+
+    expect(setupImports(root)).toStrictEqual([
+      'plugins/local.mjs',
+      'scripts/alias-target.ts',
+      'scripts/build.ts',
+      'scripts/global.ts',
+      'scripts/helper.ts',
+      'scripts/runs.json',
+      'setup.ts',
+      'tsconfig.stryker.json',
+    ]);
+  });
+
+  it('leaves aside a named file that git ignores, so that every checkout counts the same files', () => {
+    const root = treeWith({
+      '.gitignore': 'reports/\n',
+      'stryker.config.ts':
+        "export default { incrementalFile: 'reports/incremental.json', tsconfigFile: 'tsconfig.json' };\n",
+      'reports/incremental.json': '{}',
+      'tsconfig.json': '{}',
+    });
+    execFileSync('git', ['init', '--quiet'], { cwd: root });
+
+    expect(setupImports(root)).toStrictEqual(['tsconfig.json']);
+  });
+
+  it('pins the files that the configurations of the mutation run import or name on this tree', () => {
     expect(setupImports(ROOT)).toStrictEqual([
+      '.github/workflows/mutation.yml',
+      'bun.lock',
+      'package.json',
       'scripts/generated-files.ts',
       'scripts/ignored-folders.ts',
+      'scripts/mutation-run.ts',
       'scripts/mutation-scope.ts',
       'scripts/route-shells.ts',
       'scripts/signal-relay.ts',
       'scripts/vitest-shard.ts',
+      'stryker.config.ts',
+      'tsconfig.json',
       'vitest.config.ts',
+      'vitest.dom-setup.ts',
+      'vitest.network-guard.ts',
+      'vitest.stryker.config.ts',
     ]);
   });
 
-  it('finds no other import in the configurations or the files that they import, which the closure would not reach', () => {
-    const files = [...MUTATION_CONFIGURATIONS, ...setupImports(ROOT)];
+  it('finds no other import in the configurations or the files of code that they import or name, which the closure would not reach', () => {
+    const files = [...MUTATION_CONFIGURATIONS, ...setupImports(ROOT)].filter((file) =>
+      CODE.test(file),
+    );
 
     expect(files.flatMap((file) => readsOfFile(file).otherImports)).toStrictEqual([]);
   });
