@@ -387,6 +387,10 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
       'a name declared from itself',
       '    const looped: Reader = looped;\n    expect(looped.skip(1)).toBe(2);',
     ],
+    [
+      'a skip key of each row of a loop',
+      '    for (const { skip } of [{ skip: 1 }]) {\n      expect(skip).toBe(1);\n    }',
+    ],
   ])('lets a test read %s, which is no skip of the test context', async (_kind, statements) => {
     const body = [
       '  type Reader = Readonly<{ skip: (count: number) => number }>;',
