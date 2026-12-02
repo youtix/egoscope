@@ -36,6 +36,6 @@ export type WorkerContract = Readonly<{
 export async function copyDate(url: string): Promise<EpochMs | null> {
   const copies = await caches.open(SCREEN_COPIES_CACHE);
   const copy = await copies.match(url);
-  const copiedAt = copy?.headers.get(COPIED_AT_HEADER);
-  return copiedAt === null || copiedAt === undefined ? null : toEpochMs(Number(copiedAt));
+  const copiedAt = copy?.headers.get(COPIED_AT_HEADER) ?? null;
+  return copiedAt === null ? null : toEpochMs(Number(copiedAt));
 }
