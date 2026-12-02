@@ -1,18 +1,18 @@
 // A player's backtest coverage (backtest-and-import.md section 1.4): what each saved
-// import adds to it and to its request's status, what a merge or a split of types
-// carries over, and the reads that say what it holds per research type and whether the
-// player is profiled. The rules on counting periods and first uncovered days are the
-// engine's (CL-BKT-05); dates are calendar dates written YYYY-MM-DD, compared as written
-// (CL-IMP-09).
+// import adds to it and to its request's status, and the reads that say what it holds
+// per research type and whether the player is profiled; what a merge or a split of types
+// carries over sits in coverage-inheritance.ts. The rules on counting periods and first
+// uncovered days are the engine's (CL-BKT-05); dates are calendar dates written
+// YYYY-MM-DD, compared as written (CL-IMP-09).
 import 'server-only';
 
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 
 import { backtestCoveragePeriods, backtestRequests, backtestRequestTypes, imports } from '@/lib/db';
 import { firstNbaGame } from '@/lib/games';
 import { firstUncoveredOn, isTypeCovered, isTypeSupplementNeeded } from '@/lib/stats-engine';
-import { handledByCalendarList, validatedSheets, versionCounters } from '@/lib/taxonomy';
-import { now, toEpochMs } from '@/lib/time';
+import { broadeningVersions, handledByCalendarList, validatedSheets } from '@/lib/taxonomy';
+import { toEpochMs } from '@/lib/time';
 
 import type { BacktestCoveragePeriodRow, NewBacktestCoveragePeriodRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
@@ -70,26 +70,6 @@ export type TypeCoverageEntry = Readonly<{
 }>;
 
 /**
- * What a merge or a split of types hands over to the coverage (TAX-27, TAX-29,
- * CL-BKT-06): the surviving type, the types it absorbed and its version in force before
- * the merge; or the split type and the types born of it.
- */
-export type CoverageInheritance =
-  | Readonly<{
-      kind: 'merge';
-      survivorTypeId: string;
-      absorbedTypeIds: readonly string[];
-      survivorVersionBeforeMerge: number;
-    }>
-  | Readonly<{ kind: 'split'; originalTypeId: string; resultingTypeIds: readonly string[] }>;
-
-/** Days of a type, both included. */
-type Span = Readonly<{ startOn: IsoDate; endOn: IsoDate }>;
-
-// The version that a period a split type's children inherit is recorded under (CL-BKT-06).
-const SPLIT_INHERITED_VERSION = 0;
-
-/**
  * The import with its player, its instant and its request's status, or a bug. The
  * request's row stays locked until the transaction ends, so that a cancellation cannot
  * slip in between this read and the move to imported.
@@ -136,8 +116,11 @@ async function requestVersions(
   return new Map(rows.map((row) => [row.eventTypeId, row.version]));
 }
 
-/** Writes `rows`, when there are any, since an insert needs one at least. */
-async function insertPeriods(
+/**
+ * Writes covered periods, when there are any, since an insert needs one at least: those
+ * of an import or of a merge or a split (BKT-10, CL-BKT-06).
+ */
+export async function insertPeriods(
   tx: Transaction,
   rows: readonly NewBacktestCoveragePeriodRow[],
 ): Promise<void> {
@@ -212,10 +195,13 @@ export async function isProfiled(db: Reader, playerId: string): Promise<boolean>
   return row !== undefined;
 }
 
-/** The type's latest broadening version, a merge's or a split's included (CL-BKT-05 rule 1). */
-async function latestBroadeningVersion(db: Reader, typeId: string): Promise<number | undefined> {
-  const versions = await versionCounters(db, typeId);
-  return versions.findLast((version) => version.isBroadening)?.versionNumber;
+/**
+ * The latest of a type's broadening versions, given in ascending order as
+ * `broadeningVersions` reads them, a merge's or a split's included; `undefined` for a type
+ * with none (CL-BKT-05 rule 1, CL-BKT-06).
+ */
+export function latestOf(versions: readonly number[] | undefined): number | undefined {
+  return versions?.at(-1);
 }
 
 /** A covered period as the reads give it. */
@@ -233,22 +219,17 @@ function coveragePeriod(row: BacktestCoveragePeriodRow): CoveragePeriod {
 /** What every entry of a player's coverage is derived from. */
 type PlayerRows = Readonly<{
   rows: readonly BacktestCoveragePeriodRow[];
+  versions: ReadonlyMap<string, readonly number[]>;
   careerStart: IsoDate | undefined;
 }>;
 
-async function typeEntry(
-  db: Reader,
-  type: TypeRef,
-  { rows, careerStart }: PlayerRows,
-): Promise<TypeCoverageEntry> {
+function typeEntry(type: TypeRef, { rows, versions, careerStart }: PlayerRows): TypeCoverageEntry {
   const coveredPeriods = rows
     .filter((row) => row.eventTypeId === type.id)
     .map((row) => coveragePeriod(row));
-  // A type without periods is uncovered from his career start, whatever its versions.
   const typeCoverage: TypeCoverage = {
     coveredPeriods,
-    latestBroadeningVersion:
-      coveredPeriods.length === 0 ? undefined : await latestBroadeningVersion(db, type.id),
+    latestBroadeningVersion: latestOf(versions.get(type.id)),
   };
   const isIncluded = isTypeCovered(typeCoverage);
   return {
@@ -282,121 +263,9 @@ export async function coverage(
     .from(backtestCoveragePeriods)
     .where(eq(backtestCoveragePeriods.playerId, playerId))
     .orderBy(asc(backtestCoveragePeriods.startOn), asc(backtestCoveragePeriods.id));
+  // One read of the versions of every covered type.
+  const versions = await broadeningVersions(db, [...new Set(rows.map((row) => row.eventTypeId))]);
   const firstGame = await firstNbaGame(db, playerId);
-  const playerRows = { rows, careerStart: firstGame?.firstNbaGameOn };
-  return Promise.all(types.map(async (type) => typeEntry(db, type, playerRows)));
-}
-
-const later = (left: IsoDate, right: IsoDate): IsoDate => (left > right ? left : right);
-const earlier = (left: IsoDate, right: IsoDate): IsoDate => (left < right ? left : right);
-
-/** The days of `spans`, sorted by start, as disjoint spans: overlapping ones joined. */
-function union(spans: readonly Span[]): readonly Span[] {
-  const joined: Span[] = [];
-  for (const span of spans) {
-    const last = joined.at(-1);
-    if (last === undefined || span.startOn > last.endOn) {
-      joined.push(span);
-    } else {
-      joined[joined.length - 1] = { startOn: last.startOn, endOn: later(last.endOn, span.endOn) };
-    }
-  }
-  return joined;
-}
-
-/** The days that both lists of disjoint sorted spans hold, as disjoint sorted spans. */
-function intersection(left: readonly Span[], right: readonly Span[]): readonly Span[] {
-  const common: Span[] = [];
-  for (const one of left) {
-    for (const other of right) {
-      const startOn = later(one.startOn, other.startOn);
-      const endOn = earlier(one.endOn, other.endOn);
-      if (startOn <= endOn) {
-        common.push({ startOn, endOn });
-      }
-    }
-  }
-  return common;
-}
-
-async function inheritMerge(
-  tx: Transaction,
-  merge: Extract<CoverageInheritance, { kind: 'merge' }>,
-): Promise<void> {
-  const mergedTypeIds = [merge.survivorTypeId, ...merge.absorbedTypeIds];
-  const rows = await tx
-    .select({
-      playerId: backtestCoveragePeriods.playerId,
-      eventTypeId: backtestCoveragePeriods.eventTypeId,
-      startOn: backtestCoveragePeriods.startOn,
-      endOn: backtestCoveragePeriods.endOn,
-    })
-    .from(backtestCoveragePeriods)
-    .where(inArray(backtestCoveragePeriods.eventTypeId, mergedTypeIds))
-    .orderBy(asc(backtestCoveragePeriods.startOn));
-  const recorded = {
-    eventTypeId: merge.survivorTypeId,
-    sheetVersionNumber: merge.survivorVersionBeforeMerge,
-    origin: 'merge',
-    importId: null,
-    recordedAt: new Date(now()),
-  } as const;
-  const players = [...new Set(rows.map((row) => row.playerId))];
-  const inherited = players.flatMap((playerId) => {
-    const spansOf = (typeId: string) =>
-      union(rows.filter((row) => row.playerId === playerId && row.eventTypeId === typeId));
-    let common = spansOf(merge.survivorTypeId);
-    for (const typeId of merge.absorbedTypeIds) {
-      common = intersection(common, spansOf(typeId));
-    }
-    return common.map((span) => ({ ...span, ...recorded, playerId }));
-  });
-  await tx
-    .delete(backtestCoveragePeriods)
-    .where(eq(backtestCoveragePeriods.eventTypeId, merge.survivorTypeId));
-  await insertPeriods(tx, inherited);
-}
-
-async function inheritSplit(
-  tx: Transaction,
-  split: Extract<CoverageInheritance, { kind: 'split' }>,
-): Promise<void> {
-  const rows = await tx
-    .select({
-      playerId: backtestCoveragePeriods.playerId,
-      startOn: backtestCoveragePeriods.startOn,
-      endOn: backtestCoveragePeriods.endOn,
-    })
-    .from(backtestCoveragePeriods)
-    .where(eq(backtestCoveragePeriods.eventTypeId, split.originalTypeId));
-  const recorded = {
-    sheetVersionNumber: SPLIT_INHERITED_VERSION,
-    origin: 'split',
-    importId: null,
-    recordedAt: new Date(now()),
-  } as const;
-  const inherited = split.resultingTypeIds.flatMap((eventTypeId) =>
-    rows.map((row) => ({ ...row, ...recorded, eventTypeId })),
-  );
-  await insertPeriods(tx, inherited);
-}
-
-/**
- * Carries a player's coverage over a merge or a split of types, inside the caller's
- * transaction, after `taxonomy.merge` or `taxonomy.split` (TAX-27, TAX-29, CL-BKT-06).
- * Merge: for each player, the surviving type's coverage becomes the days covered for
- * every merged type, surviving and absorbed alike, recorded under the survivor's
- * version before the merge, so that a merge that broadened the type stops them
- * counting (CL-BKT-05 rule 1); the absorbed types' own periods stay as history. Split:
- * each resulting type inherits every period of the split type, under version 0, before
- * its version 1. The periods carried over are dated now and count for "coverage
- * includes the type" like any other.
- */
-export async function inheritCoverage(
-  tx: Transaction,
-  inheritance: CoverageInheritance,
-): Promise<void> {
-  await (inheritance.kind === 'merge'
-    ? inheritMerge(tx, inheritance)
-    : inheritSplit(tx, inheritance));
+  const playerRows = { rows, versions, careerStart: firstGame?.firstNbaGameOn };
+  return types.map((type) => typeEntry(type, playerRows));
 }

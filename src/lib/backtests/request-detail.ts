@@ -136,6 +136,8 @@ export async function get(
   requestId: number,
   at: EpochMs,
 ): Promise<RequestDetail | null> {
+  // Both bounds keep out every identifier that the integer column cannot hold, which would
+  // fail the query, and spare the query for one that no request can have.
   if (!Number.isSafeInteger(requestId) || requestId < FIRST_ID || requestId > MAX_ID) {
     return null;
   }
