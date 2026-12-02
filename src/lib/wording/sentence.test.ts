@@ -277,6 +277,16 @@ describe('fixed sentences', () => {
     ]);
   });
 
+  it('[CL-TAX-14] writes one day of coverage in the singular, and several days in the plural', () => {
+    expect([
+      sentence('taxonomy.coverageThreshold', { N: '3', D: '1' }),
+      sentence('taxonomy.coverageThreshold', { N: '3', D: '2' }),
+    ]).toStrictEqual([
+      'Coverage threshold: 3 distinct outlets within 1 day.',
+      'Coverage threshold: 3 distinct outlets within 2 days.',
+    ]);
+  });
+
   it('[IHM-50] gives the profile and validation screens their short notice', () => {
     expect(sentence('interface.shortNotice')).toBe(
       'A measure of the past, an unproven hypothesis, no betting recommendation',

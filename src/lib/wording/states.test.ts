@@ -142,6 +142,8 @@ describe('state labels', () => {
 
   it('[VUE-08] has no label for a state that the glossary never shows', () => {
     // @ts-expect-error: the glossary shows no label for a normal quota
-    expect(() => label('QuotaStatus', 'normal')).toThrow('QuotaStatus normal has no label');
+    expect(() => label('QuotaStatus', 'normal')).toThrow(
+      'The state QuotaStatus normal has no label.',
+    );
   });
 });
