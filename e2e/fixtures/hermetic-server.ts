@@ -1,8 +1,9 @@
 /**
- * The hermetic servers of the end-to-end tests, one per lot, and the one of the
- * journeys that change the account: the production build, started on a port that
- * the system picks, with every outside service a fake and no real credential.
- * playwright.config.ts declares them.
+ * The hermetic servers of the end-to-end tests, one per lot, and two more starts of
+ * the Lot 1 build, each with a database of its own: the one of the journeys that
+ * change the account, and the one of the journeys of a first start. Each is the
+ * production build, started on a port that the system picks, with every outside
+ * service a fake and no real credential. playwright.config.ts declares them.
  */
 import type { PlaywrightTestConfig } from '@playwright/test';
 
@@ -54,8 +55,10 @@ const SCHEMA_VARIABLES = [
 
 /** The variable that holds the port of the server of `lot`, once it listens. */
 const portVariable = (lot: Lot): string => `EGOSCOPE_E2E_LOT${String(lot)}_PORT`;
-// The variable that holds the port of the server of the account journeys.
+// The variables that hold the ports of the second starts of the Lot 1 build: Playwright's
+// captures, which the app never reads.
 const ACCOUNT_PORT = 'EGOSCOPE_E2E_ACCOUNT_PORT';
+const FIRST_START_PORT = 'EGOSCOPE_E2E_FIRST_START_PORT';
 
 /**
  * The environment of the hermetic server of `lot`, whatever the shell exports
@@ -108,9 +111,25 @@ export function hermeticServer(lot: Lot): WebServer {
   };
 }
 
+// The address of a second start of the Lot 1 build, whose port is in `variable`.
+const secondStartUrl = (variable: string): string =>
+  `http://127.0.0.1:${process.env[variable] ?? '0'}`;
+
+// A second `next start` of the Lot 1 build, which Playwright starts once the Lot 1 server
+// listens: no build, a port of its own read into `variable`, and, since no database URL
+// is set, a database of its own, PGlite in memory, fresh at each start.
+const secondStart = (name: string, variable: string): WebServer => ({
+  name,
+  command: 'next start --hostname 127.0.0.1 --port 0',
+  env: { ...hermeticEnvironment(1) },
+  wait: { stdout: listening(variable) },
+  stdout: 'pipe',
+  timeout: START_MS,
+});
+
 /** The address of the server of the account journeys, known once it listens. */
 export function accountServerUrl(): string {
-  return `http://127.0.0.1:${process.env[ACCOUNT_PORT] ?? '0'}`;
+  return secondStartUrl(ACCOUNT_PORT);
 }
 
 /**
@@ -121,12 +140,21 @@ export function accountServerUrl(): string {
  * other specs nor lock them out.
  */
 export function accountServer(): WebServer {
-  return {
-    name: 'account journeys',
-    command: 'next start --hostname 127.0.0.1 --port 0',
-    env: { ...hermeticEnvironment(1) },
-    wait: { stdout: listening(ACCOUNT_PORT) },
-    stdout: 'pipe',
-    timeout: START_MS,
-  };
+  return secondStart('account journeys', ACCOUNT_PORT);
+}
+
+/** The address of the server of the first-start journeys, known once it listens. */
+export function firstStartServerUrl(): string {
+  return secondStartUrl(FIRST_START_PORT);
+}
+
+/**
+ * The web server of the journeys of a first start (e2e/first-start/): another
+ * `next start` of the Lot 1 build, which Playwright starts once the Lot 1 server
+ * listens, with a database of its own, to which its journeys add the reference data
+ * alone, so that they see the state of a fresh installation whatever the other
+ * journeys seed on the shared servers.
+ */
+export function firstStartServer(): WebServer {
+  return secondStart('first start', FIRST_START_PORT);
 }
