@@ -163,10 +163,14 @@ describe('wholeProjectTraces', () => {
     expect(wholeProjectTraces(CLEAN)).toStrictEqual([]);
   });
 
-  it('finds a warning whose title line is wrapped in color codes', () => {
-    const output = `${FIRST}\n\u{1B}[33m\u{1B}[1mWarning\u{1B}[22m: Dynamic filesystem access \u{1B}[39mcauses tracing of the whole project\u{1B}[0m\n`;
+  it('finds a warning whose location and title are written in colors', () => {
+    const output = `\u{1B}[4m${FIRST}\u{1B}[24m\n\u{1B}[33mWarning\u{1B}[39m: Dynamic filesystem access causes tracing of the \u{1B}[1mwhole project\u{1B}[22m\n`;
 
     expect(wholeProjectTraces(output)).toStrictEqual([FIRST]);
+  });
+
+  it('reads lines that end with a carriage return as the build wrote them', () => {
+    expect(wholeProjectTraces(WARNED.replaceAll('\n', '\r\n'))).toStrictEqual([FIRST, SECOND]);
   });
 
   it('says so when the build printed nothing before the title', () => {

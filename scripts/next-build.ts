@@ -38,7 +38,7 @@ export function wholeProjectTraces(output: string): readonly string[] {
   const locations: string[] = [];
   for (const [index, line] of lines.entries()) {
     if (line.includes(WHOLE_PROJECT)) {
-      locations.push(lines[index - 1]?.trim() ?? UNKNOWN_LOCATION);
+      locations.push(lines[index - 1] ?? UNKNOWN_LOCATION);
     }
   }
   return locations;
@@ -74,12 +74,8 @@ async function runNextBuild(args: readonly string[]): Promise<Build> {
   });
   // The output is read once the build has ended, whole, so that a line or a character
   // that two chunks share is read as one.
-  return new Promise((resolve, reject) => {
-    child.on('error', reject);
+  return new Promise((resolve) => {
     child.on('close', (status) => {
-      for (const signal of FORWARDED_SIGNALS) {
-        process.off(signal, forward);
-      }
       resolve({
         status,
         stdout: Buffer.concat(stdout).toString('utf8'),
