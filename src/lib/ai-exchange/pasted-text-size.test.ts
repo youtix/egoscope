@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { checkPastedTextSize } from './pasted-text-size';
+import { checkPastedTextSize, pastedTextMegabytes } from './pasted-text-size';
 
 /** The refusal of a text over its bound, with this message. */
 const tooLarge = (message: string): ReturnType<typeof checkPastedTextSize> => ({
@@ -75,6 +75,40 @@ describe('checkPastedTextSize', () => {
         const isOver = new TextEncoder().encode(text).length > 20;
 
         expect(checkPastedTextSize(text, bound).ok).toBe(!isOver);
+      }),
+    );
+  });
+});
+
+describe('pastedTextMegabytes', () => {
+  it.each([
+    [0, '0'],
+    [1, '0.01'],
+    [9999, '0.01'],
+    [10_000, '0.01'],
+    [10_001, '0.02'],
+    [1_999_999, '2'],
+    [2_000_000, '2'],
+    [2_000_001, '2.01'],
+    [2_100_000, '2.1'],
+    [999_990_000, '999.99'],
+    [999_990_001, '1000'],
+  ])(
+    '[IMP-02] [CL-IMP-27] writes %i bytes as %s MB, to the hundredth above, without a thousands separator',
+    (bytes, written) => {
+      expect(pastedTextMegabytes(bytes)).toBe(written);
+    },
+  );
+
+  it('[CL-IMP-27] writes any size as the fewest hundredths of a megabyte that hold it, without a separator', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 10_000_000_000 }), (bytes) => {
+        const written = pastedTextMegabytes(bytes);
+        const hundredths = Math.round(Number(written) * 100);
+
+        expect(written).toMatch(/^\d+(?:\.\d?[1-9])?$/u);
+        expect(hundredths * 10_000).toBeGreaterThanOrEqual(bytes);
+        expect(hundredths * 10_000 - bytes).toBeLessThan(10_000);
       }),
     );
   });

@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { assert, describe, expect, it, onTestFinished } from 'vitest';
 
 import { now, parseTimestamp } from '@/lib/time';
 
@@ -26,7 +26,8 @@ const NO_FILE = { httpRequests: 1, bytesReceived: 0, fileRequests: 0 };
 const LARGEST_FILE_BYTES = 17_900_000;
 const CHUNK_BYTES = 65_536;
 const MEMORY_BOUND_BYTES = 8_000_000;
-const SAMPLE_EVERY_MS = 5;
+// The samples of the memory taken while the largest file streams.
+const MEMORY_SAMPLES = 4;
 
 /** The instant that `text` writes with its offset. */
 function instant(text: string): EpochMs {
@@ -265,10 +266,11 @@ describe('[TRV-15] the requests of the SportsDataverse adapter', () => {
   it('[TRV-15] streams a box-score file the size of the largest one in bounded memory', async () => {
     setFlagsFromString('--expose-gc');
     const collect: unknown = runInNewContext('gc');
+    // A run without the collector fails here, instead of measuring the garbage too.
+    assert(typeof collect === 'function', 'the garbage collector is exposed');
+    // The memory in use once the garbage is collected.
     const measure = (): number => {
-      if (typeof collect === 'function') {
-        Reflect.apply(collect, undefined, []);
-      }
+      Reflect.apply(collect, undefined, []);
       const { heapUsed, arrayBuffers } = process.memoryUsage();
       return heapUsed + arrayBuffers;
     };
@@ -280,22 +282,30 @@ describe('[TRV-15] the requests of the SportsDataverse adapter', () => {
       `${otherSeason}\n`.repeat(Math.ceil(CHUNK_BYTES / otherSeason.length)),
     );
     const chunks = Math.ceil(LARGEST_FILE_BYTES / chunk.length);
+    // The chunks after which a sample is taken, spread evenly, the last one after the last
+    // chunk. The replay asks for the next chunk once the client has taken the previous
+    // ones, so at each sample the adapter has received about as much as was given.
+    const sampledAfter = new Set(
+      Array.from({ length: MEMORY_SAMPLES }, (_, index) =>
+        Math.ceil((chunks * (index + 1)) / MEMORY_SAMPLES),
+      ),
+    );
+    const samples: number[] = [];
     replay.publish(BOX_SCORES, function* generated() {
       yield Buffer.from(`${header}\n`);
-      for (let sent = 0; sent < chunks; sent += 1) {
+      for (let sent = 1; sent <= chunks; sent += 1) {
         yield chunk;
+        if (sampledAfter.has(sent)) {
+          samples.push(measure());
+        }
       }
       yield Buffer.from(`${line}\n`);
     });
     const baseline = measure();
-    let peak = baseline;
-    const sampler = setInterval(() => {
-      peak = Math.max(peak, measure());
-    }, SAMPLE_EVERY_MS);
     const outcome = await source.getSeasonBoxScores(open(), { ...GAMES, players: ['9000121'] });
-    clearInterval(sampler);
     expect(outcome).toMatchObject({ ok: true, value: { data: [{ player: '9000121' }] } });
     expect(outcome.call.bytesReceived).toBeGreaterThan(LARGEST_FILE_BYTES);
-    expect(peak - baseline).toBeLessThan(MEMORY_BOUND_BYTES);
+    expect(samples).toHaveLength(MEMORY_SAMPLES);
+    expect(Math.max(...samples) - baseline).toBeLessThan(MEMORY_BOUND_BYTES);
   });
 });

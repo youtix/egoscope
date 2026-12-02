@@ -42,8 +42,12 @@ function utf8Size(text: string): number {
   return size;
 }
 
-/** A size in bytes, in MB to the hundredth above. */
-function megabytes(bytes: number): string {
+/**
+ * Writes a size in bytes as the refusal of a pasted text gives it (IMP-02, CL-IMP-27): in MB
+ * of 1,000,000 bytes, to the hundredth above, without the zeros that end it and without a
+ * thousands separator, so 2,000,001 bytes are "2.01" and 2,000,000 are "2".
+ */
+export function pastedTextMegabytes(bytes: number): string {
   return String(Math.ceil((bytes * HUNDREDTHS) / BYTES_PER_MEGABYTE) / HUNDREDTHS);
 }
 
@@ -59,6 +63,6 @@ export function checkPastedTextSize(text: string, maxMegabytes: number): PastedT
     return { ok: true };
   }
   const limit = String(maxMegabytes);
-  const message = `The pasted text is ${megabytes(size)} MB, over the ${limit} MB limit.`;
+  const message = `The pasted text is ${pastedTextMegabytes(size)} MB, over the ${limit} MB limit.`;
   return { ok: false, error: { kind: 'text_too_large', message } };
 }
