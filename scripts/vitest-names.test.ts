@@ -181,6 +181,38 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
         "  it('skips', (context) => {\n    const current = context;\n    const { skip } = current;\n    skip();\n  });",
       ),
     ],
+    [
+      'a skip destructured from the test context that it.for gives after the row',
+      inTest(
+        "  it.for([1])('skips', (row, context) => {\n    const { skip } = context;\n    skip(row === 1);\n  });",
+      ),
+    ],
+    [
+      'a skip from the context of a test held in a variable declared from itself',
+      inTest(
+        "  const test: typeof it = test;\n  test('skips', (context) => {\n    context.skip();\n  });",
+      ),
+    ],
+    [
+      'a skip assigned from the test context by destructuring',
+      inTest(
+        "  it('skips', (context) => {\n    let skip = (): void => undefined;\n    ({ skip } = context);\n    skip();\n  });",
+      ),
+    ],
+    ['a skip assigned from it by destructuring', inTest('  let skip = it;\n  ({ skip } = it);')],
+    [
+      'a skip destructured from the test context as the default value of a parameter',
+      inTest(
+        [
+          "  it('skips', (context) => {",
+          '    const run = ({ skip } = context): void => {',
+          '      skip();',
+          '    };',
+          '    run();',
+          '  });',
+        ].join('\n'),
+      ),
+    ],
   ])('rejects %s', async (_kind, code) => {
     expect(await ruleIds('src/lib/probe/probe.test.ts', code)).toContain(
       'egoscope/no-skipped-tests',
@@ -463,6 +495,43 @@ describe('vitestNames, contextPart and chains in no-skipped-tests', { timeout: 1
     ].join('\n');
 
     expect(await ruleIds('src/lib/probe/probe.test.ts', code)).not.toContain(
+      'egoscope/no-skipped-tests',
+    );
+  });
+
+  // Vitest gives each row of a table to the table's callback, and the test context only
+  // after the row of it.for: the skip key of a row is no skip of the test context.
+  it.each([
+    [
+      'it.each',
+      "  it.each([{ skip: 1 }])('reads $skip', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
+    ],
+    [
+      'it.for',
+      "  it.for([{ skip: 1 }])('reads', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
+    ],
+    [
+      'describe.each',
+      "  describe.each([{ skip: 1 }])('suite', (row) => {\n    const { skip } = row;\n    it('reads', () => {\n      expect(skip).toBe(1);\n    });\n  });",
+    ],
+    [
+      'describe.for',
+      "  describe.for([{ skip: 1 }])('suite', (row) => {\n    const { skip } = row;\n    it('reads', () => {\n      expect(skip).toBe(1);\n    });\n  });",
+    ],
+    [
+      'it.each held in a variable',
+      "  const table = it.each([{ skip: 1 }]);\n  table('reads', (row) => {\n    const { skip } = row;\n    expect(skip).toBe(1);\n  });",
+    ],
+    [
+      'it.each, with the row destructured in its parameter',
+      "  it.each([{ skip: (count: number): number => count }])('reads', ({ skip }) => {\n    expect(skip(1)).toBe(1);\n  });",
+    ],
+    [
+      'it.each, through a variable that holds the row',
+      "  it.each([{ skip: (count: number): number => count }])('reads', (row) => {\n    const current = row;\n    expect(current.skip(1)).toBe(1);\n  });",
+    ],
+  ])('lets a table made by %s read the skip key of its row', async (_table, body) => {
+    expect(await ruleIds('src/lib/probe/probe.test.ts', inTest(body))).not.toContain(
       'egoscope/no-skipped-tests',
     );
   });

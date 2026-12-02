@@ -6,17 +6,19 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import config from '../eslint.config';
-import { ADDRESS_TABLES } from './eslint-address-tables';
 import { createProbes } from './lint-probes';
 
 const { ruleIds, remove } = createProbes();
 const RULE = 'sonarjs/no-hardcoded-ip';
 const ADDRESS = "export const ADDRESS = '10.0.0.1';\n";
+// The two tables, written out rather than read from eslint-address-tables.ts, so that a file
+// added to that list fails the probes below.
+const TABLES = ['src/lib/link-check/address-rules.ts', 'src/lib/link-check/address-rules.test.ts'];
 
 describe('the address tables of the link check', { timeout: 120_000 }, () => {
   afterAll(remove);
 
-  it.each(ADDRESS_TABLES)('lets %s hold an IP literal', async (file) => {
+  it.each(TABLES)('lets %s hold an IP literal', async (file) => {
     expect(await ruleIds(file, ADDRESS)).not.toContain(RULE);
   });
 
@@ -32,7 +34,7 @@ describe('the address tables of the link check', { timeout: 120_000 }, () => {
     const blocks = config.filter((block) => block.rules?.[RULE] === 'off');
 
     expect(blocks).toStrictEqual([
-      { name: 'egoscope/address-tables', files: [...ADDRESS_TABLES], rules: { [RULE]: 'off' } },
+      { name: 'egoscope/address-tables', files: TABLES, rules: { [RULE]: 'off' } },
     ]);
   });
 });
