@@ -2,6 +2,8 @@ import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { ProfilesBlock } from './profiles-block';
+
 import type { ReactNode } from 'react';
 
 /**
@@ -26,7 +28,7 @@ export default async function PlayerPage({
 
       {/* --- Slot: backtest-block.tsx, which the backtest-import area adds --- */}
 
-      {/* --- Slot: profiles-block.tsx, which the statistics-sensitivity area adds --- */}
+      <ProfilesBlock playerId={playerId} />
 
       {/* --- Slot: events-block.tsx, which the sensitive-crosscutting area adds --- */}
 

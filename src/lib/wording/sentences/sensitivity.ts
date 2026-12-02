@@ -58,5 +58,20 @@ export const sensitivitySentences = {
   opponentStrength: 'Opponent strength',
   coOccurring: 'Co-occurring',
 
+  // The profiles block of the player page (IHM-23, SEN-19, SEN-46, CL-SEN-03, CL-SEN-22):
+  // the summary line, which counts the profiles by verdict level, those below the case
+  // threshold and the types not covered; the link that opens each profile; the coverage
+  // warnings; the mentions of a calendar-derived profile (CL-JOU-16, CL-JOU-18,
+  // CL-STA-24); and the label of the count of cases on an earlier sheet version
+  profilesSummary:
+    '{probable} probable, {possible} possible, {inconclusive} inconclusive, {below} below the case threshold, {notCovered} {notCovered|type|types} not covered by the backtest',
+  openProfile: 'Open the profile of {type}',
+  typeNotCovered: 'type not covered by the backtest',
+  incompleteProfile: 'incomplete profile',
+  birthdayNotRecorded: 'birthday not recorded: no birthday events',
+  birthdayCountedFrom: 'Birthday games are counted from the {season} season on.',
+  teamHistoryFrom: 'Team history starts with the {season} season.',
+  earlierVersionCases: 'Cases on an earlier version',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
