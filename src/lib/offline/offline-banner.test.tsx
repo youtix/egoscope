@@ -104,14 +104,16 @@ describe('the offline banner', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(WITHOUT_COPY);
   });
 
-  it('[IHM-57] shows nothing online, and goes once the connection returns', async () => {
-    deviceCaches().keep('/players', COPIED_ON_THURSDAY);
+  it('[IHM-57] shows nothing online, reading no copy, and goes once the connection returns', async () => {
+    const reads = vi.fn(readAtOnce);
+    deviceCaches(reads).keep('/players', COPIED_ON_THURSDAY);
     render(<OfflineBanner timeZone="Europe/Paris" />);
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
     connection(false);
     expect(await screen.findByRole('status')).toBeInTheDocument();
+    expect(reads).toHaveBeenCalledOnce();
 
     connection(true);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();

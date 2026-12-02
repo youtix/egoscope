@@ -243,6 +243,31 @@ describe('UpdateBanner', () => {
     await vi.waitFor(() => {
       expect(waiting.posted).toStrictEqual(['apply-new-version']);
     });
+    // The banner stops waiting, and asks the new version nothing more at its later checks.
+    await waitFor(() => {
+      expect(screen.queryByText(WAITS_FOR_DRAFT)).not.toBeInTheDocument();
+    });
+  });
+
+  it('[IHM-03] keeps the page as it is when a newer version replaces the waiting one before it takes over', async () => {
+    const user = userEvent.setup();
+    const waiting = new FakeWorker('installed');
+    browserWorkers(new FakeRegistration(waiting));
+    render(<UpdateBanner />);
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
+    await waitFor(() => {
+      expect(waiting.posted).toStrictEqual(['apply-new-version']);
+    });
+
+    await act(async () => {
+      waiting.moveTo('redundant');
+      // The answer of the waiting worker, and all that follows it, before the next task.
+      await new Promise((resolve) => {
+        setTimeout(resolve);
+      });
+    });
+
+    expect(reloaded).not.toHaveBeenCalled();
   });
 
   it('[IHM-03] where no worker runs, offers to reload once the server runs another build, and reloads the page', async () => {
