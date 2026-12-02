@@ -26,6 +26,9 @@ const SAVED_ELSEWHERE_AT = toEpochMs(Date.UTC(2026, 10, 20));
 // The default of display.draftRetentionDays, 7 days.
 const RETENTION_MS = 7 * 86_400_000;
 const MINUTE_MS = 60_000;
+// This device opens the screen an hour after another device saved its draft, well inside the retention.
+const RESUMED_AFTER_MS = 60 * MINUTE_MS;
+const RESUMED_AT = toEpochMs(SAVED_ELSEWHERE_AT + RESUMED_AFTER_MS);
 
 describe('the draft of a paste screen', { timeout: 60_000 }, () => {
   let db: Database;
@@ -235,6 +238,7 @@ describe('the draft of a paste screen', { timeout: 60_000 }, () => {
   });
 
   it('[IHM-42] resumes on this device the draft another device saved', async () => {
+    onTestFinished(installFakeClock(fixedClock(RESUMED_AT)));
     await laptop.save({
       target: IMPORT,
       text: PASTED,

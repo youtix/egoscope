@@ -9,6 +9,11 @@ ignoreUntil = 2027-02-13
 reason = "minimatch 10.2.6, moderate: denial of service through crafted glob patterns. Development only: typescript-eslint, the ESLint plugins and Stryker match this repository's own glob patterns with it; a pull request could at worst slow down its own lint or mutation job. ESLint 10.15.0 and eslint-plugin-import-x 4.18.1 have moved to the fixed minimatch 11.0.8. The fix exists only in minimatch 11, outside the ^10 range of typescript-eslint, Stryker, eslint-plugin-jsx-a11y-x and eslint-plugin-sonarjs."
 
 [[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-02-13
+reason = "minimatch 10.2.6, moderate: minimatch.escape() can return a pattern that matches more or less than its literal input (a leading ! or #, an escaped backslash under brace expansion). Development only and never called: eslint-plugin-jsx-a11y-x 0.2.0 matches the JSX element names of the linted code against the component names of the lint configuration, eslint-plugin-sonarjs 4.2.2 matches the dependency names and workspace patterns of package.json and the file names it looks for in parent folders, and @stryker-mutator/core 10.1.1 matches the file patterns of stryker.config.ts; none of the three calls minimatch.escape(). ESLint 10.15.0, eslint-plugin-import-x 4.18.1 and typescript-eslint 8.73.0 have moved to the fixed minimatch 11.0.8. The fix exists only in minimatch 11, outside the ^10.2.5, ^10.2.6 and ~10.2.4 ranges of those three: eslint-plugin-sonarjs 4.2.3, which needs ^11.0.9, can be installed from 2 December 2026 at 10:20 UTC, and eslint-plugin-jsx-a11y-x and Stryker have no such release yet."
+
+[[IgnoredVulns]]
 id = "GHSA-238p-pmpm-9mq7"
 ignoreUntil = 2027-02-13
 reason = "katex 0.16.47, low: an existing prototype pollution can bypass its trust restrictions. Development only and never run: micromark-extension-math imports it in its HTML renderer, and markdownlint only parses Markdown. The fix exists only in katex 0.18.2, outside micromark-extension-math's ^0.16.0 range."
@@ -37,3 +42,8 @@ reason = "qs 6.15.1, moderate: qs.stringify with the comma array format throws o
 id = "GHSA-67mh-4wv8-2f99"
 ignoreUntil = 2027-02-18
 reason = "esbuild 0.18.20, moderate: its development server lets any website send it requests and read the answers. Development only and never run: drizzle-kit 0.31.11, its latest stable release, declares @esbuild-kit/esm-loader ^2.5.5 but never loads it, and that loader's @esbuild-kit/core-utils 3.3.2, its last release, pins esbuild ~0.18.20 and would only call its transform functions, never its server. drizzle-kit itself runs esbuild 0.25.12. The fix exists only in esbuild 0.25.0, outside that ~0.18.20 range; a drizzle-kit release without @esbuild-kit/esm-loader removes it."
+
+[[IgnoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-13
+reason = "cross-spawn 7.0.6, critical: on Windows, an argument passed to a batch file that cross-spawn runs through cmd.exe can break out of its quotes and run other commands. Windows only, as the advisory says, and nothing of this project runs on Windows: ESLint 10.15.0 and Stryker's execa 9.6.1 run it on Linux, on GitHub's runners and on the owner's machine, and @vercel/functions reaches it through @vercel/oidc, @vercel/cli-exec and execa 5.1.1 on Vercel's Linux servers, where cross-spawn spawns the command directly, never through cmd.exe. The fix is cross-spawn 7.1.2, inside the ^7.0.6 and ^7.0.3 ranges of ESLint and execa, which the seven-day release-age guard lets install from 6 December 2026 at 03:57 UTC."
