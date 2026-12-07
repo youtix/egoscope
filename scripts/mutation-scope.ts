@@ -68,7 +68,8 @@ export const isInPureCore = (path: string): boolean =>
  * The paths among `changed` (repository-relative) whose change can change what
  * mutation testing finds: a file of the pure core, a named file of the setup, or one
  * of `imported`, the files that the pure core imports and the configurations import or
- * name (scripts/mutation-imports.ts). The mutation tests run when there is one.
+ * name, a deleted file that a string of the setup still names included
+ * (scripts/mutation-imports.ts). The mutation tests run when there is one.
  */
 export function mutationTriggers(
   changed: readonly string[],

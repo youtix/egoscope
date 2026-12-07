@@ -13,7 +13,8 @@
  * changes are listed as check:changed lists them (changed-files.ts): committed, staged,
  * unstaged and untracked changes count, and so do deletions and both sides of a
  * rename. The fixtures and the setup files of the scope are read from the imports of
- * the working tree (mutation-imports.ts).
+ * the working tree, and a changed path that a string of the setup still names counts,
+ * deleted or not (mutation-imports.ts).
  *
  * Locally as in CI, which keeps no results (mutation.yml), the run reuses none of
  * those that an earlier run recorded in reports/: Stryker's incremental mode judges
@@ -25,7 +26,7 @@ import { spawnSync } from 'node:child_process';
 
 import { describeFiles, listChanges } from './changed-files';
 import { chooseBase } from './mutation-base';
-import { pureCoreImports, setupImports } from './mutation-imports';
+import { pureCoreImports, setupImports, setupNamesAmong } from './mutation-imports';
 import { mutationTriggers } from './mutation-scope';
 
 const EVENT_OPTION = '--event';
@@ -62,11 +63,13 @@ function compareWith(base: string | undefined): number {
     return 1;
   }
   const root = process.cwd();
-  const imported = new Set([...pureCoreImports(root), ...setupImports(root)]);
-  const triggers = mutationTriggers(
-    listed.changes.map((change) => change.path),
-    imported,
-  );
+  const changed = listed.changes.map((change) => change.path);
+  const imported = new Set([
+    ...pureCoreImports(root),
+    ...setupImports(root),
+    ...setupNamesAmong(root, changed),
+  ]);
+  const triggers = mutationTriggers(changed, imported);
   if (triggers.length === 0) {
     console.info('Mutation tests: nothing in their scope differs, so they do not run.');
     return 0;

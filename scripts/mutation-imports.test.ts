@@ -11,7 +11,13 @@ import ts from 'typescript';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { z } from 'zod';
 
-import { PATH_ALIASES, pureCoreFiles, pureCoreImports, setupImports } from './mutation-imports';
+import {
+  PATH_ALIASES,
+  pureCoreFiles,
+  pureCoreImports,
+  setupImports,
+  setupNamesAmong,
+} from './mutation-imports';
 import { MUTATION_CONFIGURATIONS } from './mutation-scope';
 
 const ROOT = path.join(import.meta.dirname, '..');
@@ -290,7 +296,7 @@ describe('setupImports', () => {
     expect(setupImports(root)).toHaveLength(tried.length);
   });
 
-  it('follows the files that a configuration names in a string: setup files, an alias target, Stryker’s tsconfig, plugin and build command', () => {
+  it('follows the files that a configuration names in a string: setup files, an alias target, Stryker’s tsconfig, plugin and build command, and still finds them once deleted', () => {
     const root = treeWith({
       'vitest.stryker.config.ts': [
         "import path from 'node:path';",
@@ -335,27 +341,35 @@ describe('setupImports', () => {
       'setup.ts',
       'tsconfig.stryker.json',
     ]);
+
+    // Deleted while a string still names them, they leave setupImports, and setupNamesAmong
+    // finds them among the changed paths, as it does a file that is there.
+    const deleted = ['plugins/local.mjs', 'scripts/build.ts', 'scripts/runs.json'];
+    for (const file of deleted) {
+      rmSync(path.join(root, file));
+    }
+
+    const named = [...deleted, 'tsconfig.stryker.json'];
+
+    expect(setupImports(root)).not.toContain('plugins/local.mjs');
+    expect(setupNamesAmong(root, ['scripts/unnamed.ts', ...named])).toStrictEqual(named);
   });
 
   it('reads a string with a space as a whole, and leaves aside a name that leaves the repository or is absolute', () => {
     const tree = treeWith({
       'outside.ts': '',
       'repository/stryker.config.ts': [
-        'export default {',
-        "  plugins: ['../outside.ts', 'scripts/../../outside.ts', '/scripts/rooted.ts'],",
-        "  tsconfigFile: 'setup files/spaced.json',",
-        '};',
+        "export const plugins = ['../outside.ts', 'scripts/../../outside.ts', '/scripts/rooted.ts'];",
+        "export const tsconfigFile = 'setup files/spaced.json';",
       ].join('\n'),
       'repository/scripts/rooted.ts': '',
       'repository/setup files/spaced.json': '{}',
     });
+    const root = path.join(tree, 'repository');
 
     // From the root, the folder of the configuration, `/scripts/rooted.ts` joins as
     // `scripts/rooted.ts`, the repository-relative path of the file.
-    expect(setupImports(path.join(tree, 'repository'))).toStrictEqual([
-      'scripts/rooted.ts',
-      'setup files/spaced.json',
-    ]);
+    expect(setupImports(root)).toStrictEqual(['scripts/rooted.ts', 'setup files/spaced.json']);
   });
 
   it('leaves aside a named file that git ignores, so that every checkout counts the same files', () => {

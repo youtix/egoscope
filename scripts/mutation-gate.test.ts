@@ -256,23 +256,23 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
     it.each([
       [
+        'vitest.network-guard.ts',
         'vitest.config.ts',
         "export default { test: { setupFiles: ['./vitest.network-guard.ts'] } };\n",
-        'vitest.network-guard.ts',
       ],
       [
+        'plugins/local.mjs',
         'stryker.config.ts',
         "export default { plugins: ['./plugins/local.mjs'] };\n",
-        'plugins/local.mjs',
       ],
       [
+        'scripts/build.ts',
         'stryker.config.ts',
         "export default { buildCommand: 'bun scripts/build.ts --quiet' };\n",
-        'scripts/build.ts',
       ],
     ])(
-      'runs them after a change that deletes a file that %s still names, which the next run cannot load',
-      (configuration, text, named) => {
+      'runs them after a change that deletes %s, which %s still names, so that the next run cannot load it',
+      (named, configuration, text) => {
         const root = repositoryWith({ [configuration]: text, [named]: 'export {};\n' });
         rmSync(path.join(root, named));
 

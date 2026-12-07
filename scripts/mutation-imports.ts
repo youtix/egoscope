@@ -6,7 +6,8 @@
  * - pureCoreImports: the files that a file of the pure core, a test included, imports,
  *   which are the fixtures of data/ that its tests import as `@data/...`;
  * - setupImports: the files that the configurations of the mutation run
- *   (MUTATION_CONFIGURATIONS) import or name, directly or through another local file.
+ *   (MUTATION_CONFIGURATIONS) import or name, directly or through another local file;
+ * - setupNamesAmong: the changed paths that a string of the setup names, a file there or not.
  *
  * Files are parsed with the TypeScript compiler, so a comment that names a file imports
  * nothing. Only static imports and re-exports are read (`import x from`, `import '…'`,
@@ -36,8 +37,11 @@
  * The head's imports are enough. A fixture that the base imported and the head no longer
  * does stops being imported only through a change of a file of the pure core, which is in
  * the scope itself; and a fixture that the head imports but that is missing still counts,
- * since its specifier names it. The same holds for a file that the setup names: the
- * string that stops or starts naming it is in a file of the setup.
+ * since its specifier names it. A file that the setup names stops or starts being named
+ * only through a change of a string in a file of the setup; but setupImports keeps only
+ * the named files that are there, so a named file that the head deletes or renames, while
+ * a string still names it, counts through setupNamesAmong, which matches the changed
+ * paths against every name that a string of the setup gives, a file there or not.
  */
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -158,18 +162,21 @@ const isIgnoredByGit = (root: string, file: string): boolean =>
     .status === GIT_IGNORED;
 
 /**
- * The files that git does not ignore which `text`, a string of `from`, names as a whole
- * or by one of its words, read from the root or from the folder of `from`.
+ * The repository paths that `text`, a string of `from`, may name as a whole or by one of
+ * its words, read from the root or from the folder of `from`, whether a file is there or not.
  */
-function namedFiles(root: string, from: string, text: string): readonly string[] {
+function namesOf(from: string, text: string): readonly string[] {
   return [text, ...text.split(WHITESPACE)]
-    .flatMap((word) =>
-      word === ''
-        ? []
-        : [path.posix.normalize(word), path.posix.join(path.posix.dirname(from), word)],
-    )
-    .filter((file) => !file.startsWith(OUTSIDE) && !path.posix.isAbsolute(file))
-    .filter((file) => isFile(root, file) && !isIgnoredByGit(root, file));
+    .flatMap((word) => [
+      path.posix.normalize(word),
+      path.posix.join(path.posix.dirname(from), word),
+    ])
+    .filter((file) => !file.startsWith(OUTSIDE) && !path.posix.isAbsolute(file));
+}
+
+/** The files that git does not ignore which `text`, a string of `from`, names (namesOf). */
+function namedFiles(root: string, from: string, text: string): readonly string[] {
+  return namesOf(from, text).filter((file) => isFile(root, file) && !isIgnoredByGit(root, file));
 }
 
 /** The parsed source of `file` under `root`, if it is code that exists. */
@@ -250,4 +257,22 @@ export function pureCoreImports(root: string): readonly string[] {
  */
 export function setupImports(root: string): readonly string[] {
   return closure(root, MUTATION_CONFIGURATIONS, importsAndNamesOf);
+}
+
+/**
+ * The paths among `paths` (repository-relative) that a string of the configurations of
+ * the mutation run, or of a file of code that the setup holds, names as setupImports reads
+ * it, whether the file is there or not: a file that a change deletes or renames while a
+ * configuration still names it is gone from the head and from setupImports, and the run
+ * that follows cannot load it.
+ */
+export function setupNamesAmong(root: string, paths: readonly string[]): readonly string[] {
+  const files = new Set([...MUTATION_CONFIGURATIONS, ...setupImports(root)]);
+  const named = new Set(
+    [...files].flatMap((file) => {
+      const source = codeAt(root, file);
+      return source === undefined ? [] : stringsOf(source).flatMap((text) => namesOf(file, text));
+    }),
+  );
+  return paths.filter((file) => named.has(file));
 }
