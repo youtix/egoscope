@@ -58,11 +58,45 @@ describe('lineWarnings', () => {
       NOT_COVERED,
     ];
 
-    expect(entries.map((entry) => lineWarnings([], entry))).toStrictEqual([
+    expect(entries.map((entry) => lineWarnings([], entry, undefined))).toStrictEqual([
       [],
       ['incomplete profile'],
       ['incomplete profile'],
       ['incomplete profile'],
+      [],
+      ['type not covered by the backtest'],
+    ]);
+  });
+
+  it('[SEN-46] [BKT-06] warns of an incomplete profile when the coverage stops before the last day that an import planned: a cut answer, a type left out', () => {
+    // The answer to the request of 11 November 2026 stopped at the end of the 2024-25 season (H-BKT-12).
+    const cut = coveredOf({
+      coveredPeriods: [periodOf('2019-10-23', '2025-06-30')],
+      firstUncoveredOn: toIsoDate('2025-07-01'),
+    });
+    // A supplement planned the type from 2022-07-01 to 11 November 2026, and its import left it out.
+    const leftOut = coveredOf({
+      coveredPeriods: [periodOf('2019-10-23', '2022-06-30')],
+      firstUncoveredOn: toIsoDate('2022-07-01'),
+    });
+
+    expect([
+      lineWarnings([], cut, '2026-11-11'),
+      lineWarnings([], leftOut, '2026-11-11'),
+      lineWarnings([], cut, '2025-07-01'),
+      // Planned up to the last day it covers, or planned by no import: complete.
+      lineWarnings([], cut, '2025-06-30'),
+      lineWarnings([], cut, undefined),
+      // Complete up to the planned end: the days gone by since are no gap (BKT-09).
+      lineWarnings([], coveredOf(), '2026-11-18'),
+      // A type that no import covered is not covered, whatever was planned.
+      lineWarnings([], NOT_COVERED, '2026-11-11'),
+    ]).toStrictEqual([
+      ['incomplete profile'],
+      ['incomplete profile'],
+      ['incomplete profile'],
+      [],
+      [],
       [],
       ['type not covered by the backtest'],
     ]);
@@ -76,7 +110,7 @@ describe('lineWarnings', () => {
       [],
     ];
 
-    expect(lists.map((warnings) => lineWarnings(warnings, undefined))).toStrictEqual([
+    expect(lists.map((warnings) => lineWarnings(warnings, undefined, undefined))).toStrictEqual([
       ['birthday not recorded: no birthday events'],
       ['Team history starts with the 2003-04 season.'],
       ['Birthday games are counted from the 1996-97 season on.'],
@@ -89,9 +123,13 @@ describe('lineWarnings', () => {
     const stakes = switchedOff('unusual_stakes');
 
     expect([
-      lineWarnings([stakes], coveredOf()),
-      lineWarnings([switchedOff('co_occurring')], NOT_COVERED),
-      lineWarnings([counted, stakes, { kind: 'all_excluded_for_unusual_stakes' }], undefined),
+      lineWarnings([stakes], coveredOf(), undefined),
+      lineWarnings([switchedOff('co_occurring')], NOT_COVERED, undefined),
+      lineWarnings(
+        [counted, stakes, { kind: 'all_excluded_for_unusual_stakes' }],
+        undefined,
+        undefined,
+      ),
     ]).toStrictEqual([
       [`Criterion switched off for this type: Unusual stakes. ${INSEPARABLE}`],
       [
@@ -122,15 +160,15 @@ describe('lineWarnings', () => {
     ];
 
     expect(
-      criteria.map((criterion) => lineWarnings([switchedOff(criterion)], undefined)),
+      criteria.map((criterion) => lineWarnings([switchedOff(criterion)], undefined, undefined)),
     ).toStrictEqual(
       labels.map((label) => [`Criterion switched off for this type: ${label}. ${INSEPARABLE}`]),
     );
   });
 
   it('leaves the exclusion of every case for unusual stakes to the profile detail', () => {
-    expect(lineWarnings([{ kind: 'all_excluded_for_unusual_stakes' }], coveredOf())).toStrictEqual(
-      [],
-    );
+    expect(
+      lineWarnings([{ kind: 'all_excluded_for_unusual_stakes' }], coveredOf(), undefined),
+    ).toStrictEqual([]);
   });
 });
