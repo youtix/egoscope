@@ -22,6 +22,9 @@ import type { PlayerWithEveryStatus } from '@/lib/testing';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const HOUR_MS = 3_600_000;
+const HALF_HOUR_MS = HOUR_MS / 2;
+/** Far above the ids that the identity gives the other decisions of the file. */
+const FIRST_DECISION_ID = 9001;
 const SOURCE_URL = 'https://news.example.com/2024/11/11/storm';
 const ANY_ID: unknown = expect.any(Number);
 const ANY_DAY: unknown = expect.any(String);
@@ -232,31 +235,42 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[SEN-17] [CL-SEN-12] gives the manual decisions of a case in the order they were recorded, even when the clock stepped back between two', async () => {
+  it('[SEN-17] [CL-SEN-12] gives the manual decisions of a case in the order they were recorded, by id, whatever their instants and the order of their rows', async () => {
     const { id: caseId, measuredGameId: gameId } = present(world.profiled.cases[2]);
     const measuredGameId = present(gameId ?? undefined);
-    await db.insert(caseManualDecisions).values({
+    const exclusion = {
       caseId,
-      decidedAt: new Date(AT),
       kind: 'exclude',
       exclusionReason: 'playing_time',
       previousStatus: 'measured',
       measuredGameId,
-    });
-    await db.insert(caseManualDecisions).values({
-      caseId,
-      decidedAt: new Date(AT - HOUR_MS),
-      kind: 'reinstate',
-      reinstatementReason: 'incorrect_context_indication',
-      previousStatus: 'excluded',
-      measuredGameId,
-    });
+    } as const;
+    // Recorded as 9001 (12:00), 9002 (11:00, the clock stepped back), 9003 (12:30): the id order
+    // differs from either order of the instants. The rows are stored as 9002, 9001, 9003, so that
+    // a read without an order differs from it too.
+    await db
+      .insert(caseManualDecisions)
+      .overridingSystemValue()
+      .values([
+        {
+          id: FIRST_DECISION_ID + 1,
+          caseId,
+          decidedAt: new Date(AT - HOUR_MS),
+          kind: 'reinstate',
+          reinstatementReason: 'incorrect_context_indication',
+          previousStatus: 'excluded',
+          measuredGameId,
+        },
+        { ...exclusion, id: FIRST_DECISION_ID, decidedAt: new Date(AT) },
+        { ...exclusion, id: FIRST_DECISION_ID + 2, decidedAt: new Date(AT + HALF_HOUR_MS) },
+      ]);
 
     const detail = await getCase(db, caseId);
 
     expect(detail?.decisions.map(({ kind, decidedAt }) => ({ kind, decidedAt }))).toStrictEqual([
       { kind: 'exclude', decidedAt: AT },
       { kind: 'reinstate', decidedAt: AT - HOUR_MS },
+      { kind: 'exclude', decidedAt: AT + HALF_HOUR_MS },
     ]);
   });
 
