@@ -486,4 +486,56 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       postponed: [[new Date(utc(3, 20)), runs[0]?.id]],
     });
   });
+
+  it('[TRV-26] [CL-TRV-08] runs a task once when its chained and its computed occurrences have both come, due at the later one, which stands for the earlier', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const { execute } = await load();
+    const at = utc(10);
+    const clock = fixedClock(at);
+    onTestFinished(installFakeClock(clock));
+    // The statistics update, due at 10:00 UTC until it has run, a minute long; game tracking,
+    // chained to it and due at 09:55, an expected availability, until it has run.
+    const dueAtOf = { 'statistics-update': at, 'game-tracking': toEpochMs(at - 5 * MINUTE) };
+    const ran = new Set<TaskKey>();
+    const task = (key: keyof typeof dueAtOf, schedules: ScheduledTask['schedules']) => ({
+      key,
+      schedules: [
+        ...schedules,
+        {
+          kind: 'computed' as const,
+          nextDueAt: async () => {
+            await Promise.resolve();
+            return ran.has(key) ? null : dueAtOf[key];
+          },
+        },
+      ],
+      run: async () => {
+        await Promise.resolve();
+        ran.add(key);
+        clock.advance(MINUTE);
+        return { kind: 'done' as const, result: 'succeeded' as const };
+      },
+    });
+    const registry = [
+      task('statistics-update', []),
+      task('game-tracking', [{ kind: 'chained', after: ['statistics-update'] }]),
+    ];
+    await execute(db, registry);
+    clock.advance(5 * MINUTE);
+    await execute(db, registry);
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    expect(
+      runs.map(({ taskKey, dueAt, startedAt, parentRunId }) => [
+        taskKey,
+        dueAt.getTime(),
+        startedAt?.getTime(),
+        parentRunId,
+      ]),
+    ).toStrictEqual([
+      ['statistics-update', at, at, null],
+      ['game-tracking', at + MINUTE, at + MINUTE, runs[0]?.id],
+    ]);
+  });
 });
