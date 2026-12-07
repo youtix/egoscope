@@ -5,9 +5,12 @@ import type { APIRequestContext } from '@playwright/test';
 // The scenario of the statistics and sensitivity world that writes a case of every
 // status, among them a historical case excluded for the high stakes of its game.
 const EVERY_STATUS = 'player-with-cases-of-every-status';
-// How many case numbers the search reads at a time: a whole batch that names no case
+// How many case numbers the search reads at a time: a whole batch that shows no case
 // ends it, past the newest case of the server, however many the other journeys wrote.
 const BATCH = 20;
+// A label that only the page of an existing case writes: "This item no longer exists"
+// cannot tell, since every page of the app carries its not-found screen in its payload.
+const CASE_SHOWN = 'Reference instant';
 const NO_LONGER_EXISTS = 'This item no longer exists';
 // The largest integer identifier, which no case of a fresh server reaches (CL-IHM-19).
 const LARGEST_IDENTIFIER = 2_147_483_647;
@@ -26,7 +29,7 @@ async function casePages(request: APIRequestContext, numbers: readonly number[])
 
 /**
  * The number of the newest case excluded for the high stakes of its game, read from the
- * case pages themselves: the search reads them by batches until a batch names no case,
+ * case pages themselves: the search reads them by batches until a batch shows no case,
  * so that it finds the copy that the journey has just seeded, the last that a seed
  * wrote, however many cases the other journeys wrote before it.
  */
@@ -35,7 +38,7 @@ async function newestExcludedCase(request: APIRequestContext): Promise<number | 
   for (let from = 1; ; from += BATCH) {
     const numbers = Array.from({ length: BATCH }, (_, index) => from + index);
     const pages = await casePages(request, numbers);
-    if (pages.every((page) => page.includes(NO_LONGER_EXISTS))) {
+    if (pages.every((page) => !page.includes(CASE_SHOWN))) {
       return newest;
     }
     const found = numbers.filter(
