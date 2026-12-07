@@ -1,8 +1,9 @@
 // Pins what the narrower program of the probe project rests on (lint-probes.ts): its
-// tsconfig.json holds the probe files only, with the project's own settings, and no file
-// of src/ that this program leaves out can change the types of a probe, since every one
-// is a module with no ambient declaration.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// tsconfig.json roots it in the files that the probe project writes, with the project's own
+// settings, and it holds every declaration that reaches past its own file in the program of
+// the whole copy of src/, those of the packages that src/ imports included. So a probe sees
+// the same global types as a real file at its path.
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
@@ -11,16 +12,19 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createProbes, PROBE_PATHS, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const ROOT = path.join(import.meta.dirname, '..');
-const SOURCES = /\.[cm]?tsx?$/u;
 // A file of the copied src/ that a caller lints itself, as eslint-format-rule.test.ts does.
 const OWN_FILE = 'src/lib/wording/numbers.ts';
 // What the probe project holds beside the copy of src/ and the probe files.
 const SETTINGS = new Set(['package.json', 'tsconfig.json', 'tsconfig.project.json']);
+// The one root of the probe project's program that the program of the whole copy lacks.
+const GLOBALS_ROOT = '.probe/globals.ts';
+// The declarations of Next.js that type process.env.NODE_ENV, which no probe file imports.
+const NEXT_GLOBALS = 'node_modules/next/types/global.d.ts';
 
 // The compiler options that hold an absolute path, which differs from one folder to the other.
 const PATH_OPTIONS = new Set(['configFilePath', 'pathsBasePath', 'tsBuildInfoFile']);
 
-const { project, remove } = createProbes([OWN_FILE]);
+const { project, lint, remove } = createProbes([OWN_FILE]);
 
 /** The parsed tsconfig.json at `file`, extends followed, as the TypeScript project service reads it. */
 function parse(file: string): ts.ParsedCommandLine | undefined {
@@ -32,6 +36,11 @@ function parse(file: string): ts.ParsedCommandLine | undefined {
       onUnRecoverableConfigFileDiagnostic: () => undefined,
     },
   );
+}
+
+/** The roots of the program of `config`, relative to the probe project. */
+function rootsOf(config: ts.ParsedCommandLine | undefined): readonly string[] {
+  return config?.fileNames.map((file) => path.relative(project, file)) ?? [];
 }
 
 /** `options` without those that hold an absolute path. */
@@ -55,18 +64,45 @@ function ambientName(statement: ts.ModuleDeclaration): string | undefined {
   return ts.isStringLiteral(statement.name) ? `declare module '${statement.name.text}'` : undefined;
 }
 
-/** The ambient declarations of `text`, as the file `file` of src/: what a probe cannot see. */
-function ambientDeclarations(file: string, text: string): readonly string[] {
-  const kind = file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, kind);
-  const modules = source.statements.filter((statement) => ts.isModuleDeclaration(statement));
-  const declarations = modules
+/**
+ * How `source` reaches past its own file: as a script, whose declarations are global, and by
+ * each `declare global` and `declare module '…'`. Empty for a module that keeps to itself.
+ */
+function reachPastFile(source: ts.SourceFile): readonly string[] {
+  const script = ts.isExternalModule(source) ? [] : ['a script'];
+  const declarations = source.statements
+    .filter((statement) => ts.isModuleDeclaration(statement))
     .map((statement) => ambientName(statement))
     .filter((name) => name !== undefined);
-  const script = ts.isExternalModule(source) ? [] : ['no top-level import or export'];
-  return [...script, ...declarations].map(
-    (problem) =>
-      `${file}: ${problem}. The lint probes would not see it: include the file in the probe project.`,
+  return [...script, ...declarations];
+}
+
+/** The reach of `text`, parsed as the file `file`. */
+function reachOfText(file: string, text: string): readonly string[] {
+  const kind = file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  return reachPastFile(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, kind));
+}
+
+/** A file of a program, relative to the probe project, or from `node_modules/` for a package's. */
+function shortName(file: string): string {
+  const packages = file.indexOf('/node_modules/');
+  return packages === -1 ? path.relative(project, file) : file.slice(packages + 1);
+}
+
+/**
+ * The files of the program of `config` that reach past their own file, the declaration files
+ * of the default libraries and of the packages included.
+ */
+function filesReachingPast(config: ts.ParsedCommandLine | undefined): ReadonlySet<string> {
+  const program = ts.createProgram({
+    rootNames: config?.fileNames ?? [],
+    options: config?.options ?? {},
+  });
+  return new Set(
+    program
+      .getSourceFiles()
+      .filter((source) => reachPastFile(source).length > 0)
+      .map((source) => shortName(source.fileName)),
   );
 }
 
@@ -74,24 +110,20 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
   afterAll(remove);
 
   const config = parse(path.join(project, 'tsconfig.json'));
+  const whole = parse(path.join(project, 'tsconfig.project.json'));
 
-  it("roots the program in the probe files and the caller's own files, nothing else", () => {
-    const roots = config?.fileNames.map((file) => path.relative(project, file)) ?? [];
-
-    expect(roots).toHaveLength(PROBE_PATHS.length + 1);
-    expect(new Set(roots)).toStrictEqual(new Set([...PROBE_PATHS, OWN_FILE]));
-  });
-
-  it('holds every file the probe project writes outside the copy of src/', () => {
+  it("roots the program in the files that the probe project writes and the caller's own files, nothing else", () => {
     const written = filesBelow(project).filter(
       (file) =>
         !file.startsWith('node_modules/') &&
         !SETTINGS.has(file) &&
         !(file.startsWith('src/') && existsSync(path.join(ROOT, file))),
     );
+    const roots = rootsOf(config);
 
-    expect(written.length).toBeGreaterThan(0);
-    expect(PROBE_PATHS).toStrictEqual(expect.arrayContaining(written));
+    expect(written).toContain(GLOBALS_ROOT);
+    expect(roots).toHaveLength(written.length + 1);
+    expect(new Set(roots)).toStrictEqual(new Set([...written, OWN_FILE]));
   });
 
   it("keeps the project's compiler options, through extends", () => {
@@ -100,43 +132,59 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
     expect(config?.options.paths).toStrictEqual({ '@/*': ['./src/*'], '@data/*': ['./data/*'] });
     expect(withoutPaths(config?.options)).toStrictEqual(withoutPaths(own?.options));
   });
-});
 
-// The first test parses every file of src/, over a thousand, which a busy runner can slow
-// down past the default timeout.
-describe('the files of src/ that the program of the probes leaves out', { timeout: 30_000 }, () => {
-  it('are modules with no ambient declaration, so none changes the types of a probe', () => {
-    const problems = filesBelow(path.join(ROOT, 'src'))
-      .filter((file) => SOURCES.test(file))
-      .flatMap((file) =>
-        ambientDeclarations(`src/${file}`, readFileSync(path.join(ROOT, 'src', file), 'utf8')),
-      );
+  it('holds every declaration that reaches past its file in the program of the whole copy of src/', () => {
+    const extra = rootsOf(config).filter((root) => !rootsOf(whole).includes(root));
+    const wholeFiles = filesReachingPast(whole);
+    const probeFiles = filesReachingPast(config);
 
-    expect(problems).toStrictEqual([]);
+    // The comparison means something only if the whole program leaves out the probe project's
+    // own root of the packages' declarations, and holds them through the files of src/.
+    expect(extra).toStrictEqual([GLOBALS_ROOT]);
+    expect(wholeFiles).toContain(NEXT_GLOBALS);
+    expect([...wholeFiles].filter((file) => !probeFiles.has(file))).toStrictEqual([]);
+    expect(probeFiles).toStrictEqual(wholeFiles);
   });
 
+  it('gives a probe the globals of the packages that src/ imports, as a real file sees them', async () => {
+    // next/types/global.d.ts types NODE_ENV as a union of three strings: never undefined.
+    const messages = await lint(
+      'src/lib/env/probe.ts',
+      "export const mode = process.env.NODE_ENV ?? 'test';\n",
+    );
+
+    expect(messages.map(({ ruleId, line, column }) => ({ ruleId, line, column }))).toStrictEqual([
+      { ruleId: '@typescript-eslint/no-unnecessary-condition', line: 1, column: 21 },
+    ]);
+  });
+});
+
+describe('the reach of a file past itself', () => {
   it.each([
-    ['a script file', 'const answer = 42;\n', 'no top-level import or export'],
+    ['a script file', 'const answer = 42;\n', ['a script']],
     [
       'declare global',
       'export {};\ndeclare global {\n  const answer: number;\n}\n',
-      'declare global',
+      ['declare global'],
     ],
     [
       'declare module',
       "export {};\ndeclare module 'probe' {\n  const answer: number;\n}\n",
-      "declare module 'probe'",
+      ["declare module 'probe'"],
     ],
-  ])('names %s, and says that the probes would not see it', (_kind, text, problem) => {
-    expect(ambientDeclarations('src/lib/probe/probe.ts', text)).toStrictEqual([
-      `src/lib/probe/probe.ts: ${problem}. The lint probes would not see it: include the file in the probe project.`,
-    ]);
+    [
+      'a script that declares a module',
+      "declare module '*.css' {\n  const classes: string;\n}\n",
+      ['a script', "declare module '*.css'"],
+    ],
+  ])('names %s', (_kind, text, reach) => {
+    expect(reachOfText('src/lib/probe/probe.ts', text)).toStrictEqual(reach);
   });
 
   it.each([
     ['a module', "import { now } from '@/lib/time';\n\nexport const at = now;\n"],
     ['a local namespace', 'export {};\ndeclare namespace Probe {\n  const answer: number;\n}\n'],
   ])('lets %s pass', (_kind, text) => {
-    expect(ambientDeclarations('src/lib/probe/probe.tsx', text)).toStrictEqual([]);
+    expect(reachOfText('src/lib/probe/probe.tsx', text)).toStrictEqual([]);
   });
 });
