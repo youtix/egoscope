@@ -9,6 +9,8 @@ import { FormField } from './form-field';
 import { Textarea } from './textarea';
 
 import type { ConfirmationStep } from './confirm-dialog';
+import type { RenderResult } from '@testing-library/react';
+import type { ReactNode } from 'react';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -21,9 +23,15 @@ const LAST_QUESTION: ConfirmationStep = {
 
 type Action = (formData: FormData) => void;
 
+const REASON = 'Canceling needs a connection.';
+
 /** A form whose submission a confirmation guards, asked once or, with `secondStep`, twice. */
-function renderCancellation(action: Action, secondStep?: ConfirmationStep): void {
-  render(
+function cancellation(
+  action: Action,
+  secondStep?: ConfirmationStep,
+  disabledReason?: string,
+): ReactNode {
+  return (
     <Form action={action} errorSummaryTitle="The request was not canceled">
       <FormField name="reason" label="Reason">
         <Textarea />
@@ -36,11 +44,21 @@ function renderCancellation(action: Action, secondStep?: ConfirmationStep): void
         confirmLabel="Yes, cancel it"
         cancelLabel="Keep the request"
         {...(secondStep === undefined ? {} : { secondStep })}
+        {...(disabledReason === undefined ? {} : { disabledReason })}
       >
         <p>The request moves to the canceled ones.</p>
       </ConfirmDialog>
-    </Form>,
+    </Form>
   );
+}
+
+/** Renders a confirmation, whose result can render it again in another state. */
+function renderCancellation(
+  action: Action,
+  secondStep?: ConfirmationStep,
+  disabledReason?: string,
+): RenderResult {
+  return render(cancellation(action, secondStep, disabledReason));
 }
 
 describe('ConfirmDialog', () => {
@@ -143,6 +161,74 @@ describe('ConfirmDialog', () => {
         />,
       ),
     ).toThrow('ConfirmDialog renders only inside a Form, whose submission it confirms.');
+  });
+
+  it('[IHM-58] [IHM-57] disables its trigger and says why, opening nothing', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>();
+    renderCancellation(action, undefined, REASON);
+
+    const trigger = screen.getByRole('button', { name: 'Cancel the request' });
+    await user.click(trigger);
+
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAccessibleDescription(REASON);
+    expect(screen.getByText(REASON)).toBeVisible();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-58] leaves the trigger bare, with no description, when nothing is unavailable', () => {
+    renderCancellation(vi.fn<Action>());
+
+    const trigger = screen.getByRole('button', { name: 'Cancel the request' });
+    expect(trigger).toBeEnabled();
+    expect(trigger).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('[IHM-57] closes the question when the reason appears, running nothing, and shows the reason', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>();
+    const view = renderCancellation(action, LAST_QUESTION);
+    await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
+    await user.click(await screen.findByRole('button', { name: 'Yes, cancel it' }));
+    await screen.findByRole('alertdialog', { name: 'Delete for good?' });
+
+    view.rerender(cancellation(action, LAST_QUESTION, REASON));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: 'Cancel the request' })).toBeDisabled();
+    expect(screen.getByText(REASON)).toBeVisible();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-57] works again, asking the first question, once the reason goes away', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>();
+    const view = renderCancellation(action, LAST_QUESTION);
+    await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
+    await user.click(await screen.findByRole('button', { name: 'Yes, cancel it' }));
+    await screen.findByRole('alertdialog', { name: 'Delete for good?' });
+    view.rerender(cancellation(action, LAST_QUESTION, REASON));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    });
+
+    view.rerender(cancellation(action, LAST_QUESTION));
+
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel the request' }));
+    expect(await screen.findByRole('alertdialog', { name: 'Cancel this request?' })).toBeVisible();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-61] passes the WCAG 2.2 AA rules with a disabled trigger and its reason', async () => {
+    renderCancellation(vi.fn<Action>(), undefined, REASON);
+
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules at each question', async () => {

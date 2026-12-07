@@ -5,6 +5,12 @@ import { useCopy } from './use-copy';
 
 import type { ReactNode } from 'react';
 
+/**
+ * What a press of the share button came to: the share sheet reported the text
+ * shared, the button copied it instead, or the person closed the sheet.
+ */
+export type ShareOutcome = 'shared' | 'copied' | 'canceled';
+
 export type ShareButtonProps = Readonly<{
   /** The text that the button shares, whole. */
   text: string;
@@ -15,6 +21,11 @@ export type ShareButtonProps = Readonly<{
   fallbackMessage: string;
   /** The identifier of the element that shows the text, selected when the clipboard is refused. */
   selectTargetId?: string;
+  /**
+   * Told once for each press that reaches an end. Not told when the clipboard is
+   * refused too: nothing was shared or copied then (BKT-20, CL-BKT-12).
+   */
+  onOutcome?: (outcome: ShareOutcome) => void;
 }>;
 
 /** Says whether `error` is the owner closing the share sheet, which is no failure. */
@@ -23,9 +34,27 @@ function isCanceled(error: unknown): boolean {
 }
 
 /**
+ * Hands `text` to the share sheet. `unavailable` says that there is none, or that it
+ * failed for another reason than being closed: the text is to be copied instead.
+ */
+async function openShareSheet(text: string): Promise<ShareOutcome | 'unavailable'> {
+  if (!('share' in navigator)) {
+    return 'unavailable';
+  }
+  try {
+    await navigator.share({ text });
+  } catch (error) {
+    return isCanceled(error) ? 'canceled' : 'unavailable';
+  }
+  return 'shared';
+}
+
+/**
  * Hands a text to the phone's share sheet, such as to send the prompt to the
  * research app (IHM-27). Where there is no share sheet, or it fails, the button
- * copies the text instead and says so; closing the sheet does nothing.
+ * copies the text instead and says so; closing the sheet does nothing. It tells
+ * its outcome, so that a screen records a completed share or a copy and not a
+ * canceled share (BKT-20, CL-BKT-12).
  */
 export function ShareButton({
   text,
@@ -33,26 +62,22 @@ export function ShareButton({
   copiedMessage,
   fallbackMessage,
   selectTargetId,
+  onOutcome,
 }: ShareButtonProps): ReactNode {
   const { status, copy } = useCopy({
     text,
     copiedMessage,
     fallbackMessage,
     selectTargetId,
-    onCopied: undefined,
+    onCopied: () => onOutcome?.('copied'),
   });
   const share = async (): Promise<void> => {
-    if ('share' in navigator) {
-      try {
-        await navigator.share({ text });
-        return;
-      } catch (error) {
-        if (isCanceled(error)) {
-          return;
-        }
-      }
+    const outcome = await openShareSheet(text);
+    if (outcome === 'unavailable') {
+      await copy();
+      return;
     }
-    await copy();
+    onOutcome?.(outcome);
   };
   return (
     <div className="flex flex-col items-start gap-1">

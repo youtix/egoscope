@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertDialog } from '@base-ui/react/alert-dialog';
-import { use, useEffect, useRef, useState } from 'react';
+import { use, useEffect, useId, useRef, useState } from 'react';
 
 import { buttonClasses } from './button-styles';
 import { ACTIONS_CLASSES, BACKDROP_CLASSES, POPUP_CLASSES, TITLE_CLASSES } from './dialog-styles';
@@ -31,6 +31,12 @@ export type ConfirmDialogProps = ConfirmationStep &
      * cannot be undone, such as deleting a player's data (JOU-24).
      */
     secondStep?: ConfirmationStep;
+    /**
+     * Why the action is not available now, such as offline for an action that needs
+     * the server: the trigger is disabled and this sentence shows under it, read
+     * with it (IHM-57, IHM-58).
+     */
+    disabledReason?: string;
   }>;
 
 /** Submits the form of the button that `event` presses, with the button as its submitter. */
@@ -40,13 +46,48 @@ function submitOwnForm(event: MouseEvent<HTMLButtonElement>): void {
   button.form?.requestSubmit(button);
 }
 
+type ConfirmTriggerProps = Readonly<{
+  label: string;
+  variant: 'primary' | 'danger';
+  disabledReason: string | undefined;
+}>;
+
+/** The button that opens the confirmation: disabled, with its reason under it, when there is one (IHM-58). */
+function ConfirmTrigger({ label, variant, disabledReason }: ConfirmTriggerProps): ReactNode {
+  const reasonId = useId();
+  const isDisabled = disabledReason !== undefined;
+  const trigger = (
+    <AlertDialog.Trigger
+      className={buttonClasses(variant)}
+      disabled={isDisabled}
+      aria-describedby={isDisabled ? reasonId : undefined}
+    >
+      {label}
+    </AlertDialog.Trigger>
+  );
+  if (!isDisabled) {
+    return trigger;
+  }
+  return (
+    <span className="inline-flex max-w-full flex-col items-start gap-1">
+      {trigger}
+      <span id={reasonId} className="text-sm text-ink-muted">
+        {disabledReason}
+      </span>
+    </span>
+  );
+}
+
 /**
  * Asks before a Form's submission: a button opens a dialog that asks the question
  * and says what follows, and only its confirm button submits the form; Cancel,
  * where the focus starts, or Escape closes it without acting. With `secondStep`,
  * the question is asked twice, the focus moving to the second one, as erasing a
  * player's data asks (JOU-24). Every button says what it does (IHM-62). Renders
- * only inside a Form, whose fields, errors and kept input it shares.
+ * only inside a Form, whose fields, errors and kept input it shares. An action
+ * that is unavailable, such as one that needs the server while the phone is
+ * offline, has a disabled trigger that says why (IHM-57, IHM-58), and a reason
+ * that appears while the dialog is open closes it with nothing submitted.
  */
 export function ConfirmDialog({
   triggerLabel,
@@ -57,6 +98,7 @@ export function ConfirmDialog({
   cancelLabel,
   children,
   secondStep,
+  disabledReason,
 }: ConfirmDialogProps): ReactNode {
   const form = use(FormContext);
   const [open, setOpen] = useState(false);
@@ -76,9 +118,12 @@ export function ConfirmDialog({
     setOpen(isOpen);
     setOnSecondStep(false);
   };
+  if (disabledReason !== undefined && open) {
+    changeOpen(false);
+  }
   return (
     <AlertDialog.Root open={open} onOpenChange={changeOpen}>
-      <AlertDialog.Trigger className={buttonClasses(variant)}>{triggerLabel}</AlertDialog.Trigger>
+      <ConfirmTrigger label={triggerLabel} variant={variant} disabledReason={disabledReason} />
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className={BACKDROP_CLASSES} />
         <AlertDialog.Popup className={POPUP_CLASSES}>

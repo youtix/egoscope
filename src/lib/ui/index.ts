@@ -9,6 +9,7 @@ export { CopyButton } from './copy-button';
 export { LinkButton, TextLink } from './link-button';
 export type { Href } from './link-button';
 export { ShareButton } from './share-button';
+export type { ShareOutcome } from './share-button';
 
 // --- Forms ---------------------------------------------------------------------
 export { Checkbox } from './checkbox';

@@ -7,6 +7,22 @@ import { expect, test } from './fixtures/test';
 
 import type { Locator, Page } from '@playwright/test';
 
+// Puts a share sheet in the page, whatever the device has: it reports the text shared,
+// or fails with the named error, as a sheet that the person closes (AbortError) does.
+async function installShareSheet(page: Page, failure: string | undefined): Promise<void> {
+  await page.evaluate((errorName) => {
+    Object.defineProperty(navigator, 'share', {
+      value: async () => {
+        await Promise.resolve();
+        if (errorName !== undefined) {
+          throw new DOMException(errorName, errorName);
+        }
+      },
+      configurable: true,
+    });
+  }, failure);
+}
+
 // The two themes that the app follows (IHM-63). Each project already runs one;
 // every test here runs in both, on the desktop and on the phone.
 const THEMES = ['light', 'dark'] as const;
@@ -158,6 +174,26 @@ for (const colorScheme of THEMES) {
       await expect(page.getByText('Text copied', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Share' }).click();
       await expect(text).toContainText('You are a careful research assistant.');
+      await expect(page.getByText('Text copied, to paste where you want')).toBeVisible();
+    });
+
+    test('[BKT-20] [CL-BKT-12] [IHM-61] tells a completed share, a canceled one and a copy after a failed one', async ({
+      page,
+    }) => {
+      const share = page.getByRole('button', { name: 'Share' });
+      await expect(page.getByText('Last share: none yet')).toBeVisible();
+
+      await installShareSheet(page, undefined);
+      await share.click();
+      await expect(page.getByText('Last share: shared')).toBeVisible();
+
+      await installShareSheet(page, 'AbortError');
+      await share.click();
+      await expect(page.getByText('Last share: canceled')).toBeVisible();
+
+      await installShareSheet(page, 'NotAllowedError');
+      await share.click();
+      await expect(page.getByText('Last share: copied')).toBeVisible();
       await expect(page.getByText('Text copied, to paste where you want')).toBeVisible();
     });
 
@@ -331,6 +367,9 @@ for (const colorScheme of THEMES) {
       await expect(page.getByRole('heading', { name: 'Erase for good?' })).toBeFocused();
       await page.getByRole('button', { name: 'Erase for good' }).click();
       await expect(page.getByText('The sample is erased.')).toBeVisible();
+
+      await expect(page.getByRole('button', { name: 'Remove the sample' })).toBeDisabled();
+      await expect(page.getByText('Removing the sample needs a connection.')).toBeVisible();
     });
 
     test("[IHM-15] [CL-IHM-26] opens a term's definition with one tap or one key, and closes it", async ({

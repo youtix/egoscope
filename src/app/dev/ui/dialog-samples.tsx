@@ -53,7 +53,24 @@ function ConfirmationSample({ twice }: ConfirmationProps): ReactNode {
   );
 }
 
-/** A dialog, and the confirmations asked once and twice. */
+/** A confirmation that is unavailable, as one that needs the server is while offline. */
+function UnavailableConfirmationSample(): ReactNode {
+  return (
+    <Form action={() => undefined} errorSummaryTitle="The sample action did not run">
+      <ConfirmDialog
+        triggerLabel="Remove the sample"
+        variant="danger"
+        title="Remove the sample?"
+        description="It disappears from the samples."
+        confirmLabel="Remove"
+        cancelLabel="Keep it"
+        disabledReason="Removing the sample needs a connection."
+      />
+    </Form>
+  );
+}
+
+/** A dialog, the confirmations asked once and twice, and one that is unavailable. */
 export function DialogSamples(): ReactNode {
   return (
     <div className="flex flex-col gap-6">
@@ -67,6 +84,7 @@ export function DialogSamples(): ReactNode {
       </Dialog>
       <ConfirmationSample twice={false} />
       <ConfirmationSample twice />
+      <UnavailableConfirmationSample />
     </div>
   );
 }
