@@ -80,7 +80,7 @@ test.describe('the installable app', () => {
 
     await page.goto(SCREEN);
 
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Players');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('Players');
     expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
     const cached = await cachedPaths(page);
     expect(cached.filter((cachedPath) => !cachedPath.startsWith('/_next/static/'))).toStrictEqual([
