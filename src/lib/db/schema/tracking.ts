@@ -221,7 +221,9 @@ export const trackedGameResults = pgTable(
  * (SUI-17, H-SUI-07, CL-SUI-10, CL-DET-15). A measured-game change keeps the scheduled start,
  * as known when it was decided, of the game it replaced, null when the case pointed to no
  * game, so that a change decided after that game started stays a post-tip-off decision once
- * the case points to a later game (CL-SUI-03); the other effects keep none.
+ * the case points to a later game (CL-SUI-03); the other effects keep none. A case's
+ * decisions are ordered by their identifier, the order in which they were recorded: the last
+ * one is the latest, whatever the instants (CL-SUI-10).
  */
 export const trackedCaseDecisions = pgTable(
   'tracked_case_decisions',
@@ -249,7 +251,7 @@ export const trackedCaseDecisions = pgTable(
       'tracked_case_decisions_replaced_game_check',
       sql`${table.effect} = 'measured_game_change' OR ${table.replacedGameStartAt} IS NULL`,
     ),
-    index('tracked_case_decisions_case_idx').on(table.trackedCaseId, table.decidedAt),
+    index('tracked_case_decisions_case_idx').on(table.trackedCaseId, table.id),
   ],
 );
 

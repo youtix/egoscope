@@ -88,7 +88,7 @@ const INDEXES = [
   'CREATE INDEX regrouping_exits_event_idx ON public.regrouping_exits USING btree (player_event_id)',
   'CREATE INDEX regrouping_exits_pair_idx ON public.regrouping_exits USING btree (player_id, event_type_id)',
   'CREATE UNIQUE INDEX regrouping_exits_pkey ON public.regrouping_exits USING btree (id)',
-  'CREATE INDEX tracked_case_decisions_case_idx ON public.tracked_case_decisions USING btree (tracked_case_id, decided_at)',
+  'CREATE INDEX tracked_case_decisions_case_idx ON public.tracked_case_decisions USING btree (tracked_case_id, id)',
   'CREATE UNIQUE INDEX tracked_case_decisions_pkey ON public.tracked_case_decisions USING btree (id)',
   'CREATE UNIQUE INDEX tracked_cases_case_uq ON public.tracked_cases USING btree (case_id)',
   'CREATE INDEX tracked_cases_late_idx ON public.tracked_cases USING btree (id) WHERE awaiting_late_forecast',

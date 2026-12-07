@@ -7,26 +7,23 @@
 // change made after seeing that game's result stays visible once the case points to a later
 // game (CL-SUI-03). A case is touched as soon as one of its decisions is a post-tip-off
 // decision: it tests nothing and shows once, by the effect of its latest decision, whether
-// that one came after tip-off or not. A case all of whose events are dismissed leaves every
+// that one came after tip-off or not. The latest decision is the one recorded last, the last of
+// the decisions as the engine is given them, in the order of their identifiers: its instant only
+// places it against a game, it never says which decision is the latest (CL-SUI-10). A case all of whose events are dismissed leaves every
 // calculation: it shows nowhere when no decision touched it and the dismissal that left none
 // of its events came before tip-off, and only among the cases now out of the counts
 // otherwise. A parameter change is no decision (CL-SUI-04).
 
-import { valuesOf } from '../cases/case-state';
 import { isDetectedAfterTipOff } from '../measured-game/late-detection';
 
 import type { EpochMs } from '../types';
-
-// The glossary's effects, in its order, which is also the precedence of two decisions taken
-// at the same instant: an exit, then an entry, then a measured-game change.
-const POST_TIP_OFF_DECISION_EFFECTS = valuesOf(['exit', 'entry', 'measured_game_change']);
 
 /**
  * The effect of a tracked-case decision (SUI-17, CL-SUI-10), the glossary's
  * `PostTipOffDecisionEffect`: the case left the counts, entered them, or changed its measured
  * game.
  */
-export type PostTipOffDecisionEffect = (typeof POST_TIP_OFF_DECISION_EFFECTS)[number];
+export type PostTipOffDecisionEffect = 'exit' | 'entry' | 'measured_game_change';
 
 /**
  * A decision recorded on a tracked case (SUI-17, CL-SUI-03): its effect, its instant, and,
@@ -52,8 +49,9 @@ export type TipOffGames = Readonly<{
 
 /**
  * What the table reads of a tracked case's decisions (SUI-16, SUI-17, CL-DET-09): its games,
- * its decisions in any order, and, when all of its events are dismissed, the instant of the
- * dismissal that left none of them undismissed, null while one of them is not dismissed.
+ * its decisions in their recording order, that is by identifier, the last recorded last
+ * (CL-SUI-10), and, when all of its events are dismissed, the instant of the dismissal that
+ * left none of them undismissed, null while one of them is not dismissed.
  */
 export type DecisionStandingInput = TipOffGames &
   Readonly<{
@@ -103,8 +101,9 @@ export function isPostTipOffDecision(decision: TrackedCaseDecision, games: TipOf
  * `removed` when no decision touched it and the dismissal that left none of them came before
  * tip-off, and an `exit` otherwise, so that a sorting made after seeing a result stays
  * visible. Otherwise a touched case stands by the effect of its latest decision, post-tip-off
- * or not, `exit`, `entry` or `measured_game_change`; of two decisions at the same instant, an
- * exit counts as the later, then an entry. A case that no decision touched is `untouched`, so
+ * or not, `exit`, `entry` or `measured_game_change`: the last one given, the one recorded last
+ * (CL-SUI-10), whatever the instants, which only place a decision against a game. A case that
+ * no decision touched is `untouched`, so
  * that dismissing or reinstating one event of a case that keeps another counts apart only
  * through the decision recorded for it.
  */
@@ -114,11 +113,7 @@ export function decisionStanding(input: DecisionStandingInput): DecisionStanding
   if (allEventsDismissedAt !== null) {
     return isTouched || isPostTipOff(allEventsDismissedAt, input) ? 'exit' : 'removed';
   }
-  // The latest decisions of a touched case, none for an untouched one.
-  const latestAt = Math.max(...decisions.map(({ decidedAt }) => decidedAt));
-  const latest = decisions.filter((decision) => isTouched && decision.decidedAt === latestAt);
-  const latestEffect = POST_TIP_OFF_DECISION_EFFECTS.find((effect) =>
-    latest.some((decision) => decision.effect === effect),
-  );
-  return latestEffect ?? 'untouched';
+  // The latest decision of a touched case, none for an untouched one.
+  const latest = isTouched ? decisions.at(-1) : undefined;
+  return latest?.effect ?? 'untouched';
 }

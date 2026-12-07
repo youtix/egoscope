@@ -180,7 +180,18 @@ describe('casePlace', () => {
     ).toStrictEqual({ kind: 'measured_game_change', gap: null });
   });
 
-  it('[SUI-17] [CL-SUI-03] counts a case changed after its replaced game started, then all of whose events were dismissed before its new game, as an exit without a gap', () => {
+  it('[SUI-17] [CL-SUI-10] counts a case by the decision given last, whatever the instants', () => {
+    expect(
+      kindOf({
+        decisions: [
+          { effect: 'entry', decidedAt: AFTER + 1, replacedGameStartAt: null },
+          { effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null },
+        ],
+      }),
+    ).toBe('exit');
+  });
+
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] counts a case changed after its replaced game started, then all of whose events were dismissed before its new game, as an exit without a gap', () => {
     const change = {
       effect: 'measured_game_change',
       decidedAt: 15_000,

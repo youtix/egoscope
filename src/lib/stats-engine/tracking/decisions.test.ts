@@ -53,18 +53,9 @@ const effect = fc.constantFrom<PostTipOffDecisionEffect>('exit', 'entry', 'measu
 const instant = fc.integer({ min: MEASURED_START - 4, max: MEASURED_START + 4 });
 const maybeInstant = fc.option(instant, { nil: null });
 
-// Of two decisions at one instant, the one that counts as the later comes last here: an exit,
-// then an entry.
-const LATER_ORDER: readonly PostTipOffDecisionEffect[] = ['measured_game_change', 'entry', 'exit'];
-
-/** The effect of the latest of some decisions, `untouched` without one. */
+/** The effect of the last of some decisions, in their recording order, `untouched` without one. */
 function latestEffectOf(decisions: readonly TrackedCaseDecision[]): DecisionStanding {
-  const [latest] = decisions.toSorted((first, second) =>
-    first.decidedAt === second.decidedAt
-      ? LATER_ORDER.indexOf(second.effect) - LATER_ORDER.indexOf(first.effect)
-      : second.decidedAt - first.decidedAt,
-  );
-  return latest?.effect ?? 'untouched';
+  return decisions.at(-1)?.effect ?? 'untouched';
 }
 
 /** Whether a decision of the list is after the measured game's start, or after the game it replaced. */
@@ -126,12 +117,12 @@ describe('isPostTipOff', () => {
 });
 
 describe('isPostTipOffDecision', () => {
-  it('[SUI-17] [CL-SUI-03] counts a measured-game change made after the replaced game started, before the new one', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] counts a measured-game change made after the replaced game started, before the new one', () => {
     expect(isPostTipOffDecision(CHANGE, NEW_GAMES)).toBe(true);
     expect(isPostTipOffDecision(EARLY_CHANGE, NEW_GAMES)).toBe(false);
   });
 
-  it('[SUI-17] [CL-DET-15] judges an exit or an entry against the current game alone, whatever replaced start it carries', () => {
+  it('[SUI-17] [CL-DET-15] [CL-SUI-19] judges an exit or an entry against the current game alone, whatever replaced start it carries', () => {
     expect(isPostTipOffDecision(decision('exit', CHANGED_AT, REPLACED_START), NEW_GAMES)).toBe(
       false,
     );
@@ -175,7 +166,7 @@ describe('decisionStanding', () => {
     ).toBe('exit');
   });
 
-  it('[SUI-17] [CL-DET-09] shows a case all of whose events were dismissed before tip-off as an exit once a decision after tip-off touched it', () => {
+  it('[SUI-17] [CL-DET-09] [CL-SUI-19] shows a case all of whose events were dismissed before tip-off as an exit once a decision after tip-off touched it', () => {
     expect(
       standingOf({
         allEventsDismissedAt: MEASURED_START - 1,
@@ -210,24 +201,42 @@ describe('decisionStanding', () => {
     ).toBe('entry');
   });
 
-  it('[SUI-17] [CL-SUI-10] stands a case touched several times by its latest decision, in any order', () => {
+  it('[SUI-17] [CL-SUI-10] stands a case touched several times by the last decision given, whatever the instants', () => {
     const decisions = [
       decision('entry', MEASURED_START + 3),
       decision('measured_game_change', MEASURED_START + 9),
       decision('exit', MEASURED_START + 5),
     ];
-    expect(standingOf({ decisions })).toBe('measured_game_change');
-    expect(standingOf({ decisions: decisions.toReversed() })).toBe('measured_game_change');
+    expect(standingOf({ decisions })).toBe('exit');
+    expect(standingOf({ decisions: decisions.toReversed() })).toBe('entry');
   });
 
-  it('[SUI-17] [CL-SUI-10] counts an exit, then an entry, as the later of two decisions at one instant, in any order', () => {
+  it('[SUI-17] [CL-SUI-10] stands two decisions at one instant by the one given last, with no precedence of an effect', () => {
     const at = MEASURED_START + 1;
-    const exitAndEntry = [decision('entry', at), decision('exit', at)];
-    const entryAndChange = [decision('measured_game_change', at), decision('entry', at)];
-    expect(standingOf({ decisions: exitAndEntry })).toBe('exit');
-    expect(standingOf({ decisions: exitAndEntry.toReversed() })).toBe('exit');
-    expect(standingOf({ decisions: entryAndChange })).toBe('entry');
-    expect(standingOf({ decisions: entryAndChange.toReversed() })).toBe('entry');
+    const pairs = [
+      ['entry', 'exit'],
+      ['exit', 'entry'],
+      ['measured_game_change', 'entry'],
+      ['entry', 'measured_game_change'],
+    ] as const;
+    expect(
+      pairs.map((effects) => standingOf({ decisions: effects.map((item) => decision(item, at)) })),
+    ).toStrictEqual(['exit', 'entry', 'entry', 'measured_game_change']);
+  });
+
+  it('[SUI-17] [CL-SUI-10] stands a case by the decision recorded last, even when its instant is the earlier one', () => {
+    expect(
+      standingOf({
+        decisions: [decision('exit', MEASURED_START + 5), decision('entry', MEASURED_START + 3)],
+      }),
+    ).toBe('entry');
+    // Touched by the entry, then moved to a case whose game starts later: the exit that was
+    // recorded last stands the case although its instant is before tip-off.
+    expect(
+      standingOf({
+        decisions: [decision('entry', MEASURED_START), decision('exit', MEASURED_START - 1)],
+      }),
+    ).toBe('exit');
   });
 
   it('[SUI-17] [CL-DET-15] reclassifies a decision when a later measured game is established', () => {
@@ -236,7 +245,7 @@ describe('decisionStanding', () => {
     expect(standingOf({ decisions })).toBe('untouched');
   });
 
-  it('[SUI-17] [CL-SUI-10] stands any set of decisions without a replaced start by the latest one when it is after tip-off, untouched otherwise', () => {
+  it('[SUI-17] [CL-SUI-10] stands any list of decisions without a replaced start by the last one given when one is after tip-off, untouched otherwise', () => {
     const plain = fc.record({
       effect,
       decidedAt: fc.integer({ min: 0, max: 10_000 }),
@@ -244,37 +253,32 @@ describe('decisionStanding', () => {
     });
     fc.assert(
       fc.property(fc.array(plain, { size: 'medium' }), (decisions) => {
-        const latestAt = Math.max(...decisions.map(({ decidedAt }) => decidedAt));
-        const latest = new Set(
-          decisions.filter(({ decidedAt }) => decidedAt === latestAt).map((item) => item.effect),
+        const isTouchedCase = decisions.some(({ decidedAt }) => decidedAt >= MEASURED_START);
+        expect(standingOf({ decisions })).toBe(
+          isTouchedCase ? decisions.at(-1)?.effect : 'untouched',
         );
-        const expected =
-          latestAt >= MEASURED_START
-            ? (['exit', 'entry', 'measured_game_change'] as const).find((item) => latest.has(item))
-            : 'untouched';
-        expect(standingOf({ decisions })).toBe(expected ?? 'untouched');
       }),
     );
   });
 });
 
 describe('decisionStanding of a case whose measured game was changed', () => {
-  it('[SUI-17] [CL-SUI-03] stands a case changed after the replaced game started as a measured-game change, before the new game starts', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] stands a case changed after the replaced game started as a measured-game change, before the new game starts', () => {
     expect(changedStandingOf({ decisions: [CHANGE] })).toBe('measured_game_change');
   });
 
-  it('[SUI-17] [CL-SUI-03] leaves a case changed before the replaced game started untouched', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] leaves a case changed before the replaced game started untouched', () => {
     expect(changedStandingOf({ decisions: [EARLY_CHANGE] })).toBe('untouched');
   });
 
-  it('[SUI-17] [CL-SUI-03] counts a change made at the replaced game start, not one made just before it', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] counts a change made at the replaced game start, not one made just before it', () => {
     const atStart = decision('measured_game_change', REPLACED_START, REPLACED_START);
     const justBefore = decision('measured_game_change', REPLACED_START - 1, REPLACED_START);
     expect(changedStandingOf({ decisions: [atStart] })).toBe('measured_game_change');
     expect(changedStandingOf({ decisions: [justBefore] })).toBe('untouched');
   });
 
-  it('[SUI-17] [CL-SUI-03] leaves a change that replaced no known game untouched before the new game starts', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] leaves a change that replaced no known game untouched before the new game starts', () => {
     const noGame = decision('measured_game_change', CHANGED_AT, null);
     expect(changedStandingOf({ decisions: [noGame] })).toBe('untouched');
   });
@@ -288,7 +292,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     );
   });
 
-  it('[SUI-17] [CL-SUI-03] judges the replaced start whichever game is current, the expected one included', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] judges the replaced start whichever game is current, the expected one included', () => {
     const expectedOnly: TipOffGames = { measuredGameStartAt: null, expectedGameStartAt: NEW_START };
     expect(standingOf({ ...expectedOnly, decisions: [CHANGE] })).toBe('measured_game_change');
   });
@@ -309,7 +313,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     ).toBe('entry');
   });
 
-  it('[SUI-17] [CL-SUI-03] shows a changed case all of whose events were then dismissed before the new game as an exit', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] shows a changed case all of whose events were then dismissed before the new game as an exit', () => {
     const dismissedAt = CHANGED_AT + 2000;
     expect(changedStandingOf({ decisions: [CHANGE], allEventsDismissedAt: dismissedAt })).toBe(
       'exit',
@@ -333,7 +337,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     ).toStrictEqual(['exit', 'exit', 'exit']);
   });
 
-  it('[SUI-16] [SUI-17] [CL-SUI-03] [CL-SUI-10] [CL-DET-09] [CL-DET-15] stands any case by whether a decision touched it, its latest decision and its dismissal', () => {
+  it('[SUI-16] [SUI-17] [CL-SUI-03] [CL-SUI-19] [CL-SUI-10] [CL-DET-09] [CL-DET-15] stands any case by whether a decision touched it, its latest decision and its dismissal', () => {
     const anyDecision = fc.record({
       effect,
       decidedAt: instant,
@@ -352,7 +356,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     );
   });
 
-  it('[SUI-17] [CL-SUI-03] changes, by replaced starts, only an untouched standing into the latest effect and a removed one into an exit, and nothing by those of exits and entries', () => {
+  it('[SUI-17] [CL-SUI-03] [CL-SUI-19] changes, by replaced starts, only an untouched standing into the latest effect and a removed one into an exit, and nothing by those of exits and entries', () => {
     const plain = fc.record({ effect, decidedAt: instant, replacedGameStartAt: fc.constant(null) });
     const pairsArbitrary = fc.array(fc.tuple(plain, maybeInstant), { maxLength: 6 });
     fc.assert(

@@ -47,8 +47,9 @@ export type TableForecast = Readonly<{ state: 'frozen' | 'late'; forecast: Forec
  * A tracked case as the table reads it (SUI-06, SUI-17, SUI-24, CL-DET-09, CL-SUI-06): its
  * player and type, its creation instant, its expected game's last known scheduled start,
  * null while none is known, its measurement, its frozen or late forecast, null without one or
- * before the freeze, whether it is co-occurring, its decisions, and, when all of its events
- * are dismissed, the instant of the dismissal that left none of them undismissed.
+ * before the freeze, whether it is co-occurring, its decisions in their recording order, by
+ * identifier (CL-SUI-10), and, when all of its events are dismissed, the instant of the
+ * dismissal that left none of them undismissed.
  */
 export type TableTrackedCase = Readonly<{
   caseId: CaseId;
