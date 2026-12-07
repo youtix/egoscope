@@ -11,8 +11,10 @@ const BIRTHDAY = "Player's birthday";
 const FORMER_TEAM = 'Game against a former team';
 const CALENDAR_DERIVED_TYPES = [BIRTHDAY, FORMER_TEAM];
 const CALENDAR_MARK = 'derived from the calendar';
-// The first seeded proposal that research can look for, in the order of the screen (TAX-10),
-// the two before it being derived from the calendar, and its sheet.
+// The first seeded proposal in the order of the screen (TAX-10), a type that research can look
+// for, the two calendar-derived ones coming right after it, and its sheet. Since it comes
+// first, this journey does not show that the link passes over a calendar-derived proposal:
+// the unit tests of the Types screen do.
 const FIRST_RESEARCH_PROPOSAL = 'Death of a loved one';
 const FIRST_RESEARCH_SHEET = '/types/bereavement';
 

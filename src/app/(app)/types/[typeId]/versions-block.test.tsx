@@ -565,6 +565,11 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
   it.each<[string, () => unknown, string]>([
     ['the content of a change still closed', async () => addSubstantiveChange(), MEDIA_STORM],
     ['no change recorded yet', () => undefined, MEDIA_STORM],
+    [
+      'a change that touched no field, with no content to show',
+      async () => addChanges(changeAt(2, { reason: 'Saved without a change.' })),
+      MEDIA_STORM,
+    ],
     ['a proposal with its link to validate it', async () => addTattooReveal(), TATTOO_REVEAL],
     ['a rejected proposal', async () => addTattooReveal(REJECTED), TATTOO_REVEAL],
     [

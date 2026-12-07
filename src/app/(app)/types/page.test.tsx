@@ -34,8 +34,10 @@ const CANDIDATE_TYPES = [
   'Racist abuse',
   'Approaching a positive historic record',
 ];
-// The first of them that research can look for, the two before it being derived from the
-// calendar: its sheet is where the screen sends the owner to validate a first type (IHM-55).
+// The first of them, a type that research can look for, the two calendar-derived ones coming
+// right after it: its sheet is where the screen sends the owner to validate a first type
+// (IHM-55). Since it comes first, this test does not show that the link passes over a
+// calendar-derived proposal: types-by-status.test.tsx does.
 const FIRST_RESEARCH_PROPOSAL = { name: 'Death of a loved one', sheet: '/types/bereavement' };
 
 /** A device with an open session. */
