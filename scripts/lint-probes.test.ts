@@ -9,7 +9,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createProbes, PROBE_PATHS, PROBE_TIMEOUT_MS } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const ROOT = path.join(import.meta.dirname, '..');
 // A file of the copied src/ that a caller lints itself, as eslint-format-rule.test.ts does. It
