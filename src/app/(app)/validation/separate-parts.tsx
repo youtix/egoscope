@@ -75,28 +75,34 @@ export function SeparateParts({
           minTrackedCasesForAssessment={minTrackedCasesForAssessment}
         />
       </Group>
-      <DefinitionList
-        items={[
-          {
-            term: sentence('tracking.recordedAfterTipOff'),
-            details: formatCount(counts.recordedAfterTipOff),
-          },
-          { term: label('CaseStatus', 'excluded'), details: formatCount(counts.excluded) },
-          {
-            term: label('CaseStatus', 'not_measurable'),
-            details: formatCount(counts.notMeasurable),
-          },
-          { term: label('CaseStatus', 'awaiting_game'), details: formatCount(counts.awaitingGame) },
-          {
-            term: sentence('tracking.provisionalGapCases'),
-            details: formatCount(row.provisionalGapCount),
-          },
-        ]}
-      />
-      <p className="flex flex-wrap items-baseline gap-x-2">
-        <GlossaryTerm term="coOccurringCase" plain={plain} />
-        <span className="tabular-nums">{formatCount(row.coOccurringCount)}</span>
-      </p>
+      {/* A rule sets the counts below apart from the late-forecast part, to read under "Counted apart". */}
+      <div className="flex flex-col gap-2 border-t border-line pt-2">
+        <DefinitionList
+          items={[
+            {
+              term: sentence('tracking.recordedAfterTipOff'),
+              details: formatCount(counts.recordedAfterTipOff),
+            },
+            { term: label('CaseStatus', 'excluded'), details: formatCount(counts.excluded) },
+            {
+              term: label('CaseStatus', 'not_measurable'),
+              details: formatCount(counts.notMeasurable),
+            },
+            {
+              term: label('CaseStatus', 'awaiting_game'),
+              details: formatCount(counts.awaitingGame),
+            },
+            {
+              term: sentence('tracking.provisionalGapCases'),
+              details: formatCount(row.provisionalGapCount),
+            },
+          ]}
+        />
+        <p className="flex flex-wrap items-baseline gap-x-2">
+          <GlossaryTerm term="coOccurringCase" plain={plain} />
+          <span className="tabular-nums">{formatCount(row.coOccurringCount)}</span>
+        </p>
+      </div>
       <Group level="h4" title={sentence('tracking.afterTipOff')}>
         <DefinitionList
           items={[

@@ -244,7 +244,7 @@ describe('SeparateParts', () => {
   });
 
   it('[SUI-25] [CL-SUI-08] [CL-SUI-15] [SEN-39] shows the late-forecast cases with the figures of a testing set and their own assessment, under the minimum here', () => {
-    render(<SeparateParts row={MIXED} plain={false} {...DISPLAY} />);
+    render(<SeparateParts row={MIXED} plain {...DISPLAY} />);
 
     const late = region('Late forecast');
     expect(region('Assessment', late)).toHaveTextContent(
@@ -271,14 +271,20 @@ describe('SeparateParts', () => {
   it('[IHM-15] [CL-IHM-26] opens the definitions of the terms it shows first, and leaves plain those that the testing set defined above it', () => {
     render(<SeparateParts row={MIXED} plain={false} {...DISPLAY} />);
 
+    // The testing set of MIXED shows the assessment, the categories and, beside its historical
+    // case, the range, but no mean gap of tracked cases: the late part defines the tracked case.
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Late forecast',
+      'Tracked case',
+      'Co-occurring',
+    ]);
     expect(screen.getByRole('button', { name: 'Late forecast' })).toHaveAttribute(
       'popovertarget',
       screen.getByText(definition('lateForecast').text).id,
     );
-    expect(screen.getByRole('button', { name: 'Co-occurring' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Assessment' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Category' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Range' })).not.toBeInTheDocument();
+    expect(
+      within(region('Late forecast')).getByRole('button', { name: 'Tracked case' }),
+    ).toHaveAttribute('popovertarget', screen.getByText(definition('trackedCase').text).id);
   });
 
   it('[IHM-15] [CL-IHM-26] writes every term plain when the row is not the first on the screen', () => {
