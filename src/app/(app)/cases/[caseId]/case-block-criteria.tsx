@@ -30,6 +30,12 @@ const OPPONENT_RECORD = z.object({
 
 type Values = CaseCriterion['triggeringValues'];
 
+/** The names of the other types of a co-occurring case: as its criterion recorded them, and now (SEN-06). */
+export type CoOccurringTypes = Readonly<{
+  recorded: readonly string[];
+  current: readonly string[];
+}>;
+
 /** The calculated stakes of a play-in game or a playoff game (SEN-14, CL-STA-18). */
 function stakesOf(values: Values): string {
   const stakes = CALCULATED_STAKES.parse(values);
@@ -158,18 +164,19 @@ export function CaseCriteria({
 /**
  * The review flags of a case, then its mentions, "uncertain precedence" for a reference
  * instant shifted for an uncertain precedence and "co-occurring" for a case that shares
- * its game with a case of another type, then the statement that the source reports no
- * ejections, always beside the flags (SEN-06, SEN-16, SEN-44, CL-SEN-07, CL-SEN-11,
- * CL-SEN-12).
+ * its game with a case of another type, whatever the parameter that makes it doubtful,
+ * with those types, then the statement that the source reports no ejections, always
+ * beside the flags (SEN-06, SEN-16, SEN-44, CL-SEN-06, CL-SEN-07, CL-SEN-11, CL-SEN-12).
  */
-export function CaseFlags({ detail }: Readonly<{ detail: CaseDetail }>): ReactNode {
+export function CaseFlags({
+  detail,
+  coOccurringTypes,
+}: Readonly<{ detail: CaseDetail; coOccurringTypes: readonly string[] }>): ReactNode {
   const mentions = [
     ...(detail.referenceInstantOrigin === 'uncertain_precedence_shift'
       ? [sentence('sensitivity.uncertainPrecedence')]
       : []),
-    ...(detail.criteria.some(({ criterion }) => criterion === 'co_occurring')
-      ? [sentence('sensitivity.coOccurringMention')]
-      : []),
+    ...(detail.isCoOccurring ? [sentence('sensitivity.coOccurringMention')] : []),
   ];
   const flags = new Set(detail.reviewFlags.map(({ flag }) => label('ReviewFlag', flag)));
   const badges = [...flags, ...mentions];
@@ -184,6 +191,9 @@ export function CaseFlags({ detail }: Readonly<{ detail: CaseDetail }>): ReactNo
           ))}
         </ul>
       )}
+      {coOccurringTypes.map((type) => (
+        <p key={type}>{sentence('sensitivity.coOccurringValues', { type })}</p>
+      ))}
       <p className="text-ink-muted">{sentence('sensitivity.noEjectionReported')}</p>
     </NamedCard>
   );

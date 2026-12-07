@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { toIsoDate } from './calendar-date';
 import {
   formatDate,
+  formatDayAndMonth,
   formatGameTime,
   formatInstant,
   formatZoneName,
@@ -148,6 +149,24 @@ describe('formatDate', () => {
     vi.spyOn(Temporal.PlainDate.prototype, 'dayOfWeek', 'get').mockReturnValue(8);
 
     expect(() => formatDate(day('2026-11-18'), 'short')).toThrow('No name at position 8.');
+  });
+});
+
+describe('formatDayAndMonth', () => {
+  it.each([
+    [1, 5, '5 January'],
+    [2, 29, '29 February'],
+    [10, 26, '26 October'],
+    [12, 31, '31 December'],
+  ])(
+    '[CL-JOU-16] [CL-VUE-15] shows month %i, day %i, as "%s", the way a birthday is recorded, without a year',
+    (month, dayOfMonth, shown) => {
+      expect(formatDayAndMonth(month, dayOfMonth)).toBe(shown);
+    },
+  );
+
+  it('refuses a month that the calendar does not have', () => {
+    expect(() => formatDayAndMonth(13, 1)).toThrow('No name at position 13.');
   });
 });
 

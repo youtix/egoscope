@@ -1,12 +1,17 @@
 import { paths } from '@/lib/navigation';
-import { formatDate, formatInstant } from '@/lib/time';
+import { formatDate, formatDayAndMonth, formatGameTime, formatInstant } from '@/lib/time';
 import { Badge, Card, GlossaryTerm, TextLink } from '@/lib/ui';
 import { definition, label, sentence } from '@/lib/wording';
 
 import { factOf, Facts, Part, TermHeading } from './case-block-facts';
 
 import type { Fact } from './case-block-facts';
-import type { CaseEventDetail, CaseEventSource } from '@/lib/sensitivity';
+import type {
+  CaseEventDetail,
+  CaseEventSource,
+  DerivationBasis,
+  DerivedGame,
+} from '@/lib/sensitivity';
 import type { ReactNode } from 'react';
 
 type Indication = Readonly<{ value: string; origin: string | null }>;
@@ -35,15 +40,56 @@ function SourceItem({ source }: Readonly<{ source: CaseEventSource }>): ReactNod
   );
 }
 
+/** Why the calendar derived the game: his recorded birthday, or his last game for the former team (CL-VUE-15, CL-TAX-18). */
+function basisOf(basis: DerivationBasis): string {
+  if (basis.kind === 'birthday') {
+    return sentence('sensitivity.birthdayBasis', {
+      date: formatDayAndMonth(basis.month, basis.day),
+    });
+  }
+  const { formerTeam, departureDay } = basis;
+  const date = formatDate(departureDay, 'full');
+  return formerTeam === null
+    ? sentence('sensitivity.formerTeamBasisUnnamed', { date })
+    : sentence('sensitivity.formerTeamBasis', {
+        location: formerTeam.location,
+        name: formerTeam.name,
+        date,
+      });
+}
+
+/**
+ * The game a calendar-derived event is derived from, in place of its sources: its date
+ * and tip-off, its two teams when their names are stored, and the basis of the
+ * derivation when the stored data still gives it (CL-VUE-15).
+ */
+function derivedGameLines(game: DerivedGame, zone: string): readonly string[] {
+  const { teams, basis } = game;
+  return [
+    label('EventOrigin', 'calendar'),
+    formatGameTime(game, zone, 'full'),
+    ...(teams === null
+      ? []
+      : [
+          sentence('sensitivity.gameTeams', {
+            awayLocation: teams.away.location,
+            awayName: teams.away.name,
+            homeLocation: teams.home.location,
+            homeName: teams.home.name,
+          }),
+        ]),
+    ...(basis === null ? [] : [basisOf(basis)]),
+  ];
+}
+
 /**
  * Where the event comes from: its sources with their links, or for a calendar-derived
  * event the game it is derived from, which takes their place (VUE-04, CL-VUE-15).
  */
-function origins(event: CaseEventDetail): readonly Fact[] {
+function origins(event: CaseEventDetail, zone: string): readonly Fact[] {
   const term = sentence('sensitivity.sources');
   if (event.derivedGame !== null) {
-    const day = formatDate(event.derivedGame.gameDay, 'full');
-    const details = [label('EventOrigin', 'calendar'), day].map((line) => (
+    const details = derivedGameLines(event.derivedGame, zone).map((line) => (
       <span key={line}>{line}</span>
     ));
     return [{ key: 'sources', term, details }];
@@ -71,7 +117,7 @@ function eventFacts(event: CaseEventDetail, zone: string): readonly Fact[] {
     origin === null ? null : label('ContextIndicationOrigin', origin);
   return [
     ...referenceDateOf(event, zone),
-    ...origins(event),
+    ...origins(event, zone),
     ...factOf(
       { key: 'injury', term: sentence('sensitivity.returnFromInjury') },
       event.injuryReturn,

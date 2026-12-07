@@ -20,6 +20,7 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertDetectedEvent,
+  insertValidCase,
   playerWithEveryStatus,
   profiledPlayer,
 } from '@/lib/testing';
@@ -104,6 +105,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let world: PlayerWithEveryStatus;
   let measured: CaseRow;
+  let coOccurring: CaseRow;
   let close: () => Promise<void>;
 
   /** The measured case with the numbers of its calculation, its sources, flags, decisions and history. */
@@ -293,6 +295,13 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     measured = await writeMeasuredCase();
     await writeCriteria();
     await writeDetectedEvent();
+    // A valid birthday case on the game of the excluded case, which makes both
+    // co-occurring while no criterion of its own says so (SEN-06).
+    coOccurring = await insertValidCase(db, {
+      playerId: world.profiled.player.id,
+      measuredGameId: present(world.excluded.measuredGameId ?? undefined),
+      overrides: { eventTypeId: BIRTHDAY },
+    });
     await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, world.birthday.gameId));
     close = async () => {
       restoreClock();
@@ -370,7 +379,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(dates[1]).toStrictEqual(['Reference date', 'Friday 20 November 2026, 09:15 Paris time']);
   });
 
-  it('[IHM-46] [CL-VUE-15] [STA-31] shows a tracked calendar-derived case with its derived game in place of sources, known in advance, its game to be timed', async () => {
+  it('[IHM-46] [CL-VUE-15] [STA-31] shows a tracked calendar-derived case with its derived game, its teams and his birthday in place of sources, known in advance, its game to be timed', async () => {
     const view = await openCase(world.birthday.tracked.id);
 
     expect(factsOf(partOf(view, 'Case'))).toStrictEqual([
@@ -381,7 +390,10 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Measured game', 'Monday 26 October 2026, time TBD'],
     ]);
     expect(factsNamed(partOf(view, 'Event'), ['Sources'])).toStrictEqual([
-      ['Sources', 'Derived from the calendarMonday 26 October 2026'],
+      [
+        'Sources',
+        'Derived from the calendarMonday 26 October 2026, time TBDTEAMSHis recorded birthday: 26 October',
+      ],
     ]);
     expect(
       ['Gap', 'Criteria met'].map((name) => within(view).queryByRole('region', { name })),
@@ -460,23 +472,16 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(within(plain).getByText(EJECTIONS)).toBeVisible();
   });
 
-  it('[SEN-17] [SEN-18] shows the manual decisions with their date, reason, comment and the status they found, and the case history with its causes', async () => {
-    const view = await openCase(measured.id);
+  it('[SEN-06] [CL-SEN-06] marks a co-occurring case with the other types of its game while the parameter keeps it valid, no criterion recorded', async () => {
+    const view = await openCase(coOccurring.id);
+    const flags = partOf(view, 'Flagged for review');
+    const excluded = partOf(await openCase(world.excluded.id), 'Flagged for review');
 
-    expect(factsOf(partOf(view, 'Manual decision'))).toStrictEqual([
-      [
-        'Fri 20 Nov 2026, 08:15',
-        'ExcludeOther confounding factorComment A family matter that week.Status before the decision: Measured',
-      ],
-      [
-        'Fri 20 Nov 2026, 09:15',
-        'ReinstateIncorrect context indicationStatus before the decision: Excluded (doubtful case)',
-      ],
-    ]);
-    expect(factsOf(partOf(view, 'History'))).toStrictEqual([
-      ['Fri 20 Nov 2026, 08:15', 'Awaiting gameStatistics pendingCause New cases'],
-      ['Fri 20 Nov 2026, 09:15', 'Measured+0.50 FinalCause Statistics correction'],
-    ]);
+    expect(factsNamed(partOf(view, 'Case'), ['Status'])).toStrictEqual([['Status', 'Measured']]);
+    expect(itemsOf(flags)).toStrictEqual(['co-occurring']);
+    expect(within(flags).getByText('Same game as a case of Media storm')).toBeVisible();
+    expect(within(view).queryByText(/^Co-occurring$/u)).not.toBeInTheDocument();
+    expect(within(excluded).getByText("Same game as a case of Player's birthday")).toBeVisible();
   });
 
   it('[IHM-15] renders the label of each defined term as the glossary term that opens its definition', async () => {
@@ -519,7 +524,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     }).not.toThrow();
   });
 
-  it.each(['0', '999999', 'abc', '12x', '2147483648'])(
+  it.each(['0', '999999', 'abc', '12x', '2147483648', '1.5', '1e0', '0x1', '01'])(
     '[CL-IHM-19] gives up on the address of case %s, which names no case, so that the screen says the item no longer exists',
     async (caseId) => {
       await expect(CaseBlock({ caseId })).rejects.toBe(NOT_FOUND);

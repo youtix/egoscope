@@ -16,6 +16,7 @@ import { CaseEvents } from './case-block-events';
 import { factOf, Facts, Part } from './case-block-facts';
 import { CaseDecisions, CaseHistory } from './case-block-records';
 
+import type { CoOccurringTypes } from './case-block-criteria';
 import type { Fact } from './case-block-facts';
 import type { Database } from '@/lib/db';
 import type { CaseDetail, MeasuredGame } from '@/lib/sensitivity';
@@ -49,15 +50,27 @@ async function caseOf(db: Database, segment: string): Promise<CaseDetail | null>
   return CASE_NUMBER.test(segment) && id <= LARGEST_IDENTIFIER ? getCase(db, id) : null;
 }
 
-/** The names of the other types whose cases share the case's game, when it is co-occurring (SEN-06). */
-async function coOccurringTypesOf(db: Database, detail: CaseDetail): Promise<readonly string[]> {
+/** The sheet names of the types `ids`, a type that no longer resolves left out (SEN-06). */
+async function typeNamesOf(db: Database, ids: readonly string[]): Promise<readonly string[]> {
+  const types = await Promise.all(ids.map(async (id) => getType(db, id)));
+  return types.filter((type) => type !== null).map((type) => type.sheet.name);
+}
+
+/**
+ * The names of the other types whose cases share the case's game (SEN-06, CL-SEN-06): as
+ * its co-occurring criterion recorded them when it was met, and as the cases stand now,
+ * whatever the parameter that makes a co-occurring case doubtful.
+ */
+async function coOccurringTypesOf(db: Database, detail: CaseDetail): Promise<CoOccurringTypes> {
   const criterion = detail.criteria.find(({ criterion: name }) => name === 'co_occurring');
-  const ids =
+  const recorded =
     criterion === undefined
       ? []
       : CO_OCCURRING.parse(criterion.triggeringValues).coOccurringTypeIds;
-  const types = await Promise.all(ids.map(async (id) => getType(db, id)));
-  return types.filter((type) => type !== null).map((type) => type.sheet.name);
+  return {
+    recorded: await typeNamesOf(db, recorded),
+    current: await typeNamesOf(db, detail.coOccurringTypeIds),
+  };
 }
 
 /** The measured game in full, with its US date when it differs, and its opponent when his line names his team (CL-IHM-04, CL-IHM-07). */
@@ -139,8 +152,8 @@ export async function CaseBlock({ caseId }: Readonly<{ caseId: string }>): Promi
       </Part>
       <CaseEvents events={detail.events} zone={zone} />
       <CaseCalculation detail={detail} />
-      <CaseCriteria detail={detail} coOccurringTypes={coOccurringTypes} />
-      <CaseFlags detail={detail} />
+      <CaseCriteria detail={detail} coOccurringTypes={coOccurringTypes.recorded} />
+      <CaseFlags detail={detail} coOccurringTypes={coOccurringTypes.current} />
       <CaseDecisions decisions={detail.decisions} zone={zone} />
       {/* --- Slot: the decision form, to exclude or reinstate the case with a reason of the
           closed list and its comment (SEN-17, IHM-25), which its own task adds --- */}

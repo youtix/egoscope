@@ -9,8 +9,12 @@ import {
   eventSources,
 } from '@/lib/db';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
   insertHistoricalEvent,
+  insertValidCase,
+  MEDIA_STORM,
   playerWithEveryStatus,
   profiledPlayer,
 } from '@/lib/testing';
@@ -110,7 +114,7 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[SEN-02] [IHM-25] gives a calendar-derived case its derived game', async () => {
+  it('[SEN-02] [IHM-25] [CL-VUE-15] gives a calendar-derived case its derived game and the birthday it was derived from', async () => {
     const { birthday } = world;
 
     await expect(getCase(db, birthday.tracked.id)).resolves.toMatchObject({
@@ -120,7 +124,11 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           id: birthday.event.id,
           origin: 'calendar',
           sources: [],
-          derivedGame: { id: birthday.gameId, gameDay: '2026-10-26' },
+          derivedGame: {
+            id: birthday.gameId,
+            gameDay: '2026-10-26',
+            basis: { kind: 'birthday', month: 10, day: 26 },
+          },
         },
       ],
     });
@@ -315,6 +323,49 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         condition: null,
         triggeringValues: { coOccurringTypeIds: ['media-storm', 'trade-rumor'] },
       },
+    ]);
+  });
+
+  it('[SEN-06] [CL-SEN-06] [CL-SEN-29] marks co-occurring the cases of his that share a game with a validated type, whatever their state and the parameter', async () => {
+    const { excluded, profiled, notMeasurable } = world;
+    const playerId = profiled.player.id;
+    const measuredGameId = present(excluded.measuredGameId ?? undefined);
+    const withdrawn = await insertEventType(db, {
+      id: 'withdrawn-rumor',
+      name: 'Withdrawn rumor',
+      status: 'withdrawn',
+    });
+    const birthdayCase = await insertValidCase(db, {
+      playerId,
+      measuredGameId,
+      overrides: { eventTypeId: BIRTHDAY },
+    });
+    const withdrawnCase = await insertValidCase(db, {
+      playerId,
+      measuredGameId,
+      overrides: { eventTypeId: withdrawn.id },
+    });
+    const ids = [excluded.id, birthdayCase.id, withdrawnCase.id, notMeasurable.id];
+    const otherGame = present(profiled.cases[0]).id;
+
+    const details = await Promise.all(
+      [...ids, otherGame].map(async (caseId) => getCase(db, caseId)),
+    );
+
+    expect(
+      details.map((detail) => ({
+        isCoOccurring: detail?.isCoOccurring,
+        types: detail?.coOccurringTypeIds,
+      })),
+    ).toStrictEqual([
+      { isCoOccurring: true, types: [BIRTHDAY] },
+      { isCoOccurring: true, types: [MEDIA_STORM] },
+      { isCoOccurring: true, types: [BIRTHDAY, MEDIA_STORM] },
+      { isCoOccurring: false, types: [] },
+      { isCoOccurring: false, types: [] },
+    ]);
+    expect(details[0]?.criteria.map(({ criterion }) => criterion)).toStrictEqual([
+      'unusual_stakes',
     ]);
   });
 

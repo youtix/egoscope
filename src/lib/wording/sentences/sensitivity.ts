@@ -132,6 +132,13 @@ export const sensitivitySentences = {
   previousOpponentRecordValues:
     "The opponent's final record last season: {w} {w|win|wins}, {l} {l|loss|losses}",
   coOccurringValues: 'Same game as a case of {type}',
+  // The game a calendar-derived event is derived from, in place of its sources: its two
+  // teams by their full names, and the basis of the derivation, his recorded birthday or
+  // his last game for the former team, named when its name is stored (CL-VUE-15)
+  gameTeams: '{awayLocation} {awayName} at {homeLocation} {homeName}',
+  birthdayBasis: 'His recorded birthday: {date}',
+  formerTeamBasis: 'His last game for {location} {name}: {date}',
+  formerTeamBasisUnnamed: 'His last game for his former team: {date}',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

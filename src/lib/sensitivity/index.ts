@@ -90,6 +90,7 @@ export type {
   CaseFlag,
   CaseHistoryItem,
 } from './case-detail';
+export type { DerivationBasis, DerivedGame, GameTeams } from './derived-game';
 export type {
   CalculationValues,
   CaseStatusReason,
