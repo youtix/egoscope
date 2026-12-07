@@ -19,7 +19,7 @@ export { checkText, textLength } from './text-rules';
 export type { TextRuleBreach } from './text-rules';
 
 // pasted-text-size.ts
-export { checkPastedTextSize } from './pasted-text-size';
+export { checkPastedTextSize, pastedTextMegabytes } from './pasted-text-size';
 export type { PastedTextSizeResult } from './pasted-text-size';
 
 // --- research-prompt/ ------------------------------------------------------------
