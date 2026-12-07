@@ -107,6 +107,18 @@ Route (app)
 const WARNED = `${HEAD}${TRACING_WARNINGS}${TAIL}`;
 // The same build without the two warnings, where the known one of instrumentation stays.
 const CLEAN = `${HEAD}${TAIL}`;
+// The build of a first cure, which wrote out the paths of the manifests and of the template
+// folder but still read the journal through the migrations folder of `migrationConfig()`:
+// one warning of whole-project tracing is left.
+const LEFT = './src/lib/db/test-database.ts:122:64';
+const ONE_WARNING = `${HEAD.replace('encountered 3 warnings', 'encountered 2 warnings')}${LEFT}
+Warning: Dynamic filesystem access causes tracing of the whole project
+  121 |   ];
+> 122 |   const contents = await Promise.all(files.map(async (file) => readFile(file)));
+      |                                                                ^^^^^^^^^^^^^^
+  123 |   const hash = createHash(HASH);
+
+${ADVICE}${IMPORT_TRACES}${TAIL}`;
 
 type StandIn = Readonly<{ folder: string; env: NodeJS.ProcessEnv }>;
 
@@ -173,6 +185,14 @@ describe('wholeProjectTraces', () => {
     expect(wholeProjectTraces(WARNED.replaceAll('\n', '\r\n'))).toStrictEqual([FIRST, SECOND]);
   });
 
+  it('finds a warning of the family whatever the title says before the phrase', () => {
+    expect(
+      wholeProjectTraces(
+        './x.ts:1:1\nWarning: Dynamic require causes tracing of the whole project\n',
+      ),
+    ).toStrictEqual(['./x.ts:1:1']);
+  });
+
   it('says so when the build printed nothing before the title', () => {
     expect(
       wholeProjectTraces(
@@ -196,6 +216,17 @@ describe('the build guard', { timeout: TIMEOUT_MS }, () => {
       status: 1,
       stdout: '',
       stderr: `${WARNED}${CLOSING}`,
+    });
+  });
+
+  it('fails a build that printed a single warning, with its location', () => {
+    expect(guard(printing([ONE_WARNING], 'stdout', 0))).toStrictEqual({
+      status: 1,
+      stdout: ONE_WARNING,
+      stderr:
+        `✖ next build: 1 × "causes tracing of the whole project", at ${LEFT}. ` +
+        "Scope the path to its folder, or keep the code that only tests need out of the app's " +
+        'server code; the import trace above each warning leads to the file that loads it.\n',
     });
   });
 
@@ -235,15 +266,18 @@ describe('the build guard', { timeout: TIMEOUT_MS }, () => {
     );
   });
 
-  it('passes a termination signal on to the build, then exits with 1', async () => {
-    const next = standIn(["printf 'started\\n'", 'exec sleep 30']);
-    const child = spawn('bun', [GUARD], { env: next.env });
-    await once(child.stdout, 'data');
+  it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
+    'passes %s on to the build, then exits with 1',
+    async (signal) => {
+      const next = standIn(["printf 'started\\n'", 'exec sleep 30']);
+      const child = spawn('bun', [GUARD], { env: next.env });
+      await once(child.stdout, 'data');
 
-    child.kill('SIGTERM');
-    // The status and the signal of the guard: a guard that the signal stopped has no status.
-    const closed: unknown[] = await once(child, 'close');
+      child.kill(signal);
+      // The status and the signal of the guard: a guard that the signal stopped has no status.
+      const closed: unknown[] = await once(child, 'close');
 
-    expect(closed).toStrictEqual([1, null]);
-  });
+      expect(closed).toStrictEqual([1, null]);
+    },
+  );
 });

@@ -116,7 +116,9 @@ export async function templateKey(): Promise<string> {
   // project root. Each call reads a path written out in full, segment by segment from the
   // project root, so that the build traces these three files alone: a path that the build
   // cannot work out, such as one passed through a variable or built on the migrations
-  // folder of `config`, makes it trace the whole project.
+  // folder of `config`, makes it trace the whole project. `MIGRATIONS_FOLDER` of
+  // `migrations.ts` names the same folder `drizzle`, whose migrations the key reads below:
+  // whoever moves that folder changes both.
   const pgliteManifest = readFile(
     path.join(process.cwd(), 'node_modules', '@electric-sql', 'pglite', 'package.json'),
   );
