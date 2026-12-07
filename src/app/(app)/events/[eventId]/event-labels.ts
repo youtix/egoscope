@@ -2,7 +2,7 @@
 // (section 4.1), as `@/lib/wording` holds them (IHM-15, IHM-67).
 import { definition, sentence } from '@/lib/wording';
 
-import type { CorrectionEntry } from './queries';
+import type { CorrectionEntry, DerivedGame } from './queries';
 import type { ContextIndicationOrigin, EventRow } from '@/lib/events';
 
 /** The glossary's EventOrigin labels. */
@@ -38,6 +38,13 @@ export const INDICATION_ORIGIN_LABELS: Readonly<Record<ContextIndicationOrigin, 
   classification: sentence('interface.indicationOriginClassification'),
   user: sentence('interface.indicationOriginUser'),
 };
+
+/** The glossary's GameVenue labels. */
+export const VENUE_LABELS: Readonly<Record<NonNullable<DerivedGame['opponent']>['venue'], string>> =
+  {
+    home: sentence('interface.venueHome'),
+    away: sentence('interface.venueAway'),
+  };
 
 /** An action that DET-52 traces, as against a field that a correction changes. */
 type TracedAction = Extract<

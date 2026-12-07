@@ -2,7 +2,12 @@ import { formatDate, formatGameTime, formatInstant } from '@/lib/time';
 import { DefinitionList, TextLink } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
-import { INDICATION_LABELS, INDICATION_ORIGIN_LABELS, PRECISION_LABELS } from './event-labels';
+import {
+  INDICATION_LABELS,
+  INDICATION_ORIGIN_LABELS,
+  PRECISION_LABELS,
+  VENUE_LABELS,
+} from './event-labels';
 
 import type { DerivedGame } from './queries';
 import type {
@@ -114,10 +119,7 @@ export function derivedGameFacts(
     const { venue, team } = game.opponent;
     items.push(
       { term: sentence('interface.opponent'), details: sentence('interface.teamName', team) },
-      {
-        term: sentence('interface.homeOrAway'),
-        details: sentence(venue === 'home' ? 'interface.venueHome' : 'interface.venueAway'),
-      },
+      { term: sentence('interface.homeOrAway'), details: VENUE_LABELS[venue] },
     );
   }
   if (basis !== null) {
