@@ -12,6 +12,7 @@ import {
   LOCK_2,
   lockFolder,
   narrowCommands,
+  QUEUE,
   queueFiles,
   SCRIPT,
   start,
@@ -297,6 +298,24 @@ describe('with-lock', { timeout: 30_000 }, () => {
     expect(stopped.code).toBe(143);
     expect(existsSync(ran)).toBe(false);
     expect(queueFiles(folder)).toStrictEqual([]);
+  });
+
+  it('still sees the run ahead in line beside an entry of the line that it cannot read', async () => {
+    const folder = lockFolder();
+    const holder = start(whole('exec cat'), folder);
+    await untilHeld(folder);
+    const first = start(whole('true', 'first'), folder);
+    await untilWaiting(first);
+    // Reading a folder fails as reading a ticket deleted after the listing does.
+    mkdirSync(path.join(folder, QUEUE, `${String(process.pid)}-0.json`));
+    const second = start(whole('true', 'second'), folder);
+    await untilWaiting(second);
+    const message = second.stderr();
+    holder.child.stdin.end();
+    await Promise.all([holder.outcome, first.outcome, second.outcome]);
+
+    expect(message).toContain('; number 2 in line, ');
+    expect(message).toContain('the run ahead in line, "sh -c true sh first" in ');
   });
 
   it('writes the holder record to a file of its own, renamed over the record, and leaves no such file', async () => {
