@@ -1,0 +1,94 @@
+{
+  "criticism": {
+    "results": [
+      {
+        "article_id": "criticism",
+        "players": [
+          {
+            "player_id": "player-a",
+            "validated_type_facts": [
+              {
+                "event_type": "public-humiliation",
+                "detection_confidence": 85,
+                "description": "An opposing coach publicly calls player A overrated; a national outlet reports it.",
+                "novelty": "new_fact",
+                "player_event_id": null,
+                "timing_hint": null,
+                "context": {
+                  "injury_return": "unknown",
+                  "game_stakes": "unknown"
+                },
+                "justification": "A coach belittles the player by name in public."
+              }
+            ],
+            "known_entry_facts": [],
+            "new_type_facts": [],
+            "calendar_facts": []
+          }
+        ]
+      }
+    ]
+  },
+  "criticism-then-40-points": {
+    "results": [
+      {
+        "article_id": "criticism-then-40-points",
+        "players": [
+          {
+            "player_id": "player-a",
+            "validated_type_facts": [
+              {
+                "event_type": "public-humiliation",
+                "detection_confidence": 85,
+                "description": "An opposing coach publicly calls player A overrated; a national outlet reports it.",
+                "novelty": "new_fact",
+                "player_event_id": null,
+                "timing_hint": null,
+                "context": {
+                  "injury_return": "unknown",
+                  "game_stakes": "unknown"
+                },
+                "justification": "A coach belittles the player by name in public."
+              }
+            ],
+            "known_entry_facts": [],
+            "new_type_facts": [],
+            "calendar_facts": []
+          }
+        ]
+      }
+    ]
+  },
+  "team-criticism": {
+    "results": [
+      {
+        "article_id": "team-criticism",
+        "players": [
+          {
+            "player_id": "player-b",
+            "validated_type_facts": [],
+            "known_entry_facts": [],
+            "new_type_facts": [],
+            "calendar_facts": []
+          }
+        ]
+      }
+    ]
+  },
+  "game-recap": {
+    "results": [
+      {
+        "article_id": "game-recap",
+        "players": [
+          {
+            "player_id": "player-b",
+            "validated_type_facts": [],
+            "known_entry_facts": [],
+            "new_type_facts": [],
+            "calendar_facts": []
+          }
+        ]
+      }
+    ]
+  }
+}
