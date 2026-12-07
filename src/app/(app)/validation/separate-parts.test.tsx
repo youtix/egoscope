@@ -119,10 +119,14 @@ const HISTORICAL_CASE: TableHistoricalCase = {
   normalizedGap: 0.4,
 };
 
-/** The overall row of `trackedCases` and `regroupingExits`, as the engine computes it. */
+/**
+ * The overall row of `trackedCases`, `regroupingExits` and `historicalCases`, as the engine
+ * computes it.
+ */
 function overallRow(
   trackedCases: readonly TableTrackedCase[],
   regroupingExits: readonly RegroupingExit[] = [],
+  historicalCases: readonly TableHistoricalCase[] = [HISTORICAL_CASE],
 ): ValidationRow {
   const [overall] = validationRows(
     {
@@ -130,7 +134,7 @@ function overallRow(
       players: [{ playerId: PLAYER, status: 'active' }],
       trackedCases,
       regroupingExits,
-      historicalCases: [HISTORICAL_CASE],
+      historicalCases,
     },
     PARAMS,
   );
@@ -303,6 +307,87 @@ describe('SeparateParts', () => {
       ['H5', 'Category'],
       ['H4', 'After tip-off'],
     ]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] defines the range in the late-forecast part and not again at a later post-tip-off gap', () => {
+    // No historical case and no case in the testing set: the late part shows the first gap.
+    const row = overallRow(
+      [
+        ...casesOf(1, 2, (caseId) =>
+          trackedCase(caseId, { outcome: measured(1, 'provisional'), frozenForecast: LATE }),
+        ),
+        trackedCase(3, {
+          outcome: measured(-0.8),
+          decisions: [{ effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null }],
+        }),
+      ],
+      [],
+      [],
+    );
+    render(<SeparateParts row={row} plain={false} {...DISPLAY} />);
+
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Late forecast',
+      'Range',
+      'Tracked case',
+      'Co-occurring',
+    ]);
+    expect(within(region('Late forecast')).getByRole('button', { name: 'Range' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('plausibleRange').text).id,
+    );
+  });
+
+  it('[IHM-15] [CL-IHM-26] writes the range of a post-tip-off gap plain when the row is not the first on the screen', () => {
+    // No part above the post-tip-off counts shows a gap, but a row above this one defined the range.
+    const row = overallRow(
+      [
+        trackedCase(1, {
+          outcome: measured(-0.8),
+          decisions: [{ effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null }],
+        }),
+      ],
+      [],
+      [],
+    );
+    render(<SeparateParts row={row} plain {...DISPLAY} />);
+
+    expect(linesOf(region('After tip-off'), 'Left the counts')).toContainEqual(
+      expect.stringMatching(/^Range/u),
+    );
+    expect(screen.queryAllByRole('button')).toStrictEqual([]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] defines the range at the first post-tip-off gap only, and writes the next one plain', () => {
+    // No historical case, no case in the testing set and none in the late part.
+    const row = overallRow(
+      [
+        trackedCase(1, {
+          outcome: measured(-0.8),
+          decisions: [{ effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null }],
+        }),
+        trackedCase(2, {
+          outcome: measured(0.3),
+          decisions: [{ effect: 'entry', decidedAt: AFTER, replacedGameStartAt: null }],
+        }),
+      ],
+      [],
+      [],
+    );
+    render(<SeparateParts row={row} plain={false} {...DISPLAY} />);
+
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Late forecast',
+      'Co-occurring',
+      'Range',
+    ]);
+    const touched = region('After tip-off');
+    expect(
+      within(valueOf(touched, 'Left the counts')).getByRole('button', { name: 'Range' }),
+    ).toHaveAttribute('popovertarget', screen.getByText(definition('plausibleRange').text).id);
+    expect(
+      within(valueOf(touched, 'Entered the counts')).queryByRole('button'),
+    ).not.toBeInTheDocument();
   });
 
   it('[IHM-35] [IHM-50] passes the WCAG 2.2 AA rules and holds no betting word', async () => {

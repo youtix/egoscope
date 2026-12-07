@@ -276,6 +276,7 @@ export function CaseSetFigures({
           countsBelowCases={countsBelowCases}
         />
       </Group>
+      {/* The engine gives both gaps null together: the second test only narrows the type. */}
       {directed !== null && values.announcedGap !== null && (
         <div className="flex flex-col gap-2">
           <DirectedGap summary={directed} plain={isPlainRange(0)} />
