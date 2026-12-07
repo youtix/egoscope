@@ -26,6 +26,7 @@ const OTTERS = 4;
 const TRADE_SEASON = '2025-26';
 const TRADED_ON = '2025-11-03';
 const SIXTH_TEAM = 6;
+const EARLIER_SEASON = '2024-25';
 
 /** A database of the test's own, closed when the test ends. */
 async function testDatabase(): Promise<Database> {
@@ -186,6 +187,35 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(game).toMatchObject({
       opponent: { venue: 'away', team: { location: 'Lakeport', name: 'Otters' } },
       lastGameForOpponentOn: null,
+    });
+  });
+
+  it('[CL-VUE-15] [CL-IHM-21] [JOU-08] names the opponent as the season of the game named him, never as another stored season', async () => {
+    const db = await testDatabase();
+    const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
+    await insertLeagueSeason(db, EARLIER_SEASON);
+    const lynxIn = (season: string) =>
+      and(eq(teamSeasons.teamId, LYNX), eq(teamSeasons.season, season));
+    // The Lynx carry another name in the season before the meeting's and in the one after;
+    // the meeting's own row, rewritten unchanged, comes last in storage order.
+    await db
+      .update(teamSeasons)
+      .set({ location: 'Old Valley', name: 'Bobcats' })
+      .where(lynxIn(EARLIER_SEASON));
+    await db
+      .update(teamSeasons)
+      .set({ location: 'New Valley', name: 'Pumas' })
+      .where(lynxIn(SEASON));
+    await db
+      .update(teamSeasons)
+      .set({ location: 'Pine Valley', name: 'Lynx' })
+      .where(lynxIn(TRADE_SEASON));
+
+    const game = await derivedGame(db, event, 'former_team');
+
+    expect(game.opponent).toStrictEqual({
+      venue: 'home',
+      team: { location: 'Pine Valley', name: 'Lynx' },
     });
   });
 
