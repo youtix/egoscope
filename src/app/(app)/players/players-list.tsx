@@ -158,7 +158,9 @@ function PlayerPages({ page }: Readonly<{ page: PlayersPage }>): ReactNode {
  * "Add a player" (IHM-54). `page` is what `readPlayers` read.
  */
 export function PlayersList({ page }: Readonly<{ page: PlayersPage }>): ReactNode {
+  // The screen's first label of a followed player opens its definition (IHM-15).
   const title = sentence('interface.players');
+  const heading = <GlossaryTerm term="followedPlayer" label={title} />;
   const newPlayerLink = (
     <LinkButton
       href={paths.newPlayer()}
@@ -169,7 +171,7 @@ export function PlayersList({ page }: Readonly<{ page: PlayersPage }>): ReactNod
   if (!page.hasFollowedPlayers) {
     return (
       <>
-        <PageHeader title={title} />
+        <PageHeader title={heading} />
         <EmptyState
           title={sentence('interface.noPlayerFollowed')}
           reason={sentence('interface.noPlayerReason')}
@@ -181,7 +183,7 @@ export function PlayersList({ page }: Readonly<{ page: PlayersPage }>): ReactNod
   const { query, players, zone } = page;
   return (
     <>
-      <PageHeader title={title} description={formatZoneStatement(zone)} actions={newPlayerLink} />
+      <PageHeader title={heading} description={formatZoneStatement(zone)} actions={newPlayerLink} />
       <PagedList
         label={title}
         path={paths.players()}

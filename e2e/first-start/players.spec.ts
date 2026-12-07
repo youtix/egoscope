@@ -12,12 +12,15 @@ test.describe('Players on a first start', () => {
     expect(answer.ok()).toBe(true);
   });
 
-  test('[IHM-54] says why the list is empty, recalls the selection criteria and offers to add a player', async ({
+  test('[IHM-54] [IHM-15] says why the list is empty, recalls the selection criteria, offers to add a player and defines its title', async ({
     page,
   }) => {
     await page.goto('/players');
 
-    await expect(page.getByRole('heading', { level: 1, name: 'Players' })).toBeVisible();
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).toHaveAccessibleName('Players');
+    // The title is the screen's first label of a followed player: it opens its definition (IHM-15).
+    await expect(heading.getByRole('button', { name: 'Players', exact: true })).toBeVisible();
     await expect(
       page.getByRole('heading', { level: 2, name: 'No player followed yet' }),
     ).toBeVisible();
