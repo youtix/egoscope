@@ -17,31 +17,61 @@ const SECOND_QUESTION = {
   confirmLabel: 'Erase for good',
 };
 
-type ConfirmationProps = Readonly<{ twice: boolean }>;
+type ConfirmationSampleKind = 'once' | 'twice' | 'unavailable';
+
+type ConfirmationProps = Readonly<{ kind: ConfirmationSampleKind }>;
+
+// What each confirmation sample shows. The unavailable one stands for an action that
+// needs the server while the phone is offline.
+const CONFIRMATION_SAMPLES = {
+  once: {
+    triggerLabel: 'Archive the sample',
+    variant: 'primary',
+    title: 'Archive the sample?',
+    description: 'It moves to the archived samples.',
+    confirmLabel: 'Archive',
+    done: 'The sample is archived.',
+  },
+  twice: {
+    triggerLabel: 'Erase the sample',
+    variant: 'danger',
+    title: 'Erase the sample?',
+    description: 'Its notes and its history disappear.',
+    confirmLabel: 'Continue',
+    done: 'The sample is erased.',
+  },
+  unavailable: {
+    triggerLabel: 'Remove the sample',
+    variant: 'danger',
+    title: 'Remove the sample?',
+    description: 'It disappears from the samples.',
+    confirmLabel: 'Remove',
+    done: 'The sample is removed.',
+  },
+} as const;
 
 /**
- * A form guarded by a confirmation, asked once or twice, which says when the
- * sample action ran.
+ * A form guarded by a confirmation, asked once or twice or unavailable, which says
+ * when the sample action ran.
  */
-function ConfirmationSample({ twice }: ConfirmationProps): ReactNode {
-  const [done, dispatch] = useActionState(
-    (): string | undefined => (twice ? 'The sample is erased.' : 'The sample is archived.'),
-    undefined,
-  );
+function ConfirmationSample({ kind }: ConfirmationProps): ReactNode {
+  const sample = CONFIRMATION_SAMPLES[kind];
+  const [done, dispatch] = useActionState((): string | undefined => sample.done, undefined);
   return (
     <Form action={dispatch} errorSummaryTitle="The sample action did not run">
       <ConfirmDialog
-        triggerLabel={twice ? 'Erase the sample' : 'Archive the sample'}
-        variant={twice ? 'danger' : 'primary'}
-        title={twice ? 'Erase the sample?' : 'Archive the sample?'}
-        description={
-          twice ? 'Its notes and its history disappear.' : 'It moves to the archived samples.'
-        }
-        confirmLabel={twice ? 'Continue' : 'Archive'}
+        triggerLabel={sample.triggerLabel}
+        variant={sample.variant}
+        title={sample.title}
+        description={sample.description}
+        confirmLabel={sample.confirmLabel}
         cancelLabel="Keep it"
-        {...(twice ? { secondStep: SECOND_QUESTION } : {})}
+        {...(kind === 'twice' ? { secondStep: SECOND_QUESTION } : {})}
+        {...(kind === 'unavailable'
+          ? { disabledReason: 'Removing the sample needs a connection.' }
+          : {})}
       >
-        {twice && (
+        {kind === 'twice' && (
           <ul className="list-disc pl-5">
             <li>Its notes</li>
             <li>Its history</li>
@@ -49,23 +79,6 @@ function ConfirmationSample({ twice }: ConfirmationProps): ReactNode {
         )}
       </ConfirmDialog>
       <Notice tone="success" message={done} />
-    </Form>
-  );
-}
-
-/** A confirmation that is unavailable, as one that needs the server is while offline. */
-function UnavailableConfirmationSample(): ReactNode {
-  return (
-    <Form action={() => undefined} errorSummaryTitle="The sample action did not run">
-      <ConfirmDialog
-        triggerLabel="Remove the sample"
-        variant="danger"
-        title="Remove the sample?"
-        description="It disappears from the samples."
-        confirmLabel="Remove"
-        cancelLabel="Keep it"
-        disabledReason="Removing the sample needs a connection."
-      />
     </Form>
   );
 }
@@ -82,9 +95,9 @@ export function DialogSamples(): ReactNode {
       >
         <p>Escape closes it too, and the focus returns to the button that opened it.</p>
       </Dialog>
-      <ConfirmationSample twice={false} />
-      <ConfirmationSample twice />
-      <UnavailableConfirmationSample />
+      <ConfirmationSample kind="once" />
+      <ConfirmationSample kind="twice" />
+      <ConfirmationSample kind="unavailable" />
     </div>
   );
 }
