@@ -263,8 +263,13 @@ export async function coverage(
     .from(backtestCoveragePeriods)
     .where(eq(backtestCoveragePeriods.playerId, playerId))
     .orderBy(asc(backtestCoveragePeriods.startOn), asc(backtestCoveragePeriods.id));
-  // One read of the versions of every covered type.
-  const versions = await broadeningVersions(db, [...new Set(rows.map((row) => row.eventTypeId))]);
+  // One read of the versions of the listed types that the player has a period for: a
+  // withdrawn type keeps its periods as history, but no entry consults its versions.
+  const coveredTypeIds = new Set(rows.map((row) => row.eventTypeId));
+  const versions = await broadeningVersions(
+    db,
+    types.filter((type) => coveredTypeIds.has(type.id)).map((type) => type.id),
+  );
   const firstGame = await firstNbaGame(db, playerId);
   const playerRows = { rows, versions, careerStart: firstGame?.firstNbaGameOn };
   return types.map((type) => typeEntry(type, playerRows));

@@ -23,7 +23,7 @@ import { coverage } from './coverage';
 import { inheritCoverage } from './coverage-inheritance';
 
 import type { CoverageInheritance } from './coverage-inheritance';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { RequestRow } from '@/lib/testing';
 
 const IMPORTED_AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
@@ -46,6 +46,23 @@ const SPLIT = {
   originalTypeId: MEDIA_STORM,
   resultingTypeIds: [FEUD, PRESS_FEUD],
 } as const;
+
+/** A statement that the database received, its text and its parameters kept apart. */
+type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
+
+/**
+ * Notes in `statements`, in order, the text and parameters of every statement that `tx`
+ * sends from now on, as the query logger of its session receives them.
+ */
+function recordStatements(tx: Transaction, statements: Statement[]): void {
+  Object.assign(tx._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push({ query, params });
+      },
+    },
+  });
+}
 
 describe(
   'the coverage carried over a merge or a split',
@@ -324,6 +341,41 @@ describe(
     });
 
     describe('the days that had stopped counting', () => {
+      it('[CL-BKT-06] reads the stored periods of the merged types only', async () => {
+        await insertEventType(db, { id: SLUMP, name: 'Scoring slump' });
+        const request = await insertRequest(db, { playerId: player });
+        await covered(request, MEDIA_STORM, ['2020-01-01', '2026-06-30']);
+        await covered(request, FEUD, ['2020-01-01', '2026-06-30']);
+        await covered(request, SLUMP, ['2020-01-01', '2026-06-30']);
+        await covered(await insertRequest(db, { playerId: other }), SLUMP, [
+          '2020-01-01',
+          '2026-06-30',
+        ]);
+        const statements: Statement[] = [];
+        const restore = installFakeClock(fixedClock(MERGED_AT));
+
+        await db.transaction(async (tx) => {
+          recordStatements(tx, statements);
+          await inheritCoverage(tx, MERGE);
+        });
+
+        restore();
+        const reads = statements.filter(
+          ({ query }) =>
+            query.startsWith('select') && query.includes('from "backtest_coverage_periods"'),
+        );
+        expect(reads).toHaveLength(1);
+        expect(reads[0]?.params).toStrictEqual([MEDIA_STORM, FEUD]);
+        await expect(storedPeriods(MEDIA_STORM)).resolves.toStrictEqual([
+          [player, '2020-01-01', '2026-06-30', 1, 'import', expect.any(Number), IMPORTED_AT],
+          [player, '2020-01-01', '2026-06-30', 1, 'merge', null, MERGED_AT],
+        ]);
+        await expect(storedPeriods(SLUMP)).resolves.toStrictEqual([
+          [player, '2020-01-01', '2026-06-30', 1, 'import', expect.any(Number), IMPORTED_AT],
+          [other, '2020-01-01', '2026-06-30', 1, 'import', expect.any(Number), IMPORTED_AT],
+        ]);
+      });
+
       it('[CL-BKT-06] [CL-BKT-05] carries over no day of an absorbed type recorded before its latest broadening', async () => {
         await addVersion(FEUD, 2, true);
         const request = await insertRequest(db, { playerId: player });

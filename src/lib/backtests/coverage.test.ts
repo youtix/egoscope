@@ -26,7 +26,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { coverage, isProfiled, recordImport } from './coverage';
 
 import type { TypeCoverageEntry } from './coverage';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { RetainedPeriod } from '@/lib/stats-engine';
 import type { RequestRow } from '@/lib/testing';
 
@@ -44,6 +44,30 @@ const SLUMP = 'scoring-slump';
 const FIRST_GAME_ON = '2019-10-23';
 const SEASONS = ['2023-10-24', '2025-06-30'] as const;
 const REQUESTED = { startOn: '2023-10-24', endOn: '2026-11-02' } as const;
+
+/** A statement that the database received, its text and its parameters kept apart. */
+type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
+
+/**
+ * Notes in `statements`, in order, the text and parameters of every statement that `session`
+ * sends from now on, as the query logger of its session receives them.
+ */
+function recordStatements(session: Database | Transaction, statements: Statement[]): void {
+  Object.assign(session._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push({ query, params });
+      },
+    },
+  });
+}
+
+/** The statement that reads the import `importId` and locks the row of its request. */
+const lockOf = (importId: number): Statement => ({
+  query:
+    'select "imports"."player_id", "imports"."backtest_request_id", "imports"."imported_at", "backtest_requests"."status" from "imports" inner join "backtest_requests" on "backtest_requests"."id" = "imports"."backtest_request_id" where "imports"."id" = $1 for update of "backtest_requests"',
+  params: [importId],
+});
 
 /** A period that an import retained for a type (IMP-10). */
 const retained = (eventTypeId: string, startOn: string, endOn: string): RetainedPeriod => ({
@@ -363,6 +387,30 @@ describe('the backtest coverage of a player', { timeout: DATABASE_TEST_TIMEOUT_M
       );
     });
 
+    it('[BKT-13] [IMP-08] locks the request’s row with its first read, before any write of the import', async () => {
+      const request = await insertRequest(db, { playerId: player });
+      const id = await saveImport(request);
+      const statements: Statement[] = [];
+
+      await db.transaction(async (tx) => {
+        recordStatements(tx, statements);
+        await recordImport(tx, {
+          importId: id,
+          retainedPeriods: [retained(MEDIA_STORM, '2023-10-24', '2025-06-30')],
+          isCanceledRequestConfirmed: false,
+        });
+      });
+
+      expect(statements[0]).toStrictEqual(lockOf(id));
+      const writes = statements.map(({ query }) => query);
+      expect(
+        writes.findIndex((query) => query.startsWith('insert into "backtest_coverage_periods"')),
+      ).toBeGreaterThan(0);
+      expect(
+        writes.findIndex((query) => query.startsWith('update "backtest_requests"')),
+      ).toBeGreaterThan(0);
+    });
+
     it('[BKT-13] keeps an imported request from going back to to do (constraint)', async () => {
       const request = await insertRequest(db, { playerId: player });
       await record(await saveImport(request), []);
@@ -423,6 +471,34 @@ describe('the backtest coverage of a player', { timeout: DATABASE_TEST_TIMEOUT_M
           isCoveredUnderEarlierVersion: false,
           firstUncoveredOn: null,
         },
+      ]);
+    });
+
+    it('[BKT-10] [CL-BKT-05] reads the broadening versions of the listed covered types only, in one query', async () => {
+      await insertEventType(db, { id: SLUMP, name: 'Scoring slump' });
+      const request = await insertRequest(db, { playerId: player });
+      await covered(request, MEDIA_STORM, SEASONS);
+      await covered(request, FEUD, SEASONS);
+      await covered(request, SLUMP, SEASONS);
+      await db
+        .update(eventTypes)
+        .set({
+          status: 'withdrawn',
+          withdrawalReasonKind: 'merged_into',
+          mergedIntoTypeId: MEDIA_STORM,
+        })
+        .where(eq(eventTypes.id, SLUMP));
+      const statements: Statement[] = [];
+      recordStatements(db, statements);
+
+      const entries = await coverage(db, player);
+
+      const reads = statements.filter(({ query }) => query.includes('from "type_sheet_versions"'));
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.params).toStrictEqual([MEDIA_STORM, FEUD, true]);
+      expect(entries.map((entry) => [entry.eventTypeId, entry.isIncluded])).toStrictEqual([
+        [MEDIA_STORM, true],
+        [FEUD, true],
       ]);
     });
 
