@@ -1,7 +1,15 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { caseReviewFlags, cases, createTestDatabase, games } from '@/lib/db';
+import {
+  boxScores,
+  caseReviewFlags,
+  cases,
+  createTestDatabase,
+  games,
+  playerTeamChanges,
+  teamSourceRefs,
+} from '@/lib/db';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
@@ -16,6 +24,7 @@ import { endOfDayPacific, fixedClock, installFakeClock, toEpochMs, toIsoDate } f
 
 import { caseOfEvent, listCases, reviewFlags } from './case-queries';
 
+import type { CaseLine } from './case-queries';
 import type { Database } from '@/lib/db';
 import type { PlayerWithEveryStatus } from '@/lib/testing';
 
@@ -31,6 +40,18 @@ function only<T>(items: readonly T[]): T {
     throw new Error(`Expected one item, found ${String(items.length)}.`);
   }
   return item;
+}
+
+/** The stored identifier of the league's team, or game, that the source names `ref`. */
+async function storedId(db: Database, of: 'team' | 'game', ref: string): Promise<number> {
+  const rows =
+    of === 'team'
+      ? await db
+          .select({ id: teamSourceRefs.teamId })
+          .from(teamSourceRefs)
+          .where(eq(teamSourceRefs.sourceTeamRef, ref))
+      : await db.select({ id: games.id }).from(games).where(eq(games.sourceGameRef, ref));
+  return only(rows).id;
 }
 
 describe('the case lists', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -176,11 +197,12 @@ describe('the case lists', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         referenceInstantAt: null,
         referenceInstantOrigin: 'known_in_advance',
         events: [{ origin: 'calendar', referenceDateOn: '2026-10-26', referenceAt: null }],
+        // No line yet: his team at the game, the home team, from his team history.
         measuredGame: {
           id: world.birthday.gameId,
           gameDay: '2026-10-26',
           season: '2026-27',
-          opponent: null,
+          opponent: { location: 'Redstone', name: 'Comets', abbreviation: 'RSC' },
         },
       },
     ]);
@@ -278,6 +300,130 @@ describe('the case lists', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       measuredGameId: second?.measuredGameId,
       gameDay: game?.gameDayOn,
       raisedAt: AT,
+    });
+  });
+
+  describe('the opponent of a game that his line does not name his team in', () => {
+    // An invented player who joined the league's team 1 on 21 October 2026 and moved to
+    // its team 2 on 28 October, as the player file observed, with a case awaiting each of
+    // four games of 2026-27, the placeholder of an unavailable sheet standing for his line
+    // of the game of 1 November.
+    const P05 = leaguePlayerId('p05');
+    let awaiting: readonly CaseLine[];
+
+    beforeAll(async () => {
+      await insertPlayer(db, { source: 'p05' });
+      const [first, second] = [await storedId(db, 'team', '1'), await storedId(db, 'team', '2')];
+      await db.insert(playerTeamChanges).values([
+        {
+          playerId: P05,
+          changedAt: new Date(Date.UTC(2026, 9, 21)),
+          newTeamId: first,
+          origin: 'observed',
+        },
+        {
+          playerId: P05,
+          changedAt: new Date(Date.UTC(2026, 9, 28)),
+          previousTeamId: first,
+          newTeamId: second,
+          origin: 'observed',
+        },
+      ]);
+      const refs = ['2026-27:r01:h1', '2026-27:r05:h2', '2026-27:r06:h6', '2026-27:r07:h1'];
+      const gameIds = await Promise.all(refs.map(async (ref) => storedId(db, 'game', ref)));
+      await db.insert(cases).values(
+        gameIds.map((measuredGameId) => ({
+          playerId: P05,
+          eventTypeId: BIRTHDAY,
+          origin: 'tracked' as const,
+          status: 'awaiting_game' as const,
+          statusReason: 'game_not_played_yet' as const,
+          referenceInstantOrigin: 'known_in_advance' as const,
+          measuredGameId,
+        })),
+      );
+      await db.insert(boxScores).values({
+        playerId: P05,
+        gameId: gameIds[1] ?? 0,
+        statsSource: 'sportsdataverse_espn',
+        sourcePlayerRef: 'p05',
+        status: 'unavailable',
+        hasRoundedMinutes: false,
+        fetchedAt: new Date(AT),
+      });
+      ({ awaitingGame: awaiting } = await listCases(db, { playerId: P05, eventTypeId: BIRTHDAY }));
+    }, DATABASE_TEST_TIMEOUT_MS);
+
+    const opponentsOn = (days: readonly string[]) =>
+      awaiting
+        .filter(({ measuredGame }) => days.includes(measuredGame?.gameDay ?? ''))
+        .map(({ measuredGame }) => [measuredGame?.gameDay, measuredGame?.opponent]);
+
+    it('[SEN-40] [IHM-24] [CL-STA-05] names the opponent of his new team after a recorded change of team, home or away, his line a placeholder or missing', () => {
+      expect(opponentsOn(['2026-11-01', '2026-11-07'])).toStrictEqual([
+        ['2026-11-01', { location: 'Redstone', name: 'Comets', abbreviation: 'RSC' }],
+        ['2026-11-07', { location: 'Harbor City', name: 'Herons', abbreviation: 'HCH' }],
+      ]);
+    });
+
+    it('[SEN-40] [CL-STA-05] names no opponent of a game none of whose teams is his at its start, before he joined or after he left', () => {
+      expect(awaiting.map(({ measuredGame }) => measuredGame?.gameDay)).toStrictEqual([
+        '2026-10-20',
+        '2026-11-01',
+        '2026-11-04',
+        '2026-11-07',
+      ]);
+      expect(opponentsOn(['2026-10-20', '2026-11-04'])).toStrictEqual([
+        ['2026-10-20', null],
+        ['2026-11-04', null],
+      ]);
+    });
+
+    it('[SEN-40] [CL-STA-05] names the opponent of the team he joins at the very start of a game, not of the team he leaves then', async () => {
+      // Another invented player, with team 2 from 21 October 2026, who moves to team 1 at
+      // the exact scheduled start of the game of 7 November, team 1 at home against team 2.
+      const P06 = leaguePlayerId('p06');
+      await insertPlayer(db, { source: 'p06' });
+      const [first, second] = [await storedId(db, 'team', '1'), await storedId(db, 'team', '2')];
+      const measuredGameId = await storedId(db, 'game', '2026-27:r07:h1');
+      const { startAt } = only(
+        await db
+          .select({ startAt: games.scheduledStartAt })
+          .from(games)
+          .where(eq(games.id, measuredGameId)),
+      );
+      await db.insert(playerTeamChanges).values([
+        {
+          playerId: P06,
+          changedAt: new Date(Date.UTC(2026, 9, 21)),
+          newTeamId: second,
+          origin: 'observed',
+        },
+        {
+          playerId: P06,
+          changedAt: startAt,
+          previousTeamId: second,
+          newTeamId: first,
+          origin: 'observed',
+        },
+      ]);
+      await db.insert(cases).values({
+        playerId: P06,
+        eventTypeId: BIRTHDAY,
+        origin: 'tracked',
+        status: 'awaiting_game',
+        statusReason: 'game_not_played_yet',
+        referenceInstantOrigin: 'known_in_advance',
+        measuredGameId,
+      });
+
+      const { awaitingGame } = await listCases(db, { playerId: P06, eventTypeId: BIRTHDAY });
+
+      expect(
+        awaitingGame.map(({ measuredGame }) => [measuredGame?.gameDay, measuredGame?.opponent]),
+      ).toStrictEqual([
+        ['2026-11-07', { location: 'Pine Valley', name: 'Lynx', abbreviation: 'PVL' }],
+      ]);
     });
   });
 });

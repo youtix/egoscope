@@ -13,12 +13,13 @@ import {
   games,
   teamSeasons,
 } from '@/lib/db';
+import { team, teamHistory } from '@/lib/games';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import type { CaseStatusReason, DoubtfulCaseCriterion } from './calculation-values';
 import type { CaseReviewFlagRow, CaseRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
-import type { CaseOrigin } from '@/lib/stats-engine';
+import type { CaseOrigin, TeamStint } from '@/lib/stats-engine';
 import type { EpochMs, IsoDate } from '@/lib/time';
 import type { SQL } from 'drizzle-orm';
 
@@ -93,12 +94,16 @@ const instantOrNull = (at: Date | null): EpochMs | null =>
 // The opponent of the player in the measured game: the other team than his own line's.
 const OPPONENT_TEAM = sql`CASE ${boxScores.teamId} WHEN ${games.homeTeamId} THEN ${games.awayTeamId} WHEN ${games.awayTeamId} THEN ${games.homeTeamId} END`;
 
-/** The cases that `where` keeps, with their measured game and its opponent, by game start, then reference instant, then id. */
+/**
+ * The cases that `where` keeps, with their measured game, the team his line of it names,
+ * and the opponent of that team, by game start, then reference instant, then id.
+ */
 async function caseRowsWhere(db: Reader, where: SQL | undefined) {
   return db
     .select({
       case: cases,
       game: games,
+      lineTeamId: boxScores.teamId,
       opponent: {
         location: teamSeasons.location,
         name: teamSeasons.name,
@@ -123,8 +128,75 @@ async function caseRowsWhere(db: Reader, where: SQL | undefined) {
 }
 
 type CaseRowWithGame = Awaited<ReturnType<typeof caseRowsWhere>>[number];
+type MeasuredGameRow = NonNullable<CaseRowWithGame['game']>;
 
-/** The measured game of a row, with its opponent when his line names his team. */
+/**
+ * Whether the opponent of a case's measured game comes from his team history: his line
+ * of the game gives no team, since he has none yet or it is the placeholder of an
+ * unavailable sheet. A line that names his team decides.
+ */
+const isTeamFromHistory = (
+  row: CaseRowWithGame,
+): row is CaseRowWithGame & Readonly<{ game: MeasuredGameRow }> =>
+  row.game !== null && row.lineTeamId === null;
+
+/**
+ * The other team of `game` than his team at its scheduled start, the stint that holds
+ * that start, or null when neither of its teams is his then: the rule of the engine's
+ * team membership (STA-27, CL-STA-05).
+ */
+function opponentIdAt(game: MeasuredGameRow, stints: readonly TeamStint[]): number | null {
+  const start = game.scheduledStartAt.getTime();
+  const stint = stints.find(
+    ({ from, until }) => from <= start && (until === null || start < until),
+  );
+  if (stint === undefined) {
+    return null;
+  }
+  if (stint.teamId === game.homeTeamId) {
+    return game.awayTeamId;
+  }
+  return stint.teamId === game.awayTeamId ? game.homeTeamId : null;
+}
+
+/** The opponent of his team at `game`, under its name of the game's season, or null. */
+async function opponentAt(
+  db: Reader,
+  game: MeasuredGameRow,
+  stints: readonly TeamStint[],
+): Promise<MeasuredGame['opponent']> {
+  const opponentId = opponentIdAt(game, stints);
+  const found = opponentId === null ? null : await team(db, opponentId, game.season);
+  return found === null
+    ? null
+    : { location: found.location, name: found.name, abbreviation: found.abbreviation };
+}
+
+/**
+ * The rows, each measured game that his line does not name his team in with the opponent
+ * of his team at its start, from his team history, read once per player (IHM-24, SEN-40,
+ * CL-STA-05).
+ */
+async function withOpponentsFromHistory(
+  db: Reader,
+  rows: readonly CaseRowWithGame[],
+): Promise<readonly CaseRowWithGame[]> {
+  const stintsOf = new Map<string, readonly TeamStint[]>();
+  const completed: CaseRowWithGame[] = [];
+  for (const row of rows) {
+    if (isTeamFromHistory(row)) {
+      const { playerId } = row.case;
+      const stints = stintsOf.get(playerId) ?? (await teamHistory(db, playerId));
+      stintsOf.set(playerId, stints);
+      completed.push({ ...row, opponent: await opponentAt(db, row.game, stints) });
+    } else {
+      completed.push(row);
+    }
+  }
+  return completed;
+}
+
+/** The measured game of a row, with its opponent. */
 function measuredGameOf({ game, opponent }: CaseRowWithGame): MeasuredGame | null {
   return game === null
     ? null
@@ -194,14 +266,15 @@ export type StoredCaseLine = Readonly<{ stored: CaseRow; line: CaseLine }>;
 
 /**
  * The cases that `where` keeps, each stored row with its line as the case list shows it
- * (SEN-07, SEN-40, IHM-24), in three reads: the cases with their measured game and its
- * opponent, their events, their criteria.
+ * (SEN-07, SEN-40, IHM-24, CL-STA-05): the cases with their measured game and its
+ * opponent, the other team than the one his line names, or else than his team at its
+ * start, from his team history; their events; their criteria.
  */
 export async function casesWhere(
   db: Reader,
   where: SQL | undefined,
 ): Promise<readonly StoredCaseLine[]> {
-  const rows = await caseRowsWhere(db, where);
+  const rows = await withOpponentsFromHistory(db, await caseRowsWhere(db, where));
   const ids = rows.map((row) => row.case.id);
   const caseEvents = await db
     .select()

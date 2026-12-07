@@ -271,7 +271,7 @@ describe('the reads of a profile and a trend', { timeout: DATABASE_TEST_TIMEOUT_
         reasons: { awaitingGame: countsOf(['game_not_played_yet', 1]) },
       },
       notices: ['below_threshold'],
-      warnings: [{ kind: 'birthday_counted_from', season: '2024-25' }],
+      warnings: [{ kind: 'birthday_counted_from', season: '1993-94' }],
       trend: null,
     });
   });
