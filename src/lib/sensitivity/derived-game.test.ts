@@ -84,6 +84,7 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let birthday: BirthdayGame;
   let tradedId: string;
+  let reunion: Derived;
   let close: () => Promise<void>;
 
   /** The application's identifier of the league's team `ref`. */
@@ -145,17 +146,6 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return { caseId, eventId: present(event).id };
   }
 
-  /** The event derived at his first meeting with the Lynx after the trade, which an earlier test writes. */
-  async function derivedAtReunion(): Promise<Derived> {
-    const reunion = await meetingOf('3', '2');
-    const [event] = await db
-      .select({ caseId: events.caseId, eventId: events.id })
-      .from(events)
-      .where(and(eq(events.playerId, tradedId), eq(events.derivedGameId, reunion.id)));
-    const { caseId, eventId } = present(event);
-    return { caseId: present(caseId ?? undefined), eventId };
-  }
-
   /** The games that the Lynx, the league's team 2, play. */
   async function gamesOfTheLynx() {
     const lynx = await teamOf('2');
@@ -196,6 +186,8 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const traded = await insertPlayer(db, { source: 'p02' });
     tradedId = traded.id;
     await insertBoxScores(db, { playerId: tradedId, source: 'p02', season: TRADE_SEASON });
+    // The event derived at his first meeting with the Lynx after the trade, which several tests read.
+    reunion = await deriveAt(await meetingOf('3', '2'));
     close = async () => {
       restoreClock();
       await database.close();
@@ -240,14 +232,14 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CL-VUE-15] [CL-TAX-18] [CL-JOU-18] gives his first meeting with a former team the team and the day of his last game for it', async () => {
-    const reunion = await meetingOf('3', '2');
+    const meeting = await meetingOf('3', '2');
 
-    const derived = await derivedGameOf(await deriveAt(reunion));
+    const derived = await derivedGameOf(reunion);
 
     expect(derived).toStrictEqual({
-      id: reunion.id,
-      gameDay: reunion.gameDayOn,
-      scheduledStartAt: reunion.scheduledStartAt.getTime(),
+      id: meeting.id,
+      gameDay: meeting.gameDayOn,
+      scheduledStartAt: meeting.scheduledStartAt.getTime(),
       isStartTimeTbd: false,
       teams: { away: LYNX, home: COMETS },
       basis: { kind: 'former_team', formerTeam: LYNX, departureDay: DEPARTURE_DAY },
@@ -255,7 +247,6 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CL-VUE-15] names no former team while its name that season is not stored, and gives the day of his last game for it', async () => {
-    const reunion = await derivedAtReunion();
     const lynx = await teamOf('2');
     const [name] = await db
       .delete(teamSeasons)
@@ -289,7 +280,7 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await insertBoxScores(db, { playerId: tradedId, source: 'p02', season: TRADE_SEASON });
     });
 
-    const derived = await derivedGameOf(await derivedAtReunion());
+    const derived = await derivedGameOf(reunion);
 
     expect(derived?.basis).toStrictEqual({
       kind: 'former_team',
@@ -322,7 +313,7 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await db.delete(boxScores).where(eq(boxScores.id, present(line).id));
     });
 
-    const derived = await derivedGameOf(await derivedAtReunion());
+    const derived = await derivedGameOf(reunion);
 
     expect(derived?.basis).toStrictEqual({
       kind: 'former_team',
