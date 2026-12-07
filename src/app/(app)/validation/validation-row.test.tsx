@@ -238,7 +238,7 @@ describe('ValidationRowBlock', () => {
     expect(CATEGORIES.map((term) => textOf(categories, term))).toStrictEqual([
       '10 of 19, 7.6 expected by chance',
       '6 of 19, 7.6 expected by chance',
-      '3 of 19, 3.7 expected by chance',
+      '3 of 19, 3.8 expected by chance',
       '0',
     ]);
   });

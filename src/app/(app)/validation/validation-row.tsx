@@ -48,6 +48,7 @@ export function ValidationRowBlock({
           historicalMeanGap={row.currentHistoricalMeanGap}
           level="h3"
           plain={plain}
+          definedAbove={[]}
           {...params}
         />
         <SeparateParts row={row} plain={plain} {...params} />

@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { validationRows } from '@/lib/stats-engine';
 import engineParams from '@data/fixtures/stats-engine/engine-params.json';
 
-import { assessmentText, CaseSetFigures } from './case-set-figures';
+import { assessmentText, CaseSetFigures, termsShown } from './case-set-figures';
 
-import type { EngineParams, ValidationRow } from '@/lib/stats-engine';
+import type { EngineParams, GapSummary, ValidationRow } from '@/lib/stats-engine';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -56,6 +56,27 @@ describe('assessmentText', () => {
   });
 });
 
+// The mean gap of one valid historical case of +0.4.
+const ONE_HISTORICAL_CASE: GapSummary = {
+  meanGap: 0.4,
+  count: 1,
+  expectedNoise: 1,
+  rangeLow: -1.6,
+  rangeHigh: 2.4,
+};
+
+describe('termsShown', () => {
+  it('[IHM-15] [CL-IHM-26] lists the terms whose labels the figures show, the range and the historical case only beside a gap', () => {
+    expect([
+      termsShown(emptyOverallRow(), null),
+      termsShown(emptyOverallRow(), ONE_HISTORICAL_CASE),
+    ]).toStrictEqual([
+      ['assessment', 'caseCategory'],
+      ['assessment', 'caseCategory', 'plausibleRange', 'historicalCase'],
+    ]);
+  });
+});
+
 describe('CaseSetFigures', () => {
   it('[IHM-35] [SUI-24] heads its groups at the level it is given, and leaves out the gaps of a set without a case', () => {
     render(
@@ -64,6 +85,7 @@ describe('CaseSetFigures', () => {
         historicalMeanGap={null}
         level="h5"
         plain
+        definedAbove={[]}
         countsBelowCases={PARAMS.sensitivity.countsBelowCases}
         minTrackedCasesForAssessment={MINIMUM}
       />,
@@ -85,6 +107,7 @@ describe('CaseSetFigures', () => {
         historicalMeanGap={null}
         level="h3"
         plain={false}
+        definedAbove={[]}
         countsBelowCases={PARAMS.sensitivity.countsBelowCases}
         minTrackedCasesForAssessment={MINIMUM}
       />,
@@ -92,5 +115,24 @@ describe('CaseSetFigures', () => {
 
     expect(screen.getByRole('heading', { level: 3, name: 'Assessment' })).toBeVisible();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[IHM-15] [CL-IHM-26] writes plain the terms that the row defined above it, and defines the others', () => {
+    render(
+      <CaseSetFigures
+        values={emptyOverallRow()}
+        historicalMeanGap={ONE_HISTORICAL_CASE}
+        level="h5"
+        plain={false}
+        definedAbove={['assessment', 'plausibleRange']}
+        countsBelowCases={PARAMS.sensitivity.countsBelowCases}
+        minTrackedCasesForAssessment={MINIMUM}
+      />,
+    );
+
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Category',
+      'Historical case',
+    ]);
   });
 });

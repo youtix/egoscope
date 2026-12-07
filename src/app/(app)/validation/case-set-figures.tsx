@@ -188,6 +188,28 @@ function CaseMeanGap({
   );
 }
 
+/**
+ * The terms whose labels the figures of a set of tracked cases show (IHM-15, CL-IHM-26): its
+ * assessment and its categories always, the range beside any of its gaps, the tracked case
+ * beside the mean gap of its cases and the historical case beside that of the row's historical
+ * cases. The parts below it define only the terms it did not.
+ */
+export function termsShown(
+  values: CaseSetValues,
+  historicalMeanGap: GapSummary | null,
+): DefinedTerm[] {
+  const tracked = values.trackedMeanGap;
+  const gaps = [values.meanGapInForecastDirection, tracked, historicalMeanGap];
+  const shown: readonly (readonly [DefinedTerm, boolean])[] = [
+    ['assessment', true],
+    ['caseCategory', true],
+    ['plausibleRange', gaps.some((gap) => gap !== null)],
+    ['trackedCase', tracked !== null],
+    ['historicalCase', historicalMeanGap !== null],
+  ];
+  return shown.filter(([, isShown]) => isShown).map(([term]) => term);
+}
+
 type CaseSetFiguresProps = RowDisplayParams &
   Readonly<{
     /** The values of the testing set or of the late-forecast part of a row. */
@@ -201,6 +223,8 @@ type CaseSetFiguresProps = RowDisplayParams &
     level: 'h3' | 'h5';
     /** Whether the terms are written as plain text, their definitions given earlier on the screen (IHM-15). */
     plain: boolean;
+    /** The terms whose definitions the row gave above these figures, written plain here (IHM-15). */
+    definedAbove: readonly DefinedTerm[];
   }>;
 
 /**
@@ -210,26 +234,32 @@ type CaseSetFiguresProps = RowDisplayParams &
  * the forecast direction with its cases and range, and the announced gap; and the mean gap of
  * all its cases beside the current mean gap of the row's historical cases, each with its
  * cases and range. A figure without a case is left out. Unless `plain`, the first label of
- * each term opens its definition (IHM-15).
+ * each term that the row has not defined above opens its definition (IHM-15, CL-IHM-26).
  */
 export function CaseSetFigures({
   values,
   historicalMeanGap,
   level,
   plain,
+  definedAbove,
   countsBelowCases,
   minTrackedCasesForAssessment,
 }: CaseSetFiguresProps): ReactNode {
   const directed = values.meanGapInForecastDirection;
   const tracked = values.trackedMeanGap;
+  const isPlain = (term: DefinedTerm): boolean => plain || definedAbove.includes(term);
   const firstRange = [directed, tracked, historicalMeanGap].findIndex((gap) => gap !== null);
-  const isPlainRange = (index: number): boolean => plain || index !== firstRange;
+  const isPlainRange = (index: number): boolean =>
+    isPlain('plausibleRange') || index !== firstRange;
   return (
     <div className="flex flex-col gap-4">
-      <Group level={level} title={<GlossaryTerm term="assessment" plain={plain} />}>
+      <Group level={level} title={<GlossaryTerm term="assessment" plain={isPlain('assessment')} />}>
         <p>{assessmentText(values.assessment, minTrackedCasesForAssessment)}</p>
       </Group>
-      <Group level={level} title={<GlossaryTerm term="caseCategory" plain={plain} />}>
+      <Group
+        level={level}
+        title={<GlossaryTerm term="caseCategory" plain={isPlain('caseCategory')} />}
+      >
         <CategoryFigures
           counts={values.categoryCounts}
           chance={values.chanceExpectedCounts}
@@ -249,7 +279,7 @@ export function CaseSetFigures({
         <CaseMeanGap
           term="trackedCase"
           summary={tracked}
-          plain={plain}
+          plain={isPlain('trackedCase')}
           plainRange={isPlainRange(1)}
         />
       )}
@@ -257,7 +287,7 @@ export function CaseSetFigures({
         <CaseMeanGap
           term="historicalCase"
           summary={historicalMeanGap}
-          plain={plain}
+          plain={isPlain('historicalCase')}
           plainRange={isPlainRange(2)}
         />
       )}

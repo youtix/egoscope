@@ -1,23 +1,27 @@
 import { DefinitionList, GlossaryTerm } from '@/lib/ui';
 import { formatCount, label, sentence } from '@/lib/wording';
 
-import { CaseSetFigures, DirectedGap, Group } from './case-set-figures';
+import { CaseSetFigures, DirectedGap, Group, termsShown } from './case-set-figures';
 
 import type { RowDisplayParams } from './case-set-figures';
 import type { TouchedCount, ValidationRow } from '@/lib/stats-engine';
 import type { ReactNode } from 'react';
 
-/** A post-tip-off count with the mean gap in the forecast direction of its cases (SUI-17, CL-SUI-10). */
+/**
+ * A post-tip-off count with the mean gap in the forecast direction of its cases (SUI-17,
+ * CL-SUI-10), its range written plain unless it is the first on the screen (IHM-15).
+ */
 function TouchedFigures({
   touched,
+  plainRange,
   children,
-}: Readonly<{ touched: TouchedCount; children?: ReactNode }>): ReactNode {
+}: Readonly<{ touched: TouchedCount; plainRange: boolean; children?: ReactNode }>): ReactNode {
   const { count, meanGapInForecastDirection: meanGap } = touched;
   return (
     <div className="flex flex-col gap-1">
       <p className="tabular-nums">{formatCount(count)}</p>
       {children}
-      {meanGap !== null && <DirectedGap summary={meanGap} plain />}
+      {meanGap !== null && <DirectedGap summary={meanGap} plain={plainRange} />}
     </div>
   );
 }
@@ -38,7 +42,9 @@ type SeparatePartsProps = RowDisplayParams &
  * pending; its three post-tip-off counts, each with the mean gap in the forecast direction of
  * its cases, the first saying how many of them were grouped into another case; its cases with
  * a provisional gap and its co-occurring cases. The terms that the testing set defined above
- * it are plain; `plain` writes the others plain too (IHM-15).
+ * it are plain, and the first label of each other term opens its definition, the range's at
+ * the first post-tip-off gap when neither the testing set nor the late part shows a gap;
+ * `plain` writes them all plain (IHM-15, CL-IHM-26).
  */
 export function SeparateParts({
   row,
@@ -47,6 +53,15 @@ export function SeparateParts({
   minTrackedCasesForAssessment,
 }: SeparatePartsProps): ReactNode {
   const { separateCounts: counts } = row;
+  const testingTerms = termsShown(row, row.currentHistoricalMeanGap);
+  const isRangeDefinedAbove = [...testingTerms, ...termsShown(row.latePart, null)].includes(
+    'plausibleRange',
+  );
+  const firstTouchedGap = [counts.exit, counts.entry, counts.measuredGameChange].findIndex(
+    (touched) => touched.meanGapInForecastDirection !== null,
+  );
+  const isPlainTouchedRange = (index: number): boolean =>
+    plain || isRangeDefinedAbove || index !== firstTouchedGap;
   return (
     <Group level="h3" title={sentence('tracking.countedApart')}>
       <Group level="h4" title={<GlossaryTerm term="lateForecast" plain={plain} />}>
@@ -54,7 +69,8 @@ export function SeparateParts({
           values={row.latePart}
           historicalMeanGap={null}
           level="h5"
-          plain
+          plain={plain}
+          definedAbove={testingTerms}
           countsBelowCases={countsBelowCases}
           minTrackedCasesForAssessment={minTrackedCasesForAssessment}
         />
@@ -87,7 +103,7 @@ export function SeparateParts({
             {
               term: sentence('tracking.leftTheCounts'),
               details: (
-                <TouchedFigures touched={counts.exit}>
+                <TouchedFigures touched={counts.exit} plainRange={isPlainTouchedRange(0)}>
                   <p className="text-sm">
                     {sentence('tracking.groupedIntoAnotherCase', {
                       n: formatCount(row.regroupingExitCount),
@@ -98,11 +114,18 @@ export function SeparateParts({
             },
             {
               term: sentence('tracking.enteredTheCounts'),
-              details: <TouchedFigures touched={counts.entry} />,
+              details: (
+                <TouchedFigures touched={counts.entry} plainRange={isPlainTouchedRange(1)} />
+              ),
             },
             {
               term: sentence('tracking.measuredGameChanged'),
-              details: <TouchedFigures touched={counts.measuredGameChange} />,
+              details: (
+                <TouchedFigures
+                  touched={counts.measuredGameChange}
+                  plainRange={isPlainTouchedRange(2)}
+                />
+              ),
             },
           ]}
         />
