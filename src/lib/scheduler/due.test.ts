@@ -1,12 +1,17 @@
-import { asc } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import fc from 'fast-check';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, journalEntries, schedulerLease, taskRuns } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { PASS_BUDGET_MS } from './limits';
+
+import type { RunRow } from './runs';
 import type { ScheduledTask } from './types';
 import type { Database } from '@/lib/db';
+import type { FixedClock } from '@/lib/time';
 import type { TaskKey } from '@/lib/wake-plan';
 
 // An on-demand run asked in a test starts no pass of its own.
@@ -126,6 +131,210 @@ async function seen(db: Database) {
         : [],
     ),
     sharesItsParentsPass: parent !== undefined && last?.passId === parent.passId,
+  };
+}
+
+/**
+ * A pass of the chained property: the minutes before it, whether the owner asks for a
+ * collection just before it, and what the chunks of each task do in it: last a millisecond and
+ * succeed or fail, or stop the function at once; for detection, also write a cursor and spend
+ * the pass's budget, or write a cursor and then stop the function, a cut (TRV-30).
+ */
+type Beat = Readonly<{
+  minutes: number;
+  isAsked: boolean;
+  collection: 'succeeds' | 'fails' | 'stops';
+  detection: 'succeeds' | 'fails' | 'long' | 'cut' | 'stops';
+}>;
+
+// The sequences that one run of the chained property tries.
+const CHAINED_SEQUENCES = 30;
+// The collection every twenty minutes from 04:00 to 04:40 in Paris, 03:00 to 03:40 UTC.
+const EVERY_TWENTY_MINUTES = ['04:00', '04:20', '04:40'];
+const RESULTS = { succeeds: 'succeeded', fails: 'failed' } as const;
+// What a chunk that writes a cursor adds to its millisecond: the pass's budget and a minute
+// for a long one, nothing for the first chunk of a cut.
+const SPENT = { long: PASS_BUDGET_MS + MINUTE, cut: 0 } as const;
+// Up to six passes from 02:50 UTC, one to fifteen minutes apart, each over within five
+// minutes: the last ends before the margin of two hours after the first occurrence, so that
+// none is missed. A pass ten minutes or more after one whose function stopped takes over its
+// lease, works on the run that the stopped one left running, or closes it as interrupted and
+// resumes it once ten minutes passed since its start or its cursor.
+const anyChainedBeats = fc.array(
+  fc.record({
+    minutes: fc.integer({ min: 1, max: 15 }),
+    isAsked: fc.boolean(),
+    collection: fc.constantFrom('succeeds', 'succeeds', 'fails', 'stops'),
+    detection: fc.constantFrom('succeeds', 'succeeds', 'fails', 'long', 'cut', 'stops'),
+  }),
+  { minLength: 1, maxLength: 6 },
+);
+
+/**
+ * What the handlers of a chained play share: its clock, and its pass's beat, the runs whose
+ * cursor it wrote, the runs that a chunk of it left without an end, and its stop.
+ */
+type Stage = {
+  readonly clock: FixedClock;
+  beat: Pick<Beat, 'collection' | 'detection'>;
+  readonly wrote: Set<number>;
+  readonly unended: Set<number>;
+  stop: (value: 'stopped') => void;
+};
+
+const startOf = (run: RunRow | undefined) => run?.startedAt?.getTime() ?? Infinity;
+const endOf = (run: RunRow | undefined) => run?.finishedAt?.getTime() ?? Infinity;
+const isSuccess = (run: RunRow) => run.result === 'succeeded';
+
+/** The handler of `key` on `stage`: its chunks do what the pass's beat says (TRV-30). */
+function chunkOf(stage: Stage, key: 'collection' | 'detection'): ScheduledTask['run'] {
+  return async ({ runId }) => {
+    await Promise.resolve();
+    // A chunk takes a millisecond: a run never starts and ends at one instant.
+    stage.clock.advance(1);
+    const chunk = stage.beat[key];
+    if (chunk === 'succeeds' || chunk === 'fails') {
+      return { kind: 'done', result: RESULTS[chunk] };
+    }
+    stage.unended.add(runId);
+    if (chunk === 'stops' || (chunk === 'cut' && stage.wrote.has(runId))) {
+      stage.stop('stopped');
+      // The function stops: this call never returns, and its pass never ends.
+      return new Promise<never>(() => undefined);
+    }
+    stage.wrote.add(runId);
+    stage.clock.advance(SPENT[chunk]);
+    return { kind: 'more', cursor: String(runId) };
+  };
+}
+
+/**
+ * Empties the scheduler's tables, then records the collection due at 03:40 UTC on the 24th and
+ * detection's run for its success.
+ */
+async function resetChained(db: Database): Promise<void> {
+  const tables = sql.raw('task_runs, journal_entries, incidents, outbox_facts, scheduler_lease');
+  await db.execute(sql`truncate ${tables} restart identity cascade`);
+  const ran = { trigger: 'scheduled', result: 'succeeded', passId: PASS } as const;
+  const [collection] = await db
+    .insert(taskRuns)
+    .values({
+      ...ran,
+      taskKey: 'news-collection',
+      dueAt: new Date(nov(24, 3, 40)),
+      startedAt: new Date(nov(24, 3, 40)),
+      finishedAt: new Date(nov(24, 3, 41)),
+    })
+    .returning();
+  await db.insert(taskRuns).values({
+    ...ran,
+    taskKey: 'detection',
+    dueAt: new Date(nov(24, 3, 41)),
+    startedAt: new Date(nov(24, 3, 41)),
+    finishedAt: new Date(nov(24, 3, 42)),
+    parentRunId: collection?.id,
+  });
+}
+
+/**
+ * Plays `beats` from 02:50 UTC on the 25th: before each pass the clock moves, and the owner
+ * may ask for a collection, which a pass runs before detection. Gives the instants of the
+ * passes that ran, under the lease, and the ends of the whole ones, whose chunks all ended
+ * their runs.
+ */
+async function playChained(
+  db: Database,
+  api: Awaited<ReturnType<typeof load>>,
+  beats: readonly Beat[],
+) {
+  const clock = fixedClock(nov(25, 2, 50));
+  const restore = installFakeClock(clock);
+  const beat = { collection: 'succeeds', detection: 'succeeds' } as const;
+  const stage: Stage = { clock, beat, wrote: new Set(), unended: new Set(), stop: () => undefined };
+  const registry: ScheduledTask[] = [
+    {
+      key: 'news-collection',
+      schedules: [{ kind: 'daily', times: () => EVERY_TWENTY_MINUTES }],
+      run: chunkOf(stage, 'collection'),
+    },
+    {
+      key: 'detection',
+      schedules: [{ kind: 'chained', after: ['news-collection'] }],
+      run: chunkOf(stage, 'detection'),
+    },
+  ];
+  const passes: number[] = [];
+  const wholeEnds: number[] = [];
+  try {
+    for (const one of beats) {
+      clock.advance(one.minutes * MINUTE);
+      const stopped = Promise.withResolvers<'stopped'>();
+      stage.beat = one;
+      stage.wrote.clear();
+      stage.unended.clear();
+      stage.stop = stopped.resolve;
+      await (one.isAsked ? api.requestRun(db, registry, 'news-collection') : Promise.resolve());
+      const at = clock.now();
+      const outcome = await Promise.race([api.execute(db, registry), stopped.promise]);
+      const hasRun = outcome === 'stopped' || outcome.ok;
+      passes.push(...(hasRun ? [at] : []));
+      wholeEnds.push(...(hasRun && stage.unended.size === 0 ? [clock.now()] : []));
+    }
+  } finally {
+    restore();
+  }
+  return { passes, wholeEnds };
+}
+
+/**
+ * What the runs and the journal hold wrong once a chained play ended (TRV-26, TRV-28, TRV-30,
+ * CL-TRV-07, CL-TRV-08): the end of a whole pass at which no run of detection that had started
+ * stands for the latest success of the collection, each success being an occurrence due at its
+ * end; an occurrence with two runs of detection, besides a cut one and its resumptions; a run
+ * of detection due at another instant than its parent's end, a success; and an occurrence of
+ * detection journaled as postponed twice, or that is no success, or whose entry's run stands
+ * for it, had not started by the first pass from it, or had ended when it came.
+ */
+async function chainedFaultsOf(db: Database, played: Awaited<ReturnType<typeof playChained>>) {
+  const runs = await db.select().from(taskRuns);
+  const postponed = await db
+    .select({ runId: journalEntries.taskRunId, at: journalEntries.occurredAt })
+    .from(journalEntries)
+    .where(
+      and(
+        eq(journalEntries.messageKey, 'task_run_postponed'),
+        sql`${journalEntries.messageParams}->>'task' = 'detection'`,
+      ),
+    );
+  const ends = runs
+    .filter((run) => run.taskKey === 'news-collection' && isSuccess(run))
+    .map((run) => endOf(run));
+  const detections = runs.filter((run) => run.taskKey === 'detection');
+  const isStoodForAt = (at: number) => {
+    const latest = Math.max(...ends.filter((end) => end <= at));
+    return detections.some((run) => run.dueAt.getTime() >= latest && startOf(run) <= at);
+  };
+  const dues = detections
+    .filter((run) => run.result !== 'interrupted')
+    .map((run) => run.dueAt.getTime());
+  const parentEndOf = (run: RunRow) =>
+    endOf(runs.find((one) => one.id === run.parentRunId && isSuccess(one)));
+  const firstPassFrom = (at: number) => Math.min(...played.passes.filter((pass) => pass >= at));
+  const isTrue = ({ runId, at }: (typeof postponed)[number]) => {
+    const holder = detections.find((run) => run.id === runId);
+    const due = at.getTime();
+    const isHeld = startOf(holder) <= firstPassFrom(due) && endOf(holder) > due;
+    return ends.includes(due) && (holder?.dueAt.getTime() ?? due) < due && isHeld;
+  };
+  const journaled = postponed.map(({ at }) => at.getTime());
+  return {
+    late: played.wholeEnds.filter((at) => !isStoodForAt(at)),
+    twice: dues.filter((due, index) => dues.indexOf(due) !== index),
+    unparented: detections
+      .filter((run) => parentEndOf(run) !== run.dueAt.getTime())
+      .map((run) => run.id),
+    untrue: postponed.filter((entry) => !isTrue(entry)).map(({ at }) => at.getTime()),
+    journaledTwice: journaled.filter((due, index) => journaled.indexOf(due) !== index),
   };
 }
 
@@ -312,5 +521,24 @@ describe('when a task comes due', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { run: 4, cursor: 'd' },
       { run: 5, cursor: null },
     ]);
+  });
+
+  it('[TRV-26] [TRV-28] [TRV-30] [CL-TRV-07] [CL-TRV-08] runs a chained task once for the latest success of its parent by the end of every pass whose chunks all end, and journals as postponed only an occurrence that waited for another of its runs, through random passes, requests, failures, long chunks, cuts, functions that stop and resumptions', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const api = await load();
+    const property = fc.asyncProperty(anyChainedBeats, async (beats) => {
+      await resetChained(db);
+      const played = await playChained(db, api, beats);
+      expect(await chainedFaultsOf(db, played)).toStrictEqual({
+        late: [],
+        twice: [],
+        unparented: [],
+        untrue: [],
+        journaledTwice: [],
+      });
+    });
+    await expect(fc.assert(property, { numRuns: CHAINED_SEQUENCES })).resolves.toBeUndefined();
   });
 });
