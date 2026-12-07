@@ -28,6 +28,8 @@ const CHUNK_BYTES = 65_536;
 const MEMORY_BOUND_BYTES = 8_000_000;
 // The samples of the memory taken while the largest file streams.
 const MEMORY_SAMPLES = 4;
+// A fall of the memory smaller than this between two turns of the event loop is noise.
+const SETTLED_FALL_BYTES = 65_536;
 
 /** The instant that `text` writes with its offset. */
 function instant(text: string): EpochMs {
@@ -60,15 +62,16 @@ async function serve(
 }
 
 /**
- * The memory that `measure` gives once a turn of the event loop no longer lowers it: the
- * buffers of an earlier test can stay counted for a turn after a collection finds them.
+ * The memory that `measure` gives once a turn of the event loop no longer lowers it by
+ * `SETTLED_FALL_BYTES` or more: the buffers of an earlier test can stay counted for a turn
+ * after a collection finds them.
  */
 async function settledMemory(measure: () => number, previous = measure()): Promise<number> {
   await new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
   const current = measure();
-  return current < previous ? settledMemory(measure, current) : current;
+  return previous - current >= SETTLED_FALL_BYTES ? settledMemory(measure, current) : current;
 }
 
 /** The recorded line of a player in the 2024-25 box-score file, and the file's header. */
