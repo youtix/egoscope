@@ -41,6 +41,7 @@ const CANCELLATION = {
 } as const;
 const FEUD = 'public-feud';
 const SLUMP = 'scoring-slump';
+const PRESS_FEUD = 'press-feud';
 const FIRST_GAME_ON = '2019-10-23';
 const SEASONS = ['2023-10-24', '2025-06-30'] as const;
 const REQUESTED = { startOn: '2023-10-24', endOn: '2026-11-02' } as const;
@@ -476,6 +477,7 @@ describe('the backtest coverage of a player', { timeout: DATABASE_TEST_TIMEOUT_M
 
     it('[BKT-10] [CL-BKT-05] reads the broadening versions of the listed covered types only, in one query', async () => {
       await insertEventType(db, { id: SLUMP, name: 'Scoring slump' });
+      await insertEventType(db, { id: PRESS_FEUD, name: 'Press feud' });
       const request = await insertRequest(db, { playerId: player });
       await covered(request, MEDIA_STORM, SEASONS);
       await covered(request, FEUD, SEASONS);
@@ -499,6 +501,7 @@ describe('the backtest coverage of a player', { timeout: DATABASE_TEST_TIMEOUT_M
       expect(entries.map((entry) => [entry.eventTypeId, entry.isIncluded])).toStrictEqual([
         [MEDIA_STORM, true],
         [FEUD, true],
+        [PRESS_FEUD, false],
       ]);
     });
 
