@@ -10,7 +10,7 @@ import type { GapStatus } from '../cases/normalized-gap';
 import type { EngineParams, EpochMs } from '../types';
 import type { GapSummary } from './assessment';
 import type { TableForecast, TableTrackedCase, TrackedCaseOutcome } from './case-place';
-import type { PostTipOffDecisionEffect } from './decisions';
+import type { PostTipOffDecisionEffect, TrackedCaseDecision } from './decisions';
 import type { Forecast } from './forecast';
 import type { CaseSetValues, TouchedCount } from './row-values';
 import type { TableEventType, TablePlayer, ValidationRowPlace } from './table-rows';
@@ -49,25 +49,19 @@ const START = 10_000;
 const BEFORE = START - 500;
 const AFTER = START + 500;
 
-const TYPES: readonly TableEventType[] = [
-  { eventTypeId: TYPE_X, status: 'validated' },
-  { eventTypeId: TYPE_Y, status: 'validated' },
-  { eventTypeId: TYPE_Z, status: 'validated' },
-];
-const PLAYERS: readonly TablePlayer[] = [
-  { playerId: PLAYER_A, status: 'active' },
-  { playerId: PLAYER_B, status: 'active' },
-  { playerId: PLAYER_C, status: 'active' },
-];
-const SUBROWS = [
-  'overall_subrow:probable_profile',
-  'overall_subrow:possible_profile',
-  'overall_subrow:general_trend',
-];
+const TYPES = [TYPE_X, TYPE_Y, TYPE_Z].map((eventTypeId): TableEventType => ({
+  eventTypeId,
+  status: 'validated',
+}));
+const PLAYERS = [PLAYER_A, PLAYER_B, PLAYER_C].map((playerId): TablePlayer => ({
+  playerId,
+  status: 'active',
+}));
+const SUBROWS = ['probable_profile', 'possible_profile', 'general_trend'].map(
+  (kind) => `overall_subrow:${kind}`,
+);
 
-function near(value: number): unknown {
-  return expect.closeTo(value, DIGITS);
-}
+const near = (value: number): unknown => expect.closeTo(value, DIGITS);
 
 function frozen(
   overrides: Partial<Forecast> = {},
@@ -126,19 +120,25 @@ function lateCase(caseId: number, overrides: Partial<Forecast> = {}): TableTrack
 
 /** The decisions of a case touched once after tip-off. */
 function decidedAfterTipOff(effect: PostTipOffDecisionEffect): Partial<TableTrackedCase> {
-  return { decisions: [{ effect, decidedAt: AFTER }] };
+  return { decisions: [{ effect, decidedAt: AFTER, replacedGameStartAt: null }] };
 }
 
-function exitOf(overrides: Partial<RegroupingExit> = {}): RegroupingExit {
-  return {
-    playerEventId: 1,
-    playerId: PLAYER_A,
-    eventTypeId: TYPE_X,
-    overallSubrow: 'possible_profile',
-    gapInForecastDirection: 0.6,
-    ...overrides,
-  };
-}
+/**
+ * A case measured on a game at 20,000, whose measured game at START was replaced by a change
+ * decided at 15,000, after START: touched after tip-off (CL-SUI-03).
+ */
+const CHANGED: Partial<TableTrackedCase> = {
+  outcome: { ...measured(0.5), measuredGameStartAt: 20_000 },
+  decisions: [{ effect: 'measured_game_change', decidedAt: 15_000, replacedGameStartAt: START }],
+};
+
+const EXIT: RegroupingExit = {
+  playerEventId: 1,
+  playerId: PLAYER_A,
+  eventTypeId: TYPE_X,
+  overallSubrow: 'possible_profile',
+  gapInForecastDirection: 0.6,
+};
 
 /** A valid historical case whose measured game starts at its identifier. */
 function historicalCase(
@@ -148,18 +148,16 @@ function historicalCase(
   return { caseId, measuredGameScheduledStartAt: caseId, ...at };
 }
 
+const EMPTY_TABLE: ValidationTableInput = {
+  eventTypes: TYPES,
+  players: PLAYERS,
+  trackedCases: [],
+  regroupingExits: [],
+  historicalCases: [],
+};
+
 function tableOf(input: Partial<ValidationTableInput>): ValidationRow[] {
-  return validationRows(
-    {
-      eventTypes: TYPES,
-      players: PLAYERS,
-      trackedCases: [],
-      regroupingExits: [],
-      historicalCases: [],
-      ...input,
-    },
-    DEFAULTS,
-  );
+  return validationRows({ ...EMPTY_TABLE, ...input }, DEFAULTS);
 }
 
 function keyOf(place: ValidationRowPlace): string {
@@ -169,9 +167,8 @@ function keyOf(place: ValidationRowPlace): string {
   return [place.scope, ...subrow, ...player, ...type].join(':');
 }
 
-function pair(playerId: string, eventTypeId: string): string {
-  return `player_type_pair:${playerId}:${eventTypeId}`;
-}
+const pair = (playerId: string, eventTypeId: string): string =>
+  `player_type_pair:${playerId}:${eventTypeId}`;
 
 const PAIR_AX = pair(PLAYER_A, TYPE_X);
 
@@ -270,7 +267,7 @@ describe('validationRows', () => {
     ]);
   });
 
-  it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [SUI-28] [CL-DET-09] counts each case in one place of its row and of the sub-row of its frozen or late forecast, a late-forecast case touched or recorded after tip-off in its separate count', () => {
+  it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [SUI-28] [CL-DET-09] [CL-SUI-03] counts each case in one place of its row and of the sub-row of its frozen or late forecast, a late-forecast case touched or recorded after tip-off in its separate count, and a case changed after its replaced game started among the measured-game changes', () => {
     const rows = tableOf({
       trackedCases: [
         trackedCase(1),
@@ -283,9 +280,13 @@ describe('validationRows', () => {
         trackedCase(8, { allEventsDismissedAt: AFTER }),
         trackedCase(9, { allEventsDismissedAt: BEFORE }),
         { ...lateCase(10, { level: 'probable' }), ...decidedAfterTipOff('entry') },
-        trackedCase(11, decidedAfterTipOff('measured_game_change')),
+        trackedCase(11, CHANGED),
       ],
     });
+    // Case 11, changed after its replaced game started, before its new game: touched, it
+    // tests nothing, and its gap counts among the measured-game changes.
+    const pairRow = rowAt(rows, PAIR_AX);
+    expect(touchedOf(pairRow.separateCounts.measuredGameChange)).toStrictEqual([1, near(0.5), 1]);
     // Testing set, late part, recorded after tip-off, excluded, not measurable, awaiting its
     // game, exit, entry, measured game change. Case 5 has no forecast, hence no sub-row.
     expect([PAIR_AX, ...SUBROWS].map((key) => placesOf(rowAt(rows, key)))).toStrictEqual([
@@ -370,15 +371,16 @@ describe('validationRows', () => {
   it('[SUI-25] [CL-SUI-16] counts the regrouping exits among the exits of every row they belong to, each with its stored gap, in no testing set', () => {
     const rows = tableOf({
       regroupingExits: [
-        exitOf({ playerEventId: 1 }),
-        exitOf({ playerEventId: 2, overallSubrow: null, gapInForecastDirection: null }),
-        exitOf({
+        EXIT,
+        { ...EXIT, playerEventId: 2, overallSubrow: null, gapInForecastDirection: null },
+        {
+          ...EXIT,
           playerEventId: 3,
           playerId: PLAYER_B,
           eventTypeId: TYPE_Y,
           overallSubrow: 'general_trend',
           gapInForecastDirection: -0.2,
-        }),
+        },
       ],
     });
     const keys = ['overall', PAIR_AX, `player:${PLAYER_A}`, `type:${TYPE_X}`, ...SUBROWS];
@@ -415,7 +417,9 @@ describe('validationRows', () => {
 });
 
 // Arbitrary tables: three players, three types, and every case's games at START, so that a
-// case is removed exactly when all of its events were dismissed before START.
+// case is removed exactly when all of its events were dismissed before START and no decision
+// touched it after START or after the start of the game it replaced, which only a
+// measured-game change records, as the database holds it.
 const gapArbitrary = fc.double({ min: -3, max: 3, noNaN: true });
 const playerId = fc.constantFrom(PLAYER_A, PLAYER_B, PLAYER_C);
 const eventTypeId = fc.constantFrom(TYPE_X, TYPE_Y, TYPE_Z);
@@ -437,10 +441,17 @@ const outcome = fc.oneof(
     measuredGameStartAt: fc.constantFrom<EpochMs | null>(START, null),
   }),
 );
-const decision = fc.record({
-  effect: fc.constantFrom<PostTipOffDecisionEffect>('exit', 'entry', 'measured_game_change'),
-  decidedAt: fc.constantFrom(BEFORE, START, AFTER),
-});
+const decision = fc
+  .record({
+    effect: fc.constantFrom<PostTipOffDecisionEffect>('exit', 'entry', 'measured_game_change'),
+    decidedAt: fc.constantFrom(BEFORE, START, AFTER),
+    replacedGameStartAt: fc.constantFrom<EpochMs | null>(null, BEFORE, START - 1),
+  })
+  .map((item) =>
+    item.effect === 'measured_game_change' ? item : { ...item, replacedGameStartAt: null },
+  );
+const isTouching = ({ decidedAt, replacedGameStartAt: replaced }: TrackedCaseDecision): boolean =>
+  decidedAt >= START || (replaced !== null && replaced <= decidedAt);
 const caseSeed = fc.record({
   playerId,
   eventTypeId,
@@ -454,13 +465,12 @@ const caseSeed = fc.record({
 const trackedCases = fc
   .array(caseSeed, { minLength: 1, maxLength: 30, size: 'max' })
   .map((seeds) => seeds.map((seed, index) => trackedCase(index + 1, seed)));
-const removedCases = fc
-  .array(caseSeed, { maxLength: 5, size: 'max' })
-  .map((seeds) =>
-    seeds.map((seed, index) =>
-      trackedCase(1000 + index, { ...seed, allEventsDismissedAt: BEFORE }),
-    ),
-  );
+const removedCases = fc.array(caseSeed, { maxLength: 5, size: 'max' }).map((seeds) =>
+  seeds.map((seed, index) => {
+    const decisions = seed.decisions.filter((item) => !isTouching(item));
+    return trackedCase(1000 + index, { ...seed, decisions, allEventsDismissedAt: BEFORE });
+  }),
+);
 const exitSeed = fc.record({
   playerEventId: fc.integer({ min: 1, max: 5 }),
   playerId,
@@ -516,7 +526,9 @@ function shownCounts({
   trackedCases: cases,
   regroupingExits: exits,
 }: Pick<ValidationTableInput, 'trackedCases' | 'regroupingExits'>): readonly [number, number] {
-  const shown = cases.filter(({ allEventsDismissedAt }) => allEventsDismissedAt !== BEFORE);
+  const shown = cases.filter(
+    (item) => item.allEventsDismissedAt !== BEFORE || item.decisions.some((one) => isTouching(one)),
+  );
   const inSubrow = [
     ...shown.filter(({ frozenForecast }) => frozenForecast !== null),
     ...exits.filter(({ overallSubrow }) => overallSubrow !== null),

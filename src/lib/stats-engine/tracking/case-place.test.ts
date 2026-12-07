@@ -99,7 +99,9 @@ describe('casePlace', () => {
 
   it('[SUI-06] [SUI-17] [SUI-25] [CL-SUI-08] counts a case with a late forecast by its post-tip-off decision, then by its recording after tip-off, never in the late-forecast part', () => {
     const late = { frozenForecast: { state: 'late', forecast: FORECAST } } as const;
-    const enteredAfter = [{ effect: 'entry', decidedAt: AFTER }] as const;
+    const enteredAfter = [
+      { effect: 'entry', decidedAt: AFTER, replacedGameStartAt: null },
+    ] as const;
     expect(placeOf({ ...late, allEventsDismissedAt: BEFORE })).toBeNull();
     expect(placeOf({ ...late, decisions: enteredAfter })).toStrictEqual({
       kind: 'entry',
@@ -157,30 +159,60 @@ describe('casePlace', () => {
 
   it('[SUI-17] [CL-SUI-10] counts a case touched after tip-off by its latest decision, before its recording timing and its status', () => {
     expect(
-      kindOf({ createdAt: AFTER, decisions: [{ effect: 'entry', decidedAt: AFTER + 1 }] }),
+      kindOf({
+        createdAt: AFTER,
+        decisions: [{ effect: 'entry', decidedAt: AFTER + 1, replacedGameStartAt: null }],
+      }),
     ).toBe('entry');
     expect(
-      placeOf({ outcome: EXCLUDED, decisions: [{ effect: 'exit', decidedAt: AFTER }] }),
+      placeOf({
+        outcome: EXCLUDED,
+        decisions: [{ effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null }],
+      }),
     ).toStrictEqual({ kind: 'exit', gap: EXCLUDED_GAP });
     expect(
       placeOf({
         outcome: { status: 'awaiting_game', measuredGameStartAt: START },
-        decisions: [{ effect: 'measured_game_change', decidedAt: AFTER }],
+        decisions: [
+          { effect: 'measured_game_change', decidedAt: AFTER, replacedGameStartAt: null },
+        ],
       }),
     ).toStrictEqual({ kind: 'measured_game_change', gap: null });
   });
 
+  it('[SUI-17] [CL-SUI-03] counts a case changed after its replaced game started, then all of whose events were dismissed before its new game, as an exit without a gap', () => {
+    const change = {
+      effect: 'measured_game_change',
+      decidedAt: 15_000,
+      replacedGameStartAt: 10_000,
+    } as const;
+    expect(
+      placeOf({
+        outcome: { status: 'awaiting_game', measuredGameStartAt: 20_000 },
+        decisions: [change],
+        allEventsDismissedAt: 17_000,
+      }),
+    ).toStrictEqual({ kind: 'exit', gap: null });
+  });
+
   it('[SUI-16] [CL-DET-09] counts a case that keeps an undismissed event by its remaining events when its decision came before tip-off', () => {
-    expect(kindOf({ outcome: EXCLUDED, decisions: [{ effect: 'exit', decidedAt: BEFORE }] })).toBe(
-      'excluded',
-    );
-    expect(kindOf({ decisions: [{ effect: 'measured_game_change', decidedAt: BEFORE }] })).toBe(
-      'testing',
-    );
+    expect(
+      kindOf({
+        outcome: EXCLUDED,
+        decisions: [{ effect: 'exit', decidedAt: BEFORE, replacedGameStartAt: null }],
+      }),
+    ).toBe('excluded');
+    expect(
+      kindOf({
+        decisions: [
+          { effect: 'measured_game_change', decidedAt: BEFORE, replacedGameStartAt: null },
+        ],
+      }),
+    ).toBe('testing');
   });
 
   it('[SUI-16] [CL-DET-15] judges a decision against the measured game once established, else the expected game, else before', () => {
-    const decisions = [{ effect: 'exit', decidedAt: BEFORE }] as const;
+    const decisions = [{ effect: 'exit', decidedAt: BEFORE, replacedGameStartAt: null }] as const;
     expect(kindOf({ expectedGameStartAt: BEFORE - 1, decisions })).toBe('testing');
     expect(kindOf({ expectedGameStartAt: BEFORE, outcome: PENDING, decisions })).toBe('exit');
     expect(kindOf({ expectedGameStartAt: null, outcome: PENDING, decisions })).toBe(
