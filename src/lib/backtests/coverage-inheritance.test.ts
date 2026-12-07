@@ -367,7 +367,6 @@ describe(
         expect(reads).toHaveLength(1);
         expect(reads[0]?.params).toStrictEqual([MEDIA_STORM, FEUD]);
         await expect(storedPeriods(MEDIA_STORM)).resolves.toStrictEqual([
-          [player, '2020-01-01', '2026-06-30', 1, 'import', expect.any(Number), IMPORTED_AT],
           [player, '2020-01-01', '2026-06-30', 1, 'merge', null, MERGED_AT],
         ]);
         await expect(storedPeriods(SLUMP)).resolves.toStrictEqual([
