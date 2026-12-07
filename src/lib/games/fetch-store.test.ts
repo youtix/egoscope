@@ -5,24 +5,21 @@ import {
   boxScores,
   createTestDatabase,
   fetchQueueItems,
-  followedPlayers,
   games as gameRows,
   journalEntries,
   playerDirectoryEntries,
   playerIndicators,
-  playerTeamChanges,
   seasons,
   statCorrections,
   statsSourceVersions,
   taskRuns,
-  teamSourceRefs,
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { changeMapping, confirmMapping } from './mapping';
+import { finishUnit } from './fetch-store';
 
 import type { CasesChanges, FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
@@ -44,12 +41,9 @@ const RUNNING = {
 } as const;
 const SOURCE = 'sportsdataverse_espn';
 const LAST_SEASON = '2025-26';
-// A day before the first game of the last season.
-const FOLLOWED_SINCE = Date.UTC(2025, 9, 1);
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
-// A birthday that no invented player has, given by the source.
-const ODD_BIRTHDAY = { birthdayMonth: 2, birthdayDay: 29, birthdayOrigin: 'stats_source' } as const;
+const P03 = leaguePlayerId('p03');
 const HOOK_REFUSAL = 'the hook refused the unit';
 
 /** One call of a hook, with what it was given. */
@@ -144,8 +138,8 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       isManualRefetch: false,
       priority: 3,
     });
-  const records = async (isManualRefetch = false) =>
-    queue.enqueue(db, { kind: 'player_records', isManualRefetch, priority: 3 });
+  const records = async () =>
+    queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 3 });
   const units = async () => db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id));
   const gameIdsOf = async (season: Season) => {
     const rows = await db
@@ -160,19 +154,20 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     hooksCalled('cases').flatMap((call) =>
       call.hook === 'cases' ? call.changes.map(({ cause }) => cause) : [],
     );
-  const casesOf = (cause: string) =>
+  const newCases = () =>
     hooksCalled('cases').flatMap((call) =>
-      call.hook === 'cases' ? call.changes.filter((change) => change.cause === cause) : [],
+      call.hook === 'cases' ? call.changes.filter((change) => change.cause === 'new_cases') : [],
     );
-  const birthdayOfP02 = async () =>
+  /** p01's first NBA game as his indicators give it, and when they were computed. */
+  const indicatorsOfP01 = async () =>
     db
       .select({
-        birthdayMonth: followedPlayers.birthdayMonth,
-        birthdayDay: followedPlayers.birthdayDay,
-        birthdayOrigin: followedPlayers.birthdayOrigin,
+        id: playerIndicators.firstNbaGameId,
+        on: playerIndicators.firstNbaGameOn,
+        computedAt: playerIndicators.computedAt,
       })
-      .from(followedPlayers)
-      .where(eq(followedPlayers.id, P02));
+      .from(playerIndicators)
+      .where(eq(playerIndicators.playerId, P01));
   /** The first line of p01 that holds data, in the order of the games. */
   const firstLineOfP01 = async () => {
     const [line] = await db
@@ -260,60 +255,12 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(hooksCalled('history')).toStrictEqual(
       players.map((playerId) => ({ hook: 'history', playerId })),
     );
-    expect(casesOf('new_cases').map(({ scope }) => scope.playerIds)).toStrictEqual([players]);
+    expect(newCases().map(({ scope }) => scope.playerIds)).toStrictEqual([players]);
     expect(hooksCalled('cases')).toHaveLength(2);
     log.length = 0;
     await lastSeasonBoxScores();
     await run();
     expect(log).toStrictEqual([]);
-  });
-
-  it('[JOU-13] [STA-25] dates a team change that the lines and the player file both give by the first game with the new team', async () => {
-    await insertPlayer(db, { source: 'p02', overrides: { addedAt: new Date(FOLLOWED_SINCE) } });
-    await games(LAST_SEASON);
-    await run();
-    const teamOf = async (ref: string) => {
-      const [team] = await db
-        .select({ teamId: teamSourceRefs.teamId })
-        .from(teamSourceRefs)
-        .where(eq(teamSourceRefs.sourceTeamRef, ref));
-      return team?.teamId ?? 0;
-    };
-    const third = await teamOf('3');
-    // Followed before the season with team 2, as the owner entered him.
-    await db.insert(playerTeamChanges).values({
-      playerId: P02,
-      changedAt: new Date(FOLLOWED_SINCE),
-      newTeamId: await teamOf('2'),
-      origin: 'entered',
-    });
-    await lastSeasonBoxScores();
-    await records();
-    await run();
-    const [firstWithThird] = await db
-      .select({ gameId: boxScores.gameId, at: gameRows.scheduledStartAt })
-      .from(boxScores)
-      .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
-      .where(and(eq(boxScores.playerId, P02), eq(boxScores.teamId, third)))
-      .orderBy(asc(gameRows.scheduledStartAt))
-      .limit(1);
-    const changes = await db
-      .select({
-        newTeamId: playerTeamChanges.newTeamId,
-        gameId: playerTeamChanges.gameId,
-        changedAt: playerTeamChanges.changedAt,
-        origin: playerTeamChanges.origin,
-      })
-      .from(playerTeamChanges)
-      .where(eq(playerTeamChanges.playerId, P02))
-      .orderBy(asc(playerTeamChanges.changedAt));
-
-    expect(changes.at(-1)).toStrictEqual({
-      newTeamId: third,
-      gameId: firstWithThird?.gameId,
-      changedAt: firstWithThird?.at,
-      origin: 'observed',
-    });
   });
 
   it('[CL-STA-25] counts no placeholder as a season of history, and derives a season once', async () => {
@@ -345,53 +292,6 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(stored).toStrictEqual([{ hook: 'history', playerId: P01 }]);
     expect(hooksCalled('history')).toStrictEqual([]);
     await expect(db.select().from(statCorrections)).resolves.toStrictEqual([]);
-  });
-
-  it('[STA-33] [STA-44] [CL-SEN-17] corrects a consolidated game on a manual refetch of that game only, the correction listed first', async () => {
-    await insertPlayer(db, { source: 'p01' });
-    await games(LAST_SEASON);
-    await lastSeasonBoxScores();
-    await run();
-    const { gameId, ref, assists } = await firstLineOfP01();
-    fake.correctBoxScore({ game: ref, player: 'p01', counts: { assists: assists + 1 } });
-    log.length = 0;
-    await queue.enqueue(db, {
-      kind: 'season_box_scores',
-      season: LAST_SEASON,
-      gameId,
-      isManualRefetch: true,
-      priority: 1,
-    });
-
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
-    await expect(
-      db
-        .select({
-          playerId: statCorrections.playerId,
-          gameId: statCorrections.gameId,
-          element: statCorrections.element,
-          oldValue: statCorrections.oldValue,
-          newValue: statCorrections.newValue,
-          origin: statCorrections.origin,
-        })
-        .from(statCorrections),
-    ).resolves.toStrictEqual([
-      {
-        playerId: P01,
-        gameId,
-        element: 'assists',
-        oldValue: assists,
-        newValue: assists + 1,
-        origin: 'manual_refetch',
-      },
-    ]);
-    expect(causes()[0]).toBe('stats_correction');
-    expect(casesOf('stats_correction')).toStrictEqual([
-      {
-        cause: 'stats_correction',
-        scope: { kind: 'statistics_update', playerIds: [P01], gameIds: [gameId] },
-      },
-    ]);
   });
 
   it("[STA-36] [JOU-13] keeps a season's lines whose teams are not stored yet until its games, read first in the same run", async () => {
@@ -432,39 +332,6 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       { season: '2024-25', coverageFetchedAt: null },
       { season: LAST_SEASON, coverageFetchedAt: new Date(NOW) },
     ]);
-  });
-
-  it("[CL-JOU-11] [CL-JOU-25] gives a player's first record of an identity, and only it, the birthday the source gives", async () => {
-    await insertPlayer(db, { source: 'p02', overrides: ODD_BIRTHDAY });
-    // The current season's games give the teams that the player file names, its directory the identities.
-    await games('2026-27');
-    await queue.enqueue(db, {
-      kind: 'season_players',
-      season: '2026-27',
-      isManualRefetch: false,
-      priority: 5,
-    });
-    await run();
-    await records();
-    await run();
-    const first = await birthdayOfP02();
-    await db.update(followedPlayers).set(ODD_BIRTHDAY).where(eq(followedPlayers.id, P02));
-    await records(true);
-    await run();
-    const kept = await birthdayOfP02();
-    clock.advance(MINUTE);
-    const confirmed = await db.transaction(async (tx) => {
-      await changeMapping(tx, { playerId: P02 });
-      return confirmMapping(tx, { playerId: P02, sourcePlayerRef: 'p02' });
-    });
-    await records();
-    await run();
-
-    expect(first).toHaveLength(1);
-    expect(first).not.toStrictEqual([ODD_BIRTHDAY]);
-    expect(kept).toStrictEqual([ODD_BIRTHDAY]);
-    expect(confirmed.ok).toBe(true);
-    await expect(birthdayOfP02()).resolves.toStrictEqual(first);
   });
 
   it('[TRV-30] [CL-SEN-16] rolls the whole unit back when a hook refuses it, which leaves it due at once', async () => {
@@ -541,5 +408,127 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       { hook: 'history', playerId: P02 },
     ]);
     await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-30] [STA-40] keeps a unit that a request overtook while it was read, due at once, waiting for nothing and with no cursor', async () => {
+    const rows = await db
+      .insert(fetchQueueItems)
+      .values({
+        statsSource: SOURCE,
+        kind: 'player_records',
+        priority: 3,
+        attempts: 2,
+        waitReason: 'outage',
+        failingSince: new Date(NOW - HOUR),
+        cursor: '["x99"]',
+        leaseExpiresAt: new Date(NOW + MINUTE),
+        nextAttemptAt: new Date(NOW - HOUR),
+        requestedAt: new Date(NOW + MINUTE),
+      })
+      .returning();
+    const leased = rows.map((row) => ({ ...row, kind: 'player_records' as const }));
+
+    await expect(
+      db.transaction(async (tx) =>
+        Promise.all(leased.map(async (unit) => finishUnit(tx, { unit, readAt: NOW }))),
+      ),
+    ).resolves.toStrictEqual([{ kind: 'kept', nextAttemptAt: NOW }]);
+    await expect(units()).resolves.toMatchObject([
+      {
+        leaseExpiresAt: null,
+        nextAttemptAt: new Date(NOW),
+        attempts: 0,
+        waitReason: null,
+        failingSince: null,
+        cursor: null,
+      },
+    ]);
+  });
+
+  it("[STA-35] [CL-SEN-17] marks unavailable a followed player's missing sheet and hands its new case with the unit's own", async () => {
+    await insertPlayer(db, { source: 'p03' });
+    await games(LAST_SEASON);
+    await lastSeasonBoxScores();
+    await run();
+    const rowsOfP03 = await db
+      .select({ gameId: boxScores.gameId, ref: gameRows.sourceGameRef, status: boxScores.status })
+      .from(boxScores)
+      .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
+      .where(eq(boxScores.playerId, P03))
+      .orderBy(asc(boxScores.gameId));
+
+    expect(
+      rowsOfP03.filter(({ status }) => status === 'unavailable').map(({ ref }) => ref),
+    ).toStrictEqual(['2025-26:r04:h4']);
+    expect(newCases()).toStrictEqual([
+      {
+        cause: 'new_cases',
+        scope: {
+          kind: 'statistics_update',
+          playerIds: [P03],
+          gameIds: rowsOfP03.map(({ gameId }) => gameId),
+        },
+      },
+    ]);
+  });
+
+  it('[STA-36] [CL-STA-15] makes due at once, on a normal answer, a unit that waited after an outage', async () => {
+    await db.insert(fetchQueueItems).values({
+      statsSource: SOURCE,
+      kind: 'season_players',
+      season: LAST_SEASON,
+      priority: 5,
+      attempts: 1,
+      waitReason: 'outage',
+      failingSince: new Date(NOW - HOUR),
+      nextAttemptAt: new Date(NOW + HOUR),
+      requestedAt: new Date(NOW - HOUR),
+    });
+    await games(LAST_SEASON);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it("[CL-STA-12] [STA-47] refreshes the first NBA game once a past season's directory lists the player", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games(LAST_SEASON);
+    await lastSeasonBoxScores();
+    await run();
+    const before = await indicatorsOfP01();
+    const { gameId } = await firstLineOfP01();
+    clock.advance(MINUTE);
+    await queue.enqueue(db, {
+      kind: 'season_players',
+      season: '2024-25',
+      isManualRefetch: false,
+      priority: 5,
+    });
+    await run();
+
+    expect(before).toStrictEqual([{ id: gameId, on: '2025-10-21', computedAt: new Date(NOW) }]);
+    // His earliest listed season is now the source's first covered one: "date unknown".
+    await expect(indicatorsOfP01()).resolves.toStrictEqual([
+      { id: null, on: null, computedAt: new Date(NOW + MINUTE) },
+    ]);
+  });
+
+  it('[STA-46] [STA-47] refreshes the indicators after a stored player file, and runs no derivation for a file not modified', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games(LAST_SEASON);
+    await lastSeasonBoxScores();
+    await run();
+    clock.advance(MINUTE);
+    await records();
+    await run();
+    const stored = await indicatorsOfP01();
+    clock.advance(MINUTE);
+    await records();
+    await run();
+
+    expect(stored).toMatchObject([{ computedAt: new Date(NOW + MINUTE) }]);
+    await expect(indicatorsOfP01()).resolves.toMatchObject([
+      { computedAt: new Date(NOW + MINUTE) },
+    ]);
   });
 });

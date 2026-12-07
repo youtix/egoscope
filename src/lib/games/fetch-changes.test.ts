@@ -1,9 +1,14 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { casesChange, inOrder } from './fetch-changes';
+import { createTestDatabase } from '@/lib/db';
+import { ok } from '@/lib/result';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 
-import type { CasesChange } from './types';
+import { callHooks, casesChange, inOrder } from './fetch-changes';
+
+import type { UnitChanges } from './fetch-changes';
+import type { CasesChange, FetchQueueHooks } from './types';
 
 const FIRST = '00000000-0000-4000-8000-000000000001';
 const SECOND = '00000000-0000-4000-8000-000000000002';
@@ -103,5 +108,63 @@ describe('the changes of cases of a fetch unit', () => {
         expect(listed ?? []).toStrictEqual(expectedOf(drawn));
       }),
     );
+  });
+});
+
+/** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
+async function accepted() {
+  await Promise.resolve();
+  return ok(undefined);
+}
+
+/** Hooks that note each call in `calls` and accept it. */
+const noting = (calls: string[]): FetchQueueHooks => ({
+  onCasesChanged: async (_tx, changes) => {
+    calls.push(`cases ${changes.map(({ cause }) => cause).join(' ')}`);
+    return accepted();
+  },
+  onTeamHistoryChanged: async (_tx, playerId) => {
+    calls.push(`team ${playerId}`);
+    return accepted();
+  },
+  onHistoryStored: async (_tx, playerId) => {
+    calls.push(`history ${playerId}`);
+    return accepted();
+  },
+});
+
+describe('the hooks of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CL-SEN-17] [CL-JOU-03] [CL-STA-25] calls the cases hook once in order, then each team and history hook once per player', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const called = async (changes: UnitChanges) => {
+      const calls: string[] = [];
+      const done = await database.db.transaction(async (tx) =>
+        callHooks(tx, changes, noting(calls)),
+      );
+      return { done, calls };
+    };
+
+    await expect(
+      called({
+        cases: [
+          { cause: 'new_cases', scope: scopeOf([FIRST], [2]) },
+          { cause: 'stats_correction', scope: scopeOf([SECOND], [1]) },
+        ],
+        teamHistory: [SECOND, FIRST, SECOND],
+        historyStored: [FIRST, FIRST],
+      }),
+    ).resolves.toStrictEqual({
+      done: ok(undefined),
+      calls: [
+        'cases stats_correction new_cases',
+        `team ${SECOND}`,
+        `team ${FIRST}`,
+        `history ${FIRST}`,
+      ],
+    });
+    await expect(
+      called({ cases: [], teamHistory: [FIRST], historyStored: [] }),
+    ).resolves.toStrictEqual({ done: ok(undefined), calls: [`team ${FIRST}`] });
   });
 });

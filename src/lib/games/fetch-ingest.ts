@@ -11,7 +11,7 @@ import { mapResult, ok } from '@/lib/result';
 
 import { STATS_SOURCE, storeDirectory } from './directory';
 import { casesChange, NO_CHANGE } from './fetch-changes';
-import { ingestSeasonGames, meetSeason } from './ingest';
+import { ingestSeasonGames } from './ingest';
 import { only } from './ingest-teams';
 import { ingestLines } from './lines';
 import { establishedMappings, refreshPendingCandidates } from './mapping';
@@ -44,8 +44,8 @@ import type { EpochMs } from '@/lib/time';
  */
 export type StoreRefusal = UnknownTeams | PlayerNotFound | OtherSourceRefused;
 
-/** What a unit's rows changed, and whether it stored games or lines, after which the derivations run. */
-type Ingested = UnitChanges & Readonly<{ isDerived: boolean }>;
+/** What a unit's rows changed, and whether it stored any, after which the derivations run (CL-STA-12, STA-47). */
+type Ingested = UnitChanges & Readonly<{ isStored: boolean }>;
 
 /** One unit's answer to store, in the run that read it. */
 type Ingestion<A extends UnitAnswer = UnitAnswer> = Readonly<{
@@ -56,7 +56,8 @@ type Ingestion<A extends UnitAnswer = UnitAnswer> = Readonly<{
 
 type AnswerOf<K extends UnitAnswer['kind']> = Extract<UnitAnswer, Readonly<{ kind: K }>>;
 
-const NOTHING_STORED: Ingested = { ...NO_CHANGE, isDerived: false };
+const NOTHING_STORED: Ingested = { ...NO_CHANGE, isStored: false };
+const STORED: Ingested = { ...NO_CHANGE, isStored: true };
 
 /**
  * Stores the version that an answer holding the file came with, read at `readAt`: the
@@ -108,7 +109,7 @@ async function ingestGames(
       playerIds: Array.from(mappings, ([playerId]) => playerId),
       gameIds: [...newGameIds, ...modifiedGameIds],
     });
-    return { ...NOTHING_STORED, cases: changed === null ? [] : [changed], isDerived: true };
+    return { ...STORED, cases: changed === null ? [] : [changed] };
   });
 }
 
@@ -130,7 +131,7 @@ async function ingestDirectory(
   }
   await storeVersion(tx, ingestion, { resource: 'season_players', version: directory.version });
   await refreshPendingCandidates(tx);
-  return ok(NOTHING_STORED);
+  return ok(STORED);
 }
 
 /**
@@ -216,31 +217,55 @@ async function ingestSeasonLines(
     cases,
     teamHistory: [...change.teamHistoryChanged, ...changed],
     historyStored,
-    isDerived: true,
+    isStored: true,
   }));
 }
 
 /**
- * A season's lines and its directory, which come from one download (STA-42), under the
- * season's row, written at its first answer (CL-STA-23); a "not modified" file stores
- * nothing.
+ * Stores the version of a season's lines: that of the file for a read that stores all its
+ * lines; none for a manual refetch of one game, which stores that game's lines only, so that
+ * the next read takes the whole file again (STA-42, STA-44). Its row is then written only at
+ * the season's first answer, with no version, recording the file's first publication
+ * (CL-STA-30).
+ */
+async function storeLinesVersion(
+  tx: Transaction,
+  ingestion: Ingestion,
+  version: SourceVersion,
+): Promise<void> {
+  const { unit, answer } = ingestion;
+  if (unit.gameId === null) {
+    await storeVersion(tx, ingestion, { resource: 'season_box_scores', version });
+    return;
+  }
+  await tx
+    .insert(statsSourceVersions)
+    .values({
+      statsSource: STATS_SOURCE,
+      resource: 'season_box_scores',
+      season: answer.season,
+      version: null,
+      fetchedAt: new Date(answer.readAt),
+    })
+    .onConflictDoNothing();
+}
+
+/**
+ * A season's lines and its directory, which come from one download (STA-42); storing the
+ * directory writes the season's row at its first answer (CL-STA-23). A "not modified" file
+ * stores nothing.
  */
 async function ingestBoxScores(
   tx: Transaction,
   ingestion: Ingestion<AnswerOf<'season_box_scores'>>,
 ): Promise<Result<Ingested, StoreRefusal>> {
-  const { ctx, answer } = ingestion;
-  await meetSeason(tx, {
-    season: answer.season,
-    statsSource: STATS_SOURCE,
-    firstCoveredSeason: ctx.source.firstCoveredSeason(),
-  });
+  const { answer } = ingestion;
   const directory = await ingestDirectory(tx, ingestion, answer.directory);
   if (!directory.ok || answer.lines.kind === 'not_modified') {
     return directory;
   }
   const { version, data } = answer.lines;
-  await storeVersion(tx, ingestion, { resource: 'season_box_scores', version });
+  await storeLinesVersion(tx, ingestion, version);
   return ingestSeasonLines(tx, ingestion, data);
 }
 
@@ -265,8 +290,9 @@ async function isFirstRecord(tx: Transaction, playerId: PlayerId): Promise<boole
 
 /**
  * Applies each record of the player file to the player whose identity the read asked,
- * after the box scores of the same run (JOU-13, CL-STA-27, CL-JOU-25); gives the players
- * whose team history changed.
+ * after the box scores of the same run (JOU-13, CL-STA-27, CL-JOU-25). A record is no game,
+ * so it never voids an entered change nor ends it unconfirmed (CL-JOU-03): it changes no
+ * team history that `onTeamHistoryChanged` follows.
  */
 async function applyRecords(
   tx: Transaction,
@@ -279,9 +305,8 @@ async function applyRecords(
     records: readonly PlayerRecord[];
     readAt: EpochMs;
   }>,
-): Promise<Result<readonly PlayerId[], StoreRefusal>> {
+): Promise<Result<undefined, StoreRefusal>> {
   const byIdentity = new Map(records.map((record) => [record.player, record]));
-  const updates: TeamUpdate[] = [];
   for (const [ref, playerId] of players) {
     const record = byIdentity.get(ref);
     if (record === undefined) {
@@ -297,9 +322,8 @@ async function applyRecords(
     if (!applied.ok) {
       return applied;
     }
-    updates.push({ playerId, isHistoryChanged: applied.value.teamHistoryChanged });
   }
-  return ok(historyChangedOf(updates));
+  return ok(undefined);
 }
 
 /** The current season's player file, with its version (CL-STA-27, STA-42). */
@@ -312,8 +336,8 @@ async function ingestRecords(
     return ok(NOTHING_STORED);
   }
   await storeVersion(tx, ingestion, { resource: 'player_records', version: records.version });
-  const teamHistory = await applyRecords(tx, { players, records: records.data, readAt });
-  return mapResult(teamHistory, (changed) => ({ ...NOTHING_STORED, teamHistory: changed }));
+  const applied = await applyRecords(tx, { players, records: records.data, readAt });
+  return mapResult(applied, () => STORED);
 }
 
 /**

@@ -69,8 +69,8 @@ const isReadKind = (kind: FetchQueueItemRow['kind']): kind is LeasedUnit['kind']
 /**
  * Leases the next unit due at `at`, in STA-40 order (H-STA-15): by its level, then the
  * newest season first, a unit with no season after the season units of its level, a
- * season's games before its other files, whose teams come with them, then the oldest
- * request. A unit whose lease has expired is free again and taken over (TRV-30). The
+ * season's games before its other files, whose teams come with them, then the unit
+ * enqueued first. A unit whose lease has expired is free again and taken over (TRV-30). The
  * current season's player file waits while that season's box scores are due, so that a
  * team change both give is dated by his first game with the new team (JOU-13).
  */

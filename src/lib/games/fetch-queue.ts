@@ -107,7 +107,8 @@ async function request(db: Database | Transaction, unit: UnitRequest): Promise<E
  * Adds a need to the fetch queue (STA-40): one pending unit per scope, whose level a more
  * urgent need raises instead of adding another, a need recorded while the unit is read
  * keeping it after that read; pulls the wake plan to the unit's next attempt, which a
- * unit waiting after a setback keeps. Gives that next attempt.
+ * unit waiting after a setback keeps: a new need never brings a retry forward (STA-36).
+ * Gives that next attempt.
  */
 export async function enqueue(db: Database | Transaction, need: FetchNeed): Promise<EpochMs> {
   return request(db, {
@@ -168,10 +169,12 @@ async function settle(
 }
 
 /**
- * A unit whose rows were refused waits for the retry interval (STA-36); the games of its
- * season, which give the teams its rows name, are requested at its level first (JOU-13).
+ * A unit whose rows were refused waits for the retry interval, the wake plan pulled to it
+ * (STA-36, TRV-25); when its rows name teams not stored yet, the games of its season, which
+ * give them, are requested at its level first (JOU-13). Internal to games, exported for
+ * its tests.
  */
-async function postpone(
+export async function postpone(
   ctx: FetchQueueContext,
   unit: LeasedUnit,
   refused: Readonly<{ refusal: StoreRefusal; season: Season }>,

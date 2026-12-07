@@ -10,7 +10,7 @@ import {
 } from '@/lib/db';
 import { setParam } from '@/lib/params';
 import { withQuota } from '@/lib/quotas';
-import { ok } from '@/lib/result';
+import { err, ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -57,8 +57,8 @@ const QUIET: FetchQueueHooks = {
 /** One read that the source answered: its operation, season and the version it was sent. */
 type Call = Readonly<{ operation: string; season: Season; knownVersion: SourceVersion | null }>;
 
-/** The fake, every read it is asked recorded in `calls`. */
-function recorded(fake: FakeStatsSource, calls: Call[]): StatsSource {
+/** The source, every read it is asked recorded in `calls`. */
+function recorded(fake: StatsSource, calls: Call[]): StatsSource {
   const note = (operation: string, { season, knownVersion }: SeasonRequest): void => {
     calls.push({ operation, season, knownVersion });
   };
@@ -117,18 +117,18 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     taskRunId = runs[0]?.id ?? 0;
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  const run = async (budget: Partial<{ deadline: EpochMs; signal: AbortSignal }> = {}) =>
-    loaded.queue.processFetchQueue(
-      {
-        db,
-        source: recorded(fake, calls),
-        deadline: toEpochMs(clock.now() + DAY),
-        signal: new AbortController().signal,
-        taskRunId,
-        ...budget,
-      },
-      QUIET,
-    );
+  const context = (budget: Partial<{ deadline: EpochMs; signal: AbortSignal }> = {}) => ({
+    db,
+    source: recorded(fake, calls),
+    deadline: toEpochMs(clock.now() + DAY),
+    signal: new AbortController().signal,
+    taskRunId,
+    ...budget,
+  });
+  const run = async (
+    budget: Partial<{ deadline: EpochMs; signal: AbortSignal }> = {},
+    hooks: FetchQueueHooks<string> = QUIET,
+  ) => loaded.queue.processFetchQueue(context(budget), hooks);
   const units = async () =>
     db
       .select({
@@ -349,7 +349,8 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         async () => fake.getSeasonGames(call, { season: '2024-25', knownVersion: null }),
       );
     }
-    await directory('2024-25', 5);
+    // Level 3, the first one past the reserve.
+    await directory('2024-25', 3);
     await games('2026-27', 2);
     await loaded.wakePlan.writePlan(PLAN);
     return entered.ok;
@@ -450,6 +451,80 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(calls).toStrictEqual([]);
     await expect(rows()).resolves.toMatchObject([
       { season: '2025-26', leaseExpiresAt: null, nextAttemptAt: new Date(NOW) },
+    ]);
+  });
+
+  it('[CL-STA-15] [CL-STA-30] stops a current-season file that the source published once and no longer answers, before any due date', async () => {
+    fake.inject({ kind: 'not_published', resource: 'season_players', season: '2026-27' });
+    await db.insert(statsSourceVersions).values({
+      statsSource: SOURCE,
+      resource: 'season_players',
+      season: '2026-27',
+      version: 'season_players 2026-27 r1',
+      fetchedAt: new Date(NOW - DAY),
+    });
+    await directory('2026-27', 3);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    await expect(rows()).resolves.toMatchObject([
+      { kind: 'season_players', season: '2026-27', schemaChangedAt: new Date(NOW) },
+    ]);
+  });
+
+  it("[STA-36] [JOU-13] postpones a refused unit by the retry interval, pulls the wake plan to it, and requests its season's games at its level for unknown teams only", async () => {
+    await boxScores('2025-26', 4);
+    const pending = await rows();
+    const leased = pending.map((row) => ({ ...row, kind: 'season_box_scores' as const }));
+    const postponed = async (refusal: Parameters<typeof loaded.queue.postpone>[2]['refusal']) => {
+      for (const unit of leased) {
+        await loaded.queue.postpone(context(), unit, { refusal, season: '2025-26' });
+      }
+      return Promise.all([units(), planEntries()]);
+    };
+    await loaded.wakePlan.writePlan(PLAN);
+    const retryAt = new Date(NOW + 4 * HOUR);
+
+    await expect(postponed({ kind: 'player_not_found' })).resolves.toStrictEqual([
+      [
+        {
+          kind: 'season_box_scores',
+          season: '2025-26',
+          gameId: null,
+          isManualRefetch: false,
+          priority: 4,
+        },
+      ],
+      [
+        { task: 'purge', dueAt: FAR },
+        { task: 'statistics-fetch', dueAt: retryAt.getTime() },
+      ],
+    ]);
+    await expect(rows()).resolves.toMatchObject([{ nextAttemptAt: retryAt, leaseExpiresAt: null }]);
+    await expect(postponed({ kind: 'unknown_teams', teams: ['1'] })).resolves.toMatchObject([
+      [
+        { kind: 'season_box_scores', priority: 4 },
+        { kind: 'season_games', season: '2025-26', isManualRefetch: false, priority: 4 },
+      ],
+      [{ task: 'purge' }, { task: 'statistics-fetch', dueAt: NOW }],
+    ]);
+  });
+
+  it('[TRV-30] [CL-SEN-16] pulls the wake plan to a unit that a hook refused, due again at once', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games('2026-27', 2);
+    await loaded.wakePlan.writePlan(PLAN);
+    const refusing: FetchQueueHooks<string> = {
+      ...QUIET,
+      onCasesChanged: async () => {
+        await Promise.resolve();
+        return err('the hook refused the unit');
+      },
+    };
+
+    await expect(run({}, refusing)).resolves.toStrictEqual(err('the hook refused the unit'));
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NOW },
     ]);
   });
 });

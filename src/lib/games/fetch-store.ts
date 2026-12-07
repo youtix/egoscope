@@ -97,10 +97,11 @@ export async function finishUnit(tx: Transaction, { unit, readAt }: Finishing): 
 }
 
 /**
- * The derivations that stored games or lines call for (STA-33, STA-35, STA-46, STA-47):
- * the games past the correction window consolidated, the sheets still missing marked
- * unavailable, and every followed player's indicators refreshed; gives the cases they
- * changed (CL-SEN-17).
+ * The derivations that every stored answer calls for, games, lines, a directory or the
+ * player file (STA-33, STA-35, STA-46, STA-47, CL-STA-12): the games past the correction
+ * window consolidated, the sheets still missing marked unavailable, and every followed
+ * player's indicators refreshed, his first NBA game and his stints included; gives the
+ * cases they changed (CL-SEN-17).
  */
 async function derive(tx: Transaction, ctx: FetchQueueContext): Promise<readonly CasesChange[]> {
   const params = await getParams(tx);
@@ -131,8 +132,8 @@ export async function storeAnswer<E>(
     if (!ingested.ok) {
       return err({ kind: 'refused', refusal: ingested.error });
     }
-    const { isDerived, ...changes } = ingested.value;
-    const derived = isDerived ? await derive(tx, ctx) : [];
+    const { isStored, ...changes } = ingested.value;
+    const derived = isStored ? await derive(tx, ctx) : [];
     const called = await callHooks(
       tx,
       { ...changes, cases: [...changes.cases, ...derived] },
