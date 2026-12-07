@@ -1,7 +1,10 @@
+import { notFound } from 'next/navigation';
+
 import { getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { getTrend } from '@/lib/sensitivity';
+import { getType } from '@/lib/taxonomy';
 import { formatInstant } from '@/lib/time';
 import {
   Banner,
@@ -16,6 +19,7 @@ import {
 import { formatCount, sentence } from '@/lib/wording';
 
 import type { SwitchableCriterion, TrendDetail } from '@/lib/sensitivity';
+import type { TypeDetail } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
 
 /** The glossary's label of a criterion that a type sheet can switch off (section 4.1, `DoubtfulCaseCriterion`). */
@@ -48,19 +52,58 @@ function TrendHeading(): ReactNode {
   );
 }
 
-/** The empty state of a type with no case, which says why and offers the backtest that fills it (IHM-56). */
-function NoTrend(): ReactNode {
+type NoTrendState = Readonly<{ title: string; reason: string; canRequestBacktest: boolean }>;
+
+/**
+ * Why a type has no trend, and whether a backtest can give it one: only a validated research
+ * type, since a proposed, rejected or withdrawn type serves no calculation and a
+ * calendar-derived type takes its events from the calendar (SEN-19, BKT-02, CL-BKT-03).
+ */
+function noTrendState(type: TypeDetail): NoTrendState {
+  const noTrend = (reason: string): NoTrendState => ({
+    title: sentence('sensitivity.noTrendForType'),
+    reason,
+    canRequestBacktest: false,
+  });
+  switch (type.status) {
+    case 'proposed': {
+      return noTrend(sentence('sensitivity.noTrendProposed'));
+    }
+    case 'rejected': {
+      return noTrend(sentence('sensitivity.noTrendRejected'));
+    }
+    case 'withdrawn': {
+      return noTrend(sentence('sensitivity.noTrendWithdrawn'));
+    }
+    case 'validated': {
+      const isResearchType = type.calendarDerivation === null;
+      return {
+        title: sentence('sensitivity.noCaseForType'),
+        reason: isResearchType
+          ? sentence('sensitivity.noCaseForTypeReason')
+          : sentence('sensitivity.noCaseForCalendarTypeReason'),
+        canRequestBacktest: isResearchType,
+      };
+    }
+  }
+}
+
+/** The empty state of a type with no trend, which says why and offers the backtest only where one fills it (IHM-56). */
+function NoTrend({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
+  const { title, reason, canRequestBacktest } = noTrendState(type);
   return (
     <Card>
       <TrendHeading />
       <EmptyState
-        title={sentence('sensitivity.noCaseForType')}
-        reason={sentence('sensitivity.noCaseForTypeReason')}
+        title={title}
+        reason={reason}
         action={
-          <LinkButton
-            href={paths.backtestRequests()}
-            label={sentence('interface.requestBacktest')}
-          />
+          canRequestBacktest ? (
+            <LinkButton
+              href={paths.backtestRequests()}
+              label={sentence('interface.requestBacktest')}
+            />
+          ) : null
         }
         headingLevel="h3"
       />
@@ -139,8 +182,9 @@ function TrendSummary({
  * observed players, and the link to the trend screen; marked archived for a withdrawn
  * type; marked "Recalculation in progress" or "Awaiting statistics", with the date of the
  * last complete values, while it is; with the permanent warning of a criterion switched
- * off for the type; for a type without any case, why there is none and the backtest
- * that fills it.
+ * off for the type; for a type without a trend, why it has none by its state, and the
+ * backtest that fills it for a validated research type only (BKT-02, CL-BKT-03). An
+ * unknown type is a missing page.
  */
 export async function TrendBlock({ typeId }: Readonly<{ typeId: string }>): Promise<ReactNode> {
   const database = await getDb();
@@ -149,7 +193,11 @@ export async function TrendBlock({ typeId }: Readonly<{ typeId: string }>): Prom
   }
   const trend = await getTrend(database.db, { eventTypeId: typeId });
   if (trend === null) {
-    return <NoTrend />;
+    const type = await getType(database.db, typeId);
+    if (type === null) {
+      notFound();
+    }
+    return <NoTrend type={type} />;
   }
   const timeZone = await getParam(database.db, 'display.timeZone');
   return <TrendSummary typeId={typeId} trend={trend} timeZone={timeZone} />;

@@ -16,7 +16,8 @@ import { definition } from '@/lib/wording';
 
 import { VersionsBlock } from './versions-block';
 
-import type { Database, getDb } from '@/lib/db';
+import type { Database, eventTypes, getDb } from '@/lib/db';
+import type { SheetChangeContent } from '@/lib/taxonomy';
 import type { EventTypeRow } from '@/lib/testing';
 
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
@@ -37,6 +38,9 @@ const HOUR = 3_600_000;
 const hourOf = (n: number) => new Date(START + n * HOUR);
 const ONE_DAY = 'Three outlets or more write about the player within one day.';
 const THOUSAND = 1000;
+const TATTOO_REVEAL = 'tattoo-reveal';
+const SHOW_CONTENT = 'Show the content before and after';
+const REJECTED = { status: 'rejected', rejectionReason: 'not_clean' } as const;
 
 /** The text of an element, empty for none. */
 function textOf(element: HTMLElement): string {
@@ -84,6 +88,11 @@ function versionItem(versionNumber: number): HTMLElement {
   return found;
 }
 
+/** The entries of the change history, which give no sheet version, in their order. */
+function historyEntries(): HTMLElement[] {
+  return screen.getAllByRole('listitem').filter((item) => versionNumberOf(item) === undefined);
+}
+
 /** Which of the `labels` `item` shows, in the order given. */
 function shownIn(item: HTMLElement, labels: readonly string[]): string[] {
   return labels.filter((text) => within(item).queryByText(text) !== null);
@@ -119,24 +128,52 @@ async function addVersion(
 describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let mediaStorm: EventTypeRow;
+  // The sheet of the media storm as a history entry holds it.
+  let before: SheetChangeContent;
+
+  /** A history row of the media storm at `hour`: a formal change that touched no field, unless `values` say otherwise. */
+  function changeAt(
+    hour: number,
+    values: Partial<typeof typeSheetChanges.$inferInsert> = {},
+  ): typeof typeSheetChanges.$inferInsert {
+    return {
+      eventTypeId: MEDIA_STORM,
+      changedAt: hourOf(hour),
+      changeKind: 'formal',
+      contentBefore: before,
+      contentAfter: before,
+      ...values,
+    };
+  }
+
+  /** Writes the history rows `rows` of the media storm. */
+  const addChanges = async (...rows: (typeof typeSheetChanges.$inferInsert)[]) =>
+    db.insert(typeSheetChanges).values(rows);
+
+  /** The type "Tattoo reveal", never validated: proposed unless `values` say otherwise. */
+  const addTattooReveal = async (values: Partial<typeof eventTypes.$inferInsert> = {}) =>
+    insertEventType(db, {
+      id: TATTOO_REVEAL,
+      name: 'Tattoo reveal',
+      status: 'proposed',
+      ...values,
+    });
 
   /** Version 2 of the media storm, a substantive change that widened the type, with its history entry. */
   async function addSubstantiveChange(): Promise<void> {
-    const before = { ...sheetContent(mediaStorm), switchedOffCriterion: null };
     await addVersion(db, 2, {
       createdAt: hourOf(5),
       substantiveScope: 'both',
       reason: 'A wider type.',
     });
-    await db.insert(typeSheetChanges).values({
-      eventTypeId: MEDIA_STORM,
-      changedAt: hourOf(5),
-      changeKind: 'substantive',
-      substantiveScope: 'both',
-      contentBefore: before,
-      contentAfter: { ...before, definition: 'A wider definition.' },
-      resultingVersionNumber: 2,
-    });
+    await addChanges(
+      changeAt(5, {
+        changeKind: 'substantive',
+        substantiveScope: 'both',
+        contentAfter: { ...before, definition: 'A wider definition.' },
+        resultingVersionNumber: 2,
+      }),
+    );
   }
 
   beforeEach(async () => {
@@ -144,6 +181,7 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
     db = database.db;
     harness.getDb.mockResolvedValue({ ok: true, db });
     mediaStorm = await insertEventType(db);
+    before = { ...sheetContent(mediaStorm), switchedOffCriterion: null };
     await db
       .update(typeSheetVersions)
       .set({ createdAt: hourOf(0) })
@@ -244,42 +282,26 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
   });
 
   it("[TAX-21] [CL-TAX-06] gives the history's date, qualification and reason, oldest first", async () => {
-    const before = { ...sheetContent(mediaStorm), switchedOffCriterion: null };
-    await db.insert(typeSheetChanges).values([
-      {
-        eventTypeId: MEDIA_STORM,
-        changedAt: hourOf(6),
+    await addChanges(
+      changeAt(6, {
         changeKind: 'criterion_switch',
-        contentBefore: before,
         contentAfter: { ...before, switchedOffCriterion: 'co_occurring' },
-      },
-      {
-        eventTypeId: MEDIA_STORM,
-        changedAt: hourOf(5),
+      }),
+      changeAt(5, {
         changeKind: 'substantive',
         substantiveScope: 'narrows',
         reason: 'One day is enough.',
-        contentBefore: before,
         contentAfter: { ...before, inclusionCriteria: ONE_DAY },
         resultingVersionNumber: 2,
-      },
-      {
-        eventTypeId: MEDIA_STORM,
-        changedAt: hourOf(3),
-        changeKind: 'formal',
-        reason: 'A clearer name.',
-        contentBefore: before,
-        contentAfter: { ...before, name: 'Media frenzy' },
-      },
-    ]);
+      }),
+      changeAt(3, { reason: 'A clearer name.', contentAfter: { ...before, name: 'Media frenzy' } }),
+    );
     const kinds = ['Formal change', 'Substantive change', 'Criterion switch changed'];
     const scopes = ['Broadens the type', 'Narrows the type', 'Both'];
 
     await renderBlock();
 
-    const entries = screen
-      .getAllByRole('listitem')
-      .filter((item) => versionNumberOf(item) === undefined);
+    const entries = historyEntries();
     expect(
       entries.map((entry) => [
         textOf(entry).slice(0, 'Wed 25 Nov 2026, 13:00'.length),
@@ -295,21 +317,19 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
   });
 
   it('[TAX-21] shows the content before and after only on demand, for the fields that the change touched', async () => {
-    const before = { ...sheetContent(mediaStorm), switchedOffCriterion: null };
-    await db.insert(typeSheetChanges).values({
-      eventTypeId: MEDIA_STORM,
-      changedAt: hourOf(5),
-      changeKind: 'substantive',
-      substantiveScope: 'narrows',
-      contentBefore: before,
-      contentAfter: { ...before, inclusionCriteria: ONE_DAY },
-      resultingVersionNumber: 2,
-    });
+    await addChanges(
+      changeAt(5, {
+        changeKind: 'substantive',
+        substantiveScope: 'narrows',
+        contentAfter: { ...before, inclusionCriteria: ONE_DAY },
+        resultingVersionNumber: 2,
+      }),
+    );
     await renderBlock();
     const entry = itemStartingWith('Wed 25 Nov 2026, 15:00');
     expect(within(entry).getByText('Before')).not.toBeVisible();
 
-    await userEvent.click(within(entry).getByText('Show the content before and after'));
+    await userEvent.click(within(entry).getByText(SHOW_CONTENT));
 
     expect(within(entry).getByText('Before')).toBeVisible();
     expect(factsOf(entry)).toStrictEqual({
@@ -318,8 +338,54 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
     });
   });
 
+  it('[TAX-21] shows two changes of one kind saved at the same instant as two entries, each with its reason', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const renamed = { ...before, name: 'Media frenzy' };
+    await addChanges(
+      changeAt(4, { reason: 'A clearer name.', contentAfter: renamed }),
+      changeAt(4, { reason: 'A shorter name.', contentAfter: { ...renamed, name: 'Frenzy' } }),
+    );
+
+    await renderBlock();
+
+    expect(
+      historyEntries().map((entry) => [
+        textOf(entry).slice(0, 'Wed 25 Nov 2026, 14:00'.length),
+        factsOf(entry).values[0],
+      ]),
+    ).toStrictEqual([
+      ['Wed 25 Nov 2026, 14:00', 'A clearer name.'],
+      ['Wed 25 Nov 2026, 14:00', 'A shorter name.'],
+    ]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('[TAX-21] offers no content before and after for a change that touched no field, and still offers it beside', async () => {
+    const renamed = { ...before, name: 'Media frenzy' };
+    await addChanges(
+      changeAt(2, { reason: 'Saved without a change.', contentAfter: { ...before } }),
+      changeAt(3, { reason: 'A clearer name.', contentAfter: renamed }),
+    );
+    await renderBlock();
+    const untouched = itemStartingWith('Wed 25 Nov 2026, 12:00');
+    const renamedEntry = itemStartingWith('Wed 25 Nov 2026, 13:00');
+
+    expect(
+      shownIn(untouched, ['Formal change', 'Saved without a change.', SHOW_CONTENT, 'Before']),
+    ).toStrictEqual(['Formal change', 'Saved without a change.']);
+    expect(within(renamedEntry).getByText('Before')).not.toBeVisible();
+
+    await userEvent.click(within(renamedEntry).getByText(SHOW_CONTENT));
+
+    expect(within(renamedEntry).getByText('Before')).toBeVisible();
+    expect(factsOf(renamedEntry)).toStrictEqual({
+      terms: ['Reason', 'Name'],
+      values: ['A clearer name.', `Before ${before.name} After Media frenzy`],
+    });
+  });
+
   it('[TAX-21] [CL-TAX-17] writes each kind of value of the content before and after', async () => {
-    const base = { ...sheetContent(mediaStorm), switchedOffCriterion: null };
+    const base = before;
     const everyField = {
       name: 'Media frenzy',
       definition: 'hard',
@@ -335,39 +401,29 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
       coverageThresholdDays: 2,
       switchedOffCriterion: 'injury_return',
     };
-    await db.insert(typeSheetChanges).values([
-      {
-        eventTypeId: MEDIA_STORM,
-        changedAt: hourOf(1),
-        changeKind: 'formal',
-        contentBefore: { ...base, definition: 'easy' },
-        contentAfter: everyField,
-      },
-      {
-        eventTypeId: MEDIA_STORM,
-        changedAt: hourOf(2),
+    const switchOf = (
+      criterion: SheetChangeContent['switchedOffCriterion'],
+      difficulty: SheetChangeContent['documentationDifficulty'],
+    ) => ({
+      ...base,
+      documentationDifficulty: difficulty,
+      switchedOffCriterion: criterion,
+    });
+    await addChanges(
+      changeAt(1, { contentBefore: { ...base, definition: 'easy' }, contentAfter: everyField }),
+      changeAt(2, {
         changeKind: 'criterion_switch',
-        contentBefore: {
-          ...base,
-          documentationDifficulty: 'hard',
-          switchedOffCriterion: 'playing_time_too_low',
-        },
-        contentAfter: {
-          ...base,
-          documentationDifficulty: 'easy',
-          switchedOffCriterion: 'unusual_stakes',
-        },
-      },
-      {
-        eventTypeId: MEDIA_STORM,
-        changedAt: hourOf(3),
+        contentBefore: switchOf('playing_time_too_low', 'hard'),
+        contentAfter: switchOf('unusual_stakes', 'easy'),
+      }),
+      changeAt(3, {
         changeKind: 'criterion_switch',
-        contentBefore: { ...base, switchedOffCriterion: 'co_occurring' },
-        contentAfter: { ...base, switchedOffCriterion: 'opponent_strength' },
-      },
-    ]);
+        contentBefore: switchOf('co_occurring', base.documentationDifficulty),
+        contentAfter: switchOf('opponent_strength', base.documentationDifficulty),
+      }),
+    );
     await renderBlock();
-    for (const summary of screen.getAllByText('Show the content before and after')) {
+    for (const summary of screen.getAllByText(SHOW_CONTENT)) {
       await userEvent.click(summary);
     }
     const formal = itemStartingWith('Wed 25 Nov 2026, 11:00');
@@ -432,9 +488,9 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
   });
 
   it('[TAX-20] [IHM-56] says that a proposal has no version, and links to the action that creates one', async () => {
-    await insertEventType(db, { id: 'tattoo-reveal', name: 'Tattoo reveal', status: 'proposed' });
+    await addTattooReveal();
 
-    await renderBlock('tattoo-reveal');
+    await renderBlock(TATTOO_REVEAL);
 
     expect(screen.getByRole('heading', { name: 'No version yet' })).toBeVisible();
     expect(
@@ -451,14 +507,9 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
   });
 
   it('[TAX-20] [IHM-56] says that a rejected proposal has no version, without a link to validate it', async () => {
-    await insertEventType(db, {
-      id: 'tattoo-reveal',
-      name: 'Tattoo reveal',
-      status: 'rejected',
-      rejectionReason: 'not_clean',
-    });
+    await addTattooReveal(REJECTED);
 
-    await renderBlock('tattoo-reveal');
+    await renderBlock(TATTOO_REVEAL);
 
     expect(
       screen.getByText(
@@ -472,10 +523,15 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
     await db
       .insert(parameterOverrides)
       .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+    // 3:00 UTC on Thursday 26 November: Wednesday evening in New York, Thursday in Paris.
+    await addChanges(changeAt(18, { contentAfter: { ...before, name: 'Media frenzy' } }));
 
     await renderBlock();
 
     expect(factsOf(versionItem(1)).values[0]).toBe('Wed 25 Nov 2026, 04:00');
+    expect(
+      historyEntries().map((entry) => textOf(entry).slice(0, 'Wed 25 Nov 2026, 22:00'.length)),
+    ).toStrictEqual(['Wed 25 Nov 2026, 22:00']);
   });
 
   it('[TAX-20] asks for a missing page when no type has the identifier', async () => {
@@ -501,46 +557,25 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
   it('[CL-IHM-08] has no accessibility violation, the content of a change open', async () => {
     await addSubstantiveChange();
     await renderBlock();
-    await userEvent.click(screen.getByText('Show the content before and after'));
+    await userEvent.click(screen.getByText(SHOW_CONTENT));
 
     expect(await violationsOfPage()).toStrictEqual([]);
   });
 
-  it('[CL-IHM-08] has no accessibility violation, the content of a change still closed', async () => {
-    await addSubstantiveChange();
-    await renderBlock();
-
-    expect(await violationsOfPage()).toStrictEqual([]);
-  });
-
-  it('[CL-IHM-08] has no accessibility violation, no change recorded yet', async () => {
-    await renderBlock();
-
-    expect(await violationsOfPage()).toStrictEqual([]);
-  });
-
-  it('[CL-IHM-08] has no accessibility violation, a proposal with its link to validate it', async () => {
-    await insertEventType(db, { id: 'tattoo-reveal', name: 'Tattoo reveal', status: 'proposed' });
-    await renderBlock('tattoo-reveal');
-
-    expect(await violationsOfPage()).toStrictEqual([]);
-  });
-
-  it('[CL-IHM-08] has no accessibility violation, a rejected proposal', async () => {
-    await insertEventType(db, {
-      id: 'tattoo-reveal',
-      name: 'Tattoo reveal',
-      status: 'rejected',
-      rejectionReason: 'not_clean',
-    });
-    await renderBlock('tattoo-reveal');
-
-    expect(await violationsOfPage()).toStrictEqual([]);
-  });
-
-  it('[CL-IHM-08] has no accessibility violation, the versions could not be read', async () => {
-    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
-    await renderBlock();
+  it.each<[string, () => unknown, string]>([
+    ['the content of a change still closed', async () => addSubstantiveChange(), MEDIA_STORM],
+    ['no change recorded yet', () => undefined, MEDIA_STORM],
+    ['a proposal with its link to validate it', async () => addTattooReveal(), TATTOO_REVEAL],
+    ['a rejected proposal', async () => addTattooReveal(REJECTED), TATTOO_REVEAL],
+    [
+      'the versions could not be read',
+      () =>
+        harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } }),
+      MEDIA_STORM,
+    ],
+  ])('[CL-IHM-08] has no accessibility violation, %s', async (_, arrange, typeId) => {
+    await arrange();
+    await renderBlock(typeId);
 
     expect(await violationsOfPage()).toStrictEqual([]);
   });

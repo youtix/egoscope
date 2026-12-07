@@ -214,14 +214,15 @@ const SHEET_CHANGE_CONTENT = SHEET_CONTENT.extend({
 export type SheetChangeContent = Readonly<z.infer<typeof SHEET_CHANGE_CONTENT>>;
 
 /**
- * An entry of a sheet's history (TAX-21): `changedAt`, `changeKind`, `substantiveScope`,
+ * An entry of a sheet's history (TAX-21): `id`, the identity of its `type_sheet_changes`
+ * row, which no other entry shares, `changedAt`, `changeKind`, `substantiveScope`,
  * `reason`, `before` and `after` (each a `SheetChangeContent`) and the
  * `resultingVersionNumber` of a substantive change.
  */
 export type SheetHistoryEntry = Readonly<
   Pick<
     TypeSheetChangeRow,
-    'changeKind' | 'substantiveScope' | 'reason' | 'resultingVersionNumber'
+    'id' | 'changeKind' | 'substantiveScope' | 'reason' | 'resultingVersionNumber'
   > & {
     changedAt: EpochMs;
     before: SheetChangeContent;
@@ -244,6 +245,7 @@ export async function sheetHistory(
     .where(eq(typeSheetChanges.eventTypeId, typeId))
     .orderBy(asc(typeSheetChanges.changedAt), asc(typeSheetChanges.id));
   return rows.map((row) => ({
+    id: row.id,
     changedAt: instant(row.changedAt),
     changeKind: row.changeKind,
     substantiveScope: row.substantiveScope,

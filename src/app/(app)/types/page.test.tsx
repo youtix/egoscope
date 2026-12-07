@@ -34,6 +34,9 @@ const CANDIDATE_TYPES = [
   'Racist abuse',
   'Approaching a positive historic record',
 ];
+// The first of them that research can look for, the two before it being derived from the
+// calendar: its sheet is where the screen sends the owner to validate a first type (IHM-55).
+const FIRST_RESEARCH_PROPOSAL = { name: 'Death of a loved one', sheet: '/types/bereavement' };
 
 /** A device with an open session. */
 function signedIn(): void {
@@ -75,13 +78,16 @@ describe('TypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toStrictEqual(CANDIDATE_TYPES.map((name) => [name, 'Scoping']));
   });
 
-  it('[CA-TAX-03] [IHM-55] shows no validated type on a first start, and says so', async () => {
+  it('[CA-TAX-03] [IHM-55] [IHM-56] shows no validated type on a first start, says so and offers the review of the first research proposal', async () => {
     await renderFirstStart();
 
     const validated = screen.getByRole('region', { name: 'Validated' });
     expect(within(validated).getByText('0 types')).toBeVisible();
     expect(within(validated).queryByRole('listitem')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'no validated type' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'No validated type yet' })).toBeVisible();
+    expect(
+      screen.getByRole('link', { name: `Review the proposal "${FIRST_RESEARCH_PROPOSAL.name}"` }),
+    ).toHaveAttribute('href', FIRST_RESEARCH_PROPOSAL.sheet);
   });
 
   it('[IHM-31] fails the screen, for the error screen to show, on a server without a database', async () => {
@@ -94,7 +100,9 @@ describe('TypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('stops at the redirect of the guard, before it reads anything', async () => {
-    vi.mocked(guardScreen).mockImplementation(() => {
+    // The real guard is async: its redirect rejects the promise it returns.
+    vi.mocked(guardScreen).mockImplementation(async () => {
+      await Promise.resolve();
       redirect('/log-in?next=%2Ftypes');
     });
 

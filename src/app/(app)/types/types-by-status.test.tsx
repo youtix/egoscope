@@ -168,7 +168,7 @@ describe('TypesByStatus', () => {
     );
 
     expect(sectionHeadings()).toStrictEqual([
-      'no validated type',
+      'No validated type yet',
       'Proposed',
       'Validated',
       'Rejected',
@@ -188,6 +188,62 @@ describe('TypesByStatus', () => {
 
     expect(sectionHeadings()).toStrictEqual(['Validated', 'Proposed', 'Rejected', 'Withdrawn']);
     expect(screen.queryByText(NO_REQUEST_POSSIBLE)).not.toBeInTheDocument();
+  });
+
+  it('[IHM-55] [IHM-56] titles the state without a validated type "No validated type yet", as a level-two heading', () => {
+    render(<TypesByStatus groups={groupsOf({ proposed: [MEDIA_STORM] })} />);
+
+    expect(screen.getByRole('heading', { level: 2, name: 'No validated type yet' })).toBeVisible();
+    expect(screen.queryByText('no validated type')).not.toBeInTheDocument();
+  });
+
+  it('[IHM-55] [IHM-56] offers the review of the first proposal that research can look for, past a calendar-derived one', () => {
+    render(
+      <TypesByStatus
+        groups={groupsOf({
+          proposed: [BIRTHDAY, LOCKER_ROOM_LEAK, MEDIA_STORM],
+          rejected: [TRADE_RUMOR],
+        })}
+      />,
+    );
+
+    expect(
+      screen.getByRole('link', { name: 'Review the proposal "Locker-room leak"' }),
+    ).toHaveAttribute('href', '/types/locker-room-leak');
+    expect(screen.getAllByRole('link', { name: /^Review the proposal/u })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: 'Explore new types' })).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'with calendar-derived proposals only, beside a rejected research type',
+      { proposed: [BIRTHDAY, FORMER_TEAM], rejected: [TRADE_RUMOR] },
+    ],
+    ['with no proposal', { withdrawn: [MEDIA_STORM] }],
+  ])(
+    '[IHM-55] [IHM-56] offers the exploration in the state without a validated type %s',
+    (_, types) => {
+      render(<TypesByStatus groups={groupsOf(types)} />);
+
+      const explore = screen.getAllByRole('link', { name: 'Explore new types' });
+      expect(explore.map((link) => link.getAttribute('href'))).toStrictEqual([
+        '/types/explore',
+        '/types/explore',
+      ]);
+      expect(screen.queryByRole('link', { name: /^Review the proposal/u })).not.toBeInTheDocument();
+    },
+  );
+
+  it('[IHM-55] [IHM-56] offers no action of the state without a validated type once a type is validated', () => {
+    render(
+      <TypesByStatus groups={groupsOf({ proposed: [MEDIA_STORM], validated: [TRADE_RUMOR] })} />,
+    );
+
+    expect(
+      screen.queryByRole('heading', { name: 'No validated type yet' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Review the proposal/u })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Explore new types' })).toHaveLength(1);
   });
 
   it('[IHM-31] shows a state without a type by its number alone, with no list', () => {
@@ -236,7 +292,8 @@ describe('TypesByStatus', () => {
   });
 
   it.each([
-    ['without a validated type', { proposed: [BIRTHDAY, MEDIA_STORM] }],
+    ['without a validated type, a proposal to review', { proposed: [BIRTHDAY, MEDIA_STORM] }],
+    ['without a validated type, nothing but the exploration', { proposed: [BIRTHDAY] }],
     [
       'with types in every state',
       { validated: [MEDIA_STORM, TRADE_RUMOR], proposed: [FORMER_TEAM] },
