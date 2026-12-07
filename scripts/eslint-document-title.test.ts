@@ -9,14 +9,13 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DOCUMENT_TITLE_SYNTAX } from './eslint-document-title';
-import { createProbes } from './lint-probes';
-
-const { project, eslint, remove } = createProbes();
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const PAGE = 'src/app/probe/page.tsx';
 const VIEW = 'src/app/probe/probe-view.tsx';
 const ROOT_LAYOUT = 'src/app/layout.tsx';
 const GLOBAL_ERROR = 'src/app/global-error.tsx';
+const { project, eslint, remove } = createProbes([PAGE, VIEW, ROOT_LAYOUT, GLOBAL_ERROR]);
 
 // The three restrictions, in the order of DOCUMENT_TITLE_SYNTAX.
 const KINDS = ['metadata', 'generateMetadata', 'element'] as const;
@@ -81,7 +80,7 @@ const documentRoot = (name: string, element: string): string =>
 const GENERATED = (body: string): string =>
   `export async function generateMetadata(): Promise<Metadata> {\n  const isShown = await Promise.resolve(true);\n  ${body}\n}`;
 
-describe('the single title of every document', { timeout: 120_000 }, () => {
+describe('the single title of every document', { timeout: PROBE_TIMEOUT_MS }, () => {
   // The probe project copies src/, root layout included, but holds no global error: the
   // file must exist before the first lint, so that the TypeScript project service sees it.
   beforeAll(() => {
