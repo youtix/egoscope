@@ -9,6 +9,7 @@
         "@electric-sql/pglite": "0.5.16",
         "@vercel/functions": "3.11.3",
         "drizzle-orm": "0.45.4",
+        "entities": "8.1.0",
         "next": "16.4.6",
         "pg": "8.23.1",
         "react": "19.3.1",
