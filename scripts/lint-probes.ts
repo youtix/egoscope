@@ -16,6 +16,11 @@
  *   of the files that they test.
  * typescript-estree's automatic single-run mode is off: under CI=true it would
  * reuse an isolated program across the many lints of one probe path.
+ * The TypeScript program of the probe project holds the probe files, the caller's own files
+ * and one root that imports the packages whose declarations reach past their own file, such
+ * as next/types/global.d.ts, which types process.env.NODE_ENV. It builds a few seconds faster
+ * than the program of the whole copy of src/, and holds the same global declarations, which
+ * lint-probes.test.ts checks: so a probe sees the same types as a real file at its path.
  */
 import {
   copyFileSync,
@@ -111,16 +116,48 @@ const CYCLE_FILES: Readonly<Record<string, string>> = {
     "import { first } from './first';\n\nexport const second = (): number => first() - 1;\n",
 };
 
+// The packages that the files of src/ import and whose declarations reach past their own
+// file: next (process.env.NODE_ENV, '*.css', 'server-only'), vitest (chai's globals) and
+// @testing-library/user-event (its DOM augmentations). lint-probes.test.ts names the files
+// that a new one brings, when the program of the whole copy holds them and this one does not.
+const GLOBAL_PACKAGES: readonly string[] = ['next', 'vitest', '@testing-library/user-event'];
+
+// The root that brings these declarations into the program. In a dot folder, which the
+// `**` of the project's own `include` never enters, so that the program of the whole copy,
+// which lint-probes.test.ts compares with this one, holds them through src/ alone.
+const GLOBALS_ROOT = '.probe/globals.ts';
+const GLOBALS_IMPORTS = GLOBAL_PACKAGES.map((name) => `import type {} from '${name}';\n`).join('');
+
+// The project's own tsconfig.json, which the probe project's extends.
+const PROJECT_TSCONFIG = 'tsconfig.project.json';
+
+/**
+ * The probe project's tsconfig.json: the project's settings, with a program of the probe
+ * files, the root of the packages' global declarations and `ownFiles` only. A probe's other
+ * types come from its own imports, so the files that none of them reaches would only make
+ * the program slower to build.
+ */
+function writeTsconfig(project: string, ownFiles: readonly string[]): void {
+  const include = [...PROBE_FILES, ...Object.keys(CYCLE_FILES), GLOBALS_ROOT, ...ownFiles];
+  const tsconfig = { extends: `./${PROJECT_TSCONFIG}`, include };
+  writeFileSync(path.join(project, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`);
+}
+
 /** A temporary copy of the project's sources and settings, with every probe file in place. */
-function createProbeProject(): string {
+function createProbeProject(ownFiles: readonly string[]): string {
   const project = mkdtempSync(path.join(tmpdir(), 'egoscope-probes-'));
   cpSync(path.join(ROOT, 'src'), path.join(project, 'src'), { recursive: true });
-  for (const file of ['tsconfig.json', 'package.json']) {
-    copyFileSync(path.join(ROOT, file), path.join(project, file));
-  }
+  copyFileSync(path.join(ROOT, 'tsconfig.json'), path.join(project, PROJECT_TSCONFIG));
+  copyFileSync(path.join(ROOT, 'package.json'), path.join(project, 'package.json'));
+  writeTsconfig(project, ownFiles);
   symlinkSync(path.join(ROOT, 'node_modules'), path.join(project, 'node_modules'), 'dir');
   const placeholders = PROBE_FILES.map((file) => [file, 'export {};\n'] as const);
-  for (const [file, content] of [...placeholders, ...Object.entries(CYCLE_FILES)]) {
+  const written = [
+    ...placeholders,
+    ...Object.entries(CYCLE_FILES),
+    [GLOBALS_ROOT, GLOBALS_IMPORTS] as const,
+  ];
+  for (const [file, content] of written) {
     mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
     writeFileSync(path.join(project, file), content);
   }
@@ -162,9 +199,13 @@ function createLinter(project: string): ESLint {
  */
 export const PROBE_TIMEOUT_MS = 120_000;
 
-/** Creates a temporary probe project and its linter. */
-export function createProbes(): Probes {
-  const project = createProbeProject();
+/**
+ * Creates a temporary probe project and its linter. `ownFiles` are the other paths that the
+ * caller lints with `eslint` itself, files of the copied `src/` or files that it writes
+ * before its first lint: the program holds them beside the probe files.
+ */
+export function createProbes(ownFiles: readonly string[] = []): Probes {
+  const project = createProbeProject(ownFiles);
   const eslint = createLinter(project);
   const lint = async (file: string, code: string): Promise<readonly Linter.LintMessage[]> => {
     if (!PROBE_FILES.includes(file)) {
