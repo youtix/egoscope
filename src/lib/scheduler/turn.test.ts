@@ -8,6 +8,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { PASS_BUDGET_MS } from './limits';
 
 import type { ScheduledTask, TaskContext } from './types';
+import type { TaskKey } from '@/lib/wake-plan';
 
 // An on-demand run asked in a test starts no pass of its own.
 vi.mock(import('next/server'), () => ({ after: vi.fn() }));
@@ -369,6 +370,69 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           cursor: 's',
           result: 'succeeded',
         },
+      ],
+    });
+  });
+
+  it('[TRV-28] [TRV-31] [CL-TRV-07] [CL-TRV-08] journals for a catch-up run only an occurrence that came, or was missed, before the run it waited for ended', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const { execute } = await load();
+    const clock = fixedClock(nov(25, 5, 25));
+    onTestFinished(installFakeClock(clock));
+    // Three tasks at 04:00 and 06:20 in Paris, 03:00 and 05:20 UTC, whose occurrence of 03:00
+    // is missed at 05:00 and whose catch-up run, at the pass of 05:25, stands for 05:20 too.
+    // The purge's run of 03:00 failed at 05:10, ten minutes before 05:20 came; the backup's
+    // at 05:22; the link check's at 03:01, and the owner's run, from 04:00, at 05:10.
+    const ended = (taskKey: TaskKey, trigger: 'scheduled' | 'on_demand', at: number) => {
+      const startedAt = new Date(nov(25, trigger === 'scheduled' ? 3 : 4));
+      return {
+        taskKey,
+        trigger,
+        dueAt: startedAt,
+        startedAt,
+        finishedAt: new Date(at),
+        result: 'failed' as const,
+        passId: PASS,
+      };
+    };
+    await db
+      .insert(taskRuns)
+      .values([
+        ended('purge', 'scheduled', nov(25, 5, 10)),
+        ended('backup', 'scheduled', nov(25, 5, 22)),
+        ended('link-check', 'scheduled', nov(25, 3, 1)),
+        ended('link-check', 'on_demand', nov(25, 5, 10)),
+      ]);
+    const keys: readonly TaskKey[] = ['purge', 'backup', 'link-check'];
+    await execute(
+      db,
+      keys.map((key): ScheduledTask => ({
+        key,
+        schedules: [{ kind: 'daily', times: () => ['04:00', '06:20'] }],
+        run: async () => {
+          await Promise.resolve();
+          return { kind: 'done', result: 'succeeded' };
+        },
+      })),
+    );
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    expect({
+      catchUps: runs.slice(4).map(({ taskKey, dueAt, startedAt }) => [taskKey, dueAt, startedAt]),
+      missed: entries.filter((entry) => entry.messageKey === 'task_run_missed').length,
+      postponed: entries.flatMap(({ messageKey, messageParams, occurredAt, taskRunId }) =>
+        messageKey === 'task_run_postponed' ? [[messageParams, occurredAt, taskRunId]] : [],
+      ),
+    }).toStrictEqual({
+      catchUps: keys.map((key) => [key, new Date(nov(25, 5, 20)), new Date(nov(25, 5, 25))]),
+      missed: 3,
+      // The backup's 05:20 came while its run ran; the link check's catch-up run waited for
+      // the owner's run from 05:00; the purge's own run of 03:00 stood for that occurrence.
+      postponed: [
+        [{ task: 'backup' }, new Date(nov(25, 5, 20)), runs[1]?.id],
+        [{ task: 'link-check' }, new Date(nov(25, 3)), runs[3]?.id],
       ],
     });
   });

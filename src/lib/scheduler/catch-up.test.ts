@@ -7,6 +7,7 @@ import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { catchUpOf, pendingMissOf } from './catch-up';
+import { loadStates } from './runs';
 
 import type { CatchUpFacts } from './catch-up';
 import type { ScheduledTask } from './types';
@@ -117,14 +118,33 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       key: 'backup',
       schedules: [{ kind: 'computed', nextDueAt: answer(null) }],
     };
-    const moment = (at: EpochMs) => ({ at, params, timeZone: 'Europe/Paris' });
+    // Detection, chained to the news collection, which last succeeded at 17:00 UTC on the
+    // 24th; the calendar derivation, chained to a statistics fetch that never succeeded.
+    const chained = (key: TaskKey, parent: TaskKey): ScheduledTask => ({
+      ...purge,
+      key,
+      schedules: [{ kind: 'chained', after: [parent] }],
+    });
+    await db.insert(taskRuns).values({
+      taskKey: 'news-collection',
+      trigger: 'on_demand',
+      dueAt: new Date(nov(24, 16, 59)),
+      startedAt: new Date(nov(24, 16, 59)),
+      finishedAt: new Date(nov(24, 17)),
+      result: 'succeeded',
+      passId: PASS,
+    });
+    const stateOf = await loadStates(db);
+    const moment = (at: EpochMs) => ({ at, params, timeZone: 'Europe/Paris', stateOf });
     const [justBefore, atIt] = [moment(nov(25, 2, 59)), moment(nov(25, 3))];
     expect([
       catchUpOf(purge, facts, justBefore),
       catchUpOf(purge, facts, atIt),
       catchUpOf(computed, facts, atIt),
       catchUpOf(purge, { ...facts, lastMiss: null }, atIt),
-    ]).toStrictEqual([nov(24, 3), nov(25, 3), nov(24, 3), null]);
+      catchUpOf(chained('detection', 'news-collection'), facts, justBefore),
+      catchUpOf(chained('calendar-derivation', 'statistics-fetch'), facts, justBefore),
+    ]).toStrictEqual([nov(24, 3), nov(25, 3), nov(24, 3), null, nov(24, 17), nov(24, 3)]);
   });
 
   it('[TRV-30] [CA-TRV-09] [CL-TRV-07] [CL-TRV-08] resumes from its cursor a cut run whose occurrence the run check finds missed, as its one catch-up run', async () => {

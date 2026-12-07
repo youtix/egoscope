@@ -6,11 +6,13 @@ import { toEpochMs } from '@/lib/time';
 
 import { HOUR_MS } from './limits';
 import { latestOccurrenceAtOrBefore, localTimesOf } from './occurrences';
+import { epochOf } from './runs';
 
-import type { LastMiss } from './runs';
+import type { LastMiss, TaskState } from './runs';
 import type { ScheduledTask } from './types';
 import type { ParamReader } from '@/lib/params';
 import type { EpochMs } from '@/lib/time';
+import type { TaskKey } from '@/lib/wake-plan';
 
 /** What a task's runs say about its last missed occurrence (CL-TRV-08, CL-TRV-23). */
 export type CatchUpFacts = Readonly<{
@@ -20,8 +22,16 @@ export type CatchUpFacts = Readonly<{
   lastScheduledEndStartedAt: EpochMs | null;
 }>;
 
-/** The instant, the parameters and the owner's zone, at which a catch-up run is judged. */
-type CatchUpMoment = Readonly<{ at: EpochMs; params: ParamReader; timeZone: string }>;
+/**
+ * The instant, the parameters, the owner's zone and the tasks' runs, from which the parents'
+ * successes come, at which a catch-up run is judged.
+ */
+type CatchUpMoment = Readonly<{
+  at: EpochMs;
+  params: ParamReader;
+  timeZone: string;
+  stateOf: (task: TaskKey) => TaskState;
+}>;
 
 /** The margin after which an occurrence without a success is missed (TRV-31, H-TRV-07). */
 export const marginOf = (params: ParamReader): number =>
@@ -32,8 +42,14 @@ const isAtOrAfter = (instant: EpochMs | null, from: number) => instant !== null 
 /** A missed occurrence that a catch-up run is still to stand for, and when it was missed. */
 type PendingMiss = Readonly<{ dueAt: EpochMs; missedAt: EpochMs }>;
 
-/** The last missed occurrence of `task` that its one catch-up run is still to stand for. */
-function pendingMiss(
+/**
+ * The last missed occurrence of `task` that its one catch-up run is still to stand for, and
+ * the moment from which that run is due, at once, or null (TRV-31, CL-TRV-08): when the
+ * occurrence became missed, at it plus the margin, or at its journal entry when earlier. A run
+ * of the task that ended by then held the catch-up run back no more than it held back anything
+ * (TRV-28).
+ */
+export function catchUpMissOf(
   task: ScheduledTask,
   facts: CatchUpFacts,
   params: ParamReader,
@@ -64,34 +80,30 @@ export function pendingMissOf(
   facts: CatchUpFacts,
   params: ParamReader,
 ): EpochMs | null {
-  return pendingMiss(task, facts, params)?.dueAt ?? null;
+  return catchUpMissOf(task, facts, params)?.dueAt ?? null;
 }
 
-/**
- * The moment from which the one catch-up run of `task` is due, at once, while it is still to
- * start, or null: when its last missed occurrence became missed, at that occurrence plus the
- * margin, or at its journal entry when earlier (TRV-31, CL-TRV-08). A run of the task that
- * ended by then held the catch-up run back no more than it held back anything (TRV-28).
- */
-export function catchUpDueSince(
-  task: ScheduledTask,
-  facts: CatchUpFacts,
-  params: ParamReader,
-): EpochMs | null {
-  return pendingMiss(task, facts, params)?.missedAt ?? null;
-}
+/** The ends of the last successes of the parents in `after`, chained occurrences that have come. */
+const parentEndsOf = (after: readonly TaskKey[], moment: CatchUpMoment): EpochMs[] =>
+  after.flatMap((key) => {
+    const end = moment.stateOf(key).lastSuccess?.finishedAt ?? null;
+    return end === null ? [] : epochOf(end);
+  });
 
 /**
  * The occurrence that the catch-up run of `task` is due for, its last missed occurrence being
- * `last`: `last`, or, when later, the latest occurrence of its timed schedules that has come
- * at `moment`, which the catch-up run also stands for since it starts after it (CL-TRV-08), so
- * that the pass neither postpones that occurrence nor runs the task again for it (TRV-28,
- * CL-TRV-07).
+ * `last`: `last`, or, when later, the latest occurrence of its timed or chained schedules that
+ * has come at `moment`, which the catch-up run also stands for since it starts after it
+ * (CL-TRV-08), so that the pass neither postpones that occurrence nor runs the task again for
+ * it (TRV-28, CL-TRV-07).
  */
 function catchUpDueAt(task: ScheduledTask, last: EpochMs, moment: CatchUpMoment): EpochMs {
   const latest = task.schedules.flatMap((schedule) => {
-    if (schedule.kind === 'chained' || schedule.kind === 'computed') {
+    if (schedule.kind === 'computed') {
       return [];
+    }
+    if (schedule.kind === 'chained') {
+      return parentEndsOf(schedule.after, moment);
     }
     const local = localTimesOf(schedule, moment.params);
     return latestOccurrenceAtOrBefore(moment.at, local, moment.timeZone) ?? [];

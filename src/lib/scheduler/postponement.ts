@@ -6,7 +6,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { journalEntries } from '@/lib/db';
 import { record } from '@/lib/journal';
 
-import { catchUpDueSince } from './catch-up';
+import { catchUpMissOf } from './catch-up';
 import { nextOccurrence, sinceOf } from './due';
 import { epochOf } from './runs';
 
@@ -38,15 +38,14 @@ const hasEndedBy = (run: RunRow, at: EpochMs) =>
   run.finishedAt !== null && epochOf(run.finishedAt) <= at;
 
 /**
- * Journals that the occurrence `held` waits for `holder`, another run of the task that goes
- * before it, once per occurrence, whichever pass meets it and whichever run it waits for: once
- * the occurrence has come, unless `holder` stands for it or had ended when its run became due.
- * The occurrence starts once that run ends (TRV-28, CL-TRV-07).
+ * Journals that the occurrence due at `dueAt` waits for `holder`, another run of the task that
+ * goes before it and had not ended when the occurrence's run became due, once per occurrence,
+ * whichever pass meets it and whichever run it waits for: once the occurrence has come, unless
+ * `holder` stands for it. The occurrence starts once that run ends (TRV-28, CL-TRV-07).
  */
-async function postpone(moment: Moment, held: Held, holder: RunRow): Promise<void> {
+async function postpone(moment: Moment, dueAt: EpochMs, holder: RunRow): Promise<void> {
   const { task, context } = moment;
-  const { dueAt, dueSince } = held;
-  if (dueAt > context.at || doesStandFor(holder, dueAt) || hasEndedBy(holder, dueSince)) {
+  if (dueAt > context.at || doesStandFor(holder, dueAt)) {
     return;
   }
   const { db } = context;
@@ -77,23 +76,42 @@ export async function holdingBack(moment: Moment, first: RunRow | null): Promise
   if (first !== null) {
     const next = await nextOccurrence(moment.task, sinceOf(moment.state), moment.context);
     if (next !== null) {
-      await postpone(moment, { dueAt: next.dueAt, dueSince: next.dueAt }, first);
+      await postpone(moment, next.dueAt, first);
     }
   }
   return first;
 }
 
 /**
- * Journals as postponed the occurrence due at `dueAt` that the task's scheduled run, starting
- * now, is due for, when the task's last run ended after that run became due, in this pass or
- * an earlier one: at the occurrence, or, for the catch-up run, once the occurrence was missed.
- * The run waited for that run's end (TRV-28, TRV-31, CL-TRV-07, CL-TRV-08).
+ * The occurrences that the task's scheduled run, starting now and due at `dueAt`, stands for
+ * and may have waited for, the latest first, each with the moment from which it was due: the
+ * occurrence at `dueAt`, from that instant; for the catch-up run, its missed occurrence, from
+ * the moment it was missed, since the catch-up run is due at once from then, and instead of it
+ * when the catch-up run is due at that occurrence (TRV-31, CL-TRV-08).
+ */
+function heldBy(moment: Moment, dueAt: EpochMs): readonly Held[] {
+  const miss = catchUpMissOf(moment.task, moment.state, moment.context.params);
+  if (miss === null) {
+    return [{ dueAt, dueSince: dueAt }];
+  }
+  const missed = { dueAt: miss.dueAt, dueSince: miss.missedAt };
+  return miss.dueAt < dueAt ? [{ dueAt, dueSince: dueAt }, missed] : [missed];
+}
+
+/**
+ * Journals as postponed the latest occurrence that the task's scheduled run, starting now and
+ * due at `dueAt`, stands for, when the task's last run had not ended once that occurrence was
+ * due, in this pass or an earlier one: at the occurrence, or, for the catch-up run's missed
+ * occurrence, once it was missed. The run waited for that run's end; an occurrence that came
+ * after that run ended waited for none (TRV-28, TRV-31, CL-TRV-07, CL-TRV-08).
  */
 export async function postponeScheduled(moment: Moment, dueAt: EpochMs): Promise<void> {
-  const { task, state, context } = moment;
-  if (state.latest === null) {
+  const holder = moment.state.latest;
+  if (holder === null) {
     return;
   }
-  const dueSince = catchUpDueSince(task, state, context.params) ?? dueAt;
-  await postpone(moment, { dueAt, dueSince }, state.latest);
+  const held = heldBy(moment, dueAt).find((one) => !hasEndedBy(holder, one.dueSince));
+  if (held !== undefined) {
+    await postpone(moment, held.dueAt, holder);
+  }
 }

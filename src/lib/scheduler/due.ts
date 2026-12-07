@@ -28,8 +28,11 @@ export type DueContext = Readonly<{
 /** An occurrence: when it is due, and for a chained one, the parent run it follows. */
 type Due = Readonly<{ dueAt: EpochMs; parent: RunRow | null }>;
 
-/** From where a task's next occurrence counts: its last scheduled occurrence and start. */
-type Since = Readonly<{ lastScheduledDueAt: EpochMs | null; lastStartedAt: EpochMs | null }>;
+/**
+ * From where a task's next occurrence counts: its last scheduled run's occurrence, which that
+ * run stands for with every earlier one; never a run's start, which a resumption moves.
+ */
+type Since = Readonly<{ lastScheduledDueAt: EpochMs | null }>;
 
 /** The parameter that holds the owner's zone, in which the timed tasks run (TRV-27). */
 export const TIME_ZONE_KEY = 'display.timeZone';
@@ -52,14 +55,20 @@ function timedDue(schedule: TimedSchedule, since: Since, context: DueContext): D
   return due(next !== null && next > at ? next : latestOccurrenceAtOrBefore(at, local, timeZone));
 }
 
-/** The last success of a parent of `after` that ended since the task's last scheduled start (TRV-26). */
+/**
+ * The last success of a parent of `after` that ended after the task's last scheduled
+ * occurrence: each success is an occurrence, due at the parent's end, and the latest stands
+ * for every one before it (TRV-26, CL-TRV-08). The resumption of a cut run keeps its
+ * occurrence, so a success that ended before that resumption started still has its own run.
+ */
 function chainedDue(after: readonly TaskKey[], since: Since, context: DueContext): Due | null {
   let found: Due | null = null;
   for (const key of after) {
     const parent = context.stateOf(key).lastSuccess;
     const endedAt = parent?.finishedAt ?? null;
     const isNew =
-      endedAt !== null && (since.lastStartedAt === null || endedAt.getTime() > since.lastStartedAt);
+      endedAt !== null &&
+      (since.lastScheduledDueAt === null || endedAt.getTime() > since.lastScheduledDueAt);
     if (isNew && (found === null || endedAt.getTime() > found.dueAt)) {
       found = due(epochOf(endedAt), parent);
     }
@@ -105,8 +114,9 @@ function countedDue(
 
 /**
  * The next occurrence of `task`'s schedules counted from `since`, whatever runs now: the
- * earliest of them, following a parent run when a chained one is among them, so that the
- * chained run shares its parent's pass (TRV-26).
+ * latest of them that has come, which its run stands for with every earlier one (CL-TRV-08),
+ * or else the earliest to come; following a parent run when a chained one is among them, so
+ * that the chained run shares its parent's pass (TRV-26).
  */
 export async function nextOccurrence(
   task: ScheduledTask,
@@ -124,20 +134,19 @@ export async function nextOccurrence(
   if (found.length === 0) {
     return null;
   }
-  const dueAt = toEpochMs(Math.min(...found.map((one) => one.dueAt)));
+  const instants = found.map((one) => one.dueAt);
+  const come = instants.filter((dueAt) => dueAt <= context.at);
+  const dueAt = toEpochMs(come.length > 0 ? Math.max(...come) : Math.min(...instants));
   return { dueAt, parent: found.find((one) => one.parent !== null)?.parent ?? null };
 }
 
 /**
- * Where a task's next occurrence counts from, given its runs: its last scheduled occurrence
- * and the start of its last scheduled run, on-demand runs aside, since an on-demand run never
- * replaces the next scheduled run (TRV-33).
+ * Where a task's next occurrence counts from, given its runs: its last scheduled run's
+ * occurrence, on-demand runs aside, since an on-demand run never replaces the next scheduled
+ * run (TRV-33).
  */
 export function sinceOf(state: TaskState): Since {
-  return {
-    lastScheduledDueAt: state.lastScheduledDueAt,
-    lastStartedAt: state.lastScheduledStartedAt,
-  };
+  return { lastScheduledDueAt: state.lastScheduledDueAt };
 }
 
 /**

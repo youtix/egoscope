@@ -1,6 +1,6 @@
 // The postponement of an occurrence that waits for another run of its task (TRV-28, TRV-33,
 // CL-TRV-07), through the passes of the scheduler.
-import { asc, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -18,6 +18,8 @@ vi.mock(import('next/server'), () => ({ after: vi.fn() }));
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const MINUTE = 60_000;
+// The margin after which an occurrence without a success is missed: two hours by default (H-TRV-07).
+const MARGIN = 120 * MINUTE;
 /** An instant of November 2026 in UTC, by its day, its hour and its minute. */
 const nov = (day: number, hour: number, minute = 0) =>
   toEpochMs(Date.UTC(2026, 10, day, hour, minute));
@@ -36,12 +38,14 @@ async function load() {
 type Api = Awaited<ReturnType<typeof load>>;
 /**
  * A pass of the postponement property: the minutes before it, whether the owner asks for a run
- * just before it, and what its chunks do: last a minute, spend the pass's budget, or stop the
- * function at its first call.
+ * just before it, and what its chunks do: last a minute, spend the pass's budget, stop the
+ * function at its first call, or fail its run.
  */
-type Beat = Readonly<{ minutes: number; isAsked: boolean; chunk: 'short' | 'long' | 'stops' }>;
-/** A call of the purge's handler: its run and its instant. */
-type BeatCall = Readonly<{ run: number; at: number }>;
+type Beat = Readonly<{
+  minutes: number;
+  isAsked: boolean;
+  chunk: 'short' | 'long' | 'stops' | 'fails';
+}>;
 
 // The sequences that one run of the postponement property tries.
 const BEAT_SEQUENCES = 30;
@@ -56,17 +60,23 @@ const OCCURRENCES: readonly number[] = [
 ];
 /** The purge's latest occurrence at `at`. */
 const latestAt = (at: number) => Math.max(...OCCURRENCES.filter((due) => due <= at));
-// Up to six passes one to fifteen minutes apart from 02:50, each over within five minutes: the
-// last one starts by 04:45, before the margin of 03:00 ends at 05:00, so that no occurrence is
-// missed. A pass that comes ten minutes or more after one whose chunk spent its budget finds
-// that run's progress mark ten minutes old: it closes the run as interrupted and resumes it. A
-// function that stops holds the lease for ten minutes, and the pass that takes it over then
-// finds the run that it worked on stale, as from a progress mark or a start before it.
+// Up to six passes from 02:50, each over within five minutes, one to fifteen minutes apart, or,
+// one time in four, 100 to 140 minutes apart, so that the margin of two hours after an
+// occurrence often ends before a pass: the run check then journals it as missed, and its
+// catch-up run, due at 03:40 once that has come, may wait for another run of the task. A pass
+// that comes ten minutes or more after one whose chunk spent its budget finds that run's
+// progress mark ten minutes old: it closes the run as interrupted and resumes it. A function
+// that stops holds the lease for ten minutes, and the pass that takes it over then finds the
+// run that it worked on stale, as from a progress mark or a start before it.
+const anyMinutes = fc.oneof(
+  { arbitrary: fc.integer({ min: 1, max: 15 }), weight: 3 },
+  { arbitrary: fc.integer({ min: 100, max: 140 }), weight: 1 },
+);
 const anyBeats = fc.array(
   fc.record({
-    minutes: fc.integer({ min: 1, max: 15 }),
+    minutes: anyMinutes,
     isAsked: fc.boolean(),
-    chunk: fc.constantFrom('short', 'long', 'stops'),
+    chunk: fc.constantFrom('short', 'long', 'stops', 'fails'),
   }),
   { minLength: 1, maxLength: 6 },
 );
@@ -79,7 +89,8 @@ const anyBeats = fc.array(
 async function playBeats(db: Database, api: Api, beats: readonly Beat[]) {
   const clock = fixedClock(utc(2, 50));
   const restore = installFakeClock(clock);
-  const calls: BeatCall[] = [];
+  // Each call of the purge's handler: its run and its instant.
+  const calls: { readonly run: number; readonly at: number }[] = [];
   let chunk: Beat['chunk'] = 'short';
   let stopped = Promise.withResolvers<'stopped'>();
   const purge: ScheduledTask = {
@@ -95,36 +106,52 @@ async function playBeats(db: Database, api: Api, beats: readonly Beat[]) {
       clock.advance(chunk === 'long' ? PASS_BUDGET_MS + MINUTE : MINUTE);
       return chunk === 'long'
         ? { kind: 'more', cursor: `${cursor ?? ''}a` }
-        : { kind: 'done', result: 'succeeded' };
+        : { kind: 'done', result: chunk === 'fails' ? 'failed' : 'succeeded' };
     },
   };
+  // The instants of the passes that ran, under the lease.
+  const passes: number[] = [];
   try {
     for (const beat of beats) {
       clock.advance(beat.minutes * MINUTE);
       chunk = beat.chunk;
       stopped = Promise.withResolvers<'stopped'>();
       await (beat.isAsked ? api.requestRun(db, [purge], 'purge') : Promise.resolve());
-      await Promise.race([api.execute(db, [purge]), stopped.promise]);
+      const at = clock.now();
+      const outcome = await Promise.race([api.execute(db, [purge]), stopped.promise]);
+      passes.push(...(outcome === 'stopped' || outcome.ok ? [at] : []));
     }
   } finally {
     restore();
   }
-  return calls;
+  return { calls, passes };
 }
 
+/** What `playBeats` played: the handler's calls and the instants of the passes that ran. */
+type Played = Awaited<ReturnType<typeof playBeats>>;
+
 /**
- * What the journal holds wrong once `calls` are made (TRV-28, TRV-33, CL-TRV-07): the latest
- * occurrence at a call, when later than that of every scheduled run that started before the
- * call, and not journaled as postponed although the call's run does not stand for it, being
- * on demand or due before it, whether that run runs on from an earlier pass, resumes a cut
- * one or was asked; a postponement journaled twice; and one that is no occurrence, or whose run
- * is scheduled and due at or after it, which that run stands for.
+ * What the journal holds wrong once `calls` are made in `passes` (TRV-28, TRV-33, CL-TRV-07,
+ * CL-TRV-08): the latest occurrence at a call, when later than that of every scheduled run that
+ * started before the call, and not journaled as postponed although the call's run does not
+ * stand for it, being on demand or due before it, whether that run runs on from an earlier
+ * pass, resumes a cut one or was asked; a postponement journaled twice; one that is no
+ * occurrence, or whose run is scheduled and due at or after it, which that run stands for; and
+ * one whose run had ended when the occurrence came or, for a catch-up run, was missed.
  */
-async function postponementsOf(db: Database, calls: readonly BeatCall[]) {
+async function postponementsOf(db: Database, { calls, passes }: Played) {
   const runs = await db.select().from(taskRuns);
   const entries = await db.select().from(journalEntries);
+  const misses = await db
+    .select({
+      dueAt: sql<string>`${journalEntries.messageParams}->>'dueAt'`,
+      at: journalEntries.occurredAt,
+    })
+    .from(journalEntries)
+    .where(eq(journalEntries.messageKey, 'task_run_missed'));
   const runOf = (id: number | null) => runs.find((run) => run.id === id);
   const startOf = (id: number | null) => runOf(id)?.startedAt?.getTime() ?? Infinity;
+  const endOf = (id: number | null) => runOf(id)?.finishedAt?.getTime() ?? Infinity;
   const scheduledAt = (at: number) =>
     runs.filter((run) => run.trigger === 'scheduled' && startOf(run.id) < at);
   const lastDueAt = (at: number) => Math.max(...scheduledAt(at).map((run) => run.dueAt.getTime()));
@@ -148,7 +175,21 @@ async function postponementsOf(db: Database, calls: readonly BeatCall[]) {
     .filter((entry) => !isSound(entry))
     .map((entry) => entry.occurredAt.getTime());
   const twice = dues.filter((due, index) => dues.indexOf(due) !== index);
-  return { unjournaled, twice, unsound };
+  // An occurrence waited for the run of its entry when that run had not ended once the
+  // occurrence came, or, for a catch-up run, once it was missed, and had started by the first
+  // pass from then, being running or going first in it (TRV-28, CL-COL-20, CL-TRV-07).
+  const missedAt = (due: number) => {
+    const miss = misses.find((one) => Number(one.dueAt) === due);
+    return miss === undefined ? Infinity : Math.min(due + MARGIN, miss.at.getTime());
+  };
+  const firstPassFrom = (at: number) => Math.min(...passes.filter((pass) => pass >= at));
+  const isHeldAt = (id: number | null, came: number) =>
+    startOf(id) <= firstPassFrom(came) && endOf(id) > came;
+  const untrue = postponed
+    .map(({ taskRunId, occurredAt }) => [taskRunId, occurredAt.getTime()] as const)
+    .filter(([id, due]) => !isHeldAt(id, due) && !isHeldAt(id, missedAt(due)))
+    .map(([, due]) => due);
+  return { unjournaled, twice, unsound, untrue };
 }
 
 describe('the postponement of an occurrence', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -488,7 +529,7 @@ describe('the postponement of an occurrence', { timeout: DATABASE_TEST_TIMEOUT_M
     });
   });
 
-  it('[TRV-28] [TRV-33] [CL-TRV-07] journals once, as postponed, the latest occurrence that another run of the task holds back, one that runs on, resumes a cut one or was asked, through random passes, requests, long chunks, functions that stop and passes that find a run stale', async () => {
+  it('[TRV-28] [TRV-33] [CL-TRV-07] [CL-TRV-08] journals once, as postponed, the latest occurrence that another run of the task holds back, one that runs on, resumes a cut one or was asked, and none that came after that run ended, through random passes, requests, long chunks, failed runs, functions that stop, passes that find a run stale and missed occurrences', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
     const { db } = database;
@@ -496,11 +537,12 @@ describe('the postponement of an occurrence', { timeout: DATABASE_TEST_TIMEOUT_M
     const tables = sql.raw('task_runs, journal_entries, incidents, outbox_facts, scheduler_lease');
     const property = fc.asyncProperty(anyBeats, async (beats) => {
       await db.execute(sql`truncate ${tables} restart identity cascade`);
-      const calls = await playBeats(db, api, beats);
-      expect(await postponementsOf(db, calls)).toStrictEqual({
+      const played = await playBeats(db, api, beats);
+      expect(await postponementsOf(db, played)).toStrictEqual({
         unjournaled: [],
         twice: [],
         unsound: [],
+        untrue: [],
       });
     });
     await expect(fc.assert(property, { numRuns: BEAT_SEQUENCES })).resolves.toBeUndefined();
