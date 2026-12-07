@@ -68,15 +68,15 @@ Each type of a request with the sheet version its prompt was produced under and 
 period (BKT-08, BKT-09, BKT-15). Every row is a planned type; a reduction leaves the row but stops requesting it, so
 that the post-import supplement can cover it again (CL-BKT-07).
 
-| column                 | type     | null | default  | constraint or reference                                                                                                                                                                                  | class | spec IDs                             |
-| ---------------------- | -------- | ---- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------ |
-| `id`                   | integer  | no   | identity | primary key                                                                                                                                                                                              | PI    | —                                    |
-| `backtest_request_id`  | integer  | no   | —        | `REFERENCES backtest_requests(id) ON DELETE CASCADE`                                                                                                                                                     | PI    | BKT-08                               |
-| `event_type_id`        | text     | no   | —        | a research type                                                                                                                                                                                          | PI    | BKT-08, CL-BKT-03                    |
-| `sheet_version_number` | smallint | no   | —        | with `event_type_id`, `REFERENCES type_sheet_versions(event_type_id, version_number) ON DELETE RESTRICT`; the type's current version number when the prompt was produced or last regenerated (CL-TAX-06) | PI    | BKT-15, TAX-23, CL-TAX-06            |
-| `period_start_on`      | date     | yes  | —        | null means "from his first NBA game", its date unknown; otherwise the first NBA game's US date or a first uncovered day                                                                                  | PI    | BKT-08, BKT-09, CL-BKT-05            |
-| `period_end_on`        | date     | no   | —        | the owner's calendar date of the creation or the last update, or a season's end after a reduction                                                                                                        | PI    | BKT-08, BKT-15, CL-BKT-09, CL-BKT-10 |
-| `is_requested`         | boolean  | no   | `true`   | false once a reduction removed it from the prompt                                                                                                                                                        | PI    | BKT-15, CL-BKT-07                    |
+| column                 | type     | null | default  | constraint or reference                                                                                                                                                                                                                                   | class | spec IDs                             |
+| ---------------------- | -------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------ |
+| `id`                   | integer  | no   | identity | primary key                                                                                                                                                                                                                                               | PI    | —                                    |
+| `backtest_request_id`  | integer  | no   | —        | `REFERENCES backtest_requests(id) ON DELETE CASCADE`, named `backtest_request_types_backtest_request_id_fk`                                                                                                                                               | PI    | BKT-08                               |
+| `event_type_id`        | text     | no   | —        | a research type                                                                                                                                                                                                                                           | PI    | BKT-08, CL-BKT-03                    |
+| `sheet_version_number` | smallint | no   | —        | with `event_type_id`, `REFERENCES type_sheet_versions(event_type_id, version_number) ON DELETE RESTRICT`, named `backtest_request_types_sheet_version_fk`; the type's current version number when the prompt was produced or last regenerated (CL-TAX-06) | PI    | BKT-15, TAX-23, CL-TAX-06            |
+| `period_start_on`      | date     | yes  | —        | null means "from his first NBA game", its date unknown; otherwise the first NBA game's US date or a first uncovered day                                                                                                                                   | PI    | BKT-08, BKT-09, CL-BKT-05            |
+| `period_end_on`        | date     | no   | —        | the owner's calendar date of the creation or the last update, or a season's end after a reduction                                                                                                                                                         | PI    | BKT-08, BKT-15, CL-BKT-09, CL-BKT-10 |
+| `is_requested`         | boolean  | no   | `true`   | false once a reduction removed it from the prompt                                                                                                                                                                                                         | PI    | BKT-15, CL-BKT-07                    |
 
 Row check: `period_start_on IS NULL OR period_start_on <= period_end_on`.
 
@@ -86,11 +86,11 @@ Period dates are calendar dates compared as written with the research's dates (C
 
 ### 1.3 `backtest_request_events` — detected events attached to a request (Lot 2)
 
-| column                | type        | null | default | constraint or reference                              | class | spec IDs       |
-| --------------------- | ----------- | ---- | ------- | ---------------------------------------------------- | ----- | -------------- |
-| `backtest_request_id` | integer     | no   | —       | `REFERENCES backtest_requests(id) ON DELETE CASCADE` | EV    | BKT-03, BKT-07 |
-| `player_event_id`     | integer     | no   | —       | `REFERENCES events(id) ON DELETE CASCADE`            | EV    | BKT-07, BKT-18 |
-| `attached_at`         | timestamptz | no   | `now()` | —                                                    | EV    | BKT-07         |
+| column                | type        | null | default | constraint or reference                                                                                      | class | spec IDs       |
+| --------------------- | ----------- | ---- | ------- | ------------------------------------------------------------------------------------------------------------ | ----- | -------------- |
+| `backtest_request_id` | integer     | no   | —       | `REFERENCES backtest_requests(id) ON DELETE CASCADE`, named `backtest_request_events_backtest_request_id_fk` | EV    | BKT-03, BKT-07 |
+| `player_event_id`     | integer     | no   | —       | `REFERENCES events(id) ON DELETE CASCADE`                                                                    | EV    | BKT-07, BKT-18 |
+| `attached_at`         | timestamptz | no   | `now()` | —                                                                                                            | EV    | BKT-07         |
 
 Primary key `(backtest_request_id, player_event_id)`. A dismissal keeps the link (only the urgency it
 carried goes); a withdrawal erases it, the request staying with its trigger `detection`
@@ -239,7 +239,7 @@ whichever side E is on; a declined result event leaves no row.
 | `id`                       | integer | no   | identity | primary key                                                                                                                                                                               | PI    | —              |
 | `import_id`                | integer | no   | —        | `REFERENCES imports(id) ON DELETE CASCADE`                                                                                                                                                | PI    | IMP-25         |
 | `result_player_event_id`   | integer | yes  | —        | `REFERENCES events(id) ON DELETE SET NULL`; the event recorded from the result event, for `distinct_facts` and `keep_as_distinct`; null for `same_fact`, whose result event was not added | EV    | IMP-25, IMP-37 |
-| `existing_player_event_id` | integer | yes  | —        | `REFERENCES events(id) ON DELETE SET NULL`                                                                                                                                                | EV    | IMP-25         |
+| `existing_player_event_id` | integer | yes  | —        | `REFERENCES events(id) ON DELETE SET NULL`, named `import_possible_duplicates_existing_player_event_id_fk`                                                                                | EV    | IMP-25         |
 | `answer`                   | text    | no   | —        | `CHECK (answer IN ('same_fact','distinct_facts','keep_as_distinct'))`                                                                                                                     | PI    | IMP-25, IMP-26 |
 
 Indexes: `import_possible_duplicates_event_idx (existing_player_event_id)` and
