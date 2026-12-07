@@ -294,13 +294,14 @@ export async function checkDetectionModel(
 
 /**
  * What the owner reads when the port serves no language model (DET-08): the keys to
- * enter when it is not configured, and the parameter to change when a provider does not
- * know its model, since entering keys would not help then.
+ * enter when it is not configured, and the parameter whose registry default to change when a
+ * provider does not know its model, since entering keys would not help then: the script
+ * reads no stored value, so only that default chooses the model it sends.
  */
 export function accessFailureText(error: LanguageModelAccessError): string {
   return error.kind === 'not_configured'
     ? '✖ check-detection-model: the language model is not configured: enter CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_API_TOKEN, and GROQ_API_KEY for the fallback, then run it again.'
-    : `✖ check-detection-model: the ${error.provider} adapter does not know the model ${error.model}: set ${MODEL_PARAMETER[error.provider]} to a model that it lists, then run it again.`;
+    : `✖ check-detection-model: the ${error.provider} adapter does not know the model ${error.model}: this script sends the registry default of ${MODEL_PARAMETER[error.provider]}, so change that default to a model that it lists, then run it again.`;
 }
 
 async function main(): Promise<number> {

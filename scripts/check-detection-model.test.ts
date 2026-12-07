@@ -303,12 +303,12 @@ describe('the text of a failed access to the language model', () => {
     {
       provider: 'workersAi',
       model: '@cf/invented/model-a',
-      text: '✖ check-detection-model: the workersAi adapter does not know the model @cf/invented/model-a: set languageModel.primaryModel to a model that it lists, then run it again.',
+      text: '✖ check-detection-model: the workersAi adapter does not know the model @cf/invented/model-a: this script sends the registry default of languageModel.primaryModel, so change that default to a model that it lists, then run it again.',
     },
     {
       provider: 'groq',
       model: 'invented/model-b',
-      text: '✖ check-detection-model: the groq adapter does not know the model invented/model-b: set languageModel.fallbackModel to a model that it lists, then run it again.',
+      text: '✖ check-detection-model: the groq adapter does not know the model invented/model-b: this script sends the registry default of languageModel.fallbackModel, so change that default to a model that it lists, then run it again.',
     },
   ] as const)(
     '[DET-08] names the model and its parameter, not the keys, when $provider does not know the model',
