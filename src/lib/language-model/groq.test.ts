@@ -36,8 +36,12 @@ type Recorded = Readonly<{
   text?: string;
 }>;
 
-/** What the next request meets: a recorded answer, an answer that never comes, or a lost connection. */
-type Next = Recorded | 'slow' | 'lost';
+/**
+ * What the next request meets: a recorded answer, an answer that never comes, a lost
+ * connection, an answer whose connection is lost after its first bytes, or an answer that
+ * stops after its first bytes until the call ends.
+ */
+type Next = Recorded | 'slow' | 'lost' | 'cut' | 'stalled';
 
 /** A request that the replay received, with its body as sent. */
 type Seen = Readonly<{ url: string; headers: Headers; text: string }>;
@@ -95,6 +99,56 @@ function apiKey(): Secret {
   return key;
 }
 
+/**
+ * The body of an answer that breaks after its first bytes: its connection lost, as undici
+ * reports it, or held until `signal` ends the call, as `fetch` does with its signal.
+ */
+function brokenBody(
+  how: 'cut' | 'stalled',
+  signal: AbortSignal | null | undefined,
+): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"choices":['));
+      const end = (): void => {
+        controller.error(new DOMException('The call ended.', 'AbortError'));
+      };
+      if (how === 'cut') {
+        controller.error(new TypeError('terminated'));
+      } else if (signal?.aborted === true) {
+        end();
+      } else {
+        signal?.addEventListener('abort', end, { once: true });
+      }
+    },
+  });
+}
+
+/** What Groq answers to a request that meets `next`, the call's signal being `signal`. */
+async function answerTo(next: Next, signal: AbortSignal | null | undefined): Promise<Response> {
+  if (next === 'lost') {
+    throw new TypeError('fetch failed');
+  }
+  if (next === 'slow') {
+    return new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => {
+        reject(new DOMException('The call ended.', 'AbortError'));
+      });
+    });
+  }
+  await Promise.resolve();
+  if (next === 'cut' || next === 'stalled') {
+    return new Response(brokenBody(next, signal), {
+      status: completion.status,
+      headers: completion.headers,
+    });
+  }
+  const answer = { status: next.status, headers: next.headers };
+  return next.text === undefined
+    ? Response.json(next.body, answer)
+    : new Response(next.text, answer);
+}
+
 /** Groq's endpoint played from the recorded answers, the completion unless told otherwise. */
 function replay() {
   const seen: Seen[] = [];
@@ -103,22 +157,8 @@ function replay() {
     const url = input instanceof Request ? input.url : input.toString();
     const text = typeof init?.body === 'string' ? init.body : '';
     seen.push({ url, headers: new Headers(init?.headers), text });
-    const next: Next = queued.shift() ?? completion;
-    if (next === 'lost') {
-      throw new TypeError('fetch failed');
-    }
-    if (next === 'slow') {
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          reject(new DOMException('The call ended.', 'AbortError'));
-        });
-      });
-    }
-    await Promise.resolve();
-    const answer = { status: next.status, headers: next.headers };
-    return next.text === undefined
-      ? Response.json(next.body, answer)
-      : new Response(next.text, answer);
+    const response = await answerTo(queued.shift() ?? completion, init?.signal);
+    return response;
   };
   const queue = (next: Next): void => {
     queued.push(next);
@@ -382,6 +422,24 @@ describe('the answers of the Groq provider', () => {
       kind: 'timeout',
     });
     await expect(cancelled).resolves.toStrictEqual({ kind: 'timeout' });
+  });
+
+  it('[DET-08] fails an answer broken in the middle as a failure of Groq, never throwing: a lost connection as unavailable, an answer ended by its deadline or its signal as timeout', async () => {
+    const { http, provider } = setUp();
+    const cancel = new AbortController();
+    http.queue('cut');
+    const cut = await errorAfter(provider);
+    http.queue('stalled');
+    const late = await errorAfter(provider, REQUEST, context(SHORT_DEADLINE_MS));
+    http.queue('stalled');
+    const cancelled = errorAfter(provider, REQUEST, context(DEADLINE_MS, cancel.signal));
+    cancel.abort();
+
+    expect([cut, late, await cancelled]).toStrictEqual([
+      { kind: 'unavailable' },
+      { kind: 'timeout' },
+      { kind: 'timeout' },
+    ]);
   });
 
   it('answers timeout and sends nothing for a call that begins once its deadline has come or its signal has cancelled it', async () => {

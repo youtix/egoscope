@@ -53,8 +53,12 @@ type Recorded = Readonly<{
   body: unknown;
 }>;
 
-/** What the replay answers to the next call: a recorded answer, no answer before the abort, or a lost connection. */
-type Turn = Recorded | 'hang' | 'connection_lost';
+/**
+ * What the replay answers to the next call: a recorded answer, no answer before the abort,
+ * a lost connection, an answer whose connection is lost after its first bytes, or an answer
+ * that stops after its first bytes until the call ends.
+ */
+type Turn = Recorded | 'hang' | 'connection_lost' | 'cut_mid_answer' | 'stalled_mid_answer';
 
 /** The made-up token as the configuration gives it. */
 function secret(): Secret {
@@ -81,6 +85,29 @@ async function hang(signal: AbortSignal): Promise<Response> {
   });
 }
 
+/**
+ * An answer that breaks after its first bytes: its connection lost, as undici reports it,
+ * or held until `signal` ends the call, as `fetch` does with its signal.
+ */
+function brokenAnswer(turn: 'cut_mid_answer' | 'stalled_mid_answer', signal: AbortSignal) {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"result":'));
+      const end = (): void => {
+        controller.error(new DOMException('The call ended.', 'AbortError'));
+      };
+      if (turn === 'cut_mid_answer') {
+        controller.error(new TypeError('terminated'));
+      } else if (signal.aborted) {
+        end();
+      } else {
+        signal.addEventListener('abort', end, { once: true });
+      }
+    },
+  });
+  return new Response(body, { status: answer.status, headers: answer.headers });
+}
+
 /** A Workers AI that plays the recorded answers, the turns queued first, then the recorded answer. */
 function replay() {
   const turns: Turn[] = [];
@@ -92,6 +119,9 @@ function replay() {
     const turn = turns.shift() ?? answer;
     if (turn === 'connection_lost') {
       throw new TypeError('fetch failed');
+    }
+    if (turn === 'cut_mid_answer' || turn === 'stalled_mid_answer') {
+      return brokenAnswer(turn, signal);
     }
     return turn === 'hang' ? hang(signal) : replayed(turn);
   };
@@ -269,6 +299,24 @@ describe('createWorkersAiProvider', () => {
       ['unavailable', 'unavailable', 'unavailable', 'timeout', 'malformed', 'malformed'].map(
         (kind) => ({ ok: false, error: { kind }, call: ONE_REQUEST }),
       ),
+    );
+  });
+
+  it('[DET-08] fails an answer broken in the middle as a failure of Workers AI, never throwing: a lost connection as unavailable, an answer ended by its deadline or its signal as timeout', async () => {
+    const cut = await outcomeAfter('cut_mid_answer');
+    const { provider, turns } = replay();
+    turns.push('stalled_mid_answer', 'stalled_mid_answer');
+    const late = await provider.complete(context(SHORT_DEADLINE_MS), REQUEST);
+    const cancel = new AbortController();
+    const cancelled = provider.complete({ ...context(), signal: cancel.signal }, REQUEST);
+    cancel.abort();
+
+    expect([cut, late, await cancelled]).toStrictEqual(
+      ['unavailable', 'timeout', 'timeout'].map((kind) => ({
+        ok: false,
+        error: { kind },
+        call: ONE_REQUEST,
+      })),
     );
   });
 

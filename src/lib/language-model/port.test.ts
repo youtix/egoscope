@@ -49,7 +49,20 @@ type Recorded = Readonly<{
 }>;
 
 /** A request that left the application, as the provider received it. */
-type Sent = Readonly<{ url: string; headers: Readonly<Record<string, string>>; body: unknown }>;
+type Sent = Readonly<{
+  url: string;
+  headers: Readonly<Record<string, string>>;
+  body: Readonly<Record<string, unknown>>;
+}>;
+
+/** The fields of a request's JSON body, in the order it writes them. */
+function fieldsOf(text: string): Readonly<Record<string, unknown>> {
+  const parsed: unknown = JSON.parse(text);
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error('The request body is not a JSON object.');
+  }
+  return Object.fromEntries<unknown>(Object.entries(parsed));
+}
 
 /** The global `fetch` played from `answers` in turn, which records each request it receives. */
 function stubFetch(...answers: readonly Recorded[]): Sent[] {
@@ -61,7 +74,7 @@ function stubFetch(...answers: readonly Recorded[]): Sent[] {
     sent.push({
       url,
       headers: Object.fromEntries(headers),
-      body: JSON.parse(await request.text()),
+      body: fieldsOf(await request.text()),
     });
     const answer = pending.shift();
     if (answer === undefined) {
@@ -110,21 +123,27 @@ describe('languageModel', () => {
     ['CLOUDFLARE_ACCOUNT_ID', { CLOUDFLARE_AI_API_TOKEN: TOKEN, GROQ_API_KEY: GROQ_KEY }],
     ['CLOUDFLARE_AI_API_TOKEN', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, GROQ_API_KEY: GROQ_KEY }],
   ])(
-    '[DET-08] answers "not configured" without %s, even with a Groq key, and calls nothing',
+    '[DET-08] answers "not configured" without %s, even with a Groq key or a primary model that Workers AI does not know, and calls nothing',
     async (_missing, variables) => {
       const sent = stubFetch();
       const { languageModel } = await portWith(variables);
 
-      expect(languageModel(MODELS)).toStrictEqual(NOT_CONFIGURED);
+      expect([
+        languageModel(MODELS),
+        languageModel({ ...MODELS, primaryModel: UNKNOWN_MODEL }),
+      ]).toStrictEqual([NOT_CONFIGURED, NOT_CONFIGURED]);
       expect(sent).toStrictEqual([]);
     },
   );
 
-  it('answers "not configured" while the configuration is invalid, every value included', async () => {
+  it('answers "not configured" while the configuration is invalid, every value included, even for a primary model that Workers AI does not know', async () => {
     const sent = stubFetch();
     const { languageModel } = await portWith({ ...EVERY_VALUE, LOG_LEVEL: 'INFO' });
 
-    expect(languageModel(MODELS)).toStrictEqual(NOT_CONFIGURED);
+    expect([
+      languageModel(MODELS),
+      languageModel({ ...MODELS, primaryModel: UNKNOWN_MODEL }),
+    ]).toStrictEqual([NOT_CONFIGURED, NOT_CONFIGURED]);
     expect(sent).toStrictEqual([]);
   });
 
@@ -155,13 +174,19 @@ describe('languageModel', () => {
       ['groq', FALLBACK_MODEL],
     ]);
     expect(answering).toBe('groq');
-    expect(sent.map(({ url, headers }) => [url, headers['authorization']])).toStrictEqual([
-      [WORKERS_AI_ENDPOINT, `Bearer ${TOKEN}`],
-      [GROQ_ENDPOINT, `Bearer ${GROQ_KEY}`],
+    expect(sent.map(({ url, headers }) => [url, headers])).toStrictEqual([
+      [
+        WORKERS_AI_ENDPOINT,
+        { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      ],
+      [GROQ_ENDPOINT, { authorization: `Bearer ${GROQ_KEY}`, 'content-type': 'application/json' }],
     ]);
-    expect(sent.map(({ body }) => body)).toMatchObject([
-      { messages: messagesOf(REQUEST) },
-      { messages: messagesOf(REQUEST) },
+    expect(sent.map(({ body }) => [Object.keys(body), body['messages']])).toStrictEqual([
+      [['messages', 'max_completion_tokens', 'response_format'], messagesOf(REQUEST)],
+      [
+        ['model', 'messages', 'response_format', 'reasoning_effort', 'max_completion_tokens'],
+        messagesOf(REQUEST),
+      ],
     ]);
   });
 
