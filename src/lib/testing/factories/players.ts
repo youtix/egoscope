@@ -1,6 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
-import { followedPlayers, statsSourceMappings } from '@/lib/db';
+import { followedPlayers, playerStatusChanges, statsSourceMappings } from '@/lib/db';
+import { record } from '@/lib/journal';
 import { now } from '@/lib/time';
 import league from '@data/fixtures/stats-source/world/scenario.json';
 
@@ -101,4 +102,61 @@ export async function insertPlayer(
     await db.select().from(followedPlayers).where(eq(followedPlayers.id, id)),
     'the followed player written',
   );
+}
+
+/**
+ * Pauses `player`, whom the app has just added, as `pause` of the players module leaves him
+ * (JOU-15): his status paused by a versioned update, one dated status change from active
+ * with no reason, and the journal entry `player_paused`, written in a savepoint of `db`.
+ */
+async function pauseAdded(db: Database, player: PlayerRow): Promise<PlayerRow> {
+  const paused = firstRow(
+    await db
+      .update(followedPlayers)
+      .set({ status: 'paused', rowVersion: sql`${followedPlayers.rowVersion} + 1` })
+      .where(eq(followedPlayers.id, player.id))
+      .returning(),
+    'the followed player paused',
+  );
+  await db.insert(playerStatusChanges).values({
+    playerId: player.id,
+    changedAt: new Date(now()),
+    fromStatus: 'active',
+    toStatus: 'paused',
+    reason: null,
+  });
+  await db.transaction(async (tx) =>
+    record(tx, { messageKey: 'player_paused', playerId: player.id }),
+  );
+  return paused;
+}
+
+/**
+ * Writes a followed player who is no invented player of the league (JOU-10, JOU-15): under
+ * the random identifier that the database gives, named `displayName`, normalized as
+ * CL-JOU-13 says, with no birthday, added now, and his mapping to the source to establish,
+ * with no source reference and no date. `status: 'paused'` writes him as the app leaves a
+ * player it paused; active by default. Each call writes a new player, whatever his name.
+ */
+export async function insertUnmappedPlayer(
+  db: Database,
+  {
+    displayName,
+    status = 'active',
+  }: Readonly<{ displayName: string; status?: 'active' | 'paused' }>,
+): Promise<PlayerRow> {
+  const addedAt = new Date(now());
+  const added = firstRow(
+    await db
+      .insert(followedPlayers)
+      .values({ displayName, displayNameNormalized: normalizedName(displayName), addedAt })
+      .returning(),
+    'the followed player written',
+  );
+  await db.insert(statsSourceMappings).values({
+    playerId: added.id,
+    statsSource: 'sportsdataverse_espn',
+    status: 'to_establish',
+  });
+  return status === 'paused' ? pauseAdded(db, added) : added;
 }

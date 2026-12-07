@@ -7,6 +7,7 @@ import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { Database, DatabaseResult } from '@/lib/db';
+import type { SeedRequest } from '@/lib/testing';
 
 // `connection()` only works inside a Next.js request; here it just records the call.
 vi.mock(import('next/server'), async (importOriginal) => ({
@@ -23,6 +24,12 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOrigina
 // A connection string that the schema accepts, which a hermetic server never holds.
 const DATABASE_URL = 'postgresql://app@db.example.invalid/egoscope?sslmode=verify-full';
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
+// The key of a test's instance, and the per-caller scenario it seeds.
+const KEY = '188785e9f1';
+const OWN_PROFILED_PLAYER = 'own-profiled-player';
+// An identifier that the database generates, whatever its value.
+const AN_ID: unknown = expect.any(Number);
+const A_UUID: unknown = expect.any(String);
 
 /** Stubs each of `variables` with its value. */
 function stubVariables(variables: Readonly<Record<string, string>>): void {
@@ -77,8 +84,8 @@ describe('POST /api/test/seed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const testing = await importOriginal();
       return {
         ...testing,
-        applyScenarios: async (db: Database, names: readonly string[]) =>
-          testing.applyScenarios(db, names, registry),
+        applySeed: async (db: Database, request: SeedRequest) =>
+          testing.applySeed(db, request, { shared: registry, instances: new Map() }),
       };
     });
     onTestFinished(() => {
@@ -167,11 +174,99 @@ describe('POST /api/test/seed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
   });
 
+  it('writes an instance under its key and answers what it wrote, uncached', async () => {
+    const db = await servedDatabase();
+    const { POST } = await hermeticRoute();
+
+    const response = await POST(seed({ scenarios: [OWN_PROFILED_PLAYER], instance: KEY }));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toStrictEqual({
+      applied: [OWN_PROFILED_PLAYER],
+      instance: KEY,
+      written: {
+        [OWN_PROFILED_PLAYER]: {
+          player: { id: A_UUID, name: 'Wystan Fairlow 188785e9f1', status: 'paused' },
+          request: { id: AN_ID, reference: 'REQ-2026-0001' },
+          imported: { id: AN_ID, sequenceNumber: 1 },
+          eventType: { id: 'media-storm', name: 'Media storm' },
+          event: {
+            id: AN_ID,
+            description: 'Every outlet covered the player on the same day, instance 188785e9f1.',
+            referenceDateOn: '2024-11-20',
+          },
+          source: {
+            id: AN_ID,
+            url: 'https://news.example.com/own-profiled-player/188785e9f1',
+            outlet: 'Courtside Daily',
+            title: 'A day of wide coverage',
+          },
+        },
+      },
+    });
+    await expect(
+      db.select({ name: followedPlayers.displayName }).from(followedPlayers),
+    ).resolves.toStrictEqual([{ name: 'Wystan Fairlow 188785e9f1' }]);
+  });
+
+  it('answers 409 with the refusal when the instance of the key exists, writing nothing', async () => {
+    const db = await servedDatabase();
+    const { POST } = await hermeticRoute();
+    const body = { scenarios: [OWN_PROFILED_PLAYER], instance: KEY };
+    await POST(seed(body));
+
+    const response = await POST(seed(body));
+
+    expect(response.status).toBe(409);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toStrictEqual({
+      kind: 'instance_exists',
+      instance: KEY,
+      names: [OWN_PROFILED_PLAYER],
+    });
+    await expect(db.select().from(followedPlayers)).resolves.toHaveLength(1);
+  });
+
+  it('answers 400 with the refusal when a per-caller scenario comes without a key, writing nothing', async () => {
+    const db = await servedDatabase();
+    const { POST } = await hermeticRoute();
+
+    const response = await POST(seed({ scenarios: [OWN_PROFILED_PLAYER] }));
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    await expect(response.json()).resolves.toStrictEqual({
+      kind: 'instance_required',
+      names: [OWN_PROFILED_PLAYER],
+    });
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
+  });
+
+  it('answers the key and nothing written when a seed under a key names shared scenarios alone', async () => {
+    await servedDatabase();
+    const { POST } = await hermeticRoute();
+
+    const response = await POST(seed({ scenarios: ['player-without-backtest'], instance: KEY }));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toStrictEqual({
+      applied: ['player-without-backtest'],
+      instance: KEY,
+      written: {},
+    });
+  });
+
   it.each([
     ['a body that is no JSON', '{ "scenarios": '],
     ['no list of scenarios', { scenario: 'request-to-do' }],
     ['a name that is no text', { scenarios: [7] }],
     ['an unknown key', { scenarios: [], reset: true }],
+    ['an instance key in uppercase', { scenarios: [], instance: 'ABCDEF0123' }],
+    ['an instance key of nine digits', { scenarios: [], instance: '188785e9f' }],
+    ['an instance key of eleven digits', { scenarios: [], instance: '188785e9f10' }],
+    ['an instance key that is a number', { scenarios: [], instance: 188_785 }],
+    ['an instance key that is null', { scenarios: [], instance: null }],
   ])('refuses %s, without asking for the database', async (_case, body) => {
     const { POST } = await hermeticRoute();
 
@@ -180,7 +275,8 @@ describe('POST /api/test/seed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(response.status).toBe(400);
     expect(response.headers.get('cache-control')).toBe('no-store');
     await expect(response.json()).resolves.toStrictEqual({
-      error: 'Expected { "scenarios": [names] }.',
+      error:
+        'Expected { "scenarios": [names] }, with an optional "instance" key of ten lowercase hexadecimal digits.',
     });
   });
 

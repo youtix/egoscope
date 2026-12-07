@@ -1,0 +1,224 @@
+import { asc } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  backtestRequests,
+  createTestDatabase,
+  events,
+  eventSources,
+  eventTypes,
+  followedPlayers,
+  imports,
+} from '@/lib/db';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { scenarios } from './scenarios';
+import { applySeed, instanceScenarios } from './seed';
+import { DATABASE_TEST_TIMEOUT_MS } from './timeouts';
+
+import type { InstanceScenario, JsonValue } from './instance-scenario';
+import type { Scenario } from './scenarios';
+import type { Database } from '@/lib/db';
+
+const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
+// The keys of two instances, as two tests would have them.
+const A = '188785e9f1';
+const B = 'd97933a0b4';
+const OWN_PROFILED_PLAYER = 'own-profiled-player';
+
+/**
+ * A per-caller scenario of the test's own, which records the start and the end of its
+ * write in `ran` and answers its key, and whose instance exists when `isTaken` says so.
+ */
+function ownScenario(
+  ran: string[],
+  name: string,
+  isTaken = false,
+): InstanceScenario<Readonly<{ key: string }>> {
+  return {
+    exists: async () => {
+      await Promise.resolve();
+      return isTaken;
+    },
+    write: async (_db, key) => {
+      ran.push(`${name} starts`);
+      await Promise.resolve();
+      ran.push(`${name} ends`);
+      return { key };
+    },
+  };
+}
+
+/** A shared scenario of the test's own, which records its start and its end in `ran`. */
+function sharedScenario(ran: string[], name: string): Scenario {
+  return async () => {
+    ran.push(`${name} starts`);
+    await Promise.resolve();
+    ran.push(`${name} ends`);
+  };
+}
+
+/** The followed players of `db`, by name. */
+async function playerNames(db: Database): Promise<readonly string[]> {
+  const players = await db
+    .select({ name: followedPlayers.displayName })
+    .from(followedPlayers)
+    .orderBy(asc(followedPlayers.displayName));
+  return players.map(({ name }) => name);
+}
+
+describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    const restoreClock = installFakeClock(fixedClock(AT));
+    return async () => {
+      restoreClock();
+      await database.close();
+    };
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it('runs a per-caller scenario under the key and a shared one in the order given, each once the one before it has ended, and answers what the per-caller one wrote', async () => {
+    const ran: string[] = [];
+    const registries = {
+      shared: new Map([['first', sharedScenario(ran, 'first')]]),
+      instances: new Map<string, InstanceScenario<JsonValue>>([
+        ['own-second', ownScenario(ran, 'own-second')],
+      ]),
+    };
+
+    await expect(
+      applySeed(db, { scenarios: ['own-second', 'first'], instance: A }, registries),
+    ).resolves.toStrictEqual({
+      ok: true,
+      value: { applied: ['own-second', 'first'], written: { 'own-second': { key: A } } },
+    });
+    expect(ran).toStrictEqual([
+      'own-second starts',
+      'own-second ends',
+      'first starts',
+      'first ends',
+    ]);
+  });
+
+  it('writes one instance of the profiled player per key, each under its own names and numbers', async () => {
+    for (const instance of [A, B]) {
+      await applySeed(db, { scenarios: [OWN_PROFILED_PLAYER], instance });
+    }
+
+    await expect(playerNames(db)).resolves.toStrictEqual([
+      'Wystan Fairlow 188785e9f1',
+      'Wystan Fairlow d97933a0b4',
+    ]);
+    await expect(
+      db
+        .select({ reference: backtestRequests.reference })
+        .from(backtestRequests)
+        .orderBy(asc(backtestRequests.reference)),
+    ).resolves.toStrictEqual([{ reference: 'REQ-2026-0001' }, { reference: 'REQ-2026-0002' }]);
+    await expect(
+      db
+        .select({ number: imports.sequenceNumber })
+        .from(imports)
+        .orderBy(asc(imports.sequenceNumber)),
+    ).resolves.toStrictEqual([{ number: 1 }, { number: 2 }]);
+    await expect(db.select({ id: events.id }).from(events)).resolves.toHaveLength(2);
+    await expect(db.select({ id: eventSources.id }).from(eventSources)).resolves.toHaveLength(2);
+  });
+
+  it('refuses an instance that exists under its key, or that the seed names twice, and writes nothing of it', async () => {
+    await applySeed(db, { scenarios: [OWN_PROFILED_PLAYER], instance: A });
+
+    await expect(
+      applySeed(db, { scenarios: [OWN_PROFILED_PLAYER], instance: A }),
+    ).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'instance_exists', instance: A, names: [OWN_PROFILED_PLAYER] },
+    });
+    await expect(
+      applySeed(db, { scenarios: [OWN_PROFILED_PLAYER, OWN_PROFILED_PLAYER], instance: B }),
+    ).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'instance_exists', instance: B, names: [OWN_PROFILED_PLAYER] },
+    });
+
+    await expect(playerNames(db)).resolves.toStrictEqual(['Wystan Fairlow 188785e9f1']);
+    await expect(db.select().from(backtestRequests)).resolves.toHaveLength(1);
+  });
+
+  it('names each refused instance once, in the order of its first appearance', async () => {
+    const ran: string[] = [];
+    const registries = {
+      shared: new Map<string, Scenario>(),
+      instances: new Map<string, InstanceScenario<JsonValue>>([
+        ['own-first', ownScenario(ran, 'own-first', true)],
+        ['own-second', ownScenario(ran, 'own-second')],
+        ['own-third', ownScenario(ran, 'own-third')],
+      ]),
+    };
+
+    await expect(
+      applySeed(
+        db,
+        { scenarios: ['own-third', 'own-second', 'own-first', 'own-second'], instance: A },
+        registries,
+      ),
+    ).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'instance_exists', instance: A, names: ['own-second', 'own-first'] },
+    });
+    expect(ran).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      'a per-caller scenario without a key',
+      { scenarios: [OWN_PROFILED_PLAYER] },
+      { kind: 'instance_required', names: [OWN_PROFILED_PLAYER] },
+    ],
+    [
+      'an unknown name before a per-caller scenario without a key',
+      { scenarios: ['a-world-nobody-wrote', OWN_PROFILED_PLAYER] },
+      { kind: 'unknown_scenarios', names: ['a-world-nobody-wrote'] },
+    ],
+  ])('refuses %s and leaves an empty database empty', async (_case, request, error) => {
+    await expect(applySeed(db, request)).resolves.toStrictEqual({ ok: false, error });
+
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
+    await expect(db.select().from(eventTypes)).resolves.toStrictEqual([]);
+  });
+
+  it('writes not even the reference data when it refuses an instance', async () => {
+    const registries = {
+      shared: scenarios,
+      instances: new Map<string, InstanceScenario<JsonValue>>([
+        ['own-taken', ownScenario([], 'own-taken', true)],
+      ]),
+    };
+
+    await expect(
+      applySeed(db, { scenarios: ['request-to-do', 'own-taken'], instance: A }, registries),
+    ).resolves.toMatchObject({ ok: false, error: { kind: 'instance_exists' } });
+    await expect(db.select().from(eventTypes)).resolves.toStrictEqual([]);
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
+  });
+
+  it.each([[{ instance: A }], [{}]])(
+    'keeps a shared scenario shared, with a key or without: %j',
+    async (key) => {
+      const request = { scenarios: ['request-to-do'], ...key };
+      const answer = { ok: true, value: { applied: ['request-to-do'], written: {} } };
+
+      await expect(applySeed(db, request)).resolves.toStrictEqual(answer);
+      await expect(applySeed(db, request)).resolves.toStrictEqual(answer);
+      await expect(db.select().from(followedPlayers)).resolves.toHaveLength(1);
+    },
+  );
+
+  it('registers the per-caller scenarios under names that start with own-, and no shared one under such a name', () => {
+    expect([...instanceScenarios.keys()]).toStrictEqual([OWN_PROFILED_PLAYER]);
+    expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);
+  });
+});

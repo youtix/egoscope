@@ -244,6 +244,33 @@ export type SeedError = Readonly<{ kind: 'unknown_scenarios'; names: readonly st
 const SEED_LOCK = 'egoscope.testing.seed';
 
 /**
+ * Runs `work` in the one transaction of a seed, which takes the seed lock first (TRV-76),
+ * so that two seeds sent at once, by the desktop and the phone projects say, run one after
+ * the other, and a seed that throws leaves no row behind. Gives what `work` gives.
+ */
+export async function underSeedLock<T>(
+  db: Database,
+  work: (tx: Database) => Promise<T>,
+): Promise<T> {
+  // No transaction configuration: the driver sends a bare BEGIN, and the lock is the
+  // transaction's own, so nothing here sets the session.
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${SEED_LOCK}))`);
+    return work(tx);
+  });
+}
+
+/**
+ * Loads the reference data that every seed starts from (TRV-76, TAX-15): the steps of
+ * `REFERENCE_DATA`, in their order, each leaving what it finds as it is.
+ */
+export async function loadReferenceData(tx: Database): Promise<void> {
+  for (const step of REFERENCE_DATA) {
+    await step(tx);
+  }
+}
+
+/**
  * Applies the scenarios named, in the order given, each one after the one before it has
  * ended, after the reference data (TRV-76): what `/api/test/seed` does to the in-memory
  * database of the hermetic server, so that scenarios combine. A scenario named twice, or
@@ -253,7 +280,8 @@ const SEED_LOCK = 'egoscope.testing.seed';
  * seed behind. Each scenario writes only through that transaction, never through a
  * connection of its own, which would wait behind the seed's open transaction. Writes
  * nothing when a name is unknown, and names those. `registry` holds
- * the scenarios by name, those of every world unless a test gives its own.
+ * the scenarios by name, those of every world unless a test gives its own: shared
+ * scenarios only, since a per-caller one runs through `applySeed`, under a key.
  */
 export async function applyScenarios(
   db: Database,
@@ -265,11 +293,9 @@ export async function applyScenarios(
     return err({ kind: 'unknown_scenarios', names: unknown });
   }
   const named = names.map((name) => registry.get(name)).filter((step) => step !== undefined);
-  // No transaction configuration: the driver sends a bare BEGIN, and the lock is the
-  // transaction's own, so nothing here sets the session.
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${SEED_LOCK}))`);
-    for (const step of [...REFERENCE_DATA, ...named]) {
+  await underSeedLock(db, async (tx) => {
+    await loadReferenceData(tx);
+    for (const step of named) {
       await step(tx);
     }
   });

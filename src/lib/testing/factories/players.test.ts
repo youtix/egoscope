@@ -1,16 +1,25 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase, followedPlayers, statsSourceMappings } from '@/lib/db';
+import {
+  createTestDatabase,
+  followedPlayers,
+  journalEntries,
+  playerStatusChanges,
+  statsSourceMappings,
+} from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import league from '@data/fixtures/stats-source/world/scenario.json';
 
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
-import { insertPlayer, leaguePlayerId } from './players';
+import { insertPlayer, insertUnmappedPlayer, leaguePlayerId } from './players';
 
 import type { LeaguePlayer } from './players';
 import type { Database } from '@/lib/db';
 
 const ADDED_AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
+// An identifier that the database generates, whatever its value.
+const A_UUID: unknown = expect.any(String);
 // Every player of the invented league, by his source identifier.
 const SOURCES = [
   'p01',
@@ -124,5 +133,131 @@ describe('insertPlayer', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(insertPlayer(db, { source: 'p11' })).rejects.toThrow(
       'Expected the invented player p11, found none.',
     );
+  });
+});
+
+describe('insertUnmappedPlayer', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  const NAME = 'Wystan Fairlow 188785e9f1';
+  let db: Database;
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    const restoreClock = installFakeClock(fixedClock(ADDED_AT));
+    return async () => {
+      restoreClock();
+      await database.close();
+    };
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** The rows of `playerId` beside his own: his mappings, status changes and journal entries. */
+  async function rowsOf(playerId: string) {
+    return {
+      mappings: await db
+        .select({
+          statsSource: statsSourceMappings.statsSource,
+          status: statsSourceMappings.status,
+          sourcePlayerRef: statsSourceMappings.sourcePlayerRef,
+          establishedAt: statsSourceMappings.establishedAt,
+        })
+        .from(statsSourceMappings)
+        .where(eq(statsSourceMappings.playerId, playerId)),
+      statusChanges: await db
+        .select({
+          playerId: playerStatusChanges.playerId,
+          changedAt: playerStatusChanges.changedAt,
+          fromStatus: playerStatusChanges.fromStatus,
+          toStatus: playerStatusChanges.toStatus,
+          reason: playerStatusChanges.reason,
+        })
+        .from(playerStatusChanges),
+      journal: await db
+        .select({
+          messageKey: journalEntries.messageKey,
+          playerId: journalEntries.playerId,
+          occurredAt: journalEntries.occurredAt,
+        })
+        .from(journalEntries),
+    };
+  }
+
+  // The player as the factory writes him, but for his status and row version.
+  const UNMAPPED = {
+    displayName: NAME,
+    displayNameNormalized: 'wystan fairlow 188785e9f1',
+    currentTeamId: null,
+    birthdayMonth: null,
+    birthdayDay: null,
+    birthdayOrigin: null,
+    addedAt: new Date(ADDED_AT),
+    pauseSuggestionDeclinedAt: null,
+    lastCalendarDerivationAt: null,
+  };
+  // His mapping to the source, to establish (JOU-10).
+  const TO_ESTABLISH = {
+    statsSource: 'sportsdataverse_espn',
+    status: 'to_establish',
+    sourcePlayerRef: null,
+    establishedAt: null,
+  };
+
+  it('follows an active player under a random identifier, with no birthday and his mapping to establish, and nothing else', async () => {
+    const player = await insertUnmappedPlayer(db, { displayName: NAME });
+
+    expect(player).toStrictEqual({
+      id: A_UUID,
+      ...UNMAPPED,
+      status: 'active',
+      rowVersion: 1,
+    });
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([player]);
+    await expect(rowsOf(player.id)).resolves.toStrictEqual({
+      mappings: [TO_ESTABLISH],
+      statusChanges: [],
+      journal: [],
+    });
+  });
+
+  it('writes a paused player as the app leaves a player it paused: his second version, a dated status change and the journal entry', async () => {
+    const player = await insertUnmappedPlayer(db, { displayName: NAME, status: 'paused' });
+
+    expect(player).toStrictEqual({
+      id: A_UUID,
+      ...UNMAPPED,
+      status: 'paused',
+      rowVersion: 2,
+    });
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([player]);
+    await expect(rowsOf(player.id)).resolves.toStrictEqual({
+      mappings: [TO_ESTABLISH],
+      statusChanges: [
+        {
+          playerId: player.id,
+          changedAt: new Date(ADDED_AT),
+          fromStatus: 'active',
+          toStatus: 'paused',
+          reason: null,
+        },
+      ],
+      journal: [
+        { messageKey: 'player_paused', playerId: player.id, occurredAt: new Date(ADDED_AT) },
+      ],
+    });
+  });
+
+  it('writes a second player of the same name under another identifier, and leaves the invented players their mappings', async () => {
+    const first = await insertUnmappedPlayer(db, { displayName: NAME });
+    const second = await insertUnmappedPlayer(db, { displayName: NAME });
+    const invented = await insertPlayer(db);
+
+    expect(second.id).not.toBe(first.id);
+    expect(second).toStrictEqual({ ...first, id: second.id });
+    expect(invented.id).toBe(leaguePlayerId('p01'));
+    await expect(
+      db
+        .select({ ref: statsSourceMappings.sourcePlayerRef })
+        .from(statsSourceMappings)
+        .where(eq(statsSourceMappings.playerId, invented.id)),
+    ).resolves.toStrictEqual([{ ref: 'p01' }]);
   });
 });

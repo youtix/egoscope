@@ -40,8 +40,16 @@ export {
 } from './scenarios';
 export type { ProfiledPlayer, Scenario, SeedError, World } from './scenarios';
 
+// seed.ts
+export { applySeed } from './seed';
+export type { InstanceRefusal, Seeded, SeedRequest } from './seed';
+
+// instance-scenario.ts
+export { INSTANCE_KEY } from './instance-scenario';
+export type { InstanceKey, InstanceScenario, JsonValue } from './instance-scenario';
+
 // factories/players.ts
-export { insertPlayer, leaguePlayerId } from './factories/players';
+export { insertPlayer, insertUnmappedPlayer, leaguePlayerId } from './factories/players';
 export type { LeaguePlayer, PlayerFactoryOptions, PlayerRow } from './factories/players';
 
 // factories/taxonomy.ts
@@ -49,8 +57,13 @@ export { BIRTHDAY, insertCalendarType, insertEventType, MEDIA_STORM } from './fa
 export type { EventTypeRow } from './factories/taxonomy';
 
 // factories/events.ts
-export { insertDetectedEvent, insertHistoricalEvent } from './factories/events';
-export type { EventFactoryOptions, EventRow } from './factories/events';
+export { insertDetectedEvent, insertEventSource, insertHistoricalEvent } from './factories/events';
+export type {
+  EventFactoryOptions,
+  EventRow,
+  EventSourceRow,
+  SourceFactoryOptions,
+} from './factories/events';
 
 // factories/backtests.ts
 export { insertImport, insertRequest } from './factories/backtests';
