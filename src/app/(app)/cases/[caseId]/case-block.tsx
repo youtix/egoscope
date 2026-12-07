@@ -73,7 +73,7 @@ async function coOccurringTypesOf(db: Database, detail: CaseDetail): Promise<CoO
   };
 }
 
-/** The measured game in full, with its US date when it differs, and its opponent when his line names his team (CL-IHM-04, CL-IHM-07). */
+/** The measured game in full, with its US date when it differs, and its opponent when his line or his team history names his team (CL-IHM-04, CL-IHM-07). */
 function measuredGameOf(game: MeasuredGame, zone: string): ReactElement {
   return (
     <>

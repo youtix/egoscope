@@ -368,15 +368,16 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(dates[1]).toStrictEqual(['Reference date', 'Friday 20 November 2026, 09:15 Paris time']);
   });
 
-  it('[IHM-46] [CL-VUE-15] [STA-31] shows a tracked calendar-derived case with its derived game, its teams and his birthday in place of sources, known in advance, its game to be timed', async () => {
+  it('[IHM-46] [CL-VUE-15] [STA-31] shows a tracked calendar-derived case with its derived game, its teams and his birthday in place of sources, known in advance, its game to be timed and its opponent from his team history', async () => {
     const view = await openCase(world.birthday.tracked.id);
 
+    // No line yet: his team at the game is the home team, from his team history.
     expect(factsOf(partOf(view, 'Case'))).toStrictEqual([
       ['Origin', 'Tracked'],
       ['Status', 'Awaiting game'],
       ['Reason', 'Game not played yet'],
       ['Reference instant', 'Known in advance'],
-      ['Measured game', 'Monday 26 October 2026, time TBD'],
+      ['Measured game', 'Monday 26 October 2026, time TBDagainst Redstone Comets'],
     ]);
     expect(factsNamed(partOf(view, 'Event'), ['Sources'])).toStrictEqual([
       [
