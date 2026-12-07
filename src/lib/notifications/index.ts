@@ -20,7 +20,13 @@ export type {
 
 // linking.ts: startLinking, confirmChatLink, unlink
 export { confirmChatLink, startLinking, unlink } from './linking';
-export type { LinkConfirmed, LinkingStart, LinkRefusal, UnlinkRefusal } from './linking';
+export type {
+  LinkConfirmed,
+  LinkingStart,
+  LinkRefusal,
+  LinkRequest,
+  UnlinkRefusal,
+} from './linking';
 // inbound.ts: handleInbound, registerWebhook
 // polling.ts: pollUpdates, checkLinkNow
 // compose.ts: the composition of each message kind (no operation of its own exposed)
