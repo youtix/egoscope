@@ -105,8 +105,8 @@ async function rebuild(tx: Transaction, caseId: CaseId, earliest: EarliestEvent)
  * its case `caseId`, null when it had none. It locks the case row first, and does nothing
  * more when the case is already gone; otherwise the case, when no event is left in it, is
  * deleted with its criteria, flags, decisions and history (DSN-27, JOU-24); otherwise,
- * unless `cause` is a player-data deletion or a manual deletion, it is rebuilt from its remaining events
- * (CL-SUI-17). No sensitivity row names an event, so none designates it afterwards
+ * unless `cause` is a player-data deletion or a manual deletion, it is rebuilt from its
+ * remaining events (CL-SUI-17). No sensitivity row names an event, so none designates it afterwards
  * (CL-TRV-10); the recalculation that follows is the caller's.
  */
 export async function eraseEventData(
@@ -119,9 +119,10 @@ export async function eraseEventData(
   }
   // The transaction has locked its event row by deleting it (`events.eraseEvent`, step 8 of
   // sensitive-data.md section 2.1; a manual deletion does the same through
-  // `events.deleteHistorical`, `SELECT … FOR UPDATE` then the delete) and locks the case row now (step 9). Two transactions that
-  // each erase one event take the two in that order, so they cannot deadlock: a second
-  // erasure in the case waits here for the first to commit, then reads the events left, so
+  // `events.deleteHistorical`, `SELECT … FOR UPDATE` then the delete) and locks the case row
+  // now (step 9). Two transactions that each erase one event take the two in that order, so
+  // they cannot deadlock: a second erasure in the case waits here for the first to commit,
+  // then reads the events left, so
   // the last one deletes it. A transaction that erases several events (a player-data deletion,
   // section 2.2 step 1, a requalification or split, a restore's re-application) must lock all
   // its event rows, in ascending id, before its first case lock: erasing them one by one would
