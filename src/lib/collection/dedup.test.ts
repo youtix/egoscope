@@ -483,16 +483,23 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
       ]);
     });
 
-    it('[COL-33] [CL-COL-21] counts a day whose first new article is approximately dated with no exactly dated article', async () => {
+    it('[COL-33] [CL-COL-21] counts a day whose first new article is approximately dated with no exactly dated article, nor an undated one', async () => {
       await record(
         feedItem({ retained: { at: toEpochMs(PUBLISHED_MS), precision: 'approximate' } }),
       );
       const firstDay = await dailyCounts();
+      await record(
+        feedItem({
+          link: `${LINK}-3`,
+          title: 'Third',
+          retained: { at: toEpochMs(PUBLISHED_MS), precision: 'none' },
+        }),
+      );
       await record(feedItem({ link: `${LINK}-2`, title: 'Second' }));
 
       const day = { pressSourceId: media.id, collectedOn: '2026-11-27', prefilterKept: 0 };
       expect(firstDay).toStrictEqual([{ ...day, newArticles: 1, exactlyDated: 0 }]);
-      expect(await dailyCounts()).toStrictEqual([{ ...day, newArticles: 2, exactlyDated: 1 }]);
+      expect(await dailyCounts()).toStrictEqual([{ ...day, newArticles: 3, exactlyDated: 1 }]);
     });
 
     it('[COL-27] stores the replacement character for a null character reference, which Postgres refuses', async () => {

@@ -120,6 +120,7 @@ describe('the forms in which collection compares and keeps an item', () => {
     expect(plainExcerpt(null, EXCERPT_LENGTH)).toBeNull();
     expect(plainExcerpt('', EXCERPT_LENGTH)).toBeNull();
     expect(plainExcerpt('<p> </p>\n<br>', EXCERPT_LENGTH)).toBeNull();
+    expect(plainExcerpt('<p>x</p>', EXCERPT_LENGTH)).toBe('x');
   });
 
   it('[COL-27] counts the decoded characters toward the cut and leaves no space at its end', () => {
