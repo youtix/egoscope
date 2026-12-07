@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildPrompt } from '@/lib/ai-exchange';
 import {
+  backtestCoveragePeriods,
   backtestRequests,
   backtestRequestTypes,
   createTestDatabase,
@@ -14,7 +15,7 @@ import {
   typeSheetVersions,
 } from '@/lib/db';
 import { setParam } from '@/lib/params';
-import { validatedSheets } from '@/lib/taxonomy';
+import { err } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
@@ -27,7 +28,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { createRequest, insertRequest } from './request';
+import { createRequest } from './request';
 
 import type { ProfiledRequestKind } from './request';
 import type { PromptPeriod, PromptTypeSheet } from '@/lib/ai-exchange';
@@ -45,8 +46,7 @@ const FEUD = 'public-feud';
 const RECORD = 'record-approach';
 const FIRST_REFERENCE = 'REQ-2026-0001';
 // The limits that the prompt writes by default (DSN-20, H-BKT-09).
-const MAX_TEXT_LENGTH = 200;
-const MAX_SOURCES = 3;
+const DEFAULT_LIMITS = { maxTextLength: 200, maxSources: 3 };
 const PLACEHOLDER = /\{\{[A-Z_]+\}\}/u;
 
 /** A type that the prompt asks for, and the days it asks. */
@@ -69,10 +69,14 @@ function promptSheet(row: EventTypeRow): PromptTypeSheet {
   };
 }
 
-/** The prompt that the research-prompt builder writes for the first request (BKT-22). */
+/**
+ * The prompt that the research-prompt builder writes for the first request under these
+ * limits, those in force by default (BKT-22).
+ */
 function expectedPrompt(
   player: Readonly<{ id: string; displayName: string; firstNbaGameOn: string | null }>,
-  asked: Readonly<{ overallPeriod: PromptPeriod; types: readonly Asked[]; maxSources?: number }>,
+  asked: Readonly<{ overallPeriod: PromptPeriod; types: readonly Asked[] }>,
+  limits = DEFAULT_LIMITS,
 ): string {
   const built = buildPrompt({
     reference: FIRST_REFERENCE,
@@ -83,8 +87,7 @@ function expectedPrompt(
       sheet: promptSheet(type),
       period: { startOn, endOn },
     })),
-    maxTextLength: MAX_TEXT_LENGTH,
-    maxSources: asked.maxSources ?? MAX_SOURCES,
+    ...limits,
   });
   return built.ok ? built.prompt : built.error.kind;
 }
@@ -155,6 +158,27 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
       overrides: { createdOn: '2025-06-30' },
     });
     await insertImport(db, { request, covered, importedAt: new Date(CREATED_AT) });
+  }
+
+  /**
+   * Writes substantive versions 2, 3… of a type's sheet, each broadening it or not, the
+   * last one in force (TAX-20, CL-BKT-05).
+   */
+  async function changeSheet(typeId: string, broadens: readonly boolean[]) {
+    for (const [index, isBroadening] of broadens.entries()) {
+      await db.insert(typeSheetVersions).values({
+        eventTypeId: typeId,
+        versionNumber: index + 2,
+        kind: 'substantive_change',
+        substantiveScope: isBroadening ? 'broadens' : 'narrows',
+        isBroadening,
+        content: { name: typeId },
+      });
+    }
+    await db
+      .update(eventTypes)
+      .set({ currentVersionNumber: broadens.length + 1 })
+      .where(eq(eventTypes.id, typeId));
   }
 
   async function create(playerId: string, kind?: ProfiledRequestKind) {
@@ -274,20 +298,23 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     const mediaStorm = await insertEventType(db);
     await db.transaction(async (tx) => {
       await setParam(tx, { key: 'backtests.maxSourcesPerEvent', value: 4, expectedVersion: 0 });
+      await setParam(tx, { key: 'events.maxDescriptionLength', value: 150, expectedVersion: 0 });
     });
 
     const id = await createdId(player.id);
 
-    expect(await promptOf(id)).toBe(
+    const prompt = await promptOf(id);
+    expect(prompt).toBe(
       expectedPrompt(
         { id: player.id, displayName: player.displayName, firstNbaGameOn: null },
         {
           overallPeriod: { startOn: null, endOn: TODAY },
           types: [{ type: mediaStorm, startOn: null, endOn: TODAY }],
-          maxSources: 4,
         },
+        { maxTextLength: 150, maxSources: 4 },
       ),
     );
+    expect(prompt).toContain('of at most 150 characters');
   });
 
   it('[BKT-01] creates a request for a paused player and refuses a withdrawn or unknown one', async () => {
@@ -426,23 +453,8 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
 
     it('[BKT-09] [CL-BKT-05] asks a type broadened since its research over the whole career at its version in force, and leaves a narrowed one its coverage', async () => {
       await profile(coveredUpTo('2025-06-30'));
-      for (const [typeId, isBroadening] of [
-        [FEUD, true],
-        [RECORD, false],
-      ] as const) {
-        await db.insert(typeSheetVersions).values({
-          eventTypeId: typeId,
-          versionNumber: 2,
-          kind: 'substantive_change',
-          substantiveScope: isBroadening ? 'broadens' : 'narrows',
-          isBroadening,
-          content: { name: typeId },
-        });
-        await db
-          .update(eventTypes)
-          .set({ currentVersionNumber: 2 })
-          .where(eq(eventTypes.id, typeId));
-      }
+      await changeSheet(FEUD, [true]);
+      await changeSheet(RECORD, [false]);
 
       const id = await createdId(player.id);
 
@@ -450,6 +462,23 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
         period(MEDIA_STORM, '2025-07-01'),
         { ...period(FEUD, FIRST_GAME_ON), version: 2 },
         { ...period(RECORD, '2025-07-01'), version: 2 },
+      ]);
+    });
+
+    it('[CL-BKT-05] judges a coverage against the latest broadening version: covered under version 3, between broadening versions 2 and 4, it no longer counts', async () => {
+      await profile(coveredUpTo('2025-06-30'));
+      await changeSheet(MEDIA_STORM, [true, false, true]);
+      await db
+        .update(backtestCoveragePeriods)
+        .set({ sheetVersionNumber: 3 })
+        .where(eq(backtestCoveragePeriods.eventTypeId, MEDIA_STORM));
+
+      const id = await createdId(player.id);
+
+      expect(await typesOf(id)).toStrictEqual([
+        { ...period(MEDIA_STORM, FIRST_GAME_ON), version: 4 },
+        period(FEUD, '2025-07-01'),
+        period(RECORD, '2025-07-01'),
       ]);
     });
 
@@ -465,12 +494,16 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     });
   });
 
-  it('[BKT-08] [CL-BKT-10] creates nothing while his first NBA game comes after today', async () => {
+  it('[BKT-08] [CL-BKT-10] creates nothing while his first NBA game comes after today: an initial request or a full redo with its own refusal, “Fill gaps” as complete', async () => {
     await validateThreeTypes();
     await knowFirstGame(player.id, '2026-11-12');
 
     expect(await create(player.id)).toStrictEqual({ ok: false, error: 'career_not_started' });
     expect(await requestCount()).toBe(0);
+    await profile(coveredUpTo('2025-06-30'));
+    expect(await create(player.id, 'full_redo')).toStrictEqual(err('career_not_started'));
+    expect(await create(player.id, 'supplement')).toStrictEqual(err('coverage_complete'));
+    expect(await requestCount()).toBe(1);
   });
 
   it('[CL-BKT-10] ends the periods on the owner’s day: created at 00:30 Paris time on 12 November 2026, on 2026-11-12', async () => {
@@ -535,53 +568,6 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(await db.select().from(outboxFacts)).toStrictEqual([]);
     expect(await creationEntries()).toStrictEqual([
       { backtestRequestId: id, playerId: null, eventTypeId: null, importId: null, params: {} },
-    ]);
-  });
-});
-
-describe('insertRequest', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[BKT-12] writes the type or the import that triggered a request that a validation or an incomplete import calls for', async () => {
-    const database = await createTestDatabase();
-    onTestFinished(database.close);
-    onTestFinished(installFakeClock(fixedClock(CREATED_AT)));
-    const { db } = database;
-    await insertEventType(db);
-    const sheets = await validatedSheets(db, 'research_prompt');
-    const first = await insertPlayer(db, { source: 'p01' });
-    const second = await insertPlayer(db, { source: 'p02' });
-    const toImport = await insertRequestRow(db, { playerId: second.id });
-    const imported = await insertImport(db, { request: toImport });
-    const newRequest = ({ id, displayName }: PlayerRow) => ({
-      player: { id, displayName, firstNbaGameOn: null },
-      kind: 'supplement' as const,
-      createdOn: TODAY,
-      types: sheets.map((sheet) => ({ sheet, periodStartOn: null, periodEndOn: TODAY })),
-    });
-
-    const [validated, incomplete] = await db.transaction(async (tx) => [
-      await insertRequest(tx, {
-        ...newRequest(first),
-        trigger: { trigger: 'type_validated', eventTypeId: MEDIA_STORM },
-      }),
-      await insertRequest(tx, {
-        ...newRequest(second),
-        trigger: { trigger: 'incomplete_import', importId: imported.id },
-      }),
-    ]);
-
-    const triggers = await db
-      .select({
-        id: backtestRequests.id,
-        trigger: backtestRequests.trigger,
-        typeId: backtestRequests.triggerEventTypeId,
-        importId: backtestRequests.triggerImportId,
-      })
-      .from(backtestRequests)
-      .where(eq(backtestRequests.status, 'to_do'))
-      .orderBy(asc(backtestRequests.id));
-    expect(triggers).toStrictEqual([
-      { id: validated.id, trigger: 'type_validated', typeId: MEDIA_STORM, importId: null },
-      { id: incomplete.id, trigger: 'incomplete_import', typeId: null, importId: imported.id },
     ]);
   });
 });

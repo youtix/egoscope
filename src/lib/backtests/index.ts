@@ -14,9 +14,11 @@ export type {
   NewBacktestRequestTypeRow,
 } from './types';
 
-// request.ts: createRequest, cancel, cancelRequestToDo
+// request.ts, with request-write.ts beside it for the size limits: createRequest, cancel,
+// cancelRequestToDo
 export { createRequest } from './request';
-export type { CreateRequestRefusal, OpenRequest, ProfiledRequestKind } from './request';
+export type { CreateRequestRefusal, ProfiledRequestKind } from './request';
+export type { OpenRequest } from './request-write';
 
 // edit.ts: update, reduce, reductionOptions
 

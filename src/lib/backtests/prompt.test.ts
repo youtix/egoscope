@@ -44,7 +44,8 @@ const COPIED_AT = toEpochMs(Date.UTC(2026, 10, 12, 18, 30));
 const SHARED_AT = toEpochMs(Date.UTC(2026, 10, 13, 7, 45));
 const HIDDEN_AT = toEpochMs(Date.UTC(2026, 10, 13, 8, 0));
 const RECOPIED_AT = toEpochMs(Date.UTC(2026, 10, 14, 7, 0));
-const REGENERATED_AT = toEpochMs(Date.UTC(2026, 10, 20, 9, 0));
+// 23:30 UTC on 19 November 2026 is 00:30 on 20 November in Paris, the owner's zone.
+const REGENERATED_AT = toEpochMs(Date.UTC(2026, 10, 19, 23, 30));
 const FEUD = 'public-feud';
 const NEW_DEFINITION = 'Wide and lasting coverage of one player by the national press.';
 const PLACEHOLDER = /\{\{[A-Z_]+\}\}/u;
@@ -301,6 +302,21 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
       { requestId: otherId, eventTypeId: MEDIA_STORM, version: 1 },
       { requestId: otherId, eventTypeId: FEUD, version: 1 },
     ]);
+  });
+
+  it('[CL-BKT-08] regenerates the prompt with its types in the order of the taxonomy, whatever the order of their rows', async () => {
+    await insertEventType(db, { id: FEUD, name: 'Public feud' });
+    const request = await insertRequest(db, {
+      playerId: player.id,
+      types: [
+        { eventTypeId: FEUD, startOn: '2025-07-01', endOn: '2026-11-08' },
+        { eventTypeId: MEDIA_STORM, startOn: '2025-07-01', endOn: '2026-11-08' },
+      ],
+    });
+
+    await db.transaction(async (tx) => regeneratePrompt(tx, request.id));
+
+    expect(await promptOf(request.id)).toContain('["media-storm", "public-feud"]');
   });
 
   it('[CL-BKT-08] throws for a request that does not exist and for a requested type no longer validated', async () => {
