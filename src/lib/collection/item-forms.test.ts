@@ -61,6 +61,32 @@ describe('the forms in which collection compares and keeps an item', () => {
     ).toBe('a b c d');
   });
 
+  it('[COL-27] ends a script or a style only at its own closing tag, spaces before its > included', () => {
+    expect(
+      plainExcerpt('a<script>var x = 1;</script >b<style>p {}</style\n>c', EXCERPT_LENGTH),
+    ).toBe('a b c');
+    expect(plainExcerpt('a<script>document.write("</style>");</script>b', EXCERPT_LENGTH)).toBe(
+      'a b',
+    );
+    expect(
+      plainExcerpt(
+        'a<script type="module">var x =\n1;</script>b<!-- one\nline -->c<style media="print">p\n{}</style>d',
+        EXCERPT_LENGTH,
+      ),
+    ).toBe('a b c d');
+    // A tag whose name only starts with script or style is any other tag.
+    expect(plainExcerpt('a<stylex>b</stylex>c<style>p {}</style>d', EXCERPT_LENGTH)).toBe('abc d');
+  });
+
+  it('[COL-27] takes a tag for a block tag only when its whole name is one', () => {
+    expect(
+      plainExcerpt(
+        'Hel<picture>lo</picture> <progress>x</progress>y <link rel="x">z<h7>w</h7>v <divider>u</divider>t',
+        EXCERPT_LENGTH,
+      ),
+    ).toBe('Hello xy zwv ut');
+  });
+
   it.each(BLOCK_TAGS)('[COL-27] separates the words around a <%s> tag', (tag) => {
     expect(plainExcerpt(`a<${tag} class="x">b</${tag}>c<${tag}/>d`, EXCERPT_LENGTH)).toBe(
       'a b c d',
