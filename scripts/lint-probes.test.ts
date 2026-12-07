@@ -188,7 +188,7 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
   });
 
   it('names a file of src/ that declares a global outside the probe program of most callers', () => {
-    const broken = createProbes([OWN_FILE]);
+    const broken = createProbes();
     onTestFinished(broken.remove);
     appendFileSync(path.join(broken.project, OWN_FILE), GLOBAL_DECLARATION);
 
