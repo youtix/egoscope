@@ -39,7 +39,7 @@ describe('the database guard of the tests', () => {
     );
 
     expect(
-      setupFiles?.map((files) => (Array.isArray(files) ? files.slice(0, 2) : files)),
+      setupFiles?.map((files) => (Array.isArray(files) ? files.slice(1, 3) : files)),
     ).toStrictEqual([
       ['./vitest.network-guard.ts', './vitest.database-guard.ts'],
       ['./vitest.network-guard.ts', './vitest.database-guard.ts'],
