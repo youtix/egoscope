@@ -83,7 +83,7 @@ describe('the deploy step', { timeout: 60_000 }, () => {
     const manifest: unknown = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
     expect(manifest).toMatchObject({
-      scripts: { 'vercel-build': 'bun run db:migrate && next build' },
+      scripts: { 'vercel-build': 'bun run db:migrate && bun scripts/next-build.ts' },
     });
   });
 });
