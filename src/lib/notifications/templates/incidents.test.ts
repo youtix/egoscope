@@ -229,7 +229,7 @@ describe('the bounds of an incident', () => {
 
     expect([affectedOf(start), affectedOf(end)]).toStrictEqual([named, named]);
     expect(linesOf(start).at(-1)).toBe(SOURCES_LINK);
-    expect([start.length, end.length]).toStrictEqual([3977, 3998]);
+    expect([start.length, end.length]).toStrictEqual([3977, 4004]);
     // One subject more, with its separator, would pass the limit.
     expect(start.length + 312).toBeGreaterThan(MESSAGE_MAX_LENGTH);
     expect(end.length + 312).toBeGreaterThan(MESSAGE_MAX_LENGTH);

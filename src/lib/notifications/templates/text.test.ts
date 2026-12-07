@@ -109,7 +109,7 @@ describe('the pieces of a message', () => {
     );
   });
 
-  it("[TEL-04] [COL-21] [COL-22] [CL-TEL-03] writes an approximately dated source as a bound, no later than its day in the owner's zone, with no clock time", () => {
+  it("[TEL-04] [TEL-06] [CL-TEL-03] writes an approximately dated source as a bound, no later than its day in the owner's zone, with no clock time", () => {
     // COL-21 stores a date-only publication of 16 November by a New York outlet as the end of
     // that day in New York: Tuesday 17 November 2026, 04:59 UTC.
     const approximate: EventDesignation = {

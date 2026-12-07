@@ -271,7 +271,7 @@ describe('the alert messages', () => {
     ]);
   });
 
-  it('[TEL-11] [ALE-16] writes the title of every caveat but the late mark and the uncovered type, which have lines of their own', () => {
+  it('[TEL-11] writes the title of every caveat but the late mark and the uncovered type, which have lines of their own', () => {
     const caveats = alertMessage(
       {
         ...ALERT,
@@ -325,7 +325,7 @@ describe('the alert messages', () => {
     ]);
   });
 
-  it("[TEL-06] [COL-21] [CL-TEL-03] writes an approximately dated event as a bound, no later than its day in the owner's zone", () => {
+  it("[TEL-06] [CL-TEL-03] writes an approximately dated event as a bound, no later than its day in the owner's zone", () => {
     // COL-21: a date-only publication of 16 November in New York, kept as the end of that day.
     const approximate = detected('Public humiliation', utc(17, 4, 59), 'approximate');
 
@@ -344,7 +344,7 @@ describe('the alert messages', () => {
     ).toStrictEqual([EXPECTED_GAME_LINE, CAVEATS_LINE, 'Late sheet', SHEET_14_LINK, CLOSING_LINE]);
   });
 
-  it('[TEL-08] [TEL-11] [ALE-14] writes no caveats line when the late mark and the uncovered type are the only caveats', () => {
+  it('[TEL-08] [TEL-11] writes no caveats line when the late mark and the uncovered type are the only caveats', () => {
     expect(
       fromExpectedGame({
         ...ALERT,
