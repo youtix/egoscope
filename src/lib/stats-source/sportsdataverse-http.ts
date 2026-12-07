@@ -220,17 +220,15 @@ export class SourceCall {
   ): Promise<Step<boolean>> {
     const decoder = new TextDecoder();
     const reader = body.getReader();
-    let isTaken = true;
+    const held: string[] = [];
     let chunk = await readChunk(reader);
-    while (isTaken && chunk?.done === false) {
+    while (chunk?.done === false) {
       this.#bytesReceived += chunk.value.byteLength;
-      isTaken = canTake(decoder.decode(chunk.value, { stream: true }));
-      chunk = isTaken ? await readChunk(reader) : chunk;
+      held.push(decoder.decode(chunk.value, { stream: true }));
+      chunk = await readChunk(reader);
     }
-    if (!isTaken) {
-      await reader.cancel();
-      return succeed(false);
-    }
-    return chunk === undefined ? fail(this.failure) : succeed(canTake(decoder.decode()));
+    return chunk === undefined
+      ? fail(this.failure)
+      : succeed(canTake(`${held.join('')}${decoder.decode()}`));
   }
 }
