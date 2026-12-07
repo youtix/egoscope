@@ -16,5 +16,13 @@ export type { IncidentRef, IncidentTodoItem } from './incidents';
 // players.ts: the players section (JOU-04, JOU-06, JOU-10, STA-03, JOU-22)
 
 // type-proposals.ts: the proposed types, oldest first
+export type { TypeProposalTodoItem, TypeSheetRef } from './type-proposals';
 
 // review.ts: the events and cases to review (TAX-25, TAX-29, SEN-16, DET-32, SEN-45)
+export type {
+  CaseRef,
+  CaseReviewTodoItem,
+  EventReviewTodoItem,
+  ReviewTodoItem,
+  TypeReviewRef,
+} from './review';
