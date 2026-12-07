@@ -10,6 +10,7 @@ import { validatedSheets } from '@/lib/taxonomy';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 import { assertNoBettingWords } from '@/lib/wording';
 
+import { plannedEnds } from './planned-ends';
 import { ProfilesBlock } from './profiles-block';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
@@ -26,6 +27,7 @@ const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
 vi.mock(import('@/lib/sensitivity'), () => ({ getProfile: vi.fn(), listProfiles: vi.fn() }));
 vi.mock(import('@/lib/backtests'), () => ({ coverage: vi.fn() }));
+vi.mock(import('./planned-ends'), () => ({ plannedEnds: vi.fn() }));
 vi.mock(import('@/lib/imports'), () => ({ remainingRefusalSum: vi.fn() }));
 vi.mock(import('@/lib/taxonomy'), () => ({ validatedSheets: vi.fn() }));
 vi.mock(import('@/lib/params'), () => ({ getParam: vi.fn() }));
@@ -246,6 +248,7 @@ type Setup = Readonly<{
   profiles: Readonly<Record<string, ProfileDetail>>;
   listed: readonly ProfileLine[];
   covered: readonly TypeCoverageEntry[];
+  planned: ReadonlyMap<string, string>;
   refusals: number;
 }>;
 
@@ -255,6 +258,7 @@ async function renderBlock(setup: Partial<Setup> = {}) {
   const listed = setup.listed ?? [];
   const noFalseSignal = { evaluatedPairCount: 0, atLeastPossibleCount: 0, probableCount: 0 };
   getDb.mockResolvedValue({ ok: true, db: DB });
+  vi.mocked(plannedEnds).mockResolvedValue(setup.planned ?? new Map());
   vi.mocked(validatedSheets).mockResolvedValue(setup.types ?? TYPES);
   vi.mocked(listProfiles).mockResolvedValue({
     filter: { playerId: PLAYER_ID },
@@ -303,13 +307,8 @@ describe('ProfilesBlock', () => {
     await renderBlock();
 
     expect(screen.getByRole('heading', { level: 2, name: 'Profiles' })).toBeVisible();
-    expect(headingsOf(3)).toStrictEqual([
-      'Fan vote',
-      'Trade rumor',
-      'Contract year',
-      'Media storm',
-      'Birthday game',
-    ]);
+    // The names of TYPES, in the order of the taxonomy.
+    expect(headingsOf(3)).toStrictEqual(TYPES.map(({ name }) => name));
     expect(validatedSheets).toHaveBeenCalledExactlyOnceWith(DB, 'calculation');
     expect(listProfiles).toHaveBeenCalledExactlyOnceWith(DB, { playerId: PLAYER_ID });
     expect(getProfile).toHaveBeenCalledWith(DB, { playerId: PLAYER_ID, eventTypeId: 'birthday' });
@@ -363,7 +362,7 @@ describe('ProfilesBlock', () => {
     expect(line.queryByRole('heading', { level: 4 })).not.toBeInTheDocument();
   });
 
-  it('[SEN-46] [CL-SEN-13] lists the warnings of each line, the switched-off criterion on a calendar-derived type too, and no list without any', async () => {
+  it('[SEN-46] [BKT-06] [CL-SEN-13] lists the warnings of each line, the switched-off criterion on a calendar-derived type too, and no list without any', async () => {
     const counted: ProfileWarning = { kind: 'birthday_counted_from', season: '1996-97' };
     const stakes: ProfileWarning = {
       kind: 'confounder_not_separable',
@@ -381,16 +380,21 @@ describe('ProfilesBlock', () => {
         rematch: profileOf('rematch', {}, { warnings: [counted, stakes] }),
       },
       covered: [coveredOf('media-storm', NOT_COVERED), coveredOf('contract-year')],
+      // An import planned the contract year up to its first uncovered day (BKT-06).
+      planned: new Map([['contract-year', '2026-11-19']]),
     });
 
-    expect(['Media storm', 'Birthday rematch'].map((name) => warningsIn(name))).toStrictEqual([
+    const names = ['Media storm', 'Contract year', 'Birthday rematch'];
+    expect(names.map((name) => warningsIn(name))).toStrictEqual([
       ['type not covered by the backtest'],
+      ['incomplete profile'],
       [
         'Birthday games are counted from the 1996-97 season on.',
         'Criterion switched off for this type: Unusual stakes. The effect cannot be separated from it.',
       ],
     ]);
-    expect(within(lineNamed('Contract year')).queryByRole('list')).not.toBeInTheDocument();
+    expect(within(lineNamed('Birthday encore')).queryByRole('list')).not.toBeInTheDocument();
+    expect(plannedEnds).toHaveBeenCalledWith(DB, PLAYER_ID);
     expect(missingIn('Birthday encore', ['No case for this type yet'])).toStrictEqual([]);
     const found = /found by the backtest/u;
     expect(within(lineNamed('Media storm')).queryByText(found)).not.toBeInTheDocument();
@@ -465,7 +469,7 @@ describe('ProfilesBlock', () => {
     expect(screen.getByText(summary)).toBeVisible();
   });
 
-  it('[SEN-19] presents the archived profiles apart, each marked archived', async () => {
+  it('[SEN-19] [IHM-15] presents the archived profiles apart, each marked archived, without opening a definition a second time', async () => {
     await renderBlock({
       profiles: {
         ...PROFILES,
@@ -485,6 +489,7 @@ describe('ProfilesBlock', () => {
     expect(headingsOf(4)).toStrictEqual([trend, 'Trade rumor', 'Old type']);
     expect(missingIn('Old type', ['Archived', 'probable, increase'])).toStrictEqual([]);
     expect(missingIn('Contract year', ['Archived'])).toStrictEqual(['Archived']);
+    expect(screen.getAllByRole('button', { name: 'Verdict' })).toHaveLength(1);
   });
 
   it('[IHM-23] [IHM-55] [SEN-19] keeps the summary of a withdrawn player whose every profile is archived, and never says that no type is validated', async () => {

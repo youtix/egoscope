@@ -26,28 +26,34 @@ function criterionLabel(criterion: SwitchableCriterion): string {
 
 /**
  * Whether the coverage of an included type is incomplete (SEN-46, BKT-06, TAX-24,
- * CL-BKT-05): covered only under sheet versions older than its latest broadening, or a
- * period that ends on or after the first day of his career that no counting period holds,
- * so that a hole lies before it.
+ * CL-BKT-05, CL-BKT-07): covered only under sheet versions older than its latest
+ * broadening; or the first day of his career that no counting period holds lies before a
+ * covered period, a hole, or within what an imported request planned: a cut answer, a
+ * type that the import left out or a part that a reduction took out. The days gone by
+ * since the end of the last planned period are no gap (BKT-09).
  */
-function isIncomplete(entry: TypeCoverageEntry): boolean {
+function isIncomplete(entry: TypeCoverageEntry, plannedEndOn: string | undefined): boolean {
   const { firstUncoveredOn } = entry;
   return (
     entry.isCoveredUnderEarlierVersion ||
     (firstUncoveredOn !== null &&
-      entry.coveredPeriods.some((period) => period.endOn >= firstUncoveredOn))
+      (entry.coveredPeriods.some((period) => period.endOn >= firstUncoveredOn) ||
+        (plannedEndOn !== undefined && plannedEndOn >= firstUncoveredOn)))
   );
 }
 
 /** The coverage warnings of a research type (SEN-46), none for a type that the coverage never lists (CL-JOU-23, CL-SEN-03). */
-function coverageWarnings(entry: TypeCoverageEntry | undefined): readonly string[] {
+function coverageWarnings(
+  entry: TypeCoverageEntry | undefined,
+  plannedEndOn: string | undefined,
+): readonly string[] {
   if (entry === undefined) {
     return [];
   }
   if (!entry.isIncluded) {
     return [sentence('sensitivity.typeNotCovered')];
   }
-  return isIncomplete(entry) ? [sentence('sensitivity.incompleteProfile')] : [];
+  return isIncomplete(entry, plannedEndOn) ? [sentence('sensitivity.incompleteProfile')] : [];
 }
 
 /**
@@ -80,12 +86,14 @@ function warningText(warning: ProfileWarning): readonly string[] {
 /**
  * The warnings of a line of the profiles block (IHM-23, SEN-46): the coverage warnings of
  * a research type first, which a calendar-derived type, never listed by the coverage,
- * does not have, then those of its profile, in their order.
+ * does not have, then those of its profile, in their order. `plannedEndOn` is the last
+ * day that the player's imported requests planned the type to, none when none planned it.
  */
 export function lineWarnings(
   warnings: readonly ProfileWarning[],
   entry: TypeCoverageEntry | undefined,
+  plannedEndOn: string | undefined,
 ): readonly string[] {
   const own = warnings.flatMap((warning) => warningText(warning));
-  return [...coverageWarnings(entry), ...own];
+  return [...coverageWarnings(entry, plannedEndOn), ...own];
 }

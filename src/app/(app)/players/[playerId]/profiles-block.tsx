@@ -21,6 +21,7 @@ import {
 import { formatCount, sentence } from '@/lib/wording';
 
 import { lineWarnings } from './line-warnings';
+import { plannedEnds } from './planned-ends';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
@@ -29,14 +30,16 @@ import type { TypeRef } from '@/lib/taxonomy';
 import type { ReactElement, ReactNode } from 'react';
 
 /**
- * A line of the block: a type, the player's profile of it or none, and his coverage of
- * it, none for a type that the coverage never lists, a calendar-derived or withdrawn one.
+ * A line of the block: a type, the player's profile of it or none, his coverage of it,
+ * none for a type that the coverage never lists, a calendar-derived or withdrawn one, and
+ * the last day that his imported requests planned it to, none when none planned it.
  */
 type BlockLine = Readonly<{
   typeId: string;
   typeName: string;
   profile: ProfileDetail | null;
   coverage: TypeCoverageEntry | undefined;
+  plannedEndOn: string | undefined;
 }>;
 
 /** A line of a type of which the player has a profile. */
@@ -194,8 +197,8 @@ function noProfile(entry: TypeCoverageEntry | undefined, timeZone: string): Reac
 }
 
 /** The warnings of a line, in a list while there are some (IHM-23, SEN-46). */
-function warningsOf({ profile, coverage: entry }: BlockLine): ReactNode {
-  const texts = lineWarnings(profile?.warnings ?? [], entry);
+function warningsOf({ profile, coverage: entry, plannedEndOn }: BlockLine): ReactNode {
+  const texts = lineWarnings(profile?.warnings ?? [], entry, plannedEndOn);
   return texts.length === 0 ? null : (
     <ul className="flex flex-col gap-1 text-sm">
       {texts.map((text) => (
@@ -272,12 +275,13 @@ function lineItem(line: BlockLine, context: LineContext): ReactElement {
   );
 }
 
-/** The lines of the validated types and the archived profiles, each with its profile and his coverage of its type, and what every line reads. */
+/** The lines of the validated types and the archived profiles, each with its profile, his coverage of its type and its planned end, and what every line reads. */
 async function blockData(db: Database, playerId: string) {
-  const [types, listing, covered, refusals, timeZone] = await Promise.all([
+  const [types, listing, covered, planned, refusals, timeZone] = await Promise.all([
     validatedSheets(db, 'calculation'),
     listProfiles(db, { playerId }),
     coverage(db, playerId),
+    plannedEnds(db, playerId),
     remainingRefusalSum(db, playerId),
     getParam(db, 'display.timeZone'),
   ]);
@@ -288,6 +292,7 @@ async function blockData(db: Database, playerId: string) {
     typeName: name,
     profile: await getProfile(db, { playerId, eventTypeId: id }),
     coverage: covered.find((entry) => entry.eventTypeId === id),
+    plannedEndOn: planned.get(id),
   });
   const shown = types.filter((type) => !archivedTypeIds.has(type.id));
   const archivedTypes = archived.map((line) => ({ id: line.eventTypeId, name: line.typeName }));
