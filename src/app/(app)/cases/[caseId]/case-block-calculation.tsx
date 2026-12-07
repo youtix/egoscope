@@ -7,6 +7,7 @@ import {
   formatIndex,
   label,
   sentence,
+  valueLabel,
 } from '@/lib/wording';
 
 import { factOf, Facts, Part, TermHeading, TermSubheading } from './case-block-facts';
@@ -80,7 +81,7 @@ function baselineFacts({ baseline }: CaseDetail): readonly Fact[] {
       baseline.phase,
       (phase) => (
         <>
-          <span>{label('BaselinePhase', phase)}</span>
+          <span>{valueLabel('BaselinePhase', phase)}</span>
           {baseline.gameCount !== null && (
             <span>
               {sentence('sensitivity.baselineGames', { k: formatCount(baseline.gameCount) })}

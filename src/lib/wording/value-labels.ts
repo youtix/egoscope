@@ -18,6 +18,114 @@ export const VALUE_LABELS = {
     ['detection', 'Detection'],
   ],
 
+  // --- Events ------------------------------------------------------------------------
+  EventOrigin: [
+    ['detected', 'Detected'],
+    ['historical', 'Historical'],
+    ['calendar', 'Derived from the calendar'],
+  ],
+  InjuryReturn: [
+    ['yes', 'Yes'],
+    ['no', 'No'],
+    ['unknown', 'Unknown'],
+  ],
+  GameStakes: [
+    ['high', 'High'],
+    ['normal', 'Normal'],
+    ['unknown', 'Unknown'],
+  ],
+  ContextIndicationOrigin: [
+    ['research', 'Research'],
+    ['classification', 'Classification'],
+    ['user', 'You'],
+    ['calculation', 'Calculated'],
+  ],
+  ReferenceInstantOrigin: [
+    ['known_instant', 'Known time'],
+    ['date_only', 'Date only'],
+    ['known_in_advance', 'Known in advance'],
+    ['uncertain_precedence_shift', 'Uncertain precedence'],
+  ],
+
+  // --- Cases -------------------------------------------------------------------------
+  CaseOrigin: [
+    ['historical', 'Historical'],
+    ['tracked', 'Tracked'],
+  ],
+  CaseStatusReason: [
+    ['game_not_played_yet', 'Game not played yet'],
+    ['statistics_pending', 'Statistics pending'],
+    ['mapping_not_established', 'Stats-source mapping not established'],
+    ['baseline_building', 'Baseline being built'],
+    ['precedence_to_verify', 'Precedence to verify'],
+    ['dating_to_verify', 'Dating to verify'],
+    ['no_game_within_window', 'No game played within the window'],
+    ['box_score_incomplete', 'Box score incomplete'],
+    ['box_score_suspect', 'Box score suspect'],
+    ['box_score_unavailable', 'Box score unavailable'],
+    ['insufficient_baseline', 'Insufficient baseline'],
+    ['season_not_covered', 'Season not covered by the source'],
+    ['precedence_not_established', 'Precedence not established'],
+    ['derived_game_missed', 'Did not play the derived game'],
+  ],
+  DoubtfulCaseCriterion: [
+    ['playing_time_too_low', 'Playing time too low'],
+    ['injury_return', 'Return from injury'],
+    ['unusual_stakes', 'Unusual stakes'],
+    ['opponent_strength', 'Opponent strength'],
+    ['co_occurring', 'Co-occurring'],
+    ['manual', 'Excluded by you'],
+  ],
+  CriterionCondition: [
+    ['flagged', 'Flagged'],
+    ['calculated', 'Calculated'],
+  ],
+  ReviewFlag: [
+    ['first_game_with_new_team', 'First game with a new team'],
+    ['ejection', 'Ejected during the game'],
+    ['manual_decision_to_review', 'Manual decision to review: the measured game changed'],
+  ],
+  ManualDecisionKind: [
+    ['exclude', 'Exclude'],
+    ['reinstate', 'Reinstate'],
+  ],
+  ManualExclusionReason: [
+    ['playing_time', 'Playing time'],
+    ['injury_return', 'Return from injury'],
+    ['unusual_stakes', 'Unusual stakes'],
+    ['opponent_strength', 'Opponent strength'],
+    ['other_confounding_factor', 'Other confounding factor'],
+  ],
+  ManualReinstatementReason: [
+    ['incorrect_context_indication', 'Incorrect context indication'],
+    ['criterion_unsuited_to_case', 'Criterion unsuited to this case'],
+  ],
+
+  // --- Games and statistics ----------------------------------------------------------
+  GamePhase: [
+    ['regular_season', 'Regular season'],
+    ['play_in', 'Play-in'],
+    ['playoffs', 'Playoffs'],
+  ],
+  BaselinePhase: [
+    ['regular_season', 'Regular season'],
+    ['postseason', 'Postseason'],
+  ],
+
+  // --- Sensitivity, verdicts and profiles --------------------------------------------
+  VerdictChangeCause: [
+    ['new_cases', 'New cases'],
+    ['stats_correction', 'Statistics correction'],
+    ['baseline_updated', 'Baseline updated'],
+    ['manual_decision', 'Manual decision'],
+    ['event_dismissed', 'Event dismissed'],
+    ['parameter_change', 'Parameter change'],
+    ['recalculation', 'Recalculation'],
+    ['event_corrected_or_removed', 'Event corrected or removed'],
+    ['event_reinstated', 'Event reinstated'],
+    ['taxonomy_changed', 'Taxonomy changed'],
+  ],
+
   // --- Automatic tracking and validation ------------------------------------------
   CaseCategory: [
     ['confirmed', 'Confirmed'],

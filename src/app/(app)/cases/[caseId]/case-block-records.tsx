@@ -1,5 +1,5 @@
 import { formatInstant } from '@/lib/time';
-import { formatGap, label, sentence } from '@/lib/wording';
+import { formatGap, label, sentence, valueLabel } from '@/lib/wording';
 
 import { Facts, NamedCard } from './case-block-facts';
 
@@ -22,10 +22,10 @@ function Labeled({ name, text }: Readonly<{ name: string; text: string }>): Reac
  */
 function reasonsOf({ exclusionReason, reinstatementReason }: CaseDecisionItem): readonly string[] {
   return [
-    ...(exclusionReason === null ? [] : [label('ManualExclusionReason', exclusionReason)]),
+    ...(exclusionReason === null ? [] : [valueLabel('ManualExclusionReason', exclusionReason)]),
     ...(reinstatementReason === null
       ? []
-      : [label('ManualReinstatementReason', reinstatementReason)]),
+      : [valueLabel('ManualReinstatementReason', reinstatementReason)]),
   ];
 }
 
@@ -36,7 +36,7 @@ function decisionFact(decision: CaseDecisionItem, zone: string): Fact {
     term: formatInstant(decision.decidedAt, zone, 'short'),
     details: (
       <>
-        <span className="font-medium">{label('ManualDecisionKind', decision.kind)}</span>
+        <span className="font-medium">{valueLabel('ManualDecisionKind', decision.kind)}</span>
         {reasonsOf(decision).map((reason) => (
           <span key={reason}>{reason}</span>
         ))}
@@ -62,7 +62,7 @@ function historyFact(entry: CaseHistoryItem, zone: string): Fact {
       <>
         <span className="font-medium">{label('CaseStatus', entry.status)}</span>
         {entry.statusReason !== null && (
-          <span>{label('CaseStatusReason', entry.statusReason)}</span>
+          <span>{valueLabel('CaseStatusReason', entry.statusReason)}</span>
         )}
         {entry.normalizedGap !== null && (
           <span>
@@ -72,7 +72,7 @@ function historyFact(entry: CaseHistoryItem, zone: string): Fact {
         )}
         <Labeled
           name={sentence('sensitivity.changeCause')}
-          text={label('VerdictChangeCause', entry.cause)}
+          text={valueLabel('VerdictChangeCause', entry.cause)}
         />
       </>
     ),

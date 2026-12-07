@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { Badge, GlossaryTerm } from '@/lib/ui';
-import { formatCount, formatDecimal, label, sentence } from '@/lib/wording';
+import { formatCount, formatDecimal, sentence, valueLabel } from '@/lib/wording';
 
 import { Facts, NamedCard } from './case-block-facts';
 
@@ -67,7 +67,7 @@ function injuryOf(criterion: CaseCriterion): string {
   }
   const { injuryReturn } = FLAGGED_INJURY.parse(criterion.triggeringValues);
   return sentence('sensitivity.injuryReturnFlaggedValues', {
-    value: label('InjuryReturn', injuryReturn),
+    value: valueLabel('InjuryReturn', injuryReturn),
   });
 }
 
@@ -78,7 +78,7 @@ function unusualStakesOf(criterion: CaseCriterion): string {
   }
   const { gameStakes } = FLAGGED_STAKES.parse(criterion.triggeringValues);
   return sentence('sensitivity.gameStakesFlaggedValues', {
-    value: label('GameStakes', gameStakes),
+    value: valueLabel('GameStakes', gameStakes),
   });
 }
 
@@ -121,7 +121,7 @@ function valuesOf(
  */
 function criterionFact(criterion: CaseCriterion, coOccurringTypes: readonly string[]): Fact {
   const condition =
-    criterion.condition === null ? [] : [label('CriterionCondition', criterion.condition)];
+    criterion.condition === null ? [] : [valueLabel('CriterionCondition', criterion.condition)];
   const lines = [...condition, ...valuesOf(criterion, coOccurringTypes)];
   return {
     key: [criterion.criterion, ...condition].join('-'),
@@ -129,7 +129,7 @@ function criterionFact(criterion: CaseCriterion, coOccurringTypes: readonly stri
       criterion.criterion === 'co_occurring' ? (
         <GlossaryTerm term="coOccurringCase" />
       ) : (
-        label('DoubtfulCaseCriterion', criterion.criterion)
+        valueLabel('DoubtfulCaseCriterion', criterion.criterion)
       ),
     details: lines.map((line) => <span key={line}>{line}</span>),
   };
@@ -144,7 +144,7 @@ function notEvaluable(detail: CaseDetail): readonly Fact[] {
   ];
   return criteria.map((criterion) => ({
     key: `not-evaluable-${criterion}`,
-    term: label('DoubtfulCaseCriterion', criterion),
+    term: valueLabel('DoubtfulCaseCriterion', criterion),
     details: note,
   }));
 }
@@ -186,7 +186,7 @@ export function CaseFlags({
       : []),
     ...(detail.isCoOccurring ? [sentence('sensitivity.coOccurringMention')] : []),
   ];
-  const flags = detail.reviewFlags.map(({ flag }) => label('ReviewFlag', flag));
+  const flags = detail.reviewFlags.map(({ flag }) => valueLabel('ReviewFlag', flag));
   const badges = [...flags, ...mentions];
   return (
     <NamedCard title={sentence('sensitivity.flaggedForReview')}>

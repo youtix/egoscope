@@ -8,7 +8,7 @@ import { getCase } from '@/lib/sensitivity';
 import { getType } from '@/lib/taxonomy';
 import { formatGameTime, formatInstant, formatZoneStatement } from '@/lib/time';
 import { Badge, Card, GlossaryTerm, StatusPill } from '@/lib/ui';
-import { definition, label, sentence } from '@/lib/wording';
+import { definition, label, sentence, valueLabel } from '@/lib/wording';
 
 import { CaseCalculation } from './case-block-calculation';
 import { CaseCriteria, CaseFlags } from './case-block-criteria';
@@ -85,7 +85,7 @@ function measuredGameOf(game: MeasuredGame, zone: string): ReactElement {
 
 /** The reference instant in full with its origin, or the origin alone for an event known in advance (SEN-01, SEN-02, CL-SEN-02). */
 function referenceInstantOf(detail: CaseDetail, zone: string): ReactElement | string {
-  const origin = label('ReferenceInstantOrigin', detail.referenceInstantOrigin);
+  const origin = valueLabel('ReferenceInstantOrigin', detail.referenceInstantOrigin);
   if (detail.referenceInstantAt === null) {
     return origin;
   }
@@ -103,7 +103,7 @@ function summaryOf(detail: CaseDetail, zone: string): readonly Fact[] {
     {
       key: 'origin',
       term: sentence('sensitivity.caseOrigin'),
-      details: label('CaseOrigin', detail.origin),
+      details: valueLabel('CaseOrigin', detail.origin),
     },
     {
       key: 'status',
@@ -113,7 +113,7 @@ function summaryOf(detail: CaseDetail, zone: string): readonly Fact[] {
     ...factOf(
       { key: 'reason', term: sentence('sensitivity.statusReason') },
       detail.statusReason,
-      (reason) => label('CaseStatusReason', reason),
+      (reason) => valueLabel('CaseStatusReason', reason),
     ),
     {
       key: 'reference',

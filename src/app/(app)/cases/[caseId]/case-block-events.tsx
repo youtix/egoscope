@@ -1,7 +1,7 @@
 import { paths } from '@/lib/navigation';
 import { formatDate, formatDayAndMonth, formatGameTime, formatInstant } from '@/lib/time';
 import { Badge, Card, GlossaryTerm, TextLink } from '@/lib/ui';
-import { definition, label, sentence } from '@/lib/wording';
+import { definition, label, sentence, valueLabel } from '@/lib/wording';
 
 import { factOf, Facts, Part, TermHeading } from './case-block-facts';
 
@@ -66,7 +66,7 @@ function basisOf(basis: DerivationBasis): string {
 function derivedGameLines(game: DerivedGame, zone: string): readonly string[] {
   const { teams, basis } = game;
   return [
-    label('EventOrigin', 'calendar'),
+    valueLabel('EventOrigin', 'calendar'),
     formatGameTime(game, zone, 'full'),
     ...(teams === null
       ? []
@@ -114,7 +114,7 @@ function referenceDateOf(event: CaseEventDetail, zone: string): readonly Fact[] 
 /** The facts of one event: its reference date, its sources or derived game, and its context indications with their origin (IHM-25, SEN-18). */
 function eventFacts(event: CaseEventDetail, zone: string): readonly Fact[] {
   const originOf = (origin: CaseEventDetail['injuryReturnOrigin']) =>
-    origin === null ? null : label('ContextIndicationOrigin', origin);
+    origin === null ? null : valueLabel('ContextIndicationOrigin', origin);
   return [
     ...referenceDateOf(event, zone),
     ...origins(event, zone),
@@ -123,7 +123,7 @@ function eventFacts(event: CaseEventDetail, zone: string): readonly Fact[] {
       event.injuryReturn,
       (value) => (
         <IndicationValue
-          value={label('InjuryReturn', value)}
+          value={valueLabel('InjuryReturn', value)}
           origin={originOf(event.injuryReturnOrigin)}
         />
       ),
@@ -133,7 +133,7 @@ function eventFacts(event: CaseEventDetail, zone: string): readonly Fact[] {
       event.gameStakes,
       (value) => (
         <IndicationValue
-          value={label('GameStakes', value)}
+          value={valueLabel('GameStakes', value)}
           origin={originOf(event.gameStakesOrigin)}
         />
       ),
