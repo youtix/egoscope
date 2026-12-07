@@ -222,6 +222,24 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('[IHM-67] [CL-DSN-15] [CA-VUE-04] lists the corrections of the event alone, never those of another event', async () => {
+    const db = await servedDatabase();
+    const { player, event } = await historicalEvent(db);
+    const other = await insertHistoricalEvent(db, {
+      playerId: player.id,
+      originImportId: event.originImportId ?? 0,
+      overrides: { referenceDateOn: '2024-12-05' },
+    });
+    await insertCorrections(db, [
+      { playerEventId: event.id, correctedAt: FIRST_CORRECTION, field: 'description' },
+      { playerEventId: other.id, correctedAt: SECOND_CORRECTION, field: 'sources' },
+    ]);
+
+    await shown(event.id);
+
+    expect(historyEntries()).toStrictEqual(['Thu 21 Nov 2024, 10:00 — Description']);
+  });
+
   it('[IHM-67] [TAX-23] [CL-TAX-08] names the sheet of another type that the event was qualified under, beside its version', async () => {
     const db = await servedDatabase();
     await insertCalendarType(db);
