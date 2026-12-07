@@ -35,11 +35,9 @@ export function instanceKey({
     .slice(0, KEY_DIGITS);
 }
 
-/**
- * What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
- * per scenario, which a task that adds a scenario adds here.
- */
-export const INSTANCE_ANSWERS = {
+// What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
+// per scenario, which a task that adds a scenario adds here.
+const INSTANCE_ANSWERS = {
   'own-profiled-player': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
