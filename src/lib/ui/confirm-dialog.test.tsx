@@ -179,11 +179,13 @@ describe('ConfirmDialog', () => {
   });
 
   it('[IHM-58] leaves the trigger bare, with no description, when nothing is unavailable', () => {
-    renderCancellation(vi.fn<Action>());
+    const { container } = renderCancellation(vi.fn<Action>());
 
     const trigger = screen.getByRole('button', { name: 'Cancel the request' });
     expect(trigger).toBeEnabled();
     expect(trigger).not.toHaveAttribute('aria-describedby');
+    // The button is the last child of the form itself: no wrapper, no empty reason element.
+    expect(container.outerHTML).toContain(`${trigger.outerHTML}</form>`);
   });
 
   it('[IHM-57] closes the question when the reason appears, running nothing, and shows the reason', async () => {
