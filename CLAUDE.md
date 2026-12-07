@@ -148,6 +148,11 @@ gives no difference.
   code is wrong. Do not mock the unit under test or assert implementation details. Use fast-check
   property tests for calculations. Modules that read the environment when they load (`@/lib/env`,
   `@/lib/log`) are tested with `vi.stubEnv`, `vi.resetModules()` and a dynamic `import()`.
+- A page test mocks `guardScreen` of `@/lib/navigation`, keeping the rest of the module through
+  `importOriginal`, and asserts the path its page passes it; it never runs the real guard, which
+  `screen-guard.test.ts` proves on a database of its own. No test opens the process database that
+  `getDb()` gives without a URL: a test that needs one takes it from `createTestDatabase()`, and
+  `vitest.database-guard.ts` fails a file that leaves one open.
 - Coverage counts every file in `src/`: at least 90% per file for lines, branches, functions and
   statements, and 100% in `src/lib/stats-engine/`. Next.js route shells (`page.tsx`, `layout.tsx`
   and the others listed in `scripts/route-shells.ts`) are excluded, so lint keeps them thin: no

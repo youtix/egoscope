@@ -80,6 +80,8 @@ const TS_FILES = [`**/*.${TS}`];
 const TEST_FILES = [`**/*.test.${TS}`];
 const COMPONENT_TEST_FILES = ['**/*.test.tsx'];
 const CONFIG_FILES = ['*.config.ts', 'vitest.dom-setup.ts'];
+// A setup file of the tests, which imports Vitest's hooks.
+const TEST_SETUP_FILES = ['vitest.database-guard.ts'];
 const SCRIPT_FILES = [`scripts/**/*.${TS}`];
 // End-to-end specs and their helpers, which live in e2e/, outside src/ (structure check).
 const E2E_FILES = [`e2e/**/*.${TS}`, `**/*.spec.${TS}`];
@@ -726,7 +728,13 @@ const composed = defineConfig(
       'import-x/no-extraneous-dependencies': [
         'error',
         {
-          devDependencies: [...TEST_FILES, ...CONFIG_FILES, ...SCRIPT_FILES, ...E2E_FILES],
+          devDependencies: [
+            ...TEST_FILES,
+            ...CONFIG_FILES,
+            ...TEST_SETUP_FILES,
+            ...SCRIPT_FILES,
+            ...E2E_FILES,
+          ],
           optionalDependencies: false,
           peerDependencies: false,
         },

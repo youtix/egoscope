@@ -65,6 +65,9 @@ const serverEnvironment = {
 // any test of either project runs.
 const NETWORK_GUARD = './vitest.network-guard.ts';
 
+// Fails a test file that leaves the process database of `@/lib/db` open, in either project.
+const DATABASE_GUARD = './vitest.database-guard.ts';
+
 const config: ViteUserConfig = defineConfig({
   resolve: {
     tsconfigPaths: true,
@@ -87,7 +90,7 @@ const config: ViteUserConfig = defineConfig({
           environment: 'node',
           include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', '*.test.ts'],
           exclude,
-          setupFiles: [NETWORK_GUARD],
+          setupFiles: [NETWORK_GUARD, DATABASE_GUARD],
         },
       },
       {
@@ -96,7 +99,7 @@ const config: ViteUserConfig = defineConfig({
           environment: 'jsdom',
           include: ['src/**/*.test.tsx'],
           exclude,
-          setupFiles: [NETWORK_GUARD, './vitest.dom-setup.ts'],
+          setupFiles: [NETWORK_GUARD, DATABASE_GUARD, './vitest.dom-setup.ts'],
         },
       },
     ],

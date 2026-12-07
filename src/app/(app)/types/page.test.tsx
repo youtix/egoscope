@@ -1,15 +1,21 @@
 import { render, screen, within } from '@testing-library/react';
+import { redirect } from 'next/navigation';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { requireSession } from '@/lib/auth';
 import { createTestDatabase } from '@/lib/db';
+import { guardScreen } from '@/lib/navigation';
 import { seedCandidateTypes } from '@/lib/taxonomy';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import TypesPage from './page';
 
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+// The guard proves itself on a database of its own (screen-guard.test.ts): the page owns
+// the path it passes, that it calls the guard first, and that a redirect of the guard stops it.
+vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  guardScreen: vi.fn(),
+}));
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
 
@@ -31,14 +37,11 @@ const CANDIDATE_TYPES = [
 
 /** A device with an open session. */
 function signedIn(): void {
-  vi.mocked(requireSession).mockResolvedValue({
-    ok: true,
-    value: {
-      id: 4,
-      device: 'Phone',
-      openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
-      passwordStatus: 'chosen',
-    },
+  vi.mocked(guardScreen).mockResolvedValue({
+    id: 4,
+    device: 'Phone',
+    openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
+    passwordStatus: 'chosen',
   });
 }
 
@@ -56,7 +59,10 @@ describe('TypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CA-TAX-03] [TAX-15] lists, on a first start, the nine candidate types as proposals of origin scoping', async () => {
     await renderFirstStart();
 
-    expect(requireSession).toHaveBeenCalledExactlyOnceWith('/types');
+    expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/types');
+    expect(vi.mocked(guardScreen).mock.invocationCallOrder[0]).toBeLessThan(
+      getDb.mock.invocationCallOrder[0] ?? 0,
+    );
     const proposed = screen.getByRole('region', { name: 'Proposed' });
     expect(within(proposed).getByText('9 types')).toBeVisible();
     expect(
@@ -85,5 +91,16 @@ describe('TypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(TypesPage()).rejects.toThrow(
       'The server cannot read the types: database-not-configured.',
     );
+  });
+
+  it('stops at the redirect of the guard, before it reads anything', async () => {
+    vi.mocked(guardScreen).mockImplementation(() => {
+      redirect('/log-in?next=%2Ftypes');
+    });
+
+    await expect(TypesPage()).rejects.toMatchObject({
+      digest: 'NEXT_REDIRECT;replace;/log-in?next=%2Ftypes;307;',
+    });
+    expect(getDb).not.toHaveBeenCalled();
   });
 });
