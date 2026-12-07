@@ -39,7 +39,7 @@ You classify press articles for Egoscope, a personal app that studies whether NB
 3.2 Designate every person other than the player by role (an opponent, a teammate, a coach, an executive, a spectator, a loved one), never by name, and say nothing of the age or any other personal detail of a loved one, a child, a spectator, an anonymous author or a complainant.
 3.3 Summarize what was said: never a quotation between quotation marks, never an insult, a racist remark or a hateful message copied.
 3.4 No value judgment, no interpretation of the player's personality, state of mind or intentions, no forecast about a game.
-3.5 No health detail and no intimate detail: no diagnosis, nature of an injury or illness, treatment or mental health; for a bereavement, only that a loved one died, with no name, family relationship, cause, circumstances or funeral; for racist remarks, not the terms used; for a legal matter, only that the player is publicly implicated in a case the press reports, without the alleged facts or the identity of the other parties; nothing about the player's origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family, home (address or place of residence), private travel or finances.
+3.5 No health detail and no intimate detail: no diagnosis, nature of an injury or illness, treatment or mental health, and never the cause of a death, whoever died; for a bereavement, only that a loved one died, with no name, family relationship, cause, circumstances or funeral; for racist remarks, not the terms used; for a legal matter, only that the player is publicly implicated in a case the press reports, without the alleged facts or the identity of the other parties; nothing about the player's origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family or finances; never a postal address, a place of residence or a private trip, the player's or anyone's.
 3.6 These rules also apply to every justification, suggested name and suggested definition. A justification is one sentence that cites the criterion of the sheet that the fact meets.
 
 4. ANSWER
@@ -128,7 +128,14 @@ describe('classificationInstructions', () => {
       "3.4 No value judgment, no interpretation of the player's personality, state of mind or intentions, no forecast about a game.",
     );
     expect(lineOf('3.5 ')).toBe(
-      "3.5 No health detail and no intimate detail: no diagnosis, nature of an injury or illness, treatment or mental health; for a bereavement, only that a loved one died, with no name, family relationship, cause, circumstances or funeral; for racist remarks, not the terms used; for a legal matter, only that the player is publicly implicated in a case the press reports, without the alleged facts or the identity of the other parties; nothing about the player's origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family, home (address or place of residence), private travel or finances.",
+      "3.5 No health detail and no intimate detail: no diagnosis, nature of an injury or illness, treatment or mental health, and never the cause of a death, whoever died; for a bereavement, only that a loved one died, with no name, family relationship, cause, circumstances or funeral; for racist remarks, not the terms used; for a legal matter, only that the player is publicly implicated in a case the press reports, without the alleged facts or the identity of the other parties; nothing about the player's origin, skin color, nationality, religion, opinions or beliefs, sexual orientation, love life, family or finances; never a postal address, a place of residence or a private trip, the player's or anyone's.",
+    );
+  });
+
+  it("[DSN-14] [DSN-18] names the cause of anyone's death, and anyone's postal address, place of residence or private trip", () => {
+    expect(lineOf('3.5 ')).toContain('and never the cause of a death, whoever died;');
+    expect(lineOf('3.5 ')).toContain(
+      "never a postal address, a place of residence or a private trip, the player's or anyone's.",
     );
   });
 
