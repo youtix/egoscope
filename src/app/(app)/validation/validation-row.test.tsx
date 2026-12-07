@@ -35,12 +35,28 @@ const DISPLAY = {
   minTrackedCasesForAssessment: PARAMS.tracking.minTrackedCasesForAssessment,
 };
 
+// Parameters in force other than the registry's defaults, which the engine and the row share:
+// a minimum of 8 tracked cases to assess a row (SUI-26) and percentages from 5 cases with a
+// forecast on (SEN-39).
+const TUNED_MINIMUM = 8;
+const TUNED_COUNTS_BELOW_CASES = 5;
+const TUNED_PARAMS: EngineParams = {
+  ...PARAMS,
+  tracking: { ...PARAMS.tracking, minTrackedCasesForAssessment: TUNED_MINIMUM },
+  sensitivity: { ...PARAMS.sensitivity, countsBelowCases: TUNED_COUNTS_BELOW_CASES },
+};
+const TUNED_DISPLAY = {
+  countsBelowCases: TUNED_COUNTS_BELOW_CASES,
+  minTrackedCasesForAssessment: TUNED_MINIMUM,
+};
+
 // Invented identifiers and instants in milliseconds: every case is created at CREATED_AT,
-// before its games, which start at START.
+// before its games, which start at START, and a decision taken after tip-off is taken at AFTER.
 const PLAYER = 'player-a';
 const TYPE = 'type-x';
 const CREATED_AT = 1000;
 const START = 10_000;
+const AFTER = START + 500;
 const NAME = 'Overall';
 
 /** A forecast of an increase whose announced mean gap is `announcedMeanGap`, frozen or late. */
@@ -96,10 +112,11 @@ function repeated(gap: number, count: number): number[] {
   return Array.from({ length: count }, () => gap);
 }
 
-/** The overall row of the tracked and historical cases, as the engine computes it. */
+/** The overall row of the tracked and historical cases, as the engine computes it with `params`. */
 function overallRow(
   trackedCases: readonly TableTrackedCase[],
   historicalCases: readonly TableHistoricalCase[] = [],
+  params: EngineParams = PARAMS,
 ): ValidationRow {
   const [overall] = validationRows(
     {
@@ -109,7 +126,7 @@ function overallRow(
       regroupingExits: [],
       historicalCases,
     },
-    PARAMS,
+    params,
   );
   if (overall?.scope !== 'overall') {
     throw new Error('The table has no overall row.');
@@ -135,10 +152,14 @@ const REFUTED_ROW = overallRow(
   [historicalCase(1, 0.2), historicalCase(2, 0.4), historicalCase(3, 0.6)],
 );
 
-/** Renders `row` and opens it by a click on its summary, as a person does. */
-async function openRow(row: ValidationRow, isPlain: boolean): Promise<void> {
+/** Renders `row` with the parameters `display` and opens it by a click on its summary, as a person does. */
+async function openRow(
+  row: ValidationRow,
+  isPlain: boolean,
+  display: typeof DISPLAY = DISPLAY,
+): Promise<void> {
   const user = userEvent.setup();
-  render(<ValidationRowBlock row={row} name={NAME} plain={isPlain} {...DISPLAY} />);
+  render(<ValidationRowBlock row={row} name={NAME} plain={isPlain} {...display} />);
   await user.click(screen.getByText(/^Overall, assessment: /u));
 }
 
@@ -205,6 +226,38 @@ describe('ValidationRowBlock', () => {
       '10 of 20 (50%), 8.0 expected by chance',
       '6 of 20 (30%), 8.0 expected by chance',
       '4 of 20 (20%), 3.9 expected by chance',
+      '0',
+    ]);
+  });
+
+  it('[SEN-39] [CL-SUI-15] still writes two counts without a percentage at 19 cases with a forecast', async () => {
+    const row = overallRow(casesOf([...repeated(1, 10), ...repeated(-1, 6), ...repeated(0, 3)]));
+    await openRow(row, true);
+
+    const categories = testingRegion('Category');
+    expect(CATEGORIES.map((term) => textOf(categories, term))).toStrictEqual([
+      '10 of 19, 7.6 expected by chance',
+      '6 of 19, 7.6 expected by chance',
+      '3 of 19, 3.7 expected by chance',
+      '0',
+    ]);
+  });
+
+  it('[SUI-26] [SEN-39] writes the minimum and the case threshold in force, not their defaults', async () => {
+    const row = overallRow(casesOf(repeated(1, 7)), [], TUNED_PARAMS);
+    await openRow(row, true, TUNED_DISPLAY);
+
+    expect(
+      screen.getByText('Overall, assessment: too few tracked cases to conclude (7 of 8)'),
+    ).toBeVisible();
+    expect(testingRegion('Assessment')).toHaveTextContent(
+      /^Assessmenttoo few tracked cases to conclude \(7 of 8\)$/u,
+    );
+    const categories = testingRegion('Category');
+    expect(CATEGORIES.map((term) => textOf(categories, term))).toStrictEqual([
+      '7 of 7 (100%), 2.8 expected by chance',
+      '0 of 7 (0%), 2.8 expected by chance',
+      '0 of 7 (0%), 1.4 expected by chance',
       '0',
     ]);
   });
@@ -300,6 +353,45 @@ describe('ValidationRowBlock', () => {
 
     expect(screen.getAllByRole('button', { name: 'Range' })).toHaveLength(1);
     expect(screen.queryByText('Mean gap in forecast direction')).not.toBeInTheDocument();
+  });
+
+  it('[IHM-15] [CL-IHM-26] defines the tracked case and the range in the late-forecast part when the testing set shows neither', async () => {
+    const lateOnly = overallRow(casesOf([1, 1], forecastOf(1, 'late')));
+    await openRow(lateOnly, false);
+
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Assessment',
+      'Category',
+      'Late forecast',
+      'Range',
+      'Tracked case',
+      'Co-occurring',
+    ]);
+    const late = screen.getByRole('region', { name: 'Late forecast' });
+    expect(within(late).getByRole('button', { name: 'Tracked case' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('trackedCase').text).id,
+    );
+  });
+
+  it('[IHM-15] [CL-IHM-26] defines the range at the first post-tip-off gap when no part above it shows one', async () => {
+    const leftAfterTipOff = overallRow([
+      { ...trackedCase(1, -0.8), decisions: [{ effect: 'exit', decidedAt: AFTER }] },
+    ]);
+    await openRow(leftAfterTipOff, false);
+
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Assessment',
+      'Category',
+      'Late forecast',
+      'Co-occurring',
+      'Range',
+    ]);
+    const touched = screen.getByRole('region', { name: 'After tip-off' });
+    expect(within(touched).getByRole('button', { name: 'Range' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('plausibleRange').text).id,
+    );
   });
 
   it('[IHM-15] [CL-IHM-26] writes every term plain in a row after the first on the screen', async () => {
