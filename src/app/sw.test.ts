@@ -584,15 +584,34 @@ describe('the service worker', () => {
     const worker = startWorker(online.network, device.caches);
 
     await worker.message({ kind: 'keep-copy', path: '/settings' });
-    await worker.message({ kind: 'keep-copy', path: '/players?team=foxes' });
+    await worker.message({ kind: 'keep-copy', path: '/players' });
 
-    expect(await copyOf(device, '/players?team=foxes')).toStrictEqual({
-      text: `${ORIGIN}/players?team=foxes`,
+    expect(await copyOf(device, '/players')).toStrictEqual({
+      text: `${ORIGIN}/players`,
       copiedAt: String(COPIED_AT),
       build: SHELL.version,
     });
     expect(online.asked.map((request) => [request.url, request.redirect])).toStrictEqual([
-      [`${ORIGIN}/players?team=foxes`, 'manual'],
+      [`${ORIGIN}/players`, 'manual'],
     ]);
+  });
+
+  it('[IHM-57] [CL-IHM-15] keeps one copy of a screen, whatever searches, filters and pages of it the owner opens, and drops a copy of such a view', async () => {
+    const online = server();
+    let network: Network = online.network;
+    const device = deviceCaches(online.network);
+    const worker = startWorker(async (request) => network(request), device.caches);
+    device.storeNamed(SCREENS).set(`${ORIGIN}/players?page=3`, new Response('an earlier build'));
+
+    await worker.fetch(navigation('/players'));
+    await worker.fetch(navigation('/players?search=storm'));
+    await worker.fetch(navigation('/players?status=archived&page=2'));
+    await worker.message('refresh-copies');
+
+    expect(device.keysOf(SCREENS)).toStrictEqual([`${ORIGIN}/players`]);
+    expect(online.asked.filter((url) => url.startsWith(`${ORIGIN}/players`))).toHaveLength(4);
+    network = offline;
+    const view = await worker.fetch(navigation('/players?search=storm'));
+    expect(await view?.text()).toContain(NOT_KEPT_MESSAGE);
   });
 });

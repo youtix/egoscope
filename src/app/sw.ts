@@ -58,9 +58,6 @@ const TITLE_SEPARATOR = ' · ';
 const HOME = '/';
 // The header of a copy that names the build whose static files it needs.
 const BUILD_HEADER = 'x-egoscope-build';
-// How many copies the worker reloads at once as the page asks for all of them, each one a
-// whole screen that the server renders: the first seconds after an opening stay light.
-const COPY_RELOADS_AT_ONCE = 3;
 
 const OFFLINE_PAGE_STYLE = [
   'body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}',
@@ -223,7 +220,7 @@ async function refreshCopies(scope: WorkerScope, shell: Shell): Promise<void> {
   const copies = await scope.caches.open(PAGE.screenCopiesCache);
   const requests = await copies.keys();
   const urls = requests.map(({ url }) => url);
-  await inTurns(urls, COPY_RELOADS_AT_ONCE, async (url) => {
+  await inTurns(urls, async (url) => {
     await (isKeptScreen(url) ? reloadCopy(scope, shell, { copies, url }) : copies.delete(url));
   });
 }

@@ -97,6 +97,31 @@ describe('clearDeviceData', () => {
     expect(sessionStorage).toHaveLength(0);
   });
 
+  it('[IHM-08] [DSN-33] erases the drafts and the storage of a browser that refuses to reach its cache storage', async () => {
+    vi.stubGlobal('caches', {
+      delete: async () =>
+        later(() => {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        }),
+    });
+    const typed = await openDraft();
+    act(() => {
+      typed.result.current.change(PASTED);
+    });
+    await waitFor(async () => {
+      expect(await hasUnsentDeviceDrafts()).toBe(true);
+    });
+    typed.unmount();
+    localStorage.setItem('egoscope.last-screen', '{"path":"/players/7","scrollY":640}');
+    sessionStorage.setItem('egoscope.tab', 'stats');
+
+    await expect(clearDeviceData()).resolves.toBeUndefined();
+
+    await expect(hasUnsentDeviceDrafts()).resolves.toBe(false);
+    expect(localStorage).toHaveLength(0);
+    expect(sessionStorage).toHaveLength(0);
+  });
+
   it('[IHM-08] erases a device that holds nothing yet without a fault', async () => {
     deviceCaches();
     await clearDeviceData();

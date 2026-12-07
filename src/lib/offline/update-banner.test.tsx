@@ -262,13 +262,37 @@ describe('UpdateBanner', () => {
 
     await draftSaved(drafts.accept);
 
+    // The banner stops waiting, asks the new version to take over, and asks it nothing more
+    // at its later checks.
     await vi.waitFor(() => {
-      expect(waiting.posted).toStrictEqual(['apply-new-version']);
-    });
-    // The banner stops waiting, and asks the new version nothing more at its later checks.
-    await waitFor(() => {
       expect(screen.queryByText(WAITS_FOR_DRAFT)).not.toBeInTheDocument();
     });
+    await nextDraftCheck();
+    await nextDraftCheck();
+    await checkEnded();
+    expect(waiting.posted).toStrictEqual(['apply-new-version']);
+  });
+
+  it('[IHM-03] [IHM-04] looks on the device no more once the page stops showing a banner that waits for a draft', async () => {
+    const user = userEvent.setup();
+    const waiting = new FakeWorker('installed');
+    browserWorkers(new FakeRegistration(waiting));
+    const drafts = draftServer();
+    await pasteDraftBeingSent(drafts.server);
+    const view = render(<UpdateBanner />);
+    const reload = await screen.findByRole('button', { name: RELOAD });
+    pacedDraftChecks();
+    await user.click(reload);
+    expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
+
+    view.unmount();
+    await draftSaved(drafts.accept);
+    await nextDraftCheck();
+    await nextDraftCheck();
+    await checkEnded();
+
+    expect(waiting.posted).toStrictEqual([]);
+    expect(reloaded).not.toHaveBeenCalled();
   });
 
   it('[IHM-03] keeps the page as it is when a newer version replaces the waiting one before it takes over', async () => {

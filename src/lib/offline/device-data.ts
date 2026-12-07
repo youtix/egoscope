@@ -16,13 +16,25 @@ export const ERASE_DEVICE_DATA_COOKIE = '__Host-egoscope-erase';
 /**
  * Erases every piece of data that this device keeps for the owner: the copies of the
  * screens, the device copies of the drafts, and its storage, the last screen and its
- * scroll position among them (IHM-08, IHM-59, DSN-33, CL-IHM-06, CL-IHM-10). The static
- * files of the build, which hold no data, stay for the next login. Called at logout and
- * at the next contact after a session that the owner ended elsewhere.
+ * scroll position among them (IHM-08, IHM-59, DSN-33, CL-IHM-06, CL-IHM-10). Each part is
+ * erased on its own, so that a part that the browser refuses to reach leaves the others
+ * erased. The static files of the build, which hold no data, stay for the next login.
+ * Called at logout and at the next contact after a session that the owner ended elsewhere.
  */
 export async function clearDeviceData(): Promise<void> {
-  await caches.delete(SCREEN_COPIES_CACHE);
-  await clearDeviceDrafts();
-  localStorage.clear();
-  sessionStorage.clear();
+  const steps: readonly (() => Promise<unknown> | undefined)[] = [
+    async () => caches.delete(SCREEN_COPIES_CACHE),
+    clearDeviceDrafts,
+    () => {
+      localStorage.clear();
+    },
+    () => {
+      sessionStorage.clear();
+    },
+  ];
+  await Promise.allSettled(
+    steps.map(async (step) => {
+      await step();
+    }),
+  );
 }

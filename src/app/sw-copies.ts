@@ -49,10 +49,15 @@ const KEPT_SCREENS: readonly RegExp[] = [
   /^\/alerts\/[^/]+$/u,
 ];
 
-/** Whether the screen at `url` stays readable offline from its copy (IHM-57). */
+/**
+ * Whether the screen at `url` stays readable offline from its copy (IHM-57): a kept screen
+ * at its own address. An address with a query, a search, a filter or a page of the players,
+ * is a view that the network answers alone, so that the device keeps one copy per screen
+ * and the reload of every copy at each connection does not grow with each search (CL-IHM-15).
+ */
 export function isKeptScreen(url: string): boolean {
-  const { pathname } = new URL(url);
-  return KEPT_SCREENS.some((screen) => screen.test(pathname));
+  const { pathname, search } = new URL(url);
+  return search === '' && KEPT_SCREENS.some((screen) => screen.test(pathname));
 }
 
 /** What an answer of the network does to the copy of its screen. */
@@ -108,13 +113,16 @@ export function screenToKeep(origin: string, data: unknown): string | null {
   return url.origin === origin && isKeptScreen(url.href) ? url.href : null;
 }
 
+// How many copies the worker reloads at once as the page asks for all of them, each one a
+// whole screen that the server renders: the first seconds after an opening stay light.
+const COPY_RELOADS_AT_ONCE = 3;
+
 /**
- * Runs `work` on each of `items`, at most `atOnce` at a time, each one as soon as an earlier
- * one ends: the reload of every copy at an opening stays light (CL-IHM-15).
+ * Runs `work` on each of `items`, the reload of a copy, three at a time, each one as soon as
+ * an earlier one ends: the reload of every copy at an opening stays light (CL-IHM-15).
  */
 export async function inTurns<T>(
   items: readonly T[],
-  atOnce: number,
   work: (item: T) => Promise<void>,
 ): Promise<void> {
   const waiting = [...items];
@@ -126,5 +134,5 @@ export async function inTurns<T>(
     await work(item);
     await next();
   };
-  await Promise.all(Array.from({ length: atOnce }, async () => next()));
+  await Promise.all(Array.from({ length: COPY_RELOADS_AT_ONCE }, async () => next()));
 }

@@ -7,6 +7,7 @@ const OK = { code: 200, ok: true };
 const NOT_FOUND = { code: 404, ok: false };
 const SERVER_ERROR = { code: 500, ok: false };
 const TEMPORARY_REDIRECT = { code: 307, ok: false };
+// The worker reloads three copies at once.
 const RELOADS_AT_ONCE = 3;
 
 /** Waits until a later task, as a reload of a screen through the network does. */
@@ -76,8 +77,20 @@ describe('the copy rules of the service worker', () => {
       '/a/players',
     ];
 
-    expect(kept.filter((path) => isKeptScreen(`${ORIGIN}${path}?team=foxes`))).toStrictEqual(kept);
+    expect(kept.filter((path) => isKeptScreen(`${ORIGIN}${path}`))).toStrictEqual(kept);
     expect(notKept.filter((path) => isKeptScreen(`${ORIGIN}${path}`))).toStrictEqual([]);
+  });
+
+  it('[IHM-57] [CL-IHM-15] keeps a screen at its own address alone, never a view of it with a query', () => {
+    const views = [
+      '/players?search=storm',
+      '/players?status=archived&search=',
+      '/players?page=2',
+      '/players/7?tab=profiles',
+    ];
+
+    expect(isKeptScreen(`${ORIGIN}/players#list`)).toBe(true);
+    expect(views.filter((path) => isKeptScreen(`${ORIGIN}${path}`))).toStrictEqual([]);
   });
 
   it('[IHM-57] [CL-IHM-15] [CL-DSN-18] replaces a copy with a screen rendered whole, a part that a component leaves to the browser on purpose included', () => {
@@ -113,16 +126,15 @@ describe('the copy rules of the service worker', () => {
     expect(copyEffect(OK, `${NOT_KEPT}${FAILED_AFTER_FIRST_PART}`)).toBe('delete');
   });
 
-  it('[IHM-57] [CA-TRV-38] keeps the screen of this app that the page moved to, with its query', () => {
-    expect(screenToKeep(ORIGIN, { kind: 'keep-copy', path: '/players?team=foxes' })).toBe(
-      `${ORIGIN}/players?team=foxes`,
-    );
+  it('[IHM-57] [CA-TRV-38] keeps the screen of this app that the page moved to', () => {
+    expect(screenToKeep(ORIGIN, { kind: 'keep-copy', path: '/players' })).toBe(`${ORIGIN}/players`);
     expect(screenToKeep(ORIGIN, { kind: 'keep-copy', path: '/' })).toBe(`${ORIGIN}/`);
   });
 
   it('[CL-TRV-13] keeps nothing for a message about a screen that is not kept, of another site, or of another shape', () => {
     const messages: readonly unknown[] = [
       { kind: 'keep-copy', path: '/settings' },
+      { kind: 'keep-copy', path: '/players?search=storm' },
       { kind: 'keep-copy', path: 'https://elsewhere.test/players' },
       { kind: 'keep-copy', path: '//elsewhere.test/players' },
       { kind: 'keep-copy', path: String.raw`/\elsewhere.test/players` },
@@ -139,12 +151,14 @@ describe('the copy rules of the service worker', () => {
     );
   });
 
-  it('[CL-IHM-15] reloads the copies a few at a time, each one as soon as an earlier one ends, until every copy is done', async () => {
+  it('[CL-IHM-15] reloads the copies three at a time, each one as soon as an earlier one ends, until every copy is done', async () => {
     const running = { now: 0, most: 0 };
     const done: string[] = [];
     const urls = ['/', '/players', '/players/7', '/cases/3', '/more'];
 
-    await inTurns(urls, RELOADS_AT_ONCE, async (url) => {
+    await inTurns(urls, async (url) => {
+      // A call past the end of the list fails at once, never loops.
+      expect(urls).toContain(url);
       running.now += 1;
       running.most = Math.max(running.most, running.now);
       await aLaterTask();
@@ -159,7 +173,10 @@ describe('the copy rules of the service worker', () => {
   it('[CL-IHM-15] runs nothing when there is no copy to reload', async () => {
     const done: string[] = [];
 
-    await inTurns([], RELOADS_AT_ONCE, async (url: string) => {
+    const urls: readonly string[] = [];
+
+    await inTurns(urls, async (url) => {
+      expect(urls).toContain(url);
       done.push(url);
       await aLaterTask();
     });
