@@ -1,7 +1,7 @@
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, or } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, games, teamSeasons } from '@/lib/db';
+import { boxScores, createTestDatabase, games, teamSeasons } from '@/lib/db';
 import { getEvent } from '@/lib/events';
 import {
   birthdayOnNextGameDay,
@@ -74,6 +74,47 @@ async function tradedPlayerEvent(
   return { ...event, playerId: traded.id, derivedGameId: faced?.id ?? 0 };
 }
 
+/**
+ * Gives the traded player of `event` a line for the Lynx in their first stored game after
+ * the meeting, the meeting being their last game of 2025-26 that the database holds: he is
+ * back with them in 2026-27, a stint that the meeting does not follow.
+ */
+async function playsForTheLynxAgain(db: Database, event: CalendarDerivedEvent): Promise<void> {
+  const [meeting] = await db
+    .select({ on: games.gameDayOn })
+    .from(games)
+    .where(eq(games.id, event.derivedGameId));
+  const ofTheLynx = or(eq(games.homeTeamId, LYNX), eq(games.awayTeamId, LYNX));
+  const [later] = await db
+    .select({ id: games.id })
+    .from(games)
+    .where(and(ofTheLynx, gt(games.gameDayOn, meeting?.on ?? TRADED_ON)))
+    .orderBy(games.gameDayOn)
+    .limit(1);
+  const [source] = await db
+    .select({
+      statsSource: boxScores.statsSource,
+      ref: boxScores.sourcePlayerRef,
+      fetchedAt: boxScores.fetchedAt,
+    })
+    .from(boxScores)
+    .where(eq(boxScores.playerId, event.playerId))
+    .limit(1);
+  if (later === undefined || source === undefined) {
+    throw new Error('The fixture holds no later Lynx game or no line of his.');
+  }
+  await db.insert(boxScores).values({
+    playerId: event.playerId,
+    gameId: later.id,
+    statsSource: source.statsSource,
+    sourcePlayerRef: source.ref,
+    status: 'complete',
+    teamId: LYNX,
+    hasRoundedMinutes: false,
+    fetchedAt: source.fetchedAt,
+  });
+}
+
 describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-VUE-15] [CL-TAX-18] gives no day of a last game for a former team he never played for', async () => {
     const db = await testDatabase();
@@ -90,6 +131,31 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-VUE-15] [CL-TAX-18] gives the day of his last game for the former team he faces', async () => {
     const db = await testDatabase();
     const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
+
+    const game = await derivedGame(db, event, 'former_team');
+
+    expect(game).toMatchObject({
+      opponent: { venue: 'home', team: { location: 'Pine Valley', name: 'Lynx' } },
+      lastGameForOpponentOn: '2025-11-02',
+    });
+  });
+
+  it("[CL-VUE-15] [CL-TAX-18] reads his own last game for the former team, never a teammate's there", async () => {
+    const db = await testDatabase();
+    const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
+    // The tenth invented player, followed too, plays for the Lynx all season.
+    const lynxPlayer = await insertPlayer(db, { source: 'p10' });
+    await insertBoxScores(db, { playerId: lynxPlayer.id, source: 'p10', season: TRADE_SEASON });
+
+    const game = await derivedGame(db, event, 'former_team');
+
+    expect(game.lastGameForOpponentOn).toBe('2025-11-02');
+  });
+
+  it('[CL-VUE-15] [CL-TAX-18] reads his last game for the former team before the meeting, never one of a later stint', async () => {
+    const db = await testDatabase();
+    const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
+    await playsForTheLynxAgain(db, event);
 
     const game = await derivedGame(db, event, 'former_team');
 

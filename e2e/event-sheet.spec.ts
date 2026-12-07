@@ -23,7 +23,8 @@ test.describe('the event page', () => {
     const listed = page
       .getByRole('listitem')
       .filter({ hasText: 'Reference date' })
-      .filter({ hasText: 'Measured' });
+      .filter({ hasText: 'Measured' })
+      .filter({ has: page.getByRole('link', { name: 'Media storm' }) });
     await expect(listed.nth(6)).toBeVisible();
 
     await listed.first().getByRole('link', { name: 'Media storm' }).click();
