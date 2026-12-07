@@ -206,7 +206,11 @@ describe('the pinned clock', () => {
       {
         test: {
           name: 'node',
-          setupFiles: ['./vitest.pinned-clock.ts', './vitest.network-guard.ts'],
+          setupFiles: [
+            './vitest.pinned-clock.ts',
+            './vitest.network-guard.ts',
+            './vitest.database-guard.ts',
+          ],
         },
       },
       {
@@ -215,6 +219,7 @@ describe('the pinned clock', () => {
           setupFiles: [
             './vitest.pinned-clock.ts',
             './vitest.network-guard.ts',
+            './vitest.database-guard.ts',
             './vitest.dom-setup.ts',
           ],
         },
