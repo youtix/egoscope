@@ -24,6 +24,11 @@ export const VALUE_LABELS = {
     ['historical', 'Historical'],
     ['calendar', 'Derived from the calendar'],
   ],
+  DatePrecision: [
+    ['exact', 'Exact'],
+    ['approximate', 'Approximate'],
+    ['none', 'No date'],
+  ],
   InjuryReturn: [
     ['yes', 'Yes'],
     ['no', 'No'],
@@ -45,6 +50,22 @@ export const VALUE_LABELS = {
     ['date_only', 'Date only'],
     ['known_in_advance', 'Known in advance'],
     ['uncertain_precedence_shift', 'Uncertain precedence'],
+  ],
+
+  EventCorrectionField: [
+    ['player', 'Player'],
+    ['event_type', 'Type'],
+    ['reference_date', 'Reference date'],
+    ['description', 'Description'],
+    ['sources', 'Sources'],
+    ['injury_return', 'Return from injury'],
+    ['game_stakes', 'Game stakes'],
+    ['research_confidence', 'Research confidence'],
+    ['unverified_note', 'Not verified'],
+    ['article_detached', 'Article detached'],
+    ['event_merged_in', 'Event merged in'],
+    ['player_added', 'Player added'],
+    ['rescued', 'Rescued'],
   ],
 
   // --- Cases -------------------------------------------------------------------------
@@ -102,6 +123,10 @@ export const VALUE_LABELS = {
   ],
 
   // --- Games and statistics ----------------------------------------------------------
+  GameVenue: [
+    ['home', 'Home'],
+    ['away', 'Away'],
+  ],
   GamePhase: [
     ['regular_season', 'Regular season'],
     ['play_in', 'Play-in'],

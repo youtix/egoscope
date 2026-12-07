@@ -196,23 +196,15 @@ export const interfaceSentences = {
 
   // The event page and the player's events (IHM-67, IHM-22, CL-IHM-21, CL-VUE-15,
   // CL-DSN-15): the labels of an event's facts and of its derived game, after glossary
-  // section 3.3; the labels of the glossary's EventOrigin, DatePrecision, InjuryReturn,
-  // GameStakes, ContextIndicationOrigin, GameVenue and EventCorrectionField sets, named
-  // after their code values (the other fields keep the labels of their facts); how a sheet
-  // version names another type's sheet (CL-TAX-08), an indication its origin, a correction
-  // its values and a derivation its basis; the actions; why a block shows nothing, and what
-  // fills the player's empty list
+  // section 3.3 (the values of the stored sets are `valueLabel`'s); how a sheet version
+  // names another type's sheet (CL-TAX-08), an indication its origin, a correction its
+  // values, a value it kept that no longer reads, and a derivation its basis; the actions;
+  // why a block shows nothing, and what fills the player's empty list
   versionOfSheet: '{version}, sheet of {type}',
   eventOrigin: 'Origin',
-  originHistorical: 'Historical',
-  originDetected: 'Detected',
-  originCalendar: 'Derived from the calendar',
   referenceDate: 'Reference date',
   beforeTipOff: '{date}, before tip-off',
   precision: 'Precision',
-  precisionExact: 'Exact',
-  precisionApproximate: 'Approximate',
-  precisionNone: 'No date',
   description: 'Description',
   sources: 'Sources',
   sourceLink: 'Link',
@@ -223,30 +215,16 @@ export const interfaceSentences = {
   opponent: 'Opponent',
   teamName: '{location} {name}',
   homeOrAway: 'Home or away',
-  venueHome: 'Home',
-  venueAway: 'Away',
   derivationBasis: 'Basis of the derivation',
   birthdayBasis: 'His recorded birthday, {date}',
   formerTeamBasis: 'His last game for {team}, {date}',
   returnFromInjury: 'Return from injury',
   gameStakes: 'Game stakes',
-  indicationYes: 'Yes',
-  indicationNo: 'No',
-  indicationHigh: 'High',
-  indicationNormal: 'Normal',
-  indicationUnknown: 'Unknown',
-  indicationOriginResearch: 'Research',
-  indicationOriginClassification: 'Classification',
-  indicationOriginUser: 'You',
   indicationWithOrigin: '{value} (origin: {origin})',
   notInCaseYet: 'Not in a case yet',
   correctionHistory: 'Correction history',
   neverCorrected: 'Never corrected',
-  correctedUnverifiedNote: 'Not verified',
-  correctedArticleDetached: 'Article detached',
-  correctedEventMergedIn: 'Event merged in',
-  correctedPlayerAdded: 'Player added',
-  correctedRescued: 'Rescued',
+  unknownValue: 'Unknown',
   correctionEntry: '{date} — {field}',
   correctionWithValues: '{date} — {field}, from {before} to {after}',
   datedValue: '{date} ({precision})',

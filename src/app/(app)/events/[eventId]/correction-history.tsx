@@ -44,7 +44,7 @@ function valueOf(entry: CorrectionEntry, value: string, props: CorrectionHistory
   if (entry.field === 'reference_date') {
     return referenceDateValue(entry, value, props.zone);
   }
-  return props.names.get(value) ?? sentence('interface.indicationUnknown');
+  return props.names.get(value) ?? sentence('interface.unknownValue');
 }
 
 /** One entry: its instant, its field, and the values it kept before and after (CL-DSN-15). */
@@ -52,7 +52,7 @@ function entryText(entry: CorrectionEntry, props: CorrectionHistoryProps): strin
   const date = formatInstant(entry.correctedAt, props.zone, 'short');
   const field = correctionFieldLabel(entry.field);
   const written = (value: string | null) =>
-    value === null ? sentence('interface.indicationUnknown') : valueOf(entry, value, props);
+    value === null ? sentence('interface.unknownValue') : valueOf(entry, value, props);
   return entry.before === null && entry.after === null
     ? sentence('interface.correctionEntry', { date, field })
     : sentence('interface.correctionWithValues', {
