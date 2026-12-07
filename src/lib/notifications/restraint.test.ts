@@ -503,8 +503,17 @@ describe('nextAttempt', () => {
   });
 });
 
+function catchUpState(
+  createdAt: EpochMs,
+  lastFailureAt: EpochMs | undefined,
+  lastSuccessAt: EpochMs | undefined,
+) {
+  return { createdAt, lastFailureAt, lastSuccessAt };
+}
+
 describe('catchUpDueAt', () => {
   const createdAt = at('2026-01-15', '10:00');
+  const eve = (time: string): EpochMs => at('2026-01-14', time);
   const context = {
     now: at('2026-01-15', '10:05'),
     catchUpIntervalMinutes: CATCH_UP_MINUTES,
@@ -519,20 +528,17 @@ describe('catchUpDueAt', () => {
   });
 
   it('[TEL-36] [CL-TEL-12] tries again one interval after its last failure', () => {
-    const lastFailureAt = at('2026-01-15', '10:04');
-    const state = { createdAt, lastFailureAt, lastSuccessAt: at('2026-01-15', '10:02') };
+    const state = catchUpState(createdAt, at('2026-01-15', '10:04'), at('2026-01-15', '10:02'));
     expect(catchUpDueAt(state, context)).toBe(at('2026-01-15', '11:04'));
   });
 
   it('[TEL-36] [CL-TEL-12] tries right after another send succeeds', () => {
-    const lastFailureAt = at('2026-01-15', '10:01');
-    const state = { createdAt, lastFailureAt, lastSuccessAt: at('2026-01-15', '10:03') };
+    const state = catchUpState(createdAt, at('2026-01-15', '10:01'), at('2026-01-15', '10:03'));
     expect(catchUpDueAt(state, context)).toBe(context.now);
   });
 
   it('[TEL-36] [CL-TEL-12] [TEL-20] waits for the end of quiet hours, when the quiet-hours digest leaves', () => {
-    const lastFailureAt = at('2026-01-14', '22:30');
-    const state = { createdAt, lastFailureAt, lastSuccessAt: undefined };
+    const state = catchUpState(createdAt, eve('22:30'), undefined);
     const night = { ...context, now: at('2026-01-14', '23:10') };
     const end = at('2026-01-15', '08:00');
     expect(catchUpDueAt(state, night)).toBe(end);
@@ -541,20 +547,19 @@ describe('catchUpDueAt', () => {
     expect(catchUpDueAt(success, { ...night, now: at('2026-01-15', '02:01') })).toBe(end);
   });
 
+  it('[TEL-36] [CL-TEL-12] [TEL-20] waits for the end of quiet hours when computed before them but due inside them', () => {
+    const state = catchUpState(eve('21:00'), eve('22:10'), undefined);
+    const beforeNight = { ...context, now: eve('22:15') };
+    expect(plusMinutes(eve('22:10'), CATCH_UP_MINUTES)).toBe(eve('23:10'));
+    expect(catchUpDueAt(state, beforeNight)).toBe(at('2026-01-15', '08:00'));
+  });
+
   it('[TEL-36] [CL-TEL-12] [TEL-20] waits for the end of quiet hours when it fell due just before they began', () => {
-    const atStart = { ...context, now: at('2026-01-14', '23:00') };
+    const atStart = { ...context, now: eve('23:00') };
     const end = at('2026-01-15', '08:00');
-    const succeededBefore = {
-      createdAt: at('2026-01-14', '21:00'),
-      lastFailureAt: at('2026-01-14', '22:00'),
-      lastSuccessAt: at('2026-01-14', '22:59'),
-    };
+    const succeededBefore = catchUpState(eve('21:00'), eve('22:00'), eve('22:59'));
     expect(catchUpDueAt(succeededBefore, atStart)).toBe(end);
-    const neverFailed = {
-      createdAt: at('2026-01-14', '22:58'),
-      lastFailureAt: undefined,
-      lastSuccessAt: undefined,
-    };
+    const neverFailed = catchUpState(eve('22:58'), undefined, undefined);
     expect(catchUpDueAt(neverFailed, atStart)).toBe(end);
   });
 });
