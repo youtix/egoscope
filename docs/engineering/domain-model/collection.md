@@ -141,7 +141,7 @@ What remains of a purged article so that a feed still offering it does not bring
 | `article_deleted_at` | timestamptz      | no   | —       | instant of the purge that deleted the article; the trace expires `collection.dedupTraceRetentionDays` later | —     | COL-34 |
 
 - **Unique and indexes:** `dedup_traces_link_uq` unique `(link_sha256)` — the trace test at every item; `dedup_traces_deleted_idx` `(article_deleted_at)` — the purge of expired traces.
-- **Deletion:** by the purge only; cascades to nothing.
+- **Deletion:** by the purge once expired, and by both erasers, which delete a trace that holds the SHA-256 digest of an erased article's cleaned link (§1.11); cascades to nothing.
 - **TypeScript:** `linkSha256: Uint8Array`; the expiry instant is derived.
 
 ### 1.7 Collection run (derived) — `CollectionRun`
@@ -179,7 +179,7 @@ The per-source part of a collection journal entry: result, plain-language reason
 
 - **Unique and indexes:** `collection_source_reads_uq` unique `(task_run_id, press_source_id)` — one read per source and run, and a resumed run never reads a source twice (COL-13, COL-15); `collection_source_reads_source_idx` `(press_source_id, read_at)` — the journal filtered by source and period (COL-49) and the "previous successful read" test of CL-COL-13.
 - **Deletion:** by the purge after `journal.retentionDays` (COL-50), or with its task run; cascades to nothing.
-- **TypeScript:** `type SourceReadResult = { outcome: 'success' } | { outcome: 'failure'; failureReason: SourceReadFailureReason }`; `type SourceRead = SourceReadResult & { pressSourceId: number; outletName: string; readAt: EpochMs; readAttempts: number; counters: CollectionCounters; uncollectedPeriod: { startAt: EpochMs; endAt: EpochMs } | null; permanentRedirectUrl: string | null; interruptionStartedAt: EpochMs | null }`, the counters being the same type as the run's `totals` (`src/lib/collection/collection-journal.ts`, where each object is `Readonly`).
+- **TypeScript:** `type SourceReadResult = { outcome: 'success' } | { outcome: 'failure'; failureReason: SourceReadFailureReason }`; `type SourceRead = SourceReadResult & { pressSourceId: number; outletName: string; readAt: EpochMs; readAttempts: number; counters: CollectionCounters; uncollectedPeriod: { startAt: EpochMs; endAt: EpochMs } | null; permanentRedirectUrl: string | null; interruptionStartedAt: EpochMs | null }`, the counters being the same type as the run's `totals` (`src/lib/collection/collection-journal.ts`, where each object is `Readonly` and `SourceReadFailureReason` is written `NonNullable<CollectionSourceReadRow['failureReason']>`, the same set).
 
 ### 1.9 Possible collection gap — `collection_gaps`
 
