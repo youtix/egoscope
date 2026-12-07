@@ -47,6 +47,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - Each source has a reference instant R: the later of its last successful read and its last reactivation.
   - Catch-up applies when the time since R exceeds the maximum age; the admitted age is then lengthened by the time since R, as COL-45 says: the maximum age plus the time since R, so the window starts where the read at R left it. With a 3-day maximum age and R six days ago, items up to 9 days old are admitted. Right after a reactivation R is the reactivation instant, so the ordinary maximum age applies (CA-COL-22).
+  - The time since R is measured once per run, at the run's start, with the maximum age in force then; the run stores R with the read (`catch_up_reference_at`), from which the journal gives the admitted age it applied (CL-COL-07). Not in the code on `main`: the collection run (CD-collection-run, issue #279) measures it so; the journal's read (`CatchUpRead` of `src/lib/collection/collection-journal.ts`) already does.
   - The gap test of COL-46 starts from R, so a deactivation period is never recorded as a possible gap.
   - The first collection run after a reactivation writes, in its entry for that source, « période non collectée (source désactivée) » with the deactivation and reactivation instants.
 - **Why:** deactivation is the owner's choice and is already reported as an uncollected period; catching it up or counting it as a gap would contradict COL-09.
