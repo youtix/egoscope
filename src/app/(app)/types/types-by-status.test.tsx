@@ -255,7 +255,7 @@ describe('TypesByStatus', () => {
   });
 
   it('[IHM-31] opens the exploration from "Explore new types", whatever the types', () => {
-    render(<TypesByStatus groups={groupsOf({})} />);
+    render(<TypesByStatus groups={groupsOf({ validated: [MEDIA_STORM] })} />);
 
     expect(screen.getByRole('link', { name: 'Explore new types' })).toHaveAttribute(
       'href',
