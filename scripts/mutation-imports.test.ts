@@ -403,6 +403,7 @@ describe('setupImports', () => {
       'vitest.database-guard.ts',
       'vitest.dom-setup.ts',
       'vitest.network-guard.ts',
+      'vitest.pinned-clock.ts',
       'vitest.stryker.config.ts',
     ]);
   });

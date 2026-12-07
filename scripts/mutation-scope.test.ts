@@ -42,7 +42,12 @@ describe('mutationTriggers', () => {
     expect(mutationTriggers([file], new Set())).toStrictEqual([]);
   });
 
-  it.each(['vitest.network-guard.ts', 'vitest.database-guard.ts', 'vitest.dom-setup.ts'])(
+  it.each([
+    'vitest.pinned-clock.ts',
+    'vitest.network-guard.ts',
+    'vitest.database-guard.ts',
+    'vitest.dom-setup.ts',
+  ])(
     'runs them after a change to %s, a setup file that a configuration of the run names',
     (file) => {
       expect(mutationTriggers([file], IMPORTED)).toStrictEqual([file]);
