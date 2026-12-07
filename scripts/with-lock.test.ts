@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { joinQueue, parseTicket } from './lock-queue';
 import { parseHolder, shouldLock, watchMode } from './with-lock';
 import {
   holdLikeOlderWrapper,
@@ -337,6 +338,21 @@ describe('with-lock', { timeout: 30_000 }, () => {
     expect(new Set(readdirSync(folder))).toStrictEqual(
       new Set([LOCK, 'egoscope-heavy-queue', 'other', 'started']),
     );
+  });
+
+  it('writes the time of each poll in its ticket, so a waiter keeps its ticket past the limit', () => {
+    const folder = lockFolder();
+    const own = { pid: process.pid, arrivedAt: 1000, slots: [LOCK], command: 'x', cwd: '/w' };
+    const place = joinQueue(folder, own, { frozenMs: 20_000, limitMs: 10_000 });
+    place.poll(1000);
+    const turn = place.poll(16_000);
+    const read = queueFiles(folder).map((name) =>
+      parseTicket(readFileSync(path.join(folder, QUEUE, name), 'utf8')),
+    );
+    expect({ stale: turn.stale, read }).toMatchObject({
+      stale: [],
+      read: [{ polls: 1, polledAt: 16_000 }],
+    });
   });
 
   it.each(
