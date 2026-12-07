@@ -81,6 +81,11 @@ gives no difference.
   implement.
 - Next.js 16.4 is newer than your training data: read the matching guide in
   `node_modules/next/dist/docs/` before writing Next.js code. Cache Components is enabled.
+- The client router shows the target of a Server Action's redirect inside the document of the
+  form: the server fetches that target itself, follows its redirects and drops its `Set-Cookie`.
+  An action whose next step needs the headers of a route handler, such as `Clear-Site-Data`, does
+  not redirect: it gives the form an address that the form loads as a new document
+  (`location.replace`), as the login action does with `reloadAt`.
 
 ## Time
 
