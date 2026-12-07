@@ -337,6 +337,27 @@ describe('setupImports', () => {
     ]);
   });
 
+  it('reads a string with a space as a whole, and leaves aside a name that leaves the repository or is absolute', () => {
+    const tree = treeWith({
+      'outside.ts': '',
+      'repository/stryker.config.ts': [
+        'export default {',
+        "  plugins: ['../outside.ts', 'scripts/../../outside.ts', '/scripts/rooted.ts'],",
+        "  tsconfigFile: 'setup files/spaced.json',",
+        '};',
+      ].join('\n'),
+      'repository/scripts/rooted.ts': '',
+      'repository/setup files/spaced.json': '{}',
+    });
+
+    // From the root, the folder of the configuration, `/scripts/rooted.ts` joins as
+    // `scripts/rooted.ts`, the repository-relative path of the file.
+    expect(setupImports(path.join(tree, 'repository'))).toStrictEqual([
+      'scripts/rooted.ts',
+      'setup files/spaced.json',
+    ]);
+  });
+
   it('leaves aside a named file that git ignores, so that every checkout counts the same files', () => {
     const root = treeWith({
       '.gitignore': 'reports/\n',
@@ -365,6 +386,7 @@ describe('setupImports', () => {
       'stryker.config.ts',
       'tsconfig.json',
       'vitest.config.ts',
+      'vitest.database-guard.ts',
       'vitest.dom-setup.ts',
       'vitest.network-guard.ts',
       'vitest.stryker.config.ts',

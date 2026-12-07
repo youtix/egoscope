@@ -253,6 +253,63 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
         STRYKER,
       ]);
     });
+
+    it.each([
+      [
+        'vitest.config.ts',
+        "export default { test: { setupFiles: ['./vitest.network-guard.ts'] } };\n",
+        'vitest.network-guard.ts',
+      ],
+      [
+        'stryker.config.ts',
+        "export default { plugins: ['./plugins/local.mjs'] };\n",
+        'plugins/local.mjs',
+      ],
+      [
+        'stryker.config.ts',
+        "export default { buildCommand: 'bun scripts/build.ts --quiet' };\n",
+        'scripts/build.ts',
+      ],
+    ])(
+      'runs them after a change that deletes a file that %s still names, which the next run cannot load',
+      (configuration, text, named) => {
+        const root = repositoryWith({ [configuration]: text, [named]: 'export {};\n' });
+        rmSync(path.join(root, named));
+
+        expect(gateLines(root)).toStrictEqual([
+          LOCAL_BASE,
+          `Mutation tests from scratch, because of ${named}.`,
+          STRYKER,
+        ]);
+      },
+    );
+
+    it('runs them after a change that renames a setup file that a configuration still names by its old path', () => {
+      const root = repositoryWith({
+        'vitest.config.ts':
+          "export default { test: { setupFiles: ['./vitest.network-guard.ts'] } };\n",
+        'vitest.network-guard.ts': 'export {};\n',
+      });
+      gitIn(root, 'mv', 'vitest.network-guard.ts', 'vitest.net-guard.ts');
+
+      expect(gateLines(root)).toStrictEqual([
+        LOCAL_BASE,
+        'Mutation tests from scratch, because of vitest.network-guard.ts.',
+        STRYKER,
+      ]);
+    });
+
+    it('does not run them after a change that deletes a file that no configuration names', () => {
+      const root = repositoryWith({
+        'vitest.config.ts':
+          "export default { test: { setupFiles: ['./vitest.network-guard.ts'] } };\n",
+        'vitest.network-guard.ts': 'export {};\n',
+        'scripts/unnamed.ts': 'export {};\n',
+      });
+      rmSync(path.join(root, 'scripts/unnamed.ts'));
+
+      expect(gateLines(root)).toStrictEqual([LOCAL_BASE, NOTHING]);
+    });
   });
 
   describe('for a pull request', () => {
