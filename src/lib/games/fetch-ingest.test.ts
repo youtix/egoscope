@@ -316,7 +316,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     });
   });
 
-  it("[STA-42] [STA-44] keeps the season's version through a manual refetch of one game, so that a player mapped before it gets his whole season", async () => {
+  it("[STA-42] [STA-44] keeps the season's version through a manual refetch of one of his games, so that a player mapped before it gets his whole season", async () => {
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);
     await lastSeasonBoxScores();
@@ -324,8 +324,12 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     clock.advance(MINUTE);
     await insertPlayer(db, { source: 'p02' });
     clock.advance(MINUTE);
-    const [first] = await linesOf(P01);
-    await refetch(first?.gameId ?? 0);
+    const [firstOfP02 = ''] = await sourceGamesOf('p02');
+    const [game] = await db
+      .select({ id: gameRows.id })
+      .from(gameRows)
+      .where(eq(gameRows.sourceGameRef, firstOfP02));
+    await refetch(game?.id ?? 0);
     await run();
     const kept = await boxScoreVersion();
     await lastSeasonBoxScores();
@@ -425,8 +429,9 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
         .select({ ref: mappingCandidates.sourcePlayerRef })
         .from(mappingCandidates)
         .innerJoin(statsSourceMappings, eq(statsSourceMappings.id, mappingCandidates.mappingId))
-        .where(eq(statsSourceMappings.playerId, P02)),
-    ).resolves.toStrictEqual([{ ref: 'p02' }]);
+        .where(eq(statsSourceMappings.playerId, P02))
+        .orderBy(asc(mappingCandidates.sourcePlayerRef)),
+    ).resolves.toStrictEqual([{ ref: 'p02' }, { ref: 'p03' }]);
   });
 
   it('[CL-JOU-03] [JOU-13] calls the team history hook for a player whose first game voids his entered change', async () => {

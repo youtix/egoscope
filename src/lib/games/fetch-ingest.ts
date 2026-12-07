@@ -13,6 +13,7 @@ import { STATS_SOURCE, storeDirectory } from './directory';
 import { casesChange, NO_CHANGE } from './fetch-changes';
 import { ingestSeasonGames } from './ingest';
 import { only } from './ingest-teams';
+import { seasonPlayers } from './line-reads';
 import { ingestLines } from './lines';
 import { establishedMappings, refreshPendingCandidates } from './mapping';
 import { applyPlayerRecord } from './player-records';
@@ -32,6 +33,7 @@ import type {
   ConditionalRead,
   DirectoryEntry,
   PlayerRecord,
+  PlayersRequest,
   SourceBoxScore,
   SourcePlayerId,
   SourceVersion,
@@ -153,6 +155,22 @@ async function playersWithLines(
   return rows.map((row) => row.playerId);
 }
 
+/**
+ * The players whose lines a manual refetch of one game stores: those whom a read of the
+ * season gave lines already, whose lines of that game it corrects (STA-44). A player not
+ * read yet, newly mapped for instance, gets his whole season at the next read of the file,
+ * which sends no version for him, never one game of it that would count him as read
+ * (STA-42, CL-STA-04).
+ */
+async function refetchedPlayers(tx: Transaction, request: PlayersRequest): Promise<PlayersRequest> {
+  const players = await seasonPlayers(tx, request);
+  const isRead = (ref: SourcePlayerId): boolean => {
+    const playerId = players.bySource.get(ref);
+    return playerId !== undefined && players.read.has(playerId);
+  };
+  return { ...request, players: request.players.filter((ref) => isRead(ref)) };
+}
+
 /** The lines that a unit stores: those of its game for a manual refetch of one game (STA-44), else all. */
 async function linesOf(
   tx: Transaction,
@@ -203,7 +221,7 @@ async function ingestSeasonLines(
 ): Promise<Result<Ingested, StoreRefusal>> {
   const before = await playersWithLines(tx, answer.season, []);
   const change = await ingestLines(tx, {
-    request: answer.request,
+    request: unit.gameId === null ? answer.request : await refetchedPlayers(tx, answer.request),
     lines: await linesOf(tx, unit, data),
     isManualRefetch: unit.isManualRefetch,
   });
