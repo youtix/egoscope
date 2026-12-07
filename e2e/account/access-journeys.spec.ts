@@ -24,6 +24,9 @@ const IDLE_LIMIT_MS = 31 * 24 * 3_600_000;
 // A draft that a device keeps between two sessions (IHM-11).
 const DRAFT = 'A pasted research text, not sent yet';
 const PHONE = { ...devices['Pixel 7'], colorScheme: 'dark' } as const;
+// The time of the first journey, whose six pages on five devices each log in once or more,
+// every page checked by the accessibility watch: three times Playwright's thirty seconds.
+const SIX_PAGES_JOURNEY_MS = 90_000;
 // The step of the login page that has a device erase its data (IHM-08), and the addresses of
 // the login page once a device has been told how its session ended, which anyone can write.
 const ERASE_STEP = '/log-in/erase';
@@ -145,6 +148,7 @@ test.describe('the account journeys', () => {
     baseURL,
     accessibility,
   }) => {
+    test.setTimeout(SIX_PAGES_JOURNEY_MS);
     const phoneContext = await browser.newContext({
       ...PHONE,
       ...(baseURL !== undefined && { baseURL }),

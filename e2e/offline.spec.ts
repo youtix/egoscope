@@ -143,11 +143,17 @@ test.describe('the app offline', () => {
         value: `forgotten-token.${cookie.value.split('.', 2)[1] ?? ''}`,
       }));
     expect(forgotten).toHaveLength(1);
-    await page.context().clearCookies({ name: SESSION_COOKIE });
-    await page.context().addCookies(forgotten);
 
-    await page.goto(PLAYERS);
-    await expect(page).toHaveURL(/\/log-in\?/u);
+    // The device's own reads that left before the token was forgotten, a reload of its
+    // copies or its contact with the server, may still bring back the open session's
+    // cookie, which every read renews: the token is forgotten again until the server
+    // refuses the session.
+    await expect(async () => {
+      await page.context().clearCookies({ name: SESSION_COOKIE });
+      await page.context().addCookies(forgotten);
+      await page.goto(PLAYERS);
+      await expect(page).toHaveURL(/\/log-in\?/u);
+    }).toPass();
     await page.context().setOffline(true);
     await page.goto(PLAYERS);
 

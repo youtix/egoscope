@@ -1,3 +1,4 @@
+import { io } from 'next/cache';
 import { unstable_rethrow } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
@@ -15,6 +16,8 @@ import type { ReactNode } from 'react';
  * none: the screen itself sends the device to the login page.
  */
 async function ownerTimeZone(): Promise<string | null> {
+  // The session check reads the clock: at the time of the request, never in a prerender.
+  await io();
   const session = await requireSession(paths.home());
   if (!session.ok) {
     return null;
