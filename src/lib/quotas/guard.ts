@@ -154,7 +154,8 @@ async function releaseAfterFailure(
  * (CL-TRV-11). A call that throws records nothing and takes its estimate back, and its
  * error goes on unchanged; a hold that a stopped function left is released by the next
  * guarded call of its role (CL-TRV-07). A limit not entered is counted, never defers
- * (CL-TRV-12).
+ * (CL-TRV-12). A service without a declared limit, the press feeds, is let through every
+ * time and opens neither a warning nor "quota reached" (TRV-05, TRV-06, CL-TRV-28).
  */
 export async function withQuota<S extends QuotaService, O extends OutcomeOf[S]>(
   db: OutsideTransaction,

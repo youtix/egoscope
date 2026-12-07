@@ -555,4 +555,28 @@ describe('the quota guard', { timeout: 60_000 }, () => {
     expect(await usage()).toMatchObject([{ key: REQUESTS_PER_DAY, used: 4 }]);
     expect(await holdsLeft()).toStrictEqual([]);
   });
+
+  it('[TRV-04] gives now as the instant of the press feeds, with nothing entered and with every stats-source limit reached', async () => {
+    const free = await nextAvailableAt(db, 'pressFeeds');
+    await enter(REQUESTS_PER_DAY, 1);
+    await enter('quotas.statsSource.megabytesPerDay', 1);
+    await guarded('statsSource', statsCall(1, 1_000_000), { priority: true });
+
+    expect([free, await nextAvailableAt(db, 'pressFeeds')]).toStrictEqual([START, START]);
+    expect(await nextAvailableAt(db, 'statsSource')).toBe(NEXT_UTC_DAY);
+  });
+
+  it('[TRV-04] lets the error of a press-feeds call that throws through and leaves no hold', async () => {
+    const failure = new CallFailure('The feed closed the connection.');
+
+    const pending = withQuota(
+      db,
+      { service: 'pressFeeds', estimate: { requests: 1 }, priority: false },
+      throwing(failure),
+    );
+
+    await expect(pending).rejects.toBe(failure);
+    expect(await holdsLeft()).toStrictEqual([]);
+    expect(await usage()).toStrictEqual([]);
+  });
 });

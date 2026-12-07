@@ -30,6 +30,15 @@ type Lot2Failure = Readonly<{ kind: string; retryAfterMs?: number | null }>;
 /** The outcome of a Lot 2 port with its call metadata `M`. */
 type Lot2Outcome<M> = Readonly<{ ok: true; call: M } | { ok: false; error: Lot2Failure; call: M }>;
 
+/** What a read of a press feed reports, which the outcome of that Lot 2 port carries. */
+type PressFeedsCallMetadata = Readonly<{ httpRequests: number; bytesReceived: number }>;
+
+/** The outcome of the press-feeds port, a Lot 2 port: its value, or its failure's kind. */
+type PressFeedsOutcome = Readonly<
+  | { ok: true; value: unknown; call: PressFeedsCallMetadata }
+  | { ok: false; error: Readonly<{ kind: string }>; call: PressFeedsCallMetadata }
+>;
+
 /** The outcome of each guarded service's port, which its reader reads. */
 export type OutcomeOf = Readonly<{
   statsSource: StatsSourceOutcome<unknown>;
@@ -37,6 +46,7 @@ export type OutcomeOf = Readonly<{
   groq: Lot2Outcome<ModelCallMetadata>;
   backupStorage: BackupStorageOutcome<unknown>;
   telegram: Lot2Outcome<TelegramCallMetadata>;
+  pressFeeds: PressFeedsOutcome;
 }>;
 
 /**
@@ -114,6 +124,13 @@ const READERS: Readers = {
     amounts: { messages: outcome.call.messages },
     resets: {},
     refusal: refusalOf(failureOf(outcome), at),
+  }),
+  // The requests of a read, each redirect included, and the bytes received, success or
+  // failure. No refusal: a feed declares no limit that a refusal could come before (TRV-06).
+  pressFeeds: ({ call }) => ({
+    amounts: { requests: call.httpRequests, bytes: call.bytesReceived },
+    resets: {},
+    refusal: null,
   }),
 };
 
