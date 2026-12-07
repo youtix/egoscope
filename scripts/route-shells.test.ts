@@ -56,7 +56,7 @@ describe('route shells stay thin', { timeout: 120_000 }, () => {
     const code = [
       "import type { Metadata } from 'next';",
       '',
-      "export const metadata: Metadata = { title: 'Probe' };",
+      "export const metadata: Metadata = { description: 'Probe' };",
       '',
       'export function generateStaticParams(): { id: string }[] {',
       "  return [{ id: 'one' }];",
@@ -74,7 +74,11 @@ describe('route shells stay thin', { timeout: 120_000 }, () => {
       'src/app/probe/not-found.tsx',
       "export const viewport = { colorScheme: 'dark' };\n",
     ],
-    ['loading.tsx', 'src/app/probe/loading.tsx', "export const metadata = { title: 'Probe' };\n"],
+    [
+      'loading.tsx',
+      'src/app/probe/loading.tsx',
+      "export const metadata = { description: 'Probe' };\n",
+    ],
   ])('rejects an export that Next.js does not read from %s', async (_kind, file, code) => {
     expect(await ruleIds(file, `${code}\n${page}`)).toContain('no-restricted-syntax');
   });
