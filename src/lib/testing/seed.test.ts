@@ -1,4 +1,4 @@
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -9,6 +9,7 @@ import {
   eventTypes,
   followedPlayers,
   imports,
+  installation,
 } from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -25,6 +26,8 @@ const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 const A = '188785e9f1';
 const B = 'd97933a0b4';
 const OWN_PROFILED_PLAYER = 'own-profiled-player';
+// The candidate types of the scoping that the reference data loads (TAX-15).
+const NINE_CANDIDATE_TYPES = 9;
 
 /**
  * A per-caller scenario of the test's own, which records the start and the end of its
@@ -146,6 +149,39 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(playerNames(db)).resolves.toStrictEqual(['Wystan Fairlow 188785e9f1']);
     await expect(db.select().from(backtestRequests)).resolves.toHaveLength(1);
+  });
+
+  it('decides under the seed lock whether an instance exists: of two identical seeds sent at once, one writes it and the other is refused', async () => {
+    const request = { scenarios: [OWN_PROFILED_PLAYER], instance: A };
+
+    const answers = await Promise.all([applySeed(db, request), applySeed(db, request)]);
+
+    expect(answers.filter((answer) => answer.ok)).toHaveLength(1);
+    expect(answers.filter((answer) => !answer.ok)).toStrictEqual([
+      {
+        ok: false,
+        error: { kind: 'instance_exists', instance: A, names: [OWN_PROFILED_PLAYER] },
+      },
+    ]);
+    await expect(playerNames(db)).resolves.toStrictEqual(['Wystan Fairlow 188785e9f1']);
+  });
+
+  it('[TAX-15] loads the reference data under a key, even for a seed that names no scenario: the installation row and the nine candidate types, proposed', async () => {
+    await expect(applySeed(db, { scenarios: [], instance: A })).resolves.toStrictEqual({
+      ok: true,
+      value: { applied: [], written: {} },
+    });
+
+    await expect(db.select().from(installation)).resolves.toStrictEqual([
+      { id: 1, firstStartedAt: new Date(AT) },
+    ]);
+    await expect(
+      db
+        .select({ status: eventTypes.status })
+        .from(eventTypes)
+        .where(eq(eventTypes.status, 'proposed')),
+    ).resolves.toHaveLength(NINE_CANDIDATE_TYPES);
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
   });
 
   it('names each refused instance once, in the order of its first appearance, an existing one named twice included', async () => {
