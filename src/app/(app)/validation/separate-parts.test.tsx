@@ -155,14 +155,17 @@ const MIXED = overallRow(
     trackedCase(8, { outcome: NOT_MEASURABLE, frozenForecast: null }),
     trackedCase(9, { outcome: NOT_MEASURABLE, frozenForecast: null, isCoOccurring: true }),
     ...casesOf(10, 4, (caseId) => trackedCase(caseId, { outcome: PENDING, isCoOccurring: true })),
-    trackedCase(14, { outcome: measured(-0.8), decisions: [{ effect: 'exit', decidedAt: AFTER }] }),
+    trackedCase(14, {
+      outcome: measured(-0.8),
+      decisions: [{ effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null }],
+    }),
     trackedCase(15, {
       outcome: measured(0.3, 'provisional'),
-      decisions: [{ effect: 'entry', decidedAt: AFTER }],
+      decisions: [{ effect: 'entry', decidedAt: AFTER, replacedGameStartAt: null }],
     }),
     trackedCase(16, {
       frozenForecast: null,
-      decisions: [{ effect: 'measured_game_change', decidedAt: AFTER }],
+      decisions: [{ effect: 'measured_game_change', decidedAt: AFTER, replacedGameStartAt: null }],
     }),
   ],
   [REGROUPING_EXIT],

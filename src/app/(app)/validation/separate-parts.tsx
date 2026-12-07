@@ -1,5 +1,5 @@
 import { DefinitionList, GlossaryTerm } from '@/lib/ui';
-import { formatCount, label, sentence } from '@/lib/wording';
+import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
 import { CaseSetFigures, DirectedGap, Group, termsShown } from './case-set-figures';
 
@@ -107,7 +107,7 @@ export function SeparateParts({
         <DefinitionList
           items={[
             {
-              term: sentence('tracking.leftTheCounts'),
+              term: valueLabel('PostTipOffDecisionEffect', 'exit'),
               details: (
                 <TouchedFigures touched={counts.exit} plainRange={isPlainTouchedRange(0)}>
                   <p className="text-sm">
@@ -119,13 +119,13 @@ export function SeparateParts({
               ),
             },
             {
-              term: sentence('tracking.enteredTheCounts'),
+              term: valueLabel('PostTipOffDecisionEffect', 'entry'),
               details: (
                 <TouchedFigures touched={counts.entry} plainRange={isPlainTouchedRange(1)} />
               ),
             },
             {
-              term: sentence('tracking.measuredGameChanged'),
+              term: valueLabel('PostTipOffDecisionEffect', 'measured_game_change'),
               details: (
                 <TouchedFigures
                   touched={counts.measuredGameChange}

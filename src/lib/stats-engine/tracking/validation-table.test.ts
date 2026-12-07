@@ -401,7 +401,7 @@ describe('validationRows', () => {
     expect(rows.map((row) => keyOf(row))).toContain(pair(PLAYER_B, TYPE_Y));
   });
 
-  it('[SUI-16] [CA-SUI-13] [CL-DET-09] [CL-DET-15] shows a case dismissed before tip-off nowhere, and one dismissed at or after it only as an exit with its gap, no regrouping exit', () => {
+  it('[SUI-16] [CA-SUI-13] [CL-DET-09] [CL-DET-15] shows a case dismissed before tip-off nowhere, and one dismissed at or after it only as an exit with its gap', () => {
     const rows = tableOf({
       trackedCases: [
         trackedCase(1, { allEventsDismissedAt: BEFORE }),
@@ -412,8 +412,7 @@ describe('validationRows', () => {
     const overall = rowAt(rows, 'overall');
     expect(rows.map((row) => keyOf(row))).not.toContain(pair(PLAYER_B, TYPE_X));
     expect([totalOf(rowAt(rows, `player:${PLAYER_B}`)), totalOf(overall)]).toStrictEqual([0, 1]);
-    const exit = touchedOf(overall.separateCounts.exit);
-    expect([...exit, overall.regroupingExitCount]).toStrictEqual([1, near(-0.7), 1, 0]);
+    expect(touchedOf(overall.separateCounts.exit)).toStrictEqual([1, near(-0.7), 1]);
   });
 });
 

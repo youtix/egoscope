@@ -3,7 +3,14 @@
 import { createElement, useId } from 'react';
 
 import { DefinitionList, GlossaryTerm, MeanGap } from '@/lib/ui';
-import { formatCount, formatExpectedCount, formatGap, formatShare, sentence } from '@/lib/wording';
+import {
+  formatCount,
+  formatExpectedCount,
+  formatGap,
+  formatShare,
+  sentence,
+  valueLabel,
+} from '@/lib/wording';
 
 import type {
   CaseSetValues,
@@ -112,18 +119,21 @@ function CategoryFigures({
     <DefinitionList
       items={[
         {
-          term: sentence('tracking.confirmedCategory'),
+          term: valueLabel('CaseCategory', 'confirmed'),
           details: againstChance(counts.confirmed, chance.confirmed),
         },
         {
-          term: sentence('tracking.refutedCategory'),
+          term: valueLabel('CaseCategory', 'refuted'),
           details: againstChance(counts.refuted, chance.refuted),
         },
         {
-          term: sentence('tracking.neutralCategory'),
+          term: valueLabel('CaseCategory', 'neutral'),
           details: againstChance(counts.neutral, chance.neutral),
         },
-        { term: sentence('tracking.noForecastCategory'), details: formatCount(counts.noForecast) },
+        {
+          term: valueLabel('CaseCategory', 'no_forecast'),
+          details: formatCount(counts.noForecast),
+        },
       ]}
     />
   );

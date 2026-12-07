@@ -17,6 +17,19 @@ export const VALUE_LABELS = {
     ['exploration', 'Exploration'],
     ['detection', 'Detection'],
   ],
+
+  // --- Automatic tracking and validation ------------------------------------------
+  CaseCategory: [
+    ['confirmed', 'Confirmed'],
+    ['refuted', 'Refuted'],
+    ['neutral', 'Neutral'],
+    ['no_forecast', 'No forecast'],
+  ],
+  PostTipOffDecisionEffect: [
+    ['exit', 'Left the counts'],
+    ['entry', 'Entered the counts'],
+    ['measured_game_change', 'Measured game changed'],
+  ],
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */

@@ -376,7 +376,10 @@ describe('ValidationRowBlock', () => {
 
   it('[IHM-15] [CL-IHM-26] defines the range at the first post-tip-off gap when no part above it shows one', async () => {
     const leftAfterTipOff = overallRow([
-      { ...trackedCase(1, -0.8), decisions: [{ effect: 'exit', decidedAt: AFTER }] },
+      {
+        ...trackedCase(1, -0.8),
+        decisions: [{ effect: 'exit', decidedAt: AFTER, replacedGameStartAt: null }],
+      },
     ]);
     await openRow(leftAfterTipOff, false);
 
