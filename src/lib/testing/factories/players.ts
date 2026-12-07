@@ -123,7 +123,6 @@ async function pauseAdded(db: Database, player: PlayerRow): Promise<PlayerRow> {
     changedAt: new Date(now()),
     fromStatus: 'active',
     toStatus: 'paused',
-    reason: null,
   });
   await db.transaction(async (tx) =>
     record(tx, { messageKey: 'player_paused', playerId: player.id }),
@@ -153,10 +152,9 @@ export async function insertUnmappedPlayer(
       .returning(),
     'the followed player written',
   );
-  await db.insert(statsSourceMappings).values({
-    playerId: added.id,
-    statsSource: 'sportsdataverse_espn',
-    status: 'to_establish',
-  });
+  // A mapping is to establish, with no reference and no date, until a search establishes it.
+  await db
+    .insert(statsSourceMappings)
+    .values({ playerId: added.id, statsSource: 'sportsdataverse_espn' });
   return status === 'paused' ? pauseAdded(db, added) : added;
 }
