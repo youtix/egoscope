@@ -139,6 +139,12 @@ describe('the single title of every document', { timeout: 120_000 }, () => {
       kind: 'generateMetadata',
     },
     {
+      name: 'a title in a branch of a conditional that generateMetadata returns written with satisfies',
+      file: PAGE,
+      code: page(GENERATED("return isShown ? ({ title: 'Players' } satisfies Metadata) : {};")),
+      kind: 'generateMetadata',
+    },
+    {
       name: 'a title that a generateMetadata arrow returns as its body',
       file: PAGE,
       code: page(
@@ -220,6 +226,24 @@ describe('the single title of every document', { timeout: 120_000 }, () => {
       'a title key of an object that is not metadata',
       PAGE,
       page("const header = { title: 'Players' };", '<h1>{header.title}</h1>'),
+    ],
+    [
+      'a title of an exported object that is not metadata',
+      VIEW,
+      `export const header = { title: 'Players' };\n\n${view('<h1>{header.title}</h1>')}`,
+    ],
+    [
+      'a title of a local object named metadata, which Next.js does not read',
+      VIEW,
+      `const metadata = { title: 'Players' };\n\n${view('<h1>{metadata.title}</h1>')}`,
+    ],
+    [
+      'a title that another function returns, declared or held by a constant',
+      PAGE,
+      page(
+        "function heading(): { title: string } {\n  return { title: 'Players' };\n}\n\nconst subtitle = (): { title: string } => ({ title: heading().title });",
+        '<h1>{subtitle().title}</h1>',
+      ),
     ],
     ['a title attribute', VIEW, view('<abbr title="Points per game">PPG</abbr>')],
   ])('allows %s', async (_kind, file, code) => {
