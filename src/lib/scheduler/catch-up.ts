@@ -1,7 +1,7 @@
 // The one catch-up run of a task whose occurrences the run check journaled as missed (TRV-31,
-// CL-TRV-08): whether it is still to start, and the occurrence it is due for. The run check
-// only journals; the code that starts every run starts it, the resumption of an interrupted
-// run included, from what is decided here.
+// CL-TRV-08): whether it is still to start, since when, and the occurrence it is due for. The
+// run check only journals; the code that starts every run starts it, the resumption of an
+// interrupted run included, from what is decided here.
 import { toEpochMs } from '@/lib/time';
 
 import { HOUR_MS } from './limits';
@@ -29,6 +29,28 @@ export const marginOf = (params: ParamReader): number =>
 
 const isAtOrAfter = (instant: EpochMs | null, from: number) => instant !== null && instant >= from;
 
+/** A missed occurrence that a catch-up run is still to stand for, and when it was missed. */
+type PendingMiss = Readonly<{ dueAt: EpochMs; missedAt: EpochMs }>;
+
+/** The last missed occurrence of `task` that its one catch-up run is still to stand for. */
+function pendingMiss(
+  task: ScheduledTask,
+  facts: CatchUpFacts,
+  params: ParamReader,
+): PendingMiss | null {
+  const miss = facts.lastMiss;
+  if (miss === null) {
+    return null;
+  }
+  // The journal entry caps the instant, should the margin have grown since.
+  const missedAt = toEpochMs(Math.min(miss.dueAt + marginOf(params), miss.journaledAt));
+  const isStarted = isAtOrAfter(facts.lastScheduledStartedAt, missedAt);
+  const isStoodFor =
+    isAtOrAfter(facts.lastSuccessStartedAt, miss.dueAt) ||
+    (task.readyGuard !== undefined && isAtOrAfter(facts.lastScheduledEndStartedAt, miss.dueAt));
+  return isStarted || isStoodFor ? null : { dueAt: miss.dueAt, missedAt };
+}
+
 /**
  * The last missed occurrence of `task` that its one catch-up run is still to stand for, or
  * null (TRV-31, CL-TRV-08): one is journaled, no scheduled run of the task has started since
@@ -42,17 +64,21 @@ export function pendingMissOf(
   facts: CatchUpFacts,
   params: ParamReader,
 ): EpochMs | null {
-  const miss = facts.lastMiss;
-  if (miss === null) {
-    return null;
-  }
-  // The journal entry caps the instant, should the margin have grown since.
-  const missedAt = Math.min(miss.dueAt + marginOf(params), miss.journaledAt);
-  const isStarted = isAtOrAfter(facts.lastScheduledStartedAt, missedAt);
-  const isStoodFor =
-    isAtOrAfter(facts.lastSuccessStartedAt, miss.dueAt) ||
-    (task.readyGuard !== undefined && isAtOrAfter(facts.lastScheduledEndStartedAt, miss.dueAt));
-  return isStarted || isStoodFor ? null : miss.dueAt;
+  return pendingMiss(task, facts, params)?.dueAt ?? null;
+}
+
+/**
+ * The moment from which the one catch-up run of `task` is due, at once, while it is still to
+ * start, or null: when its last missed occurrence became missed, at that occurrence plus the
+ * margin, or at its journal entry when earlier (TRV-31, CL-TRV-08). A run of the task that
+ * ended by then held the catch-up run back no more than it held back anything (TRV-28).
+ */
+export function catchUpDueSince(
+  task: ScheduledTask,
+  facts: CatchUpFacts,
+  params: ParamReader,
+): EpochMs | null {
+  return pendingMiss(task, facts, params)?.missedAt ?? null;
 }
 
 /**

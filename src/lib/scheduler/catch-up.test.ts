@@ -12,6 +12,7 @@ import type { CatchUpFacts } from './catch-up';
 import type { ScheduledTask } from './types';
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
+import type { TaskKey } from '@/lib/wake-plan';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const MINUTE = 60_000;
@@ -389,6 +390,84 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'incident_opened',
         'task_run_succeeded',
         'incident_closed',
+      ],
+    });
+  });
+
+  it('[TRV-28] [TRV-31] [CL-TRV-07] [CL-TRV-08] journals a catch-up run as postponed only when the run before it ended after its occurrence was missed', async () => {
+    const { execute } = await load();
+    const clock = fixedClock(nov(25, 5, 5));
+    onTestFinished(installFakeClock(clock));
+    // Three tasks at 04:00 in Paris, 03:00 UTC, whose occurrence of the 25th is missed at
+    // 05:00 UTC, the margin of two hours after it: its run failed at 03:01, then the owner's
+    // run, asked at 04:00, failed at 04:30, at 05:00 or at 05:01. Only the last one was still
+    // running once the catch-up run was due, and held it back until the pass of 05:05.
+    const ownerRunEnds: readonly (readonly [TaskKey, EpochMs])[] = [
+      ['purge', nov(25, 4, 30)],
+      ['backup', nov(25, 5)],
+      ['link-check', nov(25, 5, 1)],
+    ];
+    const failed = { result: 'failed', passId: PASS } as const;
+    const rows = ownerRunEnds.flatMap(([taskKey, endedAt]) => [
+      {
+        ...failed,
+        taskKey,
+        trigger: 'scheduled' as const,
+        dueAt: new Date(nov(25, 3)),
+        startedAt: new Date(nov(25, 3)),
+        finishedAt: new Date(nov(25, 3, 1)),
+      },
+      {
+        ...failed,
+        taskKey,
+        trigger: 'on_demand' as const,
+        dueAt: new Date(nov(25, 4)),
+        startedAt: new Date(nov(25, 4)),
+        finishedAt: new Date(endedAt),
+      },
+    ]);
+    await db.insert(taskRuns).values(rows);
+    await execute(
+      db,
+      ownerRunEnds.map(([key]): ScheduledTask => ({ ...purge, key })),
+    );
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    const heldBy = runs.find(
+      ({ taskKey, trigger }) => taskKey === 'link-check' && trigger === 'on_demand',
+    );
+    const keyed = (key: string) => (entry: (typeof entries)[number]) => entry.messageKey === key;
+    expect({
+      catchUps: runs.slice(rows.length).map(({ taskKey, trigger, dueAt, startedAt, result }) => ({
+        taskKey,
+        trigger,
+        dueAt,
+        startedAt,
+        result,
+      })),
+      missed: entries.filter(keyed('task_run_missed')).map(({ messageParams }) => messageParams),
+      postponed: entries
+        .filter(keyed('task_run_postponed'))
+        .map(({ messageParams, occurredAt, taskRunId }) => ({
+          messageParams,
+          occurredAt,
+          taskRunId,
+        })),
+    }).toStrictEqual({
+      catchUps: ownerRunEnds.map(([taskKey]) => ({
+        taskKey,
+        trigger: 'scheduled',
+        dueAt: new Date(nov(25, 3)),
+        startedAt: new Date(nov(25, 5, 5)),
+        result: 'succeeded',
+      })),
+      missed: ownerRunEnds.map(([task]) => ({ task, dueAt: nov(25, 3) })),
+      postponed: [
+        {
+          messageParams: { task: 'link-check' },
+          occurredAt: new Date(nov(25, 3)),
+          taskRunId: heldBy?.id,
+        },
       ],
     });
   });

@@ -4,7 +4,7 @@ import { toEpochMs } from '@/lib/time';
 
 import { catchUpOf } from './catch-up';
 import { scheduledDue } from './due';
-import { holdingBack, postpone } from './postponement';
+import { holdingBack, postponeScheduled } from './postponement';
 import { epochOf, isRunning, startRequested, startRun } from './runs';
 
 import type { DueContext } from './due';
@@ -54,8 +54,9 @@ function resumptionOf(turn: Turn, run: RunRow): RunStart {
 /**
  * The one scheduled run of the turn's task per pass, for its due occurrence or its catch-up
  * run (CL-TRV-08), a chained one in its parent's pass (TRV-26). The occurrence is journaled as
- * postponed when the task's last run ended after it came, in this pass or an earlier one, since
- * it waited for that run's end (TRV-28, CL-TRV-07).
+ * postponed when the task's last run ended after the run became due, at the occurrence or, for
+ * the catch-up run, once the occurrence was missed, since it waited for that run's end (TRV-28,
+ * CL-TRV-07).
  */
 async function startScheduled(turn: Turn): Promise<RunRow | null> {
   const { pass, task, state, context } = turn;
@@ -67,9 +68,7 @@ async function startScheduled(turn: Turn): Promise<RunRow | null> {
     return null;
   }
   pass.started.add(task.key);
-  if (state.latest !== null) {
-    await postpone(turn, due.dueAt, state.latest);
-  }
+  await postponeScheduled(turn, due.dueAt);
   const start: RunStart = {
     taskKey: task.key,
     trigger: 'scheduled',
@@ -85,8 +84,8 @@ async function startScheduled(turn: Turn): Promise<RunRow | null> {
  * (TRV-28): the one that runs; the resumption of an interrupted run (TRV-30), the catch-up run
  * included; the on-demand run that waited (CL-COL-20); or its scheduled run, its catch-up run
  * included (CL-TRV-08). An occurrence that has come is journaled as postponed whenever another
- * run of the task goes before it: one of the first three, or the run that ended after it came
- * (CL-TRV-07).
+ * run of the task goes before it: one of the first three, or the run that ended after the
+ * occurrence's run became due (CL-TRV-07).
  */
 export async function nextRun(turn: Turn): Promise<RunRow | null> {
   const { pass, state, context } = turn;
