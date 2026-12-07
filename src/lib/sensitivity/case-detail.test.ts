@@ -4,6 +4,7 @@ import {
   caseHistoryEntries,
   caseManualDecisions,
   caseReviewFlags,
+  cases,
   caseTriggeredCriteria,
   createTestDatabase,
   eventSources,
@@ -13,6 +14,7 @@ import {
   DATABASE_TEST_TIMEOUT_MS,
   insertEventType,
   insertHistoricalEvent,
+  insertPlayer,
   insertValidCase,
   MEDIA_STORM,
   playerWithEveryStatus,
@@ -367,6 +369,31 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(details[0]?.criteria.map(({ criterion }) => criterion)).toStrictEqual([
       'unusual_stakes',
     ]);
+  });
+
+  it('[SEN-06] [CL-SEN-06] counts no case of another followed player on the same game', async () => {
+    const lonely = present(world.profiled.cases[0]);
+    const measuredGameId = present(lonely.measuredGameId ?? undefined);
+    const teammate = await insertPlayer(db, { source: 'p05' });
+    const rumor = await insertEventType(db, { id: 'arena-rumor', name: 'Arena rumor' });
+    await db.insert(cases).values({
+      playerId: teammate.id,
+      eventTypeId: rumor.id,
+      origin: 'historical',
+      status: 'awaiting_game',
+      statusReason: 'statistics_pending',
+      referenceInstantOrigin: 'known_in_advance',
+      measuredGameId,
+      createdAt: new Date(AT),
+      computedAt: new Date(AT),
+    });
+
+    const detail = await getCase(db, lonely.id);
+
+    expect({
+      isCoOccurring: detail?.isCoOccurring,
+      types: detail?.coOccurringTypeIds,
+    }).toStrictEqual({ isCoOccurring: false, types: [] });
   });
 
   it('[IHM-25] answers null for a case that does not exist', async () => {

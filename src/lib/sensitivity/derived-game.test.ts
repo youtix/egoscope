@@ -1,7 +1,8 @@
 import { and, asc, eq, gte, or } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
+  boxScores,
   cases,
   createTestDatabase,
   events,
@@ -38,8 +39,35 @@ const BIRTHDAY_TIP_OFF = Date.UTC(2026, 9, 26, 23, 30);
 const HERONS = { teamId: 1, location: 'Harbor City', name: 'Herons', abbreviation: 'HCH' };
 const LYNX = { teamId: 2, location: 'Pine Valley', name: 'Lynx', abbreviation: 'PVL' };
 const COMETS = { teamId: 3, location: 'Redstone', name: 'Comets', abbreviation: 'RSC' };
-// His last game for the Lynx, the day before the trade.
+// His last game for the Lynx, the day before the trade, and the one before it, three days
+// earlier, a round of the league being played every three days.
 const DEPARTURE_DAY = '2025-11-02';
+const GAME_BEFORE_DEPARTURE_DAY = '2025-10-30';
+// The season of the birthday game, whose games birthdayOnNextGameDay stores: he goes back
+// to the Lynx there in one of the tests.
+const RETURN_SEASON = '2026-27';
+// A line of a game he played, 30 minutes on court.
+const PLAYED_LINE = {
+  sourcePlayerRef: 'p02',
+  status: 'complete',
+  minutes: 30,
+  seconds: 0,
+  hasRoundedMinutes: false,
+  points: 12,
+  fieldGoalsMade: 5,
+  fieldGoalsAttempted: 11,
+  threePointersMade: 1,
+  freeThrowsMade: 1,
+  freeThrowsAttempted: 2,
+  offensiveRebounds: 1,
+  defensiveRebounds: 4,
+  assists: 3,
+  steals: 1,
+  blocks: 0,
+  turnovers: 2,
+  personalFouls: 2,
+  ejected: false,
+} as const;
 
 /** `value`, which the test expects to be there. */
 function present<T>(value: T | undefined): T {
@@ -115,6 +143,34 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       })
       .returning();
     return { caseId, eventId: present(event).id };
+  }
+
+  /** The event derived at his first meeting with the Lynx after the trade, which an earlier test writes. */
+  async function derivedAtReunion(): Promise<Derived> {
+    const reunion = await meetingOf('3', '2');
+    const [event] = await db
+      .select({ caseId: events.caseId, eventId: events.id })
+      .from(events)
+      .where(and(eq(events.playerId, tradedId), eq(events.derivedGameId, reunion.id)));
+    const { caseId, eventId } = present(event);
+    return { caseId: present(caseId ?? undefined), eventId };
+  }
+
+  /** The games that the Lynx, the league's team 2, play. */
+  async function gamesOfTheLynx() {
+    const lynx = await teamOf('2');
+    return or(eq(games.homeTeamId, lynx), eq(games.awayTeamId, lynx));
+  }
+
+  /** His line of his last game for the Lynx, the day before the trade. */
+  async function departureLine() {
+    const ofTheLynx = await gamesOfTheLynx();
+    const [row] = await db
+      .select({ line: boxScores })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(and(eq(boxScores.playerId, tradedId), eq(games.gameDayOn, DEPARTURE_DAY), ofTheLynx));
+    return present(row).line;
   }
 
   /** The derived game of the event of `derived`, as its case's detail reads it. */
@@ -199,19 +255,14 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CL-VUE-15] names no former team while its name that season is not stored, and gives the day of his last game for it', async () => {
-    const reunion = await meetingOf('3', '2');
-    const [event] = await db
-      .select({ caseId: events.caseId, eventId: events.id })
-      .from(events)
-      .where(and(eq(events.playerId, tradedId), eq(events.derivedGameId, reunion.id)));
-    const { caseId, eventId } = present(event);
+    const reunion = await derivedAtReunion();
     const lynx = await teamOf('2');
     const [name] = await db
       .delete(teamSeasons)
       .where(and(eq(teamSeasons.teamId, lynx), eq(teamSeasons.season, TRADE_SEASON)))
       .returning();
 
-    const derived = await derivedGameOf({ caseId: present(caseId ?? undefined), eventId });
+    const derived = await derivedGameOf(reunion);
 
     expect(derived).toMatchObject({
       teams: null,
@@ -229,5 +280,63 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     expect(derived.map((game) => game?.basis)).toStrictEqual([null, null]);
+  });
+
+  it('[CL-VUE-15] [CL-TAX-18] dates his departure by the last game he played for the former team, not by a later game of it that he missed', async () => {
+    const missed = await departureLine();
+    await db.delete(boxScores).where(eq(boxScores.id, missed.id));
+    onTestFinished(async () => {
+      await insertBoxScores(db, { playerId: tradedId, source: 'p02', season: TRADE_SEASON });
+    });
+
+    const derived = await derivedGameOf(await derivedAtReunion());
+
+    expect(derived?.basis).toStrictEqual({
+      kind: 'former_team',
+      formerTeam: LYNX,
+      departureDay: GAME_BEFORE_DEPARTURE_DAY,
+    });
+  });
+
+  it('[CL-VUE-15] dates his departure in the stint the meeting follows, not by a game he plays for the former team after it', async () => {
+    const { statsSource, fetchedAt } = await departureLine();
+    const lynx = await teamOf('2');
+    const ofTheLynx = await gamesOfTheLynx();
+    const [comeback] = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(and(eq(games.season, RETURN_SEASON), eq(games.status, 'final'), ofTheLynx))
+      .orderBy(asc(games.scheduledStartAt));
+    const [line] = await db
+      .insert(boxScores)
+      .values({
+        ...PLAYED_LINE,
+        playerId: tradedId,
+        gameId: present(comeback).id,
+        statsSource,
+        teamId: lynx,
+        fetchedAt,
+      })
+      .returning({ id: boxScores.id });
+    onTestFinished(async () => {
+      await db.delete(boxScores).where(eq(boxScores.id, present(line).id));
+    });
+
+    const derived = await derivedGameOf(await derivedAtReunion());
+
+    expect(derived?.basis).toStrictEqual({
+      kind: 'former_team',
+      formerTeam: LYNX,
+      departureDay: DEPARTURE_DAY,
+    });
+  });
+
+  it('[CL-VUE-15] reads the derived games of the events of its own case alone', async () => {
+    const derived = await derivedGamesOf(db, birthday.tracked.id);
+
+    expect({ size: derived.size, hasItsEvent: derived.has(birthday.event.id) }).toStrictEqual({
+      size: 1,
+      hasItsEvent: true,
+    });
   });
 });

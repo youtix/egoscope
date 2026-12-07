@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { Badge } from '@/lib/ui';
+import { Badge, GlossaryTerm } from '@/lib/ui';
 import { formatCount, formatDecimal, label, sentence } from '@/lib/wording';
 
 import { Facts, NamedCard } from './case-block-facts';
@@ -115,14 +115,22 @@ function valuesOf(
   }
 }
 
-/** A criterion met: its condition, flagged or calculated, then the values that triggered it. */
+/**
+ * A criterion met: its name, "Co-occurring" as the glossary term that opens its definition
+ * (IHM-15), its condition, flagged or calculated, then the values that triggered it.
+ */
 function criterionFact(criterion: CaseCriterion, coOccurringTypes: readonly string[]): Fact {
   const condition =
     criterion.condition === null ? [] : [label('CriterionCondition', criterion.condition)];
   const lines = [...condition, ...valuesOf(criterion, coOccurringTypes)];
   return {
     key: [criterion.criterion, ...condition].join('-'),
-    term: label('DoubtfulCaseCriterion', criterion.criterion),
+    term:
+      criterion.criterion === 'co_occurring' ? (
+        <GlossaryTerm term="coOccurringCase" />
+      ) : (
+        label('DoubtfulCaseCriterion', criterion.criterion)
+      ),
     details: lines.map((line) => <span key={line}>{line}</span>),
   };
 }
@@ -178,7 +186,7 @@ export function CaseFlags({
       : []),
     ...(detail.isCoOccurring ? [sentence('sensitivity.coOccurringMention')] : []),
   ];
-  const flags = new Set(detail.reviewFlags.map(({ flag }) => label('ReviewFlag', flag)));
+  const flags = detail.reviewFlags.map(({ flag }) => label('ReviewFlag', flag));
   const badges = [...flags, ...mentions];
   return (
     <NamedCard title={sentence('sensitivity.flaggedForReview')}>

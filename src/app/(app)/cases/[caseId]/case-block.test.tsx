@@ -1,6 +1,6 @@
 import { render, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,7 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertDetectedEvent,
+  insertEventType,
   insertValidCase,
   playerWithEveryStatus,
   profiledPlayer,
@@ -55,6 +56,8 @@ const REFERENCE_AT = new Date(Date.UTC(2025, 0, 14, 8));
 const TIP_OFF = new Date(Date.UTC(2025, 0, 15, 0, 30));
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const SOURCE_URL = 'https://news.example.com/2025/01/14/storm';
+// A type that the co-occurring criterion of the excluded case recorded, withdrawn since.
+const WITHDRAWN_TYPE = 'locker-room-rift';
 const EJECTIONS =
   'The stats source does not report ejections, so an ejection is flagged only if you notice it.';
 
@@ -208,10 +211,17 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return row;
   }
 
-  /** The criteria of every shape, beside the flagged stakes of the excluded case (SEN-11 to SEN-15, SEN-06). */
+  /** The criteria of the excluded case beside its flagged stakes (SEN-11 to SEN-15, SEN-06), and a shifted case. */
   async function writeCriteria(): Promise<void> {
-    const [second, third, fourth] = world.profiled.cases.slice(1, 4).map(({ id }) => id);
+    const shifted = present(world.profiled.cases[3]).id;
     const excluded = world.excluded.id;
+    await insertEventType(db, {
+      id: WITHDRAWN_TYPE,
+      name: 'Locker room rift',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'entered',
+      withdrawalReason: 'Too rare to measure.',
+    });
     await db.insert(caseTriggeredCriteria).values([
       {
         caseId: excluded,
@@ -244,40 +254,19 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       {
         caseId: excluded,
         criterion: 'co_occurring',
-        triggeringValues: { coOccurringTypeIds: [BIRTHDAY, 'withdrawn-long-ago'] },
+        triggeringValues: { coOccurringTypeIds: [BIRTHDAY, WITHDRAWN_TYPE, 'no-longer-a-type'] },
       },
       { caseId: excluded, criterion: 'manual', triggeringValues: {} },
-      {
-        caseId: present(second),
-        criterion: 'unusual_stakes',
-        condition: 'calculated',
-        triggeringValues: { phase: 'playoffs', isEliminationGame: true },
-      },
-      {
-        caseId: present(third),
-        criterion: 'unusual_stakes',
-        condition: 'calculated',
-        triggeringValues: { phase: 'playoffs', isEliminationGame: null },
-      },
-      {
-        caseId: present(third),
-        criterion: 'opponent_strength',
-        triggeringValues: { wins: 1, losses: 1, isPreviousSeason: true },
-      },
     ]);
-    await db
-      .update(cases)
-      .set({ opponentStrengthNotEvaluable: true, stakesNotEvaluable: true })
-      .where(eq(cases.id, present(second)));
-    // The world's cases have no opponent record to evaluate, which these two now have.
+    // The world's cases have no opponent record to evaluate, which the excluded one now has.
     await db
       .update(cases)
       .set({ opponentStrengthNotEvaluable: false })
-      .where(inArray(cases.id, [excluded, present(third)]));
+      .where(eq(cases.id, excluded));
     await db
       .update(cases)
       .set({ referenceInstantOrigin: 'uncertain_precedence_shift' })
-      .where(eq(cases.id, present(fourth)));
+      .where(eq(cases.id, shifted));
   }
 
   /** A detected event of the case shifted for an uncertain precedence, dated by its instant, now (SEN-44). */
@@ -427,25 +416,27 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ],
       ['Unusual stakes', 'CalculatedA play-in game'],
       ['Opponent strength', "The opponent's record this season: 52 wins, 18 losses"],
-      ['Co-occurring', "Same game as a case of Player's birthday"],
+      [
+        'Co-occurring',
+        "Same game as a case of Player's birthdaySame game as a case of Locker room rift",
+      ],
       ['Excluded by you', ''],
     ]);
   });
 
-  it('[SEN-14] [SEN-15] writes a playoff game by whether it eliminates a team, the previous season record, and the criteria not evaluable', async () => {
-    const [second, third] = world.profiled.cases.slice(1, 3).map(({ id }) => id);
-    const elimination = partOf(await openCase(present(second)), 'Criteria met');
-    const previousSeason = partOf(await openCase(present(third)), 'Criteria met');
+  it('[SEN-11] [SEN-06] [CL-SEN-29] keeps the types its co-occurring criterion recorded, one withdrawn since, while its flags give the types on its game now', async () => {
+    const view = await openCase(world.excluded.id);
+    const criteria = partOf(view, 'Criteria met');
+    const flags = partOf(view, 'Flagged for review');
 
-    expect(factsOf(elimination)).toStrictEqual([
-      ['Unusual stakes', 'CalculatedA playoff game that eliminates one of the two teams'],
-      ['Opponent strength', 'Not evaluable'],
-      ['Unusual stakes', 'Not evaluable'],
+    expect(factsNamed(criteria, ['Co-occurring'])).toStrictEqual([
+      [
+        'Co-occurring',
+        "Same game as a case of Player's birthdaySame game as a case of Locker room rift",
+      ],
     ]);
-    expect(factsOf(previousSeason)).toStrictEqual([
-      ['Unusual stakes', 'CalculatedA playoff game'],
-      ['Opponent strength', "The opponent's final record last season: 1 win, 1 loss"],
-    ]);
+    expect(within(flags).getByText("Same game as a case of Player's birthday")).toBeVisible();
+    expect(within(flags).queryByText(/Locker room rift/u)).not.toBeInTheDocument();
   });
 
   it('[SEN-16] [CL-SEN-11] [CL-SEN-12] shows the review flags, and beside them that the source reports no ejections', async () => {
@@ -468,7 +459,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(factsNamed(partOf(shifted, 'Case'), ['Reference instant'])[0]?.[1]).toMatch(
       /Uncertain precedence$/u,
     );
-    expect(itemsOf(plain)).toStrictEqual([]);
+    expect(within(plain).queryByRole('list')).not.toBeInTheDocument();
     expect(within(plain).getByText(EJECTIONS)).toBeVisible();
   });
 
