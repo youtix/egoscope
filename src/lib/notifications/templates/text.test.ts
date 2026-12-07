@@ -109,6 +109,27 @@ describe('the pieces of a message', () => {
     );
   });
 
+  it("[TEL-04] [CL-TEL-03] dates an approximately dated source by its day in the owner's zone, not its UTC day", () => {
+    // COL-21 stores a date-only publication of 16 November by a New York outlet as the end of
+    // that day in New York: Tuesday 17 November 2026, 04:59 UTC.
+    const approximate: EventDesignation = {
+      origin: 'detected',
+      typeName: 'Public humiliation',
+      source: {
+        outletName: 'A national outlet',
+        publishedAt: utc(17, 4, 59),
+        precision: 'approximate',
+      },
+    };
+
+    expect(designation(approximate, LOS_ANGELES)).toBe(
+      'Public humiliation, reported by A national outlet on Monday 16 November 2026',
+    );
+    expect(designation(approximate, PARIS)).toBe(
+      'Public humiliation, reported by A national outlet on Tuesday 17 November 2026',
+    );
+  });
+
   it('[TEL-21] adds the reason of an urgent message, and nothing to another', () => {
     expect([urgentLine(true), urgentLine(false)]).toStrictEqual([
       'The game starts before your quiet hours end.',

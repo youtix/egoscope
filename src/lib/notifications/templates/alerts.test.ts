@@ -107,11 +107,11 @@ const profileLines = (profile: MessageProfile): readonly string[] =>
 /** The lines of an alert whose one section is under the case threshold. */
 const belowThreshold = (values: AlertSection['values']): readonly string[] =>
   linesOf(alertMessage({ ...ALERT, sections: [{ ...SECTION, values }] }, PARIS));
-/** What an update says changed, between its title and its status. */
 /** The lines of the alert after its caveats, with only the given flags of TEL-11 set. */
 const flagLines = (
   flags: Pick<AlertData, 'isLate' | 'typeNotCovered' | 'complementaryRequest'>,
 ): readonly string[] => linesOf(alertMessage({ ...ALERT, ...flags }, PARIS)).slice(8);
+/** What an update says changed, between its title and its status. */
 const changed = (change: AlertUpdateData['change']): readonly string[] =>
   linesOf(alertUpdate({ ...UPDATE, change }, PARIS)).slice(1, -2);
 
