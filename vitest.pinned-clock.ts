@@ -6,6 +6,9 @@
 // `systemClock`, and PGlite's SQL `now()`, which reads the global `Date.now` at each
 // call. Everything else of `Date` stays the native one: `Date.UTC`, `Date.parse`,
 // `new Date(ms)`, `Date.prototype`, and `instanceof Date` for dates made either way.
+// The pin stops at the global `Date`: an `Intl.DateTimeFormat` that formats without a
+// date, and a child process that a test starts, read the machine's clock, and a date's
+// `constructor` is the native `Date`, not the global one. No test relies on any of them.
 // The zone is pinned beside it, in `test.env` of vitest.config.ts. Every Vitest project
 // loads this file first (vitest.config.ts).
 

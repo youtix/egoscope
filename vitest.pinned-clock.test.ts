@@ -1,7 +1,7 @@
 // Proves that the pinned clock, which vitest.config.ts loads first in both projects, starts
 // each test file at PINNED_EPOCH and runs from there, through `Date`, `now()`, fake
 // timers and PGlite's SQL `now()`, without ever going back; that it leaves the rest of
-// `Date` native; that the zone of the suite is pinned; and that a second load of the
+// `Date` native, and its subclasses working; that the zone of the suite is pinned; and that a second load of the
 // file changes nothing. The file runs well within an hour, so that every instant it
 // reads lies in the epoch's hour.
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -70,6 +70,13 @@ describe('the pinned clock', () => {
     expect(Date().slice(0, DAY_IN_ZONE_LENGTH)).toBe(EPOCH_DAY_IN_ZONE);
   });
 
+  it('counts from the start of the test file, which came after the start of the process', () => {
+    const processUptimeMs = performance.now();
+    const at = read();
+
+    expect(at - PINNED_EPOCH).toBeLessThan(Math.floor(processUptimeMs));
+  });
+
   it('runs at real speed from the epoch, for Date.now() and new Date() alike', async () => {
     const first = read();
     await sleep(PAUSE_MS);
@@ -120,6 +127,31 @@ describe('the pinned clock', () => {
     expect(new Date()).toBeInstanceOf(native);
     expect(nativeMade).toBeInstanceOf(Date);
     expect(nativeMade).toStrictEqual(new Date(DRAFT_DAY));
+  });
+
+  it('makes a subclass of Date build its own instances, on the pinned clock', () => {
+    class LaterDate extends Date {}
+    const made = new LaterDate();
+
+    expect(made).toBeInstanceOf(LaterDate);
+    expect(hourOfDate(made)).toBe(EPOCH_HOUR);
+  });
+
+  it('keeps the pinned clock running at real speed beneath fake timers, which fake performance.now too', () => {
+    const before = read();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const atStart = vi.getRealSystemTime();
+    vi.advanceTimersByTime(DAY_MS);
+    const afterDay = vi.getRealSystemTime();
+    vi.useRealTimers();
+
+    expect(atStart).toBeGreaterThanOrEqual(before);
+    expect(afterDay).toBeGreaterThanOrEqual(atStart);
+    expect(hourOf(afterDay)).toBe(EPOCH_HOUR);
+    expect(read()).toBeGreaterThanOrEqual(afterDay);
   });
 
   it('starts fake timers from the pinned clock, and runs on it again once they end', () => {

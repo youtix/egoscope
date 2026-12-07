@@ -105,7 +105,8 @@ gives no difference.
   client code reads the device's zone, with `deviceTimeZone()`; lint refuses it in a server-only
   module, a module that starts with `'use server'` and a route handler (`route.ts`).
 - A test's result never depends on the date, the time of day or the time zone of the machine.
-  The unit suite runs on a pinned clock and zone (`vitest.pinned-clock.ts`): the pinned instant
+  The unit suite runs on a pinned clock (`vitest.pinned-clock.ts`) and zone (`test.env` of
+  `vitest.config.ts`): the pinned instant
   is later than every date that a test needs in the past and only ever moves forward, and no
   test relies on it being a particular date. A test that compares with a date installs its own
   clock at an instant derived from its constants, with `fixedClock` and `installFakeClock`, sets
