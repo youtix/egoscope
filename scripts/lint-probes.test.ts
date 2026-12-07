@@ -3,17 +3,20 @@
 // settings, and it holds every declaration that reaches past its own file in the program of
 // the whole copy of src/, those of the packages that src/ imports included. So a probe sees
 // the same global types as a real file at its path.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createProbes, PROBE_PATHS, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const ROOT = path.join(import.meta.dirname, '..');
-// A file of the copied src/ that a caller lints itself, as eslint-format-rule.test.ts does.
+// A file of the copied src/ that a caller lints itself, as eslint-format-rule.test.ts does. It
+// imports nothing and no probe file imports it: only a program that has it as a root holds it.
 const OWN_FILE = 'src/lib/wording/numbers.ts';
+// A global that a file of src/ may declare, as an augmentation of Intl would.
+const GLOBAL_DECLARATION = '\ndeclare global {\n  const probeGlobal: string;\n}\n';
 // What the probe project holds beside the copy of src/ and the probe files.
 const SETTINGS = new Set(['package.json', 'tsconfig.json', 'tsconfig.project.json']);
 // The one root of the probe project's program that the program of the whole copy lacks.
@@ -24,7 +27,11 @@ const NEXT_GLOBALS = 'node_modules/next/types/global.d.ts';
 // The compiler options that hold an absolute path, which differs from one folder to the other.
 const PATH_OPTIONS = new Set(['configFilePath', 'pathsBasePath', 'tsBuildInfoFile']);
 
-const { project, lint, remove } = createProbes([OWN_FILE]);
+// The setup of nine of the eleven files that use the harness: no own files. Own files only add
+// roots, so this program is the one that may lack a global of the whole copy.
+const { project, lint, remove } = createProbes();
+// The setup of eslint-format-rule.test.ts, whose own file joins the roots.
+const withOwnFile = createProbes([OWN_FILE]);
 
 /** The parsed tsconfig.json at `file`, extends followed, as the TypeScript project service reads it. */
 function parse(file: string): ts.ParsedCommandLine | undefined {
@@ -38,9 +45,9 @@ function parse(file: string): ts.ParsedCommandLine | undefined {
   );
 }
 
-/** The roots of the program of `config`, relative to the probe project. */
-function rootsOf(config: ts.ParsedCommandLine | undefined): readonly string[] {
-  return config?.fileNames.map((file) => path.relative(project, file)) ?? [];
+/** The roots of the program of `config`, relative to the probe project `folder`. */
+function rootsOf(config: ts.ParsedCommandLine | undefined, folder = project): readonly string[] {
+  return config?.fileNames.map((file) => path.relative(folder, file)) ?? [];
 }
 
 /** `options` without those that hold an absolute path. */
@@ -57,13 +64,13 @@ function filesBelow(folder: string): readonly string[] {
 }
 
 /**
- * Whether the probe project wrote `file`: the project has no file at that path, or another
- * one, as a probe file that takes the place of a file of src/ is.
+ * Whether the probe project `folder` wrote `file`: the project has no file at that path, or
+ * another one, as a probe file that takes the place of a file of src/ is.
  */
-function wasWritten(file: string): boolean {
+function wasWritten(folder: string, file: string): boolean {
   const own = path.join(ROOT, file);
   return (
-    !existsSync(own) || readFileSync(own, 'utf8') !== readFileSync(path.join(project, file), 'utf8')
+    !existsSync(own) || readFileSync(own, 'utf8') !== readFileSync(path.join(folder, file), 'utf8')
   );
 }
 
@@ -94,17 +101,23 @@ function reachOfText(file: string, text: string): readonly string[] {
   return reachPastFile(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, kind));
 }
 
-/** A file of a program, relative to the probe project, or from `node_modules/` for a package's. */
-function shortName(file: string): string {
+/**
+ * A file of a program, relative to the probe project `folder`, or from `node_modules/` for a
+ * package's.
+ */
+function shortName(folder: string, file: string): string {
   const packages = file.indexOf('/node_modules/');
-  return packages === -1 ? path.relative(project, file) : file.slice(packages + 1);
+  return packages === -1 ? path.relative(folder, file) : file.slice(packages + 1);
 }
 
 /**
  * The files of the program of `config` that reach past their own file, the declaration files
  * of the default libraries and of the packages included.
  */
-function filesReachingPast(config: ts.ParsedCommandLine | undefined): ReadonlySet<string> {
+function filesReachingPast(
+  config: ts.ParsedCommandLine | undefined,
+  folder = project,
+): ReadonlySet<string> {
   const program = ts.createProgram({
     rootNames: config?.fileNames ?? [],
     options: config?.options ?? {},
@@ -113,26 +126,46 @@ function filesReachingPast(config: ts.ParsedCommandLine | undefined): ReadonlySe
     program
       .getSourceFiles()
       .filter((source) => reachPastFile(source).length > 0)
-      .map((source) => shortName(source.fileName)),
+      .map((source) => shortName(folder, source.fileName)),
   );
 }
 
+/**
+ * The files that reach past their own file in the program of the whole copy of src/ of the
+ * probe project `folder`, and that its probe program lacks.
+ */
+function missingFromProbes(folder: string): readonly string[] {
+  const whole = [...filesReachingPast(parse(path.join(folder, 'tsconfig.project.json')), folder)];
+  const probe = filesReachingPast(parse(path.join(folder, 'tsconfig.json')), folder);
+  return whole.filter((file) => !probe.has(file));
+}
+
 describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () => {
-  afterAll(remove);
+  afterAll(() => {
+    remove();
+    withOwnFile.remove();
+  });
 
   const config = parse(path.join(project, 'tsconfig.json'));
   const whole = parse(path.join(project, 'tsconfig.project.json'));
 
-  it("roots the program in the files that the probe project writes and the caller's own files, nothing else", () => {
-    const written = filesBelow(project).filter(
-      (file) => !file.startsWith('node_modules/') && !SETTINGS.has(file) && wasWritten(file),
-    );
-    const roots = rootsOf(config);
+  it.each([
+    ['no own file', project, []],
+    ['an own file', withOwnFile.project, [OWN_FILE]],
+  ])(
+    "roots the program in the files that the probe project writes and the caller's own files, nothing else, with %s",
+    (_setup, folder, ownFiles) => {
+      const written = filesBelow(folder).filter(
+        (file) =>
+          !file.startsWith('node_modules/') && !SETTINGS.has(file) && wasWritten(folder, file),
+      );
+      const roots = rootsOf(parse(path.join(folder, 'tsconfig.json')), folder);
 
-    expect(written).toContain(GLOBALS_ROOT);
-    expect(roots).toHaveLength(written.length + 1);
-    expect(new Set(roots)).toStrictEqual(new Set([...written, OWN_FILE]));
-  });
+      expect(written).toContain(GLOBALS_ROOT);
+      expect(roots).toHaveLength(written.length + ownFiles.length);
+      expect(new Set(roots)).toStrictEqual(new Set([...written, ...ownFiles]));
+    },
+  );
 
   it("keeps the project's compiler options, through extends", () => {
     const own = parse(path.join(ROOT, 'tsconfig.json'));
@@ -152,6 +185,17 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
     expect(wholeFiles).toContain(NEXT_GLOBALS);
     expect([...wholeFiles].filter((file) => !probeFiles.has(file))).toStrictEqual([]);
     expect(probeFiles).toStrictEqual(wholeFiles);
+  });
+
+  it('names a file of src/ that declares a global outside the probe program of most callers', () => {
+    const broken = createProbes([OWN_FILE]);
+    onTestFinished(broken.remove);
+    appendFileSync(path.join(broken.project, OWN_FILE), GLOBAL_DECLARATION);
+
+    const text = readFileSync(path.join(broken.project, OWN_FILE), 'utf8');
+
+    expect(reachOfText(OWN_FILE, text)).toStrictEqual(['declare global']);
+    expect(missingFromProbes(broken.project)).toStrictEqual([OWN_FILE]);
   });
 
   it('gives a probe the globals of the packages that src/ imports, as a real file sees them', async () => {
