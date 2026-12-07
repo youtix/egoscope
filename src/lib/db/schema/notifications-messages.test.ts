@@ -466,7 +466,7 @@ describe('the messages and what they notify', { timeout: 60_000 }, () => {
     ['two subjects', { ...FACT, caseId: PARENTS.caseId }, 'subject'],
     [
       'a deadline game without its request',
-      { ...FACT, deadlineGameId: PARENTS.gameId },
+      { messageKind: 'deadline_changed', caseId: PARENTS.caseId, deadlineGameId: PARENTS.gameId },
       'deadline',
     ],
   ] as const)(
@@ -479,6 +479,31 @@ describe('the messages and what they notify', { timeout: 60_000 }, () => {
       );
     },
   );
+
+  it.each([
+    [
+      'a changed deadline without its game',
+      { messageKind: 'deadline_changed', backtestRequestId: PARENTS.requestId },
+    ],
+    [
+      'a deadline reminder without its game',
+      { messageKind: 'deadline_reminder', backtestRequestId: PARENTS.requestId },
+    ],
+    [
+      'a game on a request to do',
+      {
+        messageKind: 'backtest_request_to_do',
+        backtestRequestId: PARENTS.requestId,
+        deadlineGameId: PARENTS.gameId,
+      },
+    ],
+  ] as const)('[TEL-09] [TEL-10] [BKT-18] [CL-TEL-18] refuses %s', async (_case, fact) => {
+    const insert = db.insert(notificationMessageFacts).values({ ...fact, messageId: MESSAGE_ID });
+
+    await expect(insert).rejects.toMatchObject(
+      violationOf('notification_message_facts_deadline_game_check'),
+    );
+  });
 
   it('[TEL-06] [TEL-38] [CL-JOU-06] erases with a message its facts and events, keeps the event they name, and goes with a case or an incident', async () => {
     await db.insert(notificationMessageFacts).values([

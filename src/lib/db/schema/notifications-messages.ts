@@ -270,7 +270,9 @@ function oneMessagePerFact(table: FactColumns): IndexBuilder[] {
 /**
  * The fact a message notifies, one row per fact, each naming exactly one subject;
  * its partial unique indexes make "one fact, one message" a database rule (TEL-02,
- * TEL-09 to TEL-17, TEL-34, CL-TEL-05, CL-TEL-08, CL-SUI-09).
+ * TEL-09 to TEL-17, TEL-34, CL-TEL-05, CL-TEL-08, CL-SUI-09), and a deadline fact names
+ * its deadline game, which no other fact does, so that those indexes never see two nulls
+ * (BKT-18, TEL-10, CL-TEL-18).
  */
 export const notificationMessageFacts = pgTable(
   'notification_message_facts',
@@ -291,6 +293,10 @@ export const notificationMessageFacts = pgTable(
     check(
       'notification_message_facts_deadline_check',
       sql`${table.deadlineGameId} IS NULL OR ${table.backtestRequestId} IS NOT NULL`,
+    ),
+    check(
+      'notification_message_facts_deadline_game_check',
+      sql`(${oneOf(table.messageKind, ['deadline_changed', 'deadline_reminder'])}) = (${table.deadlineGameId} IS NOT NULL)`,
     ),
     foreignKey({
       name: 'notification_message_facts_message_id_fk',
