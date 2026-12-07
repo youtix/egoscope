@@ -59,6 +59,18 @@ async function serve(
   return `http://127.0.0.1:${String(typeof address === 'object' && address !== null ? address.port : 0)}`;
 }
 
+/**
+ * The memory that `measure` gives once a turn of the event loop no longer lowers it: the
+ * buffers of an earlier test can stay counted for a turn after a collection finds them.
+ */
+async function settledMemory(measure: () => number, previous = measure()): Promise<number> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  const current = measure();
+  return current < previous ? settledMemory(measure, current) : current;
+}
+
 /** The recorded line of a player in the 2024-25 box-score file, and the file's header. */
 function recordedLine(replay: Replay): Readonly<{ header: string; line: string }> {
   const [header = '', ...lines] = replay.text(BOX_SCORES).split('\n');
@@ -301,11 +313,10 @@ describe('[TRV-15] the requests of the SportsDataverse adapter', () => {
       }
       yield Buffer.from(`${line}\n`);
     });
-    const before = measure();
+    const before = await settledMemory(measure);
     const outcome = await source.getSeasonBoxScores(open(), { ...GAMES, players: ['9000121'] });
-    // The baseline is the lower of the memory before and after the read: the buffers of an
-    // earlier test can still be counted before the read and freed during it, which would
-    // otherwise lift the baseline by as much as the file holds.
+    // The baseline is also never above the memory after the read: buffers still counted
+    // before the read and freed during it cannot lift it and hide what the read holds.
     const baseline = Math.min(before, measure());
     expect(outcome).toMatchObject({ ok: true, value: { data: [{ player: '9000121' }] } });
     expect(outcome.call.bytesReceived).toBeGreaterThan(LARGEST_FILE_BYTES);
