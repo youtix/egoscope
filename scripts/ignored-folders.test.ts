@@ -116,7 +116,7 @@ function tool(
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-// The time limit of the suite: a TypeScript program is built.
+// The time limit of the suite: it starts project tools (markdownlint, Vitest, knip, Stryker).
 const TIMEOUT_MS = 120_000;
 
 describe('ignored folders', { timeout: TIMEOUT_MS }, () => {

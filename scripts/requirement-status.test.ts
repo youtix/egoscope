@@ -158,7 +158,7 @@ function section(page: string, id: string): string {
   return (end === -1 ? page.slice(start) : page.slice(start, end)).trim();
 }
 
-// The time limit of the suite: the specifications are read.
+// The time limit of the one test that starts bun.
 const TIMEOUT_MS = 30_000;
 
 describe('requirementStatus', () => {

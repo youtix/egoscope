@@ -19,7 +19,7 @@ async function rowsOf(criteria: readonly Criterion[]): Promise<readonly string[]
 }
 
 // Each test loads Prettier, which a busy machine can slow down past the default timeout.
-// The time limit of the suite: the specifications are read.
+// The time limit of the suite: Prettier is loaded.
 const TIMEOUT_MS = 30_000;
 
 describe('criteriaIndex', { timeout: TIMEOUT_MS }, () => {

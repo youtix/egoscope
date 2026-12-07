@@ -39,7 +39,7 @@ function markdownlintIgnores(): unknown {
     : undefined;
 }
 
-// The time limit of the suite: a tool is loaded and a process started.
+// The time limit of the suite: ESLint and Prettier are loaded.
 const TIMEOUT_MS = 60_000;
 
 describe('generated files', { timeout: TIMEOUT_MS }, () => {

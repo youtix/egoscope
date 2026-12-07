@@ -156,9 +156,9 @@ function createLinter(project: string): ESLint {
 }
 
 /**
- * The time limit of a suite of lint probes (and of its hooks): two minutes, since the
- * first lint of a probe project builds its TypeScript program, which takes longer than
- * Vitest's defaults on a loaded machine.
+ * The time limit of the tests of a suite of lint probes: two minutes, since the first lint
+ * of a probe project builds its TypeScript program, which takes longer than Vitest's default
+ * on a loaded machine. The hooks of the suite keep Vitest's default hook timeout.
  */
 export const PROBE_TIMEOUT_MS = 120_000;
 
