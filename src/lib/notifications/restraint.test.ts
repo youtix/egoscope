@@ -28,7 +28,6 @@ type Fact = Readonly<{
   tipOff: EpochMs | undefined;
   createdAt: EpochMs;
 }>;
-type Message = Readonly<{ id: number; kind: Kind; isUrgent: boolean }>;
 
 // Every kind of message, as the schema checks it.
 const KINDS: readonly Kind[] = notificationMessages.kind.enumValues;
@@ -57,9 +56,7 @@ function plusMinutes(instant: EpochMs, minutes: number): EpochMs {
   return toEpochMs(instant + minutes * MS_PER_MINUTE);
 }
 
-function changes(zone: string, days: readonly string[]): { zone: string; day: string }[] {
-  return days.map((day) => ({ zone, day }));
-}
+const changes = (zone: string, days: readonly string[]) => days.map((day) => ({ zone, day }));
 
 function isWallClockInside(instant: EpochMs, range: TimeRange, zone: string): boolean {
   const { time } = toZoned(instant, zone);
@@ -81,13 +78,9 @@ function firstEndAfter(instant: EpochMs, range: TimeRange, zone: string): EpochM
   });
 }
 
-function message(id: number, kind: Kind, isUrgentMessage = false): Message {
-  return { id, kind, isUrgent: isUrgentMessage };
-}
+const message = (id: number, kind: Kind, isRush = false) => ({ id, kind, isUrgent: isRush });
 
-function ids(items: readonly Readonly<{ id: number }>[]): number[] {
-  return items.map(({ id }) => id);
-}
+const ids = (items: readonly Readonly<{ id: number }>[]): number[] => items.map(({ id }) => id);
 
 const FACT_BASE = at('2026-01-15', '09:00');
 
@@ -138,10 +131,14 @@ describe('quietPeriodAt', () => {
     });
   });
 
-  it('[TEL-20] [TRV-70] lasts 8 hours on the night clocks go forward and 10 on the night they go back', () => {
+  it('[TEL-20] [TRV-70] [CL-TEL-24] lasts 8 hours on the night clocks go forward, also read after midnight, and 10 on the night they go back', () => {
     expect(quietPeriodAt(at('2026-03-29', '01:00'), NIGHT, PARIS)).toStrictEqual({
       start: at('2026-03-28', '22:00', UTC),
       end: at('2026-03-29', '06:00', UTC),
+    });
+    expect(quietPeriodAt(at('2026-03-30', '02:00'), NIGHT, PARIS)).toStrictEqual({
+      start: at('2026-03-29', '23:00'),
+      end: at('2026-03-30', '08:00'),
     });
     expect(quietPeriodAt(at('2026-10-25', '01:00'), NIGHT, PARIS)).toStrictEqual({
       start: at('2026-10-24', '21:00', UTC),
@@ -475,6 +472,8 @@ describe('the daily cap', () => {
     const reached = { sentCount: DAILY_CAP, capMessageExists: false };
     expect(capDecision('test_message', reached, DAILY_CAP)).toBe('refused');
     expect(capDecision('test_message', { ...reached, sentCount: 0 }, DAILY_CAP)).toBe('send');
+    const capped = { ...reached, capMessageExists: true };
+    expect(capDecision('test_message', capped, DAILY_CAP)).toBe('refused');
   });
 });
 
