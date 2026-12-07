@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
@@ -45,7 +45,9 @@ describe('PlayersPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/players');
-    expect(screen.getByRole('heading', { level: 1, name: 'Players' })).toBeVisible();
+    expect(
+      within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'Players' }),
+    ).toBeVisible();
     expect(screen.getByRole('link', { name: 'Corwin Ashgrove' })).toHaveAttribute(
       'href',
       `/players/${leaguePlayerId('p04')}`,

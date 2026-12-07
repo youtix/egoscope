@@ -7,6 +7,7 @@ import { toEpochMs, toIsoDate } from '@/lib/time';
 import { PlayersList } from './players-list';
 
 import type { PlayerLine, PlayersPage } from './queries';
+import type { NextGame } from '@/lib/stats-engine';
 
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const ZONE = 'Europe/Paris';
@@ -16,10 +17,24 @@ const IMPORTED_AT = toEpochMs(Date.UTC(2026, 10, 17, 23, 30));
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
 const BACKTEST_DEFINITION =
   "The search for all of a player's past events, followed by the measure of his performance in the games concerned.";
+const FOLLOWED_PLAYER_DEFINITION = 'An NBA player you put on the follow list.';
 const NO_PLAYER_REASON =
   'You follow no player yet, so there is nothing to measure. Choose NBA players with talent and large, regular playing time, whom the English and French press cover widely.';
 const NO_MATCH_REASON =
   'No player has this status or matches this search. Choose another status or change the search.';
+
+// Ansel's next game, on the evening of Tuesday 17 November in the US.
+const NEXT_GAME: NextGame = {
+  kind: 'game',
+  gameId: 41,
+  scheduledStartAt: TIP_OFF,
+  isStartTimeTbd: false,
+  gameDayOn: toIsoDate('2026-11-17'),
+  phase: 'regular_season',
+  opponentTeamId: 2,
+  venue: 'home',
+  lastGamePlayedOn: null,
+};
 
 // Invented players, each in another situation.
 const ANSEL: PlayerLine = {
@@ -29,17 +44,7 @@ const ANSEL: PlayerLine = {
   status: 'active',
   backtest: { status: 'imported', importedAt: IMPORTED_AT },
   validCaseCount: 9,
-  nextGame: {
-    kind: 'game',
-    gameId: 41,
-    scheduledStartAt: TIP_OFF,
-    isStartTimeTbd: false,
-    gameDayOn: toIsoDate('2026-11-17'),
-    phase: 'regular_season',
-    opponentTeamId: 2,
-    venue: 'home',
-    lastGamePlayedOn: null,
-  },
+  nextGame: NEXT_GAME,
 };
 const CORWIN: PlayerLine = {
   ...ANSEL,
@@ -78,6 +83,14 @@ const TEODOR: PlayerLine = {
   displayName: 'Teodor Quill',
   status: 'paused',
   nextGame: null,
+};
+
+// The same game as Ansel's, whose time is to be determined: its US day is the 17th.
+const MILO: PlayerLine = {
+  ...ANSEL,
+  id: '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f07',
+  displayName: 'Milo Thorne',
+  nextGame: { ...NEXT_GAME, isStartTimeTbd: true },
 };
 
 /** A page of the list: the active players, no search, the first page, unless told otherwise. */
@@ -161,6 +174,12 @@ describe('PlayersList', () => {
     ]);
   });
 
+  it('[STA-26] [IHM-21] writes a next game whose time is to be determined by its US day and "time TBD", never a clock time', () => {
+    render(<PlayersList page={pageOf({ players: [MILO] })} />);
+
+    expect(factsOf('Milo Thorne').at(-1)).toBe('Tue 17 Nov 2026, time TBD');
+  });
+
   it('[IHM-15] gives the first "Backtest" and "Valid case" of the screen their definition, and only the first', () => {
     render(<PlayersList page={pageOf()} />);
 
@@ -172,6 +191,18 @@ describe('PlayersList', () => {
       within(first ?? document.body).getByRole('button', { name: 'Valid case' }),
     ).toBeVisible();
     expect(within(second ?? document.body).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['with players', pageOf()],
+    ['without any player', pageOf({ players: [], hasFollowedPlayers: false })],
+  ])('[IHM-15] gives the title "Players" the definition of a followed player %s', (_, page) => {
+    render(<PlayersList page={page} />);
+
+    const title = within(screen.getByRole('heading', { level: 1 })).getByRole('button', {
+      name: 'Players',
+    });
+    expect(title).toHaveAttribute('popovertarget', screen.getByText(FOLLOWED_PLAYER_DEFINITION).id);
   });
 
   it('[IHM-18] [JOU-28] filters by status through the screen’s address, keeping the status asked', () => {
@@ -258,7 +289,9 @@ describe('PlayersList', () => {
   it('[IHM-54] without any player, says why, recalls the selection criteria and offers "Add a player"', () => {
     render(<PlayersList page={pageOf({ players: [], hasFollowedPlayers: false })} />);
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Players' })).toBeVisible();
+    expect(
+      within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'Players' }),
+    ).toBeVisible();
     expect(screen.getByRole('heading', { level: 2, name: 'No player followed yet' })).toBeVisible();
     expect(screen.getByText(NO_PLAYER_REASON)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Add a player' })).toHaveAttribute(

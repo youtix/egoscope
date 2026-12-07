@@ -13,6 +13,7 @@ import {
   teamSourceRefs,
 } from '@/lib/db';
 import { nextGame } from '@/lib/games';
+import { setParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertLeagueSeason,
@@ -260,6 +261,78 @@ describe('readPlayers', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(forOne).toBeGreaterThan(0);
     expect(statements() - forOne).toBe(forOne);
   });
+});
+
+/** `count` names `<prefix> NN`, numbered from 01. */
+function numberedNames(prefix: string, count: number): readonly string[] {
+  return Array.from(
+    { length: count },
+    (_, index) => `${prefix} ${String(index + 1).padStart(2, '0')}`,
+  );
+}
+
+const ALDERS = numberedNames('Alder Fenn', 5);
+const ZETAS = numberedNames('Zeta Rook', 25);
+const SMALLEST_PAGE_SIZE = 10;
+
+describe('readPlayers by pages', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let database: TestDatabase;
+  let db: Database;
+  let restoreClock: () => void;
+
+  // Thirty active players, five "Alder Fenn" and twenty-five "Zeta Rook", ten a page.
+  beforeAll(async () => {
+    restoreClock = installFakeClock(fixedClock(NOW));
+    database = await createTestDatabase();
+    ({ db } = database);
+    for (const [index, displayName] of [...ALDERS, ...ZETAS].entries()) {
+      await insertPlayer(db, {
+        source: 'p04',
+        overrides: {
+          id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+          displayName,
+        },
+      });
+    }
+    const saved = await db.transaction(async (tx) =>
+      setParam(tx, { key: 'display.listPageSize', value: SMALLEST_PAGE_SIZE, expectedVersion: 0 }),
+    );
+    assert.ok(saved.ok);
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  afterAll(async () => {
+    restoreClock();
+    await database.close();
+  });
+
+  it.each([
+    {
+      pageName: 'the first page',
+      query: ACTIVE,
+      names: [...ALDERS, ...ZETAS.slice(0, 5)],
+      hasNextPage: true,
+    },
+    {
+      pageName: 'the last page',
+      query: { ...ACTIVE, page: 3 },
+      names: ZETAS.slice(15),
+      hasNextPage: false,
+    },
+    {
+      pageName: 'a page of a search',
+      query: { ...ACTIVE, search: 'zeta', page: 2 },
+      names: ZETAS.slice(10, 20),
+      hasNextPage: true,
+    },
+  ])(
+    '[IHM-18] pages by display.listPageSize and says whether a page follows: $pageName',
+    async ({ query, names, hasNextPage }) => {
+      const page = await readPlayers(db, query, NOW);
+
+      expect(page.players.map(({ displayName }) => displayName)).toStrictEqual(names);
+      expect(page).toMatchObject({ query, hasNextPage, hasFollowedPlayers: true });
+    },
+  );
 });
 
 describe('readPlayers without any player', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {

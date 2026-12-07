@@ -20,6 +20,9 @@ import type { Database, TestDatabase } from '@/lib/db';
 
 // Sunday 8 November 2026, noon in New York: 2026-27 is played up to the 7th (the league's README).
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
+// Saturday 15 August 2026, noon in New York: 2025-26 is over and 2026-27 opens on 20 October.
+const BETWEEN_SEASONS = toEpochMs(Date.UTC(2026, 7, 15, 16, 0));
+const OPENER_ON = '2026-10-20';
 // 10 January 2028, noon in New York: no stored span tells its season.
 const UNREAD_SEASON_DAY = toEpochMs(Date.UTC(2028, 0, 10, 17, 0));
 const P01 = leaguePlayerId('p01');
@@ -90,6 +93,24 @@ describe('the next game of many players', { timeout: DATABASE_TEST_TIMEOUT_MS },
         { id: P01, displayName: 'Ansel Varga', nextGame: one.ok && one.value },
         { id: UNKNOWN_PLAYER, nextGame: WITHOUT_TEAM },
         { id: P04, nextGame: four.ok && four.value },
+      ],
+    });
+  });
+
+  it('[STA-26] [CL-STA-21] gives between two seasons the opener of the next season, as his own read does', async () => {
+    const one = await nextGame(db, P01, BETWEEN_SEASONS);
+    const four = await nextGame(db, P04, BETWEEN_SEASONS);
+
+    const result = await withNextGame(db, [{ id: P01 }, { id: P04 }, { id: P09 }], BETWEEN_SEASONS);
+
+    expect(one).toMatchObject({ ok: true, value: { kind: 'game', gameDayOn: OPENER_ON } });
+    expect(four).toMatchObject({ ok: true, value: { kind: 'game', gameDayOn: OPENER_ON } });
+    expect(result).toStrictEqual({
+      ok: true,
+      value: [
+        { id: P01, nextGame: one.ok && one.value },
+        { id: P04, nextGame: four.ok && four.value },
+        { id: P09, nextGame: WITHOUT_TEAM },
       ],
     });
   });
