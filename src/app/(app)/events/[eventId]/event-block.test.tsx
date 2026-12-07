@@ -57,6 +57,10 @@ const FORMER_TEAM = 'former-team';
 const TRADED_ON = '2025-11-03';
 const LYNX = 2;
 const COMETS = 3;
+const OTTERS = 4;
+// The Comets host his former team, the Lynx; the Otters, whom he never played for, host the Comets.
+const AT_HOME_AGAINST_LYNX = { home: COMETS, away: LYNX };
+const AWAY_AT_OTTERS = { home: OTTERS, away: COMETS };
 // The facts of a calendar-derived event whose basis cannot be written, and where its game's are.
 const CALENDAR_FACTS_WITHOUT_BASIS = [
   'Player',
@@ -292,9 +296,13 @@ async function birthdayEvent(db: Database) {
 
 /**
  * A former-team event of the second invented player: his first game for the Comets
- * against the Lynx after his trade, his box scores of that season stored (CL-TAX-18).
+ * after his trade in which `home` hosts `away`, his box scores of that season stored
+ * (CL-TAX-18).
  */
-async function formerTeamEvent(db: Database) {
+async function formerTeamEvent(
+  db: Database,
+  { home, away }: Readonly<{ home: number; away: number }>,
+) {
   await insertLeagueSeason(db, '2025-26');
   const player = await insertPlayer(db, { source: 'p02' });
   await insertBoxScores(db, { playerId: player.id, source: 'p02', season: '2025-26' });
@@ -303,13 +311,14 @@ async function formerTeamEvent(db: Database) {
     name: 'First game against a former team',
     calendarDerivation: 'former_team',
   });
-  // His first game for the Comets against the Lynx, after his trade.
   const [game] = await db
     .select({ id: games.id, on: games.gameDayOn })
     .from(games)
     .where(
-      and(eq(games.homeTeamId, COMETS), eq(games.awayTeamId, LYNX), gt(games.gameDayOn, TRADED_ON)),
-    );
+      and(eq(games.homeTeamId, home), eq(games.awayTeamId, away), gt(games.gameDayOn, TRADED_ON)),
+    )
+    .orderBy(games.gameDayOn)
+    .limit(1);
   const [event] = await db
     .insert(events)
     .values({
@@ -406,7 +415,7 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
   });
 
   it('[CL-VUE-15] [CL-TAX-18] bases a former-team event on his last game for that team', async () => {
-    const event = await formerTeamEvent(await servedDatabase());
+    const event = await formerTeamEvent(await servedDatabase(), AT_HOME_AGAINST_LYNX);
 
     await shown(event.id);
 
@@ -419,7 +428,7 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
 
   it('[CL-VUE-15] [CL-TAX-18] shows no basis for a former-team event when no game of his for that team is stored', async () => {
     const db = await servedDatabase();
-    const event = await formerTeamEvent(db);
+    const event = await formerTeamEvent(db, AT_HOME_AGAINST_LYNX);
     await db
       .delete(boxScores)
       .where(and(eq(boxScores.playerId, event.playerId), eq(boxScores.teamId, LYNX)));
@@ -429,6 +438,15 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
     expect(factLabels()).toStrictEqual(CALENDAR_FACTS_WITHOUT_BASIS);
     expect(fact('Opponent')).toHaveTextContent(/^Pine Valley Lynx$/u);
     expect(fact('Home or away')).toHaveTextContent(/^Home$/u);
+  });
+
+  it('[CL-IHM-21] [CL-VUE-15] names the home team as the opponent of an away game, and the side as away', async () => {
+    const event = await formerTeamEvent(await servedDatabase(), AWAY_AT_OTTERS);
+
+    await shown(event.id);
+
+    expect(fact('Opponent')).toHaveTextContent(/^Lakeport Otters$/u);
+    expect(fact('Home or away')).toHaveTextContent(/^Away$/u);
   });
 });
 

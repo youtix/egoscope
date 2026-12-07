@@ -22,6 +22,7 @@ const COMETS = 3;
 const SEASON = '2026-27';
 // The second invented player moves from the Pine Valley Lynx to the Comets on 3 November 2025.
 const LYNX = 2;
+const OTTERS = 4;
 const TRADE_SEASON = '2025-26';
 const TRADED_ON = '2025-11-03';
 const SIXTH_TEAM = 6;
@@ -44,6 +45,35 @@ async function birthdayEvent(db: Database): Promise<CalendarDerivedEvent> {
   return read;
 }
 
+/**
+ * The birthday event moved to the second invented player and to his first game for the
+ * Comets after his trade of 3 November 2025 in which `home` hosts `away`, his box scores of
+ * that season stored.
+ */
+async function tradedPlayerEvent(
+  db: Database,
+  { home, away }: Readonly<{ home: number; away: number }>,
+): Promise<CalendarDerivedEvent> {
+  const event = await birthdayEvent(db);
+  await insertLeagueSeason(db, TRADE_SEASON);
+  const traded = await insertPlayer(db, { source: 'p02' });
+  await insertBoxScores(db, { playerId: traded.id, source: 'p02', season: TRADE_SEASON });
+  const [faced] = await db
+    .select({ id: games.id })
+    .from(games)
+    .where(
+      and(
+        eq(games.season, TRADE_SEASON),
+        eq(games.homeTeamId, home),
+        eq(games.awayTeamId, away),
+        gt(games.gameDayOn, TRADED_ON),
+      ),
+    )
+    .orderBy(games.gameDayOn)
+    .limit(1);
+  return { ...event, playerId: traded.id, derivedGameId: faced?.id ?? 0 };
+}
+
 describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-VUE-15] [CL-TAX-18] gives no day of a last game for a former team he never played for', async () => {
     const db = await testDatabase();
@@ -59,31 +89,37 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[CL-VUE-15] [CL-TAX-18] gives the day of his last game for the former team he faces', async () => {
     const db = await testDatabase();
-    const event = await birthdayEvent(db);
-    await insertLeagueSeason(db, TRADE_SEASON);
-    const traded = await insertPlayer(db, { source: 'p02' });
-    await insertBoxScores(db, { playerId: traded.id, source: 'p02', season: TRADE_SEASON });
-    // His first game for the Comets against the Lynx, after his trade of 3 November 2025.
-    const [faced] = await db
-      .select({ id: games.id })
-      .from(games)
-      .where(
-        and(
-          eq(games.homeTeamId, COMETS),
-          eq(games.awayTeamId, LYNX),
-          gt(games.gameDayOn, TRADED_ON),
-        ),
-      );
+    const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
 
-    const game = await derivedGame(
-      db,
-      { ...event, playerId: traded.id, derivedGameId: faced?.id ?? 0 },
-      'former_team',
-    );
+    const game = await derivedGame(db, event, 'former_team');
 
     expect(game).toMatchObject({
       opponent: { venue: 'home', team: { location: 'Pine Valley', name: 'Lynx' } },
       lastGameForOpponentOn: '2025-11-02',
+    });
+  });
+
+  it('[CL-VUE-15] gives no day of a last game for a birthday event, even against a team he played for', async () => {
+    const db = await testDatabase();
+    const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
+
+    const game = await derivedGame(db, event, 'birthday');
+
+    expect(game).toMatchObject({
+      opponent: { venue: 'home', team: { location: 'Pine Valley', name: 'Lynx' } },
+      lastGameForOpponentOn: null,
+    });
+  });
+
+  it('[CL-IHM-21] [CL-VUE-15] gives an away game with the home team as his opponent', async () => {
+    const db = await testDatabase();
+    const event = await tradedPlayerEvent(db, { home: OTTERS, away: COMETS });
+
+    const game = await derivedGame(db, event, 'former_team');
+
+    expect(game).toMatchObject({
+      opponent: { venue: 'away', team: { location: 'Lakeport', name: 'Otters' } },
+      lastGameForOpponentOn: null,
     });
   });
 
