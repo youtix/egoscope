@@ -5,9 +5,11 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { journalEntries } from '@/lib/db';
 import { record } from '@/lib/journal';
+import { toEpochMs } from '@/lib/time';
 
 import { catchUpMissOf } from './catch-up';
 import { nextOccurrence, sinceOf } from './due';
+import { latestTimedAtOrBefore } from './occurrences';
 import { epochOf } from './runs';
 
 import type { DueContext } from './due';
@@ -19,13 +21,6 @@ import type { EpochMs } from '@/lib/time';
 type Moment = Readonly<{ task: ScheduledTask; state: TaskState; context: DueContext }>;
 
 /**
- * An occurrence that another run of its task may hold back: its due instant, and the moment
- * from which its run is due, that instant or, for the catch-up run, the moment the occurrence
- * was missed (CL-TRV-08).
- */
-type Held = Readonly<{ dueAt: EpochMs; dueSince: EpochMs }>;
-
-/**
  * Whether `run` stands for the occurrence due at `dueAt`: a scheduled run stands for the
  * occurrence it is due for and the earlier ones, an on-demand run for none, since it never
  * replaces the next scheduled run (TRV-33).
@@ -34,7 +29,7 @@ const doesStandFor = (run: RunRow, dueAt: EpochMs) =>
   run.trigger === 'scheduled' && dueAt <= epochOf(run.dueAt);
 
 /** Whether `run` had ended by `at`, when the run it would hold back became due. */
-const hasEndedBy = (run: RunRow, at: EpochMs) =>
+const hasEndedBy = (run: RunRow, at: EpochMs): run is RunRow & Readonly<{ finishedAt: Date }> =>
   run.finishedAt !== null && epochOf(run.finishedAt) <= at;
 
 /**
@@ -83,35 +78,46 @@ export async function holdingBack(moment: Moment, first: RunRow | null): Promise
 }
 
 /**
- * The occurrences that the task's scheduled run, starting now and due at `dueAt`, stands for
- * and may have waited for, the latest first, each with the moment from which it was due: the
- * occurrence at `dueAt`, from that instant; for the catch-up run, its missed occurrence, from
- * the moment it was missed, since the catch-up run is due at once from then, and instead of it
- * when the catch-up run is due at that occurrence (TRV-31, CL-TRV-08).
+ * The latest occurrence that the task's scheduled run, starting now and due at `dueAt`, stands
+ * for and that came while `holder`, the task's last run, had not ended, or null: among the
+ * occurrences after the task's last scheduled one, `dueAt` itself, or, when `holder` ended
+ * by then, the latest timed occurrence that came before that end (TRV-28, CL-TRV-08). A
+ * chained occurrence that came while `holder` ran was journaled at the parent's pass, which
+ * found `holder` running (`holdingBack`).
  */
-function heldBy(moment: Moment, dueAt: EpochMs): readonly Held[] {
-  const miss = catchUpMissOf(moment.task, moment.state, moment.context.params);
-  if (miss === null) {
-    return [{ dueAt, dueSince: dueAt }];
-  }
-  const missed = { dueAt: miss.dueAt, dueSince: miss.missedAt };
-  return miss.dueAt < dueAt ? [{ dueAt, dueSince: dueAt }, missed] : [missed];
+function cameWhileHeld(moment: Moment, dueAt: EpochMs, holder: RunRow): EpochMs | null {
+  const last = moment.state.lastScheduledDueAt;
+  const latest = hasEndedBy(holder, dueAt)
+    ? latestTimedAtOrBefore(
+        moment.task.schedules,
+        toEpochMs(epochOf(holder.finishedAt) - 1),
+        moment.context,
+      )
+    : dueAt;
+  return latest !== null && (last === null || latest > last) ? latest : null;
 }
 
 /**
  * Journals as postponed the latest occurrence that the task's scheduled run, starting now and
- * due at `dueAt`, stands for, when the task's last run had not ended once that occurrence was
- * due, in this pass or an earlier one: at the occurrence, or, for the catch-up run's missed
- * occurrence, once it was missed. The run waited for that run's end; an occurrence that came
- * after that run ended waited for none (TRV-28, TRV-31, CL-TRV-07, CL-TRV-08).
+ * due at `dueAt`, stands for and that waited for the task's last run, in this pass or an
+ * earlier one: one after the task's last scheduled occurrence that came before that run ended,
+ * or else, for the catch-up run, its missed occurrence when that run ended after the moment it
+ * was missed, from which the catch-up run is due (TRV-28, TRV-31, CL-TRV-07, CL-TRV-08). An
+ * occurrence that came after that run ended, or that an earlier scheduled run already stood
+ * for, waited for none; nor does one that the last run stands for, its own.
  */
 export async function postponeScheduled(moment: Moment, dueAt: EpochMs): Promise<void> {
   const holder = moment.state.latest;
   if (holder === null) {
     return;
   }
-  const held = heldBy(moment, dueAt).find((one) => !hasEndedBy(holder, one.dueSince));
-  if (held !== undefined) {
-    await postpone(moment, held.dueAt, holder);
+  const held = cameWhileHeld(moment, dueAt, holder);
+  if (held !== null) {
+    await postpone(moment, held, holder);
+    return;
+  }
+  const miss = catchUpMissOf(moment.task, moment.state, moment.context.params);
+  if (miss !== null && !hasEndedBy(holder, miss.missedAt)) {
+    await postpone(moment, miss.dueAt, holder);
   }
 }

@@ -5,7 +5,7 @@
 import { toEpochMs } from '@/lib/time';
 
 import { HOUR_MS } from './limits';
-import { latestOccurrenceAtOrBefore, localTimesOf } from './occurrences';
+import { latestTimedAtOrBefore } from './occurrences';
 import { epochOf } from './runs';
 
 import type { LastMiss, TaskState } from './runs';
@@ -98,17 +98,11 @@ const parentEndsOf = (after: readonly TaskKey[], moment: CatchUpMoment): EpochMs
  * it (TRV-28, CL-TRV-07).
  */
 function catchUpDueAt(task: ScheduledTask, last: EpochMs, moment: CatchUpMoment): EpochMs {
-  const latest = task.schedules.flatMap((schedule) => {
-    if (schedule.kind === 'computed') {
-      return [];
-    }
-    if (schedule.kind === 'chained') {
-      return parentEndsOf(schedule.after, moment);
-    }
-    const local = localTimesOf(schedule, moment.params);
-    return latestOccurrenceAtOrBefore(moment.at, local, moment.timeZone) ?? [];
-  });
-  return toEpochMs(Math.max(last, ...latest));
+  const ends = task.schedules.flatMap((schedule) =>
+    schedule.kind === 'chained' ? parentEndsOf(schedule.after, moment) : [],
+  );
+  const timed = latestTimedAtOrBefore(task.schedules, moment.at, moment) ?? last;
+  return toEpochMs(Math.max(last, timed, ...ends));
 }
 
 /**

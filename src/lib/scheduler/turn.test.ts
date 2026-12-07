@@ -436,4 +436,54 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ],
     });
   });
+
+  it('[TRV-28] [CL-TRV-07] [CL-TRV-08] journals the occurrence that came while the last chunk of the run before ran, though the scheduled run starts only after a later occurrence', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const { execute } = await load();
+    const clock = fixedClock(utc(3, 17));
+    onTestFinished(installFakeClock(clock));
+    // The purge at 04:00, 04:20 and 04:40 in Paris, 03:00, 03:20 and 03:40 UTC. Its run of
+    // 03:00 wrote its cursor at 03:16; the pass of 03:17 gives it its last chunk, which ends
+    // it at 03:21 with the pass's budget, a minute after 03:20 came. The next pass comes at
+    // 03:45 and starts the run due at 03:40, which stands for 03:20 too.
+    let chunkMs = PASS_BUDGET_MS;
+    const purge: ScheduledTask = {
+      key: 'purge',
+      schedules: [{ kind: 'daily', times: () => ['04:00', '04:20', '04:40'] }],
+      run: async () => {
+        await Promise.resolve();
+        clock.advance(chunkMs);
+        return { kind: 'done', result: 'succeeded' };
+      },
+    };
+    await db.insert(taskRuns).values({
+      taskKey: 'purge',
+      trigger: 'scheduled',
+      dueAt: new Date(utc(3)),
+      startedAt: new Date(utc(3)),
+      progressAt: new Date(utc(3, 16)),
+      cursor: 'a',
+      passId: PASS,
+    });
+    await execute(db, [purge]);
+    chunkMs = MINUTE;
+    clock.advance(utc(3, 45) - clock.now());
+    await execute(db, [purge]);
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    expect({
+      runs: runs.map((run) => [run.dueAt, run.startedAt, run.finishedAt, run.result]),
+      postponed: entries.flatMap(({ messageKey, occurredAt, taskRunId }) =>
+        messageKey === 'task_run_postponed' ? [[occurredAt, taskRunId]] : [],
+      ),
+    }).toStrictEqual({
+      runs: [
+        [new Date(utc(3)), new Date(utc(3)), new Date(utc(3, 21)), 'succeeded'],
+        [new Date(utc(3, 40)), new Date(utc(3, 45)), new Date(utc(3, 46)), 'succeeded'],
+      ],
+      postponed: [[new Date(utc(3, 20)), runs[0]?.id]],
+    });
+  });
 });

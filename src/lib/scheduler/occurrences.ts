@@ -88,6 +88,24 @@ export function latestOccurrenceAtOrBefore(
   return null;
 }
 
+/**
+ * The latest occurrence of the timed schedules among `schedules` at or before `at`, in the
+ * owner's zone, or none when there are none or they have no time (TRV-27, CL-TRV-08).
+ */
+export function latestTimedAtOrBefore(
+  schedules: readonly TaskSchedule[],
+  at: EpochMs,
+  where: Readonly<{ params: ParamReader; timeZone: string }>,
+): EpochMs | null {
+  const instants = schedules.flatMap((schedule) =>
+    schedule.kind === 'chained' || schedule.kind === 'computed'
+      ? []
+      : (latestOccurrenceAtOrBefore(at, localTimesOf(schedule, where.params), where.timeZone) ??
+        []),
+  );
+  return instants.length === 0 ? null : toEpochMs(Math.max(...instants));
+}
+
 /** The occurrences of `local` in `range`, after its start and at or before its end, in order (TRV-31, CL-TRV-08). */
 export function occurrencesBetween(
   range: Readonly<{ after: EpochMs; until: EpochMs }>,

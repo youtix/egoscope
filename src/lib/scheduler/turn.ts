@@ -54,9 +54,9 @@ function resumptionOf(turn: Turn, run: RunRow): RunStart {
 /**
  * The one scheduled run of the turn's task per pass, for its due occurrence or its catch-up
  * run (CL-TRV-08), a chained one in its parent's pass (TRV-26). The latest occurrence that it
- * stands for is journaled as postponed when the task's last run ended after that occurrence
- * was due, at the occurrence or, for the catch-up run's missed occurrence, once it was missed,
- * since it waited for that run's end (TRV-28, CL-TRV-07).
+ * stands for and that waited for the task's last run is journaled as postponed: one after the
+ * task's last scheduled occurrence that came before that run ended, or, for the catch-up run,
+ * its missed occurrence when that run ended after the miss (TRV-28, CL-TRV-07).
  */
 async function startScheduled(turn: Turn): Promise<RunRow | null> {
   const { pass, task, state, context } = turn;

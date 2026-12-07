@@ -529,6 +529,46 @@ describe('the postponement of an occurrence', { timeout: DATABASE_TEST_TIMEOUT_M
     });
   });
 
+  it('[TRV-28] [TRV-31] [CL-TRV-07] [CL-TRV-08] journals no postponement for a catch-up run due at the occurrence of the last scheduled run, which failed, when the on-demand run before it ended by the miss', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    // The sequence that the property found: the purge's first run succeeds at 02:52; its run
+    // of 03:40 fails at 04:46; the owner's run, asked at 04:59, fails at 05:00, when 03:00 is
+    // missed; the catch-up run then starts at once, due at 03:40, and waited for no run.
+    const played = await playBeats(db, await load(), [
+      { minutes: 1, isAsked: false, chunk: 'short' },
+      { minutes: 113, isAsked: false, chunk: 'fails' },
+      { minutes: 13, isAsked: true, chunk: 'fails' },
+    ]);
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    expect({
+      runs: runs.map((run) => [
+        run.trigger,
+        run.dueAt.getTime(),
+        run.startedAt?.getTime(),
+        run.finishedAt?.getTime(),
+        run.result,
+      ]),
+      entries: entries.flatMap(({ messageKey, occurredAt }) =>
+        /^task_run_(?:postponed|missed)$/u.test(messageKey)
+          ? [[messageKey, occurredAt.getTime()]]
+          : [],
+      ),
+      faults: await postponementsOf(db, played),
+    }).toStrictEqual({
+      runs: [
+        ['scheduled', nov(23, 3, 40), utc(2, 51), utc(2, 52), 'succeeded'],
+        ['scheduled', utc(3, 40), utc(4, 45), utc(4, 46), 'failed'],
+        ['on_demand', utc(4, 59), utc(4, 59), utc(5), 'failed'],
+        ['scheduled', utc(3, 40), utc(5), utc(5, 1), 'failed'],
+      ],
+      entries: [['task_run_missed', utc(5)]],
+      faults: { unjournaled: [], twice: [], unsound: [], untrue: [] },
+    });
+  });
+
   it('[TRV-28] [TRV-33] [CL-TRV-07] [CL-TRV-08] journals once, as postponed, the latest occurrence that another run of the task holds back, one that runs on, resumes a cut one or was asked, and none that came after that run ended, through random passes, requests, long chunks, failed runs, functions that stop, passes that find a run stale and missed occurrences', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
