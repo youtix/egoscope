@@ -48,6 +48,7 @@ export const QUOTA_SERVICES = [
   'groq',
   'backupStorage',
   'telegram',
+  'pressFeeds',
 ] as const;
 
 /** A service that `withQuota` guards. */
@@ -149,6 +150,9 @@ export const SERVICES: Readonly<Record<QuotaService, ServiceDeclaration>> = {
     role: 'notifications',
     limits: [rate('quotas.telegram.messagesPerSecond', 'messages', fixed('second'))],
   },
+  // No declared limit, so the guard never defers the press feeds and they never give a
+  // warning or "quota reached" (TRV-05, TRV-06, CL-TRV-28).
+  pressFeeds: { ...plain, role: 'news_feeds', limits: [] },
 };
 
 /** Whether `used` reached `share` percent of `total`, the test of every warning share (TRV-05, TRV-07). */

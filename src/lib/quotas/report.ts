@@ -38,17 +38,25 @@ const DAY_MS = 86_400_000;
 const COMPUTE_DECIMALS = 1;
 const COMPUTE_KEY = 'quotas.database.computeHoursPerMonth';
 
+/**
+ * A service that a usage line names: the press feeds count no limit, so no line names
+ * them (CL-TRV-28).
+ */
+type NamedService = Exclude<QuotaService, 'pressFeeds'>;
+
 const SERVICE_NAMES = {
   statsSource: 'crossCutting.quotaServiceStatsSource',
   workersAi: 'crossCutting.quotaServiceWorkersAi',
   groq: 'crossCutting.quotaServiceGroq',
   backupStorage: 'crossCutting.quotaServiceBackupStorage',
   telegram: 'crossCutting.quotaServiceTelegram',
-} as const;
+} as const satisfies Readonly<Record<NamedService, string>>;
+
+const isNamed = (service: QuotaService): service is NamedService => service !== 'pressFeeds';
 
 /** The service whose counted limit is `key`. */
-const SERVICE_OF: ReadonlyMap<string, QuotaService> = new Map(
-  QUOTA_SERVICES.flatMap((service) =>
+const SERVICE_OF: ReadonlyMap<string, NamedService> = new Map(
+  QUOTA_SERVICES.filter(isNamed).flatMap((service) =>
     SERVICES[service].limits.map((limit) => [limit.key, service] as const),
   ),
 );

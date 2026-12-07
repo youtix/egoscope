@@ -1,12 +1,14 @@
 import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, quotaUsage } from '@/lib/db';
+import { createTestDatabase, journalEntries, quotaHolds, quotaUsage } from '@/lib/db';
 import { listOpen } from '@/lib/incidents';
 import { setParam } from '@/lib/params';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { nextAvailableAt, withQuota } from './guard';
+import { QUOTA_SERVICES, SERVICES, servicesOf } from './limits';
+import { usageOf } from './readers';
 
 import type { ModelCallMetadata, OutcomeOf } from './readers';
 import type { Database } from '@/lib/db';
@@ -48,6 +50,29 @@ const refused = (retryAfterMs: number | null): OutcomeOf['groq'] => ({
   ok: false,
   error: { kind: 'rate_limited', retryAfterMs },
   call: model({}),
+});
+const statsCall: OutcomeOf['statsSource'] = {
+  ok: true,
+  value: null,
+  call: { httpRequests: 1, bytesReceived: 0, fileRequests: 1 },
+};
+const feedRead = (httpRequests: number, bytesReceived: number): OutcomeOf['pressFeeds'] => ({
+  ok: true,
+  value: null,
+  call: { httpRequests, bytesReceived },
+});
+const feedFailure = (
+  error: Readonly<{ kind: string }>,
+  httpRequests: number,
+  bytesReceived: number,
+): OutcomeOf['pressFeeds'] => ({ ok: false, error, call: { httpRequests, bytesReceived } });
+/** A feed's error status, which the collection reads as a failed read, a 429 included (COL-41). */
+const httpError = (status: number) => ({ kind: 'http_error', status });
+/** What the reader of the press feeds reads from a call: its requests and bytes, never a refusal. */
+const readUse = (requests: number, bytes: number) => ({
+  amounts: { requests, bytes },
+  resets: {},
+  refusal: null,
 });
 
 describe('the use that each service reports', { timeout: 60_000 }, () => {
@@ -93,6 +118,23 @@ describe('the use that each service reports', { timeout: 60_000 }, () => {
   const openKinds = async () => {
     const opened = await listOpen(db);
     return opened.map(({ kind, serviceRole, quotaCauses }) => ({ kind, serviceRole, quotaCauses }));
+  };
+  const read = async (outcome: OutcomeOf['pressFeeds']) =>
+    withQuota(
+      db,
+      { service: 'pressFeeds', estimate: { requests: 1 }, priority: false },
+      answering(outcome),
+    );
+  /** The open incidents, every count with its key, the holds left and the journal's entries. */
+  const ledger = async () => {
+    const counts = await db.select().from(quotaUsage).orderBy(asc(quotaUsage.id));
+    const journal = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+    return {
+      incidents: await openKinds(),
+      counts: counts.map(({ limitKey, used }) => ({ key: limitKey, used })),
+      holds: await db.select().from(quotaHolds),
+      journal: journal.map(({ messageKey }) => messageKey),
+    };
   };
 
   it("[TRV-03] [CL-TRV-12] resets Workers AI's neurons at 00:00 UTC, its declared boundary, not at the owner's midnight", async () => {
@@ -266,6 +308,81 @@ describe('the use that each service reports', { timeout: 60_000 }, () => {
         serviceRole: 'notifications',
         quotaCauses: ['refused_before_limit'],
       },
+    ]);
+  });
+
+  it('[TRV-03] [TRV-06] reads the requests and bytes of every press-feeds outcome and never a refusal, so that none is stored or opens an incident', async () => {
+    const outcomes = [
+      feedRead(3, 48_200),
+      feedFailure({ kind: 'unreachable' }, 1, 0),
+      feedFailure(httpError(429), 1, 120),
+      feedFailure(httpError(503), 2, 512),
+      feedFailure({ kind: 'requires_identification' }, 1, 2048),
+      feedFailure({ kind: 'not_a_feed' }, 1, 30_000),
+      feedFailure({ kind: 'unreadable' }, 1, 9000),
+      feedFailure({ kind: 'rate_limited' }, 1, 64),
+      feedFailure({ kind: 'quota_refused' }, 4, 256),
+    ];
+
+    const results = [];
+    for (const outcome of outcomes) {
+      results.push(await read(outcome));
+    }
+
+    expect(results).toStrictEqual(outcomes.map((outcome) => ({ ok: true, value: outcome })));
+    expect(outcomes.map((outcome) => usageOf('pressFeeds', outcome, START))).toStrictEqual([
+      readUse(3, 48_200),
+      readUse(1, 0),
+      readUse(1, 120),
+      readUse(2, 512),
+      readUse(1, 2048),
+      readUse(1, 30_000),
+      readUse(1, 9000),
+      readUse(1, 64),
+      readUse(4, 256),
+    ]);
+    expect(await db.select().from(quotaUsage)).toStrictEqual([]);
+    expect(await openKinds()).toStrictEqual([]);
+  });
+
+  it('[CL-TRV-28] guards the press feeds last, under the role of the news feeds, with no declared limit', () => {
+    expect(QUOTA_SERVICES.at(-1)).toBe('pressFeeds');
+    expect(SERVICES.pressFeeds).toStrictEqual({
+      role: 'news_feeds',
+      limits: [],
+      callSizeKey: null,
+      reserve: false,
+      closesOnResume: false,
+    });
+    expect(servicesOf('news_feeds')).toStrictEqual(['pressFeeds']);
+  });
+
+  it('[TRV-04] [CL-TRV-28] makes every press-feeds call while the stats source is at its limit, and counts, holds and opens nothing for them', async () => {
+    const requestsPerDay = 'quotas.statsSource.requestsPerDay';
+    await enter(requestsPerDay, 1);
+    await withQuota(
+      db,
+      { service: 'statsSource', estimate: { requests: 1 }, priority: true },
+      answering(statsCall),
+    );
+    const before = await ledger();
+    const feed = feedRead(2, 5000);
+    const failure = feedFailure(httpError(429), 1, 0);
+
+    const results = [await read(feed), await read(feed), await read(feed), await read(failure)];
+
+    const made = { ok: true, value: feed };
+    expect({ results, after: await ledger() }).toStrictEqual({
+      results: [made, made, made, { ok: true, value: failure }],
+      after: before,
+    });
+    expect([before.incidents, before.counts, before.holds]).toStrictEqual([
+      [
+        { kind: 'quota_reached', serviceRole: 'stats_source', quotaCauses: ['limit_reached'] },
+        { kind: 'quota_warning', serviceRole: 'stats_source', quotaCauses: [] },
+      ],
+      [{ key: requestsPerDay, used: 1 }],
+      [],
     ]);
   });
 });

@@ -98,6 +98,12 @@ describe('the quota use report', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { service: 'telegram', estimate: { messages: 1 }, priority: false },
       answering(outcome),
     );
+  const pressFeeds = async (outcome: OutcomeOf['pressFeeds']) =>
+    withQuota(
+      db,
+      { service: 'pressFeeds', estimate: { requests: 1 }, priority: false },
+      answering(outcome),
+    );
   const report = async (lot: Lot) => usageReport(db, { timeZone: PARIS, lot });
   const lines = async (lot: Lot, ...keys: readonly string[]) => {
     const all = await report(lot);
@@ -343,5 +349,25 @@ describe('the quota use report', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       lotOne.filter((line) => /groq|workersAi|telegram|capacity/.test(line.key)),
     ).toStrictEqual([]);
     expect(lotOne.every((line) => line.key.startsWith('quotas.'))).toBe(true);
+  });
+
+  it('[TRV-46] writes the same lines after press-feeds calls, which count no limit that a line could show', async () => {
+    const key = 'quotas.statsSource.requestsPerDay';
+    await enter(key, 1000);
+    await stats(statsCall(412, 120_400_000));
+    const before = await report(2);
+    const tooManyRequests = { kind: 'http_error', status: 429 };
+
+    await pressFeeds({ ok: true, value: null, call: { httpRequests: 2, bytesReceived: 5000 } });
+    await pressFeeds({
+      ok: false,
+      error: tooManyRequests,
+      call: { httpRequests: 1, bytesReceived: 0 },
+    });
+
+    expect(await report(2)).toStrictEqual(before);
+    expect(before.find((line) => line.key === key)).toStrictEqual(
+      usage(key, 'normal', 'Stats source: 412 of 1,000 requests today, resets at 01:00'),
+    );
   });
 });
