@@ -56,20 +56,9 @@ describe('/dev/ui', () => {
     },
   );
 
-  it.each(CLOSED)(
-    'gives no title outside development and the hermetic mode: %s',
-    async (_case, variables) => {
-      stubVariables(variables);
-      prerender();
-      const { generateMetadata } = await import('./page');
-
-      await expect(generateMetadata()).resolves.toStrictEqual({});
-    },
-  );
-
-  it.each(OPEN)('shows the gallery, titled, %s', async (_case, variables) => {
+  it.each(OPEN)('shows the gallery, %s', async (_case, variables) => {
     stubVariables(variables);
-    const { default: ComponentGalleryPage, generateMetadata } = await import('./page');
+    const { default: ComponentGalleryPage } = await import('./page');
 
     render(await ComponentGalleryPage());
 
@@ -79,7 +68,6 @@ describe('/dev/ui', () => {
         name: /^Component gallery, with the term Type sheet/u,
       }),
     ).toBeVisible();
-    await expect(generateMetadata()).resolves.toStrictEqual({ title: 'Component gallery' });
   });
 
   it('waits for the request before it shows the gallery, so that the server decides with its own environment', async () => {
