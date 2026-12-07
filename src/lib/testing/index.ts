@@ -118,6 +118,18 @@ export {
   insertSourceRead,
 } from './factories/collection';
 export type { CollectionFactoryOptions } from './factories/collection';
+// factories/detection.ts
+export {
+  insertArticleAttachment,
+  insertArticlePart,
+  insertClassificationFact,
+  insertClassificationResult,
+  insertDetectionRun,
+  insertEventMark,
+  insertEventStatusChange,
+  insertExposureCount,
+} from './factories/detection';
+export type { DetectionFactoryOptions } from './factories/detection';
 
 // --- alerts-tracking-telegram ----------------------------------------------------
 

@@ -22,7 +22,26 @@ export type {
 
 // prefilter.ts: prefilterNew, reprefilterForPlayer, reprefilterForVariant
 // exposure.ts: purgeExpiredExposure
-// queue.ts: processQueue, nextDueAt, recordStop, closeIfEmpty
+// queue.ts: processQueue (not built yet), nextDueAt, and queue, moved from queries.ts;
+// recordStop, closeIfEmpty, queueSummary and classificationIncidentSummary sit in
+// queue-incident.ts and deriveArticleStatus in article-status.ts, split from queue.ts for
+// its size
+export { nextDueAt, queue } from './queue';
+export type {
+  ClassificationQueue,
+  FailedQueueItem,
+  OpenClassificationIncident,
+  PlayerGame,
+  QueueEntryKind,
+  QueueItem,
+} from './queue';
+export {
+  classificationIncidentSummary,
+  closeIfEmpty,
+  queueSummary,
+  recordStop,
+} from './queue-incident';
+export type { ClassificationIncidentSummary, NearestPlayer, QueueSummary } from './queue-incident';
 // classify.ts: the classification of one item through the language-model chain (no operation of its own exposed)
 // grouping.ts: the grouping of the facts into events (no operation of its own exposed)
 // routing.ts: the routing of each new event (no operation of its own exposed)
@@ -31,6 +50,6 @@ export type {
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
 // runs.ts: purgeExpiredRuns, addRunCounters
-// queries.ts: queue, queueSummary, classificationIncidentSummary, notRelevant, runs, qualityIndicators, dismissalRateByBand, articleFate, exposure, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
+// queries.ts: notRelevant, runs, qualityIndicators, dismissalRateByBand, articleFate, exposure, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
 // erase.ts: eraseEventData, erasePlayerData, previewErasure
 // merge.ts is internal to the module (the merge of two detected events, DET-47): nothing of it is exported here.
