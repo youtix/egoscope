@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } fr
 import { createTestDatabase, journalEntries, quotaHolds, quotaUsage } from '@/lib/db';
 import { listOpen } from '@/lib/incidents';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { nextAvailableAt, withQuota } from './guard';
@@ -87,7 +88,7 @@ function failingAt(db: Database, failing: ReadonlySet<number>): Database {
   });
 }
 
-describe('the quota guard', { timeout: 60_000 }, () => {
+describe('the quota guard', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
   const versions = new Map<string, number>();
@@ -99,7 +100,7 @@ describe('the quota guard', { timeout: 60_000 }, () => {
     versions.clear();
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const enter = async <K extends OverridableKey>(key: K, value: ParamValue<K>) => {
     const expectedVersion = versions.get(key) ?? 0;

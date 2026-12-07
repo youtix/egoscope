@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { DETECTED_EVENT, insertParents, PARENTS } from '../test-parents';
 import { backups, exportDownloads, restoreReportEvents, restoreReports } from './backups';
 import { events } from './events';
@@ -39,7 +39,7 @@ const violationOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23514', constraint },
 });
 
-describe('the backup tables', { timeout: 60_000 }, () => {
+describe('the backup tables', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -48,7 +48,7 @@ describe('the backup tables', { timeout: 60_000 }, () => {
     await insertParents(db);
     await db.insert(events).values(DETECTED_EVENT);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('registers a stored backup with its object, and a failed one with its cause', async () => {
     await db.insert(backups).values([

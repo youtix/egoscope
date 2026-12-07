@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { incidents, journalEntries, loginFailures, sessions } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS as TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import {
@@ -42,8 +43,7 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 vi.mock(import('next/headers'), () => ({ cookies: async () => jar.cookies() }));
 
 // Durations after the start of each test, and the page that a device is sent to.
-const HOUR = 3_600_000;
-const DAY = 86_400_000;
+const [HOUR, DAY] = [3_600_000, 86_400_000];
 const LOG_IN = '/log-in?next=%2Fplayers';
 // How the owner ends every session at once (IHM-08, CL-TRV-05), and the answers to a login.
 const OWNER_REASONS = ['logged_out', 'password_changed', 'reset', 'restored'] as const;
@@ -57,7 +57,7 @@ function ended(reason: string | null) {
   return { ok: false, error: { kind: 'log-in', redirect: LOG_IN, ended: reason } };
 }
 
-describe('logging in and the sessions of the devices', { timeout: 60_000 }, () => {
+describe('logging in and the sessions of the devices', { timeout: TIMEOUT_MS }, () => {
   type Auth = Awaited<ReturnType<typeof instance>>;
 
   let db: Database;
@@ -69,7 +69,7 @@ describe('logging in and the sessions of the devices', { timeout: 60_000 }, () =
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
     onTestFinished(server.restoreClock);
     return server.close;
-  }, 60_000);
+  }, TIMEOUT_MS);
 
   // Wrong passwords two minutes apart, from a stranger's devices; the last one's answer.
   const wrongTimes = async (auth: Auth, times: number): Promise<unknown> => {

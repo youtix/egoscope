@@ -86,7 +86,11 @@ function projectFolder(): string {
   return folder;
 }
 
-describe('getDb and getDirectDb', { timeout: 60_000 }, () => {
+// The minute of DATABASE_TEST_TIMEOUT_MS, kept here because this file loads the database module afresh
+// after vi.resetModules() and a static import of ./test-database would load it ahead of that reset.
+const DATABASE_TEST_TIMEOUT_MS = 60_000;
+
+describe('getDb and getDirectDb', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
     // Each test is a fresh server process: its modules load again, reading the
     // environment, and it has opened no database yet.

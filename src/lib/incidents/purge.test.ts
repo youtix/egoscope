@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, incidents, outboxFacts } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { purgeExpired } from './purge';
@@ -14,14 +15,14 @@ const PURGE_AT = toEpochMs(Date.UTC(2026, 10, 24, 3));
 const RETENTION_DAYS = 90;
 const daysBefore = (days: number) => new Date(PURGE_AT - days * 86_400_000);
 
-describe('the purge of the incidents', { timeout: 60_000 }, () => {
+describe('the purge of the incidents', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[TRV-48] deletes the incidents closed for longer than the retention, with their facts, and keeps the open ones however old', async () => {
     const closedSince = (days: number) =>

@@ -1,5 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 // The connection strings of a made-up configuration, secrets that the journal never
@@ -49,7 +50,7 @@ async function joined(parts: AsyncIterable<string>): Promise<string> {
   return text;
 }
 
-describe('technical details', { timeout: 60_000 }, () => {
+describe('technical details', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-44] [TRV-64] masks every secret of the configuration in the technical details it stores, an error message before its cut', async () => {
     const journal = await journalWith({
       DATABASE_URL: POOLED_URL,

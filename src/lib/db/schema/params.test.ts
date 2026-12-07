@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { journalEntries } from './journal';
 import {
   OVERRIDABLE_PARAMETER_KEYS,
@@ -167,14 +167,14 @@ const duplicateOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23505', constraint },
 });
 
-describe('the parameter tables', { timeout: 60_000 }, () => {
+describe('the parameter tables', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('keeps an override of each of the 130 keys of the module map that hold a value, at version 1', async () => {
     await db

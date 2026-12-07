@@ -5,7 +5,7 @@ import { toEpochMs } from '@/lib/time';
 
 import { DELETION_REASONS, TALLY_EXIT_REASONS } from '..';
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import { isOutsideArchive } from './archive';
 import { imports } from './backtests';
@@ -97,7 +97,7 @@ const duplicateOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23505', constraint },
 });
 
-describe('the tally exits and the withdrawal ledger', { timeout: 60_000 }, () => {
+describe('the tally exits and the withdrawal ledger', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -105,7 +105,7 @@ describe('the tally exits and the withdrawal ledger', { timeout: 60_000 }, () =>
     db = database.db;
     await insertParents(db);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that the model gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

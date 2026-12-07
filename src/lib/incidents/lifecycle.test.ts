@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase, incidents, journalEntries, outboxFacts } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { INCIDENT_KINDS } from './kinds';
@@ -26,7 +27,7 @@ const CLASSIFICATION = {
   waitingArticles: 140,
 } as const;
 
-describe('the life of an incident', { timeout: 60_000 }, () => {
+describe('the life of an incident', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -36,7 +37,7 @@ describe('the life of an incident', { timeout: 60_000 }, () => {
     clock = fixedClock(FIRST_FAILURE);
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const opened = async (opening: IncidentOpening, passId?: string) =>
     db.transaction(async (tx) => open(tx, opening, passId));

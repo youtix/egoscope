@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { backtestRequests, createTestDatabase } from '@/lib/db';
 import {
+  DATABASE_TEST_TIMEOUT_MS,
   draftServerOf,
   insertEventType,
   insertPlayer,
@@ -47,7 +48,9 @@ function copyOf(
   };
 }
 
-describe("a device's contact with the server about its drafts", { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe("a device's contact with the server about its drafts", DATABASE_SUITE, () => {
   let db: Database;
   let server: DraftServer;
   let clock: FixedClock;
@@ -67,7 +70,7 @@ describe("a device's contact with the server about its drafts", { timeout: 60_00
       vi.unstubAllGlobals();
       await database.close();
     };
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[IHM-42] [CL-IHM-14] sends the copies typed offline when the network returns, and records what the server answered', async () => {
     await putContact({ withdrawnEventCount: 0, retentionDays: null });

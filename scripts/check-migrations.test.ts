@@ -62,7 +62,10 @@ function check(folder: string): Outcome {
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
-describe('the drift check', { timeout: 120_000 }, () => {
+// The time limit of the suite: a process that checks the migrations is started.
+const TIMEOUT_MS = 120_000;
+
+describe('the drift check', { timeout: TIMEOUT_MS }, () => {
   it('[TRV-76] passes when the migrations match the schema and build it from empty', () => {
     const { status, output } = check(projectCopy());
 

@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const { lint, remove } = createProbes();
 const RULE = 'egoscope/hermetic-test-routes';
@@ -46,7 +46,7 @@ async function refusals(file: string, code: string): Promise<readonly string[]> 
 
 describe(
   'hermetic-test-routes: a route under /api/test/ starts as ping does',
-  { timeout: 120_000 },
+  { timeout: PROBE_TIMEOUT_MS },
   () => {
     afterAll(remove);
 

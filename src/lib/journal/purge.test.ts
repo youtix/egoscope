@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, incidents, journalEntries, journalTechnicalDetails } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { purgeExpired } from './purge';
@@ -15,14 +16,14 @@ const PURGE_AT = toEpochMs(Date.UTC(2026, 10, 20, 3));
 const RETENTION_DAYS = 90;
 const daysBefore = (days: number) => toEpochMs(PURGE_AT - days * 86_400_000);
 
-describe('purgeExpired', { timeout: 60_000 }, () => {
+describe('purgeExpired', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Records `entries` in one transaction. */
   async function write(entries: readonly JournalEntryInput[]): Promise<void> {

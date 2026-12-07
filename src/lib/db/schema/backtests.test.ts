@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { insertParents, PARENTS } from '../test-parents';
 import {
   backtestCoveragePeriods,
@@ -154,7 +154,7 @@ const duplicateOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23505', constraint },
 });
 
-describe('the backtest request and import tables', { timeout: 60_000 }, () => {
+describe('the backtest request and import tables', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -162,7 +162,7 @@ describe('the backtest request and import tables', { timeout: 60_000 }, () => {
     db = database.db;
     await insertParents(db);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that backtest-and-import.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

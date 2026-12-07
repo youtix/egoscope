@@ -158,6 +158,9 @@ function section(page: string, id: string): string {
   return (end === -1 ? page.slice(start) : page.slice(start, end)).trim();
 }
 
+// The time limit of the one test that starts bun.
+const TIMEOUT_MS = 30_000;
+
 describe('requirementStatus', () => {
   it('[TRV-79] marks Done a requirement whose criteria all have a test, ignoring a criterion that names it only in its text', async () => {
     const page = await requirementStatus(io);
@@ -396,7 +399,7 @@ describe('runRequirementStatus', () => {
   // It starts bun, which a busy machine can slow down past the default timeout.
   it(
     '[TRV-79] exits with code 2 from the command line on an unknown argument',
-    { timeout: 30_000 },
+    { timeout: TIMEOUT_MS },
     () => {
       const result = spawnSync('bun', [SCRIPT, '--commited'], {
         cwd: ROOT,

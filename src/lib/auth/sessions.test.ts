@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { accounts, createTestDatabase, loginFailures, sessions } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { endAllSessions, purgeExpired } from './sessions';
@@ -17,7 +18,7 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-describe('the sessions of the account', { timeout: 60_000 }, () => {
+describe('the sessions of the account', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   type SessionRow = Readonly<{ device: string; expiresAt: number; endReason?: 'logged_out' }>;
 
   let db: Database;
@@ -32,7 +33,7 @@ describe('the sessions of the account', { timeout: 60_000 }, () => {
       initialPasswordFingerprint: 'scrypt$fingerprint',
     });
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const insert = async (...rows: readonly SessionRow[]) =>
     db.insert(sessions).values(

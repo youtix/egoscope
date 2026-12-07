@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase, journalEntries } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { hide } from './hide';
@@ -23,7 +24,7 @@ const QUOTA = {
   quotaCauses: ['limit_reached'],
 } as const;
 
-describe('hiding an incident', { timeout: 60_000 }, () => {
+describe('hiding an incident', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -33,7 +34,7 @@ describe('hiding an incident', { timeout: 60_000 }, () => {
     clock = fixedClock(NOW);
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const opened = async (opening: IncidentOpening) =>
     db.transaction(async (tx) => open(tx, opening));

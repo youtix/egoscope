@@ -3,7 +3,13 @@ import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, withdrawnEventCounter } from '@/lib/db';
-import { draftServerOf, insertEventType, insertPlayer, insertRequest } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  draftServerOf,
+  insertEventType,
+  insertPlayer,
+  insertRequest,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
@@ -30,7 +36,9 @@ const MINUTE_MS = 60_000;
 const RESUMED_AFTER_MS = 60 * MINUTE_MS;
 const RESUMED_AT = toEpochMs(SAVED_ELSEWHERE_AT + RESUMED_AFTER_MS);
 
-describe('the draft of a paste screen', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the draft of a paste screen', DATABASE_SUITE, () => {
   let db: Database;
   let isReachable: boolean;
   let calls: string[];
@@ -73,7 +81,7 @@ describe('the draft of a paste screen', { timeout: 60_000 }, () => {
       vi.restoreAllMocks();
       await database.close();
     };
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   async function open() {
     const view = renderHook(() => usePasteDraft(IMPORT, server));

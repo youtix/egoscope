@@ -2,13 +2,14 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
 import { listOpen } from '@/lib/incidents';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { incidentsSection } from './incidents';
 
 vi.mock(import('@/lib/incidents'), () => ({ listOpen: vi.fn() }));
 
-describe('the incidents section of the to-do list', { timeout: 60_000 }, () => {
+describe('the incidents section of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[IHM-20] refuses loudly an incident of a kind that has no consequence written', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);

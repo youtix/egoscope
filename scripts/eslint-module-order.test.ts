@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { MODULE_ORDER } from './eslint-module-order';
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 import type { Linter } from 'eslint';
 
@@ -106,7 +106,7 @@ const portMessage = (importer: string, imported: string): string =>
 const machineryMessage = (importer: string, imported: string): string =>
   `\`${importer}\` belongs to the machinery, which imports only earlier machinery and the ports (module map, section 1.1), and \`${imported}\` is the pure core: only the tests of the machinery import it, and \`drafts\` imports \`ai-exchange\` for the size of a pasted text (section 2).`;
 
-describe('the module order of the lint', { timeout: 120_000 }, () => {
+describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   describe('module-order: a module imports only the modules before it', () => {

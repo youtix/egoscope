@@ -122,7 +122,7 @@ export {
 export { isOutsideArchive } from './schema/archive';
 export { nextValue } from './sequence';
 export type { SequenceName } from './sequence';
-export { createTestDatabase } from './test-database';
+export { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
 export { transaction } from './transaction';
 export type { Transaction } from './transaction';
 export { isUuid } from './uuid';

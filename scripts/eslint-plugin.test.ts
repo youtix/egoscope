@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { REMAPPER_HINT } from './eslint-plugin';
-import { createProbes } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const { ruleIds, remove } = createProbes();
@@ -20,7 +20,7 @@ const withComment = (comment: string): string => `${comment}\nexport const probe
 const inTest = (body: string): string =>
   `import { describe, expect, it } from 'vitest';\n\ndescribe('probe', () => {\n${body}\n});\n`;
 
-describe('comments and directives that switch a check off', { timeout: 120_000 }, () => {
+describe('comments and directives that switch a check off', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   describe('ESLint, TypeScript, React and Vitest switches', () => {

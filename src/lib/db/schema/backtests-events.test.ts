@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { DETECTED_EVENT, insertParents, PARENTS } from '../test-parents';
 import { backtestRequests } from './backtests';
 import { backtestRequestEvents } from './backtests-events';
@@ -34,7 +34,7 @@ const LINK = { backtestRequestId: PARENTS.requestId, playerEventId: PARENTS.even
 // The owner dismissed the parent event on 18 November 2026.
 const DISMISSED_AT = new Date(toEpochMs(Date.UTC(2026, 10, 18)));
 
-describe('the detected events attached to a request', { timeout: 60_000 }, () => {
+describe('the detected events attached to a request', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -43,7 +43,7 @@ describe('the detected events attached to a request', { timeout: 60_000 }, () =>
     await insertParents(db);
     await db.insert(events).values(DETECTED_EVENT);
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, key and references that backtest-and-import.md gives the table', async () => {
     const table = ['backtest_request_events'];

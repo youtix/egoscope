@@ -8,7 +8,12 @@ import {
   journalTechnicalDetails,
   withdrawnEventCounter,
 } from '@/lib/db';
-import { insertEventType, insertPlayer, insertRequest } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
+  insertPlayer,
+  insertRequest,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { checkDeviceDrafts } from './server-check';
@@ -38,7 +43,9 @@ const PASTED = 'EVENT 1: the Northport Gulls guard misses practice; sources: two
 // One byte over the default bound of imports.maxPastedTextMegabytes, 2 MB.
 const TOO_LARGE = 'a'.repeat(2_000_001);
 
-describe('the server copy of a draft', { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe('the server copy of a draft', DATABASE_SUITE, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -56,7 +63,7 @@ describe('the server copy of a draft', { timeout: 60_000 }, () => {
       restoreClock();
       await database.close();
     };
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves `text` for `target` from `originDevice`, typed now, the counter known at 0. */
   async function save(target: DraftTarget, text: string, originDevice = 'Phone') {

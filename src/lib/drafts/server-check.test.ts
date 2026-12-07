@@ -2,7 +2,12 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { backtestRequests, createTestDatabase, withdrawnEventCounter } from '@/lib/db';
-import { insertEventType, insertPlayer, insertRequest } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
+  insertPlayer,
+  insertRequest,
+} from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { checkDeviceDrafts } from './server-check';
@@ -19,7 +24,9 @@ const IMPORT: DraftTarget = { kind: 'research_result', requestId: REQUEST_ID };
 const GENERAL: DraftTarget = { kind: 'exploration_response', eventTypeId: null };
 const TARGETED: DraftTarget = { kind: 'exploration_response', eventTypeId: 'media-storm' };
 
-describe("the server's answer at a device's contact", { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe("the server's answer at a device's contact", DATABASE_SUITE, () => {
   let db: Database;
 
   beforeEach(async () => {
@@ -29,7 +36,7 @@ describe("the server's answer at a device's contact", { timeout: 60_000 }, () =>
     const player = await insertPlayer(db);
     await insertRequest(db, { playerId: player.id });
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   async function save(target: DraftTarget) {
     await saveDraft(db, {

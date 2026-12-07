@@ -4,11 +4,11 @@
 // eslint.config.test.ts.
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createProbes, SHELL_PROBES } from './lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS, SHELL_PROBES } from './lint-probes';
 
 const { ruleIds, remove } = createProbes();
 
-describe('route shells stay thin', { timeout: 120_000 }, () => {
+describe('route shells stay thin', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   const page = 'export default function Page(): null {\n  return null;\n}\n';

@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import config from './eslint.config';
 import { GENERATED_FOLDERS } from './scripts/generated-files';
 import { IGNORED_FOLDERS } from './scripts/ignored-folders';
-import { createProbes } from './scripts/lint-probes';
+import { createProbes, PROBE_TIMEOUT_MS } from './scripts/lint-probes';
 
 import type { Linter } from 'eslint';
 
@@ -37,7 +37,7 @@ const SATISFIES =
 const drizzleProbe = (query: string): string =>
   `type Rows = Promise<void> & { where: (on: boolean) => Promise<void> };\ndeclare const db: { delete: (table: string) => Rows };\ndeclare const tx: { update: (table: string) => { set: (values: object) => Rows } };\ndeclare const seen: Map<string, number>;\n\nexport const change = async (): Promise<unknown> => ${query};\n`;
 
-describe('eslint.config.ts', { timeout: 120_000 }, () => {
+describe('eslint.config.ts', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   describe('module rule 1: src/lib never imports src/app', () => {

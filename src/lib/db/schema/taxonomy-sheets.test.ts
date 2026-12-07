@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { toEpochMs } from '@/lib/time';
 
 import { describeColumns, describeForeignKeys, describeIndexes } from '../catalog';
-import { createTestDatabase } from '../test-database';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '../test-database';
 import { followedPlayers } from './players';
 import { eventTypes } from './taxonomy';
 import {
@@ -148,14 +148,14 @@ const referenceOf = (constraint: string): Readonly<Record<string, unknown>> => (
   cause: { code: '23503', constraint },
 });
 
-describe('the tables that hang off an event type', { timeout: 60_000 }, () => {
+describe('the tables that hang off an event type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('builds the columns, indexes and references that event-types.md gives these tables', async () => {
     await expect(describeColumns(db, TABLES)).resolves.toStrictEqual(COLUMNS);

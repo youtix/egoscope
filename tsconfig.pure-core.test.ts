@@ -65,7 +65,10 @@ function typeErrors(code: string): readonly string[] {
 const fileNames = (program: ts.Program): readonly string[] =>
   program.getSourceFiles().map((file) => file.fileName);
 
-describe('tsconfig.pure-core.json', { timeout: 60_000 }, () => {
+// The time limit of the suite: a TypeScript program is built.
+const TIMEOUT_MS = 60_000;
+
+describe('tsconfig.pure-core.json', { timeout: TIMEOUT_MS }, () => {
   it.each([
     ['process', "export const level = process.env['LOG_LEVEL'];\n"],
     ['setTimeout', 'export const later = setTimeout(() => undefined, 1);\n'],

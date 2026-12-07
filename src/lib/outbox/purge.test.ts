@@ -2,6 +2,7 @@ import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, outboxFacts } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { deleteFactsOf, purgeConsumed } from './purge';
@@ -13,14 +14,14 @@ const PURGE_AT = toEpochMs(Date.UTC(2026, 10, 24, 3));
 const RETENTION_DAYS = 90;
 const daysBefore = (days: number) => new Date(PURGE_AT - days * 86_400_000);
 
-describe('the deletion of the facts', { timeout: 60_000 }, () => {
+describe('the deletion of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const left = async () =>
     db

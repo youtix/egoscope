@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase, quotaUsage } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { nextAvailableAt, withQuota } from './guard';
@@ -31,7 +32,9 @@ const groqCall = (tokens: number, isRefused = false): OutcomeOf['groq'] => {
 /** A failure of the call itself, which the guard lets through unchanged. */
 class CallFailure extends Error {}
 
-describe("the refusal of Groq's rolling tokens a day", { timeout: 60_000 }, () => {
+const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
+
+describe("the refusal of Groq's rolling tokens a day", DATABASE_SUITE, () => {
   let db: Database;
   let clock: FixedClock;
 
@@ -41,7 +44,7 @@ describe("the refusal of Groq's rolling tokens a day", { timeout: 60_000 }, () =
     clock = fixedClock(START);
     onTestFinished(installFakeClock(clock));
     return database.close;
-  }, 60_000);
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const enterTokensPerDay = async () => {
     const saved = await db.transaction(async (tx) =>
