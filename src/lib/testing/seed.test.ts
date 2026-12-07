@@ -148,7 +148,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(db.select().from(backtestRequests)).resolves.toHaveLength(1);
   });
 
-  it('names each refused instance once, in the order of its first appearance', async () => {
+  it('names each refused instance once, in the order of its first appearance, an existing one named twice included', async () => {
     const ran: string[] = [];
     const registries = {
       shared: new Map<string, Scenario>(),
@@ -158,13 +158,10 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ['own-third', ownScenario(ran, 'own-third')],
       ]),
     };
+    const scenarioNames = ['own-third', 'own-second', 'own-first', 'own-second', 'own-first'];
 
     await expect(
-      applySeed(
-        db,
-        { scenarios: ['own-third', 'own-second', 'own-first', 'own-second'], instance: A },
-        registries,
-      ),
+      applySeed(db, { scenarios: scenarioNames, instance: A }, registries),
     ).resolves.toStrictEqual({
       ok: false,
       error: { kind: 'instance_exists', instance: A, names: ['own-second', 'own-first'] },
