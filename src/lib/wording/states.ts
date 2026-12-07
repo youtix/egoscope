@@ -170,11 +170,29 @@ type StatusLabel<S extends StatusSet, V extends StatusValue<S>> = Extract<
   readonly [V, string]
 >[1];
 
-// The same table, read by its code values.
-const SETS: Readonly<Record<string, readonly (readonly [string, string])[]>> = STATUS_LABELS;
-const LABELS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
-  Object.entries(SETS).map(([set, states]) => [set, new Map(states)]),
-);
+/** A table of sets, each a list of `[code value, UI label]` pairs: the shape of `STATUS_LABELS`. */
+type LabelTable = Readonly<Record<string, readonly (readonly [string, string])[]>>;
+
+/**
+ * The reader of a table by set and code value, shared by `label` and `valueLabel`
+ * (VUE-08): it fills the placeholders of a label, and a value without a label is a bug,
+ * which `kind` ("state", "value") names in the error.
+ */
+export function labelReader(
+  table: LabelTable,
+  kind: string,
+): (set: string, value: string, values: readonly [Readonly<Record<string, string>>?]) => string {
+  const lookup = new Map(Object.entries(table).map(([set, values]) => [set, new Map(values)]));
+  return (set, value, values) => {
+    const template = lookup.get(set)?.get(value);
+    if (template === undefined) {
+      throw new Error(`The ${kind} ${set} ${value} has no label.`);
+    }
+    return fill(template, values);
+  };
+}
+
+const readLabel = labelReader(STATUS_LABELS, 'state');
 
 /**
  * The one English label of a state (VUE-08, IHM-15, CL-VUE-02): "Paused" for the
@@ -188,9 +206,5 @@ export function label<S extends StatusSet, V extends StatusValue<S>>(
   value: V,
   ...values: FillArgs<StatusLabel<S, V>>
 ): string {
-  const template = LABELS.get(set)?.get(value);
-  if (template === undefined) {
-    throw new Error(`The state ${set} ${value} has no label.`);
-  }
-  return fill(template, values);
+  return readLabel(set, value, values);
 }
