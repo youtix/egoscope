@@ -227,6 +227,17 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Why:** the code is the linking mechanism itself, short-lived and single-use.
 - **Owner review:** no
 
+## CL-TEL-24 — Quiet hours on the nights the clocks change
+
+- **Affects:** TEL-20, TEL-21; CL-TRV-18
+- **Problem:** quiet hours (TEL-20) run between two wall-clock times; on the night the clocks go back a time can occur twice, and on the night they go forward a time can be skipped. CL-TRV-18 settles this for the configured times of tasks only.
+- **Ruling:**
+  - Each bound of quiet hours is the instant of its wall-clock time on that night in the owner's time zone. A bound that occurs twice takes its first occurrence; a bound that does not exist takes the first instant after the gap, as CL-TRV-18 rules for the configured times.
+  - Example: with quiet hours from 23:00 to 02:30 in Paris on the night of 24 to 25 October 2026, they end at 00:30 UTC, the first 02:30; a message may then leave while the owner's clock reads 02:00 to 02:30 for the second time.
+  - Not in the code on `main`: AT-notify-restraint (#573) builds `quietPeriodAt` in `src/lib/notifications/restraint.ts`, whose description states this rule.
+- **Why:** one testable instant for each bound, by the rule of the configured times; the cost is less than an hour a year of messages sent while the owner's clock shows a time inside the quiet hours: half an hour in the example, 59 minutes for quiet hours that end at 02:59 in Paris, whose first occurrence is 00:59 UTC, while the clock reads 02:00 to 02:59 again from 01:00 to 01:59 UTC.
+- **Owner review:** yes — on the night the clocks go back, quiet hours that end in the repeated hour end at its first occurrence, so messages may leave while the clock reads that hour for the second time.
+
 ## Passed to the glossary
 
 - Category names, the first-line labels of every catalog entry and of the service messages: link confirmation, test, catch-up, cap reached, quiet-hours digest, pass digest, "deadline changed", "urgent".

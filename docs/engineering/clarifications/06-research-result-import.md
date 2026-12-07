@@ -380,6 +380,19 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Why:** a guessed season would mislead the owner's judgment of exhaustiveness (H-01), while naming the two candidates keeps the count readable and true.
 - **Owner review:** no
 
+## CL-IMP-37 — Which problems refuse the correction of a historical event
+
+- **Affects:** IMP-32, IMP-11 to IMP-14; CL-IMP-31
+- **Problem:** IMP-32 refuses « une modification qui ferait refuser ou ignorer l'événement », with the same message. Judged on the whole corrected event, an event whose type was withdrawn since, or one of whose stored sources a later change of the disallowed domains would drop, takes no correction at all, not even of its research confidence: the owner can only delete it, and since one source at least must stay, he may be stuck with a source he cannot replace.
+- **Ruling:**
+  - The checks of IMP-11 to IMP-14 run on the stored event and on the corrected event, against the player's career (CL-IMP-31). The correction is refused for a refusal or ignore reason of the corrected event that the stored event does not already have, by the same check on the same subject (the same field, the same source), with the import's message.
+  - A value that the correction changes is checked like a new value: every problem of a changed type, which must be a validated type (IMP-32), of a changed public date, its time included, of a changed description, or of a source added or changed, is new.
+  - A relational or count check judges what the correction changed: a source published before the public date (`source_before_public_date`) is not new on a source left as it is when the stored event already has that problem for that source, and too many sources (`too_many_sources`) is not new when the correction adds no source.
+  - Examples: a correction of the research confidence alone on an event of a withdrawn type passes; one that keeps a stored source of a domain disallowed since and changes the description passes; one that adds a source of a disallowed domain is refused with the import's message; one that changes the type to a withdrawn one is refused; one that changes the public date to another day still before the player's first NBA game is refused.
+  - Not in the code on `main`: `correctHistorical` (`src/lib/imports/historical-edit.ts`) judges the whole corrected event; F-followups-imports-2 builds this reading.
+- **Why:** IMP-32 judges the modification, not the event, and says that the date checks apply when the owner changes the public date; judged on the whole event, a correction of one field would be refused for a problem it did not make, and the owner could only delete the event.
+- **Owner review:** no
+
 ## Passed to the glossary
 
 - Every message of IMP-20 and the « Cas limites », in the structure of CL-IMP-02: the five French examples, « ce texte n'est pas un résultat de backtest », « cette demande a été annulée le … : importer quand même ? », « N événements refusés manqueront au backtest tant qu'ils n'auront pas été corrigés et réimportés », « Aucun résultat reconnaissable : vérifiez que vous avez copié toute la réponse de l'IA. », « aucun événement nouveau », « vers le 12e événement », and the placeholders for a missing type or date.

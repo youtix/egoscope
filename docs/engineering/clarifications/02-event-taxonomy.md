@@ -104,7 +104,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Affects:** TAX-25, TAX-26, TAX-29, DSN-27, DSN-29, DET-43, DET-45, H-TAX-09
 - **Problem:** TAX-29 lets the owner erase events that fit no new type, without saying where that erasure is counted or what it erases.
 - **Ruling:** an event found "does not conform" (TAX-25) or fitting none of the types of a split (TAX-29) is erased with the scope of a withdrawal (DSN-27), with no fingerprint and no change of the global counter. The erasure is counted on the sheet: a requalification erasure in the new version's "erased" count, a split erasure in the last version of the split type, shown on that type's sheet (TAX-26). Journal references to the event then read "an item that no longer exists" (CL-TRV-10).
-  - A narrowing (TAX-25) or a split (TAX-29) marks every event of the type, the dismissed detected events included, since a dismissal can be undone (DET-45) and a reinstated event must come back with its mark. While an event is dismissed, the to-do count, the review list and the count of cases that rest on an earlier version (H-TAX-09) leave it out, and the review refuses a choice on it (Lot 2, not built).
+  - A narrowing (TAX-25) or a split (TAX-29) marks every event of the type, the dismissed detected events included, since a dismissal can be undone (DET-45) and a reinstated event must come back with its mark. While an event is dismissed, the to-do count, the review list and the count of cases that rest on an earlier version (H-TAX-09, CL-TAX-07) leave it out, and the review refuses a choice on it (Lot 2, not built).
 - **Why:** TAX-25 gives the model; a fingerprint exists only for sensitivity withdrawals (record 0017).
 - **Owner review:** no
 
@@ -211,11 +211,11 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - The two seeded calendar-derived types are the only ones: the "derived from the calendar" mark of their dating rule is fixed at seeding, cannot be removed from them and cannot be given to another type; the `known_in_advance` element of an exploration response sets only the "known in advance" mark of SEN-02.
   - Validation uses the TAX-12 checklist with the item "established by the schedule" (register row TAX-12); no supplementary request is proposed (TAX-20); the derivation runs (CL-TAX-19).
   - A formal change only rewrites the sheet. A substantive change creates a version and re-runs the derivation, which gives every event of the type the new version; nothing is "to requalify", because the derivation rule of record 0015 does not depend on the sheet's wording.
-  - These types take part in no merge and no split: the screens do not offer them. For the same reason, a calendar-derived type is never the target of a reassignment (TAX-25). Not in the code on `main`: `events.reassignType` checks only that the target is validated, and a taxonomy follow-up adds the guard.
+  - These types take part in no merge and no split: the screens do not offer them. For the same reason, a calendar-derived type is never the target of a reassignment (TAX-25).
   - Withdrawal (TAX-31) stops the derivation from creating events of the type. No event is erased: its existing events and cases, upcoming ones included, are kept; a pending case is still measured and counts only in the type's archived profiles and trend (TAX-31, SEN-19), and it feeds no alert sheet. No ruling deletes an event because its type is withdrawn (CL-SUI-14 included). Reactivation (TAX-32) runs a full derivation, which creates every qualifying event missed meanwhile.
   - Their events can be withdrawn like any event but are never dismissed (CL-DSN-09, CL-SUI-14).
 - **Why:** the derivation, not the sheet text, decides which games are events; merging a derived type with a researched one would mix two kinds of evidence.
-- **Owner review:** no
+- **Owner review:** yes — a calendar-derived type is never the target of a reassignment (TAX-25), although TAX-25 speaks of any other validated type.
 
 ## CL-TAX-21 — Articles that report a birthday or a reunion
 
