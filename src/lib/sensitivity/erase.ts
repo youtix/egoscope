@@ -17,21 +17,26 @@ import type { CaseId } from '@/lib/stats-engine';
 
 /**
  * The operation that erases an event with a withdrawal's scope (sensitive-data.md section 2.1):
- * a withdrawal, an erasure by requalification or split, a player-data deletion, or a
- * restore's re-application of the ledger.
+ * a withdrawal, an erasure by requalification or split, a player-data deletion, a
+ * restore's re-application of the ledger, or the owner's manual deletion of a historical
+ * event (IMP-33).
  */
 export type ErasureCause =
   | 'withdrawal'
   | 'requalification_erasure'
   | 'split_erasure'
   | 'player_deletion'
-  | 'restore_reapplication';
+  | 'restore_reapplication'
+  | 'manual_deletion';
 
 /**
  * The causes whose erasure rebuilds a case that keeps other events: every one but a
- * player-data deletion, which erases every case of the player (CL-SUI-17). A restore's
- * re-application withdraws an event again, or deletes a player again, whose last event then
- * takes the case.
+ * player-data deletion, which erases every case of the player (CL-SUI-17), and a manual
+ * deletion, which leaves a case that keeps other events as it was: a case's origin changes
+ * only at an erasure with a withdrawal's scope (CL-VUE-03), and a manual deletion runs no
+ * Lot 2 sub-step to create or delete a tracked case (sensitive-data.md section 2.1). A
+ * restore's re-application withdraws an event again, or deletes a player again, whose last
+ * event then takes the case.
  */
 const REBUILDING_CAUSES: ReadonlySet<ErasureCause> = new Set([
   'withdrawal',
@@ -100,8 +105,8 @@ async function rebuild(tx: Transaction, caseId: CaseId, earliest: EarliestEvent)
  * its case `caseId`, null when it had none. It locks the case row first, and does nothing
  * more when the case is already gone; otherwise the case, when no event is left in it, is
  * deleted with its criteria, flags, decisions and history (DSN-27, JOU-24); otherwise,
- * unless `cause` is a player-data deletion, it is rebuilt from its remaining events
- * (CL-SUI-17). No sensitivity row names an event, so none designates it afterwards
+ * unless `cause` is a player-data deletion or a manual deletion, it is rebuilt from its
+ * remaining events (CL-SUI-17). No sensitivity row names an event, so none designates it afterwards
  * (CL-TRV-10); the recalculation that follows is the caller's.
  */
 export async function eraseEventData(
@@ -113,9 +118,11 @@ export async function eraseEventData(
     return;
   }
   // The transaction has locked its event row by deleting it (`events.eraseEvent`, step 8 of
-  // sensitive-data.md section 2.1) and locks the case row now (step 9). Two transactions that
-  // each erase one event take the two in that order, so they cannot deadlock: a second
-  // erasure in the case waits here for the first to commit, then reads the events left, so
+  // sensitive-data.md section 2.1; a manual deletion does the same through
+  // `events.deleteHistorical`, `SELECT … FOR UPDATE` then the delete) and locks the case row
+  // now (step 9). Two transactions that each erase one event take the two in that order, so
+  // they cannot deadlock: a second erasure in the case waits here for the first to commit,
+  // then reads the events left, so
   // the last one deletes it. A transaction that erases several events (a player-data deletion,
   // section 2.2 step 1, a requalification or split, a restore's re-application) must lock all
   // its event rows, in ascending id, before its first case lock: erasing them one by one would

@@ -1,9 +1,9 @@
-// The owner's corrections and deletions of events (IMP-32, IMP-33, ADR 0015): the checks
-// of historical-checks.ts, the writes through `events`, the recalculation through
-// `sensitivity`, the link check of the corrected links, and the journal entry of each.
+// The owner's corrections of events (IMP-32, ADR 0015): the checks of historical-checks.ts,
+// the writes through `events`, the recalculation through `sensitivity`, the link check of
+// the corrected links, and the journal entry of each. Deletions are in historical-delete.ts.
 import 'server-only';
 
-import { applyCorrection, deleteHistorical as deleteHistoricalEvent, getEvent } from '@/lib/events';
+import { applyCorrection, getEvent } from '@/lib/events';
 import { record } from '@/lib/journal';
 import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
@@ -19,10 +19,7 @@ import type {
   Corrected,
   CorrectedField,
   CorrectionRefusal,
-  DeletionRefusal,
-  ErasedEvent,
   EventCorrection,
-  HistoricalDeletion,
   PlayerEvent,
 } from '@/lib/events';
 import type { Result } from '@/lib/result';
@@ -91,7 +88,7 @@ async function plannedCorrection(
 }
 
 /** Requests the recalculation of the player's profiles of the types a change touched (SEN-34, CL-SEN-17). */
-async function recalculate(
+export async function recalculate(
   tx: Transaction,
   playerId: string,
   eventTypeIds: readonly string[],
@@ -159,25 +156,4 @@ export async function correctHistorical(
     await followCorrection(tx, event, corrected.value);
   }
   return corrected;
-}
-
-/**
- * Deletes the historical event `eventId` by the owner's hand, in the caller's transaction
- * `tx`, for one of the closed reasons of IMP-33, `other` with its short precision, if its
- * version is still the one the page showed (CL-IHM-18): `events.deleteHistorical` refuses
- * any other reason, a detected or calendar-derived event and a stale version, and keeps
- * the trace of the deletion date, the reason, the type and the public date. A deletion is
- * journaled and recalculates the player's profiles of its type (IMP-33, CL-SEN-17).
- */
-export async function deleteHistorical(
-  tx: Transaction,
-  eventId: number,
-  deletion: HistoricalDeletion,
-): Promise<Result<ErasedEvent, DeletionRefusal>> {
-  const deleted = await deleteHistoricalEvent(tx, eventId, deletion);
-  if (deleted.ok) {
-    await record(tx, { messageKey: 'historical_event_deleted' });
-    await recalculate(tx, deleted.value.playerId, [deleted.value.eventTypeId]);
-  }
-  return deleted;
 }
