@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import {
   checkWait,
   describeHolder,
   formatDuration,
+  isAlive,
   isOverLimit,
   parseTicket,
   readDelays,
@@ -98,6 +99,12 @@ async function lineUp(folder: string, number: number): Promise<Run> {
 
 describe('lock-queue', { timeout: 30_000 }, () => {
   const narrow = narrowCommands();
+
+  it('counts a process of another user as alive, and a pid that no process has as gone', () => {
+    // Pid 1 belongs to root: another user is refused the signal (EPERM), root may send it.
+    // No process has a pid above Linux's highest `pid_max`, 2 ** 22.
+    expect([isAlive(1), isAlive(2 ** 22 + 1)]).toStrictEqual([true, false]);
+  });
 
   it('reads a complete ticket', () => {
     const complete = ticket(42, 7, [LOCK_2, LOCK]);
@@ -403,6 +410,24 @@ describe('lock-queue', { timeout: 30_000 }, () => {
 
     expect(second).toMatchObject({ code: 0, stderr: '' });
     expect(queueFiles(folder)).toStrictEqual([]);
+  });
+
+  it('rewrites its ticket whole at every poll, by a rename over the ticket', async () => {
+    const folder = lockFolder();
+    const holder = start(whole('exec cat'), folder);
+    await untilHeld(folder);
+    const first = await lineUp(folder, 1);
+    const own = `${String(first.child.pid)}-`;
+    const name = queueFiles(folder).find((file) => file.startsWith(own) && file.endsWith('.json'));
+    const other = path.join(folder, 'other');
+    // A write through the ticket's path would change `other` as well.
+    linkSync(path.join(folder, QUEUE, name ?? ''), other);
+    const before = readFileSync(other, 'utf8');
+    await untilPolled(folder, first, 2);
+    holder.child.stdin.end();
+    await Promise.all([holder.outcome, first.outcome]);
+
+    expect(readFileSync(other, 'utf8')).toBe(before);
   });
 
   it('passes over a stopped oldest waiter once the frozen delay has passed, and no sooner', async () => {
