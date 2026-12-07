@@ -304,27 +304,6 @@ describe('the prompt of a backtest request', { timeout: DATABASE_TEST_TIMEOUT_MS
     ]);
   });
 
-  it('[CL-BKT-08] regenerates the prompt with its types in the order of the taxonomy, the order of their creation, whatever the order of their identifiers', async () => {
-    const brawl = 'brawl-fallout';
-    await db
-      .update(eventTypes)
-      .set({ createdAt: new Date(CREATED_AT) })
-      .where(eq(eventTypes.id, MEDIA_STORM));
-    await insertEventType(db, { id: brawl, name: 'Brawl fallout', createdAt: new Date(COPIED_AT) });
-    const request = await insertRequest(db, {
-      playerId: player.id,
-      types: [brawl, MEDIA_STORM].map((eventTypeId) => ({
-        eventTypeId,
-        startOn: '2025-07-01',
-        endOn: '2026-11-08',
-      })),
-    });
-
-    await db.transaction(async (tx) => regeneratePrompt(tx, request.id));
-
-    expect(await promptOf(request.id)).toContain('["media-storm", "brawl-fallout"]');
-  });
-
   it('[CL-BKT-08] throws for a request that does not exist and for a requested type no longer validated', async () => {
     const request = await insertRequest(db, { playerId: player.id });
     await db

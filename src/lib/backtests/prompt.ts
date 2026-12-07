@@ -142,10 +142,7 @@ async function requestOf(tx: Transaction, requestId: number) {
   return row;
 }
 
-/**
- * The requested types of the request, each with its type's current sheet (CL-TAX-06), in
- * the order of the taxonomy, as at the creation.
- */
+/** The requested types of the request, each with its type's current sheet (CL-TAX-06). */
 async function requestedTypes(tx: Transaction, requestId: number): Promise<readonly SheetedType[]> {
   const rows = await tx
     .select({
@@ -161,16 +158,12 @@ async function requestedTypes(tx: Transaction, requestId: number): Promise<reado
       ),
     );
   const sheets = await validatedSheets(tx, 'research_prompt');
-  const stale = rows.find(({ eventTypeId }) => sheets.every((sheet) => sheet.id !== eventTypeId));
-  if (stale !== undefined) {
-    throw new Error(
-      `regeneratePrompt: ${stale.eventTypeId} is no longer a validated research type`,
-    );
-  }
-  const periods = new Map(rows.map(({ eventTypeId, ...period }) => [eventTypeId, period]));
-  return sheets.flatMap((sheet) => {
-    const period = periods.get(sheet.id);
-    return period === undefined ? [] : { sheet, ...period };
+  return rows.map(({ eventTypeId, ...period }) => {
+    const sheet = sheets.find((validated) => validated.id === eventTypeId);
+    if (sheet === undefined) {
+      throw new Error(`regeneratePrompt: ${eventTypeId} is no longer a validated research type`);
+    }
+    return { sheet, ...period };
   });
 }
 
