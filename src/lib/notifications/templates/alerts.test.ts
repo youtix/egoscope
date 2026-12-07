@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { paths } from '@/lib/navigation';
+import { MESSAGE_MAX_LENGTH } from '@/lib/telegram';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 import { assertNoBettingWords } from '@/lib/wording';
 
@@ -40,13 +41,27 @@ const WEDNESDAY_TEXT =
 // Saturday 21 November 2026, 20:00 in Paris, the same date in the US.
 const SATURDAY_GAME = game(utc(21, 19), 'Team X', '2026-11-21');
 const SATURDAY_TEXT = 'Saturday 21 November 2026, 20:00 Paris time, against Team X';
-const detected = (typeName: string | null): EventDesignation => ({
+// Monday 16 November 2026, 23:40 in Paris.
+const detected = (
+  typeName: string | null,
+  publishedAt = utc(16, 22, 40),
+  precision: 'exact' | 'approximate' = 'exact',
+): EventDesignation => ({
   origin: 'detected',
   typeName,
-  // Monday 16 November 2026, 23:40 in Paris.
-  source: { outletName: 'A national outlet', publishedAt: utc(16, 22, 40), precision: 'exact' },
+  source: { outletName: 'A national outlet', publishedAt, precision },
 });
 const SOURCE_TEXT = 'reported by A national outlet on Monday 16 November 2026, 23:40 Paris time';
+const EVENT = detected('Public humiliation');
+const EVENT_LINE = `Event: Public humiliation, ${SOURCE_TEXT}`;
+const EXPECTED_GAME_LINE = `Expected game: ${WEDNESDAY_TEXT}.`;
+const CAVEATS_LINE = 'Caveats: Small sample; Direction of the effect.';
+const PROFILE_LINES = [
+  'Profile for Public humiliation: mean gap +0.83, range from +0.07 to +1.59.',
+  '7 valid cases: 5 historical, 2 tracked',
+  'Verdict: possible, increase.',
+  'Profile confidence: low.',
+];
 
 const PROFILE: MessageProfile = {
   meanGap: 0.83,
@@ -69,6 +84,7 @@ const ALERT: AlertData = {
   playerName: 'Player A',
   events: [detected('Public humiliation')],
   sections: [SECTION],
+  moreCount: 0,
   expectedGame: WEDNESDAY_GAME,
   caveatKinds: ['small_sample', 'effect_direction'],
   isLate: false,
@@ -111,6 +127,14 @@ const belowThreshold = (values: AlertSection['values']): readonly string[] =>
 const flagLines = (
   flags: Pick<AlertData, 'isLate' | 'typeNotCovered' | 'complementaryRequest'>,
 ): readonly string[] => linesOf(alertMessage({ ...ALERT, ...flags }, PARIS)).slice(8);
+/** The lines of an alert from its expected game to its end. */
+const fromExpectedGame = (data: AlertData): readonly string[] => {
+  const lines = linesOf(alertMessage(data, PARIS));
+  return lines.slice(lines.indexOf(EXPECTED_GAME_LINE));
+};
+/** `count` copies of a value. */
+const times = <T>(count: number, value: T): readonly T[] =>
+  Array.from({ length: count }, () => value);
 /** What an update says changed, between its title and its status. */
 const changed = (change: AlertUpdateData['change']): readonly string[] =>
   linesOf(alertUpdate({ ...UPDATE, change }, PARIS)).slice(1, -2);
@@ -125,7 +149,7 @@ describe('the alert messages', () => {
       'Profile for Public humiliation: mean gap +0.83, range from +0.07 to +1.59.',
       '7 valid cases: 5 historical, 2 tracked',
       'Verdict: possible, increase.',
-      'Profile confidence: Low.',
+      'Profile confidence: low.',
       `Expected game: ${WEDNESDAY_TEXT}.`,
       'Caveats: Small sample; Direction of the effect.',
       SHEET_14_LINK,
@@ -220,7 +244,7 @@ describe('the alert messages', () => {
     expect(linesOf(text).slice(6)).toStrictEqual([
       'Expected game unknown',
       'Late sheet',
-      'type not covered by the backtest',
+      'Type not covered by the backtest',
       'Supplementary request to do',
       SHEET_14_LINK,
       CLOSING_LINE,
@@ -236,7 +260,7 @@ describe('the alert messages', () => {
       CLOSING_LINE,
     ]);
     expect(flagLines({ ...none, typeNotCovered: true })).toStrictEqual([
-      'type not covered by the backtest',
+      'Type not covered by the backtest',
       SHEET_14_LINK,
       CLOSING_LINE,
     ]);
@@ -247,7 +271,7 @@ describe('the alert messages', () => {
     ]);
   });
 
-  it('[TEL-11] writes the title of every caveat', () => {
+  it('[TEL-11] [ALE-16] writes the title of every caveat but the late mark and the uncovered type, which have lines of their own', () => {
     const caveats = alertMessage(
       {
         ...ALERT,
@@ -268,11 +292,11 @@ describe('the alert messages', () => {
     );
 
     expect(linesOf(caveats)[7]).toBe(
-      'Caveats: Small sample; Direction of the effect; Known context; Several events; Detection confidence near the threshold; Dating to verify; Incomplete profile or earlier sheet version; Late sheet; Type not covered; Criterion switched off for this type.',
+      'Caveats: Small sample; Direction of the effect; Known context; Several events; Detection confidence near the threshold; Dating to verify; Incomplete profile or earlier sheet version; Criterion switched off for this type.',
     );
   });
 
-  it('[TEL-11] writes the level alone when inconclusive, the confidence, and one origin of cases as such', () => {
+  it('[TEL-11] writes the level alone when inconclusive, the confidence in lowercase, and one origin of cases as such', () => {
     expect(
       profileLines({
         ...PROFILE,
@@ -284,7 +308,7 @@ describe('the alert messages', () => {
       'Profile for sensitive event: mean gap +0.83, range from +0.07 to +1.59.',
       '7 valid cases: 7 historical',
       'Verdict: possible, increase.',
-      'Profile confidence: Medium.',
+      'Profile confidence: medium.',
     ]);
     expect(
       profileLines({
@@ -297,7 +321,61 @@ describe('the alert messages', () => {
     ).toStrictEqual([
       '7 valid cases: 7 tracked',
       'Verdict: inconclusive.',
-      'Profile confidence: High.',
+      'Profile confidence: high.',
+    ]);
+  });
+
+  it("[TEL-06] [COL-21] [CL-TEL-03] writes an approximately dated event as a bound, no later than its day in the owner's zone", () => {
+    // COL-21: a date-only publication of 16 November in New York, kept as the end of that day.
+    const approximate = detected('Public humiliation', utc(17, 4, 59), 'approximate');
+
+    expect(linesOf(alertMessage({ ...ALERT, events: [approximate] }, PARIS))[1]).toBe(
+      'Event: Public humiliation, reported by A national outlet no later than Tuesday 17 November 2026',
+    );
+  });
+
+  it('[TEL-08] [TEL-11] says a late sheet once, on its own line, the other caveats on theirs', () => {
+    expect(
+      fromExpectedGame({
+        ...ALERT,
+        caveatKinds: ['small_sample', 'effect_direction', 'late_sheet'],
+        isLate: true,
+      }),
+    ).toStrictEqual([EXPECTED_GAME_LINE, CAVEATS_LINE, 'Late sheet', SHEET_14_LINK, CLOSING_LINE]);
+  });
+
+  it('[TEL-08] [TEL-11] [ALE-14] writes no caveats line when the late mark and the uncovered type are the only caveats', () => {
+    expect(
+      fromExpectedGame({
+        ...ALERT,
+        caveatKinds: ['late_sheet', 'type_not_covered'],
+        isLate: true,
+        typeNotCovered: true,
+      }),
+    ).toStrictEqual([
+      EXPECTED_GAME_LINE,
+      'Late sheet',
+      'Type not covered by the backtest',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+  });
+
+  it('[TEL-08] [TEL-11] [ALE-14] says an uncovered type once, with its supplementary request', () => {
+    expect(
+      fromExpectedGame({
+        ...ALERT,
+        caveatKinds: ['small_sample', 'effect_direction', 'type_not_covered'],
+        typeNotCovered: true,
+        complementaryRequest: true,
+      }),
+    ).toStrictEqual([
+      EXPECTED_GAME_LINE,
+      CAVEATS_LINE,
+      'Type not covered by the backtest',
+      'Supplementary request to do',
+      SHEET_14_LINK,
+      CLOSING_LINE,
     ]);
   });
 
@@ -352,6 +430,124 @@ describe('the alert messages', () => {
     expect(lines.slice(-2)).toStrictEqual([
       'Sheet status: Canceled.',
       '<a href="https://egoscope.example/alerts/15">See sheet no. 15</a>',
+    ]);
+  });
+});
+
+describe('the bounds of an alert', () => {
+  it('[TEL-11] [CL-TEL-14] counts the facts that the composer left out just before the sheet link, and writes no count without one', () => {
+    const tenEvents = times(10, EVENT);
+
+    const lines = linesOf(alertMessage({ ...ALERT, events: tenEvents, moreCount: 2 }, PARIS));
+
+    expect(lines.slice(1, 11)).toStrictEqual(times(10, EVENT_LINE));
+    expect(lines.slice(-4)).toStrictEqual([
+      CAVEATS_LINE,
+      'and 2 more on the sheet',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+    expect(fromExpectedGame({ ...ALERT, events: tenEvents })).toStrictEqual([
+      EXPECTED_GAME_LINE,
+      CAVEATS_LINE,
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+  });
+
+  it('[TEL-11] [CL-TEL-14] keeps the most whole events that fit the limit as stored, the others counted', () => {
+    const text = alertMessage({ ...ALERT, events: times(40, EVENT) }, PARIS);
+    const lines = linesOf(text);
+
+    expect(lines.filter((line) => line === EVENT_LINE)).toHaveLength(35);
+    expect(lines.slice(-3)).toStrictEqual(['and 5 more on the sheet', SHEET_14_LINK, CLOSING_LINE]);
+    expect(text).toHaveLength(4054);
+    // One event more, on a line of its own, would pass the limit.
+    expect(text.length + EVENT_LINE.length + 1).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+  });
+
+  it('[TEL-11] [CL-TEL-14] drops sections from the end once the events are down to one, every dropped fact counted with the others', () => {
+    const longType = 'T'.repeat(500);
+    const section: AlertSection = { ...SECTION, typeName: longType };
+    const data = { ...ALERT, events: times(2, EVENT), sections: times(10, section), moreCount: 3 };
+    const text = alertMessage(data, PARIS);
+    const lines = linesOf(text);
+    // The four lines of one section, every section being the same.
+    const sectionLength = lines.slice(2, 6).join('\n').length;
+
+    expect(lines.filter((line) => line === EVENT_LINE)).toHaveLength(1);
+    expect(lines.filter((line) => line.startsWith(`Profile for ${longType}:`))).toHaveLength(5);
+    expect(lines.slice(-3)).toStrictEqual(['and 9 more on the sheet', SHEET_14_LINK, CLOSING_LINE]);
+    expect(text).toHaveLength(3668);
+    // One section more, on lines of its own, would pass the limit.
+    expect(text.length + sectionLength + 1).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+  });
+
+  it('[CL-TEL-14] keeps every fact of an alert that measures the limit exactly, and drops one fact one character over', () => {
+    const events = times(2, EVENT);
+    const padding = MESSAGE_MAX_LENGTH - alertMessage({ ...ALERT, events }, PARIS).length;
+    const named = (playerName: string): readonly string[] =>
+      linesOf(alertMessage({ ...ALERT, playerName, events }, PARIS));
+    const atTheLimit = named(`Player A${'a'.repeat(padding)}`);
+    const overTheLimit = named(`Player A${'a'.repeat(padding + 1)}`);
+
+    expect(atTheLimit.join('\n')).toHaveLength(MESSAGE_MAX_LENGTH);
+    expect(atTheLimit.slice(1, 3)).toStrictEqual([EVENT_LINE, EVENT_LINE]);
+    expect(atTheLimit.slice(-3)).toStrictEqual([CAVEATS_LINE, SHEET_14_LINK, CLOSING_LINE]);
+    expect(overTheLimit.slice(1, 3)).toStrictEqual([EVENT_LINE, PROFILE_LINES[0]]);
+    expect(overTheLimit.slice(-3)).toStrictEqual([
+      'and 1 more on the sheet',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+  });
+
+  it('[TEL-08] [CL-TEL-14] keeps one whole event and one whole section when even they pass the limit, never cutting a line', () => {
+    const longType = 'x'.repeat(MESSAGE_MAX_LENGTH);
+    const text = alertMessage(
+      {
+        ...ALERT,
+        events: [detected(longType), detected('Public humiliation')],
+        sections: [SECTION, { ...SECTION, typeName: 'Player conflict' }],
+      },
+      PARIS,
+    );
+
+    expect(text.length).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+    expect(linesOf(text)).toStrictEqual([
+      '<b>Egoscope · Alert — Player A</b>',
+      `Event: ${longType}, ${SOURCE_TEXT}`,
+      ...PROFILE_LINES,
+      EXPECTED_GAME_LINE,
+      CAVEATS_LINE,
+      'and 2 more on the sheet',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+    const longEvent = detected(longType);
+    const withoutSection = alertMessage(
+      { ...ALERT, events: [longEvent, longEvent], sections: [] },
+      PARIS,
+    );
+
+    expect(linesOf(withoutSection)).toStrictEqual([
+      '<b>Egoscope · Alert — Player A</b>',
+      `Event: ${longType}, ${SOURCE_TEXT}`,
+      EXPECTED_GAME_LINE,
+      CAVEATS_LINE,
+      'and 1 more on the sheet',
+      SHEET_14_LINK,
+      CLOSING_LINE,
+    ]);
+  });
+
+  it('[CL-TEL-14] counts nothing for an alert given no event and no section', () => {
+    expect(linesOf(alertMessage({ ...ALERT, events: [], sections: [] }, PARIS))).toStrictEqual([
+      '<b>Egoscope · Alert — Player A</b>',
+      EXPECTED_GAME_LINE,
+      CAVEATS_LINE,
+      SHEET_14_LINK,
+      CLOSING_LINE,
     ]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { paths } from '@/lib/navigation';
+import { MESSAGE_MAX_LENGTH } from '@/lib/telegram';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import { exportReminder, incident, incidentEnd } from './incidents';
@@ -21,6 +22,8 @@ const SOURCES_LINK = '<a href="https://egoscope.example/collection/sources">See 
 const utc = (day: number, hour: number, minute = 0): EpochMs =>
   toEpochMs(Date.UTC(2026, 10, day, hour, minute));
 const linesOf = (text: string): readonly string[] => text.split('\n');
+/** The line of an incident that names what it affects. */
+const affectedOf = (text: string): string => linesOf(text)[2] ?? '';
 
 const INCIDENT: IncidentData = {
   kind: 'incident_start',
@@ -207,5 +210,51 @@ describe('the incident messages', () => {
     expect(linesOf(exportReminder({ ...EXPORT_REMINDER, lastExportAt: null }, PARIS))[1]).toBe(
       'No full export yet.',
     );
+  });
+});
+
+describe('the bounds of an incident', () => {
+  // Twenty outlets of 310 characters each: 312 with the separator.
+  const subjects = Array.from(
+    { length: 20 },
+    (_value, index) => `Outlet ${String(index + 1)} ${'o'.repeat(300)}`,
+  );
+  it('[TEL-15] [CL-TEL-14] names the first subjects that fit, whole and in their order, and says how many it left out', () => {
+    const start = incident({ ...INCIDENT, subjects }, PARIS);
+    const end = incidentEnd(
+      { ...INCIDENT_END, incidentKind: 'press_source_silent', subjects },
+      PARIS,
+    );
+    const named = `Affected: ${subjects.slice(0, 12).join('; ')}, and 8 more.`;
+
+    expect([affectedOf(start), affectedOf(end)]).toStrictEqual([named, named]);
+    expect(linesOf(start).at(-1)).toBe(SOURCES_LINK);
+    expect([start.length, end.length]).toStrictEqual([3977, 3998]);
+    // One subject more, with its separator, would pass the limit.
+    expect(start.length + 312).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+    expect(end.length + 312).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+  });
+
+  it('[CL-TEL-14] names every subject of an incident that measures the limit exactly, and leaves one out one character over', () => {
+    const first = 'A regional daily';
+    const padding =
+      MESSAGE_MAX_LENGTH - incident({ ...INCIDENT, subjects: [first, ''] }, PARIS).length;
+    const atTheLimit = incident({ ...INCIDENT, subjects: [first, 'w'.repeat(padding)] }, PARIS);
+    const overTheLimit = incident(
+      { ...INCIDENT, subjects: [first, 'w'.repeat(padding + 1)] },
+      PARIS,
+    );
+
+    expect(atTheLimit).toHaveLength(MESSAGE_MAX_LENGTH);
+    expect(affectedOf(atTheLimit)).toBe(`Affected: ${first}; ${'w'.repeat(padding)}.`);
+    expect(affectedOf(overTheLimit)).toBe(`Affected: ${first}, and 1 more.`);
+  });
+
+  it('[TEL-08] [CL-TEL-14] names its first subject whole even when it alone passes the limit, never cutting the line', () => {
+    const long = 'o'.repeat(MESSAGE_MAX_LENGTH);
+    const text = incident({ ...INCIDENT, subjects: [long, 'A sports weekly'] }, PARIS);
+
+    expect(text.length).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+    expect(affectedOf(text)).toBe(`Affected: ${long}, and 1 more.`);
   });
 });

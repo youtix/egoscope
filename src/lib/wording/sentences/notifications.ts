@@ -74,7 +74,7 @@ export const notificationsSentences = {
   lateSheet: 'Late sheet',
   typeNotCovered: 'Type not covered',
   confounderNotSeparable: 'Criterion switched off for this type',
-  typeNotCoveredByBacktest: 'type not covered by the backtest',
+  typeNotCoveredByBacktest: 'Type not covered by the backtest',
   supplementaryRequest: 'Supplementary request to do',
 
   gamePostponed: 'The game of {game} is postponed.',
@@ -152,6 +152,15 @@ export const notificationsSentences = {
   seeJournal: 'See the journal',
   openExport: 'Open the export',
   openSettings: 'Open the notification settings',
+
+  // The bounds of the messages: an approximate date as a bound (COL-21, COL-22), the profile
+  // confidence in mid-sentence (glossary section 8.4), the facts left out (CL-TEL-14).
+  reportedNoLaterThan: '{type}, reported by {outlet} no later than {published}',
+  confidenceLow: 'low',
+  confidenceMedium: 'medium',
+  confidenceHigh: 'high',
+  andMoreOnSheet: 'and {n} more on the sheet',
+  incidentAffectedAndMore: 'Affected: {subjects}, and {n} more.',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

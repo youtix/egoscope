@@ -1,7 +1,7 @@
 // The digests (TEL-19, TEL-20, CL-TEL-11, CL-TEL-12, CL-TEL-14): the pass digest, the
-// quiet-hours digest and the catch-up, kept within Telegram's limit by whole lines.
+// quiet-hours digest and the catch-up, kept within the limit as stored by whole lines.
 
-import { MESSAGE_MAX_LENGTH, textLength } from '@/lib/telegram';
+import { MESSAGE_MAX_LENGTH } from '@/lib/telegram';
 import { formatCount, sentence } from '@/lib/wording';
 
 import { clock, firstLine, link, message, plain } from './text';
@@ -55,8 +55,9 @@ const moreLine = (count: number, homeUrl: string): string | null =>
   count === 0 ? null : link(homeUrl, sentence('notifications.andMore', { n: formatCount(count) }));
 
 /**
- * A digest within Telegram's limit: the whole fact lines that fit, the others dropped from the
- * end and counted in "and N more", never a line cut (TEL-19, CL-TEL-14). The quiet-hours
+ * A digest within MESSAGE_MAX_LENGTH as stored, markup included, and so within Telegram's own
+ * count: the whole fact lines that fit, the others dropped from the end and counted in "and N
+ * more", never a line cut (TEL-19, CL-TEL-14). The quiet-hours
  * digest and the catch-up end with a link to Home (TEL-20, CL-TEL-12).
  */
 export function digest(data: DigestData, zone: string): string {
@@ -76,6 +77,6 @@ export function digest(data: DigestData, zone: string): string {
   // From every fact down to none, the first count whose message fits; none when even the
   // title is over the limit.
   const counts = Array.from({ length: lines.length + 1 }, (_value, index) => lines.length - index);
-  const kept = counts.find((count) => textLength(composed(count)) <= MESSAGE_MAX_LENGTH) ?? 0;
+  const kept = counts.find((count) => composed(count).length <= MESSAGE_MAX_LENGTH) ?? 0;
   return composed(kept);
 }

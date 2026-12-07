@@ -84,7 +84,9 @@ export function gameText(
 
 /**
  * An event by its type and source, or its type and derived game, never its description;
- * "sensitive event" for a type on an intimate subject (TEL-06, DSN-35, CL-TEL-21).
+ * "sensitive event" for a type on an intimate subject (TEL-06, DSN-35, CL-TEL-21). An
+ * approximately dated source is written as the bound that its instant is, "no later than" its
+ * day in the owner's zone, with no clock time (COL-20 to COL-22, CL-TEL-03).
  */
 export function designation(event: EventDesignation, zone: string): string {
   if (event.origin === 'calendar') {
@@ -98,11 +100,12 @@ export function designation(event: EventDesignation, zone: string): string {
   if (precision === 'none') {
     return sentence('notifications.reportedUndated', { type, outlet: outletName });
   }
-  const published =
-    precision === 'exact'
-      ? clock(publishedAt, zone)
-      : formatDate(userDay(publishedAt, zone), 'full');
-  return sentence('notifications.reportedAt', { type, outlet: outletName, published });
+  if (precision === 'exact') {
+    const published = clock(publishedAt, zone);
+    return sentence('notifications.reportedAt', { type, outlet: outletName, published });
+  }
+  const published = formatDate(userDay(publishedAt, zone), 'full');
+  return sentence('notifications.reportedNoLaterThan', { type, outlet: outletName, published });
 }
 
 /** The line "Event: …" of a message about an event (TEL-06, TEL-09, TEL-11). */

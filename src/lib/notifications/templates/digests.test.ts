@@ -78,8 +78,7 @@ const doesKeepTheMostThatFit = (
   kept: Readonly<{ count: number; more: number }>,
 ): boolean =>
   kept.count === expected.length ||
-  textLength(composition(head, expected.slice(0, kept.count + 1), kept.more - 1)) >
-    MESSAGE_MAX_LENGTH;
+  composition(head, expected.slice(0, kept.count + 1), kept.more - 1).length > MESSAGE_MAX_LENGTH;
 
 // The two layouts of a digest: without the link to Home, and with it.
 const LAYOUTS: readonly Readonly<{
@@ -157,24 +156,24 @@ describe('the digests', () => {
       PARIS,
     );
 
-    expect(textLength(text)).toBe(3717);
+    expect(text).toHaveLength(3642);
     expect(linesOf(text)).toStrictEqual([
       PASS_TITLE,
       ...Array.from(
-        { length: 8 },
+        { length: 7 },
         () => `<a href="https://egoscope.example/cases/1">${line.text}</a>`,
       ),
-      '<a href="https://egoscope.example/">and 5 more</a>',
+      '<a href="https://egoscope.example/">and 6 more</a>',
     ]);
   });
 
-  it('[CL-TEL-14] keeps a fact whose digest measures the limit exactly, and drops it one character over', () => {
-    // The title, a line break, then the fact: exactly MESSAGE_MAX_LENGTH characters.
-    const exactLength = MESSAGE_MAX_LENGTH - textLength(PASS_TITLE) - 1;
+  it('[CL-TEL-14] keeps a fact whose digest measures the limit exactly as stored, and drops it one character over', () => {
+    // The title, a line break, then the fact with its link: exactly MESSAGE_MAX_LENGTH characters.
+    const exactLength = MESSAGE_MAX_LENGTH - PASS_TITLE.length - 1 - shown(factOfLength(0)).length;
     const atTheLimit = digest({ ...PASS_DIGEST, lines: [factOfLength(exactLength)] }, PARIS);
     const overTheLimit = digest({ ...PASS_DIGEST, lines: [factOfLength(exactLength + 1)] }, PARIS);
 
-    expect(textLength(atTheLimit)).toBe(MESSAGE_MAX_LENGTH);
+    expect(atTheLimit).toHaveLength(MESSAGE_MAX_LENGTH);
     expect(linesOf(atTheLimit)).toStrictEqual([PASS_TITLE, shown(factOfLength(exactLength))]);
     expect(linesOf(overTheLimit)).toStrictEqual([
       PASS_TITLE,
@@ -182,7 +181,34 @@ describe('the digests', () => {
     ]);
   });
 
-  it('[TEL-08] [CL-TEL-14] keeps every digest within the limit by the most whole lines that fit, in their order', () => {
+  it('[CL-TEL-14] drops a fact that Telegram would count within the limit when its markup takes the stored text over it', () => {
+    const first = {
+      text: 'Alert — Player A',
+      afterTipOff: false,
+      url: `${BASE}${paths.alertSheet(14)}`,
+    };
+    // Telegram counts each `&amp;` as one character; the database counts its five.
+    const ampersands = {
+      text: '&'.repeat(800),
+      afterTipOff: false,
+      url: `${BASE}${paths.case(2)}`,
+    };
+    const everything = composition(
+      { title: PASS_TITLE, footer: [] },
+      [shown(first), shown(ampersands)],
+      0,
+    );
+
+    expect(textLength(everything)).toBeLessThanOrEqual(MESSAGE_MAX_LENGTH);
+    expect(everything.length).toBeGreaterThan(MESSAGE_MAX_LENGTH);
+    expect(linesOf(digest({ ...PASS_DIGEST, lines: [first, ampersands] }, PARIS))).toStrictEqual([
+      PASS_TITLE,
+      '<a href="https://egoscope.example/alerts/14">Alert — Player A</a>',
+      '<a href="https://egoscope.example/">and 1 more</a>',
+    ]);
+  });
+
+  it('[TEL-08] [CL-TEL-14] keeps every digest within the limit as stored by the most whole lines that fit, in their order', () => {
     const lineArbitrary = fc.record({
       text: fc
         .tuple(fc.constantFrom('a', 'Z', 'é', '&'), fc.integer({ min: 1, max: 900 }))
@@ -202,7 +228,7 @@ describe('the digests', () => {
           const count = keptCount(linesOf(text).slice(1), expected);
           const more = moreCount + facts.length - count;
 
-          expect(textLength(text)).toBeLessThanOrEqual(MESSAGE_MAX_LENGTH);
+          expect(text.length).toBeLessThanOrEqual(MESSAGE_MAX_LENGTH);
           expect(text).toBe(composition(head, expected.slice(0, count), more));
           expect(doesKeepTheMostThatFit(head, expected, { count, more })).toBe(true);
         },
