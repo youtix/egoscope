@@ -121,6 +121,25 @@ describe('the profile factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).resolves.toMatchObject({ generalTrendId: trend.id, validCount: 0, meanGap: null });
   });
 
+  it('[SUI-08] [SEN-31] writes the case threshold of its calculation on a profile’s value version, and none on a trend’s', async () => {
+    const profile = await insertProfile(db, {
+      playerId: profiled.player.id,
+      view: 'historical_only',
+    });
+    const trend = await insertTrend(db, { view: 'historical_only' });
+
+    const ofProfile = await insertValueVersion(db, {
+      subject: { profileId: profile.id },
+      effectiveAt: EARLIER,
+    });
+    const ofTrend = await insertValueVersion(db, {
+      subject: { trendId: trend.id },
+      effectiveAt: EARLIER,
+    });
+
+    expect([ofProfile.validCaseThreshold, ofTrend.validCaseThreshold]).toStrictEqual([5, null]);
+  });
+
   it('[SEN-37] [CL-SEN-17] writes a change of confidence alone, from the values of the earlier parameters to those the profile records', async () => {
     const profile = await insertProfile(db, { playerId: profiled.player.id });
     // His seven valid cases gave a medium confidence while it started from seven cases.
