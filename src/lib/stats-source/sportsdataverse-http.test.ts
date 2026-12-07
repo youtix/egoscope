@@ -301,8 +301,12 @@ describe('[TRV-15] the requests of the SportsDataverse adapter', () => {
       }
       yield Buffer.from(`${line}\n`);
     });
-    const baseline = measure();
+    const before = measure();
     const outcome = await source.getSeasonBoxScores(open(), { ...GAMES, players: ['9000121'] });
+    // The baseline is the lower of the memory before and after the read: the buffers of an
+    // earlier test can still be counted before the read and freed during it, which would
+    // otherwise lift the baseline by as much as the file holds.
+    const baseline = Math.min(before, measure());
     expect(outcome).toMatchObject({ ok: true, value: { data: [{ player: '9000121' }] } });
     expect(outcome.call.bytesReceived).toBeGreaterThan(LARGEST_FILE_BYTES);
     expect(samples).toHaveLength(MEMORY_SAMPLES);
