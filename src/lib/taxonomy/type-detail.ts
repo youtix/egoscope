@@ -3,7 +3,7 @@
 // to review. Apart from queries.ts only to keep each file within the size limits.
 import 'server-only';
 
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
@@ -11,6 +11,7 @@ import {
   eventTypes,
   eventTypeStatusChanges,
   followedPlayers,
+  typeOccurrences,
   typeSheetChanges,
   typeSheetVersions,
 } from '@/lib/db';
@@ -35,7 +36,8 @@ export type StatusTransition = Readonly<{
  * `switchedOffCriterion`, the reasons (`rejectionReason`, `rejectionComment`,
  * `withdrawalReasonKind`, `withdrawalReason`), the links (`mergedInto`, the types it
  * absorbed in `mergedFrom`, `splitFrom`, `splitInto`), `noFitReason`, its dated
- * `transitions` in order and its `rowVersion`, which a save compares (CL-IHM-18).
+ * `transitions` in order, its `occurrenceCount` and its `rowVersion`, which a save
+ * compares (CL-IHM-18).
  */
 export type TypeDetail = Readonly<
   Pick<
@@ -60,6 +62,7 @@ export type TypeDetail = Readonly<
     splitFrom: TypeRef | null;
     splitInto: readonly TypeRef[];
     transitions: readonly StatusTransition[];
+    occurrenceCount: number;
   }
 >;
 
@@ -76,6 +79,17 @@ async function transitionsOf(db: Reader, typeId: string): Promise<readonly Statu
   return rows.map((row) => ({ ...row, at: instant(row.at) }));
 }
 
+/** The occurrences recorded for `typeId`, the originating fact excepted (TAX-18). */
+async function occurrenceCountOf(db: Reader, typeId: string): Promise<number> {
+  const [row] = await db
+    .select({ occurrences: count() })
+    .from(typeOccurrences)
+    .where(
+      and(eq(typeOccurrences.eventTypeId, typeId), eq(typeOccurrences.isOriginatingFact, false)),
+    );
+  return row?.occurrences ?? 0;
+}
+
 /** The links of `type` to the other types, by reference (TAX-27, TAX-29). */
 function linksOf(type: EventTypeRow, types: readonly EventTypeRow[]) {
   const refs = (isLinked: (candidate: EventTypeRow) => boolean) =>
@@ -89,8 +103,9 @@ function linksOf(type: EventTypeRow, types: readonly EventTypeRow[]) {
 }
 
 /**
- * The type of `typeId` as its page shows it (TAX-10, TAX-13, TAX-27, TAX-29, TAX-31,
- * CL-TAX-17, CL-TAX-20), or null when no type has that identifier.
+ * The type of `typeId` as its page shows it (TAX-10, TAX-13, TAX-18, TAX-27, TAX-29,
+ * TAX-31, CL-TAX-17, CL-TAX-20), with its occurrence count: the occurrences recorded for
+ * it, the one that originated it not counted, and 0 when it has none (TAX-18), or null when no type has that identifier.
  */
 export async function getType(db: Reader, typeId: string): Promise<TypeDetail | null> {
   const types = await allTypes(db);
@@ -115,6 +130,7 @@ export async function getType(db: Reader, typeId: string): Promise<TypeDetail | 
     rowVersion: type.rowVersion,
     ...linksOf(type, types),
     transitions: await transitionsOf(db, typeId),
+    occurrenceCount: await occurrenceCountOf(db, typeId),
   };
 }
 
