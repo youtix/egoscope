@@ -378,5 +378,52 @@ describe('the case lists', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ['2026-11-04', null],
       ]);
     });
+
+    it('[SEN-40] [CL-STA-05] names the opponent of the team he joins at the very start of a game, not of the team he leaves then', async () => {
+      // Another invented player, with team 2 from 21 October 2026, who moves to team 1 at
+      // the exact scheduled start of the game of 7 November, team 1 at home against team 2.
+      const P06 = leaguePlayerId('p06');
+      await insertPlayer(db, { source: 'p06' });
+      const [first, second] = [await storedId(db, 'team', '1'), await storedId(db, 'team', '2')];
+      const measuredGameId = await storedId(db, 'game', '2026-27:r07:h1');
+      const { startAt } = only(
+        await db
+          .select({ startAt: games.scheduledStartAt })
+          .from(games)
+          .where(eq(games.id, measuredGameId)),
+      );
+      await db.insert(playerTeamChanges).values([
+        {
+          playerId: P06,
+          changedAt: new Date(Date.UTC(2026, 9, 21)),
+          newTeamId: second,
+          origin: 'observed',
+        },
+        {
+          playerId: P06,
+          changedAt: startAt,
+          previousTeamId: second,
+          newTeamId: first,
+          origin: 'observed',
+        },
+      ]);
+      await db.insert(cases).values({
+        playerId: P06,
+        eventTypeId: BIRTHDAY,
+        origin: 'tracked',
+        status: 'awaiting_game',
+        statusReason: 'game_not_played_yet',
+        referenceInstantOrigin: 'known_in_advance',
+        measuredGameId,
+      });
+
+      const { awaitingGame } = await listCases(db, { playerId: P06, eventTypeId: BIRTHDAY });
+
+      expect(
+        awaitingGame.map(({ measuredGame }) => [measuredGame?.gameDay, measuredGame?.opponent]),
+      ).toStrictEqual([
+        ['2026-11-07', { location: 'Pine Valley', name: 'Lynx', abbreviation: 'PVL' }],
+      ]);
+    });
   });
 });

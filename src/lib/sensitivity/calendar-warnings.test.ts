@@ -97,11 +97,13 @@ describe('the first covered season', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
   });
 
   it('[CL-STA-24] answers null while the statistics source is not configured, and no calendar warning follows', async () => {
-    const { db } = await openDatabase();
+    const stored = await openDatabase();
+    // A season with lines is stored, so the answer comes from the source alone.
+    await storeSeason(stored, { season: '1995-96', read: READ_WITH_LINES, at: on(1995, 11, 10) });
     vi.resetModules();
     vi.stubEnv('LOG_LEVEL', 'INFO');
     const unconfigured = await import('./calendar-warnings');
-    const season = await unconfigured.coveredFromSeason(db, on(1996, 1, 15));
+    const season = await unconfigured.coveredFromSeason(stored.db, on(1996, 1, 15));
 
     expect(season).toBeNull();
     expect(
@@ -124,6 +126,24 @@ describe('the first covered season', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await storeSeason(stored, { season: '1995-96', read: READ_WITH_LINES, at: on(1995, 11, 10) });
 
     await expect(coveredFromSeason(stored.db, on(1996, 1, 15))).resolves.toBe('1995-96');
+  });
+
+  it('[CL-STA-22] [CL-STA-30] names the season after the source’s first one while its games are not read, the first one read without any line and ended', async () => {
+    const stored = await openDatabase();
+    await storeSeason(stored, {
+      season: '1993-94',
+      read: READ_WITHOUT_LINES,
+      at: on(1993, 11, 10),
+    });
+    // The next season is in progress, its schedule stored and its games not read yet.
+    await stored.db.insert(seasons).values({ season: '1994-95', ...SOURCE });
+    await stored.db.insert(games).values({
+      ...gameAt(on(1995, 2, 1), stored.pair, 'scheduled'),
+      season: '1994-95',
+      phase: 'regular_season',
+    });
+
+    await expect(coveredFromSeason(stored.db, on(1995, 1, 15))).resolves.toBe('1994-95');
   });
 
   it('[CL-STA-22] [CL-STA-30] answers null when no stored season from the source’s first one on is covered', async () => {
