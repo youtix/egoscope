@@ -3,7 +3,7 @@
 // settings, and it holds every declaration that reaches past its own file in the program of
 // the whole copy of src/, those of the packages that src/ imports included. So a probe sees
 // the same global types as a real file at its path.
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
@@ -54,6 +54,17 @@ function filesBelow(folder: string): readonly string[] {
     .filter((entry) => entry.isFile())
     .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)))
     .map((file) => file.split(path.sep).join('/'));
+}
+
+/**
+ * Whether the probe project wrote `file`: the project has no file at that path, or another
+ * one, as a probe file that takes the place of a file of src/ is.
+ */
+function wasWritten(file: string): boolean {
+  const own = path.join(ROOT, file);
+  return (
+    !existsSync(own) || readFileSync(own, 'utf8') !== readFileSync(path.join(project, file), 'utf8')
+  );
 }
 
 /** How a module declaration is written when it reaches past its file: undefined for a namespace. */
@@ -114,10 +125,7 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
 
   it("roots the program in the files that the probe project writes and the caller's own files, nothing else", () => {
     const written = filesBelow(project).filter(
-      (file) =>
-        !file.startsWith('node_modules/') &&
-        !SETTINGS.has(file) &&
-        !(file.startsWith('src/') && existsSync(path.join(ROOT, file))),
+      (file) => !file.startsWith('node_modules/') && !SETTINGS.has(file) && wasWritten(file),
     );
     const roots = rootsOf(config);
 
