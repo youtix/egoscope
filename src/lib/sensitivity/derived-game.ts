@@ -47,13 +47,20 @@ export type DerivedGame = Readonly<{
 const awayTeams = alias(teamSeasons, 'away_teams');
 const homeTeams = alias(teamSeasons, 'home_teams');
 
-/** The name of a team that season, as `table` holds it (JOU-08). */
-const nameIn = (table: typeof awayTeams) => ({
-  teamId: table.teamId,
-  name: table.name,
-  location: table.location,
-  abbreviation: table.abbreviation,
-});
+// The name of each team that season, as its alias holds it (JOU-08). Drizzle types each
+// alias by its own name, so the two selections are written out rather than shared.
+const awayName = {
+  teamId: awayTeams.teamId,
+  name: awayTeams.name,
+  location: awayTeams.location,
+  abbreviation: awayTeams.abbreviation,
+};
+const homeName = {
+  teamId: homeTeams.teamId,
+  name: homeTeams.name,
+  location: homeTeams.location,
+  abbreviation: homeTeams.abbreviation,
+};
 
 // Every team game starts after the first instant of the epoch: the source's seasons are later.
 const BEFORE_EVERY_GAME = toEpochMs(0);
@@ -99,7 +106,7 @@ async function formerTeamBasis(
   return {
     kind: 'former_team',
     formerTeam: formerTeam ?? null,
-    departureDay: gameDay(departure.game.scheduledStartAt),
+    departureDay: gameDay(toEpochMs(departure.game.scheduledStartAt)),
   };
 }
 
@@ -119,8 +126,8 @@ export async function derivedGamesOf(
       playerId: events.playerId,
       derivation: eventTypes.calendarDerivation,
       game: games,
-      away: nameIn(awayTeams),
-      home: nameIn(homeTeams),
+      away: awayName,
+      home: homeName,
     })
     .from(events)
     .innerJoin(games, eq(games.id, events.derivedGameId))
