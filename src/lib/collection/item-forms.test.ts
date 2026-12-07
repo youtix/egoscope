@@ -42,10 +42,31 @@ describe('the forms in which collection compares and keeps an item', () => {
     expect(plainExcerpt('<<b>i>Hello<<b>/i>', EXCERPT_LENGTH)).toBe('Hello');
   });
 
+  it('[COL-27] removes tags of any case, and ends each comment, script or style at its own end', () => {
+    expect(
+      plainExcerpt(
+        '<P>First</P><P>Second <B>bold</B>, <A HREF="x">link</A></P>a<!-- <P>hidden</P> -->b<SCRIPT>var y = 1;</SCRIPT>c<Style>p {}</Style>d',
+        EXCERPT_LENGTH,
+      ),
+    ).toBe('First Second bold, link a b c d');
+    // The text between two comments, or between two scripts or styles, is kept.
+    expect(plainExcerpt('a<!-- wp:paragraph -->b<!-- /wp:paragraph -->c', EXCERPT_LENGTH)).toBe(
+      'a b c',
+    );
+    expect(
+      plainExcerpt(
+        'a<script>var x = 1;</script>b<style>p {}</style>c<script>var z = 2;</script>d',
+        EXCERPT_LENGTH,
+      ),
+    ).toBe('a b c d');
+  });
+
   it.each(BLOCK_TAGS)('[COL-27] separates the words around a <%s> tag', (tag) => {
     expect(plainExcerpt(`a<${tag} class="x">b</${tag}>c<${tag}/>d`, EXCERPT_LENGTH)).toBe(
       'a b c d',
     );
+    const upper = tag.toUpperCase();
+    expect(plainExcerpt(`a<${upper}>b</${upper}>c<${upper}/>d`, EXCERPT_LENGTH)).toBe('a b c d');
   });
 
   it('[COL-27] decodes the character references as HTML does and keeps a name that names none', () => {
@@ -58,6 +79,8 @@ describe('the forms in which collection compares and keeps an item', () => {
     expect(
       plainExcerpt('L&rsquo;&eacute;quipe &hellip; &mdash; &laquo;x&raquo; &copy;', EXCERPT_LENGTH),
     ).toBe('L’équipe … — «x» ©');
+    // HTML decodes the legacy names without their semicolon in a text.
+    expect(plainExcerpt('&copy 2026 a&nbspb &amp c &lt;', EXCERPT_LENGTH)).toBe('© 2026 a b & c <');
     // HTML reads 128 to 159 as Windows-1252, and a null, surrogate or out-of-range code
     // point as U+FFFD: Postgres refuses U+0000 in a text.
     expect(plainExcerpt('&#146; &#128; &#x9F;', EXCERPT_LENGTH)).toBe('’ € Ÿ');
