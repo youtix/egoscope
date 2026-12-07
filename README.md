@@ -90,14 +90,14 @@ workflow does the same in CI.
 
 Several agents may share one machine, so the heavy scripts (`build`, `typecheck`, `lint`,
 `lint:fix`, `test`, `test:coverage`, `test:mutation`, `e2e`, `knip`, `check:changed` and `gate`)
-take turns on a lock with two slots that every worktree of the clone shares: `egoscope-heavy.lock`
-in the git directory, managed by [`scripts/with-lock.ts`](scripts/with-lock.ts). A whole-project
-script, every test run included, runs alone on the first slot, and a narrow one, an ESLint run with
-paths (`bun scripts/with-lock.ts node_modules/.bin/eslint <paths>`), on either. The command holds
-the lock itself, so the lock lasts as long as the command, even if the script that started it is
-killed, and SIGINT, SIGTERM and SIGHUP reach the command. Watch, UI and dev-server modes are refused
-under the lock. A waiting script says whom it waits for and for how long, and gives up when one run
-has held the lock for more than 30 minutes. CI never locks.
+take turns, in arrival order, on a lock with two slots that every worktree of the clone shares:
+`egoscope-heavy.lock` in the git directory, managed by [`scripts/with-lock.ts`](scripts/with-lock.ts).
+A whole-project script, every test run included, runs alone on the first slot, and a narrow one, an
+ESLint run with paths (`bun scripts/with-lock.ts node_modules/.bin/eslint <paths>`), on either. The
+command holds the lock itself, so the lock lasts as long as the command, even if the script that
+started it is killed, and SIGINT, SIGTERM and SIGHUP reach the command. Watch, UI and dev-server
+modes are refused under the lock. A waiting script says its place in line, whom it waits for and
+for how long, and gives up when one run has held the lock for more than 30 minutes. CI never locks.
 
 ## Layout
 
