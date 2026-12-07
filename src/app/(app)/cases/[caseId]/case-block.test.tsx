@@ -392,7 +392,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(factsNamed(partOf(view, 'Event'), ['Sources'])).toStrictEqual([
       [
         'Sources',
-        'Derived from the calendarMonday 26 October 2026, time TBDTEAMSHis recorded birthday: 26 October',
+        'Derived from the calendarMonday 26 October 2026, time TBDRedstone Comets at Harbor City HeronsHis recorded birthday: 26 October',
       ],
     ]);
     expect(

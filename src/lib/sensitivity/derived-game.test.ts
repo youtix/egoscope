@@ -32,6 +32,14 @@ const TRADE_SEASON = '2025-26';
 const TRADED_ON = '2025-11-03';
 const FORMER_TEAM = 'former-team';
 const RECORDED_AT = new Date(AT);
+// The birthday game: Monday 26 October 2026, 19:30 New York time, the Redstone Comets at
+// the Harbor City Herons, the first invented player's team.
+const BIRTHDAY_TIP_OFF = Date.UTC(2026, 9, 26, 23, 30);
+const HERONS = { teamId: 1, location: 'Harbor City', name: 'Herons', abbreviation: 'HCH' };
+const LYNX = { teamId: 2, location: 'Pine Valley', name: 'Lynx', abbreviation: 'PVL' };
+const COMETS = { teamId: 3, location: 'Redstone', name: 'Comets', abbreviation: 'RSC' };
+// His last game for the Lynx, the day before the trade.
+const DEPARTURE_DAY = '2025-11-02';
 
 /** `value`, which the test expects to be there. */
 function present<T>(value: T | undefined): T {
@@ -145,9 +153,9 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(derivedGameOf(derived)).resolves.toStrictEqual({
       id: birthday.gameId,
       gameDay: '2026-10-26',
-      scheduledStartAt: 0,
+      scheduledStartAt: BIRTHDAY_TIP_OFF,
       isStartTimeTbd: false,
-      teams: { away: {}, home: {} },
+      teams: { away: COMETS, home: HERONS },
       basis: { kind: 'birthday', month: 10, day: 26 },
     });
   });
@@ -185,8 +193,8 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       gameDay: reunion.gameDayOn,
       scheduledStartAt: reunion.scheduledStartAt.getTime(),
       isStartTimeTbd: false,
-      teams: { away: {}, home: {} },
-      basis: { kind: 'former_team', formerTeam: {}, departureDay: '' },
+      teams: { away: LYNX, home: COMETS },
+      basis: { kind: 'former_team', formerTeam: LYNX, departureDay: DEPARTURE_DAY },
     });
   });
 
@@ -207,7 +215,7 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(derived).toMatchObject({
       teams: null,
-      basis: { kind: 'former_team', formerTeam: null, departureDay: '' },
+      basis: { kind: 'former_team', formerTeam: null, departureDay: DEPARTURE_DAY },
     });
     await db.insert(teamSeasons).values(present(name));
   });

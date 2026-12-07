@@ -47,6 +47,14 @@ export type DerivedGame = Readonly<{
 const awayTeams = alias(teamSeasons, 'away_teams');
 const homeTeams = alias(teamSeasons, 'home_teams');
 
+/** The name of a team that season, as `table` holds it (JOU-08). */
+const nameIn = (table: typeof awayTeams) => ({
+  teamId: table.teamId,
+  name: table.name,
+  location: table.location,
+  abbreviation: table.abbreviation,
+});
+
 // Every team game starts after the first instant of the epoch: the source's seasons are later.
 const BEFORE_EVERY_GAME = toEpochMs(0);
 
@@ -111,8 +119,8 @@ export async function derivedGamesOf(
       playerId: events.playerId,
       derivation: eventTypes.calendarDerivation,
       game: games,
-      away: awayTeams,
-      home: homeTeams,
+      away: nameIn(awayTeams),
+      home: nameIn(homeTeams),
     })
     .from(events)
     .innerJoin(games, eq(games.id, events.derivedGameId))

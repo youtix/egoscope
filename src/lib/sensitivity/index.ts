@@ -51,7 +51,8 @@ export type {
 // queries.ts: getProfile, listProfiles, getTrend, listCases, getCase, caseOfEvent, verdictHistory,
 //   reviewFlags, isRecalculating, profileValueVersionsUntil, changedSince
 //   spread, for the size of a file, over queries.ts, list-queries.ts, case-queries.ts and
-//   case-detail.ts, with the values they share in calculation-values.ts
+//   case-detail.ts, which reads the derived games of derived-game.ts, with the values they
+//   share in calculation-values.ts
 export { getProfile, getTrend } from './queries';
 export type { ProfileDetail, ProfileKey, TrendDetail, TrendSummary } from './queries';
 export {

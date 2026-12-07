@@ -330,22 +330,22 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { excluded, profiled, notMeasurable } = world;
     const playerId = profiled.player.id;
     const measuredGameId = present(excluded.measuredGameId ?? undefined);
-    const withdrawn = await insertEventType(db, {
-      id: 'withdrawn-rumor',
-      name: 'Withdrawn rumor',
-      status: 'withdrawn',
+    const proposed = await insertEventType(db, {
+      id: 'proposed-rumor',
+      name: 'Proposed rumor',
+      status: 'proposed',
     });
     const birthdayCase = await insertValidCase(db, {
       playerId,
       measuredGameId,
       overrides: { eventTypeId: BIRTHDAY },
     });
-    const withdrawnCase = await insertValidCase(db, {
+    const proposedCase = await insertValidCase(db, {
       playerId,
       measuredGameId,
-      overrides: { eventTypeId: withdrawn.id },
+      overrides: { eventTypeId: proposed.id },
     });
-    const ids = [excluded.id, birthdayCase.id, withdrawnCase.id, notMeasurable.id];
+    const ids = [excluded.id, birthdayCase.id, proposedCase.id, notMeasurable.id];
     const otherGame = present(profiled.cases[0]).id;
 
     const details = await Promise.all(
