@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
@@ -30,17 +30,14 @@ describe('the detection factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
   let articleId: number;
 
   beforeEach(async () => {
+    onTestFinished(installFakeClock(fixedClock(AT)));
     const database = await createTestDatabase();
     db = database.db;
-    const restoreClock = installFakeClock(fixedClock(AT));
+    onTestFinished(database.close);
     await insertEventType(db);
     ({ id: playerId } = await insertPlayer(db));
     const { id: pressSourceId } = await insertPressSource(db);
     ({ id: articleId } = await insertArticle(db, { pressSourceId }));
-    return async () => {
-      restoreClock();
-      await database.close();
-    };
   }, DATABASE_TEST_TIMEOUT_MS);
 
   it('writes a part queued now for its first classification, the model answer for it and a fact below the threshold, or the values given', async () => {

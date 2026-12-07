@@ -154,18 +154,24 @@ function byArticle<P extends PendingPart>(parts: readonly P[]): readonly Group<P
   return groups;
 }
 
-/** The item of an article's parts: its strongest entry kind, entered when its first part of that kind was. */
+/**
+ * The item of an article's parts: its strongest entry kind, entered at the owner's latest
+ * request for an owner's request, so that the owner's newest request comes first, and
+ * otherwise when its first part of that kind entered, the oldest trigger (CL-DET-13).
+ */
 function itemOf(parts: Group<PendingPart>): QueueItem {
   const [{ articleId, retainedPublishedAt, firstCollectedAt, entryKind: firstKind }] = parts;
   const entryKind =
     KIND_ORDER.find((kind) => parts.some((part) => part.entryKind === kind)) ?? firstKind;
-  const entries = parts.filter((part) => part.entryKind === entryKind);
+  const entries = parts.filter((part) => part.entryKind === entryKind).map((part) => part.queuedAt);
   return {
     articleId,
     partIds: parts.map((part) => part.id),
     playerIds: parts.map((part) => part.playerId),
     entryKind,
-    queuedAt: toEpochMs(Math.min(...entries.map((part) => part.queuedAt))),
+    queuedAt: toEpochMs(
+      entryKind === 'owner_request' ? Math.max(...entries) : Math.min(...entries),
+    ),
     retainedPublishedAt,
     firstCollectedAt,
   };

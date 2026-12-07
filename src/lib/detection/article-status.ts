@@ -23,8 +23,8 @@ import type { EpochMs } from '@/lib/time';
 
 type ProcessingStatus = ArticleRow['processingStatus'];
 
-// The reason of an article in which the prefilter recognizes nobody, whose retention
-// clock runs from its first collection (CL-DET-01, CL-COL-08).
+// The reason of an article in which the prefilter recognizes nobody, which has no part
+// and whose retention clock runs from its first collection (CL-DET-01, CL-COL-08).
 const PREFILTER_REASON = 'no_followed_player';
 
 /** The state of an article in the order of CL-DET-01: attached, linked to a proposal, awaiting classification, not relevant. */
@@ -43,14 +43,15 @@ function stateOf(
 
 /**
  * The start of a not-relevant article's retention clock (CL-COL-08): its first
- * collection when the prefilter's reason is its only one; otherwise the instant it last
- * became not relevant, kept while it stays so.
+ * collection when the prefilter recognized nobody in it, so that it has no part and never
+ * waited; otherwise the instant it last became not relevant, kept while it stays so, even
+ * when every part was closed for a player paused or withdrawn (CL-DET-23).
  */
 function clockOf(
-  reasons: readonly NotRelevantReason[],
+  hasNoPart: boolean,
   article: Readonly<{ clock: Date | null; firstCollectedAt: Date }>,
 ): EpochMs {
-  if (reasons.every((reason) => reason === PREFILTER_REASON)) {
+  if (hasNoPart) {
     return toEpochMs(article.firstCollectedAt.getTime());
   }
   return article.clock === null ? now() : toEpochMs(article.clock.getTime());
@@ -63,8 +64,9 @@ function clockOf(
  * (COL-35, CL-DET-01, CL-COL-08): « rattaché » if a fact is attached; else « lié à une
  * proposition » if a fact is linked to a pending proposal; else « en attente de
  * classification » if a part is pending; else « non pertinent », with the reason « aucun
- * joueur suivi » when the prefilter recognized nobody. Detection calls it after every
- * change of a part. Gives the state written, or why it was not.
+ * joueur suivi » and the clock at its first collection when the prefilter recognized
+ * nobody, and otherwise the clock at the instant it became so, since it waited. Detection
+ * calls it after every change of a part. Gives the state written, or why it was not.
  */
 export async function deriveArticleStatus(
   tx: Transaction,
@@ -96,14 +98,15 @@ export async function deriveArticleStatus(
   const found = [...parts, ...facts]
     .map(({ reason }) => reason)
     .filter((reason) => reason !== null);
-  const reasons: readonly NotRelevantReason[] = parts.length === 0 ? [PREFILTER_REASON] : found;
+  const hasNoPart = parts.length === 0;
+  const reasons: readonly NotRelevantReason[] = hasNoPart ? [PREFILTER_REASON] : found;
   const status = stateOf(
     parts.map((part) => part.status),
     facts.map((fact) => fact.outcome),
   );
   const change: ArticleStatusChange =
     status === 'not_relevant'
-      ? { status, reasons, retentionClockStartedAt: clockOf(reasons, article) }
+      ? { status, reasons, retentionClockStartedAt: clockOf(hasNoPart, article) }
       : { status, reasons };
   return setArticleStatus(tx, articleId, change);
 }

@@ -103,21 +103,47 @@ describe('deriveArticleStatus', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[COL-35] [CL-DET-01] [CL-COL-08] makes an article in which nobody is recognized not relevant for no followed player, its clock running from its first collection', async () => {
-    const nobody = await article();
-    const unfollowed = await article({ firstCollectedAt: hoursAgo(8) });
-    await part(unfollowed, FIRST, CLOSED);
+    const nobody = await article({ processingStatus: 'to_analyze' });
 
     await expect(derive(nobody)).resolves.toStrictEqual({ ok: true, value: 'not_relevant' });
-    await expect(derive(unfollowed)).resolves.toStrictEqual({ ok: true, value: 'not_relevant' });
     await expect(stateOf(nobody)).resolves.toStrictEqual({
       status: 'not_relevant',
       reasons: ['no_followed_player'],
       clock: hoursAgo(10),
     });
+  });
+
+  it('[COL-35] [CL-COL-08] [CL-DET-23] starts the clock of an article that waited when its last part closes for a paused player, not at its first collection', async () => {
+    const unfollowed = await article({ firstCollectedAt: hoursAgo(8) });
+    await part(unfollowed, FIRST, CLOSED);
+
+    await expect(derive(unfollowed)).resolves.toStrictEqual({ ok: true, value: 'not_relevant' });
     await expect(stateOf(unfollowed)).resolves.toStrictEqual({
       status: 'not_relevant',
       reasons: ['no_followed_player'],
-      clock: hoursAgo(8),
+      clock: new Date(NOW),
+    });
+  });
+
+  it('[COL-35] [CL-DET-01] derives each article from its own parts and facts alone', async () => {
+    const attached = await article();
+    await facts(await part(attached, FIRST, CLASSIFIED), {
+      outcome: 'attached',
+      notRelevantReason: null,
+    });
+    const waiting = await article();
+    await part(waiting, SECOND);
+    const nobody = await article({ processingStatus: 'to_analyze' });
+
+    await expect(derive(waiting)).resolves.toStrictEqual({
+      ok: true,
+      value: 'awaiting_classification',
+    });
+    await expect(derive(nobody)).resolves.toStrictEqual({ ok: true, value: 'not_relevant' });
+    await expect(stateOf(nobody)).resolves.toStrictEqual({
+      status: 'not_relevant',
+      reasons: ['no_followed_player'],
+      clock: hoursAgo(10),
     });
   });
 

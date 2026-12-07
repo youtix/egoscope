@@ -129,13 +129,8 @@ async function runEnded(
 
 /** A refusal for quota of the provider, with the delay it asks for or none. */
 async function refuse(db: Database, service: ProviderName, retryAfterMs: number | null) {
-  const call = {
-    httpRequests: 1,
-    tokens: 0,
-    neurons: 0,
-    requestsResetAt: null,
-    tokensResetAt: null,
-  };
+  const resets = { requestsResetAt: null, tokensResetAt: null };
+  const call = { httpRequests: 1, tokens: 0, neurons: 0, ...resets };
   const refused = { ok: false as const, error: { kind: 'quota_refused', retryAfterMs }, call };
   await withQuota(db, { service, estimate: {}, priority: false }, async () => {
     await Promise.resolve();
@@ -442,6 +437,34 @@ describe('the classification queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
         },
       ],
     });
+  });
+
+  it("[DET-09] [CL-DET-13] gives an item its pending parts alone, entered at the owner's latest request, or at its oldest reclassification", async () => {
+    const parts = (kind: QueueEntryKind, hours: readonly number[]): readonly PartSeed[] =>
+      hours.map((each, index) => ({
+        playerId: index === 0 ? FIRST : SECOND,
+        kind,
+        queuedAt: hoursFromNow(each),
+      }));
+    const twice = await queued(db, article(-6), parts('owner_request', [-3, -1]));
+    const notPending = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
+    await insertArticlePart(db, { articleId: twice.id, playerId: THIRD, overrides: notPending });
+    const once = await queued(db, article(-6), parts('owner_request', [-2]));
+    const retriggered = await queued(
+      db,
+      article(-7),
+      parts('automatic_reclassification', [-4, -1]),
+    );
+    const triggered = await queued(db, article(-7), parts('automatic_reclassification', [-3]));
+
+    const { eligible } = await queue(db);
+
+    expect(eligible.map((each) => [each.articleId, each.partIds, each.queuedAt])).toStrictEqual([
+      [twice.id, twice.partIds, hoursFromNow(-1)],
+      [once.id, once.partIds, hoursFromNow(-2)],
+      [retriggered.id, retriggered.partIds, hoursFromNow(-4)],
+      [triggered.id, triggered.partIds, hoursFromNow(-3)],
+    ]);
   });
 
   it('[DET-10] is never due while no item is eligible, failed items aside', async () => {

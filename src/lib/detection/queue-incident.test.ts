@@ -1,10 +1,11 @@
-import { eq, TransactionRollbackError } from 'drizzle-orm';
+import { asc, eq, TransactionRollbackError } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
   articleParts,
   classificationIncidentDetails,
   createTestDatabase,
+  outboxFacts,
   teamSourceRefs,
 } from '@/lib/db';
 import { listOpen } from '@/lib/incidents';
@@ -32,7 +33,7 @@ import {
 import type { Database } from '@/lib/db';
 import type { QuotaIncidentCause } from '@/lib/incidents';
 import type { OverridableKey, ParamChange } from '@/lib/params';
-import type { EpochMs } from '@/lib/time';
+import type { EpochMs, FixedClock } from '@/lib/time';
 
 const HOUR_MS = 3_600_000;
 const NOW = toEpochMs(Date.UTC(2026, 10, 15, 19));
@@ -49,6 +50,9 @@ const SECOND = leaguePlayerId('p02');
 const THIRD = leaguePlayerId('p04');
 const PAUSED = leaguePlayerId('p07');
 const WITHOUT_TEAM = leaguePlayerId('p06');
+// The passes of the database that open and close the incident (TEL-15).
+const OPENING = '6b1f0c3e-7a52-4d8e-9c41-2f5e8a9d0b17';
+const CLOSING = 'd4e7a210-3c9b-4f65-8e1d-7b0a6c5f2e93';
 
 /** Writes an article of the source retained `hours` from now, an hour ago by default, with a pending part per player, a failed one when `failedAt` is given. */
 async function queued(
@@ -103,6 +107,18 @@ async function details(db: Database) {
     .from(classificationIncidentDetails);
 }
 
+/** The facts that the incidents emitted, in their order, with their pass. */
+async function incidentFacts(db: Database) {
+  return db
+    .select({
+      kind: outboxFacts.kind,
+      incidentId: outboxFacts.incidentId,
+      passId: outboxFacts.passId,
+    })
+    .from(outboxFacts)
+    .orderBy(asc(outboxFacts.id));
+}
+
 /** The team of the league whose source identifier is `ref`. */
 async function teamIdOf(db: Database, ref: string): Promise<number> {
   const [row] = await db
@@ -113,6 +129,14 @@ async function teamIdOf(db: Database, ref: string): Promise<number> {
     throw new Error(`The league has no team ${ref}.`);
   }
   return row.id;
+}
+
+/** Saves the owner's value of a parameter over its version `expectedVersion`. */
+async function save<K extends OverridableKey>(db: Database, change: ParamChange<K>): Promise<void> {
+  const saved = await db.transaction(async (tx) => setParam(tx, change));
+  if (!saved.ok) {
+    throw new Error(`The parameter ${change.key} was not saved.`);
+  }
 }
 
 /** A refusal for quota of Workers AI, which asks for no delay and so holds until its day ends. */
@@ -212,20 +236,119 @@ describe('the classification incident', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await expect(classificationIncidents(db)).resolves.toStrictEqual([]);
     await expect(closeAfterRun(db)).resolves.toBeNull();
   });
+
+  it('[DET-11] [CL-DET-04] [TEL-15] emits the facts of the incident for the passes that open and close it, and opens a new one at the next stop after it closed', async () => {
+    const [part = 0] = await queued(db, { pressSourceId }, [{ playerId: FIRST }]);
+    const opened = await db.transaction(async (tx) => recordStop(tx, 'limit_reached', OPENING));
+    await db
+      .update(articleParts)
+      .set({ status: 'classified', queueEntryKind: null, queuedAt: null })
+      .where(eq(articleParts.id, part));
+    const closed = await db.transaction(async (tx) => closeIfEmpty(tx, CLOSING));
+    const afterClose = await classificationIncidentSummary(db, ['workersAi']);
+    await queued(db, { pressSourceId }, [{ playerId: SECOND }]);
+    const reopened = await stop(db, 'not_answering');
+
+    expect(closed).toBe(opened);
+    expect(afterClose).toBeNull();
+    expect(reopened).not.toBe(opened);
+    await expect(incidentFacts(db)).resolves.toStrictEqual([
+      { kind: 'incident_opened', incidentId: opened, passId: OPENING },
+      { kind: 'incident_closed', incidentId: opened, passId: CLOSING },
+      { kind: 'incident_opened', incidentId: reopened, passId: null },
+    ]);
+    await expect(classificationIncidentSummary(db, ['workersAi'])).resolves.toMatchObject({
+      incidentId: reopened,
+      cause: 'not_answering',
+      eligible: 1,
+    });
+  });
+
+  it('[DET-11] [CA-DET-06] counts an article with several eligible parts once, in the incident and in the summary', async () => {
+    await queued(db, { pressSourceId }, [{ playerId: FIRST }, { playerId: SECOND }]);
+    await queued(db, { pressSourceId }, [
+      { playerId: FIRST, failedAt: hoursFromNow(-0.5) },
+      { playerId: SECOND, failedAt: hoursFromNow(-0.5) },
+    ]);
+
+    await stop(db, 'limit_reached');
+
+    await expect(classificationIncidents(db)).resolves.toMatchObject([{ waitingArticles: 1 }]);
+    await expect(queueSummary(db, ['workersAi'])).resolves.toMatchObject({
+      eligible: 1,
+      failed: 1,
+    });
+  });
+});
+
+describe('the next collection pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let pressSourceId: number;
+
+  /** Opens the incident at `at` on one item, then marks its part failed, so that the resumption waits on the next collection. */
+  async function waitOnNothing(at: EpochMs): Promise<FixedClock> {
+    const clock = fixedClock(at);
+    onTestFinished(installFakeClock(clock));
+    const [part = 0] = await queued(db, { pressSourceId }, [{ playerId: FIRST }]);
+    await stop(db, 'not_answering');
+    await db
+      .update(articleParts)
+      .set({ classificationFailedAt: new Date(at) })
+      .where(eq(articleParts.id, part));
+    return clock;
+  }
+
+  /** The planned resumption that the incident's summary states. */
+  async function planned(): Promise<EpochMs | undefined> {
+    const summary = await classificationIncidentSummary(db, ['workersAi']);
+    return summary?.plannedResumptionAt;
+  }
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+    await insertPlayer(db);
+    ({ id: pressSourceId } = await insertPressSource(db));
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it('[COL-12] [TRV-70] finds the Sunday pass after a Saturday evening that a day of 23 hours follows', async () => {
+    // Saturday 27 March 2027, 23:30 in Paris; the clocks go forward that night.
+    await waitOnNothing(toEpochMs(Date.UTC(2027, 2, 27, 22, 30)));
+    const atDefaultTimes = await planned();
+    await save(db, { key: 'collection.times', value: ['06:00'], expectedVersion: 0 });
+
+    // Sunday 16:30, then 06:00, in Paris, two hours ahead of UTC since the change.
+    expect(atDefaultTimes).toBe(toEpochMs(Date.UTC(2027, 2, 28, 14, 30)));
+    await expect(planned()).resolves.toBe(toEpochMs(Date.UTC(2027, 2, 28, 4)));
+  });
+
+  it('[COL-12] [TRV-70] finds the Monday pass during a day of 25 hours', async () => {
+    // Sunday 31 October 2027, 00:30 in Paris; the clocks go back that night.
+    await waitOnNothing(toEpochMs(Date.UTC(2027, 9, 30, 22, 30)));
+    await save(db, { key: 'collection.times', value: ['00:00'], expectedVersion: 0 });
+
+    // Monday 00:00 in Paris, one hour ahead of UTC since the change.
+    await expect(planned()).resolves.toBe(toEpochMs(Date.UTC(2027, 9, 31, 23)));
+  });
+
+  it("[COL-12] [CL-DET-05] reads the collection times in the owner's zone, a pass at that very instant included", async () => {
+    const clock = await waitOnNothing(NOW);
+    await save(db, { key: 'display.timeZone', value: 'America/New_York', expectedVersion: 0 });
+    const inNewYork = await planned();
+    // 16:30 in New York, the first default time after 14:00 there.
+    const afternoonPass = toEpochMs(Date.UTC(2026, 10, 15, 21, 30));
+    clock.advance(afternoonPass - NOW);
+
+    expect(inNewYork).toBe(afternoonPass);
+    await expect(planned()).resolves.toBe(afternoonPass);
+  });
 });
 
 describe('the summaries of the classification queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let pressSourceId: number;
   let seasonGames: ReadonlyMap<string, number>;
-
-  /** Saves the owner's value of a parameter over its version `expectedVersion`. */
-  async function save<K extends OverridableKey>(change: ParamChange<K>): Promise<void> {
-    const saved = await db.transaction(async (tx) => setParam(tx, change));
-    if (!saved.ok) {
-      throw new Error(`The parameter ${change.key} was not saved.`);
-    }
-  }
 
   beforeEach(async () => {
     onTestFinished(installFakeClock(fixedClock(NOW)));
@@ -325,10 +448,10 @@ describe('the summaries of the classification queue', { timeout: DATABASE_TEST_T
       overrides: { taskKey: 'detection', finishedAt: new Date(hoursFromNow(-1)) },
     });
     const collectionFirst = await queueSummary(db, ['workersAi']);
-    await save({ key: 'detection.queueResumeIntervalHours', value: 2, expectedVersion: 0 });
+    await save(db, { key: 'detection.queueResumeIntervalHours', value: 2, expectedVersion: 0 });
     const resumeFirst = await queueSummary(db, ['workersAi']);
-    await save({ key: 'detection.queueResumeIntervalHours', value: 12, expectedVersion: 1 });
-    await save({ key: 'collection.times', value: ['06:00'], expectedVersion: 0 });
+    await save(db, { key: 'detection.queueResumeIntervalHours', value: 12, expectedVersion: 1 });
+    await save(db, { key: 'collection.times', value: ['06:00'], expectedVersion: 0 });
     const nextMorning = await queueSummary(db, ['workersAi']);
     await stop(db, 'limit_reached');
     await refuseWorkersAi(db);

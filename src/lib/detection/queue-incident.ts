@@ -7,7 +7,7 @@ import 'server-only';
 import { classificationIncidentDetails } from '@/lib/db';
 import { close, open, updateQuotaCauses } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
-import { localOccurrenceInstant, now, toEpochMs, userDay } from '@/lib/time';
+import { endOfLocalDay, localOccurrenceInstant, now, toEpochMs, userDay } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
 import {
@@ -54,10 +54,6 @@ export type ClassificationIncidentSummary = Readonly<{
 
 // The incident of the language model's quota, the classification incident (CL-DET-04).
 const CLASSIFICATION_INCIDENT = { kind: 'quota_reached', serviceRole: 'language_model' } as const;
-const DAY_MS = 86_400_000;
-// The days searched for the next collection pass: today, then two more, so that a day
-// of 25 hours still leaves a later day (TRV-70).
-const COLLECTION_DAYS = [0, 1, 2] as const;
 
 /**
  * Records, in the caller's transaction `tx`, that a run of `detection` or
@@ -107,14 +103,18 @@ export async function closeIfEmpty(tx: Transaction, passId?: string): Promise<nu
   return (await eligibleCount(tx)) === 0 ? close(tx, CLASSIFICATION_INCIDENT, passId) : null;
 }
 
-/** The next scheduled collection pass at or after `at`, at the `collection.times` of the owner's zone (COL-12, CL-DET-04). */
+/**
+ * The next scheduled collection pass at or after `at`, at the `collection.times` of the
+ * owner's zone (COL-12, CL-DET-04): on the owner's day of `at`, or else on the next one,
+ * found by the end of the day, since a day of clock change lasts 23 or 25 hours (TRV-70).
+ */
 async function nextCollectionAt(db: Reader, at: EpochMs): Promise<EpochMs> {
   const zone = await getParam(db, 'display.timeZone');
   const times = await getParam(db, 'collection.times');
-  const passes = COLLECTION_DAYS.flatMap((offset) => {
-    const day = userDay(toEpochMs(at + offset * DAY_MS), zone);
-    return times.map((time) => localOccurrenceInstant(day, time, zone));
-  });
+  const today = userDay(at, zone);
+  const passes = [today, userDay(endOfLocalDay(today, zone), zone)].flatMap((day) =>
+    times.map((time) => localOccurrenceInstant(day, time, zone)),
+  );
   return toEpochMs(Math.min(...passes.filter((pass) => pass >= at)));
 }
 
