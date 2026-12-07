@@ -109,6 +109,12 @@ describe('the single title of every document', { timeout: 120_000 }, () => {
       kind: 'metadata',
     },
     {
+      name: 'a title whose key is computed from a string, in a metadata export',
+      file: PAGE,
+      code: page("export const metadata: Metadata = { ['title']: 'Players' };"),
+      kind: 'metadata',
+    },
+    {
       name: 'a title that generateMetadata returns',
       file: PAGE,
       code: page(GENERATED("return { title: isShown ? 'Players' : 'Gallery' };")),
@@ -137,6 +143,14 @@ describe('the single title of every document', { timeout: 120_000 }, () => {
       file: PAGE,
       code: page(
         "export const generateMetadata = async (): Promise<Metadata> => ({ title: 'Players' });",
+      ),
+      kind: 'generateMetadata',
+    },
+    {
+      name: 'a title that a generateMetadata constant returns from its block',
+      file: PAGE,
+      code: page(
+        "export const generateMetadata = async (): Promise<Metadata> => {\n  const isShown = await Promise.resolve(true);\n  return isShown ? { title: 'Players' } : {};\n};",
       ),
       kind: 'generateMetadata',
     },

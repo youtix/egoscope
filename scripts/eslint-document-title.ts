@@ -18,8 +18,8 @@
 /** A restriction of `no-restricted-syntax`. */
 type SyntaxRestriction = Readonly<{ selector: string; message: string }>;
 
-// A `title` key, written as a name or as a string, but not computed.
-const TITLE_KEY = "Property[computed=false]:matches([key.name='title'], [key.value='title'])";
+// A `title` key, written as a name or as a string.
+const TITLE_KEY = "Property:matches([key.name='title'], [key.value='title'])";
 
 // The object of a `metadata` export, annotated or written with `satisfies`.
 const METADATA =
