@@ -336,13 +336,16 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(units()).resolves.toMatchObject([{ kind: 'publication_probe' }]);
   });
 
-  /** Sets the day's quota of the source at 10 requests, then uses 9, all but the reserve (STA-39). */
+  /**
+   * Sets the day's quota of the source at 20 requests, then uses 18, all but the reserve of two
+   * (STA-39): a level-2 unit takes one, and a level-3 unit that took the other would be read.
+   */
   const hasUsedAllButTheReserve = async () => {
     const entered = await db.transaction(async (tx) =>
-      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 10, expectedVersion: 0 }),
+      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 20, expectedVersion: 0 }),
     );
     const call = { deadline: FAR, signal: new AbortController().signal };
-    for (let used = 0; used < 9; used += 1) {
+    for (let used = 0; used < 18; used += 1) {
       await withQuota(
         db,
         { service: 'statsSource', estimate: { requests: 1 }, priority: false },
