@@ -190,7 +190,7 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[CL-VUE-15] [CL-IHM-21] [JOU-08] names the opponent as the season of the game named him, never as another stored season', async () => {
+  it('[CL-VUE-15] [CL-IHM-21] names the opponent as the season of the game named him, never as another stored season', async () => {
     const db = await testDatabase();
     const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
     await insertLeagueSeason(db, EARLIER_SEASON);
