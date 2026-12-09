@@ -6,7 +6,7 @@
 // the size limits.
 import 'server-only';
 
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import {
   alertSheetEvents,
@@ -106,8 +106,7 @@ async function outcomeValuesOf(tx: Transaction) {
     .innerJoin(alertSheetSections, eq(alertSheetSections.id, alertSheetEvents.alertSheetSectionId))
     .innerJoin(events, eq(events.id, alertSheetEvents.playerEventId))
     .leftJoin(cases, eq(cases.id, events.caseId))
-    .leftJoin(trackedCases, eq(trackedCases.caseId, events.caseId))
-    .orderBy(asc(alertSheetSections.alertSheetId), asc(events.id));
+    .leftJoin(trackedCases, eq(trackedCases.caseId, events.caseId));
   return rows.map((row) => ({
     id: row.outcome.id,
     sheetId: row.sheetId,

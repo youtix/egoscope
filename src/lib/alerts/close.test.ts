@@ -219,6 +219,8 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     // outcome of the earliest-recorded event, never that of the first row.
     const sheetId = await sheetOf([dismissed, third, second, first]);
     await insertExpectedGame(db, { alertSheetId: sheetId, gameId: game(0).id });
+    // Another sheet, whose case awaits its game, is neither read nor closed.
+    const other = await sheetOf([await eventOn(await caseAt(null))]);
 
     const result = await close(db, sheetId);
 
@@ -264,12 +266,14 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect({
       result,
       marks: await sheetMarks(sheetId),
+      otherMarks: await sheetMarks(other),
       outcomes,
       snapshots,
       entries: await entriesOf(sheetId),
     }).toStrictEqual({
       result: { ok: true, value: 'closed' },
       marks: { status: 'closed', isLate: false },
+      otherMarks: { status: 'open', isLate: false },
       outcomes: [
         { eventId: first, ...ofSharedCase },
         { eventId: second, ...ofSharedCase },
@@ -406,6 +410,9 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await insertExpectedGame(db, { alertSheetId: sheetId, gameId: game(0).id });
     await insertSheetCaveat(db, { alertSheetId: sheetId, overrides: { kind: 'late_sheet' } });
     await insertSheetCaveat(db, { alertSheetId: sheetId });
+    // Another late sheet keeps its caveat.
+    const other = await sheetOf([await eventOn(await caseAt(null))], { isLate: true });
+    await insertSheetCaveat(db, { alertSheetId: other, overrides: { kind: 'late_sheet' } });
 
     await close(db, sheetId);
 
@@ -413,10 +420,12 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect({
       marks: await sheetMarks(sheetId),
       caveats: await caveatKindsOf(sheetId),
+      otherCaveats: await caveatKindsOf(other),
       entries: entries.slice(-2).map(({ kind, detail }) => [kind, detail]),
     }).toStrictEqual({
       marks: { status: 'closed', isLate: false },
       caveats: ['small_sample'],
+      otherCaveats: ['late_sheet'],
       entries: [
         ['late_mark_changed', { isLate: false }],
         ['caveats_changed', {}],
@@ -425,9 +434,12 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
   });
 
   it('[CL-ALE-04] [ALE-24] keeps judging the mark against the current expected game when no case has a measured game', async () => {
+    // Another sheet's expected game, later and written first, never counts.
+    const other = await sheetOf([await eventOn(await caseAt(null))]);
+    await insertExpectedGame(db, { alertSheetId: other, gameId: game(LATEST).id });
     const eventId = await eventOn(await caseAt(null, NOT_MEASURABLE));
     const sheetId = await sheetOf([eventId], { producedAt: after(game(LATER).start, 1) });
-    // A superseded entry for a later game, written first, never counts.
+    // Nor does a superseded entry for a later game, written first.
     await insertExpectedGame(db, {
       alertSheetId: sheetId,
       gameId: game(LATEST).id,

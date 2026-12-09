@@ -123,26 +123,27 @@ async function recordOutcomes(
   { tx, sheet, at }: Closure,
   live: readonly ClosingEvent[],
 ): Promise<readonly NewAlertSheetUpdateRow[]> {
-  const written = await tx
-    .insert(alertSheetOutcomes)
-    .values(
-      live.map((row) => ({
-        alertSheetEventId: row.sheetEventId,
-        recordedAt: at,
-        ...shownValuesOf(row),
-      })),
-    )
-    .returning({ id: alertSheetOutcomes.id, sheetEventId: alertSheetOutcomes.alertSheetEventId });
-  const outcomeIds = new Map(written.map((outcome) => [outcome.sheetEventId, outcome.id]));
+  const outcomeOf = (row: ClosingEvent) => ({
+    alertSheetEventId: row.sheetEventId,
+    recordedAt: at,
+    ...shownValuesOf(row),
+  });
+  const shown = oncePerCase(live);
+  const others = live.filter((row) => !shown.includes(row));
+  if (others.length > 0) {
+    await tx.insert(alertSheetOutcomes).values(others.map((row) => outcomeOf(row)));
+  }
   const entries: NewAlertSheetUpdateRow[] = [];
-  for (const row of oncePerCase(live)) {
-    const outcomeId = outcomeIds.get(row.sheetEventId);
-    if (outcomeId === undefined) {
-      throw new Error(`No outcome was written for the sheet event ${String(row.sheetEventId)}`);
-    }
+  for (const row of shown) {
+    const written = await tx
+      .insert(alertSheetOutcomes)
+      .values(outcomeOf(row))
+      .returning({ id: alertSheetOutcomes.id });
     const profile = await getProfile(tx, { playerId: row.playerId, eventTypeId: row.eventTypeId });
     if (profile !== null) {
-      await tx.insert(alertSheetSnapshots).values(profileSnapshotOf(outcomeId, profile));
+      await tx
+        .insert(alertSheetSnapshots)
+        .values(written.map(({ id }) => profileSnapshotOf(id, profile)));
     }
     entries.push({
       alertSheetId: sheet.id,
