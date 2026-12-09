@@ -36,8 +36,12 @@ type Recorded = Readonly<{
   text?: string;
 }>;
 
-/** What the next request meets: a recorded answer, an answer that never comes, or a lost connection. */
-type Next = Recorded | 'slow' | 'lost';
+/**
+ * What the next request meets: a recorded answer, an answer that never comes, a lost
+ * connection, an answer whose connection is lost after its first bytes, or an answer that
+ * stops after its first bytes until the call ends.
+ */
+type Next = Recorded | 'slow' | 'lost' | 'cut' | 'stalled';
 
 /** A request that the replay received, with its body as sent. */
 type Seen = Readonly<{ url: string; headers: Headers; text: string }>;
@@ -52,6 +56,9 @@ const SHORT_DEADLINE_MS = 20;
 const REQUESTS_RESET_MS = 172_800;
 const TOKENS_RESET_MS = 12_150;
 const REQUESTS_A_DAY_RESET_MS = 5_184_000;
+// The retry-after of the recorded refusals of the requests a day and the tokens a day.
+const REQUESTS_A_DAY_RETRY_MS = 5_184_000;
+const TOKENS_A_DAY_RETRY_MS = 2_950_000;
 const MINUTE_RETRY_MS = 7000;
 // The recorded answer's 1,520 prompt tokens without its 1,280 cached ones, and its 140 output tokens.
 const UNCACHED_TOKENS = 380;
@@ -92,6 +99,56 @@ function apiKey(): Secret {
   return key;
 }
 
+/**
+ * The body of an answer that breaks after its first bytes: its connection lost, as undici
+ * reports it, or held until `signal` ends the call, as `fetch` does with its signal.
+ */
+function brokenBody(
+  how: 'cut' | 'stalled',
+  signal: AbortSignal | null | undefined,
+): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"choices":['));
+      const end = (): void => {
+        controller.error(new DOMException('The call ended.', 'AbortError'));
+      };
+      if (how === 'cut') {
+        controller.error(new TypeError('terminated'));
+      } else if (signal?.aborted === true) {
+        end();
+      } else {
+        signal?.addEventListener('abort', end, { once: true });
+      }
+    },
+  });
+}
+
+/** What Groq answers to a request that meets `next`, the call's signal being `signal`. */
+async function answerTo(next: Next, signal: AbortSignal | null | undefined): Promise<Response> {
+  if (next === 'lost') {
+    throw new TypeError('fetch failed');
+  }
+  if (next === 'slow') {
+    return new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => {
+        reject(new DOMException('The call ended.', 'AbortError'));
+      });
+    });
+  }
+  await Promise.resolve();
+  if (next === 'cut' || next === 'stalled') {
+    return new Response(brokenBody(next, signal), {
+      status: completion.status,
+      headers: completion.headers,
+    });
+  }
+  const answer = { status: next.status, headers: next.headers };
+  return next.text === undefined
+    ? Response.json(next.body, answer)
+    : new Response(next.text, answer);
+}
+
 /** Groq's endpoint played from the recorded answers, the completion unless told otherwise. */
 function replay() {
   const seen: Seen[] = [];
@@ -100,22 +157,8 @@ function replay() {
     const url = input instanceof Request ? input.url : input.toString();
     const text = typeof init?.body === 'string' ? init.body : '';
     seen.push({ url, headers: new Headers(init?.headers), text });
-    const next: Next = queued.shift() ?? completion;
-    if (next === 'lost') {
-      throw new TypeError('fetch failed');
-    }
-    if (next === 'slow') {
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          reject(new DOMException('The call ended.', 'AbortError'));
-        });
-      });
-    }
-    await Promise.resolve();
-    const answer = { status: next.status, headers: next.headers };
-    return next.text === undefined
-      ? Response.json(next.body, answer)
-      : new Response(next.text, answer);
+    const response = await answerTo(queued.shift() ?? completion, init?.signal);
+    return response;
   };
   const queue = (next: Next): void => {
     queued.push(next);
@@ -136,6 +179,12 @@ const context = (deadlineMs = DEADLINE_MS, signal = new AbortController().signal
   deadline: toEpochMs(now() + deadlineMs),
   signal,
 });
+
+/** Recorded headers without their retry-after. */
+const withoutRetryAfter = (
+  headers: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> =>
+  Object.fromEntries(Object.entries(headers).filter(([name]) => name !== 'retry-after'));
 
 const bodyOf = (seen: Seen | undefined): unknown => JSON.parse(seen?.text ?? 'null');
 
@@ -262,15 +311,27 @@ describe('the answers of the Groq provider', () => {
     });
   });
 
-  it.each([
-    ['the requests a day', errors.requests_per_day],
-    ['the tokens a day', errors.tokens_per_day],
-    ['the requests a day, its message unreadable', { ...errors.requests_per_day, body: {} }],
-  ])('[TRV-06] reports a 429 of %s as quota_refused', async (_limit, recorded) => {
+  it.each<readonly [string, Next, number | null]>([
+    ['the requests a day', errors.requests_per_day, REQUESTS_A_DAY_RETRY_MS],
+    ['the tokens a day', errors.tokens_per_day, TOKENS_A_DAY_RETRY_MS],
+    [
+      'the requests a day, its message unreadable',
+      { ...errors.requests_per_day, body: {} },
+      REQUESTS_A_DAY_RETRY_MS,
+    ],
+    [
+      'the tokens a day without retry-after',
+      { ...errors.tokens_per_day, headers: withoutRetryAfter(errors.tokens_per_day.headers) },
+      null,
+    ],
+  ])('[TRV-06] reports a 429 of %s as quota_refused', async (_limit, recorded, retryAfterMs) => {
     const { http, provider } = setUp();
     http.queue(recorded);
 
-    await expect(errorAfter(provider)).resolves.toStrictEqual({ kind: 'quota_refused' });
+    await expect(errorAfter(provider)).resolves.toStrictEqual({
+      kind: 'quota_refused',
+      retryAfterMs,
+    });
   });
 
   it('[TRV-06] reports when the requests a day refill from a refusal of them', async () => {
@@ -290,9 +351,7 @@ describe('the answers of the Groq provider', () => {
   it('reports a 429 of the tokens a minute as rate_limited with its retry-after delay, or none', async () => {
     const { http, provider } = setUp();
     const { headers } = errors.tokens_per_minute;
-    const withoutDelay = Object.fromEntries(
-      Object.entries(headers).filter(([name]) => name !== 'retry-after'),
-    );
+    const withoutDelay = withoutRetryAfter(headers);
     http.queue(errors.tokens_per_minute);
     http.queue({ ...errors.tokens_per_minute, headers: { ...headers, 'retry-after': 'soon' } });
     http.queue({ ...errors.tokens_per_minute, headers: withoutDelay });
@@ -309,24 +368,24 @@ describe('the answers of the Groq provider', () => {
     ]);
   });
 
-  it.each<readonly [string, Next, string]>([
-    ['an answer off the schema', errors.json_validate_failed, 'schema_not_met'],
+  it.each<readonly [string, string, Next]>([
+    ['an answer off the schema', 'schema_not_met', errors.json_validate_failed],
     [
       'another refused request',
-      { ...errors.json_validate_failed, body: 'Bad request' },
       'unavailable',
+      { ...errors.json_validate_failed, body: 'Bad request' },
     ],
-    ['a rejected key', errors.invalid_api_key, 'unavailable'],
+    ['a rejected key', 'unavailable', errors.invalid_api_key],
     [
       'a gateway page',
-      { ...errors.service_unavailable, status: 502, text: '<html>Bad gateway</html>' },
       'unavailable',
+      { ...errors.service_unavailable, status: 502, text: '<html>Bad gateway</html>' },
     ],
-    ['an answer that is not JSON', { ...completion, text: 'Thinking...' }, 'malformed'],
-    ['a server error', errors.service_unavailable, 'unavailable'],
-    ['a lost connection', 'lost', 'unavailable'],
-    ['an answer without a message', { ...completion, body: { choices: [] } }, 'malformed'],
-  ])('reports %s as %s', async (_case, next, kind) => {
+    ['an answer that is not JSON', 'malformed', { ...completion, text: 'Thinking...' }],
+    ['a server error', 'unavailable', errors.service_unavailable],
+    ['a lost connection', 'unavailable', 'lost'],
+    ['an answer without a message', 'malformed', { ...completion, body: { choices: [] } }],
+  ])('reports %s as %s', async (_case, kind, next) => {
     const { http, provider } = setUp();
     http.queue(next);
 
@@ -365,6 +424,24 @@ describe('the answers of the Groq provider', () => {
     await expect(cancelled).resolves.toStrictEqual({ kind: 'timeout' });
   });
 
+  it('[DET-08] fails an answer broken in the middle as a failure of Groq, never throwing: a lost connection as unavailable, an answer ended by its deadline or its signal as timeout', async () => {
+    const { http, provider } = setUp();
+    const cancel = new AbortController();
+    http.queue('cut');
+    const cut = await errorAfter(provider);
+    http.queue('stalled');
+    const late = await errorAfter(provider, REQUEST, context(SHORT_DEADLINE_MS));
+    http.queue('stalled');
+    const cancelled = errorAfter(provider, REQUEST, context(DEADLINE_MS, cancel.signal));
+    cancel.abort();
+
+    expect([cut, late, await cancelled]).toStrictEqual([
+      { kind: 'unavailable' },
+      { kind: 'timeout' },
+      { kind: 'timeout' },
+    ]);
+  });
+
   it('answers timeout and sends nothing for a call that begins once its deadline has come or its signal has cancelled it', async () => {
     atFixedTime();
     const { http, provider } = setUp();
@@ -392,10 +469,30 @@ describe('the answers of the Groq provider', () => {
     }
 
     expect(JSON.stringify(outcomes)).not.toContain(KEY);
-    expect(http.seen.map(({ text }) => text.includes(KEY))).not.toContain(true);
-    expect(http.seen.map(({ headers }) => headers.get('authorization'))).toStrictEqual(
-      answers.map(() => `Bearer ${KEY}`),
+    expect(http.seen.map(({ headers }) => Object.fromEntries(headers))).toStrictEqual(
+      answers.map(() => ({ authorization: `Bearer ${KEY}`, 'content-type': 'application/json' })),
     );
+    expect(http.seen.map(({ url }) => url)).toStrictEqual(answers.map(() => GROQ_ENDPOINT));
+    expect(JSON.stringify(http.seen.map(({ url, text }) => [url, text]))).not.toContain(KEY);
+  });
+
+  it('throws a bug while reading an answer, never taking it for a failure of Groq', async () => {
+    const bug = new TypeError('A bug while reading the headers.');
+    const unreadable: typeof fetch = async () => {
+      await Promise.resolve();
+      const headers = new Headers(completion.headers);
+      Object.defineProperty(headers, 'get', {
+        value: () => {
+          throw bug;
+        },
+      });
+      const response = Response.json(completion.body, { status: completion.status });
+      Object.defineProperty(response, 'headers', { value: headers });
+      return response;
+    };
+    const [provider] = groqProviders({ apiKey: apiKey(), model: MODEL, fetch: unreadable });
+
+    await expect(provider?.complete(context(), REQUEST)).rejects.toBe(bug);
   });
 });
 

@@ -38,8 +38,11 @@ import type {
   ChainStep,
   Classification,
   LanguageModel,
+  LanguageModelAccessError,
   ModelAnswer,
+  ModelChoice,
   ClassificationRequest as PortRequest,
+  ProviderName,
 } from '@/lib/language-model';
 import type { Result } from '@/lib/result';
 
@@ -79,6 +82,16 @@ const PARAMETERS = {
   groupingWindowHours: storedValueOf('detection.groupingWindowHours', undefined),
 };
 const ATTEMPTS = storedValueOf('detection.classificationAttempts', undefined);
+const MODELS: ModelChoice = {
+  primaryModel: storedValueOf('languageModel.primaryModel', undefined),
+  fallbackModel: storedValueOf('languageModel.fallbackModel', undefined),
+};
+
+// The parameter that chooses the model of each provider (DET-08).
+const MODEL_PARAMETER: Readonly<Record<ProviderName, string>> = {
+  workersAi: 'languageModel.primaryModel',
+  groq: 'languageModel.fallbackModel',
+};
 
 // A sheet's coverage threshold, when the seed gives both of its values, as the stored
 // sheet holds it (CL-TAX-14).
@@ -279,12 +292,22 @@ export async function checkDetectionModel(
   return 1;
 }
 
+/**
+ * What the owner reads when the port serves no language model (DET-08): the keys to
+ * enter when it is not configured, and the parameter whose registry default to change when a
+ * provider does not know its model, since entering keys would not help then: the script
+ * reads no stored value, so only that default chooses the model it sends.
+ */
+export function accessFailureText(error: LanguageModelAccessError): string {
+  return error.kind === 'not_configured'
+    ? '✖ check-detection-model: the language model is not configured: enter CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_API_TOKEN, and GROQ_API_KEY for the fallback, then run it again.'
+    : `✖ check-detection-model: the ${error.provider} adapter does not know the model ${error.model}: this script sends the registry default of ${MODEL_PARAMETER[error.provider]}, so change that default to a model that it lists, then run it again.`;
+}
+
 async function main(): Promise<number> {
-  const access = languageModel();
+  const access = languageModel(MODELS);
   if (!access.ok) {
-    console.error(
-      '✖ check-detection-model: the language model is not configured: enter CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_API_TOKEN, and GROQ_API_KEY for the fallback, then run it again.',
-    );
+    console.error(accessFailureText(access.error));
     return 1;
   }
   return checkDetectionModel(access.model, (line) => {

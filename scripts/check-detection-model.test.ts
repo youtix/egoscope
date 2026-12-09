@@ -9,7 +9,7 @@ import changedAnswers from '@data/fixtures/detection/model-check/changed-answers
 import criticismAsSent from '@data/fixtures/detection/model-check/criticism-as-sent.json';
 import expectedAnswers from '@data/fixtures/detection/model-check/expected-answers.json';
 
-import { checkDetectionModel } from './check-detection-model';
+import { accessFailureText, checkDetectionModel } from './check-detection-model';
 
 import type {
   CallMetadata,
@@ -293,6 +293,30 @@ function runCommand(variables: Readonly<Record<string, string>>): Outcome {
   });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
+
+describe('the text of a failed access to the language model', () => {
+  it('[DET-08] names the keys to enter when the language model is not configured', () => {
+    expect(accessFailureText({ kind: 'not_configured' })).toBe(NOT_CONFIGURED);
+  });
+
+  it.each([
+    {
+      provider: 'workersAi',
+      model: '@cf/invented/model-a',
+      text: '✖ check-detection-model: the workersAi adapter does not know the model @cf/invented/model-a: this script sends the registry default of languageModel.primaryModel, so change that default to a model that it lists, then run it again.',
+    },
+    {
+      provider: 'groq',
+      model: 'invented/model-b',
+      text: '✖ check-detection-model: the groq adapter does not know the model invented/model-b: this script sends the registry default of languageModel.fallbackModel, so change that default to a model that it lists, then run it again.',
+    },
+  ] as const)(
+    '[DET-08] names the model and its parameter, not the keys, when $provider does not know the model',
+    ({ provider, model, text }) => {
+      expect(accessFailureText({ kind: 'unknown_model', provider, model })).toBe(text);
+    },
+  );
+});
 
 describe('the command of the check', { timeout: 60_000 }, () => {
   it('stops at once, naming the keys to enter, when the language model is not configured', () => {

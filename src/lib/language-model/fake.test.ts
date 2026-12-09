@@ -150,7 +150,7 @@ describe('createFakeProvider', () => {
 
   it('[TRV-06] meets the failures injected, a refusal for quota before any limit among them, then answers again', async () => {
     const provider = createFakeProvider(OPTIONS);
-    provider.failNext({ kind: 'quota_refused' });
+    provider.failNext({ kind: 'quota_refused', retryAfterMs: null });
     provider.failNext({ kind: 'schema_not_met' });
     const answers = [
       await provider.complete(context(), REQUEST),

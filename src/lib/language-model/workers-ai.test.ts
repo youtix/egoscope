@@ -53,8 +53,12 @@ type Recorded = Readonly<{
   body: unknown;
 }>;
 
-/** What the replay answers to the next call: a recorded answer, no answer before the abort, or a lost connection. */
-type Turn = Recorded | 'hang' | 'connection_lost';
+/**
+ * What the replay answers to the next call: a recorded answer, no answer before the abort,
+ * a lost connection, an answer whose connection is lost after its first bytes, or an answer
+ * that stops after its first bytes until the call ends.
+ */
+type Turn = Recorded | 'hang' | 'connection_lost' | 'cut_mid_answer' | 'stalled_mid_answer';
 
 /** The made-up token as the configuration gives it. */
 function secret(): Secret {
@@ -81,6 +85,29 @@ async function hang(signal: AbortSignal): Promise<Response> {
   });
 }
 
+/**
+ * An answer that breaks after its first bytes: its connection lost, as undici reports it,
+ * or held until `signal` ends the call, as `fetch` does with its signal.
+ */
+function brokenAnswer(turn: 'cut_mid_answer' | 'stalled_mid_answer', signal: AbortSignal) {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"result":'));
+      const end = (): void => {
+        controller.error(new DOMException('The call ended.', 'AbortError'));
+      };
+      if (turn === 'cut_mid_answer') {
+        controller.error(new TypeError('terminated'));
+      } else if (signal.aborted) {
+        end();
+      } else {
+        signal.addEventListener('abort', end, { once: true });
+      }
+    },
+  });
+  return new Response(body, { status: answer.status, headers: answer.headers });
+}
+
 /** A Workers AI that plays the recorded answers, the turns queued first, then the recorded answer. */
 function replay() {
   const turns: Turn[] = [];
@@ -92,6 +119,9 @@ function replay() {
     const turn = turns.shift() ?? answer;
     if (turn === 'connection_lost') {
       throw new TypeError('fetch failed');
+    }
+    if (turn === 'cut_mid_answer' || turn === 'stalled_mid_answer') {
+      return brokenAnswer(turn, signal);
     }
     return turn === 'hang' ? hang(signal) : replayed(turn);
   };
@@ -105,6 +135,26 @@ function replay() {
     throw new Error('The known model is refused.');
   }
   return { provider: created.value, turns, sent };
+}
+
+/** The provider of `accountId`, which records the address of each request it sends. */
+function recordingProvider(accountId: string) {
+  const urls: string[] = [];
+  const recording: typeof fetch = async (input, init) => {
+    urls.push(new Request(input, init).url);
+    await Promise.resolve();
+    return replayed(answer);
+  };
+  const created = createWorkersAiProvider({
+    accountId,
+    token: secret(),
+    model: MODEL,
+    fetch: recording,
+  });
+  if (!created.ok) {
+    throw new Error('The known model is refused.');
+  }
+  return { provider: created.value, urls };
 }
 
 const context = (deadlineMs = DEADLINE_MS): CallContext => ({
@@ -217,16 +267,18 @@ describe('createWorkersAiProvider', () => {
     ]);
   });
 
-  it('[TRV-06] maps the daily neuron allowance used up to quota_refused, and another 429 to rate_limited with its retry-after or a minute', async () => {
+  it('[TRV-06] maps the daily neuron allowance used up to quota_refused without a delay, and another 429 to rate_limited with its retry-after or a minute', async () => {
     const errors = [
       await outcomeAfter(failures.neurons_used_up),
+      await outcomeAfter(withRetryAfter(failures.neurons_used_up, '12')),
       await outcomeAfter(failures.out_of_capacity),
       await outcomeAfter(withRetryAfter(failures.out_of_capacity, '12')),
       await outcomeAfter(withRetryAfter(failures.out_of_capacity, '0')),
     ].map((outcome) => !outcome.ok && outcome.error);
 
     expect(errors).toStrictEqual([
-      { kind: 'quota_refused' },
+      { kind: 'quota_refused', retryAfterMs: null },
+      { kind: 'quota_refused', retryAfterMs: null },
       { kind: 'rate_limited', retryAfterMs: 60_000 },
       { kind: 'rate_limited', retryAfterMs: 12_000 },
       { kind: 'rate_limited', retryAfterMs: 60_000 },
@@ -247,6 +299,24 @@ describe('createWorkersAiProvider', () => {
       ['unavailable', 'unavailable', 'unavailable', 'timeout', 'malformed', 'malformed'].map(
         (kind) => ({ ok: false, error: { kind }, call: ONE_REQUEST }),
       ),
+    );
+  });
+
+  it('[DET-08] fails an answer broken in the middle as a failure of Workers AI, never throwing: a lost connection as unavailable, an answer ended by its deadline or its signal as timeout', async () => {
+    const cut = await outcomeAfter('cut_mid_answer');
+    const { provider, turns } = replay();
+    turns.push('stalled_mid_answer', 'stalled_mid_answer');
+    const late = await provider.complete(context(SHORT_DEADLINE_MS), REQUEST);
+    const cancel = new AbortController();
+    const cancelled = provider.complete({ ...context(), signal: cancel.signal }, REQUEST);
+    cancel.abort();
+
+    expect([cut, late, await cancelled]).toStrictEqual(
+      ['unavailable', 'timeout', 'timeout'].map((kind) => ({
+        ok: false,
+        error: { kind },
+        call: ONE_REQUEST,
+      })),
     );
   });
 
@@ -295,6 +365,15 @@ describe('createWorkersAiProvider', () => {
         calls.map(({ outcome }) => outcome),
       ]),
     ).not.toContain(TOKEN);
+  });
+
+  it('writes the account ID as one segment of the address, whatever it holds', async () => {
+    const { provider, urls } = recordingProvider('a/../b?c#d');
+    await provider.complete(context(), REQUEST);
+
+    expect(urls).toStrictEqual([
+      'https://api.cloudflare.com/client/v4/accounts/a%2F..%2Fb%3Fc%23d/ai/run/@cf/zai-org/glm-4.7-flash',
+    ]);
   });
 
   it('refuses at configuration a model whose neuron rates it does not know', () => {
