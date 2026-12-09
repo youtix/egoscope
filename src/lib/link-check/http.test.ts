@@ -8,8 +8,8 @@ import { now, toEpochMs } from '@/lib/time';
 
 import { createHttpLinkCheck, GENERIC_USER_AGENT } from './http';
 
-import type { AddressKind } from './address-rules';
 import type { CallContext } from './types';
+import type { AddressKind } from '@/lib/outbound-addresses';
 import type { IncomingHttpHeaders, OutgoingHttpHeaders, Server } from 'node:http';
 import type { AddressInfo, LookupFunction } from 'node:net';
 import type { MockInstance } from 'vitest';

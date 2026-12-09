@@ -4,7 +4,8 @@
 /**
  * Why a read failed (COL-02, COL-41):
  * - `unreachable`: no answer — a network error, a host that does not resolve, or a call
- *   past its deadline or stopped by its signal;
+ *   past its deadline or stopped by its signal — or an address that is not public, which
+ *   the reader refuses (TRV-66);
  * - `http_error`: an error status, which it gives;
  * - `requires_identification`: the feed asks for an account or a subscription (COL-02);
  * - `not_a_feed`: a readable answer in no standard syndication format, such as a web page;

@@ -1,10 +1,11 @@
-// The syndication adapter of the press feeds (module map §2.3, §5): one anonymous GET
-// of a feed's address, conditional on the version stored from the last read, with a
-// generic user agent and no cookie, credential or detail about the owner (COL-02,
-// TRV-66). It requests the feed alone, never an article's page (COL-26), follows
-// redirects by hand so that each request is counted, and names the new address of a
-// permanent one without keeping it (CL-COL-19). A feed comes from a stranger: its body
-// is read up to a bound, then parsed as syndication-xml.ts says (TRV-17).
+// The read of the syndication adapter of the press feeds (module map §2.3, §5): one
+// anonymous GET of a feed's address, conditional on the version stored from the last
+// read, with a generic user agent and no detail about the owner (COL-02, TRV-66). It
+// requests the feed alone, never an article's page (COL-26), follows redirects by hand
+// so that each request sent is counted, and names the new address of a permanent one
+// without keeping it (CL-COL-19). A feed comes from a stranger: its body is read up to
+// a bound, then parsed as syndication-xml.ts says (TRV-17). The request itself, which
+// connects to public addresses only, is the function that syndication-http.ts gives.
 import { now } from '@/lib/time';
 
 import { feedIn, webAddress } from './syndication-xml';
@@ -26,6 +27,8 @@ const SEE_OTHER = 303;
 const NOT_MODIFIED = 304;
 const TEMPORARY_REDIRECT = 307;
 const PERMANENT_REDIRECT = 308;
+const SUCCESS = 200;
+const MULTIPLE_CHOICES = 300;
 const UNAUTHORIZED = 401;
 const PAYMENT_REQUIRED = 402;
 const REDIRECTS: ReadonlySet<number> = new Set([
@@ -45,6 +48,32 @@ const UNREACHABLE: PressFeedsError = { kind: 'unreachable' };
 const UNREADABLE: PressFeedsError = { kind: 'unreadable' };
 const NO_CALL: CallMetadata = { httpRequests: 0, bytesReceived: 0 };
 
+/**
+ * The answer of a request: its status, its headers and its body, a shape that a
+ * `Response` also has. A body that the request decoded no longer names its
+ * `content-encoding`; one that still names it is in a coding that the read cannot read.
+ */
+export type FeedAnswer = Readonly<{
+  status: number;
+  headers: Readonly<{ get: (name: string) => string | null }>;
+  body: ReadableStream<Uint8Array> | null;
+}>;
+
+/** One GET to send: the address, the headers of the read, and the signal that stops it. */
+export type FeedRequest = Readonly<{
+  address: string;
+  headers: Readonly<Record<string, string>>;
+  signal: AbortSignal;
+}>;
+
+/**
+ * Sends one GET, never rejecting: its answer, `unanswered` when none comes, or
+ * `refused`, with no request sent, when its address is not public (TRV-66).
+ */
+export type SendFeedRequest = (
+  request: FeedRequest,
+) => Promise<FeedAnswer | 'unanswered' | 'refused'>;
+
 /** A step of a read: its result, or the failure that ends it. */
 type Step<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; error: PressFeedsError }>;
 
@@ -58,7 +87,7 @@ type Hop = Readonly<{
 }>;
 
 /** The final answer of a request, and the address that gave it. */
-type Answered = Readonly<{ response: Response; address: string; movedTo: string | null }>;
+type Answered = Readonly<{ response: FeedAnswer; address: string; movedTo: string | null }>;
 
 const fail = <T>(error: PressFeedsError): Step<T> => ({ ok: false, error });
 const succeed = <T>(value: T): Step<T> => ({ ok: true, value });
@@ -79,19 +108,8 @@ function headersFor(knownVersion: string | null): Readonly<Record<string, string
   return { ...headers, [condition]: knownVersion };
 }
 
-/** One GET of the hop's address, or nothing when no answer comes. */
-async function send(hop: Hop, signal: AbortSignal): Promise<Response | undefined> {
-  try {
-    return await fetch(hop.address, {
-      headers: headersFor(hop.knownVersion),
-      redirect: 'manual',
-      credentials: 'omit',
-      signal,
-    });
-  } catch {
-    return undefined;
-  }
-}
+/** Says whether a status is a success, 2xx. */
+const isSuccess = (status: number): boolean => status >= SUCCESS && status < MULTIPLE_CHOICES;
 
 /** The next chunk of a body, or nothing when the body breaks off or its read is stopped. */
 async function readChunk(
@@ -115,12 +133,28 @@ async function discard(body: ReadableStream | ReadableStreamDefaultReader | null
 
 /** One read of a feed, which ends when its time runs out or its signal aborts, and what it cost. */
 class FeedCall {
+  readonly #send: SendFeedRequest;
   readonly #signal: AbortSignal;
   #httpRequests = 0;
   #bytesReceived = 0;
 
-  constructor(signal: AbortSignal, timeLeftMs: number) {
+  constructor(send: SendFeedRequest, signal: AbortSignal, timeLeftMs: number) {
+    this.#send = send;
     this.#signal = AbortSignal.any([signal, AbortSignal.timeout(timeLeftMs)]);
+  }
+
+  /**
+   * The answer to the GET of `hop`, counted once sent: unreachable when no answer comes,
+   * or when its address is refused, whose request, never sent, is not counted (TRV-66).
+   */
+  async #sent(hop: Hop): Promise<Step<FeedAnswer>> {
+    const headers = headersFor(hop.knownVersion);
+    const sent = await this.#send({ address: hop.address, headers, signal: this.#signal });
+    if (sent === 'refused') {
+      return fail(UNREACHABLE);
+    }
+    this.#httpRequests += 1;
+    return sent === 'unanswered' ? fail(UNREACHABLE) : succeed(sent);
   }
 
   /**
@@ -132,11 +166,11 @@ class FeedCall {
     if (this.#signal.aborted) {
       return fail(UNREACHABLE);
     }
-    this.#httpRequests += 1;
-    const response = await send(hop, this.#signal);
-    if (response === undefined) {
-      return fail(UNREACHABLE);
+    const sent = await this.#sent(hop);
+    if (!sent.ok) {
+      return sent;
     }
+    const response = sent.value;
     if (!REDIRECTS.has(response.status)) {
       return succeed({ response, address: hop.address, movedTo: hop.movedTo });
     }
@@ -150,16 +184,24 @@ class FeedCall {
     return this.#request({ ...hop, address: next, hopsLeft: hop.hopsLeft - 1, isMoving, movedTo });
   }
 
-  /** What a final answer gives: not modified for the version sent, the feed it holds, or the failure of its status. */
+  /**
+   * What a final answer gives: not modified for the version sent, the feed it holds, or
+   * the failure of its status; a body in a coding that the request could not decode is
+   * unreadable.
+   */
   async #readAnswer(answered: Answered, knownVersion: string | null): Promise<Step<FeedRead>> {
     const { response, address, movedTo } = answered;
     // A 304 has no body to discard: its status is a null body status.
     if (knownVersion !== null && response.status === NOT_MODIFIED) {
       return succeed({ kind: 'not_modified', movedTo });
     }
-    if (!response.ok) {
+    if (!isSuccess(response.status)) {
       await discard(response.body);
       return fail(statusError(response.status));
+    }
+    if (response.headers.get('content-encoding') !== null) {
+      await discard(response.body);
+      return fail(UNREADABLE);
     }
     const bytes = await this.#bodyOf(response);
     if (!bytes.ok) {
@@ -173,7 +215,7 @@ class FeedCall {
   }
 
   /** The bytes of a body, counted as they come: unreadable past the bound, unreachable when it breaks off. */
-  async #bodyOf({ body }: Response): Promise<Step<Uint8Array>> {
+  async #bodyOf({ body }: FeedAnswer): Promise<Step<Uint8Array>> {
     if (body === null) {
       return succeed(new Uint8Array());
     }
@@ -206,11 +248,12 @@ class FeedCall {
 }
 
 /**
- * The press feeds read over the web (module map §5): `readFeed` reads an RSS or Atom
- * feed anonymously and conditionally, maps its server's answers to the port's errors
- * and names a permanent new address (COL-02, COL-26, COL-41, CL-COL-19, TRV-17, TRV-66).
+ * The press feeds read over the web (module map §5), each request sent by `send`:
+ * `readFeed` reads an RSS or Atom feed anonymously and conditionally, maps its server's
+ * answers to the port's errors and names a permanent new address (COL-02, COL-26,
+ * COL-41, CL-COL-19, TRV-17, TRV-66).
  */
-export function createSyndicationPressFeeds(): PressFeeds {
+export function createFeedReader(send: SendFeedRequest): PressFeeds {
   return {
     readFeed: async (ctx, { url, knownVersion }): Promise<PressFeedsOutcome<FeedRead>> => {
       const address = webAddress(url);
@@ -221,7 +264,7 @@ export function createSyndicationPressFeeds(): PressFeeds {
       if (address === null || timeLeftMs <= 0) {
         return { ok: false, error: UNREACHABLE, call: NO_CALL };
       }
-      const call = new FeedCall(ctx.signal, timeLeftMs);
+      const call = new FeedCall(send, ctx.signal, timeLeftMs);
       const step = await call.read(address, knownVersion);
       return step.ok
         ? { ok: true, value: step.value, call: call.metadata }

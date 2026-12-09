@@ -3,9 +3,9 @@
 // agent that says nothing about the owner or the app (CL-IMP-25, TRV-66). The body
 // of an answer is never read: its status and redirect target are enough.
 //
-// It connects to public addresses only (./address-rules), on the first request as
-// on each redirect. An address written in the link is checked as the URL parser
-// gives it, before any request. A host name is resolved once for each request, with
+// It connects to public addresses only (@/lib/outbound-addresses), on the first
+// request as on each redirect. An address written in the link is checked as the URL
+// parser gives it, before any request. A host name is resolved once for each request, with
 // all its addresses, inside the lookup of the connection itself: one address that
 // is not public refuses the request, and otherwise the connection goes to the
 // addresses just checked, never resolved again. The Host header and the TLS server
@@ -13,17 +13,15 @@
 import { lookup as systemLookup } from 'node:dns';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { isIP } from 'node:net';
 
 import { logger } from '@/lib/log';
+import { addressJudge, checkedLookup, literalAddress } from '@/lib/outbound-addresses';
 
-import { addressKind } from './address-rules';
 import { probeThrough } from './follow';
 
-import type { AddressKind, RefusedKind } from './address-rules';
 import type { HopAnswer } from './follow';
 import type { LinkCheck } from './port';
-import type { LookupAddress } from 'node:dns';
+import type { AddressKind, RefusedKind } from '@/lib/outbound-addresses';
 import type { LookupFunction } from 'node:net';
 
 /** How the adapter resolves host names, and which addresses a test allows. */
@@ -50,17 +48,10 @@ const HEADERS = { 'user-agent': GENERIC_USER_AGENT, accept: '*/*' } as const;
 const UNRESOLVED: HopAnswer = { kind: 'unresolved' };
 const FAILED: HopAnswer = { kind: 'failed' };
 const REFUSED: HopAnswer = { kind: 'refused' };
-const BRACKETS = /^\[(?<address>.*)\]$/u;
 
 /** Says whether a request failed because its host name does not resolve. */
 const isUnresolved = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOTFOUND';
-
-/** The IP address written as the host of `address`, without its brackets, or nothing for a name. */
-function literalAddress(address: URL): string | undefined {
-  const host = address.hostname.replace(BRACKETS, '$<address>');
-  return isIP(host) === 0 ? undefined : host;
-}
 
 /** Ends a hop to an address that is not public, once per probe, saying only its host and kind. */
 function refuse(address: URL, kind: RefusedKind): HopAnswer {
@@ -71,43 +62,11 @@ function refuse(address: URL, kind: RefusedKind): HopAnswer {
   return REFUSED;
 }
 
-/**
- * The lookup of one connection: resolves the name once, with all its addresses,
- * and answers them only when every one is public; otherwise reports the kind of the
- * first refused one through `onRefused` and fails the connection.
- */
-function checkedLookup(settings: Settings, onRefused: (kind: RefusedKind) => void): LookupFunction {
-  return (hostname, options, callback) => {
-    settings.lookup(hostname, { ...options, all: true }, (error, answer, family) => {
-      if (error !== null) {
-        callback(error, answer, family);
-        return;
-      }
-      const addresses: LookupAddress[] = Array.isArray(answer)
-        ? answer
-        : [{ address: answer, family: isIP(answer) }];
-      const refused = addresses
-        .map(({ address }) => settings.kindOf(address))
-        .find((kind): kind is RefusedKind => kind !== 'public');
-      const [first] = addresses;
-      if (refused !== undefined || first === undefined) {
-        // A name that answers no address has none that could be checked.
-        onRefused(refused ?? 'unreadable');
-        callback(new Error(`The link check refuses the addresses of ${hostname}.`), '');
-      } else if (options.all === true) {
-        callback(null, addresses);
-      } else {
-        callback(null, first.address, first.family);
-      }
-    });
-  };
-}
-
 /** Sends one GET of `address`, whose host the lookup of its connection checks. */
 async function send(address: URL, signal: AbortSignal, settings: Settings): Promise<HopAnswer> {
   const request = address.protocol === 'https:' ? httpsRequest : httpRequest;
   let refused: RefusedKind | undefined;
-  const lookup = checkedLookup(settings, (kind) => {
+  const lookup = checkedLookup(settings.lookup, settings.kindOf, (kind) => {
     refused = kind;
   });
   return new Promise((resolve) => {
@@ -146,10 +105,9 @@ async function hop(address: URL, signal: AbortSignal, settings: Settings): Promi
  * redirects included (TRV-66).
  */
 export function createHttpLinkCheck(options: HttpLinkCheckOptions = {}): LinkCheck {
-  const allowed = new Set(options.allowedAddresses);
   const settings: Settings = {
     lookup: options.lookup ?? systemLookup,
-    kindOf: (address) => (allowed.has(address) ? 'public' : addressKind(address)),
+    kindOf: addressJudge(options.allowedAddresses),
   };
   return {
     probe: async (ctx, request) =>

@@ -27,11 +27,11 @@ const NEXT_GLOBALS = 'node_modules/next/types/global.d.ts';
 // The real files of src/ that a probe file takes the place of, with the placeholder `export {};`.
 const REPLACED_FILES = [
   'src/lib/env/index.ts',
-  'src/lib/link-check/address-rules.test.ts',
-  'src/lib/link-check/address-rules.ts',
   'src/lib/link-check/http.test.ts',
   'src/lib/link-check/http.ts',
   'src/lib/log/console-sink.ts',
+  'src/lib/outbound-addresses/address-rules.test.ts',
+  'src/lib/outbound-addresses/address-rules.ts',
 ];
 // What the guards say of a file when a declaration that reaches past its file escapes the probe program.
 const UNSEEN =

@@ -1,16 +1,17 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
 import { PRESS_FEEDS_CONTRACT } from './contract';
-import { createSyndicationPressFeeds, FEED_USER_AGENT, MAX_FEED_BYTES } from './syndication';
+import { createFeedReader, FEED_USER_AGENT, MAX_FEED_BYTES } from './syndication';
 import { MAX_ADDRESS_CHARS } from './syndication-xml';
 
 import type { PressFeedsHarness } from './contract';
-import type { CallContext, FeedRead, PressFeedsOutcome } from './types';
+import type { FeedAnswer, SendFeedRequest } from './syndication';
+import type { CallContext, FeedRead, PressFeeds, PressFeedsOutcome } from './types';
 
 const FIXTURES = path.join(import.meta.dirname, '../../../data/fixtures/press-feeds');
 const DEADLINE_MS = 10_000;
@@ -25,7 +26,9 @@ const ACCEPT = 'application/rss+xml, application/atom+xml, application/xml;q=0.9
 const RSS = '<rss version="2.0"><channel><item><title>Invented</title></item></channel></rss>';
 const CHUNK_BYTES = 64 * 1024;
 
-type Route = (request: Request) => Response | Promise<Response>;
+/** What a route answers: an answer, or `refused` for an address that is not public. */
+type Served = FeedAnswer | 'refused';
+type Route = (request: Request) => Served | Promise<Served>;
 type Outcome = PressFeedsOutcome<FeedRead>;
 
 const fixture = (name: string): string => readFileSync(path.join(FIXTURES, name), 'utf8');
@@ -48,21 +51,33 @@ const redirect =
   () =>
     new Response(body, { status, headers: location === null ? {} : { location } });
 
-/** Serves `routes` in place of the network, where any other address gives no answer, and gives the requests made. */
-function serve(routes: Readonly<Record<string, Route>>): Request[] {
-  const requests: Request[] = [];
-  vi.stubGlobal('fetch', async (input: string, init?: RequestInit): Promise<Response> => {
-    const request = new Request(input, init);
+/** Sends each request to `routes`, recorded in `requests`: any other address, or a route that fails, gives no answer. */
+const sendTo =
+  (routes: Readonly<Record<string, Route>>, requests: Request[]): SendFeedRequest =>
+  async ({ address, headers, signal }) => {
+    const request = new Request(address, { headers, signal });
     requests.push(request);
     await Promise.resolve();
-    const route = routes[request.url];
-    if (route === undefined) {
-      throw new TypeError('fetch failed');
+    const route = routes[address];
+    try {
+      return route === undefined ? 'unanswered' : await route(request);
+    } catch {
+      return 'unanswered';
     }
-    return route(request);
-  });
+  };
+
+// How the reader of the tests sends a request: as the routes of the last `serve` say.
+const network = { send: sendTo({}, []) };
+
+/** Serves `routes` in place of the network, and gives the requests made. */
+function serve(routes: Readonly<Record<string, Route>>): Request[] {
+  const requests: Request[] = [];
+  network.send = sendTo(routes, requests);
   return requests;
 }
+
+/** The reader of the tests, which sends its requests to the routes served. */
+const servedReader = (): PressFeeds => createFeedReader(async (request) => network.send(request));
 
 const context = (deadlineMs = DEADLINE_MS, signal = new AbortController().signal): CallContext => ({
   deadline: toEpochMs(now() + deadlineMs),
@@ -70,7 +85,7 @@ const context = (deadlineMs = DEADLINE_MS, signal = new AbortController().signal
 });
 
 async function read(url: string, knownVersion: string | null = null): Promise<Outcome> {
-  return createSyndicationPressFeeds().readFeed(context(), { url, knownVersion });
+  return servedReader().readFeed(context(), { url, knownVersion });
 }
 
 const outcomeOf = (outcome: Outcome): unknown => (outcome.ok ? outcome.value : outcome.error);
@@ -149,7 +164,7 @@ const WORLD: Readonly<Record<string, Route>> = {
 function harness(): PressFeedsHarness {
   serve(WORLD);
   return {
-    feeds: createSyndicationPressFeeds(),
+    feeds: servedReader(),
     feedUrl: COURTSIDE,
     movedUrl: MOVED,
     newUrl: BASELINE,
@@ -165,7 +180,7 @@ describe('[TRV-17] [COL-02] [COL-19] [COL-20] [COL-26] [COL-41] [CL-COL-01] [CL-
   });
 });
 
-describe('createSyndicationPressFeeds', () => {
+describe('createFeedReader', () => {
   it('[COL-26] [TRV-66] requests the feed alone, anonymously, with the generic user agent', async () => {
     const requests = serve(WORLD);
 
@@ -180,16 +195,12 @@ describe('createSyndicationPressFeeds', () => {
         method: request.method,
         url: request.url,
         headers: Object.fromEntries(request.headers),
-        credentials: request.credentials,
-        redirect: request.redirect,
       })),
     ).toStrictEqual([
       {
         method: 'GET',
         url: COURTSIDE,
         headers: { accept: ACCEPT, 'user-agent': FEED_USER_AGENT },
-        credentials: 'omit',
-        redirect: 'manual',
       },
     ]);
   });
@@ -247,14 +258,17 @@ describe('createSyndicationPressFeeds', () => {
     ]);
   });
 
-  it('[COL-02] [COL-41] [TRV-17] answers a login or a subscription as requires_identification, another error status as http_error', async () => {
-    const statuses = [401, 402, 403, 404, 500, 304];
+  it('[COL-02] [COL-41] [TRV-17] answers a login or a subscription as requires_identification, any other status that is no success as http_error', async () => {
+    const statuses = [401, 402, 403, 404, 500, 304, 300, 101];
+    // A final informational status, which no Response can hold.
+    const informational: FeedAnswer = { status: 101, headers: new Headers(), body: null };
     serve(
       Object.fromEntries(
-        statuses.map((status, index) => [
-          `https://status.example.test/${String(status)}`,
-          answer(status, index % 2 === 0 ? 'Refused' : null),
-        ]),
+        statuses.map((status, index) => {
+          const body = index % 2 === 0 ? 'Refused' : null;
+          const route = status === 101 ? () => informational : answer(status, body);
+          return [`https://status.example.test/${String(status)}`, route];
+        }),
       ),
     );
     const outcomes = await Promise.all(
@@ -268,6 +282,8 @@ describe('createSyndicationPressFeeds', () => {
       { kind: 'http_error', status: 404 },
       { kind: 'http_error', status: 500 },
       { kind: 'http_error', status: 304 },
+      { kind: 'http_error', status: 300 },
+      { kind: 'http_error', status: 101 },
     ]);
   });
 
@@ -315,7 +331,7 @@ describe('createSyndicationPressFeeds', () => {
         return new Response(null, { status: 302, headers: { location: COURTSIDE } });
       },
     });
-    const feeds = createSyndicationPressFeeds();
+    const feeds = servedReader();
     const knownVersion = null;
     // A call stopped before it starts.
     const stopped = AbortSignal.abort();
@@ -460,7 +476,7 @@ describe('createSyndicationPressFeeds', () => {
     serve({ [deep]: () => new Response(body) });
     const deadlineMs = 1000;
     const started = now();
-    const outcome = await createSyndicationPressFeeds().readFeed(context(deadlineMs), {
+    const outcome = await servedReader().readFeed(context(deadlineMs), {
       url: deep,
       knownVersion: null,
     });
@@ -544,5 +560,17 @@ describe('createSyndicationPressFeeds', () => {
       outcomes.map((outcome) => (outcome.ok ? outcome.value.kind : outcome.error.kind)),
     ).toStrictEqual(['read', 'http_error', 'unreadable']);
     expect(cancelled).toStrictEqual(['redirect', 'error status', 'past the bound']);
+  });
+
+  it('[TRV-66] ends a read unreachable at a refused address, counting no request for it', async () => {
+    const refused = 'https://inside.example.test/rss';
+    const requests = serve({
+      [refused]: () => 'refused',
+      [moveAt('inside')]: redirect(302, refused),
+    });
+    const outcomes = [await read(refused), await read(moveAt('inside'))];
+
+    expect(outcomes).toStrictEqual([unreachable(0), unreachable(1)]);
+    expect(requests.map(({ url }) => url)).toStrictEqual([refused, moveAt('inside'), refused]);
   });
 });
