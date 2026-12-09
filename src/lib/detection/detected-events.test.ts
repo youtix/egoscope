@@ -90,13 +90,19 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     return row.id;
   };
 
-  /** The event's case, measured on the game `gameId`, or awaiting its game without one. */
-  const inCase = async (eventId: number, gameId?: number) => {
+  /**
+   * The event's case, measured on the game `gameId`, or awaiting its game without one; a
+   * player has one case of a type per game, so a second case of the game takes another type.
+   */
+  const inCase = async (eventId: number, gameId?: number, eventTypeId = MEDIA_STORM) => {
     const measuredGame =
       gameId === undefined
         ? {}
         : { measuredGameId: gameId, statusReason: 'baseline_building' as const };
-    const row = await insertAwaitingCase(db, { playerId: P01, overrides: measuredGame });
+    const row = await insertAwaitingCase(db, {
+      playerId: P01,
+      overrides: { eventTypeId, ...measuredGame },
+    });
     await db.update(events).set({ caseId: row.id }).where(eq(events.id, eventId));
   };
 
@@ -200,7 +206,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     const lifted = await detected({ createdAt: afterExpected });
     await inCase(lifted, measured.gameId);
     const confirmed = await detected({ createdAt: at(measured.scheduledStartAt) });
-    await inCase(confirmed, measured.gameId);
+    await inCase(confirmed, measured.gameId, FEUD);
     const awaiting = await detected({ createdAt: afterExpected });
     await inCase(awaiting);
 
@@ -238,7 +244,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
       ...DISMISSED,
       dismissedAt: at(measured.scheduledStartAt),
     });
-    await inCase(afterMeasured, measured.gameId);
+    await inCase(afterMeasured, measured.gameId, FEUD);
     const withoutGame = await detected(
       { ...DISMISSED, dismissedAt: at(later(measured.scheduledStartAt, 48)) },
       P02,
@@ -249,7 +255,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     await expect(dismissalOf(withoutGame)).resolves.toMatchObject({ isPostTipOff: false });
   });
 
-  it('[DET-45] reads no dismissal for a detected event that keeps a former dismissal instant', async () => {
+  it('[IHM-32] reads no dismissal for a detected event that keeps a former dismissal instant', async () => {
     const reinstated = await detected({ dismissedAt: at(CREATED) });
 
     await expect(detectedEventDetail(db, reinstated)).resolves.toMatchObject({
@@ -258,7 +264,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
   });
 
-  it('[IHM-32] [ALE-03] [BKT-03] reads what each event triggered, its case status, its confidence, origin and marks still set', async () => {
+  it('[IHM-32] reads what each event triggered, its case status, its confidence, origin and marks still set', async () => {
     const event = await detected({ detectionConfidence: 85 });
     await attach(event, { publishedAt: later(REFERENCE, -1) });
     await attach(event, { publishedAt: REFERENCE, isReference: true });
@@ -267,7 +273,8 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     const section = await insertSheetSection(db, { alertSheetId: sheet.id });
     await insertSheetEvent(db, { sectionId: section.id, playerEventId: event });
     const first = await insertRequest(db, { playerId: P01 });
-    const second = await insertRequest(db, { playerId: P01 });
+    // A player has one request to do at a time: the second is another player's.
+    const second = await insertRequest(db, { playerId: P02 });
     const other = await detected();
     await db.insert(backtestRequestEvents).values([
       { backtestRequestId: second.id, playerEventId: event },

@@ -272,7 +272,7 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     expect(fate?.results[0]?.facts.map((fact) => fact.attachedEventId)).toStrictEqual(events);
   });
 
-  it('[DET-54] [COL-36] reads no fate for a deleted article, whose results are gone with it', async () => {
+  it('[DET-54] reads no fate for a deleted article, whose results are gone with it', async () => {
     const articleId = await article(5, ['below_threshold']);
     const { result } = await answered(articleId, P01);
     await insertClassificationFact(db, { classificationResultId: result.id });
