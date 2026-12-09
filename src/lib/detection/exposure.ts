@@ -61,7 +61,7 @@ export async function exposure(db: Executor, playerId: string): Promise<number> 
   const today = userDay(now(), params.get('display.timeZone'));
   // The day before the first day of the period.
   const firstExcluded = daysBefore(today, params.get('players.exposureWindowDays'));
-  const [row] = await db
+  const rows = await db
     .select({
       total: sql`coalesce(sum(${exposureCounts.articleCount}), 0)`.mapWith(Number),
     })
@@ -73,7 +73,8 @@ export async function exposure(db: Executor, playerId: string): Promise<number> 
         lte(exposureCounts.countedOn, today),
       ),
     );
-  return row?.total ?? 0;
+  // One row, the sum of the period: 0 when it holds no count.
+  return rows.reduce((total, row) => total + row.total, 0);
 }
 
 /**
