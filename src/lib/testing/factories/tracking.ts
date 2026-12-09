@@ -213,12 +213,13 @@ export async function insertCalendarCase(
 
 /**
  * The game that team 1 of the invented league plays on the US date `day`, with its scheduled
- * start, once `insertLeagueSeason` has written its season (CL-SUI-13).
+ * start and its mark "time TBD", once `insertLeagueSeason` has written its season (STA-31,
+ * CL-SUI-13).
  */
 export async function teamOneGameOn(
   db: Database,
   day: string,
-): Promise<Readonly<{ gameId: number; scheduledStartAt: EpochMs }>> {
+): Promise<Readonly<{ gameId: number; scheduledStartAt: EpochMs; isStartTimeTbd: boolean }>> {
   const team = firstRow(
     await db
       .select({ id: teamSourceRefs.teamId })
@@ -229,7 +230,11 @@ export async function teamOneGameOn(
   const ofTeam = or(eq(games.homeTeamId, team.id), eq(games.awayTeamId, team.id));
   const onDay = and(eq(games.gameDayOn, day), ofTeam);
   const game = firstRow(await db.select().from(games).where(onDay), `the game of team 1 on ${day}`);
-  return { gameId: game.id, scheduledStartAt: toEpochMs(game.scheduledStartAt.getTime()) };
+  return {
+    gameId: game.id,
+    scheduledStartAt: toEpochMs(game.scheduledStartAt.getTime()),
+    isStartTimeTbd: game.isStartTimeTbd,
+  };
 }
 
 /**

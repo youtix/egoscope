@@ -268,18 +268,21 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     });
     const frozenRead = await trackedCase(db, frozen.caseId);
     const lateRead = await trackedCase(db, late.caseId);
-    expect(frozenRead?.forecast).toStrictEqual({
-      state: 'frozen',
-      forecast: PROFILE_FORECAST,
-      frozenAt: start,
-    });
-    expect(frozenRead?.forecastAtTipOff).toBeNull();
-    expect(lateRead?.forecast).toStrictEqual({
-      state: 'late',
-      forecast: TREND_FORECAST,
-      frozenAt: lateAt,
-    });
-    expect(lateRead?.forecastAtTipOff).toBeNull();
+    expect(
+      [frozenRead, lateRead].map((read) => ({
+        forecast: read?.forecast,
+        forecastAtTipOff: read?.forecastAtTipOff,
+      })),
+    ).toStrictEqual([
+      {
+        forecast: { state: 'frozen', forecast: PROFILE_FORECAST, frozenAt: start },
+        forecastAtTipOff: null,
+      },
+      {
+        forecast: { state: 'late', forecast: TREND_FORECAST, frozenAt: lateAt },
+        forecastAtTipOff: null,
+      },
+    ]);
   });
 
   it('[SUI-08] [CL-SUI-05] gives a forecast frozen without a forecast, with whether a late one is awaited', async () => {

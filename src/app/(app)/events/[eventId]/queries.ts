@@ -13,7 +13,7 @@ import {
   games,
   teamSeasons,
 } from '@/lib/db';
-import { expectedGame } from '@/lib/games';
+import { gameLog } from '@/lib/games';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
@@ -131,9 +131,9 @@ async function lastGameFor(
 
 /**
  * The game of a calendar-derived event, which stands for its sources (CL-IHM-21,
- * CL-VUE-15): its start; the player's team in it, as his team games give it, and so its
- * side and its opponent under the opponent's name that season; and, for `former_team`,
- * the day of his last game for the opponent before it.
+ * CL-VUE-15): its start; the player's team in it, as his team games give it whether he
+ * played it or not, and so its side and its opponent under the opponent's name that
+ * season; and, for `former_team`, the day of his last game for the opponent before it.
  */
 export async function derivedGame(
   db: Database,
@@ -146,7 +146,9 @@ export async function derivedGame(
   }
   const startAt = toEpochMs(game.scheduledStartAt.getTime());
   const tipOff = { scheduledStartAt: startAt, isStartTimeTbd: game.isStartTimeTbd };
-  const his = await expectedGame(db, event.playerId, toEpochMs(startAt - JUST_BEFORE_MS));
+  // The first of his team games from just before it, played or not (CL-IMP-17's game): the
+  // expected game would pass over a game he did not play, whose opponent the page still names.
+  const [his] = await gameLog(db, event.playerId, toEpochMs(startAt - JUST_BEFORE_MS));
   const teamId = his?.game.id === game.id ? his.teamId : null;
   const venue = teamId === game.homeTeamId ? 'home' : 'away';
   const opponentId = venue === 'home' ? game.awayTeamId : game.homeTeamId;

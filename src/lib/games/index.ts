@@ -94,13 +94,12 @@ export type { RefreshedIndicators } from './indicators';
 
 // outage.ts: no export planned (the retries and the incident of the fetch queue)
 
-// queries.ts: nextGame, expectedGame, gameLog, baselineInputs, teamRecords, seasonBaseline,
-//   indicators, firstNbaGame, pendingMappings, seasonsOf, coveredSeasons, changedSince
+// queries.ts: nextGame, gameLog, baselineInputs, teamRecords, seasonBaseline, indicators,
+//   firstNbaGame, pendingMappings, seasonsOf, coveredSeasons, changedSince
 export {
   baselineInputs,
   changedSince,
   coveredSeasons,
-  expectedGame,
   firstNbaGame,
   gameLog,
   indicators,
@@ -118,6 +117,8 @@ export type {
   TeamRecords,
 } from './queries';
 export type { CoverageQuery, SeasonCoverage, StoredGame } from './stored-schedule';
+// expected-games.ts, split from queries.ts: expectedGame, expectedGames, expectedGameUnknown
+export { expectedGame, expectedGames, expectedGameUnknown } from './expected-games';
 // next-games.ts, for the list of followed players: withNextGame
 export { withNextGame } from './next-games';
 export type { ScheduleNotRead } from './next-games';

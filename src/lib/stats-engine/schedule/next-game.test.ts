@@ -386,10 +386,11 @@ const toPlayOn = (game: DatedGame): DatedGame => ({
 
 // March 2026: X plays on the 16th, which he played, on the 18th, which he did not, and on
 // the 20th at a time to be determined, its game of the 17th postponed with no make-up
-// linked to it; Y plays on the 17th and the 19th.
+// linked to it; Y plays on the 17th, a final game, and on the 19th, still to play.
 const PLAYED_GAME = gameOf(1001, '2026-03-16', [X, 9]);
 const MISSED_GAME = gameOf(1002, '2026-03-18', [9, X]);
 const AT_Y = gameOf(2001, '2026-03-17', [Y, 9]);
+const NEXT_AT_Y = toPlayOn(gameOf(2002, '2026-03-19', [Y, 9]));
 const TBD_GAME: DatedGame = {
   ...toPlayOn(gameOf(1003, '2026-03-20', [X, 9])),
   isStartTimeTbd: true,
@@ -400,7 +401,7 @@ const MARCH: readonly DatedGame[] = [
   PLAYED_GAME,
   { ...gameOf(1004, '2026-03-17', [X, 9]), status: 'postponed', finalScore: null },
   MISSED_GAME,
-  toPlayOn(gameOf(2002, '2026-03-19', [Y, 9])),
+  NEXT_AT_Y,
   TBD_GAME,
 ];
 const LINES: readonly PlayerLine[] = [
@@ -408,9 +409,21 @@ const LINES: readonly PlayerLine[] = [
 ];
 const ENTERED_AT = utc('2026-03-17', 12);
 
+/** His expected game after `after` among `games`, no team change entered. */
+const expectedIn = (games: readonly DatedGame[], after: number) =>
+  expectedGameOf({ stints: teamMembership(LINES, []), lines: LINES }, games, after);
+
 /** His expected game after `after`, his team history being `history`. */
 const expectedAfter = (after: number, history: readonly PlayerTeamChange[] = []) =>
   expectedGameOf({ stints: teamMembership(LINES, history), lines: LINES }, MARCH, after);
+
+// Games of X that he did not play, on the 19th and the 21st; a final game of X on the 21st
+// whose lines the source has not published, so that his participation is unknown; and a
+// game of X still to play on the 23rd.
+const SECOND_MISSED = gameOf(1005, '2026-03-19', [X, 9]);
+const THIRD_MISSED = gameOf(1006, '2026-03-21', [9, X]);
+const UNPUBLISHED = { ...gameOf(1007, '2026-03-21', [X, 9]), homeLinesPublished: false };
+const LATER = toPlayOn(gameOf(1008, '2026-03-23', [9, X]));
 
 /** A team change the owner entered on the 17th, at noon. */
 const entered = (newTeamId: number | null): PlayerTeamChange => ({
@@ -421,7 +434,7 @@ const entered = (newTeamId: number | null): PlayerTeamChange => ({
 });
 
 describe('expectedGameOf', () => {
-  it('[STA-27] [CL-IMP-17] gives the first of his team games after an instant as the game given itself, with his team, participation and minutes', () => {
+  it('[SUI-03] [ALE-15] gives the first of his team games after an instant as the game given itself, with his team, participation and minutes', () => {
     const expected = expectedAfter(utc('2026-03-16', 12));
 
     expect(expected).toStrictEqual({
@@ -433,30 +446,54 @@ describe('expectedGameOf', () => {
     expect(expected?.game).toBe(PLAYED_GAME);
   });
 
-  it('[STA-27] [CL-IMP-17] [CL-STA-17] keeps, strictly after the instant, a final game he did not play, and passes over a postponed game', () => {
+  it('[SUI-18] [ALE-23] [CL-STA-17] passes, strictly after the instant, over a postponed game and a final game he did not play, to a game not final yet', () => {
     expect(expectedAfter(PLAYED_GAME.scheduledStartAt)).toStrictEqual({
-      game: MISSED_GAME,
+      game: TBD_GAME,
       teamId: X,
-      participation: 'not_played',
+      participation: null,
       minutes: null,
     });
   });
 
-  it('[STA-27] [STA-31] [CL-STA-14] reads the deemed start of a game whose time is to be determined, and gives none after the last team game', () => {
+  it('[SUI-18] [ALE-23] keeps a final game whose lines are not published, his participation unknown', () => {
+    expect(expectedIn([...MARCH, UNPUBLISHED, LATER], TBD_GAME.scheduledStartAt)).toStrictEqual({
+      game: UNPUBLISHED,
+      teamId: X,
+      participation: 'unknown',
+      minutes: null,
+    });
+  });
+
+  it('[SUI-18] [ALE-23] passes over two games in a row that he did not play, to the third', () => {
+    const games = [PLAYED_GAME, MISSED_GAME, SECOND_MISSED, LATER];
+    expect(expectedIn(games, PLAYED_GAME.scheduledStartAt)).toStrictEqual({
+      game: LATER,
+      teamId: X,
+      participation: null,
+      minutes: null,
+    });
+  });
+
+  it('[SUI-18] [ALE-23] gives none when he did not play any of his team games after the instant', () => {
+    const games = [PLAYED_GAME, MISSED_GAME, SECOND_MISSED, THIRD_MISSED];
+    expect(expectedIn(games, PLAYED_GAME.scheduledStartAt)).toBeNull();
+  });
+
+  it('[SUI-03] [STA-31] [CL-STA-14] reads the deemed start of a game whose time is to be determined, and gives none after the last team game', () => {
     expect(expectedAfter(MISSED_GAME.scheduledStartAt)?.game).toBe(TBD_GAME);
     expect(expectedAfter(TBD_GAME.scheduledStartAt)).toBeNull();
   });
 
-  it('[STA-27] [CL-STA-05] [CL-JOU-03] gives, after an entered trade, the first game of the new team, not that of the team he left', () => {
+  it('[SUI-03] [CL-STA-05] [CL-JOU-03] gives, after an entered trade, the first game of the new team that he is not known to have missed, not that of the team he left', () => {
     expect(expectedAfter(ENTERED_AT, [entered(Y)])).toStrictEqual({
-      game: AT_Y,
+      game: NEXT_AT_Y,
       teamId: Y,
-      participation: 'not_played',
+      participation: null,
       minutes: null,
     });
   });
 
-  it('[STA-27] [CL-STA-05] [CL-JOU-20] gives no expected game while he belongs to no team', () => {
+  it('[SUI-03] [CL-STA-05] [CL-JOU-20] gives no expected game while he belongs to no team', () => {
     expect(expectedAfter(ENTERED_AT, [entered(null)])).toBeNull();
   });
 });

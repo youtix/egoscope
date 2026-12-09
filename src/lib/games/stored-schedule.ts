@@ -1,10 +1,10 @@
-// What the reads of queries.ts share: the stored games and box-score lines as the
-// statistics core reads them, the season frames read from a few aggregates, and the pure
-// steps that turn stored rows into the core's inputs (STA-43: stored data only, the
+// What the reads of queries.ts and expected-games.ts share: the stored games and box-score
+// lines as the statistics core reads them, the season frames read from a few aggregates, and
+// the pure steps that turn stored rows into the core's inputs (STA-43: stored data only, the
 // statistics source is never asked).
 import 'server-only';
 
-import { asc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 
 import { boxScores, games, playerTeamChanges, series } from '@/lib/db';
 import {
@@ -208,6 +208,23 @@ export async function membershipOf(db: Reader, playerId: PlayerId): Promise<Memb
     .where(eq(playerTeamChanges.playerId, playerId));
   const changes = history.map((change) => ({ ...change, changedAt: instant(change.changedAt) }));
   return { stints: teamMembership(lines, changes), lines };
+}
+
+/**
+ * His membership and the stored games of his teams that start strictly after `after`
+ * (STA-27, CL-STA-05): one read of his lines, one of his team history, one of the games.
+ */
+export async function teamScheduleAfter(
+  db: Reader,
+  playerId: PlayerId,
+  after: EpochMs,
+): Promise<Readonly<{ player: Membership; games: readonly StoredGame[] }>> {
+  const player = await membershipOf(db, playerId);
+  const teamIds = [...new Set(player.stints.map(({ teamId }) => teamId))];
+  const ofTeams = or(inArray(games.homeTeamId, teamIds), inArray(games.awayTeamId, teamIds));
+  const startsAfter = gt(games.scheduledStartAt, new Date(after));
+  const rows = await db.select().from(games).where(and(startsAfter, ofTeams));
+  return { player, games: rows.map((row) => storedGame(row)) };
 }
 
 /** A final team game as the threshold reads it: the check of his line when he played (STA-14). */

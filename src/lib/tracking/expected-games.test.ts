@@ -23,7 +23,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { trackedCase } from './queries';
+import { trackedCase, trackedCasesOfPlayer } from './queries';
 
 import type { Database } from '@/lib/db';
 
@@ -34,6 +34,63 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const REFERENCE = new Date(Date.UTC(2026, 10, 8, 12, 0));
 const HOUR = 3_600_000;
 const P01 = leaguePlayerId('p01');
+// 00:00 US Eastern time, 05:00 UTC in November, the deemed start of a game whose time is to
+// be determined on its US date (STA-31, CL-STA-14).
+const DEEMED_HOUR = 5;
+const deemedStartOn = (day: number) => toEpochMs(Date.UTC(2026, 10, day, DEEMED_HOUR));
+
+/** Gives team 1's game of 2026-11-`day` a time to be determined, and reads it back. */
+async function toBeDetermined(db: Database, day: number) {
+  const { gameId } = await teamOneGameOn(db, `2026-11-${String(day)}`);
+  await db
+    .update(games)
+    .set({ isStartTimeTbd: true, scheduledStartAt: new Date(deemedStartOn(day)) })
+    .where(eq(games.id, gameId));
+  return gameId;
+}
+
+/**
+ * Notes in `statements`, in order, the text and parameters of every statement that `db`
+ * sends from now on, as the query logger of its session receives them.
+ */
+function recordStatements(db: Database, statements: string[]): void {
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push(`${query} ${JSON.stringify(params)}`);
+      },
+    },
+  });
+}
+
+/**
+ * A tracked case of a birthday of `playerId`, P01 unless said otherwise, whose
+ * calendar-derived event derives the game `derivedGameId`.
+ */
+async function calendarCase(db: Database, derivedGameId: number, playerId = P01): Promise<number> {
+  await insertCalendarType(db);
+  const row = await insertAwaitingCase(db, {
+    playerId,
+    overrides: {
+      eventTypeId: BIRTHDAY,
+      referenceInstantOrigin: 'known_in_advance',
+      referenceInstantAt: null,
+    },
+  });
+  await db.insert(events).values({
+    playerId,
+    eventTypeId: BIRTHDAY,
+    sheetEventTypeId: BIRTHDAY,
+    sheetVersionNumber: 1,
+    origin: 'calendar',
+    referenceDateOn: '2026-11-13',
+    description: 'The player plays on his birthday.',
+    derivedGameId,
+    caseId: row.id,
+  });
+  await insertTrackedCase(db, { caseId: row.id });
+  return row.id;
+}
 
 /** A detected event of the case, recorded now unless `overrides` says otherwise. */
 async function detectedOf(
@@ -112,32 +169,40 @@ describe('the expected game of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
   });
 
   it('[CL-SUI-12] [CL-SUI-14] gives a calendar-derived case its derived game, which a postponement does not move', async () => {
-    await insertCalendarType(db);
     const derived = await teamOneGameOn(db, '2026-11-13');
-    const row = await insertAwaitingCase(db, {
-      playerId: P01,
-      overrides: {
-        eventTypeId: BIRTHDAY,
-        referenceInstantOrigin: 'known_in_advance',
-        referenceInstantAt: null,
-      },
-    });
-    await db.insert(events).values({
-      playerId: P01,
-      eventTypeId: BIRTHDAY,
-      sheetEventTypeId: BIRTHDAY,
-      sheetVersionNumber: 1,
-      origin: 'calendar',
-      referenceDateOn: '2026-11-13',
-      description: 'The player plays on his birthday.',
-      derivedGameId: derived.gameId,
-      caseId: row.id,
-    });
-    await insertTrackedCase(db, { caseId: row.id });
+    const caseId = await calendarCase(db, derived.gameId);
     await db.update(games).set({ status: 'postponed' }).where(eq(games.id, derived.gameId));
-    const read = await trackedCase(db, row.id);
+    const read = await trackedCase(db, caseId);
     expect(read?.expectedGame).toStrictEqual(derived);
     expect(read?.recordingTiming).toBe('recorded_in_time');
+  });
+
+  it('[SUI-03] [STA-31] [CL-STA-14] gives an expected and a measured game whose time is to be determined with the mark and their deemed start', async () => {
+    const expectedId = await toBeDetermined(db, 10);
+    const measuredId = await toBeDetermined(db, 13);
+    const tracked = await insertDetectedTrackedCase(db, {
+      playerId: P01,
+      overrides: {
+        referenceInstantAt: REFERENCE,
+        measuredGameId: measuredId,
+        statusReason: 'baseline_building',
+      },
+    });
+    const read = await trackedCase(db, tracked.caseId);
+    expect([read?.expectedGame, read?.measuredGame]).toStrictEqual([
+      { gameId: expectedId, scheduledStartAt: deemedStartOn(10), isStartTimeTbd: true },
+      { gameId: measuredId, scheduledStartAt: deemedStartOn(13), isStartTimeTbd: true },
+    ]);
+  });
+
+  it('[CL-SUI-14] [STA-31] [CL-STA-14] gives a derived game whose time is to be determined with the mark and its deemed start', async () => {
+    const derivedId = await toBeDetermined(db, 16);
+    const read = await trackedCase(db, await calendarCase(db, derivedId));
+    expect(read?.expectedGame).toStrictEqual({
+      gameId: derivedId,
+      scheduledStartAt: deemedStartOn(16),
+      isStartTimeTbd: true,
+    });
   });
 
   it('[CL-SUI-12] takes the expected game from the earliest-recorded detected event, by creation then id, never a historical one', async () => {
@@ -169,5 +234,42 @@ describe('the expected game of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     ]);
     expect(createdFirst?.expectedGame).toStrictEqual(await teamOneGameOn(db, '2026-11-10'));
     expect(storedFirst?.expectedGame).toStrictEqual(await teamOneGameOn(db, '2026-11-13'));
+  });
+
+  it('[SUI-03] reads the cases of a player in as many statements for five detected cases as for one, fewer for a calendar-derived case alone, and one for none', async () => {
+    const p02 = leaguePlayerId('p02');
+    await insertPlayer(db, { source: 'p02' });
+    const statements: string[] = [];
+    recordStatements(db, statements);
+    const statementsOf = async (playerId: string) => {
+      statements.length = 0;
+      await trackedCasesOfPlayer(db, playerId);
+      return statements.length;
+    };
+    const none = await statementsOf(P01);
+    await insertDetectedTrackedCase(db, {
+      playerId: P01,
+      overrides: { referenceInstantAt: REFERENCE },
+    });
+    const one = await statementsOf(P01);
+    await Promise.all(
+      [1, 2, 3, 4].map(async (hours) =>
+        insertDetectedTrackedCase(db, {
+          playerId: P01,
+          overrides: { referenceInstantAt: new Date(REFERENCE.getTime() + hours * HOUR) },
+        }),
+      ),
+    );
+    const five = await statementsOf(P01);
+    const derived = await teamOneGameOn(db, '2026-11-13');
+    await calendarCase(db, derived.gameId, p02);
+    const calendarOnly = await statementsOf(p02);
+    await expect(trackedCasesOfPlayer(db, P01)).resolves.toHaveLength(5);
+    expect({ none, one, five, calendarOnly }).toStrictEqual({
+      none: 1,
+      one: 10,
+      five: 10,
+      calendarOnly: 7,
+    });
   });
 });

@@ -8,7 +8,6 @@ import {
   games,
   playerDirectoryEntries,
   playerIndicators,
-  playerTeamChanges,
   seasons,
   series,
   teamSourceRefs,
@@ -28,7 +27,6 @@ import {
   baselineInputs,
   changedSince,
   coveredSeasons,
-  expectedGame,
   firstNbaGame,
   gameLog,
   indicators,
@@ -53,7 +51,6 @@ const UNREAD_SEASON_DAY = toEpochMs(Date.UTC(2028, 0, 10, 17, 0));
 const FINALS_NIGHT = toEpochMs(Date.UTC(2026, 5, 10, 3, 0));
 const FINALS_TIP_OFF = toEpochMs(Date.UTC(2026, 5, 10, 0, 30));
 const CANCELED_TIP_OFF = toEpochMs(Date.UTC(2022, 9, 20, 23, 30));
-const DECEMBER = toEpochMs(Date.UTC(2026, 11, 1, 0, 0));
 const HOUR = 3_600_000;
 const P01 = leaguePlayerId('p01');
 const UNKNOWN_PLAYER = '00000000-0000-4000-8000-000000000000';
@@ -215,16 +212,6 @@ describe('the games read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[STA-27] [CL-IMP-17] gives the first game of his teams strictly after an instant, or none', async () => {
-    const game = await gameOn(db, '2026-11-07', '1');
-    const start = game.scheduledStartAt.getTime();
-    const before = await expectedGame(db, P01, toEpochMs(start - 1));
-    const atStart = await expectedGame(db, P01, toEpochMs(start));
-    expect(before?.game.id).toBe(game.id);
-    expect(atStart?.game.gameDayOn).toBe('2026-11-10');
-    await expect(expectedGame(db, P01, DECEMBER)).resolves.toBeNull();
-  });
-
   it('[STA-13] [STA-14] classifies his final games of a season with their indices', async () => {
     const query = { playerId: P01, season: '2025-26', phase: { regularSeasonAt: NOW } };
     const inputs = await baselineInputs(db, query, PARAMS);
@@ -337,7 +324,6 @@ describe('the games read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await Promise.all([
       nextGame(db, P01, NOW),
       gameLog(db, P01, NOW),
-      expectedGame(db, P01, NOW),
       seasonBaseline(db, query, PARAMS),
       teamRecords(db, '2026-27'),
       indicators(db, P01),
@@ -389,19 +375,6 @@ describe('the games read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ok: true,
         value: { kind: 'no_game_scheduled', reason: 'player_without_team' },
       });
-    });
-
-    it('[STA-27] [CL-STA-05] follows an entered team change', async () => {
-      const team3 = await teamOf(db, '3');
-      await db.insert(playerTeamChanges).values({
-        playerId: P01,
-        changedAt: new Date(NOW),
-        previousTeamId: await teamOf(db, '1'),
-        newTeamId: team3,
-        origin: 'entered',
-      });
-      const expected = await expectedGame(db, P01, NOW);
-      expect(expected?.teamId).toBe(team3);
     });
 
     it('[STA-12] [STA-14] [CL-STA-04] leaves unknown participation unclassified, a missing sheet not played', async () => {

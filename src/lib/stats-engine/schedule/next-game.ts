@@ -1,13 +1,15 @@
-// A followed player's next game (STA-26) and his expected game after an instant
-// (STA-27), both read on stored data whenever they are asked for and never copied
-// (STA-28). The next game is his current team's (STA-25, JOU-14): the first official
-// game of its schedule still to play, and the reason given when there is none comes from
-// the state of the season's phases (CL-STA-20). The expected game is the first of his
-// team games after an instant, under his membership (CL-STA-05): the precedence
-// shortcut of the import preview (CL-IMP-17) and, in Lot 2, the expected game of SUI-03
-// and ALE-15. A game whose time is to be determined comes with its deemed start, 00:00
-// US Eastern time on its US date, as its scheduled start (STA-31, CL-STA-14), and every
-// comparison here reads that start.
+// A followed player's next game (STA-26) and his expected game after an instant, both
+// read on stored data whenever they are asked for and never copied (STA-28). The next game
+// is his current team's (STA-25, JOU-14): the first official game of its schedule still to
+// play, and the reason given when there is none comes from the state of the season's
+// phases (CL-STA-20). The expected game is the one game that the tracked case (SUI-03,
+// SUI-18), the alert sheet (ALE-15, ALE-23), the deadline of a backtest request
+// (CL-BKT-23) and the late-detection mark (CL-DET-16) show: the first official game of his
+// team after an instant, under his membership (CL-STA-05), that is neither postponed or
+// canceled (CL-STA-14, CL-STA-17) nor final without him, a game he did not play giving way
+// to the next one as a postponed one does. A game whose time is to be determined comes
+// with its deemed start, 00:00 US Eastern time on its US date, as its scheduled start
+// (STA-31, CL-STA-14), and every comparison here reads that start.
 
 import { phaseState } from './phase-state';
 import { byScheduledStart } from './series';
@@ -59,8 +61,9 @@ export type NextGame = DeadlineGame &
   }>;
 
 /**
- * The expected game after an instant (STA-27, CL-IMP-17): one of the games given, as his
- * team game, with the team he belonged to at its start, his participation and his minutes.
+ * The expected game after an instant (SUI-03, SUI-18, ALE-15, ALE-23, CL-BKT-23, CL-DET-16):
+ * one of the games given, as his team game, with the team he belonged to at its start, his
+ * participation, never "not played", and his minutes.
  */
 export type ExpectedGame<G extends LinesGame> = TeamGame<G>;
 
@@ -189,12 +192,14 @@ export function nextGameOf(
 }
 
 /**
- * His expected game after the instant `after` (STA-27, STA-31, CL-STA-05, CL-STA-14,
- * CL-IMP-17): the first of his team games whose scheduled start, the deemed start of a
- * game whose time is to be determined, is strictly after `after`, as teamGames lists them
- * from his `stints` and `lines`, under any status but those that make no team game (a
- * postponed game that no make-up was linked to, a canceled game, a placeholder), so a
- * final game he did not play included; null while none of `games` is one. It is one of
+ * His expected game after the instant `after` (SUI-03, SUI-18, ALE-15, ALE-23, CL-BKT-23,
+ * CL-DET-16, CL-STA-05, CL-STA-14, CL-STA-17): the first of his team games whose scheduled
+ * start, the deemed start of a game whose time is to be determined (STA-31), is strictly
+ * after `after`, as teamGames lists them from his `stints` and `lines`, that he is not
+ * known to have missed: a final game he did not play gives way to the next one, as a
+ * postponed game that no make-up was linked to, a canceled game and a placeholder do,
+ * which make no team game. A game of unknown participation and a game not final yet are
+ * kept, since nothing says he misses them. Null while none of `games` is one. It is one of
  * `games`, returned as itself with the team he belonged to at its start.
  */
 export function expectedGameOf<G extends LinesGame>(
@@ -202,6 +207,8 @@ export function expectedGameOf<G extends LinesGame>(
   games: readonly G[],
   after: EpochMs,
 ): ExpectedGame<G> | null {
-  const [first = null] = teamGames(player, games, after);
-  return first;
+  return (
+    teamGames(player, games, after).find(({ participation }) => participation !== 'not_played') ??
+    null
+  );
 }
