@@ -14,11 +14,17 @@ export type {
   NewBacktestRequestTypeRow,
 } from './types';
 
-// request.ts: createRequest, cancel, cancelRequestToDo
+// request.ts, with request-write.ts beside it for the size limits: createRequest, cancel,
+// cancelRequestToDo
+export { createRequest } from './request';
+export type { CreateRequestRefusal, ProfiledRequestKind } from './request';
+export type { OpenRequest } from './request-write';
 
 // edit.ts: update, reduce, reductionOptions
 
 // prompt.ts: recordPromptCopied, hideInProgressBanner, outdatedPrompts
+export { hideInProgressBanner, recordPromptCopied } from './prompt';
+export type { CopyRefusal, PromptCopyOutcome } from './prompt';
 
 // coverage.ts, with coverage-inheritance.ts beside it for the size limits
 export { coverage, isProfiled, recordImport } from './coverage';
