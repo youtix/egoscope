@@ -21,7 +21,6 @@ import {
   insertTrackedCase,
   insertTrackedDecision,
   insertTrackedGameResult,
-  insertValidCase,
   leaguePlayerId,
   MEDIA_STORM,
   teamOneGameOn,
@@ -43,6 +42,8 @@ const CREATED = toEpochMs(Date.UTC(2026, 10, 8, 13, 0));
 const HOUR = 3_600_000;
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
+// A case of an imported event, which builds profiles and has no tracked view (SUI-05).
+const HISTORICAL = { origin: 'historical' } as const;
 
 const PROFILE_FORECAST: Forecast = {
   source: 'player_profile',
@@ -381,11 +382,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
   describe('a historical case and the reads of a player', () => {
     it('[SUI-05] gives no tracked view of a historical case', async () => {
-      const measured = await teamOneGameOn(db, '2026-11-04');
-      const historical = await insertValidCase(db, {
-        playerId: P01,
-        measuredGameId: measured.gameId,
-      });
+      const historical = await insertAwaitingCase(db, { playerId: P01, overrides: HISTORICAL });
       await expect(trackedCase(db, historical.id)).resolves.toBeNull();
     });
 
@@ -399,8 +396,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       });
       await detected(db, { playerId: P02 });
       const earlier = await detected(db);
-      const measured = await teamOneGameOn(db, '2026-11-04');
-      await insertValidCase(db, { playerId: P01, measuredGameId: measured.gameId });
+      await insertAwaitingCase(db, { playerId: P01, overrides: HISTORICAL });
       const read = await trackedCasesOfPlayer(db, P01);
       const following = await teamOneGameOn(db, '2026-11-13');
       expect(read.map(({ id, expectedGame }) => [id, expectedGame])).toStrictEqual([

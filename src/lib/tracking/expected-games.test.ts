@@ -72,7 +72,13 @@ describe('the expected game of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     const missed = await teamOneGameOn(db, '2026-11-10');
     await db
       .update(games)
-      .set({ status: 'final', homeLinesPublished: true, awayLinesPublished: true })
+      .set({
+        status: 'final',
+        homeScore: 101,
+        awayScore: 99,
+        homeLinesPublished: true,
+        awayLinesPublished: true,
+      })
       .where(eq(games.id, missed.gameId));
     const read = await trackedCase(db, tracked.caseId);
     expect(read?.expectedGame).toStrictEqual(await teamOneGameOn(db, '2026-11-13'));

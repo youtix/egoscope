@@ -42,7 +42,7 @@ describe('the tracking factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const awaiting = await insertAwaitingCase(db, { playerId });
     const other = await insertAwaitingCase(db, {
       playerId,
-      overrides: { createdAt: EARLIER, statusReason: 'baseline_building' },
+      overrides: { createdAt: EARLIER, statusReason: 'precedence_to_verify' },
     });
 
     expect(awaiting).toMatchObject({
@@ -57,7 +57,7 @@ describe('the tracking factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       computedAt: at,
       measuredGameId: null,
     });
-    expect(other).toMatchObject({ createdAt: EARLIER, statusReason: 'baseline_building' });
+    expect(other).toMatchObject({ createdAt: EARLIER, statusReason: 'precedence_to_verify' });
     await expect(insertTrackedCase(db, { caseId: awaiting.id })).resolves.toMatchObject({
       caseId: awaiting.id,
       forecastState: null,
