@@ -11,6 +11,7 @@ import {
   alertSheetUpdates,
   createTestDatabase,
   games,
+  outboxFacts,
   sensitivityProfiles,
 } from '@/lib/db';
 import { getProfile } from '@/lib/sensitivity';
@@ -270,10 +271,12 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       outcomes,
       snapshots,
       entries: await entriesOf(sheetId),
+      facts: await db.select().from(outboxFacts),
     }).toStrictEqual({
       result: { ok: true, value: 'closed' },
       marks: { status: 'closed', isLate: false },
       otherMarks: { status: 'open', isLate: false },
+      facts: [],
       outcomes: [
         { eventId: first, ...ofSharedCase },
         { eventId: second, ...ofSharedCase },
