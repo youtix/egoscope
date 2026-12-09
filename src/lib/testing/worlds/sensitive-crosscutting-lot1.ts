@@ -84,10 +84,12 @@ const BEREAVEMENT_SHEET = {
     'Intimate-subject mark; the description gives no name, family relationship or cause; the player may miss games, and his measured game is then the game of his return.',
 } as const;
 
-// The runs of `statistics-update` that the scenario writes, a day apart: the last success,
-// for the competition day of 15 November, then a failed run and a run that ended
-// `source_late` at the cut-off, none after them. The last two saw no refresh after the games
-// of their day, so their last refresh is the one that the success ingested.
+// The runs of `statistics-update` that the scenario writes, a day apart, each the morning
+// after its competition day: the last success, for 15 November, a day without games, so
+// that the run does not wait (CL-TRV-23) and ends at its first probe; a run that ended
+// `source_late` at the cut-off for 16 November, a day on which the league plays; and a
+// failed run for 17 November, the last run. The runs after the success saw no refresh after
+// the games of 16 November, so their last refresh is the one that the success ingested.
 const UPDATE_RUNS = [
   {
     result: 'succeeded',
@@ -97,18 +99,18 @@ const UPDATE_RUNS = [
     passId: '7d2e5b0a-3c41-4f6e-8a19-b0c7d9e1f204',
   },
   {
-    result: 'failed',
-    competitionDayOn: '2026-11-16',
-    probeCount: 1,
-    lengthMs: UPDATE_DURATION_MS,
-    passId: '2b9f4c1d-6e08-4a35-9d72-c1e4f5a60b13',
-  },
-  {
     result: 'source_late',
-    competitionDayOn: '2026-11-17',
+    competitionDayOn: '2026-11-16',
     probeCount: LATE_DAY_PROBES,
     lengthMs: CUTOFF_OFFSET_MS - START_OFFSET_MS + UPDATE_DURATION_MS,
     passId: 'e5a31c7f-8d92-4b60-a4c8-39d0b2f17e56',
+  },
+  {
+    result: 'failed',
+    competitionDayOn: '2026-11-17',
+    probeCount: 1,
+    lengthMs: UPDATE_DURATION_MS,
+    passId: '2b9f4c1d-6e08-4a35-9d72-c1e4f5a60b13',
   },
 ] as const;
 
@@ -139,10 +141,11 @@ export async function validatedBereavementType(db: Database): Promise<EventTypeR
  * Sets a state of the whole installation, loaded only by journeys that run on a server of
  * their own (TRV-26, TRV-32): no successful statistics update for three days. Three runs
  * of `statistics-update`, a day apart, from 15:00 Paris: a success finishing at
- * `STATISTICS_UPDATED_AT`, which the clock set three days later leaves the last one, then a
- * failed run and a run that ended `source_late` at the cut-off, 20:00 Paris, after five
- * hourly probes that saw no refresh after the games (CL-TRV-23), so that the last run and
- * the last success are two rows. They are written as the task runs table keeps them. Once
+ * `STATISTICS_UPDATED_AT`, which the clock set three days later leaves the last one, for
+ * 15 November, a day without games; then a run that ended `source_late` at the cut-off,
+ * 20:00 Paris, after five hourly probes that saw no refresh after the games of 16 November,
+ * a day on which the league plays (CL-TRV-23); then a failed run for 17 November, the last
+ * run, so that the last run and the last success are two rows. They are written as the task runs table keeps them. Once
  * applied, it is left as it is.
  */
 export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void> {
