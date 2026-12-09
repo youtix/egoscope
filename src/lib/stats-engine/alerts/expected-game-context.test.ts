@@ -180,7 +180,19 @@ describe('expectedGameContext', () => {
     ).toBe(false);
   });
 
-  it('[SEN-15] [CA-SEN-09] [CL-SEN-10] falls back on the record of the season before, and finds no doubtful opponent without a record', () => {
+  it('[SEN-15] [CA-SEN-09] [CL-SEN-10] judges by the season record once it holds enough games, falls back on the record of the season before, and finds no doubtful opponent without a record', () => {
+    expect(
+      isOpponentDoubtful({
+        season: [[AWAY, record(41, 41)]],
+        previousSeason: [[AWAY, record(18, 64)]],
+      }),
+    ).toBe(false);
+    expect(
+      isOpponentDoubtful({
+        season: [[AWAY, record(18, 58)]],
+        previousSeason: [[AWAY, record(41, 41)]],
+      }),
+    ).toBe(true);
     expect(
       isOpponentDoubtful({
         season: [[AWAY, record(1, 8)]],
