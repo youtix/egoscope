@@ -41,7 +41,7 @@ type TeamName = Readonly<{ location: string; name: string }>;
 type Opponent = Readonly<{ venue: 'home' | 'away'; team: TeamName }>;
 
 /** The two teams of a game, as they were named its season (CL-VUE-15). */
-export type GameTeams = Readonly<{ home: TeamName; away: TeamName }>;
+type GameTeams = Readonly<{ home: TeamName; away: TeamName }>;
 
 /**
  * The game of a calendar-derived event (CL-IHM-21, CL-VUE-15): its start; either the
