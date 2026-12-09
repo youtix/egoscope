@@ -187,13 +187,10 @@ export async function derivedGame(
   // expected game would pass over a game he did not play, whose opponent the page still names.
   const [his] = await gameLog(db, event.playerId, toEpochMs(startAt - JUST_BEFORE_MS));
   const teamId = his?.game.id === game.id ? his.teamId : null;
-  if (teamId === null) {
-    return { tipOff, opponent: null, teams: await teamsOf(db, game), lastGameForOpponentOn: null };
-  }
   const venue = teamId === game.homeTeamId ? 'home' : 'away';
   const opponentId = venue === 'home' ? game.awayTeamId : game.homeTeamId;
-  if (opponentId === null) {
-    return { tipOff, opponent: null, teams: null, lastGameForOpponentOn: null };
+  if (teamId === null || opponentId === null) {
+    return { tipOff, opponent: null, teams: await teamsOf(db, game), lastGameForOpponentOn: null };
   }
   return {
     tipOff,

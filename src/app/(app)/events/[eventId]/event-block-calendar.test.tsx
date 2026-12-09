@@ -228,7 +228,7 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
       ['Return from injury', 'Unknown'],
       ['Game stakes', 'Unknown'],
       ['Case', 'Awaiting game'],
-      ['Correction history', ''],
+      ['Correction history', 'Never corrected'],
     ]);
   });
 

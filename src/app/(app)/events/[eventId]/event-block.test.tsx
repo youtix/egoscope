@@ -48,7 +48,7 @@ const IDENTITY_FACTS = [
 ] as const;
 const NO_CASE_NO_CORRECTION = [
   ['Case', 'Not in a case yet'],
-  ['Correction history', ''],
+  ['Correction history', 'Never corrected'],
 ] as const;
 
 /** A database of the test's own, which the block reaches through `getDb()`. */
