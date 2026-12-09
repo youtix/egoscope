@@ -100,7 +100,8 @@ describe('no-raw-elements: a screen is built from @/lib/ui', { timeout: PROBE_TI
   it.each([UI_COMPONENT, UI_FIGURE])(
     'lets src/lib/ui/ write the eight elements, as %s does',
     async (file) => {
-      const markup = ELEMENTS.map(([element]) => `<${element} />`).join('\n  ');
+      const elements = ELEMENTS.map(([element]) => `<${element} />`).join('\n    ');
+      const markup = `<>\n    ${elements}\n  </>`;
 
       await expect(refusals(file, view(markup))).resolves.toStrictEqual([]);
     },
