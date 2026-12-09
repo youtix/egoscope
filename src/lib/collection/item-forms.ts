@@ -8,6 +8,9 @@ const COMMENT = /<!--[\s\S]*?-->/gu;
 const SCRIPT_OR_STYLE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu;
 const BLOCK_TAG = /<\/?(?:p|br|hr|div|li|ul|ol|h[1-6]|blockquote|table|tr|td|th)\b[^>]*>/giu;
 const OTHER_TAG = /<\/?[a-z][^>]*>/giu;
+// A tag that the end of the text cuts: HTML drops it, and no complete tag is left once the
+// loop of `withoutMarkup` ends, so its first candidate matches at once.
+const UNFINISHED_TAG = /<\/?[a-z][^>]*$/iu;
 const WHITE_SPACE = /\s+/gu;
 // One character as Postgres counts it (`char_length`, COL-27): a code point, a surrogate
 // pair kept whole.
@@ -42,7 +45,8 @@ export function titleKey(title: string): string {
 
 /**
  * A text without its markup, removed again until none is left, since a removal can join
- * the pieces of another tag, as `<<b>i>` gives `<i>`.
+ * the pieces of another tag, as `<<b>i>` gives `<i>`, then without the unfinished tag
+ * that the end of the text may cut.
  */
 function withoutMarkup(markup: string): string {
   let text = markup;
@@ -55,7 +59,7 @@ function withoutMarkup(markup: string): string {
       .replaceAll(BLOCK_TAG, ' ')
       .replaceAll(OTHER_TAG, '');
   } while (text !== previous);
-  return text;
+  return text.replace(UNFINISHED_TAG, '');
 }
 
 /**

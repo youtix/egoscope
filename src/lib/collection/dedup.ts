@@ -64,8 +64,13 @@ type Candidate = Readonly<{
   read: ItemRead;
 }>;
 
-/** The SHA-256 of a cleaned link, as a deduplication trace keeps it (COL-34). */
-const linkDigest = (link: string): Uint8Array => createHash('sha256').update(link).digest();
+/**
+ * The SHA-256 of a cleaned link, as a deduplication trace keeps it in `link_sha256`
+ * (COL-34): a plain `Uint8Array`, the column's data type. It is the one digest that every
+ * reader and writer of a trace uses.
+ */
+export const linkDigest = (link: string): Uint8Array =>
+  new Uint8Array(createHash('sha256').update(link).digest());
 
 /** The article that holds the cleaned link (COL-28, COL-30). */
 async function articleWithLink(tx: Transaction, { link }: Candidate): Promise<number | undefined> {
@@ -99,12 +104,16 @@ async function articleWithIdentifier(
 /**
  * The article of the same outlet and title key whose retained instant is less than
  * `collection.titleDedupWindowHours` from the item's (COL-30), the nearest when several
- * are.
+ * are. An item whose title key is empty is never known by its title, since an empty key
+ * says nothing about the article: no query is made.
  */
 async function articleWithTitle(
   tx: Transaction,
   { outletName, key, item, read }: Candidate,
 ): Promise<number | undefined> {
+  if (key === '') {
+    return undefined;
+  }
   const window = read.params.get('collection.titleDedupWindowHours') * HOUR_MS;
   const instant = sql.param(new Date(item.retained.at), articles.retainedPublishedAt);
   const after = new Date(item.retained.at - window);
@@ -212,8 +221,9 @@ async function storeArticle(tx: Transaction, candidate: Candidate): Promise<numb
  * parameters (COL-28, CL-COL-23) is an article's, or its source already saw an article
  * with the same feed identifier (CL-COL-01), or its outlet has an article of the same
  * title key whose retained instant is less than `collection.titleDedupWindowHours` from
- * its own; a known article only gains a sighting in a new source (COL-31) and is never
- * changed (COL-23), so it never goes back to detection (COL-33). Otherwise an item whose
+ * its own; an item whose title key is empty is never known by its title. A known article
+ * only gains a sighting in a new source (COL-31) and is never changed (COL-23), so it
+ * never goes back to detection (COL-33). Otherwise an item whose
  * cleaned link a deduplication trace holds is not stored (COL-34); any other becomes a
  * new article to analyze, reduced to the COL-25 minimum, with its origin outlet when the
  * feed names one, else its source's name (COL-06), its first sighting and its source's

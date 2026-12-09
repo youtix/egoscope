@@ -1,7 +1,5 @@
 import 'server-only';
 
-import { createHash } from 'node:crypto';
-
 import { and, eq, exists, inArray, not, sql } from 'drizzle-orm';
 
 import {
@@ -14,12 +12,10 @@ import {
 } from '@/lib/db';
 import { eraseDetailsAbout } from '@/lib/journal';
 
+import { linkDigest } from './dedup';
+
 import type { Transaction } from '@/lib/db';
 import type { SQL } from 'drizzle-orm';
-
-/** The digest that a deduplication trace keeps of a cleaned link (COL-34). */
-const linkDigest = (link: string): Uint8Array =>
-  new Uint8Array(createHash('sha256').update(link).digest());
 
 /**
  * The article is still attached to an event: after detection's eraser removed the

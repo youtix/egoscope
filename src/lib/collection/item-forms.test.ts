@@ -123,6 +123,22 @@ describe('the forms in which collection compares and keeps an item', () => {
     expect(plainExcerpt('<p>x</p>', EXCERPT_LENGTH)).toBe('x');
   });
 
+  it('[COL-27] drops a tag that the end of the text cuts', () => {
+    expect(plainExcerpt('Read the <a href="https://news.example.test/sto', EXCERPT_LENGTH)).toBe(
+      'Read the',
+    );
+    expect(plainExcerpt('Read the <A HREF="x', EXCERPT_LENGTH)).toBe('Read the');
+    expect(plainExcerpt('Final score </b', EXCERPT_LENGTH)).toBe('Final score');
+    expect(plainExcerpt('<p', EXCERPT_LENGTH)).toBeNull();
+  });
+
+  it('[COL-27] keeps an encoded bracket and a bracket that no tag name follows', () => {
+    expect(plainExcerpt('x &lt;b', EXCERPT_LENGTH)).toBe('x <b');
+    expect(plainExcerpt('3 < 5 and 7 > 2', EXCERPT_LENGTH)).toBe('3 < 5 and 7 > 2');
+    expect(plainExcerpt('I <3 it', EXCERPT_LENGTH)).toBe('I <3 it');
+    expect(plainExcerpt('Score 3 <', EXCERPT_LENGTH)).toBe('Score 3 <');
+  });
+
   it('[COL-27] counts the decoded characters toward the cut and leaves no space at its end', () => {
     expect(plainExcerpt('&eacute;&eacute;&eacute;', 2)).toBe('éé');
     expect(plainExcerpt('abcd efgh', 5)).toBe('abcd');
