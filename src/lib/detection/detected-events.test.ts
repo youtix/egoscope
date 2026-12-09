@@ -56,6 +56,8 @@ const P01 = leaguePlayerId('p01');
 // A player of the league with no stored game: no expected game is known for him.
 const P02 = leaguePlayerId('p02');
 const FEUD = 'locker-room-feud';
+// An event of the second type, whose case may stand on a game a media storm's case holds.
+const OF_FEUD = { eventTypeId: FEUD, sheetEventTypeId: FEUD } as const;
 const MODEL = 'workersAi/@cf/zai-org/glm-4.7-flash';
 const OUTLET = 'Hoop Ledger';
 const DISMISSED = { detectedStatus: 'dismissed', dismissalReason: 'not_an_event' } as const;
@@ -205,7 +207,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     const afterExpected = at(later(expected.scheduledStartAt, 1));
     const lifted = await detected({ createdAt: afterExpected });
     await inCase(lifted, measured.gameId);
-    const confirmed = await detected({ createdAt: at(measured.scheduledStartAt) });
+    const confirmed = await detected({ ...OF_FEUD, createdAt: at(measured.scheduledStartAt) });
     await inCase(confirmed, measured.gameId, FEUD);
     const awaiting = await detected({ createdAt: afterExpected });
     await inCase(awaiting);
@@ -241,6 +243,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     const measuredLater = await detected({ ...DISMISSED, dismissedAt: afterExpected });
     await inCase(measuredLater, measured.gameId);
     const afterMeasured = await detected({
+      ...OF_FEUD,
       ...DISMISSED,
       dismissedAt: at(measured.scheduledStartAt),
     });
@@ -264,11 +267,11 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
   });
 
-  it('[IHM-32] reads what each event triggered, its case status, its confidence, origin and marks still set', async () => {
+  it('[IHM-32] reads the sheet and the requests each event triggered and its case status', async () => {
     const event = await detected({ detectionConfidence: 85 });
-    await attach(event, { publishedAt: later(REFERENCE, -1) });
     await attach(event, { publishedAt: REFERENCE, isReference: true });
     await inCase(event);
+    await insertEventMark(db, { playerEventId: event });
     const sheet = await insertAlertSheet(db, { playerId: P01 });
     const section = await insertSheetSection(db, { alertSheetId: sheet.id });
     await insertSheetEvent(db, { sectionId: section.id, playerEventId: event });
@@ -281,6 +284,44 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
       { backtestRequestId: first.id, playerEventId: event },
       { backtestRequestId: first.id, playerEventId: other },
     ]);
+
+    const page = await readInStorageOrder(db, async (tx) => detectedEvents(tx));
+
+    const placed = await sheetOfEvent(db, event);
+    expect(placed?.number).toBe(sheet.id);
+    expect(page.items.find(({ id }) => id === event)).toStrictEqual({
+      id: event,
+      playerId: P01,
+      playerName: 'Ansel Varga',
+      eventTypeId: MEDIA_STORM,
+      typeName: 'Media storm',
+      referenceAt: REFERENCE,
+      referenceDatePrecision: 'exact',
+      createdAt: CREATED,
+      mainSource: { outletName: OUTLET, publishedAt: REFERENCE },
+      detectionConfidence: 85,
+      classificationOrigin: 'model',
+      status: 'detected',
+      dismissal: null,
+      marks: ['dating_to_verify'],
+      sheet: placed,
+      requests: [
+        { id: first.id, reference: first.reference },
+        { id: second.id, reference: second.reference },
+      ],
+      caseStatus: 'awaiting_game',
+    });
+    expect(page.items.find(({ id }) => id === other)).toMatchObject({
+      mainSource: null,
+      marks: [],
+      sheet: null,
+      requests: [{ id: first.id, reference: first.reference }],
+      caseStatus: null,
+    });
+  });
+
+  it('[DET-32] [CL-DET-10] reads the stored marks still set, in the order they were set', async () => {
+    const event = await detected();
     const duplicate = await insertEventMark(db, {
       playerEventId: event,
       overrides: { mark: 'possible_historical_duplicate' },
@@ -298,37 +339,22 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
 
     const page = await readInStorageOrder(db, async (tx) => detectedEvents(tx));
 
-    expect(page.items.find(({ id }) => id === event)).toStrictEqual({
-      id: event,
-      playerId: P01,
-      playerName: 'Ansel Varga',
-      eventTypeId: MEDIA_STORM,
-      typeName: 'Media storm',
-      referenceAt: REFERENCE,
-      referenceDatePrecision: 'exact',
-      createdAt: CREATED,
-      mainSource: { outletName: OUTLET, publishedAt: REFERENCE },
-      detectionConfidence: 85,
-      classificationOrigin: 'model',
-      status: 'detected',
-      dismissal: null,
-      marks: ['possible_historical_duplicate', 'dating_to_verify'],
-      sheet: await sheetOfEvent(db, event),
-      requests: [
-        { id: first.id, reference: first.reference },
-        { id: second.id, reference: second.reference },
-      ],
-      caseStatus: 'awaiting_game',
-    });
-    expect(page.items.find(({ id }) => id === other)).toMatchObject({
-      mainSource: null,
-      marks: [],
-      sheet: null,
-      requests: [{ id: first.id, reference: first.reference }],
-      caseStatus: null,
-    });
-    const placed = await sheetOfEvent(db, event);
-    expect(placed?.number).toBe(sheet.id);
+    expect(page.items.map(({ marks }) => marks)).toStrictEqual([
+      ['possible_historical_duplicate', 'dating_to_verify'],
+    ]);
+  });
+
+  it('[IHM-32] reads the reference article as the main source, once for each event', async () => {
+    const event = await detected();
+    await attach(event, { publishedAt: later(REFERENCE, -1) });
+    await attach(event, { publishedAt: REFERENCE, isReference: true });
+    await attach(event, { publishedAt: later(REFERENCE, 1) });
+
+    const page = await detectedEvents(db);
+
+    expect(page.items.map(({ id, mainSource }) => ({ id, mainSource }))).toStrictEqual([
+      { id: event, mainSource: { outletName: OUTLET, publishedAt: REFERENCE } },
+    ]);
   });
 
   it('[IHM-32] reads an event of the owner with its user origin and no confidence (CL-DET-07)', async () => {
@@ -359,7 +385,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     const kept = await detected();
     const dismissed = await detected({ ...DISMISSED, dismissedAt: at(CREATED) });
     const ofP02 = await detected({}, P02);
-    const feud = await detected({ eventTypeId: FEUD, sheetEventTypeId: FEUD });
+    const feud = await detected(OF_FEUD);
     const request = await insertRequest(db, { playerId: P01 });
     const imported = await insertImport(db, { request });
     await insertHistoricalEvent(db, { playerId: P01, originImportId: imported.id });
