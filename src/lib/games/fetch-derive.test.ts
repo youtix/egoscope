@@ -5,6 +5,7 @@ import {
   boxScores,
   createTestDatabase,
   games as gameRows,
+  parameterOverrides,
   playerIndicators,
   statsSourceVersions,
   taskRuns,
@@ -30,8 +31,16 @@ const RUNNING = {
   startedAt: new Date(NOW),
   passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
 } as const;
+const FIRST_COVERED_SEASON = '2024-25';
 const LAST_SEASON = '2025-26';
 const CURRENT_SEASON = '2026-27';
+// The owner's zone, UTC-11: west of every zone that another owner, UTC or the US Eastern
+// date of the games would give, so that its day is the 29th when theirs is the 30th.
+const OWNER_ZONE = 'Pacific/Pago_Pago';
+// 23:30 on 29 November 2025 in the owner's zone, 30 days after the US date of
+// 2025-26:r04:h4, a final game without box scores: its sheets are still awaited until his
+// day ends, more than 30 days after it (games.boxScoreUnavailableAfterDays).
+const OWNER_DAY_BEFORE = toEpochMs(Date.UTC(2025, 10, 30, 10, 30));
 const P01 = leaguePlayerId('p01');
 const P03 = leaguePlayerId('p03');
 const P08 = leaguePlayerId('p08');
@@ -131,6 +140,16 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
       .where(and(eq(boxScores.playerId, playerId), ne(boxScores.status, 'unavailable')))
       .orderBy(asc(gameRows.scheduledStartAt));
+  /** The games of p03's placeholders of an unavailable sheet, by their source references. */
+  const unavailableOfP03 = async () => {
+    const rows = await db
+      .select({ ref: gameRows.sourceGameRef })
+      .from(boxScores)
+      .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
+      .where(and(eq(boxScores.playerId, P03), eq(boxScores.status, 'unavailable')))
+      .orderBy(asc(gameRows.sourceGameRef));
+    return rows.map(({ ref }) => ref);
+  };
   /** The games p08 played, by the source's file of the last season read whole. */
   const sourceGamesOfP08 = async () => {
     const call = { deadline: toEpochMs(clock.now() + HOUR), signal: new AbortController().signal };
@@ -215,6 +234,39 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(indicatorsOf(P01)).resolves.toStrictEqual([
       { id: null, on: null, computedAt: new Date(NOW + MINUTE) },
     ]);
+  });
+
+  it("[CL-STA-12] [STA-47] gives no first NBA game to a player whose stored lines start in the source's first covered season", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games(FIRST_COVERED_SEASON);
+    await boxScoresOf(FIRST_COVERED_SEASON, 5);
+    await games(LAST_SEASON);
+    await boxScoresOf(LAST_SEASON);
+    await run();
+    const [first] = await linesOf(P01);
+
+    // His first stored game, of 22 October 2024, may not be his first NBA game.
+    expect(first?.ref.startsWith(FIRST_COVERED_SEASON)).toBe(true);
+    await expect(indicatorsOf(P01)).resolves.toStrictEqual([
+      { id: null, on: null, computedAt: new Date(NOW) },
+    ]);
+  });
+
+  it("[STA-35] [CL-STA-11] counts the delay of a missing sheet in the owner's days, those of display.timeZone", async () => {
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: OWNER_ZONE });
+    clock.advance(OWNER_DAY_BEFORE - NOW);
+    await insertPlayer(db, { source: 'p03' });
+    await games(LAST_SEASON);
+    await boxScoresOf(LAST_SEASON);
+    await run();
+    const before = await unavailableOfP03();
+    clock.advance(HOUR);
+    await directoryOf(FIRST_COVERED_SEASON, 5);
+    await run();
+
+    expect([before, await unavailableOfP03()]).toStrictEqual([[], ['2025-26:r04:h4']]);
   });
 
   it('[CL-STA-12] [STA-44] [CL-STA-30] reads the whole file on a manual refetch of one game that is its season first answer, so that the first NBA game never comes from a later season', async () => {

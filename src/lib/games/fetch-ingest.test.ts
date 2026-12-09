@@ -358,6 +358,39 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(stored.length).toBeGreaterThan(1);
   });
 
+  it('[STA-42] [CL-STA-30] moves the stored version with each read of a changed file, so that the next read sends it and finds the file not modified', async () => {
+    const exchanges: (string | null)[] = [];
+    const recording: StatsSource = {
+      ...fake,
+      getSeasonBoxScores: async (ctx, request) => {
+        const outcome = await fake.getSeasonBoxScores(ctx, request);
+        exchanges.push(request.knownVersion, outcome.ok ? outcome.value.kind : null);
+        return outcome;
+      },
+    };
+    const readAgain = async () => {
+      clock.advance(MINUTE);
+      await lastSeasonBoxScores();
+      return run(recording);
+    };
+    await insertPlayer(db, { source: 'p01' });
+    await games(LAST_SEASON);
+    await lastSeasonBoxScores();
+    await run(recording);
+    const [first = NO_LINE] = await linesOf(P01);
+    const assists = (first.assists ?? 0) + 1;
+    fake.correctBoxScore({ game: first.ref, player: 'p01', counts: { assists } });
+    await readAgain();
+    await readAgain();
+
+    const [r1, r2] = ['season_box_scores 2025-26 r1', 'season_box_scores 2025-26 r2'];
+    // The version that each read sent, then the kind of its answer.
+    expect(exchanges).toStrictEqual([null, 'read', r1, 'read', r2, 'not_modified']);
+    await expect(boxScoreVersion()).resolves.toStrictEqual([
+      { version: r2, fetchedAt: new Date(NOW + MINUTE) },
+    ]);
+  });
+
   it('[STA-44] [STA-34] stores on a manual refetch of one game the line of a player whom the read of his season gave none', async () => {
     await insertPlayer(db, { source: 'p01' });
     await insertPlayer(db, { source: 'p02' });

@@ -235,13 +235,15 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ).resolves.toStrictEqual([P01, P02].toSorted(byCodeUnits).map((playerId) => ({ playerId })));
   });
 
-  it('[CL-STA-25] [CL-SEN-17] calls the hooks that the lines call for once, and none for a file not modified', async () => {
+  it('[CL-STA-25] [CL-SEN-17] [CL-JOU-03] calls the hooks that the lines call for once, the team one for the traded player alone, and none for a file not modified', async () => {
     const players = [P01, P02].toSorted(byCodeUnits);
 
     await readLastSeasonOfTwo();
     expect(hooksCalled('history')).toStrictEqual(
       players.map((playerId) => ({ hook: 'history', playerId })),
     );
+    // p02 is traded within the season; p01 plays for one team, whose history stays as it was.
+    expect(hooksCalled('team')).toStrictEqual([{ hook: 'team', playerId: P02 }]);
     expect(newCases().map(({ scope }) => scope.playerIds)).toStrictEqual([players]);
     expect(hooksCalled('cases')).toHaveLength(2);
     log.length = 0;
