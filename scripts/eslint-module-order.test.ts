@@ -158,7 +158,10 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       'lets the port %s import env, log, time, result and outbound-addresses, and nothing else',
       async (port) => {
         const code = ['env', 'log', 'time', 'result', 'outbound-addresses', 'wording']
-          .map((module) => `export { probe as ${module} } from '@/lib/${module}';\n`)
+          .map(
+            (module, index) =>
+              `export { probe as probe${String(index)} } from '@/lib/${module}';\n`,
+          )
           .join('');
 
         await expect(layerMessages(probe(port), code)).resolves.toStrictEqual([
