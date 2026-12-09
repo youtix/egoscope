@@ -116,7 +116,53 @@ async function playsForTheLynxAgain(db: Database, event: CalendarDerivedEvent): 
   });
 }
 
+/**
+ * Makes the game of `event` final with the lines of both teams published, his line removed:
+ * a game he did not play.
+ */
+async function missedBy(db: Database, event: CalendarDerivedEvent): Promise<void> {
+  await db
+    .update(games)
+    .set({
+      status: 'final',
+      homeScore: 101,
+      awayScore: 99,
+      homeLinesPublished: true,
+      awayLinesPublished: true,
+    })
+    .where(eq(games.id, event.derivedGameId));
+  await db
+    .delete(boxScores)
+    .where(and(eq(boxScores.playerId, event.playerId), eq(boxScores.gameId, event.derivedGameId)));
+}
+
 describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CL-IHM-21] [CL-VUE-15] names the opponent of a birthday game he did not play', async () => {
+    const db = await testDatabase();
+    const event = await birthdayEvent(db);
+    await missedBy(db, event);
+
+    const game = await derivedGame(db, event, 'birthday');
+
+    expect(game).toMatchObject({
+      opponent: { venue: 'home', team: { location: 'Redstone', name: 'Comets' } },
+      lastGameForOpponentOn: null,
+    });
+  });
+
+  it('[CL-IHM-21] [CL-VUE-15] [CL-TAX-18] names the former team he did not play against, with his last game for it', async () => {
+    const db = await testDatabase();
+    const event = await tradedPlayerEvent(db, { home: COMETS, away: LYNX });
+    await missedBy(db, event);
+
+    const game = await derivedGame(db, event, 'former_team');
+
+    expect(game).toMatchObject({
+      opponent: { venue: 'home', team: { location: 'Pine Valley', name: 'Lynx' } },
+      lastGameForOpponentOn: '2025-11-02',
+    });
+  });
+
   it('[CL-VUE-15] [CL-TAX-18] gives no day of a last game for a former team he never played for', async () => {
     const db = await testDatabase();
     const event = await birthdayEvent(db);

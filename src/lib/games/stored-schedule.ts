@@ -1,6 +1,6 @@
-// What the reads of queries.ts and expected-games.ts share: the stored games and box-score lines as the
-// statistics core reads them, the season frames read from a few aggregates, and the pure
-// steps that turn stored rows into the core's inputs (STA-43: stored data only, the
+// What the reads of queries.ts and expected-games.ts share: the stored games and box-score
+// lines as the statistics core reads them, the season frames read from a few aggregates, and
+// the pure steps that turn stored rows into the core's inputs (STA-43: stored data only, the
 // statistics source is never asked).
 import 'server-only';
 
