@@ -162,11 +162,8 @@ function inputOf(
   types: readonly EvaluationType[] = TYPES,
 ): PlayerEvaluationInput {
   const teamGames = rows.map((row) => teamGameOf(row));
-  const schedule = {
-    games: teamGames.map(({ game }) => game),
-    series: [],
-    hasLaterSeasonGame: false,
-  };
+  const games = teamGames.map(({ game }) => game);
+  const schedule = { games, series: [], hasLaterSeasonGame: false };
   return {
     player: {
       playerId: PLAYER_ID,
@@ -210,14 +207,10 @@ const dismissedOn = (dismissedAt: EpochMs, rows: readonly Row[]): unknown =>
  */
 function talliesOf({ profiles }: PlayerEvaluation, eventTypeId = T): readonly unknown[] {
   const views = profiles.find((each) => each.eventTypeId === eventTypeId)?.views ?? [];
-  return views.map(
-    ({ tally: { caseCount, eventCount, groupedEventCount: grouped, exitCounts } }) => [
-      caseCount,
-      eventCount,
-      grouped,
-      exitCounts,
-    ],
-  );
+  return views.map(({ tally }) => {
+    const { caseCount, eventCount, groupedEventCount, exitCounts } = tally;
+    return [caseCount, eventCount, groupedEventCount, exitCounts];
+  });
 }
 const allCasesOf = (evaluation: PlayerEvaluation, eventTypeId: EventTypeId = T): unknown =>
   talliesOf(evaluation, eventTypeId)[0];
@@ -268,14 +261,18 @@ describe('evaluatePlayer of dismissed detected events', () => {
     },
   );
 
-  it('[CL-SEN-05] [CL-VUE-03] judges a case all of whose events are dismissed by its last dismissal, from its earliest event', () => {
-    const both = (first: EpochMs, second: EpochMs): PlayerEvaluation =>
-      evaluate([eventAt(1, T1, { dismissedAt: first }), eventAt(2, T2, { dismissedAt: second })]);
+  it('[CL-SEN-05] [CL-VUE-03] [CL-SEN-28] judges a case all of whose events are dismissed by its last dismissal, and evaluates it as if none were, from all its events, the earliest first', () => {
+    const both = (first: EpochMs | null, second: EpochMs | null): PlayerEvaluation =>
+      evaluate([
+        eventAt(1, T1, { dismissedAt: first }),
+        eventAt(2, T2, { dismissedAt: second, context: FLAGGED }),
+      ]);
     const apart = both(S1 - HOUR, S1 + HOUR);
+    const { cases } = both(null, null);
+    // The case that both events give undismissed: from T1, and excluded by E2's context alone.
+    const fromBoth = { referenceInstantAt: T1, eventIds: [1, 2], status: 'excluded' };
 
-    expect(apart.cases.map((each) => [each.referenceInstantAt, each.eventIds])).toStrictEqual([
-      [T1, [1, 2]],
-    ]);
+    expect(apart.cases).toStrictEqual(cases.map((each) => ({ ...each, ...fromBoth })));
     expect(apart.dismissedCases).toStrictEqual(dismissed('measured_apart', T, [1, 2]));
     expect(allCasesOf(apart)).toStrictEqual([0, 0, 0, { dismissed: 2 }]);
     const kept = both(S1 - 2 * HOUR, S1 - HOUR);
@@ -328,20 +325,25 @@ describe('evaluatePlayer of dismissed detected events', () => {
     expect(evaluation.dismissedCases).toStrictEqual(dismissed('kept', T, [1]));
   });
 
-  it('[SEN-06] [CL-SEN-29] [CL-DET-09] [DET-44] lets only a case that keeps an event mark the others on its game as co-occurring, a case all of whose events are dismissed marked all the same', () => {
+  it('[SEN-06] [CL-SEN-29] [CL-DET-09] [DET-44] lets only a case that keeps an event mark the others on its game as co-occurring: a case all of whose events are dismissed marks none, and is marked all the same', () => {
     const coOccurrence = (events: readonly EvaluationEvent[]): unknown =>
       evaluate(events).cases.map((each) => [
         each.eventTypeId,
         each.isCoOccurring,
         each.coOccurringTypeIds,
       ]);
-    const events = [eventAt(1, T1), eventAt(11, T2, { type: U, dismissedAt: S1 + HOUR })];
+    const praise = eventAt(11, T2, { type: U, dismissedAt: S1 + HOUR });
+    const events = [eventAt(1, T1), praise];
 
     expect(coOccurrence(events)).toStrictEqual([
       [T, false, []],
       [U, true, [T]],
     ]);
     expect(evaluate(events).dismissedCases).toStrictEqual(dismissed('measured_apart', U, [11]));
+    expect(coOccurrence([eventAt(1, T1, { dismissedAt: S1 + HOUR }), praise])).toStrictEqual([
+      [T, false, []],
+      [U, false, []],
+    ]);
     expect(coOccurrence([...events, eventAt(12, T2 + MINUTE, { type: U })])).toStrictEqual([
       [T, true, [U]],
       [U, true, [T]],
