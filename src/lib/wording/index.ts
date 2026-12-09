@@ -12,6 +12,8 @@ export {
   formatShare,
 } from './numbers';
 export type { GapStatistic } from './numbers';
+export { periodErrorSentence } from './period-errors';
+export type { PeriodErrorKind } from './period-errors';
 export { sentence } from './sentence';
 export type { SentenceKey } from './sentence';
 export { label } from './states';

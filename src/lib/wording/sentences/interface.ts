@@ -178,5 +178,21 @@ export const interfaceSentences = {
   noPlayerMatches:
     'No player has this status or matches this search. Choose another status or change the search.',
 
+  // The filter form of a screen and its period, said the same on every screen: the link back
+  // to the unfiltered view, the title of the summary of refused values (IHM-18), the legend,
+  // the two dates and the hint of a period, whose days are the owner's days in the zone
+  // that `formatZoneName` names (IHM-49, TRV-71, TRV-72, CL-IHM-04), and the three refusals
+  // of a date
+  clearFilters: 'Clear the filters',
+  filtersNotApplied: 'These filters were not applied',
+  periodLegend: 'Period',
+  periodFirstDay: 'First day',
+  periodLastDay: 'Last day',
+  periodDays: 'Days in {zone}',
+  dateUnreadable: 'This date cannot be read: choose a day in the field.',
+  dateNonexistent: 'This day does not exist: choose another day.',
+  periodEndsBeforeStart:
+    'The last day is before the first day: choose the first day or a later one.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
