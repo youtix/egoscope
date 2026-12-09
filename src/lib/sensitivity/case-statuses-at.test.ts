@@ -137,6 +137,16 @@ describe(
       ]);
     });
 
+    it('[CL-SUI-05] reads the entry recorded last, not the one written last, when the later write carries the earlier instant', async () => {
+      const caseId = await addCase();
+      await addEntry(caseId, toEpochMs(AT - HOUR_MS), PENDING);
+      await addEntry(caseId, toEpochMs(AT - 2 * HOUR_MS), INCOMPLETE);
+
+      expect(await historicalCaseStatusesAt(db, PAIR, AT)).toStrictEqual([
+        { caseId, status: 'awaiting_game', statusReason: 'statistics_pending' },
+      ]);
+    });
+
     it('[CL-SUI-05] reads the status of the instant, not the current one, nor the latest entry whatever its instant', async () => {
       const caseId = await addCase({
         status: 'not_measurable',
