@@ -150,18 +150,33 @@ describe('effectiveDecision', () => {
     expect(effectiveDecision(decisions.toReversed(), FIRST_GAME)).toBe(later);
   });
 
-  it('[SEN-17] [CL-SEN-12] orders the decisions by their instant first, whatever their ids', () => {
-    const decisions = [decision(9, 'exclude', 0), decision(3, 'reinstate', 1)];
-    const [, later] = decisions;
-    expect(effectiveDecision(decisions, FIRST_GAME)).toBe(later);
-    expect(effectiveDecision(decisions.toReversed(), FIRST_GAME)).toBe(later);
+  it('[SEN-17] [CL-SEN-12] orders the decisions as they were recorded, by id, even when the clock stepped back between two', () => {
+    // A case that its criteria exclude: the owner reinstates it at 12:00, then, the clock
+    // having stepped back, excludes it at 11:00, then reinstates it again at 12:30.
+    const decisions = [
+      decision(1, 'reinstate', 0),
+      decision(2, 'exclude', -1),
+      decision(3, 'reinstate', 0.5),
+    ];
+    const [, exclusion, lastReinstatement] = decisions;
+    const firstTwo = decisions.slice(0, 2);
+    expect(applyManualDecisions(onGame('excluded'), firstTwo)).toStrictEqual({
+      status: 'excluded',
+      decision: exclusion,
+    });
+    expect(effectiveDecision(firstTwo.toReversed(), FIRST_GAME)).toBe(exclusion);
+    expect(applyManualDecisions(onGame('excluded'), decisions)).toStrictEqual({
+      status: 'measured',
+      decision: lastReinstatement,
+    });
   });
 });
 
 const KINDS: readonly ManualDecision['kind'][] = ['exclude', 'reinstate'];
 
-// From 1 to 8 decisions with distinct ids on two games, some of them at one instant, with
-// a shuffled copy and the status that the criteria give the case.
+// From 1 to 8 decisions with distinct ids on two games, their instants drawn apart from
+// their ids, so that a later id may come at an earlier instant or at the same one, with a
+// shuffled copy and the status that the criteria give the case.
 const anyDecision = fc.record({
   id: fc.nat({ max: 50 }),
   kind: fc.constantFrom(...KINDS),
@@ -184,9 +199,8 @@ const anyDecisions = fc
     });
   });
 
-/** Whether `other` comes after `made`: a later instant, or the same one and a greater id. */
-const isLater = (other: ManualDecision, made: ManualDecision): boolean =>
-  other.decidedAt > made.decidedAt || (other.decidedAt === made.decidedAt && other.id > made.id);
+/** Whether `other` was recorded after `made`: a greater id, whatever their instants. */
+const isLater = (other: ManualDecision, made: ManualDecision): boolean => other.id > made.id;
 
 /** The decision made on the first game that no other decision made on it follows. */
 const lastOnFirstGame = (decisions: readonly ManualDecision[]): ManualDecision | null =>

@@ -5,7 +5,7 @@
 import { canonicalValue } from '../conventions';
 
 import type { ExchangeDate } from '../conventions';
-import type { DateReading, DateReadingError } from './dates';
+import type { DateReading, DateReadingError, DateWarning } from './dates';
 import type { ResearchEvent } from './format';
 
 /** Calendar dates from a start to an end, both included (CL-IMP-09). */
@@ -83,11 +83,7 @@ export type ImportIgnoreReason =
 /** A warning that the type or the public date of an event gives (IMP-11, IMP-12, CL-IMP-08), an event-scope code of the glossary's `ImportWarningKind`. */
 export type ScopeWarning =
   | Readonly<{
-      kind:
-        | 'type_not_declared_covered'
-        | 'outside_declared_period'
-        | 'non_standard_date'
-        | 'time_ignored';
+      kind: 'type_not_declared_covered' | 'outside_declared_period' | DateWarning;
     }>
   | Readonly<{ kind: 'attached_to_surviving_type'; typeId: string }>;
 

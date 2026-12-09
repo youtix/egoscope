@@ -387,8 +387,8 @@ describe('seasonSpan', () => {
   });
 });
 
-// The first years of the seasons that the property writes, from 1947-48 to 2099-00,
-// across two centuries.
+// The first years of the seasons that the test reads, from 1947-48 to 2099-00, across two
+// centuries.
 const FIRST_SEASON_YEAR = 1947;
 const LAST_SEASON_YEAR = 2099;
 

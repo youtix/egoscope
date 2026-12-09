@@ -6,6 +6,7 @@
 
 import { AWAITING_GAME_REASONS, NOT_MEASURABLE_REASONS, valuesOf } from '../cases/case-state';
 
+import type { GapStatus } from '../cases/normalized-gap';
 import type { CaseId, EpochMs } from '../types';
 
 /** A list that holds at least one item. */
@@ -48,7 +49,7 @@ type GapOutcome = Readonly<{
   /** The measured game's scheduled start, the first key of the order of sums (CL-STA-09). */
   measuredGameScheduledStartAt: EpochMs;
   normalizedGap: number;
-  gapStatus: 'provisional' | 'final';
+  gapStatus: GapStatus;
 }>;
 
 type CaseOutcome =
