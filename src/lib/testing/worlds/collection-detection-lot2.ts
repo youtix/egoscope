@@ -67,8 +67,8 @@ const CLASSIFICATION_ATTEMPTS = 3;
 // A detection confidence above the default threshold of 70 (DET-24).
 const CONFIDENT = 88;
 
-// The items of the queue in the order the next run takes them, each queued an hour after
-// the one before it was (CL-DET-13): the title, the kind of its entry, and whether its
+// The items of the queue in the order the next run takes them, each queued an hour before
+// the one above it (CL-DET-13): the title, the kind of its entry, and whether its
 // classification failed, which lists it apart (DET-22).
 const FIRST_QUEUED = 'Second guard asks for the ball in the final minutes';
 const QUEUE_ITEMS: readonly Readonly<{ title: string; kind: QueueKind; isFailed: boolean }>[] = [
@@ -219,7 +219,7 @@ async function firstTipOff(db: Database, playerId: string): Promise<Date> {
   return firstRow(rows, 'the first game of the player').tipOff;
 }
 
-/** The event that three articles source, each attached by a fact of its own, the first giving the date (DET-27, DET-30). */
+/** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the date (DET-27, DET-30). */
 async function eventOfThreeArticles(
   db: Database,
   source: SourceRow,
@@ -230,7 +230,16 @@ async function eventOfThreeArticles(
     description: 'Harbor City guard covered by three outlets.',
   });
   for (const [index, title] of SOURCING_TITLES.entries()) {
-    const sourcing = await article(db, { source, title }, { processingStatus: 'attached' });
+    const publishedAt = ago((SOURCING_TITLES.length - index) * HOUR_MS);
+    const sourcing = await article(
+      db,
+      { source, title },
+      {
+        processingStatus: 'attached',
+        retainedPublishedAt: publishedAt,
+        firstCollectedAt: publishedAt,
+      },
+    );
     const part = await insertArticlePart(db, {
       articleId: sourcing.id,
       playerId,
