@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
@@ -14,6 +14,7 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCaseWithEvent,
+  insertBoxScores,
   insertCalendarCase,
   insertCalendarType,
   insertEventType,
@@ -161,17 +162,24 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     });
   /** `count` historical cases of the pair, of his media storm by default, created at `at` and measured now. */
   const addCases = async (at: number, count = THRESHOLD, eventTypeId = MEDIA_STORM) => {
+    // One case of a pair per game: each takes one of the season's other games.
+    const others = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(ne(games.id, gameId))
+      .orderBy(asc(games.scheduledStartAt))
+      .limit(count);
     const rows = await db
       .insert(cases)
       .values(
-        Array.from({ length: count }, () => ({
+        others.map(({ id }) => ({
           playerId: P01,
           eventTypeId,
           origin: 'historical',
           createdAt: new Date(at),
           referenceInstantOrigin: 'known_in_advance',
           ...MEASURED,
-          measuredGameId: gameId,
+          measuredGameId: id,
         })),
       )
       .returning({ id: cases.id });
@@ -246,6 +254,7 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     await insertEventType(db);
     await insertLeagueSeason(db, '2026-27');
     await insertPlayer(db);
+    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     ({ gameId } = await teamOneGameOn(db, '2026-11-10'));
     await db
       .update(games)
@@ -393,6 +402,26 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     await expect(runAt(N)).resolves.toMatchObject({ frozenWithoutForecast: 1, late: 0 });
 
     await expect(freezeOf(tracked)).resolves.toStrictEqual(noneAtT(true));
+  });
+
+  it('[SUI-10] [CL-SUI-05] keeps waiting while no import covers the type', async () => {
+    const tracked = await trackedCaseAt(CREATED);
+
+    await runAt(N);
+    await expect(runAt(N + DAY_MS)).resolves.toMatchObject({ late: 0, lateWithoutForecast: 0 });
+
+    await expect(freezeOf(tracked)).resolves.toStrictEqual(noneAtT(true));
+  });
+
+  it('[SUI-10] [SUI-08] ends the wait without forecast when the import leaves the pair and the type inconclusive', async () => {
+    const tracked = await trackedCaseAt(CREATED);
+    const ids = await importAt(T + DAY_MS);
+    await addEntries(ids, T + 2 * DAY_MS, MEASURED_ENTRY);
+    await addValues('pair', INCONCLUSIVE, { at: T + 2 * DAY_MS });
+
+    await expect(runAt(N)).resolves.toMatchObject({ late: 0, lateWithoutForecast: 1 });
+
+    await expect(freezeOf(tracked)).resolves.toStrictEqual(noneAtT(false));
   });
 
   it('[SUI-10] [SUI-08] takes the trend for a late forecast when the import leaves the pair below its threshold', async () => {

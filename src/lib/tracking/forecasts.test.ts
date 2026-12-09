@@ -12,6 +12,7 @@ import {
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCaseWithEvent,
+  insertBoxScores,
   insertEventType,
   insertForecastVersion,
   insertLeagueSeason,
@@ -208,6 +209,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await insertEventType(db);
     await insertLeagueSeason(db, '2026-27');
     await insertPlayer(db);
+    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     ({ gameId } = await teamOneGameOn(db, '2026-11-10'));
     await db
       .update(games)
