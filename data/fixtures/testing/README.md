@@ -13,3 +13,7 @@ Both answer the request of the `request-to-do` scenario: the followed player's i
 fixed one that the players factory gives `p09`, and the reference `REQ-2026-0001` is the one the
 request draws when no other request of 2026 was written before it. The tests of
 `src/lib/testing/scenarios.test.ts` read both with the import's own checks.
+
+Beside them, `quota-limits.json` holds the limit that each service sheet gives for every quota
+parameter of the registry, Lot 2 included (CL-TRV-12, module map section 6), which the
+`sensitive-crosscutting-every-quota-limit-entered` scenario enters.

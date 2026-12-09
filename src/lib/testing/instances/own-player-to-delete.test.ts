@@ -1,0 +1,196 @@
+import { asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+
+import {
+  backtestRequests,
+  boxScores,
+  cases,
+  createTestDatabase,
+  drafts,
+  events,
+  followedPlayers,
+  imports,
+} from '@/lib/db';
+import { withdraw } from '@/lib/players';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { insertPlayer } from '../factories/players';
+import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
+import { ownPlayerToDelete } from './own-player-to-delete';
+
+import type { JsonValue } from '../instance-scenario';
+import type { OwnPlayerToDelete } from './own-player-to-delete';
+import type { Database } from '@/lib/db';
+
+const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
+// The keys of two instances, as two tests would have them.
+const A = '188785e9f1';
+const B = 'd97933a0b4';
+const AN_ID: unknown = expect.any(Number);
+const A_UUID: unknown = expect.any(String);
+// How many of his games the first invented player's lines of 2024-25 hold.
+const SEASON_GAMES = 10;
+
+/** Every row of the instance that `written` answers, read as the database holds it. */
+async function rowsOf(db: Database, written: OwnPlayerToDelete) {
+  const playerId = written.player.id;
+  return {
+    player: await db.select().from(followedPlayers).where(eq(followedPlayers.id, playerId)),
+    events: await db
+      .select()
+      .from(events)
+      .where(eq(events.playerId, playerId))
+      .orderBy(asc(events.id)),
+    cases: await db.select().from(cases).where(eq(cases.playerId, playerId)).orderBy(asc(cases.id)),
+    requests: await db
+      .select()
+      .from(backtestRequests)
+      .where(eq(backtestRequests.playerId, playerId))
+      .orderBy(asc(backtestRequests.id)),
+    imports: await db.select().from(imports).where(eq(imports.playerId, playerId)),
+    boxScores: await db.select().from(boxScores).where(eq(boxScores.playerId, playerId)),
+  };
+}
+
+describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    const restoreClock = installFakeClock(fixedClock(AT));
+    return async () => {
+      restoreClock();
+      await database.close();
+    };
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it('answers a value that JSON writes as it is', () => {
+    expectTypeOf<OwnPlayerToDelete>().toExtend<JsonValue>();
+    expectTypeOf(ownPlayerToDelete.write).returns.resolves.toEqualTypeOf<OwnPlayerToDelete>();
+  });
+
+  it('writes a paused player named with the key and rows of every kind: a request imported with its valid case and its historical event, a birthday event derived from the calendar with its tracked case, and a request to do with its import draft', async () => {
+    const written = await ownPlayerToDelete.write(db, A);
+
+    expect(written).toStrictEqual({
+      player: { id: A_UUID, name: 'Corwin Tallis 188785e9f1', status: 'paused' },
+      request: { id: AN_ID, reference: 'REQ-2026-0001' },
+      imported: { id: AN_ID, sequenceNumber: 1 },
+      requestToDo: { id: AN_ID, reference: 'REQ-2026-0002' },
+      historicalEvent: {
+        id: AN_ID,
+        description: 'Every outlet covered the player on the same day, instance 188785e9f1.',
+      },
+      calendarEvent: { id: AN_ID, description: 'The player plays on his birthday.' },
+      validCase: { id: AN_ID },
+      trackedCase: { id: AN_ID },
+    });
+    const rows = await rowsOf(db, written);
+    expect(rows).toMatchObject({
+      player: [{ displayName: 'Corwin Tallis 188785e9f1', status: 'paused' }],
+      events: [
+        {
+          id: written.historicalEvent.id,
+          origin: 'historical',
+          eventTypeId: 'media-storm',
+          originImportId: written.imported.id,
+          caseId: written.validCase.id,
+        },
+        {
+          id: written.calendarEvent.id,
+          origin: 'calendar',
+          eventTypeId: 'birthday',
+          caseId: written.trackedCase.id,
+        },
+      ],
+      cases: [
+        {
+          id: written.validCase.id,
+          origin: 'historical',
+          status: 'measured',
+          eventTypeId: 'media-storm',
+        },
+        {
+          id: written.trackedCase.id,
+          origin: 'tracked',
+          status: 'awaiting_game',
+          eventTypeId: 'birthday',
+        },
+      ],
+      requests: [
+        { id: written.request.id, kind: 'initial', status: 'imported' },
+        { id: written.requestToDo.id, kind: 'supplement', status: 'to_do' },
+      ],
+      imports: [{ id: written.imported.id, backtestRequestId: written.request.id }],
+    });
+    expect(rows.boxScores).toHaveLength(SEASON_GAMES);
+    expect(rows.events[1]?.derivedGameId).toBe(rows.cases[1]?.measuredGameId);
+    await expect(db.select().from(drafts)).resolves.toMatchObject([
+      {
+        kind: 'research_result',
+        backtestRequestId: written.requestToDo.id,
+        text: 'A research result pasted but not imported yet.',
+        originDevice: 'device-of-the-instance',
+      },
+    ]);
+  });
+
+  it('[JOU-15] gives a player whom the withdrawal accepts, and who is no active one', async () => {
+    const written = await ownPlayerToDelete.write(db, A);
+    const [before] = await db
+      .select({ version: followedPlayers.rowVersion })
+      .from(followedPlayers)
+      .where(eq(followedPlayers.id, written.player.id));
+
+    await expect(
+      db.transaction(async (tx) =>
+        withdraw(tx, written.player.id, { expectedVersion: before?.version ?? 0 }),
+      ),
+    ).resolves.toStrictEqual({ ok: true, value: undefined });
+
+    await expect(
+      db.select({ status: followedPlayers.status }).from(followedPlayers),
+    ).resolves.toStrictEqual([{ status: 'withdrawn' }]);
+  });
+
+  it('says whether the instance of a key exists: after its write, and only for its key', async () => {
+    await expect(ownPlayerToDelete.exists(db, A)).resolves.toBe(false);
+
+    await ownPlayerToDelete.write(db, A);
+
+    await expect(ownPlayerToDelete.exists(db, A)).resolves.toBe(true);
+    await expect(ownPlayerToDelete.exists(db, B)).resolves.toBe(false);
+  });
+
+  it('gives each key its own player and rows, and leaves the rows of the first as they were', async () => {
+    const mine = await ownPlayerToDelete.write(db, A);
+    const before = await rowsOf(db, mine);
+
+    const theirs = await ownPlayerToDelete.write(db, B);
+
+    expect(theirs.player.id).not.toBe(mine.player.id);
+    expect(theirs.historicalEvent.description).toBe(
+      'Every outlet covered the player on the same day, instance d97933a0b4.',
+    );
+    await expect(rowsOf(db, mine)).resolves.toStrictEqual(before);
+    await expect(db.$count(drafts)).resolves.toBe(2);
+    await expect(db.$count(cases)).resolves.toBe(4);
+  });
+
+  it('takes no place among the active players: their count stays as it was', async () => {
+    await insertPlayer(db);
+    const active = async () =>
+      db
+        .select({ id: followedPlayers.id })
+        .from(followedPlayers)
+        .where(eq(followedPlayers.status, 'active'));
+    await expect(active()).resolves.toHaveLength(1);
+
+    await ownPlayerToDelete.write(db, A);
+    await ownPlayerToDelete.write(db, B);
+
+    await expect(active()).resolves.toHaveLength(1);
+    await expect(db.select().from(followedPlayers)).resolves.toHaveLength(3);
+  });
+});

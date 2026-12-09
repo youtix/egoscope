@@ -204,3 +204,15 @@ export {
   ledgerEntryCounts,
 } from './factories/withdrawal-ledger';
 export type { LedgerEntryCounts } from './factories/withdrawal-ledger';
+
+// worlds/sensitive-crosscutting-lot1.ts
+export {
+  BEREAVEMENT,
+  databaseAtEightyFivePercent,
+  everyQuotaLimitEntered,
+  LAST_FULL_EXPORT_AT,
+  noStatisticsUpdateForThreeDays,
+  sensitiveCrosscuttingLot1,
+  STATISTICS_UPDATED_AT,
+  validatedBereavementType,
+} from './worlds/sensitive-crosscutting-lot1';

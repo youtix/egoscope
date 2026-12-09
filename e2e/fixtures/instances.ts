@@ -38,6 +38,26 @@ export function instanceKey({
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_ANSWERS = {
+  'own-bereavement-request-to-do': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    request: z.strictObject({
+      id: z.int(),
+      reference: z.string(),
+      startOn: z.string(),
+      endOn: z.string(),
+    }),
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+  }),
+  'own-player-to-delete': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    request: z.strictObject({ id: z.int(), reference: z.string() }),
+    imported: z.strictObject({ id: z.int(), sequenceNumber: z.int() }),
+    requestToDo: z.strictObject({ id: z.int(), reference: z.string() }),
+    historicalEvent: z.strictObject({ id: z.int(), description: z.string() }),
+    calendarEvent: z.strictObject({ id: z.int(), description: z.string() }),
+    validCase: z.strictObject({ id: z.int() }),
+    trackedCase: z.strictObject({ id: z.int() }),
+  }),
   'own-profiled-player': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
