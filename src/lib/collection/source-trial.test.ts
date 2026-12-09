@@ -118,21 +118,22 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(await db.select().from(pressSources)).toStrictEqual([]);
   });
 
-  it('[COL-04] gives no warning for a feed whose items all carry an offset, and no declared language when the feed has none', async () => {
-    publish([TIMED, { title: 'Late item', published: '2026-11-25T08:00:00Z' }]);
+  it('[COL-04] gives no warning for a feed whose items all carry an offset, and keeps a feed without language or an item without title', async () => {
+    publish([TIMED, { published: '2026-11-25T08:00:00Z' }]);
 
-    const result = await loaded.trialRead(db, FEED);
+    const { trial, preview } = valueOf(await loaded.trialRead(db, FEED));
 
-    expect(valueOf(result).preview).toStrictEqual({
+    expect(preview).toStrictEqual({
       itemCount: 2,
       declaredLanguage: null,
       items: [
         { title: TIMED.title, retainedAt: TIMED_AT, precision: 'exact' },
-        { title: 'Late item', retainedAt: LATE_AT, precision: 'exact' },
+        { title: null, retainedAt: LATE_AT, precision: 'exact' },
       ],
       exactlyDatedCount: 2,
       impreciseDating: false,
     });
+    expect(previewTrial(trial, null)).toStrictEqual({ ok: true, value: preview });
   });
 
   it('[COL-04] keeps the first 200 items, lists the first ten and cuts long titles and language tags', async () => {
