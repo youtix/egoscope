@@ -321,14 +321,16 @@ describe('the withdrawal ledger', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await setParameter('imports.duplicateMaxDateGapDays', WIDEST_WINDOW);
       const middle = LARGE_LIST / 2;
       const last = LARGE_LIST - 1;
-      await withdraw(typed(0));
-      await withdraw(typed(middle, '2026-03-08'));
+      // The first subject matches through its first candidate (d − 7) and the last
+      // through its last (d + 7), so that every place of the list is read.
+      await withdraw(typed(0, '2026-02-22'));
+      await withdraw(typed(middle));
       await withdraw(typed(middle + 1, '2026-03-09'));
-      await withdraw(typed(last));
+      await withdraw(typed(last, '2026-03-08'));
       const answers = new Map([
-        [0, 'exact'],
-        [middle, 'window'],
-        [last, 'exact'],
+        [0, 'window'],
+        [middle, 'exact'],
+        [last, 'window'],
       ]);
 
       await expect(
