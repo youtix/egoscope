@@ -2,18 +2,20 @@
 // the classification queue with its open incident, detected events with each mark, and a
 // player's exposure counts; `collectionDetectionLot2` gathers all six scenarios. Every
 // outlet, title and player is invented (ADR 0006).
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 import {
   articles,
+  boxScores,
   classificationIncidentDetails,
   events,
   exposureCounts,
   games,
-  teamSourceRefs,
+  incidents,
 } from '@/lib/db';
-import { open } from '@/lib/incidents';
+import { open, updateQuotaCauses } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
+import { now } from '@/lib/time';
 
 import {
   insertArticleAttachment,
@@ -25,35 +27,43 @@ import {
   insertExposureCount,
 } from '../factories/detection';
 import { insertDetectedEvent } from '../factories/events';
-import { insertLeagueSeason } from '../factories/games';
+import { insertBoxScores, insertLeagueSeason } from '../factories/games';
 import { insertPlayer } from '../factories/players';
 import { insertEventType } from '../factories/taxonomy';
 import { firstRow, present } from '../rows';
 import {
   ago,
   article,
-  collectionRunsWithAFailedSource,
   COUNTED_DAYS,
+  DAY_MS,
   dayAgo,
-  FAILED_ATTEMPTS,
   HOUR_MS,
   keptNotRelevantArticles,
+  ownSource,
   pressSourcesInEveryStatus,
-  sourcesOf,
   story,
 } from './collection-detection-lot2-collection';
+import { collectionRunsWithAFailedSource } from './collection-detection-lot2-runs';
 
 import type { EventRow } from '../factories/events';
+import type { LeaguePlayer } from '../factories/players';
 import type { World } from '../scenarios';
-import type { Database } from '@/lib/db';
+import type { SourceRow } from './collection-detection-lot2-collection';
+import type { Database, Transaction } from '@/lib/db';
 
 type EventColumns = Partial<typeof events.$inferInsert>;
 type QueueKind = 'owner_request' | 'automatic_reclassification' | 'first_classification';
 
-// The season of the invented league that holds the late event's game, and the source
-// identifier of the team of the first invented player.
+// The season of the invented league that holds the late event's game, and the invented
+// player of each scenario: none is a player of the common scenarios or of the Lot 1 world,
+// and no two scenarios share one, so that a journey finds the rows of its scenario by its
+// player.
 const SEASON = '2026-27';
-const FIRST_TEAM = '1';
+const QUEUE_PLAYER: LeaguePlayer = 'p02';
+const EVENTS_PLAYER: LeaguePlayer = 'p03';
+const EXPOSURE_PLAYER: LeaguePlayer = 'p10';
+// The classification attempts of a cycle that ended in failure (DET-22).
+const CLASSIFICATION_ATTEMPTS = 3;
 // A detection confidence above the default threshold of 70 (DET-24).
 const CONFIDENT = 88;
 
@@ -77,6 +87,55 @@ const QUEUE_ITEMS: readonly Readonly<{ title: string; kind: QueueKind; isFailed:
   { title: 'Second guard misses practice with a sore knee', kind: 'owner_request', isFailed: true },
 ];
 
+// The incident of the language model's quota, which detection calls the classification
+// incident (CL-DET-04), and the cause that the scenario's stop gives it.
+const CLASSIFICATION_INCIDENT = { kind: 'quota_reached', serviceRole: 'language_model' } as const;
+const STOP_CAUSE = 'limit_reached';
+
+/** The open classification incident takes the stop's cause first among its causes, and gives its id. */
+async function adopt(tx: Transaction): Promise<number> {
+  const { kind, serviceRole } = CLASSIFICATION_INCIDENT;
+  const held = await tx
+    .select({ causes: incidents.quotaCauses })
+    .from(incidents)
+    .where(
+      and(
+        eq(incidents.kind, kind),
+        eq(incidents.serviceRole, serviceRole),
+        eq(incidents.status, 'open'),
+      ),
+    );
+  const { causes } = firstRow(held, 'the open classification incident');
+  const others = causes.filter((cause) => cause !== STOP_CAUSE);
+  const updated = await updateQuotaCauses(tx, serviceRole, [STOP_CAUSE, ...others]);
+  return present(updated, 'the open classification incident');
+}
+
+/**
+ * Opens the classification incident with the values that `recordStop` of `@/lib/detection`
+ * writes, in the seed's transaction, or takes the one that is open: its cause joins its
+ * causes as the current one, and the count it was opened with stays, since a second stop
+ * changes nothing else. Gives its id (DET-11, CL-DET-04).
+ */
+async function openClassificationIncident(db: Database, waitingArticles: number): Promise<number> {
+  return db.transaction(async (tx) => {
+    const opened = await open(tx, {
+      ...CLASSIFICATION_INCIDENT,
+      quotaCauses: [STOP_CAUSE],
+      waitingArticles,
+    });
+    const incidentId = opened ?? (await adopt(tx));
+    await tx
+      .insert(classificationIncidentDetails)
+      .values({ incidentId, cause: STOP_CAUSE })
+      .onConflictDoUpdate({
+        target: classificationIncidentDetails.incidentId,
+        set: { cause: STOP_CAUSE },
+      });
+    return incidentId;
+  });
+}
+
 /**
  * The classification queue with its open incident (DET-09, DET-11, CL-DET-04, CL-DET-13):
  * for the second invented player, two items requested by the owner at distinct instants,
@@ -86,18 +145,16 @@ const QUEUE_ITEMS: readonly Readonly<{ title: string; kind: QueueKind; isFailed:
  * gives null.
  */
 export async function classificationQueueWithIncident(db: Database): Promise<number | null> {
-  const { working } = await sourcesOf(db);
-  const player = await insertPlayer(db, { source: 'p02' });
+  const source = await ownSource(db, 'queued');
+  const player = await insertPlayer(db, { source: QUEUE_PLAYER });
   if ((await db.$count(articles, eq(articles.link, story(FIRST_QUEUED)))) > 0) {
     return null;
   }
   for (const [index, { title, kind, isFailed }] of QUEUE_ITEMS.entries()) {
     const written = await article(
       db,
-      { sourceId: working.id, title },
-      {
-        processingStatus: 'awaiting_classification',
-      },
+      { source, title },
+      { processingStatus: 'awaiting_classification' },
     );
     await insertArticlePart(db, {
       articleId: written.id,
@@ -106,22 +163,11 @@ export async function classificationQueueWithIncident(db: Database): Promise<num
         queueEntryKind: kind,
         queuedAt: ago((index + 1) * HOUR_MS),
         classificationFailedAt: isFailed ? ago(HOUR_MS) : null,
-        cycleAttempts: isFailed ? FAILED_ATTEMPTS : 0,
+        cycleAttempts: isFailed ? CLASSIFICATION_ATTEMPTS : 0,
       },
     });
   }
-  const waitingArticles = QUEUE_ITEMS.filter(({ isFailed }) => !isFailed).length;
-  const opening = {
-    kind: 'quota_reached',
-    serviceRole: 'language_model',
-    waitingArticles,
-  } as const;
-  const opened = await db.transaction(async (tx) =>
-    open(tx, { ...opening, quotaCauses: ['limit_reached'] }),
-  );
-  const incidentId = present(opened, 'the classification incident');
-  await db.insert(classificationIncidentDetails).values({ incidentId, cause: 'limit_reached' });
-  return incidentId;
+  return openClassificationIncident(db, QUEUE_ITEMS.filter(({ isFailed }) => !isFailed).length);
 }
 
 /** What `detectedEventsWithEveryMark` wrote. */
@@ -152,29 +198,31 @@ async function detectedOf(
   overrides: EventColumns = {},
 ): Promise<EventRow> {
   const { playerId, description } = of;
-  const columns = { description, detectionConfidence: CONFIDENT, ...overrides };
+  const columns = {
+    description,
+    detectionConfidence: CONFIDENT,
+    createdAt: new Date(now()),
+    ...overrides,
+  };
   return insertDetectedEvent(db, { playerId, overrides: columns });
 }
 
-/** The tip-off of the first game of the first invented player's team in the season. */
-async function firstTipOff(db: Database): Promise<Date> {
-  const team = db
-    .select({ id: teamSourceRefs.teamId })
-    .from(teamSourceRefs)
-    .where(eq(teamSourceRefs.sourceTeamRef, FIRST_TEAM));
+/** The tip-off of the first game of the season in which the player has a box score. */
+async function firstTipOff(db: Database, playerId: string): Promise<Date> {
   const rows = await db
     .select({ tipOff: games.scheduledStartAt })
-    .from(games)
-    .where(and(eq(games.season, SEASON), inArray(games.homeTeamId, team)))
+    .from(boxScores)
+    .innerJoin(games, eq(games.id, boxScores.gameId))
+    .where(and(eq(boxScores.playerId, playerId), eq(games.season, SEASON)))
     .orderBy(asc(games.scheduledStartAt))
     .limit(1);
-  return firstRow(rows, 'the first game of the first team').tipOff;
+  return firstRow(rows, 'the first game of the player').tipOff;
 }
 
 /** The event that three articles source, each attached by a fact of its own, the first giving the date (DET-27, DET-30). */
 async function eventOfThreeArticles(
   db: Database,
-  sourceId: number,
+  source: SourceRow,
   playerId: string,
 ): Promise<EventRow> {
   const event = await detectedOf(db, {
@@ -182,7 +230,7 @@ async function eventOfThreeArticles(
     description: 'Harbor City guard covered by three outlets.',
   });
   for (const [index, title] of SOURCING_TITLES.entries()) {
-    const sourcing = await article(db, { sourceId, title }, { processingStatus: 'attached' });
+    const sourcing = await article(db, { source, title }, { processingStatus: 'attached' });
     const part = await insertArticlePart(db, {
       articleId: sourcing.id,
       playerId,
@@ -203,70 +251,84 @@ async function eventOfThreeArticles(
   return event;
 }
 
-/** The event created an hour after the tip-off and classified by the owner, and the dismissed one. */
+/**
+ * The event dated a day before the tip-off of the first game of the player in the season,
+ * so that this game is its expected game, created an hour after that tip-off and classified
+ * by the owner, and the dismissed one, whose dismissal is recorded when it was made.
+ */
 async function lateAndDismissed(
   db: Database,
   playerId: string,
 ): Promise<Readonly<{ afterTipOff: EventRow; dismissed: EventRow }>> {
-  const tipOff = await firstTipOff(db);
+  const tipOffAt = await firstTipOff(db, playerId);
+  const tipOff = tipOffAt.getTime();
   const afterTipOff = await detectedOf(
     db,
     { playerId, description: 'Harbor City guard noticed after his game began.' },
     {
-      referenceAt: tipOff,
-      createdAt: new Date(tipOff.getTime() + HOUR_MS),
+      referenceAt: new Date(tipOff - DAY_MS),
+      createdAt: new Date(tipOff + HOUR_MS),
       classificationOrigin: 'user',
     },
   );
+  const dismissedAt = ago(HOUR_MS);
   const dismissed = await detectedOf(
     db,
     { playerId, description: 'Harbor City guard mentioned in passing.' },
-    {
-      detectedStatus: 'dismissed',
-      dismissalReason: 'not_an_event',
-      dismissedAt: ago(HOUR_MS),
-    },
+    { detectedStatus: 'dismissed', dismissalReason: 'not_an_event', dismissedAt },
   );
-  await insertEventStatusChange(db, { playerEventId: dismissed.id });
+  await insertEventStatusChange(db, {
+    playerEventId: dismissed.id,
+    overrides: { changedAt: dismissedAt },
+  });
   return { afterTipOff, dismissed };
 }
 
+/** The events that carry a stored mark, each with its mark set now. */
+async function markedEvents(db: Database, playerId: string): Promise<readonly EventRow[]> {
+  const marked: EventRow[] = [];
+  for (const [description, mark] of MARKED_EVENTS) {
+    const event = await detectedOf(db, { playerId, description });
+    await insertEventMark(db, { playerEventId: event.id, overrides: { mark } });
+    marked.push(event);
+  }
+  return marked;
+}
+
 /**
- * The detected events of the first invented player with each mark (DET-21, DET-32,
- * DET-33, DET-43, DET-58, CL-DET-16): one with its dating to verify, one that may repeat a
- * historical event, one whose description is to review, one created an hour after the
- * tip-off of his team's first game of 2026-27 and classified by the owner (the mark
- * "detected after tip-off" is derived, never stored), one dismissed as not an event, and
- * one born of three articles. Once applied, it is left as it is and gives null.
+ * The detected events of the third invented player with each mark (DET-21, DET-32, DET-33,
+ * DET-43, DET-58, CL-DET-16): one with its dating to verify, one that may repeat a
+ * historical event, one whose description is to review, one dated a day before the tip-off
+ * of his team's first game of 2026-27, his expected game, and created an hour after it, and
+ * classified by the owner (the mark "detected after tip-off" is derived, never stored), one
+ * dismissed as not an event, and one born of three articles, of a source of their own. He
+ * has his box scores of the season, which his expected game is read from. Once applied, it
+ * is left as it is and gives null.
  */
 export async function detectedEventsWithEveryMark(db: Database): Promise<DetectedEvents | null> {
   await insertEventType(db);
   await insertLeagueSeason(db, SEASON);
-  const { working } = await sourcesOf(db);
-  const player = await insertPlayer(db, { source: 'p01' });
+  const source = await ownSource(db, 'sourcing');
+  const player = await insertPlayer(db, { source: EVENTS_PLAYER });
+  await insertBoxScores(db, { playerId: player.id, source: EVENTS_PLAYER, season: SEASON });
   const held = and(eq(events.playerId, player.id), eq(events.description, DATING_TO_VERIFY));
   if ((await db.$count(events, held)) > 0) {
     return null;
   }
-  const marked: EventRow[] = [];
-  for (const [description, mark] of MARKED_EVENTS) {
-    const event = await detectedOf(db, { playerId: player.id, description });
-    await insertEventMark(db, { playerEventId: event.id, overrides: { mark } });
-    marked.push(event);
-  }
+  const marked = await markedEvents(db, player.id);
   const { afterTipOff, dismissed } = await lateAndDismissed(db, player.id);
-  const ofThreeArticles = await eventOfThreeArticles(db, working.id, player.id);
+  const ofThreeArticles = await eventOfThreeArticles(db, source, player.id);
   return { marked, afterTipOff, dismissed, ofThreeArticles };
 }
 
 /**
- * A player with exposure counts (DET-06, DET-57, JOU-03): the second invented player,
+ * A player with exposure counts (DET-06, DET-57, JOU-03): the tenth invented player,
  * followed, with the number of articles that cited him on each of the last three days of
  * the owner's zone, 1, 2 and 3 from the oldest. Once applied, it is left as it is and
  * gives null.
  */
 export async function playerWithExposureCounts(db: Database): Promise<number | null> {
-  const player = await insertPlayer(db, { source: 'p02' });
+  const player = await insertPlayer(db, { source: EXPOSURE_PLAYER });
   if ((await db.$count(exposureCounts, eq(exposureCounts.playerId, player.id))) > 0) {
     return null;
   }
