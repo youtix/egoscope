@@ -325,7 +325,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     });
   });
 
-  it("[STA-42] [STA-44] keeps the season's version through a manual refetch of one of his games, so that a player mapped before it gets his whole season", async () => {
+  it("[STA-42] [STA-44] [CL-STA-25] keeps the season's version through a manual refetch of one of his games, so that a player mapped since its read gets his whole season, then his history", async () => {
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);
     await lastSeasonBoxScores();
@@ -339,13 +339,17 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
       .from(gameRows)
       .where(eq(gameRows.sourceGameRef, firstOfP02));
     await refetch(game?.id ?? 0);
+    log.length = 0;
     await run();
     const kept = await boxScoreVersion();
+    const historyAtRefetch = hooksCalled('history');
     await lastSeasonBoxScores();
     await run();
 
-    expect(kept).toStrictEqual([
-      { version: 'season_box_scores 2025-26 r1', fetchedAt: new Date(NOW) },
+    expect([kept, historyAtRefetch, hooksCalled('history')]).toStrictEqual([
+      [{ version: 'season_box_scores 2025-26 r1', fetchedAt: new Date(NOW) }],
+      [],
+      [{ hook: 'history', playerId: P02 }],
     ]);
     const stored = await linesOf(P02);
     expect(stored.map(({ ref }) => ref).toSorted(byCodeUnits)).toStrictEqual(

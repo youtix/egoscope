@@ -4,16 +4,16 @@
 // give through teams.ts, its directory through directory.ts and the player file through
 // player-records.ts; a "not modified" answer stores nothing. Gives what the rows changed
 // for the hooks. Internal to games, used by fetch-store.ts.
-import { and, asc, eq, isNull, ne, notInArray } from 'drizzle-orm';
+import { and, asc, eq, isNull, lte, ne, notInArray } from 'drizzle-orm';
 
 import { boxScores, games, statsSourceMappings, statsSourceVersions } from '@/lib/db';
 import { mapResult, ok } from '@/lib/result';
 
 import { STATS_SOURCE, storeDirectory } from './directory';
 import { casesChange, NO_CHANGE } from './fetch-changes';
+import { storedVersion } from './fetch-read';
 import { ingestSeasonGames } from './ingest';
 import { only } from './ingest-teams';
-import { seasonPlayers } from './line-reads';
 import { ingestLines } from './lines';
 import { establishedMappings, refreshPendingCandidates } from './mapping';
 import { applyPlayerRecord } from './player-records';
@@ -28,7 +28,7 @@ import type { PlayerNotFound } from './mapping';
 import type { StatsSourceVersionRow } from './types';
 import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
-import type { PlayerId } from '@/lib/stats-engine';
+import type { GameId, PlayerId } from '@/lib/stats-engine';
 import type {
   ConditionalRead,
   DirectoryEntry,
@@ -156,58 +156,58 @@ async function playersWithLines(
 }
 
 /**
- * The players whose lines a manual refetch of one game stores: those whom a read of the
- * season gave lines already, whose lines of that game it corrects (STA-44). A player not
- * read yet, newly mapped for instance, gets his whole season at the next read of the file,
- * which sends no version for him, never one game of it that would count him as read
- * (STA-42, CL-STA-04).
+ * The players whose lines a manual refetch of one game stores: those mapped by the season's
+ * last full read, at `lastRead`, which asked for each of them, whether it gave him lines or
+ * not, so that the refetch stores every difference with what it stored (STA-44, STA-34). A
+ * player mapped since gets his whole season at the next read of the file, which sends no
+ * version for him (games-and-statistics §1.9), never one game of it.
  */
-async function refetchedPlayers(tx: Transaction, request: PlayersRequest): Promise<PlayersRequest> {
-  const players = await seasonPlayers(tx, request);
-  const isRead = (ref: SourcePlayerId): boolean => {
-    const playerId = players.bySource.get(ref);
-    return playerId !== undefined && players.read.has(playerId);
-  };
-  return { ...request, players: request.players.filter((ref) => isRead(ref)) };
+async function refetchedPlayers(
+  tx: Transaction,
+  request: PlayersRequest,
+  lastRead: Date,
+): Promise<PlayersRequest> {
+  const rows = await tx
+    .select({ ref: statsSourceMappings.sourcePlayerRef })
+    .from(statsSourceMappings)
+    .where(lte(statsSourceMappings.establishedAt, lastRead));
+  const readFor = new Set(rows.map(({ ref }) => ref));
+  return { ...request, players: request.players.filter((ref) => readFor.has(ref)) };
 }
 
-/** The lines that a unit stores: those of its game for a manual refetch of one game (STA-44), else all. */
-async function linesOf(
+/** The lines of `gameId` that an answer holds, for a manual refetch of that game (STA-44). */
+async function linesOfGame(
   tx: Transaction,
-  unit: LeasedUnit,
+  gameId: GameId,
   lines: readonly SourceBoxScore[],
 ): Promise<readonly SourceBoxScore[]> {
-  if (unit.gameId === null) {
-    return lines;
-  }
   const { ref } = only(
-    await tx.select({ ref: games.sourceGameRef }).from(games).where(eq(games.id, unit.gameId)),
+    await tx.select({ ref: games.sourceGameRef }).from(games).where(eq(games.id, gameId)),
   );
   return lines.filter((line) => line.game === ref);
 }
-
-/** Whether an update of a player's team changed his team history. */
-type TeamUpdate = Readonly<{ playerId: PlayerId; isHistoryChanged: boolean }>;
-
-/** The players whose team history an update changed, in the order of the updates. */
-const historyChangedOf = (updates: readonly TeamUpdate[]): readonly PlayerId[] =>
-  updates.filter(({ isHistoryChanged }) => isHistoryChanged).map(({ playerId }) => playerId);
 
 /** The team that each player's games give, applied after his lines (JOU-13); the players whose team history changed. */
 async function updateTeams(
   tx: Transaction,
   playerIds: readonly PlayerId[],
-): Promise<Result<readonly PlayerId[], PlayerNotFound>> {
-  const updates: TeamUpdate[] = [];
+): Promise<readonly PlayerId[]> {
+  const changed: PlayerId[] = [];
   for (const playerId of playerIds) {
     const update = await updateTeamFromGames(tx, playerId);
     if (!update.ok) {
-      return update;
+      // His lines, stored in this transaction, hold his row: no read of the source can remove it.
+      throw new Error(`The player ${playerId}, given lines, is not followed.`);
     }
-    updates.push({ playerId, isHistoryChanged: update.value.teamHistoryChanged });
+    if (update.value.teamHistoryChanged) {
+      changed.push(playerId);
+    }
   }
-  return ok(historyChangedOf(updates));
+  return changed;
 }
+
+/** The lines that a box-score unit stores, and the players it stores them for. */
+type LinesToStore = Readonly<{ request: PlayersRequest; lines: readonly SourceBoxScore[] }>;
 
 /**
  * A season's lines (STA-08, STA-33, STA-34): corrected lines are a statistics correction,
@@ -217,74 +217,57 @@ async function updateTeams(
 async function ingestSeasonLines(
   tx: Transaction,
   { unit, answer }: Ingestion<AnswerOf<'season_box_scores'>>,
-  data: readonly SourceBoxScore[],
-): Promise<Result<Ingested, StoreRefusal>> {
+  { request, lines }: LinesToStore,
+): Promise<Ingested> {
   const before = await playersWithLines(tx, answer.season, []);
   const change = await ingestLines(tx, {
-    request: unit.gameId === null ? answer.request : await refetchedPlayers(tx, answer.request),
-    lines: await linesOf(tx, unit, data),
+    request,
+    lines,
     isManualRefetch: unit.isManualRefetch,
   });
-  const teams = await updateTeams(tx, change.changed.playerIds);
+  const teamHistory = await updateTeams(tx, change.changed.playerIds);
   const historyStored = await playersWithLines(tx, answer.season, before);
   const cases = [
     casesChange('stats_correction', change.corrected),
     casesChange('new_cases', change.changed),
   ].filter((item) => item !== null);
-  return mapResult(teams, (changed) => ({
+  return {
     cases,
-    teamHistory: [...change.teamHistoryChanged, ...changed],
+    teamHistory: [...change.teamHistoryChanged, ...teamHistory],
     historyStored,
     isStored: true,
-  }));
-}
-
-/**
- * Stores the version of a season's lines: that of the file for a read that stores all its
- * lines; none for a manual refetch of one game, which stores that game's lines only, so that
- * the next read takes the whole file again (STA-42, STA-44). Its row is then written only at
- * the season's first answer, with no version, recording the file's first publication
- * (CL-STA-30).
- */
-async function storeLinesVersion(
-  tx: Transaction,
-  ingestion: Ingestion,
-  version: SourceVersion,
-): Promise<void> {
-  const { unit, answer } = ingestion;
-  if (unit.gameId === null) {
-    await storeVersion(tx, ingestion, { resource: 'season_box_scores', version });
-    return;
-  }
-  await tx
-    .insert(statsSourceVersions)
-    .values({
-      statsSource: STATS_SOURCE,
-      resource: 'season_box_scores',
-      season: answer.season,
-      version: null,
-      fetchedAt: new Date(answer.readAt),
-    })
-    .onConflictDoNothing();
+  };
 }
 
 /**
  * A season's lines and its directory, which come from one download (STA-42); storing the
  * directory writes the season's row at its first answer (CL-STA-23). A "not modified" file
- * stores nothing.
+ * stores nothing. A read of the whole file stores every line and the file's version; a
+ * manual refetch of one game stores that game's lines only and keeps the version, so that
+ * the next read takes the whole file again (STA-42, STA-44), unless the season was never
+ * read whole: the refetch, which downloads the whole file, is then that read, so that no
+ * row of the season ever says it was read when its lines were not (CL-STA-12, CL-STA-30).
  */
 async function ingestBoxScores(
   tx: Transaction,
   ingestion: Ingestion<AnswerOf<'season_box_scores'>>,
 ): Promise<Result<Ingested, StoreRefusal>> {
-  const { answer } = ingestion;
+  const { unit, answer } = ingestion;
   const directory = await ingestDirectory(tx, ingestion, answer.directory);
   if (!directory.ok || answer.lines.kind === 'not_modified') {
     return directory;
   }
   const { version, data } = answer.lines;
-  await storeLinesVersion(tx, ingestion, version);
-  return ingestSeasonLines(tx, ingestion, data);
+  const lastRead = await storedVersion(tx, 'season_box_scores', answer.season);
+  if (lastRead === undefined || unit.gameId === null) {
+    await storeVersion(tx, ingestion, { resource: 'season_box_scores', version });
+    return ok(await ingestSeasonLines(tx, ingestion, { request: answer.request, lines: data }));
+  }
+  const refetched = {
+    request: await refetchedPlayers(tx, answer.request, lastRead.fetchedAt),
+    lines: await linesOfGame(tx, unit.gameId, data),
+  };
+  return ok(await ingestSeasonLines(tx, ingestion, refetched));
 }
 
 /**
