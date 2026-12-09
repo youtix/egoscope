@@ -74,6 +74,17 @@ type Call = Readonly<{
   ctx: CallContext;
 }>;
 
+// Checks of a run's signal, far more than any run of these tests makes: a run that spins on
+// the fixed clock without a read, such as one that keeps a unit with nothing to read again and
+// again, is aborted then and fails, since no timer, the test's time limit included, fires while
+// it spins.
+const MAX_SIGNAL_CHECKS = 500;
+/** A run's signal, which reads aborted once checked more than `MAX_SIGNAL_CHECKS` times. */
+const spinGuard = (checks = Array.from({ length: MAX_SIGNAL_CHECKS }, () => false).values()) =>
+  Object.defineProperty(new AbortController().signal, 'aborted', {
+    get: () => checks.next().value ?? true,
+  });
+
 // More reads than any test asks for: a run that reads again and again, such as one that
 // leases a waiting unit, then fails at once instead of spinning until the test times out.
 const MAX_CALLS = 50;
@@ -147,7 +158,7 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   const run = async (
     source: StatsSource = recorded(fake, calls),
     deadline = toEpochMs(clock.now() + DAY),
-    signal = new AbortController().signal,
+    signal = spinGuard(),
   ) => queue.processFetchQueue({ db, source, deadline, signal, taskRunId }, QUIET);
   const planEntries = async () => {
     const reading = await wakePlan.readPlan(clock.now());
@@ -379,13 +390,11 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
   it('[TRV-30] finishes a player-file unit with no player left to ask, its cursor written on it alone', async () => {
     // A unit due later, whose cursor the read of the player file leaves alone.
-    await db.insert(fetchQueueItems).values({
-      statsSource: 'sportsdataverse_espn',
-      kind: 'season_games',
-      season: '2024-25',
-      priority: 5,
-      nextAttemptAt: new Date(FAR),
-    });
+    await games('2024-25');
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(FAR) })
+      .where(eq(fetchQueueItems.season, '2024-25'));
     await records();
     await run();
     await followUnlisted();
