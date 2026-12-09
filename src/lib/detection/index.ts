@@ -47,7 +47,13 @@ export { classificationChain } from './classification-chain';
 // classify.ts: the classification of one item through the language-model chain (no operation of its own exposed)
 // grouping.ts: the grouping of the facts into events (no operation of its own exposed)
 // routing.ts: the routing of each new event (no operation of its own exposed)
-// proposals.ts: requeueProposalArticles, releaseRejectedProposalArticles, moveProposalFacts
+// proposals.ts: requeueProposalArticles, releaseRejectedProposalArticles, moveProposalFacts;
+// handOverFact, in proposal-facts.ts beside it for its size, stays internal, for processQueue
+export {
+  moveProposalFacts,
+  releaseRejectedProposalArticles,
+  requeueProposalArticles,
+} from './proposals';
 // owner-actions.ts: classifyManually, requestReclassification, rescue, markNotSameFact, moveReferenceDateEarlier, liftDatingToVerify
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
