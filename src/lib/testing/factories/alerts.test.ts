@@ -113,6 +113,41 @@ describe('the alert factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it("[ALE-15] [CL-STA-14] records the flag of the game's time to be determined with its start, and false for an unknown game", async () => {
+    const { id: alertSheetId } = await insertAlertSheet(db, { playerId });
+    await insertLeagueSeason(db, '2026-27');
+    const [tbd] = await db.select().from(games).where(eq(games.isStartTimeTbd, true));
+    const [known] = await db
+      .select()
+      .from(games)
+      .where(eq(games.isStartTimeTbd, false))
+      .orderBy(asc(games.id))
+      .limit(1);
+
+    await expect(
+      insertExpectedGame(db, { alertSheetId, gameId: tbd?.id ?? 0 }),
+    ).resolves.toMatchObject({
+      scheduledStartAt: tbd?.scheduledStartAt,
+      isStartTimeTbd: true,
+    });
+    const { id: knownSheetId } = await insertAlertSheet(db, { playerId });
+    await expect(
+      insertExpectedGame(db, { alertSheetId: knownSheetId, gameId: known?.id ?? 0 }),
+    ).resolves.toMatchObject({ isStartTimeTbd: false });
+    const { id: flaggedSheetId } = await insertAlertSheet(db, { playerId });
+    await expect(
+      insertExpectedGame(db, {
+        alertSheetId: flaggedSheetId,
+        gameId: known?.id ?? 0,
+        overrides: { isStartTimeTbd: true },
+      }),
+    ).resolves.toMatchObject({ isStartTimeTbd: true });
+    const { id: unknownSheetId } = await insertAlertSheet(db, { playerId });
+    await expect(
+      insertExpectedGame(db, { alertSheetId: unknownSheetId, gameId: null }),
+    ).resolves.toMatchObject({ state: 'unknown', isStartTimeTbd: false });
+  });
+
   it('writes a small-sample caveat and an event added to the journal, or the columns given', async () => {
     const { id: alertSheetId } = await insertAlertSheet(db, { playerId });
 

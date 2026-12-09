@@ -75,7 +75,10 @@ const UPDATE_KINDS = [
 
 /**
  * The expected game a sheet shows, and every game it replaced, struck through with
- * the reason; one entry is live at a time (ALE-15, ALE-23, STA-27, CL-ALE-02).
+ * the reason; one entry is live at a time (ALE-15, ALE-23, STA-27, CL-ALE-02). An
+ * entry records the start of its game and whether its time was still to be
+ * determined, as they stood when it was recorded, so that a superseded game shows
+ * its old time, "time TBD" and never 00:00 (ALE-15, ALE-23, CL-STA-14).
  */
 export const alertSheetExpectedGames = pgTable(
   'alert_sheet_expected_games',
@@ -96,9 +99,14 @@ export const alertSheetExpectedGames = pgTable(
     recordedAt: timestamptz('recorded_at').notNull(),
     supersededAt: timestamptz('superseded_at'),
     supersessionReason: text('supersession_reason', { enum: EXPECTED_GAME_CHANGE_REASONS }),
+    isStartTimeTbd: boolean('is_start_time_tbd').notNull().default(false),
   },
   (table) => [
     check('alert_sheet_expected_games_state_check', oneOf(table.state, EXPECTED_GAME_STATES)),
+    check(
+      'alert_sheet_expected_games_start_time_tbd_check',
+      sql`NOT ${table.isStartTimeTbd} OR ${table.scheduledStartAt} IS NOT NULL`,
+    ),
     check(
       'alert_sheet_expected_games_game_check',
       sql`(${table.state} = 'unknown') = (${table.gameId} IS NULL)`,

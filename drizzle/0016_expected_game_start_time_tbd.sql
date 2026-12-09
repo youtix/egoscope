@@ -1,0 +1,2 @@
+ALTER TABLE "alert_sheet_expected_games" ADD COLUMN "is_start_time_tbd" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "alert_sheet_expected_games" ADD CONSTRAINT "alert_sheet_expected_games_start_time_tbd_check" CHECK (NOT "alert_sheet_expected_games"."is_start_time_tbd" OR "alert_sheet_expected_games"."scheduled_start_at" IS NOT NULL);

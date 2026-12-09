@@ -74,13 +74,17 @@ export type TeamRef = Readonly<{ id: number; abbreviation: string; name: string 
  * One entry of a sheet's expected-game block (ALE-15, ALE-23, CL-ALE-02): the live one,
  * current or unknown with its reason, or a superseded one with the instant and the reason
  * it was replaced; a game shows its scheduled start as recorded, its opponent and whether
- * it is at home, and the game whose tip-off the reference instant follows.
+ * it is at home, and the game whose tip-off the reference instant follows. The start and the
+ * flag are those the entry recorded, never the game's own now, so that every display, of a
+ * live entry or of a struck-through one, passes them to `formatGameTime` and shows the date
+ * with "time TBD", never 00:00 (CL-STA-14).
  */
 export type ExpectedGameEntry = Readonly<{
   id: number;
   state: AlertSheetExpectedGameRow['state'];
   gameId: number | null;
   scheduledStartAt: EpochMs | null;
+  isStartTimeTbd: boolean;
   opponent: TeamRef | null;
   isHome: boolean | null;
   passedGameId: number | null;
@@ -100,6 +104,7 @@ export function expectedGameOf(
     state: row.state,
     gameId: row.gameId,
     scheduledStartAt: instantOrNull(row.scheduledStartAt),
+    isStartTimeTbd: row.isStartTimeTbd,
     opponent,
     isHome: row.isHome,
     passedGameId: row.passedGameId,

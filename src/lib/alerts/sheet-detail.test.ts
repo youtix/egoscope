@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { alertSheetCaveats, alertSheets, createTestDatabase, games, teams } from '@/lib/db';
@@ -215,6 +215,70 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     ]);
   });
 
+  it('[ALE-15] [CL-STA-14] gives the flag that a current entry recorded, false for one recorded without it and for an unknown one', async () => {
+    const [first = 0, second = 0] = gameIds;
+    const flagged = await insertAlertSheet(db, { playerId });
+    await insertExpectedGame(db, {
+      alertSheetId: flagged.id,
+      gameId: first,
+      overrides: { isStartTimeTbd: true },
+    });
+    const plain = await insertAlertSheet(db, { playerId });
+    await insertExpectedGame(db, { alertSheetId: plain.id, gameId: second });
+    const unknown = await insertAlertSheet(db, { playerId });
+    await insertExpectedGame(db, { alertSheetId: unknown.id, gameId: null });
+
+    const flags = await Promise.all(
+      [flagged, plain, unknown].map(async ({ id }) => {
+        const found = await get(db, id);
+        return found.ok ? found.value.expectedGames.map((entry) => entry.isStartTimeTbd) : [];
+      }),
+    );
+
+    expect(flags).toStrictEqual([[true], [false], [false]]);
+  });
+
+  it('[ALE-23] [CL-STA-14] gives a superseded entry the start and the flag it recorded, whatever its game holds now', async () => {
+    const [replaced = 0, current = 0] = gameIds;
+    const { id: number } = await insertAlertSheet(db, { playerId });
+    const starts = await db
+      .select({ id: games.id, start: games.scheduledStartAt })
+      .from(games)
+      .where(inArray(games.id, [replaced, current]));
+    const startOf = (id: number) => starts.find((row) => row.id === id)?.start;
+    const recordedStart = startOf(replaced);
+    const currentStart = startOf(current);
+    await insertExpectedGame(db, {
+      alertSheetId: number,
+      gameId: replaced,
+      overrides: {
+        state: 'superseded',
+        isStartTimeTbd: true,
+        supersededAt: at(2),
+        supersessionReason: 'postponed',
+      },
+    });
+    await insertExpectedGame(db, { alertSheetId: number, gameId: current });
+    await db
+      .update(games)
+      .set({ scheduledStartAt: at(500), isStartTimeTbd: false })
+      .where(eq(games.id, replaced));
+
+    const found = await get(db, number);
+
+    const entries = found.ok ? found.value.expectedGames : [];
+    expect(
+      entries.map(({ state, scheduledStartAt, isStartTimeTbd }) => ({
+        state,
+        scheduledStartAt,
+        isStartTimeTbd,
+      })),
+    ).toStrictEqual([
+      { state: 'superseded', scheduledStartAt: recordedStart?.getTime(), isStartTimeTbd: true },
+      { state: 'current', scheduledStartAt: currentStart?.getTime(), isStartTimeTbd: false },
+    ]);
+  });
+
   it('[ALE-15] [ALE-16] [ALE-23] [ALE-28] reads every expected-game entry with the superseded ones, the caveats and the update journal in order', async () => {
     const [replaced = 0, current = 0] = gameIds;
     const { away } = await teamsOf(current);
@@ -280,6 +344,7 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         id: superseded.id,
         state: 'superseded',
         gameId: replaced,
+        isStartTimeTbd: false,
         passedGameId: replaced,
         recordedAt: AT,
         supersededAt: ms(2),
@@ -288,6 +353,7 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       expect.objectContaining({
         id: live.id,
         state: 'current',
+        isStartTimeTbd: false,
         opponent: away,
         recordedAt: ms(2),
         supersededAt: null,

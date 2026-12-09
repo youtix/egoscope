@@ -5,7 +5,14 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import * as alerts from '@/lib/alerts';
-import { cases, createTestDatabase, games, teams, trackedCases } from '@/lib/db';
+import {
+  alertSheetExpectedGames,
+  cases,
+  createTestDatabase,
+  games,
+  teams,
+  trackedCases,
+} from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
@@ -49,6 +56,10 @@ const instantAt = (hours: number) => toEpochMs(AT + hours * HOUR_MS);
 /** The numbers of the lines, in their order. */
 const numbers = (lines: readonly Readonly<{ number: number }>[]) =>
   lines.map((line) => line.number);
+
+/** Whether the expected game on the line of sheet `number` records its time as to be determined. */
+const flagOf = (lines: readonly alerts.AlertSheetLine[], number: number) =>
+  lines.find((line) => line.number === number)?.expectedGame?.isStartTimeTbd;
 
 /** Counts the statements that `db` sends from now on. */
 function statementCounter(db: Database): () => number {
@@ -233,6 +244,7 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           state: 'current',
           gameId,
           scheduledStartAt: live.scheduledStartAt?.getTime(),
+          isStartTimeTbd: false,
           opponent,
           isHome: true,
           passedGameId: null,
@@ -333,6 +345,25 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       scheduledStartAt: null,
       unknownReason: 'schedule_not_published',
     });
+  });
+
+  it('[ALE-15] [ALE-28] [CL-STA-14] gives the flag of the current entry on the line of an open sheet, in the history and in the open sheets', async () => {
+    const [first = 0, second = 0] = gameIds;
+    const flagged = await sheet({ playerId: p01, gameId: first });
+    const plain = await sheet({ playerId: p02, gameId: second });
+    await db
+      .update(alertSheetExpectedGames)
+      .set({ isStartTimeTbd: true })
+      .where(eq(alertSheetExpectedGames.alertSheetId, flagged));
+
+    const history = await list(db);
+    const open = await openSheets(db);
+
+    expect([flagOf(history.open, flagged), flagOf(history.open, plain)]).toStrictEqual([
+      true,
+      false,
+    ]);
+    expect([flagOf(open, flagged), flagOf(open, plain)]).toStrictEqual([true, false]);
   });
 
   it('[ALE-28] [IHM-33] lists the closed and the canceled sheets the most recently produced first, ties by number, the highest first', async () => {
