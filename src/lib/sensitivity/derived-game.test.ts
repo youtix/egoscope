@@ -252,6 +252,9 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .delete(teamSeasons)
       .where(and(eq(teamSeasons.teamId, lynx), eq(teamSeasons.season, TRADE_SEASON)))
       .returning();
+    onTestFinished(async () => {
+      await db.insert(teamSeasons).values(present(name));
+    });
 
     const derived = await derivedGameOf(reunion);
 
@@ -259,7 +262,6 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       teams: null,
       basis: { kind: 'former_team', formerTeam: null, departureDay: DEPARTURE_DAY },
     });
-    await db.insert(teamSeasons).values(present(name));
   });
 
   it('[CL-VUE-15] [CL-TAX-18] gives no basis to a meeting with a team he never played for, nor to a game of two other teams', async () => {

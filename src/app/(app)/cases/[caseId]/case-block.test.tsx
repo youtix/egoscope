@@ -1,8 +1,8 @@
 import { render, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   caseHistoryEntries,
@@ -14,6 +14,7 @@ import {
   events,
   eventSources,
   games,
+  teamSeasons,
 } from '@/lib/db';
 import { resetParam, setParam } from '@/lib/params';
 import {
@@ -388,6 +389,25 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       ['Gap', 'Criteria met'].map((name) => within(view).queryByRole('region', { name })),
     ).toStrictEqual([null, null]);
+  });
+
+  it('[IHM-25] [STA-26] [CL-IHM-04] shows the measured game alone while the name of its opponent that season is not stored, and invents none', async () => {
+    const [game] = await db.select().from(games).where(eq(games.id, world.birthday.gameId));
+    const { awayTeamId, season } = present(game);
+    // His team at the game is the home team, from his team history: the away team is his opponent.
+    const [name] = await db
+      .delete(teamSeasons)
+      .where(and(eq(teamSeasons.teamId, awayTeamId), eq(teamSeasons.season, season)))
+      .returning();
+    onTestFinished(async () => {
+      await db.insert(teamSeasons).values(present(name));
+    });
+
+    const view = await openCase(world.birthday.tracked.id);
+
+    expect(factsNamed(partOf(view, 'Case'), ['Measured game'])).toStrictEqual([
+      ['Measured game', 'Monday 26 October 2026, time TBD'],
+    ]);
   });
 
   it('[SEN-07] shows a case that reached no game with its reason, and no calculation, decision or history', async () => {
