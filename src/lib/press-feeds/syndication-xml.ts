@@ -3,6 +3,8 @@
 // (syndication-outline.ts) and read as an RSS 2.0, RSS 1.0 or Atom feed (TRV-17).
 import { parseTimestamp } from '@/lib/time';
 
+import { decoded, withoutLeadingSpace } from './syndication-decoding';
+import { fieldText } from './syndication-fields';
 import {
   ATOM_LINK,
   ATOM_SOURCE,
@@ -15,6 +17,7 @@ import {
   LINK,
   PUBLISHED,
   RDF_ABOUT,
+  RSS_1,
   RSS_SOURCE,
   TITLE,
   UPDATED,
@@ -41,21 +44,11 @@ export const MAX_ADDRESS_CHARS = 8000;
 export type FeedDocument =
   Readonly<{ ok: true; feed: Feed }> | Readonly<{ ok: false; error: PressFeedsError }>;
 
-/** A body's text, and whether its bytes are text in their charset. */
-type BodyText = Readonly<{ text: string; isText: boolean }>;
-
-// The XML declaration, which may name the encoding, sits at the very start of a body.
-const DECLARATION_BYTES = 200;
-// ISO-8859-1, in which every byte is a character: the decoder reads it as windows-1252.
-const LATIN_1 = 'latin1';
-const CHARSET = /charset\s*=\s*"?(?<label>[^";\s]+)/iu;
-const XML_ENCODING = /^<\?xml[^>]+encoding\s*=\s*["'](?<label>[\w.:-]+)/u;
-// XML's whitespace (XML 1.0 §2.3, S), which some servers write before the XML declaration.
-const LEADING_XML_SPACE = /^[\t\n\r ]+/u;
 // The start tag of a syndication format's root, wherever a broken document holds it:
 // `<rss`, or `<feed` or `<RDF` with a prefix or without, then XML whitespace, `>` or `/`.
 // A prefix holds neither `<` nor `:`, so that one scan of a text stays linear in its length.
-const SYNDICATION_ROOT_TAG = /<(?:rss|(?:[A-Z_a-z][\w.-]*:)?(?:feed|RDF))[\t\n\r />]/u;
+const FEED_ROOT_TAG = /<(?:rss|(?:[A-Z_a-z][\w.-]*:)?feed)[\t\n\r />]/u;
+const RDF_ROOT_TAG = /<(?:[A-Z_a-z][\w.-]*:)?RDF[\t\n\r />]/u;
 const WEB_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:']);
 
 const UNREADABLE: FeedDocument = { ok: false, error: { kind: 'unreadable' } };
@@ -69,21 +62,13 @@ const childOf = (element: XmlElement | undefined, names: readonly Name[]): XmlEl
     .map((name) => element?.children.find((child) => hasName(child, name)))
     .find((child) => child !== undefined);
 
-/** `text` without the XML whitespace it starts with: a no-break space, say, stays. */
-const withoutLeadingSpace = (text: string): string => text.replace(LEADING_XML_SPACE, '');
-
-/** `text` trimmed, or null when nothing is left. */
-function trimmed(text: string | null | undefined): string | null {
-  const value = text?.trim() ?? '';
-  return value === '' ? null : value;
-}
-
-/** The text of `element` and of everything it holds, trimmed, or null when it has none. */
-const textOf = (element: XmlElement | undefined): string | null => trimmed(element?.text.join(''));
+/** The text of `element` and of everything it holds, as a field (syndication-fields.ts), or null when it has none. */
+const textOf = (element: XmlElement | undefined): string | null =>
+  fieldText(element?.text.join(''));
 
 /** The language that `element` declares, by a language element or by its `xml:lang` (COL-17). */
 const languageOf = (element: XmlElement | undefined): string | null =>
-  textOf(childOf(element, LANGUAGE)) ?? trimmed(attributeOf(element, XML_LANG));
+  textOf(childOf(element, LANGUAGE)) ?? fieldText(attributeOf(element, XML_LANG));
 
 const dateOf = (text: string | null): ParsedTimestamp | null => {
   const parsed = text === null ? null : parseTimestamp(text);
@@ -126,7 +111,7 @@ function linkOf(item: XmlElement, base: string): string | null {
 function itemOf(item: XmlElement, base: string): FeedItem {
   const textAt = (names: readonly Name[]): string | null => textOf(childOf(item, names));
   return {
-    identifier: textAt(IDENTIFIER) ?? trimmed(attributeOf(item, RDF_ABOUT)),
+    identifier: textAt(IDENTIFIER) ?? fieldText(attributeOf(item, RDF_ABOUT)),
     link: linkOf(item, base),
     title: textAt(TITLE),
     publishedAt: dateOf(textAt(PUBLISHED)),
@@ -139,62 +124,46 @@ function itemOf(item: XmlElement, base: string): FeedItem {
 
 /**
  * The feed of a document in `format` at `address`: its language and its first items. The
- * bases of the root and the channel are resolved once, for all the items.
+ * bases of the elements around the items are resolved once, for all of them: those of the
+ * root and the channel, or of the root alone when the items sit beside the channel, as in
+ * RSS 1.0, since an element's base comes from its ancestors (XML Base §4.2).
  */
 function feedOf(root: XmlElement, format: Format, address: string): Feed {
   const channel = format.channel === null ? undefined : childOf(root, [format.channel]);
   const items = ((format.itemsInChannel ? channel : root)?.children ?? []).filter((child) =>
     hasName(child, format.item),
   );
-  const base = baseOf([root, channel], address);
+  const base = baseOf(format.itemsInChannel ? [root, channel] : [root], address);
   return {
     language: languageOf(channel) ?? languageOf(root),
     items: items.map((item) => itemOf(item, base)),
   };
 }
 
-/** `bytes` as text in the encoding that `label` names, each byte that is no text in it replaced, else in ISO-8859-1, which reads every byte. */
-function leniently(bytes: Uint8Array, label: string | undefined): string {
-  try {
-    return new TextDecoder(label).decode(bytes);
-  } catch {
-    return new TextDecoder(LATIN_1).decode(bytes);
-  }
-}
-
 /**
- * The text of a body in the charset of its answer, else that of its XML declaration, else
- * UTF-8, and whether its bytes are text in that charset. When they are not, or when the
- * charset is one that the decoder does not know, the text is read in a decoding that
- * cannot fail, in which a feed's start tag, written in ASCII, can still be found.
+ * Whether a broken document's `text` may be a feed: it holds the start tag of an RSS or
+ * Atom root, or that of an RDF root beside the namespace of RSS 1.0, which a page that
+ * quotes RDF, such as a trackback block, does not hold. One scan per start tag and one
+ * search for the namespace keep it linear in the text's length.
  */
-function decoded(bytes: Uint8Array, contentType: string | null): BodyText {
-  const head = new TextDecoder(LATIN_1).decode(bytes.subarray(0, DECLARATION_BYTES));
-  const label =
-    CHARSET.exec(contentType ?? '')?.groups?.['label'] ??
-    XML_ENCODING.exec(withoutLeadingSpace(head))?.groups?.['label'];
-  try {
-    // Without a label, the decoder reads UTF-8, the encoding of an XML document that names none.
-    return { text: new TextDecoder(label, { fatal: true }).decode(bytes), isText: true };
-  } catch {
-    return { text: leniently(bytes, label), isText: false };
-  }
-}
+const isFeedCandidate = (text: string): boolean =>
+  FEED_ROOT_TAG.test(text) || (RDF_ROOT_TAG.test(text) && text.includes(RSS_1));
 
 /**
  * The feed that the body of an answer at `address` holds (COL-41, TRV-17), by one rule:
  * - a document that the parser reads to its end without an error is judged by its root
  *   element: the root of a syndication format is read as a feed, any other root is not a
  *   feed;
- * - a document with a parse error (bytes that are no text in its charset, which XML 1.0
- *   §4.3.3 makes a fatal error, XML that is not well-formed, a reference to an entity
+ * - a document with a parse error (bytes that are no text in their encoding, which XML
+ *   1.0 §4.3.3 makes a fatal error, XML that is not well-formed, a reference to an entity
  *   other than XML's five, an element nested past the depth bound, a start tag with more
  *   attributes than their bound, a name in a namespace longer than its bound) is
- *   unreadable when its text holds the start tag of a syndication format's root
- *   anywhere, and not a feed when it holds none. The parse stops at the first error, and
- *   what came before that error, such as a server's warning or a byte order mark under
- *   another charset, does not count. The text of a body that is no text in its charset
- *   is the one that a decoding that cannot fail gives.
+ *   unreadable when its text holds, anywhere, the start tag of an RSS or Atom root, or
+ *   that of an RDF root together with the namespace of RSS 1.0, and not a feed when it
+ *   holds neither. The parse stops at the first error, and what came before that error,
+ *   such as a server's warning, does not count. A byte order mark names the encoding,
+ *   before the answer's charset (syndication-decoding.ts). The text of a body that is no
+ *   text in its encoding is the one that a decoding that cannot fail gives.
  */
 export function feedIn(
   bytes: Uint8Array,
@@ -205,7 +174,7 @@ export function feedIn(
   // Whitespace before the XML declaration, which some servers write, is not the feed's.
   const { feed, errors } = isText ? outlineOf(withoutLeadingSpace(text)) : NOT_TEXT;
   if (errors > 0) {
-    return SYNDICATION_ROOT_TAG.test(text) ? UNREADABLE : NOT_A_FEED;
+    return isFeedCandidate(text) ? UNREADABLE : NOT_A_FEED;
   }
   return feed === undefined
     ? NOT_A_FEED

@@ -79,6 +79,30 @@ async function unreachable(): Promise<PressFeedsOutcome<FeedRead>> {
   };
 }
 
+/** An adapter that reads `items` at every address, in one request. */
+function harnessGiving(items: readonly FeedItem[]): PressFeedsHarness {
+  const giving = async (): Promise<PressFeedsOutcome<FeedRead>> => {
+    await Promise.resolve();
+    return {
+      ok: true,
+      value: { kind: 'read', version: null, feed: { language: null, items }, movedTo: null },
+      call: { httpRequests: 1, bytesReceived: 1 },
+    };
+  };
+  return { ...fakeHarness(), feeds: { readFeed: giving } };
+}
+
+const ITEM: FeedItem = {
+  identifier: 'c-1',
+  link: 'https://courtside.example.test/c-1',
+  title: 'Title',
+  publishedAt: null,
+  updatedAt: null,
+  language: 'en',
+  originOutlet: 'Outlet',
+  excerpt: 'Excerpt',
+};
+
 /** An adapter that answers every read as an unreachable feed. */
 function failingHarness(): PressFeedsHarness {
   return { ...fakeHarness(), feeds: { readFeed: unreachable } };
@@ -97,6 +121,29 @@ describe('the press-feeds contract against adapters that break it', () => {
       await expect(check(brokenHarness())).resolves.not.toHaveLength(0);
     },
   );
+
+  it('[TRV-17] finds each text that holds a control character that XML refuses, and none in a text with tabs and line ends', async () => {
+    const givesItems = PRESS_FEEDS_CONTRACT.find(({ title }) => title.startsWith('gives each'));
+    const items = [
+      ITEM,
+      { ...ITEM, title: 'Tab\tline\nreturn\r' },
+      { ...ITEM, identifier: 'c\u{0}2' },
+      { ...ITEM, link: 'https://x.example.test/\u{1}' },
+      { ...ITEM, title: 'H\u{8}i', language: 'e\u{B}n' },
+      { ...ITEM, originOutlet: 'O\u{C}', excerpt: 'E\u{1F}' },
+    ];
+
+    await expect(givesItems?.check(harnessGiving(items))).resolves.toStrictEqual([
+      `texts holding a control character that XML refuses: ${JSON.stringify([
+        'c\u{0}2',
+        'https://x.example.test/\u{1}',
+        'H\u{8}i',
+        'e\u{B}n',
+        'O\u{C}',
+        'E\u{1F}',
+      ])}`,
+    ]);
+  });
 
   it.each(PRESS_FEEDS_CONTRACT)(
     'finds the rule that a failing adapter breaks: $title',
