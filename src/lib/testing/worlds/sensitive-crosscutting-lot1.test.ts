@@ -19,6 +19,7 @@ import { applyScenarios, scenarios } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import {
   BEREAVEMENT,
+  databaseAtEightyFivePercent,
   everyQuotaLimitEntered,
   LAST_FULL_EXPORT_AT,
   sensitiveCrosscuttingLot1,
@@ -212,6 +213,17 @@ describe(
       expect(again[CAPACITY]).toStrictEqual(settings[CAPACITY]);
     });
 
+    it('[TRV-07] leaves a capacity that is entered already when the database is at 90 % of it', async () => {
+      const { usedBytes } = await databaseVolume(db);
+      const ninety = Math.floor((usedBytes * 100) / (90 * BYTES_PER_MEGABYTE));
+      await setOwnerParam(db, CAPACITY, ninety);
+
+      await databaseAtEightyFivePercent(db);
+
+      const settings = await limitSettings(db);
+      expect(settings[CAPACITY]).toStrictEqual({ value: ninety, version: 1 });
+    });
+
     it('[CL-TRV-12] enters every limit of the registry, those of Lot 2 included, with the value of its service sheet', async () => {
       await expect(enteredLimits(db)).resolves.toStrictEqual(
         Object.fromEntries(SHEET_KEYS.map((key) => [key, null])),
@@ -233,9 +245,10 @@ describe(
       expect(Object.values(once).filter(({ version }) => version === 1)).toHaveLength(
         SHEET_KEYS.length,
       );
-      expect(Object.entries(await enteredLimits(db))).toStrictEqual(
-        Object.entries({ ...SHEET_VALUES, [LOT_TWO_LIMIT_KEY]: OTHER_VALUE }),
-      );
+      await expect(enteredLimits(db)).resolves.toStrictEqual({
+        ...SHEET_VALUES,
+        [LOT_TWO_LIMIT_KEY]: OTHER_VALUE,
+      });
       await expect(limitSettings(db)).resolves.toStrictEqual(once);
     });
 

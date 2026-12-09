@@ -53,14 +53,16 @@ async function measureFirstGame(
   db: Database,
   { playerId, importId, key }: Readonly<{ playerId: string; importId: number; key: InstanceKey }>,
 ) {
-  const [first] = await db
-    .select({ id: games.id, tipOff: games.scheduledStartAt })
-    .from(boxScores)
-    .innerJoin(games, eq(games.id, boxScores.gameId))
-    .where(eq(boxScores.playerId, playerId))
-    .orderBy(asc(games.scheduledStartAt))
-    .limit(1);
-  const measured = present(first ?? null, 'his first game');
+  const measured = firstRow(
+    await db
+      .select({ id: games.id, tipOff: games.scheduledStartAt })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(eq(boxScores.playerId, playerId))
+      .orderBy(asc(games.scheduledStartAt))
+      .limit(1),
+    'his first game',
+  );
   const eventOn = gameDay(toEpochMs(measured.tipOff.getTime() - DAY_MS));
   const validCase = await insertValidCase(db, { playerId, measuredGameId: measured.id, eventOn });
   const historicalEvent = await insertHistoricalEvent(db, {
@@ -78,13 +80,15 @@ async function measureFirstGame(
 /** His birthday event, derived from the calendar, and its tracked case awaiting the first game of the calendar season (ADR 0015). */
 async function deriveBirthday(db: Database, playerId: string) {
   const type = await insertCalendarType(db);
-  const [first] = await db
-    .select({ id: games.id, gameDayOn: games.gameDayOn })
-    .from(games)
-    .where(eq(games.season, CALENDAR_SEASON))
-    .orderBy(asc(games.scheduledStartAt))
-    .limit(1);
-  const awaited = present(first ?? null, 'the first game of the calendar season');
+  const awaited = firstRow(
+    await db
+      .select({ id: games.id, gameDayOn: games.gameDayOn })
+      .from(games)
+      .where(eq(games.season, CALENDAR_SEASON))
+      .orderBy(asc(games.scheduledStartAt))
+      .limit(1),
+    'the first game of the calendar season',
+  );
   const computedAt = new Date(now());
   const trackedCase = firstRow(
     await db

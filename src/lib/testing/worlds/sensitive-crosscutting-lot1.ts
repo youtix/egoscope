@@ -14,7 +14,6 @@ import quotaLimits from '@data/fixtures/testing/quota-limits.json';
 
 import { setOwnerParam } from '../factories/params';
 import { insertEventType } from '../factories/taxonomy';
-import { present } from '../rows';
 
 import type { EventTypeRow } from '../factories/taxonomy';
 import type { World } from '../scenarios';
@@ -70,18 +69,9 @@ const UPDATE_PROBES = 1;
 // The lots of the registry that the scenario reads: every one, Lot 2's limits included.
 const EVERY_LOT = 2;
 
-/** Whether `key` is a quota limit, rather than one of the two warning shares of the quotas family. */
+/** Whether `key` is one of the limits that quota-limits.json gives a value, which are those of the registry. */
 function isLimitKey(key: ParameterKey): key is LimitKey {
-  return (
-    key.startsWith('quotas.') &&
-    key !== 'quotas.warningShare' &&
-    key !== 'quotas.databaseWarningShare'
-  );
-}
-
-/** The limit that the service sheet of `key` gives, null when quota-limits.json holds none. */
-function sheetValue(key: LimitKey): number | null {
-  return Object.entries(quotaLimits).find(([name]) => name === key)?.[1] ?? null;
+  return Object.hasOwn(quotaLimits, key);
 }
 
 // The share of the capacity that the database is brought to, and the bytes of a megabyte,
@@ -166,7 +156,7 @@ export async function everyQuotaLimitEntered(db: Database): Promise<void> {
   const registry = await listRegistry(db, EVERY_LOT);
   for (const { key, setting } of registry) {
     if (isLimitKey(key) && setting?.value === null) {
-      await setOwnerParam(db, key, present(sheetValue(key), `the sheet value of ${key}`));
+      await setOwnerParam(db, key, quotaLimits[key]);
     }
   }
 }
