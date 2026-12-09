@@ -90,7 +90,7 @@ describe('the forecast of a tracked case', () => {
       ['Thu 19 Nov 2026, 17:30', 'No forecast'],
       [
         'Fri 20 Nov 2026, 09:15',
-        'General trendpossible, decreaseAnnounced gap −0.401 valid caseProfile confidence Low',
+        'General trendpossible, decreaseAnnounced gap −0.4011 valid casesProfile confidence Low',
       ],
       [
         'Sat 21 Nov 2026, 09:15',

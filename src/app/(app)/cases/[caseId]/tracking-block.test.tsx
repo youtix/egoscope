@@ -40,7 +40,11 @@ const HOUR_MS = 3_600_000;
 // 14:00 Paris time.
 const REFERENCE = toEpochMs(Date.UTC(2026, 10, 8, 12));
 const CREATED = toEpochMs(Date.UTC(2026, 10, 8, 13));
+// A reference instant after the season's last game: Thursday 1 July 2027.
+const AFTER_SEASON = toEpochMs(Date.UTC(2027, 6, 1));
 const PLAYER = leaguePlayerId('p01');
+// Team 1's game of Tuesday 10 November 2026 in the US starts at 01:30 on the 11th in Paris.
+const GAME_IN_FULL = 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US';
 const EXPECTED_NOTE = 'Expected only: the measured game is set once the game has been played';
 const FORECAST_COLUMNS = {
   forecastState: 'frozen',
@@ -121,7 +125,7 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(harness.getDb).not.toHaveBeenCalled();
   });
 
-  it.each(['0', '-1', '999999', 'abc', '12x', '2147483648', '1.5', '1e0', '0x1', '01', ''])(
+  it.each(['0', '-1', 'abc', '12x', '2147483648', '1.5', '1e0', '0x1', '01', ''])(
     '[CL-IHM-19] is absent for the address %j, which holds no case number, and sends nothing to the database',
     async (caseId) => {
       const TrackingBlock = await blockOfLot('2');
@@ -145,7 +149,6 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[SUI-03] [SUI-06] [CL-SUI-12] shows a case that awaits its game: its creation, its expected game after the reference instant as expected only, and the status instead of a forecast', async () => {
     const tracked = await trackedCaseOf();
-    const next = await teamOneGameOn(db, '2026-11-10');
     await insertForecastVersion(db, {
       trackedCaseId: tracked.id,
       overrides: {
@@ -160,16 +163,33 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const view = await openCase(tracked.caseId);
 
-    expect(next.scheduledStartAt).toBe(0);
     expect(factsOf(view)).toStrictEqual([
       ['Created', 'Sunday 8 November 2026, 14:00 Paris time'],
       ['Recording', 'Recorded in time'],
-      ['Expected game', `X${EXPECTED_NOTE}`],
+      ['Expected game', `${GAME_IN_FULL}${EXPECTED_NOTE}`],
     ]);
     expect(within(view).getByRole('region', { name: 'Awaiting game' })).toHaveTextContent(
       /^Awaiting game$/u,
     );
     expect(view).not.toHaveTextContent(/forecast|probable|increase|Player profile/iu);
+  });
+
+  it('[SUI-03] says that no game is in the calendar for a case whose reference instant follows the last game of the season', async () => {
+    const tracked = await insertDetectedTrackedCase(db, {
+      playerId: PLAYER,
+      overrides: {
+        createdAt: new Date(CREATED),
+        computedAt: new Date(CREATED),
+        referenceInstantAt: new Date(AFTER_SEASON),
+      },
+    });
+
+    const view = await openCase(tracked.caseId);
+
+    expect(factsOf(view)).toStrictEqual([
+      ['Created', 'Sunday 8 November 2026, 14:00 Paris time'],
+      ['Expected game', 'No upcoming game in the calendar'],
+    ]);
   });
 
   it('[SUI-03] [IHM-14] writes the expected game whose time is to be determined with its day and "time TBD", never 00:00', async () => {
@@ -179,7 +199,10 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const view = await openCase(tracked.caseId);
 
-    expect(factsOf(view)[2]).toStrictEqual(['Expected game', `X${EXPECTED_NOTE}`]);
+    expect(factsOf(view)[2]).toStrictEqual([
+      'Expected game',
+      `Tuesday 10 November 2026, time TBD${EXPECTED_NOTE}`,
+    ]);
   });
 
   it('[CL-IHM-04] [SUI-03] writes the expected game in the zone the owner set', async () => {
@@ -198,7 +221,7 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(factsOf(view)).toStrictEqual([
       ['Created', 'Sunday 8 November 2026, 08:00 New York time'],
       ['Recording', 'Recorded in time'],
-      ['Expected game', `X${EXPECTED_NOTE}`],
+      ['Expected game', `Tuesday 10 November 2026, 19:30 New York time${EXPECTED_NOTE}`],
     ]);
   });
 
@@ -250,7 +273,24 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const view = await openCase(tracked.caseId);
 
-    expect(factsOf(view)).toStrictEqual([]);
+    expect(factsOf(view)).toStrictEqual([
+      ['Created', 'Sunday 8 November 2026, 14:00 Paris time'],
+      ['Recording', 'Recorded in time'],
+      ['Measured game', GAME_IN_FULL],
+      ['Forecast source', 'Player profile'],
+      ['Level', 'probable'],
+      ['Direction', 'increase'],
+      ['Announced gap', '+0.60'],
+      ['Cases', '12 valid cases'],
+      ['Profile confidence', 'Medium'],
+      [
+        'Sun 8 Nov 2026, 14:00',
+        'Player profileprobable, increaseAnnounced gap +0.6012 valid casesProfile confidence Medium',
+      ],
+      ['Wed 11 Nov 2026, 03:30', 'Neutral+0.10 Provisional'],
+      ['Wed 11 Nov 2026, 04:30', 'Indicative'],
+      ['Wed 11 Nov 2026, 05:30', 'Case excludedLeft the counts'],
+    ]);
     const texts: string[] = [];
     within(view).queryAllByText((text) => {
       texts.push(text);

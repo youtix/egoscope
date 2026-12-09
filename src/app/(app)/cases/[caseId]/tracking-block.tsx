@@ -47,18 +47,15 @@ async function tipOffsOf(
   tracked: TrackedCase,
 ): Promise<Readonly<{ expected: TipOff | null; measured: TipOff | null }>> {
   const known = [tracked.expectedGame, tracked.measuredGame].filter((game) => game !== null);
-  const rows =
-    known.length === 0
-      ? []
-      : await db
-          .select({ id: games.id, isStartTimeTbd: games.isStartTimeTbd })
-          .from(games)
-          .where(
-            inArray(
-              games.id,
-              known.map(({ gameId }) => gameId),
-            ),
-          );
+  const rows = await db
+    .select({ id: games.id, isStartTimeTbd: games.isStartTimeTbd })
+    .from(games)
+    .where(
+      inArray(
+        games.id,
+        known.map(({ gameId }) => gameId),
+      ),
+    );
   const toBeDetermined = new Set(rows.filter((row) => row.isStartTimeTbd).map(({ id }) => id));
   const tipOffOf = (game: TrackedCase['expectedGame']): TipOff | null =>
     game === null
