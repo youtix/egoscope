@@ -462,7 +462,11 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       error: { kind: 'changed_elsewhere', current },
     });
     expect(await typeOf(PROPOSAL)).toStrictEqual(current);
-    expect(await writtenFor(PROPOSAL)).toStrictEqual({ ...NOTHING_WRITTEN, sources: [] });
+    expect(await writtenFor(PROPOSAL)).toStrictEqual({
+      ...NOTHING_WRITTEN,
+      journal: [{ messageKey: 'type_proposal_saved' }],
+      sources: [],
+    });
   });
 
   it('[TAX-12] counts as missing an element that the owner saved blank, which the proposal stores empty', async () => {
