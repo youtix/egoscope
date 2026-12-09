@@ -108,7 +108,13 @@ describe(
     });
 
     it('[CL-SUI-05] counts the period of a type withdrawn since', async () => {
-      await insertEventType(db, { id: 'old-storm', name: 'Old storm', status: 'withdrawn' });
+      await insertEventType(db, {
+        id: 'old-storm',
+        name: 'Old storm',
+        status: 'withdrawn',
+        withdrawalReasonKind: 'entered',
+        withdrawalReason: 'Too close to another type.',
+      });
       await addPeriod(AT - HOUR_MS, { eventTypeId: 'old-storm' });
 
       expect(

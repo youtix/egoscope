@@ -5,6 +5,7 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
+  insertEventType,
   insertPlayer,
   leaguePlayerId,
   MEDIA_STORM,
@@ -73,6 +74,7 @@ describe(
       const restoreClock = installFakeClock(fixedClock(AT));
       await insertPlayer(db);
       await insertPlayer(db, { source: 'p02' });
+      await insertEventType(db);
       await insertCalendarType(db);
       return async () => {
         restoreClock();
@@ -138,7 +140,7 @@ describe(
     it('[CL-SUI-05] reads the status of the instant, not the current one, nor the latest entry whatever its instant', async () => {
       const caseId = await addCase({
         status: 'not_measurable',
-        statusReason: 'insufficient_baseline',
+        statusReason: 'season_not_covered',
       });
       await addEntry(caseId, toEpochMs(AT - 3 * HOUR_MS), NOT_PLAYED);
       await addEntry(caseId, toEpochMs(AT - 2 * HOUR_MS), PENDING);
