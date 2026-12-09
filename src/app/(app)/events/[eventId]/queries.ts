@@ -40,16 +40,25 @@ type TeamName = Readonly<{ location: string; name: string }>;
 /** The side of the player's team in a game, and the other team (STA-26). */
 type Opponent = Readonly<{ venue: 'home' | 'away'; team: TeamName }>;
 
+/** The two teams of a game, as they were named its season (CL-VUE-15). */
+export type GameTeams = Readonly<{ home: TeamName; away: TeamName }>;
+
 /**
- * The game of a calendar-derived event (CL-IHM-21, CL-VUE-15): its start, the opponent of
- * the player's team with its side, unless the stored schedule no longer places him in that
- * game, and for a former-team event the day of his last game for that team before it.
+ * The game of a calendar-derived event (CL-IHM-21, CL-VUE-15): its start; either the
+ * opponent of the player's team with its side, when the stored schedule places him in
+ * that game, or, when it no longer does, its two teams without a side, which are his to
+ * give and the schedule no longer gives; never both. A team that the schedule does not
+ * name yet gives neither. For a former-team event, the day of his last game for that team
+ * before it.
  */
 export type DerivedGame = Readonly<{
   tipOff: TipOff;
-  opponent: Opponent | null;
   lastGameForOpponentOn: IsoDate | null;
-}>;
+}> &
+  (
+    | Readonly<{ opponent: Opponent; teams: null }>
+    | Readonly<{ opponent: null; teams: GameTeams | null }>
+  );
 
 // A game starts strictly after this much less than its start.
 const JUST_BEFORE_MS = 1;
@@ -129,11 +138,39 @@ async function lastGameFor(
   return last === undefined ? null : toIsoDate(last.on);
 }
 
+/** The name of the stored team `teamId` the season `season`; a team without one is a bug. */
+async function nameOf(db: Database, season: string, teamId: number): Promise<TeamName> {
+  const [team] = await db
+    .select({ location: teamSeasons.location, name: teamSeasons.name })
+    .from(teamSeasons)
+    .where(and(eq(teamSeasons.teamId, teamId), eq(teamSeasons.season, season)));
+  if (team === undefined) {
+    throw new Error('A stored game names a team that has no name that season.');
+  }
+  return team;
+}
+
+/**
+ * The two teams of a game that his team games no longer place him in, under their names
+ * that season; none when the schedule does not name one of them yet (CL-VUE-15).
+ */
+async function teamsOf(db: Database, game: typeof games.$inferSelect): Promise<GameTeams | null> {
+  const { homeTeamId, awayTeamId } = game;
+  if (homeTeamId === null || awayTeamId === null) {
+    return null;
+  }
+  return {
+    home: await nameOf(db, game.season, homeTeamId),
+    away: await nameOf(db, game.season, awayTeamId),
+  };
+}
+
 /**
  * The game of a calendar-derived event, which stands for its sources (CL-IHM-21,
  * CL-VUE-15): its start; the player's team in it, as his team games give it whether he
  * played it or not, and so its side and its opponent under the opponent's name that
- * season; and, for `former_team`, the day of his last game for the opponent before it.
+ * season, or, when they no longer place him in it, its two teams without a side; and, for
+ * `former_team`, the day of his last game for the opponent before it.
  */
 export async function derivedGame(
   db: Database,
@@ -150,21 +187,18 @@ export async function derivedGame(
   // expected game would pass over a game he did not play, whose opponent the page still names.
   const [his] = await gameLog(db, event.playerId, toEpochMs(startAt - JUST_BEFORE_MS));
   const teamId = his?.game.id === game.id ? his.teamId : null;
+  if (teamId === null) {
+    return { tipOff, opponent: null, teams: await teamsOf(db, game), lastGameForOpponentOn: null };
+  }
   const venue = teamId === game.homeTeamId ? 'home' : 'away';
   const opponentId = venue === 'home' ? game.awayTeamId : game.homeTeamId;
-  if (teamId === null || opponentId === null) {
-    return { tipOff, opponent: null, lastGameForOpponentOn: null };
-  }
-  const [team] = await db
-    .select({ location: teamSeasons.location, name: teamSeasons.name })
-    .from(teamSeasons)
-    .where(and(eq(teamSeasons.teamId, opponentId), eq(teamSeasons.season, game.season)));
-  if (team === undefined) {
-    throw new Error('A stored game names a team that has no name that season.');
+  if (opponentId === null) {
+    return { tipOff, opponent: null, teams: null, lastGameForOpponentOn: null };
   }
   return {
     tipOff,
-    opponent: { venue, team },
+    opponent: { venue, team: await nameOf(db, game.season, opponentId) },
+    teams: null,
     lastGameForOpponentOn:
       derivation === 'former_team'
         ? await lastGameFor(db, {
