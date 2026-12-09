@@ -133,13 +133,16 @@ describe('builtStrings', { timeout: SCAN_TIMEOUT_MS }, () => {
     expect(builtStrings(ROOT)).toStrictEqual(BUILT_STRINGS.map(([text]) => text));
   });
 
-  it('finds a template with a substitution and a path.join of three strings, in their order', () => {
+  it('finds a template with a substitution and a path.join of three strings, in their order, and no other call', () => {
     const root = treeWith({
       'vitest.config.ts': [
         "import './scripts/setup.ts';",
         'const plain = `scripts/whole.ts`;',
         "const kept = path.join('scripts/whole.ts');",
         "const parts = path.join(import.meta.dirname, 'scripts', 'built.ts');",
+        // Other calls of several arguments, which build no path.
+        "const from = path.relative(import.meta.dirname, 'scripts');",
+        "const settled = loader.resolve('scripts', 'built.ts');",
         '',
       ].join('\n'),
       'scripts/setup.ts':

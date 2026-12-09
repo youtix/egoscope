@@ -397,6 +397,7 @@ describe('setupImports', () => {
       'scripts/route-shells.ts',
       'scripts/signal-relay.ts',
       'scripts/vitest-shard.ts',
+      'scripts/vitest-skip-guard.ts',
       'stryker.config.ts',
       'tsconfig.json',
       'vitest.config.ts',
