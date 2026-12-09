@@ -51,8 +51,21 @@ export { classificationChain } from './classification-chain';
 // owner-actions.ts: classifyManually, requestReclassification, rescue, markNotSameFact, moveReferenceDateEarlier, liftDatingToVerify
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
-// runs.ts: purgeExpiredRuns, addRunCounters
-// queries.ts: notRelevant, runs, qualityIndicators, dismissalRateByBand, articleFate, exposure, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
+// runs.ts: purgeExpiredRuns, addRunCounters and runs, the detection journal; qualityIndicators sits
+// in quality-indicators.ts and dismissalRateByBand in confidence-bands.ts, split from runs.ts for its size
+export { addRunCounters, purgeExpiredRuns, runs } from './runs';
+export type {
+  DetectionCounterDelta,
+  DetectionCounters,
+  DetectionJournalEntry,
+  DetectionJournalFilter,
+  DetectionPeriod,
+} from './runs';
+export { dismissalRateByBand } from './confidence-bands';
+export type { BandDismissals, ConfidenceBand } from './confidence-bands';
+export { qualityIndicators } from './quality-indicators';
+export type { DismissalCount, ModelIndicators } from './quality-indicators';
+// queries.ts: notRelevant, articleFate, exposure, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
 // instructions sits in queries.ts, detectedEvents and detectedEventDetail in
 // detected-events.ts, articleFate and notRelevant in article-fate.ts, split for their size
 export { instructions } from './queries';
