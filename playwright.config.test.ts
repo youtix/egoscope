@@ -397,13 +397,14 @@ describe('playwright.config.ts', () => {
     });
   });
 
-  it('writes the report and the results of the failed tests under reports/, which no tool reads', async () => {
+  it('writes the report and the results of the failed tests under reports/, which no tool reads, and lists each test, in CI after the annotations', async () => {
+    const html = ['html', { open: 'never', outputFolder: 'reports/e2e/report' }];
     const { outputDir, reporter } = await loadConfig();
+    vi.stubEnv('CI', 'true');
+    const ci = await loadConfig();
 
-    expect({ outputDir, reporter }).toStrictEqual({
-      outputDir: 'reports/e2e/results',
-      reporter: [['list'], ['html', { open: 'never', outputFolder: 'reports/e2e/report' }]],
-    });
+    expect([outputDir, reporter]).toStrictEqual(['reports/e2e/results', [['list'], html]]);
+    expect(ci.reporter).toStrictEqual([['github'], ['list'], html]);
   });
 });
 

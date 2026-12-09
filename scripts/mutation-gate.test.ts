@@ -30,6 +30,13 @@ const REPOSITORY = 'example-owner/example-repository';
 // The one request that a push makes: the newest successful push run of main.
 const RUNS_REQUEST = `api repos/${REPOSITORY}/actions/workflows/mutation.yml/runs?branch=main&event=push&status=success&exclude_pull_requests=true&per_page=1`;
 const STRYKER = 'test:mutation --force';
+const STATS_ENGINE = 'src/lib/stats-engine/';
+const AI_EXCHANGE = 'src/lib/ai-exchange/';
+const BOTH = `${STATS_ENGINE} and ${AI_EXCHANGE}`;
+// What the stand-in prints for a run of the mutants of one half of the pure core, or of both.
+const STATS_ENGINE_RUN = `${STRYKER} --mutate src/lib/stats-engine/**/*.ts,!src/lib/stats-engine/**/*.test.ts`;
+const AI_EXCHANGE_RUN = `${STRYKER} --mutate src/lib/ai-exchange/**/*.ts,!src/lib/ai-exchange/**/*.test.ts`;
+const BOTH_RUN = `${STRYKER} --mutate src/lib/stats-engine/**/*.ts,src/lib/ai-exchange/**/*.ts,!src/lib/stats-engine/**/*.test.ts,!src/lib/ai-exchange/**/*.test.ts`;
 const EXECUTABLE = 0o755;
 const LOCAL_BASE = 'Mutation tests: compared with where HEAD left origin/main.';
 const NOTHING = 'Mutation tests: nothing in their scope differs, so they do not run.';
@@ -139,6 +146,10 @@ function withoutGh(): void {
 const runOn = (sha: string): string =>
   `{"total_count":1,"workflow_runs":[{"id":1,"head_sha":${JSON.stringify(sha)}}]}`;
 
+/** The line that announces a run from scratch of the mutants of `halves`, because `why`. */
+const fromScratch = (halves: string, why: string): string =>
+  `Mutation tests from scratch of ${halves}, because ${why}.`;
+
 const lastSuccess = (sha: string): string =>
   `Mutation tests: compared with ${sha}, the last commit of main on which the mutation workflow succeeded.`;
 
@@ -160,23 +171,20 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
   describe('without an event, as `bun run gate` runs it', () => {
     it.each([
-      'src/lib/ai-exchange/text-rules.test.ts',
-      'src/lib/stats-engine/performance/game-score.ts',
-      'bun.lock',
-      'stryker.config.ts',
-      'vitest.config.ts',
-      'tsconfig.json',
+      ['src/lib/ai-exchange/text-rules.test.ts', AI_EXCHANGE, AI_EXCHANGE_RUN],
+      ['src/lib/stats-engine/performance/game-score.ts', STATS_ENGINE, STATS_ENGINE_RUN],
+      ['bun.lock', BOTH, BOTH_RUN],
+      ['stryker.config.ts', BOTH, BOTH_RUN],
+      ['vitest.stryker.config.ts', BOTH, BOTH_RUN],
+      ['vitest.config.ts', BOTH, BOTH_RUN],
+      ['tsconfig.json', BOTH, BOTH_RUN],
     ])(
-      'runs the mutation tests from scratch after a change to %s, which an earlier result may not account for',
-      (file) => {
+      'runs the mutation tests from scratch after a change to %s, which an earlier result may not account for, on the mutants of %s alone',
+      (file, halves, run) => {
         const root = repositoryWith();
         write(root, { [file]: 'changed\n' });
 
-        expect(gateLines(root)).toStrictEqual([
-          LOCAL_BASE,
-          `Mutation tests from scratch, because of ${file}.`,
-          STRYKER,
-        ]);
+        expect(gateLines(root)).toStrictEqual([LOCAL_BASE, fromScratch(halves, `of ${file}`), run]);
       },
     );
 
@@ -188,8 +196,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       // git lists the changes in the order of their paths.
       expect(gateLines(root)).toStrictEqual([
         LOCAL_BASE,
-        `Mutation tests from scratch, because of ${CORE_TEST}, ${CORE_FILE}.`,
-        STRYKER,
+        fromScratch(BOTH, `of ${CORE_TEST}, ${CORE_FILE}`),
+        BOTH_RUN,
       ]);
     });
 
@@ -210,8 +218,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       // The modified test first, then the new fixture, which git does not track yet.
       expect(gateLines(root)).toStrictEqual([
         LOCAL_BASE,
-        `Mutation tests from scratch, because of ${CORE_TEST}, data/fixtures/ai-exchange/new.json.`,
-        STRYKER,
+        fromScratch(AI_EXCHANGE, `of ${CORE_TEST}, data/fixtures/ai-exchange/new.json`),
+        AI_EXCHANGE_RUN,
       ]);
     });
 
@@ -224,8 +232,25 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
       expect(gateLines(root)).toStrictEqual([
         LOCAL_BASE,
-        'Mutation tests from scratch, because of data/fixtures/ai-exchange/kept.json.',
-        STRYKER,
+        fromScratch(AI_EXCHANGE, 'of data/fixtures/ai-exchange/kept.json'),
+        AI_EXCHANGE_RUN,
+      ]);
+    });
+
+    it('runs the mutants of both halves after a change to a fixture that a test of each half imports', () => {
+      const shared = 'data/fixtures/shared/teams.json';
+      const root = repositoryWith({
+        'src/lib/stats-engine/score.test.ts':
+          "import teams from '@data/fixtures/shared/teams.json';\n",
+        [CORE_TEST]: "import teams from '@data/fixtures/shared/teams.json';\n",
+        [shared]: '{}\n',
+      });
+      write(root, { [shared]: '{ "changed": true }\n' });
+
+      expect(gateLines(root)).toStrictEqual([
+        LOCAL_BASE,
+        fromScratch(BOTH, `of ${shared}`),
+        BOTH_RUN,
       ]);
     });
 
@@ -249,8 +274,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
       expect(gateLines(root)).toStrictEqual([
         LOCAL_BASE,
-        'Mutation tests from scratch, because of scripts/ignored-folders.ts.',
-        STRYKER,
+        fromScratch(BOTH, 'of scripts/ignored-folders.ts'),
+        BOTH_RUN,
       ]);
     });
 
@@ -278,8 +303,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
         expect(gateLines(root)).toStrictEqual([
           LOCAL_BASE,
-          `Mutation tests from scratch, because of ${named}.`,
-          STRYKER,
+          fromScratch(BOTH, `of ${named}`),
+          BOTH_RUN,
         ]);
       },
     );
@@ -294,8 +319,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
       expect(gateLines(root)).toStrictEqual([
         LOCAL_BASE,
-        'Mutation tests from scratch, because of vitest.network-guard.ts.',
-        STRYKER,
+        fromScratch(BOTH, 'of vitest.network-guard.ts'),
+        BOTH_RUN,
       ]);
     });
 
@@ -321,8 +346,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
       expect(gateLines(root, ['--event', 'pull_request'])).toStrictEqual([
         'Mutation tests: compared with HEAD^1, the base branch of the pull request.',
-        `Mutation tests from scratch, because of ${CORE_FILE}.`,
-        STRYKER,
+        fromScratch(STATS_ENGINE, `of ${CORE_FILE}`),
+        STATS_ENGINE_RUN,
       ]);
       expect(calls()).toStrictEqual([]);
     });
@@ -340,8 +365,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
         lastSuccess(success),
-        `Mutation tests from scratch, because of ${CORE_FILE}.`,
-        STRYKER,
+        fromScratch(STATS_ENGINE, `of ${CORE_FILE}`),
+        STATS_ENGINE_RUN,
       ]);
       expect(calls()).toStrictEqual([RUNS_REQUEST]);
     });
@@ -363,8 +388,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
         lastSuccess(success),
-        `Mutation tests from scratch, because of ${CORE_FILE}.`,
-        'test:mutation token= other=kept --force',
+        fromScratch(STATS_ENGINE, `of ${CORE_FILE}`),
+        'test:mutation token= other=kept --force --mutate src/lib/stats-engine/**/*.ts,!src/lib/stats-engine/**/*.test.ts',
       ]);
       expect(calls()).toStrictEqual([RUNS_REQUEST]);
     });
@@ -418,8 +443,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       standInGh(answer, exitCode);
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
-        `Mutation tests from scratch, because ${reason}.`,
-        STRYKER,
+        fromScratch(BOTH, reason),
+        BOTH_RUN,
       ]);
     });
 
@@ -428,8 +453,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       withoutGh();
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
-        'Mutation tests from scratch, because the GitHub CLI could not start (Executable not found in $PATH: "gh").',
-        STRYKER,
+        fromScratch(BOTH, 'the GitHub CLI could not start (Executable not found in $PATH: "gh")'),
+        BOTH_RUN,
       ]);
     });
 
@@ -444,8 +469,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       standInGh(runOn(sha));
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
-        'Mutation tests from scratch, because the last successful run of the mutation workflow names no valid commit.',
-        STRYKER,
+        fromScratch(BOTH, 'the last successful run of the mutation workflow names no valid commit'),
+        BOTH_RUN,
       ]);
     });
 
@@ -455,8 +480,11 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       standInGh(runOn(absent));
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
-        `Mutation tests from scratch, because ${absent}, the last commit of main on which the mutation workflow succeeded, is not in the checkout.`,
-        STRYKER,
+        fromScratch(
+          BOTH,
+          `${absent}, the last commit of main on which the mutation workflow succeeded, is not in the checkout`,
+        ),
+        BOTH_RUN,
       ]);
     });
 
@@ -466,8 +494,11 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       standInGh(runOn(elsewhere));
 
       expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
-        `Mutation tests from scratch, because ${elsewhere}, the last commit of main on which the mutation workflow succeeded, is not an ancestor of HEAD.`,
-        STRYKER,
+        fromScratch(
+          BOTH,
+          `${elsewhere}, the last commit of main on which the mutation workflow succeeded, is not an ancestor of HEAD`,
+        ),
+        BOTH_RUN,
       ]);
     });
 
@@ -479,8 +510,11 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
         const calls = standInGh(runOn('0'.repeat(40)));
 
         expect(gateLines(root, ['--event', 'push'])).toStrictEqual([
-          'Mutation tests from scratch, because GITHUB_REPOSITORY is unset, so the runs of the mutation workflow cannot be listed.',
-          STRYKER,
+          fromScratch(
+            BOTH,
+            'GITHUB_REPOSITORY is unset, so the runs of the mutation workflow cannot be listed',
+          ),
+          BOTH_RUN,
         ]);
         expect(calls()).toStrictEqual([]);
       },
@@ -506,7 +540,7 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
 
     expect(gate(root)).toMatchObject({
       status: 3,
-      lines: [LOCAL_BASE, `Mutation tests from scratch, because of ${CORE_FILE}.`],
+      lines: [LOCAL_BASE, fromScratch(STATS_ENGINE, `of ${CORE_FILE}`)],
     });
   });
 
@@ -514,8 +548,8 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
     const root = repositoryWith();
 
     expect(gateLines(root, ['--event', event])).toStrictEqual([
-      `Mutation tests from scratch, because the "${event}" event has no base to compare with.`,
-      STRYKER,
+      fromScratch(BOTH, `the "${event}" event has no base to compare with`),
+      BOTH_RUN,
     ]);
   });
 

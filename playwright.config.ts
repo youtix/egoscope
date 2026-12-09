@@ -44,8 +44,11 @@ export default defineConfig<SessionOptions>({
   // The report, its trace viewer included, and the traces and screenshots of the
   // failed tests go under reports/, which no tool reads, like every other report.
   outputDir: 'reports/e2e/results',
+  // The list reporter prints each test with its duration, in CI after the github one,
+  // which annotates the failures.
   reporter: [
-    [isCi ? 'github' : 'list'],
+    ...(isCi ? [['github'] as const] : []),
+    ['list'],
     ['html', { open: 'never', outputFolder: 'reports/e2e/report' }],
   ],
   use: {

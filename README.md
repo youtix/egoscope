@@ -127,10 +127,12 @@ e2e/                     End-to-end specs and their fixtures, run by Playwright.
 
 ## Quality gate
 
-Every pull request runs the CI workflow, whose ordinary checks (lint, actionlint, typecheck, test,
-coverage, migrations and build) all feed one final job, `ci-ok`, which passes only when each of them
-succeeded: the unit tests run on three runners, and `coverage` judges the thresholds on their merged
-reports. A concern with its own triggers, permissions or runtime gets its own workflow instead:
+Every pull request runs the CI workflow, whose ordinary checks all feed one final job, `ci-ok`,
+which passes only when each of them succeeded: the `lint` job runs Prettier, ESLint with markdownlint
+and the structure check, knip and actionlint; `typecheck-migrations-build` runs the type check, the
+migration check and the production build; the unit tests run on three runners, and `coverage` judges
+the thresholds on their merged reports. Each check of a job is a step of its own, which runs whatever
+the other checks of the job found and fails the job when it fails. A concern with its own triggers, permissions or runtime gets its own workflow instead:
 end-to-end tests, mutation testing, requirement traceability and security scanning, with
 the final jobs `e2e`, `mutation`, `trace` and `security`. Such a final job always starts and always
 reports a result, even when nothing relevant changed: no path filter ever skips it. `ci-ok` and

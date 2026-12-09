@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { z } from 'zod';
 
 const SCRIPT = path.join(import.meta.dirname, 'ci-ok.sh');
 const WORKFLOW = path.join(import.meta.dirname, '../.github/workflows/ci.yml');
@@ -132,5 +133,75 @@ describe('ci-ok', { timeout: TIMEOUT_MS }, () => {
         trace: { needs: expect.arrayContaining(['pr-title']) as unknown },
       },
     });
+  });
+});
+
+// The condition of a check step that needs the setup: it runs whenever the setup
+// succeeded, whatever the other checks of its job did, unless the run was cancelled.
+const AFTER_SETUP = `\${{ !cancelled() && steps.setup.outcome == 'success' }}`;
+const CHECKOUT = expect.stringMatching(/^actions\/checkout@[0-9a-f]{40}$/u) as unknown;
+const SETUP = './.github/actions/setup-project';
+// What a step of ci.yml runs and when; its other keys, such as its name, are left aside.
+const STEP = z.object({
+  id: z.string().optional(),
+  uses: z.string().optional(),
+  if: z.string().optional(),
+  run: z.string().optional(),
+});
+const JOB = z.object({ needs: z.unknown(), steps: z.array(STEP) });
+const CI_JOBS = z.object({ jobs: z.record(z.string(), JOB) });
+
+/** The jobs of ci.yml, in their order, with the keys of their steps that STEP reads. */
+function ciJobs(): z.infer<typeof CI_JOBS>['jobs'] {
+  const workflow: unknown = parse(readFileSync(WORKFLOW, 'utf8'));
+  return CI_JOBS.parse(workflow).jobs;
+}
+
+describe('the jobs of ci.yml', () => {
+  it('are lint, typecheck-migrations-build, the test shards and coverage, every one of which ci-ok needs', () => {
+    const jobs = ciJobs();
+
+    expect(Object.keys(jobs)).toStrictEqual([
+      'lint',
+      'typecheck-migrations-build',
+      'test',
+      'coverage',
+      'ci-ok',
+    ]);
+    expect(jobs['ci-ok']?.needs).toStrictEqual([
+      'lint',
+      'typecheck-migrations-build',
+      'test',
+      'coverage',
+    ]);
+  });
+
+  it('run in lint Prettier, ESLint, knip and actionlint, each whatever the others found, actionlint after the checkout alone', () => {
+    expect(ciJobs()['lint']?.steps).toStrictEqual([
+      { id: 'checkout', uses: CHECKOUT },
+      { id: 'setup', uses: SETUP },
+      { if: AFTER_SETUP, run: 'bun run format:check' },
+      { if: AFTER_SETUP, run: 'bun run lint' },
+      { if: AFTER_SETUP, run: 'bun run knip' },
+      {
+        id: 'actionlint',
+        if: `\${{ !cancelled() && steps.checkout.outcome == 'success' }}`,
+        run: expect.stringContaining('sha256sum --check --strict') as unknown,
+      },
+      {
+        if: `\${{ !cancelled() && steps.actionlint.outcome == 'success' }}`,
+        run: '"$RUNNER_TEMP/actionlint" -color',
+      },
+    ]);
+  });
+
+  it('run in typecheck-migrations-build the type check, the migrations and the build, each whatever the others found', () => {
+    expect(ciJobs()['typecheck-migrations-build']?.steps).toStrictEqual([
+      { uses: CHECKOUT },
+      { id: 'setup', uses: SETUP },
+      { if: AFTER_SETUP, run: 'bun run typecheck' },
+      { if: AFTER_SETUP, run: 'bun run db:check' },
+      { if: AFTER_SETUP, run: 'bun run build' },
+    ]);
   });
 });

@@ -3,13 +3,14 @@
 # every one. The workflow always starts, with no path filter, and its final job,
 # `mutation`, always reports a result, because `main` requires it by name. The job
 # that runs Stryker finishes at once when nothing in the mutation scope
-# (scripts/mutation-scope.ts) differs from its base, and otherwise tests every mutant
-# afresh: it keeps no result of an earlier run, which Stryker's incremental mode would
-# reuse after a change that it cannot see. The base of a pull request is the base
-# branch of its merge commit; the base of a push to main is the last commit of main on
-# which this workflow succeeded, since GitHub replaces the pending runs of main when
-# several merges land at once, and a replaced run tests nothing. Without such a commit,
-# the job tests every mutant (scripts/mutation-gate.ts, scripts/mutation-base.ts).
+# (scripts/mutation-scope.ts) differs from its base, and otherwise tests afresh every
+# mutant of each half of the pure core that the change reaches, one module or both: it
+# keeps no result of an earlier run, which Stryker's incremental mode would reuse after a
+# change that it cannot see. The base of a pull request is the base branch of its merge
+# commit; the base of a push to main is the last commit of main on which this workflow
+# succeeded, since GitHub replaces the pending runs of main when several merges land at
+# once, and a replaced run tests nothing. Without such a commit, the job tests every
+# mutant of both halves (scripts/mutation-gate.ts, scripts/mutation-base.ts).
 name: Mutation
 
 on:

@@ -3,11 +3,13 @@
  * read from the imports of the head being tested, the working tree that the mutation
  * gate runs in (mutation-gate.ts), never from a hand-written list:
  *
- * - pureCoreImports: the files that a file of the pure core, a test included, imports,
- *   which are the fixtures of data/ that its tests import as `@data/...`;
+ * - pureCoreImports: the files outside a half of the pure core, one of its modules, that a
+ *   file of that half, a test included, imports, which are the fixtures of data/ that its
+ *   tests import as `@data/...`;
  * - setupImports: the files that the configurations of the mutation run
  *   (MUTATION_CONFIGURATIONS) import or name, directly or through another local file;
- * - setupNamesAmong: the changed paths that a string of the setup names, a file there or not.
+ * - setupNamesAmong: the changed paths that a string of the setup names, a file there or not;
+ * - scopeImports: all of these, as the mutation scope reads them (mutation-scope.ts).
  *
  * Files are parsed with the TypeScript compiler, so a comment that names a file imports
  * nothing. Only static imports and re-exports are read (`import x from`, `import '…'`,
@@ -49,7 +51,9 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { isInPureCore, MUTATION_CONFIGURATIONS, PURE_CORE_MODULES } from './mutation-scope';
+import { MUTATION_CONFIGURATIONS, PURE_CORE_MODULES } from './mutation-scope';
+
+import type { ScopeImports } from './mutation-scope';
 
 /** The prefixes that tsconfig.json maps (`paths`), and the folders that they stand for. */
 export const PATH_ALIASES: ReadonlyMap<string, string> = new Map([
@@ -244,11 +248,14 @@ export function pureCoreFiles(root: string): readonly string[] {
 }
 
 /**
- * The files outside the pure core that a file of the pure core under `root` imports,
- * directly or not: the fixtures of data/ that its tests read, repository-relative.
+ * The files outside `half`, a folder of PURE_CORE_MODULES, that a file of `half` under
+ * `root` imports, directly or not: the fixtures of data/ that its tests read,
+ * repository-relative. A file of the other half that it imports counts too, which the
+ * premise of the halves refuses (mutation-halves.test.ts).
  */
-export function pureCoreImports(root: string): readonly string[] {
-  return closure(root, pureCoreFiles(root), importsOf).filter((file) => !isInPureCore(file));
+export function pureCoreImports(root: string, half: string): readonly string[] {
+  const files = pureCoreFiles(root).filter((file) => file.startsWith(half));
+  return closure(root, files, importsOf).filter((file) => !file.startsWith(half));
 }
 
 /**
@@ -275,4 +282,17 @@ export function setupNamesAmong(root: string, paths: readonly string[]): readonl
     }),
   );
   return paths.filter((file) => named.has(file));
+}
+
+/**
+ * What the files under `root` reach, for the mutation scope (mutation-scope.ts): the files
+ * that the setup imports or names, with the paths among `changed` that a string of the
+ * setup names, a file there or not (setupNamesAmong), and for each half of the pure core,
+ * the files outside it that it imports (pureCoreImports).
+ */
+export function scopeImports(root: string, changed: readonly string[]): ScopeImports {
+  return {
+    setup: new Set([...setupImports(root), ...setupNamesAmong(root, changed)]),
+    halves: new Map(PURE_CORE_MODULES.map((half) => [half, new Set(pureCoreImports(root, half))])),
+  };
 }
