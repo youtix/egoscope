@@ -18,7 +18,7 @@ import {
   setupImports,
   setupNamesAmong,
 } from './mutation-imports';
-import { MUTATION_CONFIGURATIONS } from './mutation-scope';
+import { MUTATION_CONFIGURATIONS, PURE_CORE_MODULES } from './mutation-scope';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const DATA_ALIAS = '@data/';
@@ -418,7 +418,7 @@ describe('setupImports', () => {
 });
 
 describe('pureCoreImports', { timeout: TREE_TIMEOUT_MS }, () => {
-  it('finds the files outside the pure core that its .ts files import, its own files aside', () => {
+  it('finds the files outside a half of the pure core that its .ts files import, its own files aside', () => {
     const root = treeWith({
       'src/lib/ai-exchange/extract.test.ts': [
         "import comment from '@data/fixtures/ai-exchange/comment.json';",
@@ -435,30 +435,42 @@ describe('pureCoreImports', { timeout: TREE_TIMEOUT_MS }, () => {
       'data/fixtures/notes.json': '{}',
     });
 
-    expect(pureCoreImports(root)).toStrictEqual([
+    expect(pureCoreImports(root, 'src/lib/ai-exchange/')).toStrictEqual([
       'data/fixtures/ai-exchange/comment.json',
+    ]);
+    expect(pureCoreImports(root, 'src/lib/stats-engine/')).toStrictEqual([
       'data/fixtures/stats-engine/params.json',
     ]);
   });
 
   it('finds no file outside the pure core in a tree without one', () => {
-    expect(pureCoreImports(treeWith({ 'data/fixtures/f.json': '{}' }))).toStrictEqual([]);
+    const root = treeWith({ 'data/fixtures/f.json': '{}' });
+
+    expect(PURE_CORE_MODULES.map((half) => pureCoreImports(root, half))).toStrictEqual([[], []]);
   });
 
-  it('returns on this tree exactly the fixtures that the `@data/` specifiers of the pure core name', () => {
-    const named = new Set(
-      pureCoreFiles(ROOT).flatMap((file) =>
-        readsOfFile(file)
-          .specifiers.filter((specifier) => specifier.startsWith(DATA_ALIAS))
-          .map((specifier) => `data/${specifier.slice(DATA_ALIAS.length)}`),
-      ),
-    );
-    const imported = pureCoreImports(ROOT);
+  it.each([
+    ['src/lib/stats-engine/', 'data/fixtures/stats-engine/engine-params.json'],
+    ['src/lib/ai-exchange/', 'data/fixtures/ai-exchange/extract-json/comment.json'],
+  ])(
+    'returns on this tree exactly the fixtures that the `@data/` specifiers of %s name',
+    (half, fixture) => {
+      const named = new Set(
+        pureCoreFiles(ROOT)
+          .filter((file) => file.startsWith(half))
+          .flatMap((file) =>
+            readsOfFile(file)
+              .specifiers.filter((specifier) => specifier.startsWith(DATA_ALIAS))
+              .map((specifier) => `data/${specifier.slice(DATA_ALIAS.length)}`),
+          ),
+      );
+      const imported = pureCoreImports(ROOT, half);
 
-    expect(named).toContain('data/fixtures/ai-exchange/extract-json/comment.json');
-    expect(new Set(imported)).toStrictEqual(named);
-    expect(imported).toHaveLength(named.size);
-  });
+      expect(named).toContain(fixture);
+      expect(new Set(imported)).toStrictEqual(named);
+      expect(imported).toHaveLength(named.size);
+    },
+  );
 
   it('finds on this tree no other way for the pure core to read a file, which the count would miss', () => {
     const reads = pureCoreFiles(ROOT).flatMap((file) => {

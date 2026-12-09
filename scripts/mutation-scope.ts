@@ -10,21 +10,32 @@
  * the mutation tests, from scratch, when such a change differs from their base, and
  * only then, which keeps the common gate fast (scripts/mutation-gate.ts).
  *
+ * Each module is a half that is tested alone when a change reaches only that half:
+ * neither half imports the other (scripts/mutation-scope.test.ts), and Stryker runs a
+ * mutant against the tests that import its file, directly or not, and no other, so
+ * leaving out the mutants of a half that the change does not reach changes no result.
+ *
  * The fixtures and the files that the configurations of the run import or name are read
  * from the head being tested (scripts/mutation-imports.ts), never listed by
  * hand. This file imports nothing, so that Node's own loader can load it for the
  * configurations.
  */
 
-/** The folders of the pure-core modules, whose non-test files Stryker mutates. */
+/**
+ * The folders of the pure-core modules, whose non-test files Stryker mutates: the two
+ * halves of the pure core.
+ */
 export const PURE_CORE_MODULES: readonly string[] = [
   'src/lib/stats-engine/',
   'src/lib/ai-exchange/',
 ];
 
+/** The tests of the pure-core module of `folder`, at any depth. */
+const testsOf = (folder: string): string => `${folder}**/*.test.ts`;
+
 /** The tests of both pure-core modules, at any depth: the only tests run against the mutants. */
-export const PURE_CORE_TESTS: readonly string[] = PURE_CORE_MODULES.map(
-  (folder) => `${folder}**/*.test.ts`,
+export const PURE_CORE_TESTS: readonly string[] = PURE_CORE_MODULES.map((folder) =>
+  testsOf(folder),
 );
 
 /**
@@ -60,22 +71,61 @@ const NAMED_SETUP: ReadonlySet<string> = new Set([
   'tsconfig.json',
 ]);
 
-/** Says whether `path` (repository-relative) is a file of the pure core, a test included. */
-export const isInPureCore = (path: string): boolean =>
-  PURE_CORE_MODULES.some((folder) => path.startsWith(folder));
+/**
+ * The globs of the files that Stryker mutates in `halves`, folders of PURE_CORE_MODULES:
+ * their non-test files. For both halves, the `mutate` of stryker.config.ts.
+ */
+export function mutatedGlobs(halves: readonly string[]): readonly string[] {
+  return [...halves.map((half) => `${half}**/*.ts`), ...halves.map((half) => `!${testsOf(half)}`)];
+}
+
+/**
+ * What a change reaches beyond its own path, read from the head being tested
+ * (scripts/mutation-imports.ts): `setup`, the files that the configurations of the run
+ * import or name, a deleted file that a string of the setup still names included; and
+ * `halves`, for each folder of PURE_CORE_MODULES, the files outside it that its files
+ * import, the fixtures of data/ that its tests read.
+ */
+export type ScopeImports = Readonly<{
+  setup: ReadonlySet<string>;
+  halves: ReadonlyMap<string, ReadonlySet<string>>;
+}>;
+
+/**
+ * The halves of the pure core, in the order of PURE_CORE_MODULES, whose mutation tests a
+ * change to `path` (repository-relative) can change: both for a file of the setup, named
+ * or imported, since it changes how every test runs; otherwise the half that holds the
+ * file and each half that imports it, such as a fixture; none for any other file.
+ */
+function halvesReachedBy(path: string, imports: ScopeImports): readonly string[] {
+  return NAMED_SETUP.has(path) || imports.setup.has(path)
+    ? PURE_CORE_MODULES
+    : PURE_CORE_MODULES.filter(
+        (half) => path.startsWith(half) || imports.halves.get(half)?.has(path) === true,
+      );
+}
 
 /**
  * The paths among `changed` (repository-relative) whose change can change what
- * mutation testing finds: a file of the pure core, a named file of the setup, or one
- * of `imported`, the files that the pure core imports and the configurations import or
- * name, a deleted file that a string of the setup still names included
- * (scripts/mutation-imports.ts). The mutation tests run when there is one.
+ * mutation testing finds: a file of the pure core, a file of the setup, or a file that a
+ * half of the pure core imports (halvesReachedBy). The mutation tests run when there is one.
  */
 export function mutationTriggers(
   changed: readonly string[],
-  imported: ReadonlySet<string>,
+  imports: ScopeImports,
 ): readonly string[] {
-  return changed.filter(
-    (path) => isInPureCore(path) || NAMED_SETUP.has(path) || imported.has(path),
-  );
+  return changed.filter((path) => halvesReachedBy(path, imports).length > 0);
+}
+
+/**
+ * The halves of the pure core, in the order of PURE_CORE_MODULES, that a path among
+ * `changed` reaches (halvesReachedBy): the mutation tests run the mutants of these halves,
+ * and of no other.
+ */
+export function reachedHalves(
+  changed: readonly string[],
+  imports: ScopeImports,
+): readonly string[] {
+  const reached = new Set(changed.flatMap((path) => halvesReachedBy(path, imports)));
+  return PURE_CORE_MODULES.filter((half) => reached.has(half));
 }

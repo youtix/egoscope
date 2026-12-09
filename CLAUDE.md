@@ -287,10 +287,15 @@ and AA rules:
   or a file that one of these configurations imports or names, such as a setup file,
   `.github/workflows/mutation.yml`, `package.json`, `bun.lock`, `tsconfig.json` or a file of
   `data/` that a file of the pure core imports. `scripts/mutation-imports.ts` reads those imports
-  and names from the tree under test. The
+  and names from the tree under test. It tests the mutants of each half of the pure core,
+  `src/lib/stats-engine/` and `src/lib/ai-exchange/`, that the change reaches, and of no other
+  (Stryker's `--mutate`): a file of one half, or a fixture that only that half imports, reaches
+  that half; every other path of the list, or a fixture that both halves import, reaches both.
+  Neither half imports the other, which `scripts/mutation-scope.test.ts` guards. The
   `mutation` workflow does the same in CI, where no result of an earlier run is kept: a pull
   request compares with its base branch, and a push to `main` with the last commit of `main` on
-  which the workflow succeeded, or tests every mutant when that commit cannot be found.
+  which the workflow succeeded, or tests every mutant of both halves when that commit cannot be
+  found.
 - A run of your own is incremental: it records its results in `reports/` (git-ignored), and the
   next tests only the mutants of what changed, and those of code that runs when a module loads.
   Stryker tells whether a mutant changed by its own code alone, and whether a test changed by its
@@ -298,9 +303,10 @@ and AA rules:
   see a change to anything else that a test runs or reads: a helper, a constant or an arbitrary
   of a test file (above its first test, say), another function of the pure core, a fixture, a
   dependency or the configuration. After such a change the incremental results are stale, and
-  the `mutation` workflow, which tests every mutant afresh, is the arbiter: a local
-  `bun run test:mutation --force`, which holds the shared lock for twenty minutes or more while
-  every other worktree waits, serves to reproduce a survivor that the workflow reports.
+  the `mutation` workflow, which tests afresh every mutant of each half that the change reaches,
+  is the arbiter: a local `bun run test:mutation --force`, which holds the shared lock for twenty
+  minutes or more while every other worktree waits, serves to reproduce a survivor that the
+  workflow reports.
 - Stryker plants no mutant in the code under an `as` expression, so lint refuses one, `as const`
   included, in the non-test files of the pure core: write a type annotation, `satisfies`, or, for
   a list that a union type comes from, a helper such as `valuesOf`.
@@ -463,8 +469,12 @@ heavy script, such as `e2e` or `test:mutation`, runs through `bun scripts/with-l
 CI checks come in two kinds:
 
 - An ordinary check is a job of `.github/workflows/ci.yml` (reuse
-  `./.github/actions/setup-project`) listed in the `needs` of `ci-ok`; its local counterpart goes
-  into the `gate:ci` script, in the same order.
+  `./.github/actions/setup-project`) listed in the `needs` of `ci-ok`, or a step of such a job that
+  runs whatever the other checks of the job did, as the short checks share the `lint` and
+  `typecheck-migrations-build` jobs: its condition is
+  `${{ !cancelled() && steps.setup.outcome == 'success' }}`, where `setup` is the id of the setup
+  action, and `scripts/ci-ok.test.ts` pins it. Its local counterpart goes into the `gate:ci`
+  script, in the same order.
 - A concern with its own triggers, permissions or runtime gets its own workflow file instead, which
   ends in one final job named after the file: these are `e2e`, `mutation`, `trace` and
   `security`. That job always starts and always reports a result: it may finish at once when

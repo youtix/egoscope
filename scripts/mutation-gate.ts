@@ -1,9 +1,15 @@
 /**
  * The mutation step of `bun run gate` and of the mutation workflow: runs the
- * mutation tests from scratch, `bun run test:mutation --force`, when a path of the
- * mutation scope (mutation-scope.ts) differs from the base, and otherwise says why
- * they do not run, so that the common gate stays fast. Run with
+ * mutation tests from scratch, `bun run test:mutation --force --mutate <globs>`, when a
+ * path of the mutation scope (mutation-scope.ts) differs from the base, and otherwise
+ * says why they do not run, so that the common gate stays fast. Run with
  * `bun scripts/mutation-gate.ts [--event <event>]`.
+ *
+ * The run tests the mutants of the halves of the pure core that the changed paths reach,
+ * and of no other (mutatedGlobs): a path of one half, or a fixture that only that half
+ * imports, reaches that half; a file of the setup, or a fixture that both halves import,
+ * reaches both. Without a base, it tests both, with the globs of stryker.config.ts. The
+ * gate prints the halves that it tests and the paths or the reason that make it test them.
  *
  * Without an event, the base is where HEAD left origin/main. CI passes the event that
  * runs the workflow: a pull request compares with HEAD^1, the base branch of its merge
@@ -26,13 +32,16 @@ import { spawnSync } from 'node:child_process';
 
 import { describeFiles, listChanges } from './changed-files';
 import { chooseBase } from './mutation-base';
-import { pureCoreImports, setupImports, setupNamesAmong } from './mutation-imports';
-import { mutationTriggers } from './mutation-scope';
+import { scopeImports } from './mutation-imports';
+import { mutatedGlobs, mutationTriggers, PURE_CORE_MODULES, reachedHalves } from './mutation-scope';
 
 const EVENT_OPTION = '--event';
 // The token of the workflow, which the GitHub CLI reads to find the base (mutation-base.ts).
 const TOKEN_VARIABLE = 'GH_TOKEN';
 const USAGE = `✖ Mutation tests: usage: bun scripts/mutation-gate.ts [${EVENT_OPTION} <event>]`;
+// Stryker's option that chooses the files to mutate, and what separates its globs.
+const MUTATE_OPTION = '--mutate';
+const GLOB_SEPARATOR = ',';
 
 /** The event that `argv` names, undefined for none, or false when `argv` is not understood. */
 function eventOf(argv: readonly string[]): string | undefined | false {
@@ -44,15 +53,17 @@ function eventOf(argv: readonly string[]): string | undefined | false {
 }
 
 /**
- * Runs every mutant, in an environment without the token that only the choice of the
- * base needs, so that neither Stryker nor a test that it runs can read it.
+ * Runs every mutant of `halves`, folders of PURE_CORE_MODULES, because `why`, in an
+ * environment without the token that only the choice of the base needs, so that neither
+ * Stryker nor a test that it runs can read it.
  */
-function fromScratch(): number {
+function fromScratch(halves: readonly string[], why: string): number {
+  console.info(`Mutation tests from scratch of ${halves.join(' and ')}, because ${why}.`);
   const env: NodeJS.ProcessEnv = { ...process.env };
   Reflect.deleteProperty(env, TOKEN_VARIABLE);
-  return (
-    spawnSync('bun', ['run', 'test:mutation', '--force'], { stdio: 'inherit', env }).status ?? 1
-  );
+  const mutate = mutatedGlobs(halves).join(GLOB_SEPARATOR);
+  const args = ['run', 'test:mutation', '--force', MUTATE_OPTION, mutate];
+  return spawnSync('bun', args, { stdio: 'inherit', env }).status ?? 1;
 }
 
 /** Runs the mutation tests when their scope differs from `base` (undefined: origin/main). */
@@ -62,20 +73,14 @@ function compareWith(base: string | undefined): number {
     console.error(`✖ Mutation tests: ${listed.error}`);
     return 1;
   }
-  const root = process.cwd();
   const changed = listed.changes.map((change) => change.path);
-  const imported = new Set([
-    ...pureCoreImports(root),
-    ...setupImports(root),
-    ...setupNamesAmong(root, changed),
-  ]);
-  const triggers = mutationTriggers(changed, imported);
+  const imports = scopeImports(process.cwd(), changed);
+  const triggers = mutationTriggers(changed, imports);
   if (triggers.length === 0) {
     console.info('Mutation tests: nothing in their scope differs, so they do not run.');
     return 0;
   }
-  console.info(`Mutation tests from scratch, because of ${describeFiles(triggers)}.`);
-  return fromScratch();
+  return fromScratch(reachedHalves(triggers, imports), `of ${describeFiles(triggers)}`);
 }
 
 function main(argv: readonly string[]): number {
@@ -86,8 +91,7 @@ function main(argv: readonly string[]): number {
   }
   const choice = chooseBase(event, process.env);
   if (!choice.compare) {
-    console.info(`Mutation tests from scratch, because ${choice.reason}.`);
-    return fromScratch();
+    return fromScratch(PURE_CORE_MODULES, choice.reason);
   }
   console.info(`Mutation tests: compared with ${choice.label}.`);
   return compareWith(choice.base);

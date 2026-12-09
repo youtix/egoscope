@@ -1,8 +1,11 @@
 # The quality gate's ordinary checks. Every job below must succeed for `ci-ok` to
 # pass (see scripts/ci-ok.sh), and `ci-ok` is the one job of this workflow that
 # `main` requires: a new job joins the gate by being added to the `needs` list of
-# `ci-ok`, which the structure check enforces. The same steps run locally with
-# `bun run gate`.
+# `ci-ok`, which the structure check enforces. The short checks share a job, each in a
+# step of its own that runs whenever the setup succeeded, whatever the other checks of
+# the job did (`!cancelled()`), so that one failure hides no other result, and fails
+# the job, and so `ci-ok`, when it fails; scripts/ci-ok.test.ts pins those steps. The
+# same checks run locally with `bun run gate`.
 name: CI
 
 on:
@@ -25,6 +28,8 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
+  # Prettier, ESLint, knip and actionlint, each reported whatever the others found.
+  # actionlint needs the checkout alone, and its run needs its install.
   lint:
     name: lint
     runs-on: ubuntu-24.04
@@ -32,31 +37,27 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-project
+      - id: setup
+        uses: ./.github/actions/setup-project
       - name: Prettier
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run format:check
       - name: ESLint, markdownlint and structure check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run lint
       - name: knip
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run knip
-
-  actionlint:
-    name: actionlint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    env:
-      ACTIONLINT_VERSION: 1.7.12
-      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Install actionlint (pinned release, checksum verified)
+        id: actionlint
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |
           archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive" \
@@ -64,21 +65,33 @@ jobs:
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
           tar --extract --gzip --file "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP" actionlint
       - name: Lint the workflows
+        if: ${{ !cancelled() && steps.actionlint.outcome == 'success' }}
         run: '"$RUNNER_TEMP/actionlint" -color'
 
-  typecheck:
-    name: typecheck
+  # The type check, the migrations and the production build, each reported whatever the
+  # others found. The build is the only one of CI made as production makes it, without
+  # the hermetic mode that the end-to-end builds set (e2e/fixtures/hermetic-server.ts).
+  typecheck-migrations-build:
+    name: typecheck-migrations-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-project
+      - id: setup
+        uses: ./.github/actions/setup-project
       - name: TypeScript
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run typecheck
+      - name: The migrations match the schema and build it from an empty database
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bun run db:check
+      - name: Next.js production build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bun run build
 
   # The unit suite, in three shards on three runners at once: Vitest splits the test
   # files by a hash of their path. Each shard writes its results and its coverage
@@ -143,38 +156,10 @@ jobs:
       - name: Coverage thresholds, on the merged reports
         run: bun x --no-install vitest run --merge-reports --coverage
 
-  migrations:
-    name: migrations
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-project
-      - name: The migrations match the schema and build it from an empty database
-        run: bun run db:check
-
-  build:
-    name: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-project
-      - name: Next.js production build
-        run: bun run build
-
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [lint, actionlint, typecheck, test, coverage, migrations, build]
+    needs: [lint, typecheck-migrations-build, test, coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
