@@ -1,0 +1,22 @@
+{
+  "quotas.statsSource.requestsPerDay": 200,
+  "quotas.statsSource.megabytesPerDay": 2048,
+  "quotas.workersAi.neuronsPerDay": 10000,
+  "quotas.workersAi.requestsPerMinute": 300,
+  "quotas.groq.requestsPerMinute": 30,
+  "quotas.groq.requestsPerDay": 1000,
+  "quotas.groq.tokensPerMinute": 8000,
+  "quotas.groq.tokensPerDay": 200000,
+  "quotas.database.capacityMegabytes": 1024,
+  "quotas.database.computeHoursPerMonth": 100,
+  "quotas.database.transferMegabytesPerMonth": 5120,
+  "quotas.hosting.invocationsPerMonth": 1000000,
+  "quotas.hosting.activeCpuHoursPerMonth": 4,
+  "quotas.hosting.memoryGbHoursPerMonth": 360,
+  "quotas.hosting.runtimeCacheReadsPerMonth": 1000000,
+  "quotas.hosting.runtimeCacheWritesPerMonth": 200000,
+  "quotas.hosting.schedulesRunsPerMonth": 5000,
+  "quotas.telegram.messagesPerSecond": 1,
+  "quotas.backupStorage.maxFileMegabytes": 2048,
+  "quotas.backupStorage.requestsPerHour": 5000
+}
