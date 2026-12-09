@@ -387,6 +387,7 @@ describe(
             outlet: articles.outletName,
             source: pressSources.outletName,
             status: articles.processingStatus,
+            publishedAt: articles.retainedPublishedAt,
             isReference: articleAttachments.isReference,
             outcome: classificationFacts.outcome,
             reason: classificationFacts.notRelevantReason,
@@ -410,12 +411,13 @@ describe(
           .innerJoin(articleParts, eq(articleParts.id, classificationResults.articlePartId))
           .orderBy(asc(articleAttachments.id)),
       ).resolves.toStrictEqual(
-        ['first', 'second', 'third'].map((rank) => ({
+        ['first', 'second', 'third'].map((rank, index) => ({
           event: 'Harbor City guard covered by three outlets.',
           title: `Three outlets cover the guard, ${rank} report`,
           outlet: 'Marlow Bay Sports Wire',
           source: 'Marlow Bay Sports Wire',
           status: 'attached',
+          publishedAt: ago((3 - index) * HOUR_MS),
           isReference: rank === 'first',
           outcome: 'attached',
           reason: null,
