@@ -64,6 +64,7 @@ describe('parsePeriod', () => {
     ['a date written the French way', '18/11/2026', 'malformed'],
     ['a date after a space', ' 2026-11-18', 'malformed'],
     ['a repeated parameter', ['2026-11-18', '2026-11-19'], 'malformed'],
+    ['a list of one date', ['2026-11-18'], 'malformed'],
   ])('[TRV-72] refuses %s as either bound', (_case, value, kind) => {
     expect(parsePeriod({ from: value, to: '2026-11-20' })).toStrictEqual({
       ok: false,
