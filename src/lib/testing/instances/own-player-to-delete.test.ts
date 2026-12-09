@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, ne, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import {
@@ -11,14 +11,19 @@ import {
   followedPlayers,
   games,
   imports,
+  playerTeamChanges,
   statsSourceMappings,
+  teams,
+  teamSourceRefs,
 } from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
 import { withdraw } from '@/lib/players';
 import { err } from '@/lib/result';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { insertLeagueSeason } from '../factories/games';
 import { insertPlayer } from '../factories/players';
+import { firstRow } from '../rows';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { ownPlayerToDelete } from './own-player-to-delete';
 
@@ -61,6 +66,45 @@ async function rowsOf(db: Database, written: OwnPlayerToDelete) {
     imports: await db.select().from(imports).where(eq(imports.playerId, playerId)),
     boxScores: await db.select().from(boxScores).where(eq(boxScores.playerId, playerId)),
   };
+}
+
+/**
+ * Writes the games of 2026-27 and gives another pair of teams the first game of 26 October
+ * 2026, the day of his birthday, so that the game of his team (the source's team 1) is the
+ * second one of that day. Gives the identifier of his team's game.
+ */
+async function putAnotherGameFirst(db: Database): Promise<number> {
+  await insertLeagueSeason(db, '2026-27');
+  const ref = firstRow(
+    await db
+      .select({ teamId: teamSourceRefs.teamId })
+      .from(teamSourceRefs)
+      .where(eq(teamSourceRefs.sourceTeamRef, '1')),
+    'his team',
+  );
+  const playsIn = or(eq(games.homeTeamId, ref.teamId), eq(games.awayTeamId, ref.teamId));
+  const onHisBirthday = and(eq(games.gameDayOn, '2026-10-26'), playsIn);
+  const { id: firstId, ...hisGame } = firstRow(
+    await db.select().from(games).where(onHisBirthday),
+    'his game of his birthday',
+  );
+  const [home, away] = await db
+    .select({ id: teams.id })
+    .from(teams)
+    .where(ne(teams.id, ref.teamId))
+    .orderBy(asc(teams.id));
+  await db
+    .update(games)
+    .set({ homeTeamId: home?.id ?? null, awayTeamId: away?.id ?? null })
+    .where(eq(games.id, firstId));
+  const second = firstRow(
+    await db
+      .insert(games)
+      .values({ ...hisGame, sourceGameRef: 'his-game-after-the-first' })
+      .returning({ id: games.id }),
+    'his game written after',
+  );
+  return second.id;
 }
 
 describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -169,6 +213,24 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         playerFileReadAt: new Date(AT),
       },
     });
+    const history = await db
+      .select()
+      .from(playerTeamChanges)
+      .where(eq(playerTeamChanges.playerId, written.player.id));
+    expect({ currentTeamId: player?.currentTeamId, history }).toStrictEqual({
+      currentTeamId: team,
+      history: [
+        {
+          id: AN_ID,
+          playerId: written.player.id,
+          changedAt: player?.addedAt,
+          previousTeamId: null,
+          newTeamId: team,
+          origin: 'entered',
+          gameId: null,
+        },
+      ],
+    });
     const lines = await db
       .select()
       .from(boxScores)
@@ -196,6 +258,18 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       eventDay: '2026-10-26',
       playsHisBirthdayGame: true,
     });
+  });
+
+  it('[SEN-02] awaits the game that his team plays on his birthday, not the first game of that day', async () => {
+    const hisGameId = await putAnotherGameFirst(db);
+
+    const written = await ownPlayerToDelete.write(db, A);
+
+    const rows = await rowsOf(db, written);
+    expect({
+      eventGame: rows.events[1]?.derivedGameId,
+      caseGame: rows.cases[1]?.measuredGameId,
+    }).toStrictEqual({ eventGame: hisGameId, caseGame: hisGameId });
   });
 
   it('[JOU-10] gives each key its own source reference, so that two instances never map to one source player', async () => {

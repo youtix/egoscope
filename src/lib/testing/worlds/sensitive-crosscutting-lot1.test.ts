@@ -168,6 +168,9 @@ describe(
       await applyScenarios(db, [NO_UPDATE, NO_UPDATE]);
 
       const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.dueAt));
+      // Each run starts at 15:00 Paris (14:00 UTC) the morning after its competition day;
+      // the last refresh seen is the one of 13:10 UTC on 16 November, which the success ingested.
+      const lastRefreshSeenAt = new Date(Date.UTC(2026, 10, 16, 13, 10));
       expect(runs).toMatchObject([
         {
           taskKey: 'statistics-update',
@@ -176,27 +179,37 @@ describe(
           parentRunId: null,
           competitionDayOn: '2026-11-15',
           probeCount: 1,
-          dueAt: new Date(Date.UTC(2026, 10, 16, 11, 0)),
-          startedAt: new Date(Date.UTC(2026, 10, 16, 11, 0)),
-          finishedAt: new Date(Date.UTC(2026, 10, 16, 11, 2)),
+          dueAt: new Date(Date.UTC(2026, 10, 16, 14, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 16, 14, 0)),
+          progressAt: new Date(Date.UTC(2026, 10, 16, 14, 2)),
+          finishedAt: new Date(Date.UTC(2026, 10, 16, 14, 2)),
+          lastRefreshSeenAt,
         },
         {
           taskKey: 'statistics-update',
           trigger: 'scheduled',
           result: 'failed',
           competitionDayOn: '2026-11-16',
-          dueAt: new Date(Date.UTC(2026, 10, 17, 11, 0)),
-          startedAt: new Date(Date.UTC(2026, 10, 17, 11, 0)),
-          finishedAt: new Date(Date.UTC(2026, 10, 17, 11, 2)),
+          probeCount: 1,
+          dueAt: new Date(Date.UTC(2026, 10, 17, 14, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 17, 14, 0)),
+          progressAt: new Date(Date.UTC(2026, 10, 17, 14, 2)),
+          finishedAt: new Date(Date.UTC(2026, 10, 17, 14, 2)),
+          lastRefreshSeenAt,
         },
         {
+          // The source stayed late until the cut-off, 20:00 Paris (19:00 UTC): five hourly probes
+          // from the start, the run then fetching what is published in two minutes.
           taskKey: 'statistics-update',
           trigger: 'scheduled',
           result: 'source_late',
           competitionDayOn: '2026-11-17',
-          dueAt: new Date(Date.UTC(2026, 10, 18, 11, 0)),
-          startedAt: new Date(Date.UTC(2026, 10, 18, 11, 0)),
-          finishedAt: new Date(Date.UTC(2026, 10, 18, 11, 2)),
+          probeCount: 5,
+          dueAt: new Date(Date.UTC(2026, 10, 18, 14, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 18, 14, 0)),
+          progressAt: new Date(Date.UTC(2026, 10, 18, 19, 2)),
+          finishedAt: new Date(Date.UTC(2026, 10, 18, 19, 2)),
+          lastRefreshSeenAt,
         },
       ]);
       expect(new Set(runs.map(({ passId }) => passId)).size).toBe(runs.length);
