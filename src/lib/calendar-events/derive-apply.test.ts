@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -8,13 +8,14 @@ import {
   createTestDatabase,
   events,
   eventTypes,
+  games,
   journalEntries,
   parameterOverrides,
   recalculationJobs,
   tallyExits,
   typeSheetVersions,
 } from '@/lib/db';
-import { withdrawnEventCount } from '@/lib/events';
+import { createCalendarDerived, withdrawnEventCount } from '@/lib/events';
 import { err, ok } from '@/lib/result';
 import {
   birthdayOnNextGameDay,
@@ -257,6 +258,37 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
     await expect(db.select().from(tallyExits)).resolves.toStrictEqual([]);
     await expect(ledgerEntryCounts(db)).resolves.toStrictEqual(ledger);
     await expect(withdrawnEventCount(db)).resolves.toBe(counted);
+  });
+
+  it('[CL-SEN-25] [CL-TEL-21] drops a player’s events in ascending id, whatever the order of the plan', async () => {
+    const [other] = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(ne(games.id, world.gameId))
+      .orderBy(asc(games.id))
+      .limit(1);
+    assert.ok(other);
+    const created = await db.transaction(async (tx) =>
+      createCalendarDerived(tx, {
+        playerId: world.player.id,
+        eventTypeId: 'birthday',
+        sheetVersionNumber: 1,
+        derivedGameId: other.id,
+        description: birthdayCreation.description,
+      }),
+    );
+    assert.ok(created.ok);
+    const later = created.value.playerEvent.playerEventId;
+    const laterDrop: Drop = { ...worldDrop(true), eventId: later, caseId: null };
+    const reactions = none();
+
+    await write('birthday_changed', { drops: [laterDrop, worldDrop(true)] }, reactions);
+
+    expect(reactions.mock.calls.map(([, drop]) => drop.eventId)).toStrictEqual([
+      world.event.id,
+      later,
+    ]);
+    await expect(derived()).resolves.toStrictEqual([]);
   });
 
   it('[CL-TEL-21] gives the reactions’ error and goes no further', async () => {

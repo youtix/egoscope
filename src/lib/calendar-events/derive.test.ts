@@ -87,7 +87,13 @@ describe(
     async function request(fields: Partial<NewCalendarDerivationRequestRow>) {
       const [row] = await db
         .insert(calendarDerivationRequests)
-        .values({ kind: 'full', cause: 'type_validated', requestedAt: new Date(NOW), ...fields })
+        .values({
+          kind: 'full',
+          cause: 'type_validated',
+          followsOwnerChange: false,
+          requestedAt: new Date(NOW),
+          ...fields,
+        })
         .returning();
       assert.ok(row);
       return row;
