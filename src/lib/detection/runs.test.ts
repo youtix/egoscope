@@ -97,10 +97,10 @@ async function runStartedAt(
   return run.id;
 }
 
-/** A resumption of the run `parentRunId`: a new task run chained to it, started at `startedAt`. */
+/** A resumption of the run `parentRunId`: a new run of the same task chained to it, started at `startedAt`. */
 async function chainedTo(db: Database, parentRunId: number, startedAt: EpochMs): Promise<number> {
   const run = await insertCollectionRun(db, {
-    overrides: { taskKey: 'classification-resume', startedAt: new Date(startedAt), parentRunId },
+    overrides: { taskKey: 'detection', startedAt: new Date(startedAt), parentRunId },
   });
   return run.id;
 }
@@ -192,6 +192,59 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toStrictEqual([
       [other, toEpochMs(STARTED + DAY_MS), 7, 3],
       [first, STARTED, 111, 25],
+    ]);
+  });
+
+  it('[DET-55] [CL-DET-25] gives a detection run chained after a collection run an entry of its own', async () => {
+    const db = await database();
+    const collection = await insertCollectionRun(db, {
+      overrides: { taskKey: 'news-collection', startedAt: new Date(STARTED) },
+    });
+    const detection = await insertCollectionRun(db, {
+      overrides: {
+        taskKey: 'detection',
+        startedAt: new Date(STARTED + HOUR_MS),
+        parentRunId: collection.id,
+      },
+    });
+
+    await addRunCounters(db, detection.id, { articlesReceived: 3 });
+
+    const entries = await runs(db);
+    expect(
+      entries.map(({ taskRunId, taskKey, startedAt, counters }) => [
+        taskRunId,
+        taskKey,
+        startedAt,
+        counters.articlesReceived,
+      ]),
+    ).toStrictEqual([[detection.id, 'detection', toEpochMs(STARTED + HOUR_MS), 3]]);
+  });
+
+  it('[DET-55] [CL-DET-25] gives a resumption of another task an entry of its own', async () => {
+    const db = await database();
+    const detection = await runStartedAt(db, STARTED);
+    const { id: resume } = await insertCollectionRun(db, {
+      overrides: {
+        taskKey: 'classification-resume',
+        startedAt: new Date(STARTED + HOUR_MS),
+        parentRunId: detection,
+      },
+    });
+
+    await addRunCounters(db, detection, { articlesReceived: 1 });
+    await addRunCounters(db, resume, { articlesReceived: 20 });
+
+    const entries = await runs(db);
+    expect(
+      entries.map(({ taskRunId, taskKey, counters }) => [
+        taskRunId,
+        taskKey,
+        counters.articlesReceived,
+      ]),
+    ).toStrictEqual([
+      [resume, 'classification-resume', 20],
+      [detection, 'detection', 1],
     ]);
   });
 

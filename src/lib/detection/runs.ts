@@ -49,24 +49,30 @@ const COUNTER_SUMS = {
   quotaCallsLeft: sql`coalesce(excluded.quota_calls_left, ${detectionRuns.quotaCallsLeft})`,
 };
 
-// The root of the chain of runs that `taskRunId` continues through `parent_run_id`, or the run
-// itself when it has no parent: the run whose entry the whole chain adds to (CL-DET-25). A
-// parent that the purge deleted leaves its child as the root. UNION stops a chain that loops.
+// The root of the chain of runs of one task that `taskRunId` continues through `parent_run_id`, or
+// the run itself when it has no such parent: the run whose entry the whole chain adds to
+// (CL-DET-25). The chain climbs only through parents of the same task: a detection run that is
+// chained after a collection run (TRV-26) has an entry of its own (DET-55). A parent that the
+// purge deleted leaves its child as the root. UNION stops a chain that loops.
+const SAME_TASK_PARENT = sql`(
+  select parent.id from task_runs as parent
+    where parent.id = run.parent_run_id and parent.task_key = run.task_key
+)`;
 const rootOfChain = (taskRunId: number) => sql<number>`coalesce((
-  with recursive chain(id, parent_run_id) as (
-    select id, parent_run_id from task_runs where id = ${taskRunId}
+  with recursive chain(id, up) as (
+    select run.id, ${SAME_TASK_PARENT} from task_runs as run where run.id = ${taskRunId}
     union
-    select parent.id, parent.parent_run_id
-      from task_runs as parent
-      join chain on parent.id = chain.parent_run_id
+    select run.id, ${SAME_TASK_PARENT}
+      from task_runs as run
+      join chain on run.id = chain.up
   )
-  select id from chain where parent_run_id is null
+  select id from chain where up is null
 ), ${taskRunId})`;
 
 /**
  * Adds a chunk's counters to the entry of the run `taskRunId`, which the first chunk
- * creates. A resumption after an interruption is a new task run chained to the run it
- * continues by `parent_run_id`: its chunks add to the entry of the first run of the chain,
+ * creates. A resumption after an interruption is a new task run of the same task chained to
+ * the run it continues by `parent_run_id`: its chunks add to the entry of the first run of the chain,
  * so the entry counts the whole run (DET-55, CL-DET-25). The articles still waiting and the
  * calls left are states at the end of the run: a chunk that gives one replaces it.
  */
