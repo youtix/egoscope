@@ -3,6 +3,7 @@ import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
 import { CaseBlock, caseZoneStatement } from './case-block';
+import { TrackingBlock } from './tracking-block';
 
 import type { ReactNode } from 'react';
 
@@ -23,7 +24,7 @@ export default async function CaseDetailPage({
       />
       <CaseBlock caseId={caseId} />
 
-      {/* --- Slot: tracking-block.tsx (Lot 2), which the alerts-tracking-telegram area adds --- */}
+      <TrackingBlock caseId={caseId} />
     </div>
   );
 }

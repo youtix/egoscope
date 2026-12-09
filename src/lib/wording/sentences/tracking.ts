@@ -33,5 +33,24 @@ export const trackingSentences = {
   afterTipOff: 'After tip-off',
   groupedIntoAnotherCase: '{n} grouped into another case after tip-off',
   provisionalGapCases: 'Cases with a provisional gap',
+  // The tracking block of the case detail (SUI-03, SUI-06, SUI-08, SUI-09, SUI-17, SUI-19,
+  // SUI-21, SUI-22, CL-SUI-19): the labels of the facts of a tracked case, the note that its
+  // expected game is no more than expected, the case with no game to expect, the headings
+  // of the forecast versions, the category history, the transmitted results and the
+  // decisions after tip-off, and the category of a case that left the measured status
+  trackedCreated: 'Created',
+  trackedRecording: 'Recording',
+  expectedGame: 'Expected game',
+  expectedGameNote: 'Expected only: the measured game is set once the game has been played',
+  noExpectedGame: 'No upcoming game in the calendar',
+  forecastSource: 'Forecast source',
+  forecastLevel: 'Level',
+  forecastDirection: 'Direction',
+  forecastCases: 'Cases',
+  forecastVersions: 'Forecast versions',
+  categoryHistory: 'Category history',
+  noCategory: 'None, the case left the measured status',
+  transmittedResults: 'Transmitted results',
+  postTipOffDecisions: 'Decisions after tip-off',
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

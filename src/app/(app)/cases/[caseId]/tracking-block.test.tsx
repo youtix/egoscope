@@ -1,0 +1,273 @@
+import { render, within } from '@testing-library/react';
+import axe from 'axe-core';
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { createTestDatabase, games, trackedCases } from '@/lib/db';
+import { resetParam, setParam } from '@/lib/params';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertAwaitingCase,
+  insertBoxScores,
+  insertCategoryChange,
+  insertDetectedTrackedCase,
+  insertEventType,
+  insertForecastVersion,
+  insertLeagueSeason,
+  insertPlayer,
+  insertTrackedDecision,
+  insertTrackedGameResult,
+  leaguePlayerId,
+  teamOneGameOn,
+} from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { assertNoBettingWords } from '@/lib/wording';
+
+import type { Database, DatabaseResult } from '@/lib/db';
+
+const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
+vi.mock(import('@/lib/db'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getDb: harness.getDb,
+}));
+
+const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+// Sunday 8 November 2026, noon in New York: the league's 2026-27 season is played up to the
+// 7th, and team 1 plays next on the 10th (the league's README).
+const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17));
+const HOUR_MS = 3_600_000;
+// The detected event's reference instant and its case's creation, that morning: 13:00 and
+// 14:00 Paris time.
+const REFERENCE = toEpochMs(Date.UTC(2026, 10, 8, 12));
+const CREATED = toEpochMs(Date.UTC(2026, 10, 8, 13));
+const PLAYER = leaguePlayerId('p01');
+const EXPECTED_NOTE = 'Expected only: the measured game is set once the game has been played';
+const FORECAST_COLUMNS = {
+  forecastState: 'frozen',
+  forecastSource: 'player_profile',
+  forecastLevel: 'probable',
+  forecastDirection: 'increase',
+  announcedMeanGap: 0.6,
+  forecastCaseCount: 12,
+  forecastProfileConfidence: 'medium',
+} as const;
+
+/** The block of a build that serves `lot`, which reads the lot when it loads. */
+async function blockOfLot(lot: '1' | '2') {
+  vi.stubEnv('EGOSCOPE_LOT', lot);
+  vi.resetModules();
+  const { TrackingBlock } = await import('./tracking-block');
+  return TrackingBlock;
+}
+
+/** The block of case `caseId` of the Lot 2 build, rendered as the page renders it. */
+async function openCase(caseId: number | string): Promise<HTMLElement> {
+  const TrackingBlock = await blockOfLot('2');
+  return render(await TrackingBlock({ caseId: String(caseId) })).container;
+}
+
+type Fact = readonly [string, string];
+
+/** The facts of the block in their order: the label, a glossary term's own button when it is one, and the text of the value. */
+function factsOf(view: HTMLElement): readonly Fact[] {
+  const values = within(view).queryAllByRole('definition');
+  return within(view)
+    .queryAllByRole('term')
+    .map((term, index): Fact => [
+      within(term).queryByRole('button')?.textContent ?? term.textContent,
+      values[index]?.textContent ?? '',
+    ]);
+}
+
+describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+
+  /** A tracked case of a detected event dated that morning, created at `createdAt`, its measured game `measuredGameId` if any. */
+  async function trackedCaseOf(
+    options: Readonly<{ createdAt?: number; measuredGameId?: number }> = {},
+  ) {
+    const { createdAt = CREATED, measuredGameId } = options;
+    return insertDetectedTrackedCase(db, {
+      playerId: PLAYER,
+      overrides: {
+        createdAt: new Date(createdAt),
+        computedAt: new Date(createdAt),
+        referenceInstantAt: new Date(REFERENCE),
+        ...(measuredGameId !== undefined && {
+          measuredGameId,
+          statusReason: 'baseline_building' as const,
+        }),
+      },
+    });
+  }
+
+  beforeEach(async () => {
+    onTestFinished(installFakeClock(fixedClock(NOW)));
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    ({ db } = database);
+    harness.getDb.mockResolvedValue({ ok: true, db });
+    await insertEventType(db);
+    await insertLeagueSeason(db, '2026-27');
+    await insertPlayer(db);
+    await insertBoxScores(db, { playerId: PLAYER, source: 'p01', season: '2026-27' });
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it('[IHM-16] is absent while the build serves Lot 1, before any database read', async () => {
+    const tracked = await trackedCaseOf();
+    const TrackingBlock = await blockOfLot('1');
+
+    await expect(TrackingBlock({ caseId: String(tracked.caseId) })).resolves.toBeNull();
+    expect(harness.getDb).not.toHaveBeenCalled();
+  });
+
+  it.each(['0', '-1', '999999', 'abc', '12x', '2147483648', '1.5', '1e0', '0x1', '01', ''])(
+    '[CL-IHM-19] is absent for the address %j, which holds no case number, and sends nothing to the database',
+    async (caseId) => {
+      const TrackingBlock = await blockOfLot('2');
+
+      await expect(TrackingBlock({ caseId })).resolves.toBeNull();
+      expect(harness.getDb).not.toHaveBeenCalled();
+    },
+  );
+
+  it('[SUI-01] is absent for a historical case and for a number that names no case', async () => {
+    await trackedCaseOf();
+    const historical = await insertAwaitingCase(db, {
+      playerId: PLAYER,
+      overrides: { origin: 'historical' },
+    });
+    const TrackingBlock = await blockOfLot('2');
+
+    await expect(TrackingBlock({ caseId: String(historical.id) })).resolves.toBeNull();
+    await expect(TrackingBlock({ caseId: '9999' })).resolves.toBeNull();
+  });
+
+  it('[SUI-03] [SUI-06] [CL-SUI-12] shows a case that awaits its game: its creation, its expected game after the reference instant as expected only, and the status instead of a forecast', async () => {
+    const tracked = await trackedCaseOf();
+    const next = await teamOneGameOn(db, '2026-11-10');
+    await insertForecastVersion(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        source: 'player_profile',
+        level: 'probable',
+        direction: 'increase',
+        announcedMeanGap: 0.6,
+        caseCount: 12,
+        profileConfidence: 'medium',
+      },
+    });
+
+    const view = await openCase(tracked.caseId);
+
+    expect(next.scheduledStartAt).toBe(0);
+    expect(factsOf(view)).toStrictEqual([
+      ['Created', 'Sunday 8 November 2026, 14:00 Paris time'],
+      ['Recording', 'Recorded in time'],
+      ['Expected game', `X${EXPECTED_NOTE}`],
+    ]);
+    expect(within(view).getByRole('region', { name: 'Awaiting game' })).toHaveTextContent(
+      /^Awaiting game$/u,
+    );
+    expect(view).not.toHaveTextContent(/forecast|probable|increase|Player profile/iu);
+  });
+
+  it('[SUI-03] [IHM-14] writes the expected game whose time is to be determined with its day and "time TBD", never 00:00', async () => {
+    const tracked = await trackedCaseOf();
+    const next = await teamOneGameOn(db, '2026-11-10');
+    await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, next.gameId));
+
+    const view = await openCase(tracked.caseId);
+
+    expect(factsOf(view)[2]).toStrictEqual(['Expected game', `X${EXPECTED_NOTE}`]);
+  });
+
+  it('[CL-IHM-04] [SUI-03] writes the expected game in the zone the owner set', async () => {
+    const tracked = await trackedCaseOf();
+    await db.transaction(async (tx) =>
+      setParam(tx, { key: 'display.timeZone', value: 'America/New_York', expectedVersion: 0 }),
+    );
+    onTestFinished(async () => {
+      await db.transaction(async (tx) =>
+        resetParam(tx, { key: 'display.timeZone', expectedVersion: 1 }),
+      );
+    });
+
+    const view = await openCase(tracked.caseId);
+
+    expect(factsOf(view)).toStrictEqual([
+      ['Created', 'Sunday 8 November 2026, 08:00 New York time'],
+      ['Recording', 'Recorded in time'],
+      ['Expected game', `X${EXPECTED_NOTE}`],
+    ]);
+  });
+
+  it('[SUI-03] [SUI-06] [SUI-09] [SUI-17] [SUI-19] [SUI-22] shows a measured case: its game as measured, its frozen forecast with its versions, its category, its results and its decisions after tip-off, and passes axe', async () => {
+    const game = await teamOneGameOn(db, '2026-11-10');
+    const tracked = await trackedCaseOf({ measuredGameId: game.gameId });
+    const start = game.scheduledStartAt;
+    await insertForecastVersion(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        effectiveAt: new Date(CREATED),
+        source: 'player_profile',
+        level: 'probable',
+        direction: 'increase',
+        announcedMeanGap: 0.6,
+        caseCount: 12,
+        profileConfidence: 'medium',
+      },
+    });
+    await db
+      .update(trackedCases)
+      .set({ ...FORECAST_COLUMNS, forecastFrozenAt: new Date(start) })
+      .where(eq(trackedCases.id, tracked.id));
+    await insertCategoryChange(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        changedAt: new Date(start + 2 * HOUR_MS),
+        category: 'neutral',
+        normalizedGap: 0.1,
+        gapStatus: 'provisional',
+      },
+    });
+    await insertTrackedGameResult(db, {
+      trackedCaseId: tracked.id,
+      overrides: { kind: 'indicative', transmittedAt: new Date(start + 3 * HOUR_MS) },
+    });
+    await insertTrackedDecision(db, {
+      trackedCaseId: tracked.id,
+      overrides: { kind: 'event_dismissed', decidedAt: new Date(start - HOUR_MS) },
+    });
+    await insertTrackedDecision(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        kind: 'case_excluded',
+        effect: 'exit',
+        decidedAt: new Date(start + 4 * HOUR_MS),
+      },
+    });
+
+    const view = await openCase(tracked.caseId);
+
+    expect(factsOf(view)).toStrictEqual([]);
+    const texts: string[] = [];
+    within(view).queryAllByText((text) => {
+      texts.push(text);
+      return false;
+    });
+    await expect(axe.run(view, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    expect(() => {
+      assertNoBettingWords(texts.join(' / '));
+    }).not.toThrow();
+  });
+
+  it('refuses to show a case without a database, a deployment fault that the error screen shows', async () => {
+    const TrackingBlock = await blockOfLot('2');
+    harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
+
+    await expect(TrackingBlock({ caseId: '1' })).rejects.toThrow(
+      'The tracking block cannot reach the database: database-not-configured.',
+    );
+  });
+});
