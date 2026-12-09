@@ -1,10 +1,10 @@
 import 'server-only';
 
-import { asc } from 'drizzle-orm';
+import { asc, max } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { canonicalValue } from '@/lib/ai-exchange';
-import { eventTypes } from '@/lib/db';
+import { eventTypes, eventTypeStatusChanges } from '@/lib/db';
 import { toEpochMs } from '@/lib/time';
 import { formatCount, sentence } from '@/lib/wording';
 
@@ -382,12 +382,17 @@ export async function resolveTypeIds(
   return raws.map((raw) => resolveAmong(raw, types));
 }
 
-/** A type as the list of types shows it: `{ id, name, origin, calendarDerivation, createdAt }`. */
+/**
+ * A type as the list of types shows it: `{ id, name, origin, calendarDerivation,
+ * createdAt, statusSince }`, `statusSince` being the instant since which the type is in
+ * its state: that of its latest dated transition, else its creation.
+ */
 export type ListedType = TypeRef &
   Readonly<{
     origin: EventTypeOrigin;
     calendarDerivation: CalendarDerivation | null;
     createdAt: EpochMs;
+    statusSince: EpochMs;
   }>;
 
 /** The types of one state, in the order of the taxonomy: `{ status, count, types }`. */
@@ -398,12 +403,32 @@ export type StatusGroup = Readonly<{
 }>;
 
 /**
+ * The instant of the latest dated transition of each type that has one, read for every
+ * type in one statement (TAX-10). The creation of a proposal writes none.
+ */
+async function latestTransitions(db: Reader): Promise<ReadonlyMap<string, EpochMs>> {
+  const rows = await db
+    .select({
+      typeId: eventTypeStatusChanges.eventTypeId,
+      changedAt: max(eventTypeStatusChanges.changedAt),
+    })
+    .from(eventTypeStatusChanges)
+    .groupBy(eventTypeStatusChanges.eventTypeId);
+  return new Map(
+    rows.flatMap(({ typeId, changedAt }) =>
+      changedAt === null ? [] : [[typeId, instant(changedAt)]],
+    ),
+  );
+}
+
+/**
  * The types by state, one group per state in the order of TAX-10 (proposed, validated,
- * rejected, withdrawn), empty ones included, each with its count and every type's origin
- * (TAX-10, TAX-15).
+ * rejected, withdrawn), empty ones included, each with its count, every type's origin
+ * and the instant since which it is in its state (TAX-10, TAX-15).
  */
 export async function listByStatus(db: Reader): Promise<readonly StatusGroup[]> {
   const types = await allTypes(db);
+  const transitions = await latestTransitions(db);
   return eventTypes.status.enumValues.map((status) => {
     const listed = types
       .filter((type) => type.status === status)
@@ -412,6 +437,7 @@ export async function listByStatus(db: Reader): Promise<readonly StatusGroup[]> 
         origin: type.origin,
         calendarDerivation: type.calendarDerivation,
         createdAt: instant(type.createdAt),
+        statusSince: transitions.get(type.id) ?? instant(type.createdAt),
       }));
     return { status, count: listed.length, types: listed };
   });
