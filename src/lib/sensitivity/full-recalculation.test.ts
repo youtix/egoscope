@@ -355,9 +355,9 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     const { player } = await followWithStorms(db, 'p02', 2);
     const ofPlayer = eq(followedPlayers.id, player.id);
     await db.update(followedPlayers).set({ status: 'paused' }).where(ofPlayer);
-    // A baseline short of the pending game's index still reaches its minimum.
-    const baseline = { parameterKey: 'games.minBaselineGames', value: 2 } as const;
-    await db.insert(parameterOverrides).values(baseline);
+    // A minimum baseline below the league's nine games, which the pending game's index would miss.
+    const ofBaseline = eq(parameterOverrides.parameterKey, 'games.minBaselineGames');
+    await db.update(parameterOverrides).set({ value: 2 }).where(ofBaseline);
     // His team's lines of his second game are not published yet: its statistics are pending.
     const played = await gamesOf(db, player.id);
     const pending = played.slice(1, 2).map(({ id }) => id);
