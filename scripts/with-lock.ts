@@ -27,10 +27,20 @@
  *   its first instant: it passes them on to the command and waits for the command to
  *   end, and one that comes before the command has started ends the run without
  *   starting it, with status 128 plus the signal's number.
+ * - Once it holds its slot, the command runs under a memory ceiling of its own wherever
+ *   `systemd-run --user --scope` works (scripts/memory-ceiling.ts): half of the installed
+ *   memory for a whole-project command, a quarter for a narrow one, without swap. A
+ *   probe finds the ceiling once per run, before the wait; where it fails, the command
+ *   runs without one, and the run says so, where `systemd-run` is missing only with
+ *   EGOSCOPE_LOCK_VERBOSE=1, which also prints the ceiling. A command that the system
+ *   ends with SIGKILL under its ceiling stops with status 137 and a line that says so.
  * - The command's exit code is passed on untouched: whether the slot was free
- *   travels on a pipe of its own, so no exit code makes the command run again.
+ *   travels on a pipe of its own, so no exit code makes the command run again. The one
+ *   exception: under a ceiling, a program that cannot be found ends with the status 1
+ *   of `systemd-run`, which reports it, instead of 127.
  * - CI never locks, and neither does a command started by a run that already holds
- *   a slot, whichever it is: `bun run gate` takes slot 1 once for all its steps.
+ *   a slot, whichever it is: `bun run gate` takes slot 1 once for all its steps. Neither
+ *   probes nor runs under a ceiling: a nested run stays in the scope of its starter.
  * - A waiter says its place in line, whom it waits for, the holder of every slot it may
  *   take and the runs ahead of it, and for how long, and gives up as soon as one holder
  *   has held its slot for more than 30 minutes. A holder with no live record is judged
@@ -58,27 +68,34 @@ import {
   readDelays,
   unknownSince,
 } from './lock-queue';
+import { commandLine, killNotice, startCeiling } from './memory-ceiling';
 import { catchSignals, endOf, runUnlocked } from './signal-relay';
 
 import type { Delays, Holder, Place, SlotState } from './lock-queue';
+import type { Limit } from './memory-ceiling';
 import type { Command, Relay } from './signal-relay';
 import type { ChildProcess, StdioOptions } from 'node:child_process';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** What came of one slot at one poll: the line may have kept the run from trying it. */
 type Trial = Readonly<{ state: 'held' | 'busy' | 'unlockable' | 'deferred'; code: number }>;
-/** A run's wait: the slots it may take, in order, since when, its signals and place in line. */
+/**
+ * A run's wait: the slots it may take, in order, since when, its signals, its place in
+ * line and the memory ceiling of its command.
+ */
 type Wait = Readonly<{
   lockPaths: readonly string[];
   waitStart: number;
   limitMs: number;
   relay: Relay;
   place: Place;
+  limit: Limit;
 }>;
 /** A slot that a waiter waits for, and whether its last attempt found it busy. */
 type Waiting = Readonly<{ lockPath: string; busy: boolean }>;
 
 const HELD = 'EGOSCOPE_LOCK_HELD';
+const VERBOSE = 'EGOSCOPE_LOCK_VERBOSE';
 const SLOT_1 = 'egoscope-heavy.lock';
 const SLOT_2 = 'egoscope-heavy-2.lock';
 const CI_OFF_VALUES: ReadonlySet<string> = new Set(['', '0', 'false']);
@@ -209,6 +226,20 @@ async function letRun(child: ChildProcess, program: string, relay: Relay): Promi
   return stopStatus ?? (await ended);
 }
 
+/**
+ * Says so when `child`, the command, ends by SIGKILL under the memory ceiling of `limit`:
+ * the end by a signal comes from the command's own exit, never from its status, which a
+ * command may also give itself.
+ */
+function reportKill(child: ChildProcess, limit: Limit): void {
+  child.on('exit', (_code, signal) => {
+    const notice = signal === 'SIGKILL' ? killNotice(limit) : undefined;
+    if (notice !== undefined) {
+      console.error(notice);
+    }
+  });
+}
+
 function lockFolder(env: Env): string | undefined {
   const override = env['EGOSCOPE_LOCK_DIR'];
   if (override !== undefined && override !== '') {
@@ -233,10 +264,12 @@ async function attempt(command: Command, lockPath: string, wait: Wait): Promise<
     cwd: process.cwd(),
   });
   const holdArgs = ['-c', HOLD_SCRIPT, 'sh', lockPath, infoPath, record.slice(1)];
-  const child = spawn('sh', [...holdArgs, ...command], {
+  // Under a ceiling, the shell becomes `systemd-run`, which becomes the command.
+  const child = spawn('sh', [...holdArgs, ...commandLine(wait.limit, command)], {
     stdio: SHELL_STDIO,
     env: { ...process.env, [HELD]: '1' },
   });
+  reportKill(child, wait.limit);
   const pipe = child.stdio[3];
   let reply = '';
   pipe?.on('data', (chunk: Buffer) => {
@@ -342,6 +375,17 @@ async function waitInLine(command: Command, wait: Wait): Promise<number | undefi
 }
 
 /**
+ * The slots that the command may take, in the order it tries them, and its memory
+ * ceiling, found by a probe that prints its line: both follow one kind of command, so
+ * that the two never disagree.
+ */
+function planOf(argv: Command, cwd: string): Readonly<{ slots: string[]; limit: Limit }> {
+  const scope = commandScope(argv, cwd);
+  const slots = scope === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
+  return { slots, limit: startCeiling(scope, process.env[VERBOSE] === '1') };
+}
+
+/**
  * Joins the line of the lock folder `folder`, waits for a slot and runs the command,
  * and leaves the line on every way out of the wait; runs the command without the lock
  * when no slot's lock file is usable.
@@ -353,12 +397,11 @@ async function waitAndRun(
 ): Promise<number> {
   const waitStart = monotonicNow();
   const cwd = process.cwd();
-  // The slots that the command may take, in the order it tries them.
-  const slots = commandScope(argv, cwd) === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
+  const { slots, limit } = planOf(argv, cwd);
   const own = { pid: process.pid, arrivedAt: waitStart, slots, command: argv.join(' '), cwd };
   const place = joinQueue(line.folder, own, line);
   const lockPaths = slots.map((slot) => path.join(line.folder, slot));
-  const wait = { lockPaths, waitStart, limitMs: line.limitMs, relay, place };
+  const wait = { lockPaths, waitStart, limitMs: line.limitMs, relay, place, limit };
   let code: number | undefined;
   try {
     code = await waitInLine(argv, wait);
