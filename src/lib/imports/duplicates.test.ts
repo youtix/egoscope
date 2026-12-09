@@ -1,0 +1,496 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { createTestDatabase, eventCorrections, events, parameterOverrides } from '@/lib/db';
+import { createCalendarDerived, withdrawnEventCount } from '@/lib/events';
+import {
+  BIRTHDAY,
+  DATABASE_TEST_TIMEOUT_MS,
+  insertCalendarType,
+  insertDetectedEvent,
+  insertEventSource,
+  insertEventType,
+  insertHistoricalEvent,
+  insertImport,
+  insertLeagueSeason,
+  insertPlayer,
+  insertRequest,
+  insertWithdrawalFingerprint,
+  leaguePlayerId,
+  ledgerEntryCounts,
+  MEDIA_STORM,
+} from '@/lib/testing';
+import {
+  addDays,
+  fixedClock,
+  gameDayStart,
+  installFakeClock,
+  toEpochMs,
+  toIsoDate,
+} from '@/lib/time';
+
+import { findDuplicates, replacementScope } from './duplicates';
+
+import type { DuplicateSearch, ResultEvent, ResultMatch } from './duplicates';
+import type { AcceptedEvent, ExchangeDate } from '@/lib/ai-exchange';
+import type { Database } from '@/lib/db';
+import type { FingerprintSubject } from '@/lib/events';
+
+const START = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
+const PLAYER = leaguePlayerId('p01');
+const OTHER_PLAYER = leaguePlayerId('p02');
+// Invented research types beside the media storm, for the possible duplicates (CL-IMP-13).
+const DISPUTE = 'public-dispute';
+const RUMOR = 'trade-rumor';
+// The days of CA-IMP-13: a saved event of 14 January 2021, the result's of the 15th.
+const SAVED_DAY = '2021-01-14';
+const RESULT_DAY = '2021-01-15';
+const LINK = 'https://news.example.com/locker-room';
+const OTHER_LINK = 'https://daily.example.org/practice';
+const THIRD_LINK = 'https://daily.example.org/gym';
+// 03:30 UTC on 15 January 2021: still the 14th in New York (UTC−5), the 15th in Paris (UTC+1).
+const NIGHT_OF_THE_14TH = toEpochMs(Date.UTC(2021, 0, 15, 3, 30));
+const NEW_YORK_OFFSET_MINUTES = -300;
+const PARIS_OFFSET_MINUTES = 60;
+// The number of events and of corrected ones of CA-IMP-16.
+const IMPORTED = 20;
+const CORRECTED = 2;
+
+/** A public date with a time, written on `on` in the offset `offsetMinutes`. */
+function atInstant(on: string, at: number, offsetMinutes: number): ExchangeDate {
+  return { kind: 'instant', on, at, offsetMinutes };
+}
+
+/** An accepted event of the result, of `typeId` as read, dated `publicDate`, citing `links`. */
+function accepted(
+  publicDate: ExchangeDate,
+  links: readonly string[],
+  typeId: string,
+): AcceptedEvent {
+  return {
+    type: { kind: 'type', typeId, sheetVersion: 1, toRequalify: false },
+    publicDate,
+    description: 'The press covered the player for two days.',
+    sources: links.map((url, at) => ({
+      position: at + 1,
+      url: `${url}?utm_source=feed`,
+      cleanedUrl: url,
+      outlet: undefined,
+      title: undefined,
+      publicationDate: publicDate,
+      dateWarning: undefined,
+    })),
+    context: { injuryReturn: 'unknown', gameStakes: 'unknown', detail: undefined },
+    researchConfidence: 'high',
+    unverifiedNote: undefined,
+  };
+}
+
+/** A result event dated `date`, a day without a time when written so, of a media storm by default. */
+function result(
+  date: string | ExchangeDate,
+  { links = [], eventTypeId = MEDIA_STORM }: { links?: string[]; eventTypeId?: string | null } = {},
+): ResultEvent {
+  const publicDate: ExchangeDate = typeof date === 'string' ? { kind: 'date', on: date } : date;
+  return { event: accepted(publicDate, links, eventTypeId ?? 'split-type'), eventTypeId };
+}
+
+/** An event added, with its possible duplicates, its flag and the saved event it was kept distinct from. */
+function added({
+  possible = [],
+  isFlagged = false,
+  keptFrom = null,
+}: { possible?: number[]; isFlagged?: boolean; keptFrom?: number | null } = {}): ResultMatch {
+  return {
+    kind: 'added',
+    keptDistinctFrom: keptFrom,
+    possibleDuplicates: possible,
+    flagged: isFlagged,
+  };
+}
+
+/** The duplicate of the saved event `playerEventId`. */
+function savedDuplicate(playerEventId: number): ResultMatch {
+  return { kind: 'saved_duplicate', playerEventId };
+}
+
+/** A fingerprint subject of the player, a media storm by default. */
+function subject(
+  reference: string,
+  { eventTypeId = MEDIA_STORM, playerId = PLAYER } = {},
+): FingerprintSubject {
+  return { playerId, eventTypeId, reference: toIsoDate(reference) };
+}
+
+describe('the correspondences of a research result', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let importId: number;
+  let otherImportId: number;
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    const restoreClock = installFakeClock(fixedClock(START));
+    await insertEventType(db);
+    await insertEventType(db, { id: DISPUTE, name: 'Public dispute' });
+    await insertPlayer(db);
+    await insertPlayer(db, { source: 'p02' });
+    const request = await insertRequest(db, { playerId: PLAYER });
+    ({ id: importId } = await insertImport(db, { request }));
+    const otherRequest = await insertRequest(db, { playerId: OTHER_PLAYER });
+    ({ id: otherImportId } = await insertImport(db, { request: otherRequest }));
+    return async () => {
+      restoreClock();
+      await database.close();
+    };
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** Saves the owner's value of a parameter that the correspondences read. */
+  async function setParameter(
+    parameterKey: 'display.timeZone' | 'imports.duplicateMaxDateGapDays',
+    value: string | number,
+  ): Promise<void> {
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey, value })
+      .onConflictDoUpdate({ target: parameterOverrides.parameterKey, set: { value } });
+  }
+
+  /** Marks the event `playerEventId` corrected by hand, `times` times. */
+  async function correct(playerEventId: number, times = 1): Promise<void> {
+    const rows = Array.from({ length: times }, () => ({
+      playerEventId,
+      field: 'description' as const,
+    }));
+    await db.insert(eventCorrections).values(rows);
+  }
+
+  /**
+   * Saves a historical event of the player, written on `on`, at the instant `at` in UTC−5
+   * when given, citing `links`, and gives its identifier.
+   */
+  async function saved(
+    on: string,
+    {
+      links = [],
+      eventTypeId = MEDIA_STORM,
+      playerId = PLAYER,
+      at,
+    }: { links?: string[]; eventTypeId?: string; playerId?: string; at?: number } = {},
+  ): Promise<number> {
+    const timed =
+      at === undefined
+        ? {}
+        : {
+            referenceAt: new Date(at),
+            referenceOffsetMinutes: NEW_YORK_OFFSET_MINUTES,
+            referenceDatePrecision: 'exact' as const,
+          };
+    const { id } = await insertHistoricalEvent(db, {
+      playerId,
+      originImportId: playerId === PLAYER ? importId : otherImportId,
+      overrides: { eventTypeId, sheetEventTypeId: eventTypeId, referenceDateOn: on, ...timed },
+    });
+    await Promise.all(
+      links.map(async (cleanedUrl, index) =>
+        insertEventSource(db, {
+          playerEventId: id,
+          overrides: { position: index + 1, url: cleanedUrl, cleanedUrl },
+        }),
+      ),
+    );
+    return id;
+  }
+
+  /** What the correspondences find for `results` of the player. */
+  async function find(
+    results: readonly ResultEvent[],
+    options: Partial<Omit<DuplicateSearch, 'results'>> = {},
+  ): Promise<readonly ResultMatch[]> {
+    return findDuplicates(db, {
+      playerId: PLAYER,
+      results,
+      keptAsDistinct: new Set(),
+      replacement: null,
+      ...options,
+    });
+  }
+
+  describe('duplicates and possible duplicates', () => {
+    it('[CA-IMP-13] [IMP-26] makes a result event of 15 January the duplicate of the saved one of the 14th', async () => {
+      const original = await saved(SAVED_DAY, { links: [LINK] });
+
+      expect(await find([result(RESULT_DAY, { links: [OTHER_LINK] })])).toStrictEqual([
+        savedDuplicate(original),
+      ]);
+    });
+
+    it('[IMP-25] makes an event of the same type a duplicate by a common cleaned link, whatever its date', async () => {
+      const original = await saved('2020-03-01', { links: [OTHER_LINK, LINK] });
+      const results = [
+        result('2021-06-30', { links: [LINK] }),
+        result('2021-09-30', { links: [THIRD_LINK] }),
+      ];
+
+      expect(await find(results)).toStrictEqual([savedDuplicate(original), added()]);
+    });
+
+    it('[IMP-25] [CL-IMP-34] adds an event of the same type outside the window, which the window sets', async () => {
+      const original = await saved(SAVED_DAY);
+
+      expect(await find([result('2021-01-17')])).toStrictEqual([added()]);
+      await setParameter('imports.duplicateMaxDateGapDays', 0);
+      expect(await find([result(RESULT_DAY)])).toStrictEqual([added()]);
+      await setParameter('imports.duplicateMaxDateGapDays', 7);
+      expect(await find([result('2021-01-21')])).toStrictEqual([savedDuplicate(original)]);
+    });
+
+    it('[IMP-25] [CL-IMP-13] makes an event of another type close in date or link a possible duplicate, in the order recorded', async () => {
+      const byLink = await saved('2020-03-01', { links: [LINK], eventTypeId: DISPUTE });
+      const byDate = await saved(SAVED_DAY, { eventTypeId: DISPUTE });
+      await saved('2021-01-10', { eventTypeId: DISPUTE });
+
+      expect(await find([result(RESULT_DAY, { links: [LINK] })])).toStrictEqual([
+        added({ possible: [byLink, byDate] }),
+      ]);
+    });
+
+    it('[IMP-26] makes a result event the duplicate of the first saved event it corresponds to', async () => {
+      const first = await saved('2021-01-16');
+      await saved(RESULT_DAY);
+
+      expect(await find([result(RESULT_DAY)])).toStrictEqual([savedDuplicate(first)]);
+    });
+
+    it('[IMP-25] [CL-IMP-12] compares the instant of a timed value, never the date it is written with', async () => {
+      // 23:00 UTC on 14 January, written on the 14th at UTC−5: its days run to the 15th.
+      const original = await saved(SAVED_DAY, { at: Date.UTC(2021, 0, 14, 23) });
+      // 04:00 UTC on 18 January, written on the 17th at UTC−5: its days start on the 17th.
+      const late = atInstant('2021-01-17', Date.UTC(2021, 0, 18, 4), NEW_YORK_OFFSET_MINUTES);
+
+      expect(await find([result('2021-01-17'), result(late)])).toStrictEqual([
+        savedDuplicate(original),
+        savedDuplicate(original),
+      ]);
+    });
+
+    it('[IMP-26] [CL-IMP-13] keeps the first of two corresponding result events, and adds close events of other types', async () => {
+      const results = [
+        result(SAVED_DAY),
+        result(RESULT_DAY, { eventTypeId: DISPUTE }),
+        result(RESULT_DAY),
+      ];
+
+      expect(await find(results)).toStrictEqual([
+        added(),
+        added(),
+        { kind: 'result_duplicate', index: 0 },
+      ]);
+    });
+
+    it('[IMP-26] compares a result event that duplicates a saved one with no later event of the result', async () => {
+      const original = await saved('2021-01-10');
+
+      expect(await find([result('2021-01-12'), result(SAVED_DAY)])).toStrictEqual([
+        savedDuplicate(original),
+        added(),
+      ]);
+    });
+
+    it('[IMP-26] adds a duplicate kept as distinct events, with its possible duplicates, and compares it within the result', async () => {
+      const original = await saved('2021-01-10');
+      const other = await saved('2021-01-12', { eventTypeId: DISPUTE });
+      const keptAsDistinct = new Set([0]);
+
+      expect(
+        await find([result('2021-01-12'), result(SAVED_DAY)], { keptAsDistinct }),
+      ).toStrictEqual([
+        added({ possible: [other], keptFrom: original }),
+        { kind: 'result_duplicate', index: 0 },
+      ]);
+    });
+
+    it("[CL-IMP-29] never takes another player's event, a detected event or a calendar-derived event as a candidate", async () => {
+      await insertCalendarType(db);
+      const season = await insertLeagueSeason(db, '2024-25');
+      const [gameId = 0] = season.values();
+      const derived = await db.transaction(async (tx) =>
+        createCalendarDerived(tx, {
+          playerId: PLAYER,
+          eventTypeId: BIRTHDAY,
+          sheetVersionNumber: 1,
+          derivedGameId: gameId,
+          description: { template: 'birthday', player: 'The player' },
+        }),
+      );
+      const day = derived.ok ? derived.value.playerEvent.referenceDate : toIsoDate(SAVED_DAY);
+      await saved(day, { playerId: OTHER_PLAYER, links: [LINK] });
+      const referenceAt = new Date(gameDayStart(day));
+      await insertDetectedEvent(db, { playerId: PLAYER, overrides: { referenceAt } });
+      const results = [result(day, { links: [LINK] }), result(day, { eventTypeId: BIRTHDAY })];
+
+      expect(await find(results)).toStrictEqual([added(), added()]);
+    });
+
+    it('[IMP-11] [IMP-25] leaves an event that awaits the split choice uncompared and unchecked', async () => {
+      const storm = await saved(SAVED_DAY);
+      await insertWithdrawalFingerprint(db, subject(SAVED_DAY, { eventTypeId: DISPUTE }));
+      const results = [
+        result(SAVED_DAY, { eventTypeId: null }),
+        result(SAVED_DAY, { eventTypeId: DISPUTE }),
+      ];
+
+      expect(await find(results)).toStrictEqual([
+        { kind: 'awaiting_type' },
+        added({ possible: [storm], isFlagged: true }),
+      ]);
+    });
+  });
+
+  describe('withdrawal fingerprints', () => {
+    it('[CL-IMP-28] [CL-DSN-06] flags an event whose player, type and day within the window match a live fingerprint', async () => {
+      const day = toIsoDate(RESULT_DAY);
+      await insertWithdrawalFingerprint(db, subject(addDays(day, 2)));
+      await insertWithdrawalFingerprint(
+        db,
+        subject(addDays(day, -10), { playerId: OTHER_PLAYER, eventTypeId: DISPUTE }),
+      );
+      await insertWithdrawalFingerprint(db, subject(addDays(day, -10), { eventTypeId: RUMOR }));
+      const before = await ledgerEntryCounts(db);
+      const results = [
+        result(RESULT_DAY),
+        result(addDays(day, -10), { eventTypeId: DISPUTE }),
+        result(addDays(day, -20)),
+      ];
+
+      expect(await find(results)).toStrictEqual([added({ isFlagged: true }), added(), added()]);
+      expect(await ledgerEntryCounts(db)).toStrictEqual(before);
+      expect(await withdrawnEventCount(db)).toBe(0);
+    });
+
+    it('[CL-IMP-28] [CL-IMP-34] follows the correspondence window, at 0 then at 7 days', async () => {
+      await insertWithdrawalFingerprint(db, subject(SAVED_DAY, { eventTypeId: DISPUTE }));
+      const results = [result('2021-01-21', { eventTypeId: DISPUTE })];
+
+      await setParameter('imports.duplicateMaxDateGapDays', 0);
+      expect(await find(results)).toStrictEqual([added()]);
+      await setParameter('imports.duplicateMaxDateGapDays', 7);
+      expect(await find(results)).toStrictEqual([added({ isFlagged: true })]);
+    });
+
+    it("[CL-DSN-06] [CL-IMP-28] takes the day of an instant in the owner's zone", async () => {
+      await setParameter('imports.duplicateMaxDateGapDays', 0);
+      await insertWithdrawalFingerprint(db, subject(SAVED_DAY));
+      const results = [result(atInstant(RESULT_DAY, NIGHT_OF_THE_14TH, PARIS_OFFSET_MINUTES))];
+
+      await setParameter('display.timeZone', 'America/New_York');
+      expect(await find(results)).toStrictEqual([added({ isFlagged: true })]);
+      await setParameter('display.timeZone', 'Europe/Paris');
+      expect(await find(results)).toStrictEqual([added()]);
+    });
+
+    it('[CL-IMP-28] checks the type after a merge, a duplicate kept as distinct, and never a duplicate left out', async () => {
+      const original = await saved(SAVED_DAY);
+      await insertWithdrawalFingerprint(db, subject(SAVED_DAY));
+      const merged: ResultEvent = {
+        event: accepted({ kind: 'date', on: SAVED_DAY }, [], 'absorbed-type'),
+        eventTypeId: MEDIA_STORM,
+      };
+      const keptAsDistinct = new Set([0]);
+
+      expect(await find([merged, result(SAVED_DAY)], { keptAsDistinct })).toStrictEqual([
+        added({ isFlagged: true, keptFrom: original }),
+        savedDuplicate(original),
+      ]);
+      expect(await find([merged])).toStrictEqual([savedDuplicate(original)]);
+    });
+  });
+
+  describe('the scope of a replacement', () => {
+    it('[CA-IMP-16] [IMP-29] counts 20 deletions, 2 of them corrected by hand, and no detected event', async () => {
+      const days = Array.from({ length: IMPORTED }, (_, at) =>
+        addDays(toIsoDate('2021-02-01'), at),
+      );
+      const ids = await Promise.all(days.map(async (day) => saved(day)));
+      await correct(ids[3] ?? 0, 2);
+      await correct(ids[17] ?? 0);
+      const referenceAt = new Date(Date.UTC(2021, 1, 5));
+      await insertDetectedEvent(db, { playerId: PLAYER, overrides: { referenceAt } });
+      const periods = [{ eventTypeId: MEDIA_STORM, startOn: '2021-01-01', endOn: '2021-12-31' }];
+
+      expect(await replacementScope(db, PLAYER, periods)).toStrictEqual({
+        types: [
+          {
+            eventTypeId: MEDIA_STORM,
+            playerEventIds: ids.toSorted((one, other) => one - other),
+            correctedCount: CORRECTED,
+          },
+        ],
+        deletedCount: IMPORTED,
+        correctedCount: CORRECTED,
+      });
+    });
+
+    it('[IMP-29] [CL-IMP-20] [CL-IMP-09] keeps each type to its own period, bounds included, by the date as written', async () => {
+      const otherRequest = await insertRequest(db, { playerId: PLAYER });
+      const later = await insertImport(db, { request: otherRequest, mode: 'addition' });
+      const first = await saved('2021-01-01');
+      await saved('2020-12-31');
+      // 02:00 UTC on 1 February, written on 31 January at UTC−5.
+      const timed = await saved('2021-01-31', { at: Date.UTC(2021, 1, 1, 2) });
+      await saved('2021-02-01');
+      const { id: fromLater } = await insertHistoricalEvent(db, {
+        playerId: PLAYER,
+        originImportId: later.id,
+        overrides: { referenceDateOn: '2021-01-15' },
+      });
+      await saved('2021-01-15', { playerId: OTHER_PLAYER });
+      await saved('2021-01-15', { eventTypeId: DISPUTE });
+      const dispute = await saved('2021-06-01', { eventTypeId: DISPUTE });
+      await correct(dispute);
+      // A row updated is read last without an order: the scope still lists by identifier.
+      await db.update(events).set({ description: 'Corrected.' }).where(eq(events.id, first));
+      const periods = [
+        { eventTypeId: MEDIA_STORM, startOn: '2021-01-01', endOn: '2021-01-31' },
+        { eventTypeId: DISPUTE, startOn: '2021-06-01', endOn: '2021-06-30' },
+        { eventTypeId: RUMOR, startOn: '2021-01-01', endOn: '2021-12-31' },
+      ];
+
+      expect(await replacementScope(db, PLAYER, periods)).toStrictEqual({
+        types: [
+          {
+            eventTypeId: MEDIA_STORM,
+            playerEventIds: [first, timed, fromLater],
+            correctedCount: 0,
+          },
+          { eventTypeId: DISPUTE, playerEventIds: [dispute], correctedCount: 1 },
+          { eventTypeId: RUMOR, playerEventIds: [], correctedCount: 0 },
+        ],
+        deletedCount: 4,
+        correctedCount: 1,
+      });
+    });
+
+    it('[IMP-29] deletes nothing without a retained period', async () => {
+      await saved(SAVED_DAY);
+
+      expect(await replacementScope(db, PLAYER, [])).toStrictEqual({
+        types: [],
+        deletedCount: 0,
+        correctedCount: 0,
+      });
+    });
+
+    it('[IMP-29] [IMP-28] leaves out of the candidates the saved events that the replacement deletes', async () => {
+      const deleted = await saved(SAVED_DAY);
+      const outside = await saved(SAVED_DAY, { eventTypeId: DISPUTE });
+      const periods = [{ eventTypeId: MEDIA_STORM, startOn: '2021-01-01', endOn: '2021-01-31' }];
+      const replacement = await replacementScope(db, PLAYER, periods);
+
+      expect(await find([result(RESULT_DAY)], { replacement })).toStrictEqual([
+        added({ possible: [outside] }),
+      ]);
+      expect(await find([result(RESULT_DAY)])).toStrictEqual([savedDuplicate(deleted)]);
+    });
+  });
+});
