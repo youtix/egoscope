@@ -46,6 +46,10 @@ const INSTANCE_ANSWERS = {
     event: z.strictObject({ id: z.int(), description: z.string(), referenceDateOn: z.string() }),
     source: z.strictObject({ id: z.int(), url: z.string(), outlet: z.string(), title: z.string() }),
   }),
+  'own-request-to-do': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    request: z.strictObject({ id: z.int(), reference: z.string(), promptText: z.string() }),
+  }),
 };
 
 /** The name of a per-caller scenario. */
