@@ -11,7 +11,7 @@ import {
   updateVersioned,
 } from '@/lib/db';
 import { record } from '@/lib/journal';
-import { changedElsewhere, err, ok } from '@/lib/result';
+import { err, ok } from '@/lib/result';
 import { requestRecalculation } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
 
@@ -206,14 +206,14 @@ async function applyValidation(tx: Transaction, type: EventTypeRow): Promise<Val
 /**
  * Validates the proposed type `typeId` in the caller's transaction `tx`, only if its
  * version is still `validation.expectedVersion`: the explicit act of the owner, the one
- * way a type becomes validated (TAX-12, TAX-20, D-12, CL-IHM-18). Refused before any
- * write, in this order: when the type is gone; when it is not proposed; when its version
- * moved on, with the type as it now stands, so that the screen never reads a reason drawn
- * from a sheet it did not show; when its sheet misses an element of TAX-01, naming each
- * one; and when a point of its checklist (`checklistFor`) is not among those the owner
- * confirmed, naming each one. The save itself is still refused, with the type as it now
- * stands, when the version moves on between the read and the write. A validation moves
- * the type to validated with a dated transition, creates version 1 of kind `validation`
+ * way a type becomes validated (TAX-12, TAX-20, D-12, CL-IHM-18). Refused with no write,
+ * in this order: when the type is gone; when it is not proposed; when its version moved
+ * on, with the type as it now stands, so that the screen never reads a reason drawn from a
+ * sheet it did not show (the versioned save gives this refusal, for a version that moved
+ * before the read as for one that moves before the write); when its sheet misses an
+ * element of TAX-01, naming each one; and when a point of its checklist (`checklistFor`)
+ * is not among those the owner confirmed, naming each one. A validation moves the type to
+ * validated with a dated transition, creates version 1 of kind `validation`
  * with the full content of the sheet (the edits of the proposal made none, CL-TAX-06),
  * erases its illustration sources (CL-TAX-16), journals the owner's act, requests a full
  * derivation, cause `type_validated`, for every eligible player of a calendar-derived type
@@ -233,10 +233,12 @@ export async function validate(
   if (before.status !== 'proposed') {
     return err({ kind: 'not_proposed', status: before.status });
   }
-  if (before.rowVersion !== validation.expectedVersion) {
-    return err(changedElsewhere(before));
-  }
-  const refusal = refusalOf(before, validation.confirmed);
+  // A stale version is left to the save, which refuses it with the type as it now stands,
+  // so that the screen never reads a reason drawn from a sheet it did not show (CL-IHM-18).
+  const refusal =
+    before.rowVersion === validation.expectedVersion
+      ? refusalOf(before, validation.confirmed)
+      : undefined;
   if (refusal !== undefined) {
     return err(refusal);
   }
