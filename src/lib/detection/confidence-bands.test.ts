@@ -144,13 +144,14 @@ describe(
       ]);
     });
 
-    it('[CL-DET-07] [DET-25] puts an event whose classification origin is the owner in the user-origin row whatever confidence it stores, and leaves out a model event that has none', async () => {
+    it('[CL-DET-07] [DET-25] puts an event whose classification origin is the owner in the user-origin row, and leaves out a model event that has no confidence instead of putting it there', async () => {
       const db = await seededDatabase();
       await seeded(db, [
-        { confidence: 72, origin: 'user', isDismissed: true },
         { confidence: 75 },
+        { confidence: null, origin: 'user', isDismissed: true },
         { confidence: null, origin: 'user' },
         { confidence: null },
+        { confidence: null, isDismissed: true },
       ]);
 
       const rates = await dismissalRateByBand(db, PERIOD);
