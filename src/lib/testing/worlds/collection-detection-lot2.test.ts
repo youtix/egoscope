@@ -1,8 +1,9 @@
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   articleAttachments,
+  articleParts,
   articles,
   collectionGaps,
   collectionSourceReads,
@@ -10,11 +11,15 @@ import {
   eventMarks,
   events,
   exposureCounts,
+  incidents,
   pressSourceDailyCounts,
   pressSourceDeactivations,
   pressSources,
 } from '@/lib/db';
 import { classificationIncidentSummary, queue, queueSummary } from '@/lib/detection';
+import { expectedGame } from '@/lib/games';
+import { open } from '@/lib/incidents';
+import { isDetectedAfterTipOff } from '@/lib/stats-engine';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { leaguePlayerId } from '../factories/players';
@@ -313,6 +318,80 @@ describe(
         { player: P02, day: '2026-11-19', count: 2 },
         { player: P02, day: '2026-11-20', count: 3 },
       ]);
+    });
+
+    it('[DET-33] [CL-DET-16] gives the mark detected after tip-off to the late event alone, read from his expected game', async () => {
+      await load(db, [EVENTS]);
+
+      const rows = await db.select().from(events).orderBy(asc(events.id));
+      const marks: [string, boolean][] = [];
+      for (const row of rows) {
+        const reference = row.referenceAt === null ? null : toEpochMs(row.referenceAt.getTime());
+        const expected =
+          reference === null ? null : await expectedGame(db, row.playerId, reference);
+        const isLate = isDetectedAfterTipOff({
+          createdAt: toEpochMs(row.createdAt.getTime()),
+          measuredGameStartAt: null,
+          expectedGameStartAt: expected === null ? null : expected.game.scheduledStartAt,
+        });
+        marks.push([row.description, isLate]);
+      }
+
+      expect(marks).toStrictEqual([
+        ['Harbor City guard dated by a late report.', false],
+        ['Harbor City guard repeats an earlier storm.', false],
+        ['Harbor City guard reported with a long description.', false],
+        ['Harbor City guard noticed after his game began.', true],
+        ['Harbor City guard mentioned in passing.', false],
+        ['Harbor City guard covered by three outlets.', false],
+      ]);
+    });
+
+    it('[DET-11] adopts the classification incident of the language model that is already open', async () => {
+      await db.transaction(async (tx) =>
+        open(tx, {
+          kind: 'quota_reached',
+          serviceRole: 'language_model',
+          quotaCauses: ['not_answering'],
+          waitingArticles: 9,
+        }),
+      );
+
+      await load(db, [QUEUE]);
+
+      await expect(db.$count(incidents)).resolves.toBe(1);
+      await expect(classificationIncidentSummary(db, [])).resolves.toMatchObject({
+        cause: 'limit_reached',
+        eligible: 4,
+      });
+      await expect(
+        db.select({ causes: incidents.quotaCauses }).from(incidents),
+      ).resolves.toStrictEqual([{ causes: ['limit_reached', 'not_answering'] }]);
+    });
+
+    it('keeps the rows of the other worlds as they are and gives each scenario players of its own', async () => {
+      const profiled = leaguePlayerId('p01');
+      await load(db, ['profiled-player', 'birthday-on-next-game-day']);
+      const before = await db.$count(events, eq(events.playerId, profiled));
+
+      await load(db, NAMES);
+
+      await expect(db.$count(events, eq(events.playerId, profiled))).resolves.toBe(before);
+      const exposed = await db
+        .selectDistinct({ id: exposureCounts.playerId })
+        .from(exposureCounts)
+        .orderBy(asc(exposureCounts.playerId));
+      const detected = await db
+        .selectDistinct({ id: events.playerId })
+        .from(events)
+        .orderBy(asc(events.playerId));
+      const parted = await db
+        .selectDistinct({ id: articleParts.playerId })
+        .from(articleParts)
+        .orderBy(asc(articleParts.playerId));
+      expect(exposed.map(({ id }) => id)).toStrictEqual([leaguePlayerId('p10')]);
+      expect(detected.map(({ id }) => id)).toStrictEqual([profiled, leaguePlayerId('p03')]);
+      expect(parted.map(({ id }) => id)).toStrictEqual([P02, leaguePlayerId('p03')]);
     });
 
     it('applies every scenario together, then again in the reverse order, and leaves what it wrote as it is', async () => {
