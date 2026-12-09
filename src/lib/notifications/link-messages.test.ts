@@ -94,8 +94,10 @@ describe('the messages of the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_M
     restoreClock();
     restoreClock = installFakeClock(runningClock(at));
   };
-  const setParam = async (parameterKey: string, value: unknown) =>
-    db.insert(parameterOverrides).values({ parameterKey, value });
+  const setParam = async (
+    parameterKey: (typeof parameterOverrides.$inferInsert)['parameterKey'],
+    value: unknown,
+  ) => db.insert(parameterOverrides).values({ parameterKey, value });
   const dailyCounts = async () =>
     db
       .select({
