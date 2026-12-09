@@ -239,9 +239,9 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 ## CL-IHM-27 — The closed and canceled alert sheets
 
 - **Affects:** IHM-33; CL-IHM-22
-- **Problem:** IHM-33 orders the open sheets but not the closed and canceled sections.
+- **Problem:** IHM-33 lists the closed sheets « la plus récente d'abord » without saying by which instant or how ties go, and gives the canceled sheets no order.
 - **Ruling:**
-  - Both list the most recently produced sheet first (`produced_at`, which the index `alert_sheets_status_idx` `(status, produced_at)` serves); ties go by sheet number, the highest first. CL-IHM-22 does not change.
+  - Both list the most recently produced sheet first (`produced_at`, which the index `alert_sheets_status_idx` `(status, produced_at)` serves); ties go by sheet number, the highest first.
   - Not in the code on `main`: AT-alert-queries (issue #133) builds it.
 - **Why:** the owner looks back from the latest sheet, as CL-IHM-22 orders the open sheets without a known game.
 - **Owner review:** no
@@ -274,7 +274,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - In the list, a backtest status "to do" shows without its deadline, since the next game has its own column, and "imported" shows the owner's day (`display.timeZone`) of the player's latest import, without the covered types; both are shown in full on the player page (CL-JOU-14).
   - A current team that the latest stored season no longer lists shows "Without team".
   - While the day's schedule is not read (`schedule_not_read`), a row shows "No game scheduled" with no reason.
-- **Why:** the list keeps one line per fact and leaves the detail to the player page; a team that no stored season lists plays no more, and a schedule not read yet gives no reason to state.
+- **Why:** the list keeps one line per fact and leaves the detail to the player page; a team that the latest stored season no longer lists plays no more, and a schedule not read yet gives no reason to state.
 - **Owner review:** no
 
 ## Passed to the glossary
