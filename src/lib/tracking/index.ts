@@ -24,4 +24,14 @@ export type {
 // validation-table.ts: validationTable
 // references.ts: moveCaseReferences, moveEventReferences
 // queries.ts: trackedCase, trackedCasesOfPlayer, results
+export { results, trackedCase, trackedCasesOfPlayer } from './queries';
+export type {
+  CategoryChange,
+  ResultsFilter,
+  TrackedCase,
+  TrackedDecision,
+  TransmittedResult,
+} from './queries';
+export type { TrackedGame } from './expected-games';
+export type { ForecastAtTipOff, FrozenForecast, StoredForecastVersion } from './stored-forecast';
 // erase.ts: eraseEventData, erasePlayerData

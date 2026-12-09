@@ -1,0 +1,167 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+
+import { createTestDatabase, events } from '@/lib/db';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
+import { insertDetectedEvent } from './events';
+import { insertPlayer } from './players';
+import { insertEventType, MEDIA_STORM } from './taxonomy';
+import {
+  insertAwaitingCase,
+  insertCategoryChange,
+  insertDetectedTrackedCase,
+  insertForecastVersion,
+  insertRegroupingExit,
+  insertTrackedCase,
+  insertTrackedDecision,
+  insertTrackedGameResult,
+} from './tracking';
+
+import type { Database } from '@/lib/db';
+
+const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
+const at = new Date(AT);
+const EARLIER = new Date(AT - 3_600_000);
+
+describe('the tracking factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let playerId: string;
+
+  beforeEach(async () => {
+    onTestFinished(installFakeClock(fixedClock(AT)));
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+    await insertEventType(db);
+    ({ id: playerId } = await insertPlayer(db));
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it('writes a tracked case awaiting its game, created now with no forecast chosen, or the values given', async () => {
+    const awaiting = await insertAwaitingCase(db, { playerId });
+    const other = await insertAwaitingCase(db, {
+      playerId,
+      overrides: { createdAt: EARLIER, statusReason: 'baseline_building' },
+    });
+
+    expect(awaiting).toMatchObject({
+      playerId,
+      eventTypeId: MEDIA_STORM,
+      origin: 'tracked',
+      status: 'awaiting_game',
+      statusReason: 'game_not_played_yet',
+      referenceInstantOrigin: 'known_instant',
+      referenceInstantAt: at,
+      createdAt: at,
+      computedAt: at,
+      measuredGameId: null,
+    });
+    expect(other).toMatchObject({ createdAt: EARLIER, statusReason: 'baseline_building' });
+    await expect(insertTrackedCase(db, { caseId: awaiting.id })).resolves.toMatchObject({
+      caseId: awaiting.id,
+      forecastState: null,
+      forecastSource: null,
+      forecastFrozenAt: null,
+      awaitingLateForecast: false,
+      category: null,
+    });
+    await expect(
+      insertTrackedCase(db, {
+        caseId: other.id,
+        overrides: {
+          forecastState: 'none',
+          forecastSource: 'none',
+          forecastFrozenAt: at,
+          awaitingLateForecast: true,
+        },
+      }),
+    ).resolves.toMatchObject({ forecastState: 'none', awaitingLateForecast: true });
+  });
+
+  it('writes the tracked case of a detected event recorded at its case creation and dated by its reference instant', async () => {
+    const tracked = await insertDetectedTrackedCase(db, {
+      playerId,
+      overrides: { createdAt: at, referenceInstantAt: EARLIER },
+    });
+    const [event] = await db.select().from(events).where(eq(events.caseId, tracked.caseId));
+
+    expect(event).toMatchObject({
+      playerId,
+      origin: 'detected',
+      createdAt: at,
+      referenceAt: EARLIER,
+    });
+  });
+
+  it('writes a forecast version and a category change of now, or the values given', async () => {
+    const { id: caseId } = await insertAwaitingCase(db, { playerId });
+    const { id: trackedCaseId } = await insertTrackedCase(db, { caseId });
+
+    await expect(insertForecastVersion(db, { trackedCaseId })).resolves.toMatchObject({
+      trackedCaseId,
+      effectiveAt: at,
+      source: 'none',
+      level: null,
+    });
+    await expect(
+      insertForecastVersion(db, { trackedCaseId, overrides: { effectiveAt: EARLIER } }),
+    ).resolves.toMatchObject({ effectiveAt: EARLIER });
+    await expect(insertCategoryChange(db, { trackedCaseId })).resolves.toMatchObject({
+      trackedCaseId,
+      changedAt: at,
+      category: 'no_forecast',
+      normalizedGap: null,
+      gapStatus: null,
+    });
+    await expect(
+      insertCategoryChange(db, { trackedCaseId, overrides: { category: 'confirmed' } }),
+    ).resolves.toMatchObject({ category: 'confirmed' });
+  });
+
+  it('writes a result and a decision of now, or the values given', async () => {
+    const { id: caseId } = await insertAwaitingCase(db, { playerId });
+    const { id: trackedCaseId } = await insertTrackedCase(db, { caseId });
+
+    await expect(insertTrackedGameResult(db, { trackedCaseId })).resolves.toMatchObject({
+      trackedCaseId,
+      kind: 'final',
+      transmittedAt: at,
+      content: {},
+    });
+    await expect(
+      insertTrackedGameResult(db, { trackedCaseId, overrides: { kind: 'indicative' } }),
+    ).resolves.toMatchObject({ kind: 'indicative' });
+    await expect(insertTrackedDecision(db, { trackedCaseId })).resolves.toMatchObject({
+      trackedCaseId,
+      kind: 'case_excluded',
+      effect: 'exit',
+      playerEventId: null,
+      decidedAt: at,
+      replacedGameStartAt: null,
+    });
+    await expect(
+      insertTrackedDecision(db, {
+        trackedCaseId,
+        overrides: { kind: 'case_reinstated', effect: 'entry' },
+      }),
+    ).resolves.toMatchObject({ kind: 'case_reinstated', effect: 'entry' });
+  });
+
+  it('writes a regrouping exit tied to its event, with no forecast and no gap, or the values given', async () => {
+    const { id: playerEventId } = await insertDetectedEvent(db, { playerId });
+    const tie = { playerEventId, playerId, eventTypeId: MEDIA_STORM };
+
+    await expect(insertRegroupingExit(db, tie)).resolves.toMatchObject({
+      ...tie,
+      overallSubrow: null,
+      gapInForecastDirection: null,
+    });
+    await expect(
+      insertRegroupingExit(db, {
+        ...tie,
+        overrides: { overallSubrow: 'possible_profile', gapInForecastDirection: 0.7 },
+      }),
+    ).resolves.toMatchObject({ overallSubrow: 'possible_profile', gapInForecastDirection: 0.7 });
+  });
+});
