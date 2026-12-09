@@ -234,8 +234,8 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(reads.mock.calls[0]?.[1]).toStrictEqual({ url: FEED, knownVersion: null });
   });
 
-  it('[COL-04] gives no warning for a feed whose items all carry an offset, and keeps a feed without language or an item without title', async () => {
-    publish([TIMED, { published: '2026-11-25T08:00:00Z' }]);
+  it('[COL-04] [COL-19] gives no warning for a feed whose items all carry an offset, dates an item by its publication rather than its update, and keeps a feed without language or an item without title', async () => {
+    publish([TIMED, { published: '2026-11-25T08:00:00Z', updated: '2026-11-25T09:00:00Z' }]);
 
     const { trial, preview } = valueOf(await loaded.trialRead(db, FEED));
 
@@ -347,6 +347,8 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
     'ftp://hoops.example.test/feed.xml',
     'hoops.example.test/feed.xml',
     'https://',
+    'https:hoops.example.test/feed.xml',
+    'ftp://hoops.example.test/?next=https://hoops.example.test/feed.xml',
     `https://hoops.example.test/${'a'.repeat(2049 - 'https://hoops.example.test/'.length)}`,
   ])('[COL-02] refuses an address that is no web address before any read: %s', async (address) => {
     const reads = publish([TIMED]);
@@ -499,5 +501,7 @@ describe('the preview of a trial passed back', () => {
     };
 
     expect(previewTrial(bounded, null)).toMatchObject({ ok: true, value: { itemCount: 200 } });
+    const instants = [0, 8.64e15].map((readAt) => previewTrial({ ...bounded, readAt }, null).ok);
+    expect(instants).toStrictEqual([true, true]);
   });
 });

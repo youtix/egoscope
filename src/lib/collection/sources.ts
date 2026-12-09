@@ -137,6 +137,7 @@ function checkedSettings(entered: EnteredSettings): Result<Settings, InvalidFiel
     attestation: entered.attested === false,
   };
   const fields = SOURCE_FIELDS.filter((field) => invalid[field]);
+  // No test tells the first two conditions apart: they only narrow types, `fields` holds both.
   return language === undefined || zone === undefined || fields.length > 0
     ? err({ kind: 'invalid_fields', fields })
     : ok({ outletName, language, outletTimeZone: zone });
@@ -151,6 +152,7 @@ async function registeredUnder(
   key: string,
   exceptId: number | null,
 ): Promise<AlreadyRegistered | null> {
+  // No test tells this lock apart: PGlite serves one connection, so no two registrations overlap.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${ADDRESS_LOCK}))`);
   const [source] = await tx
     .select({ id: pressSources.id, outletName: pressSources.outletName })
@@ -234,6 +236,7 @@ async function lockedSource(
     .select()
     .from(pressSources)
     .where(eq(pressSources.id, sourceId))
+    // No test tells this lock apart: PGlite serves one connection, so no two changes overlap.
     .for('update');
   if (source === undefined) {
     return err({ kind: 'no_longer_exists' });
@@ -390,6 +393,8 @@ export async function setSourceActivation(
     expectedVersion: change.expectedVersion,
     set: { activationStatus: change.active ? 'active' : 'deactivated' },
   });
+  // Always a save, so no test tells this check or the version above from `true` and
+  // `source.rowVersion`: the version was compared on the row locked for the change.
   if (saved.ok) {
     await record(tx, {
       messageKey: change.active ? 'press_source_activated' : 'press_source_deactivated',

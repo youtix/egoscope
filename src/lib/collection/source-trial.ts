@@ -140,6 +140,7 @@ function isWebAddress(text: string): boolean {
 /** Whether the address names a user or a password, which a read would send (DSN-02). */
 function hasCredential(text: string): boolean {
   const url = URL.parse(text);
+  // No test tells `url !== null` apart: both callers first check that the address parses.
   return url !== null && (url.username !== '' || url.password !== '');
 }
 
