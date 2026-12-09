@@ -349,7 +349,8 @@ export function checkScopeParts(
  * missing, malformed or nonexistent; valid otherwise, with the type it takes: its own,
  * the survivor of a merge with the CL-IMP-21 version, the owner's choice for a split
  * type, or that choice still to make. The reason that the type gives to ignore the event
- * comes before the one that the date gives, and both before the refusals.
+ * comes before the one that the date gives, and both before the refusals. The import
+ * itself reads `checkScopeParts` through `checkEventParts`, whose tests prove its order.
  */
 export function checkScope(event: ResearchEvent, position: number, facts: ScopeFacts): Scope {
   const { type, publicDate: date } = checkScopeParts(event, position, facts);

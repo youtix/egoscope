@@ -385,6 +385,24 @@ describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       expect(again).toMatchObject({ ok: true, value: { changed: ['research_confidence'] } });
     });
 
+    it('[IMP-32] [IMP-14] refuses to remove every source of an event whose stored source lies on a domain disallowed since, writing nothing', async () => {
+      await db.insert(parameterOverrides).values({
+        parameterKey: 'imports.disallowedSourceDomains',
+        value: ['news.example.com'],
+      });
+
+      const outcome = await correct(historical, { sources: [] });
+
+      expect(outcome).toStrictEqual({
+        ok: false,
+        error: {
+          kind: 'failed_checks',
+          problems: [{ kind: 'refused', refusal: { reason: 'no_valid_source' } }],
+        },
+      });
+      await expectUnchanged(historical);
+    });
+
     it('[IMP-32] [CL-IHM-18] refuses a stale version, a player change, a missing event and a detected one', async () => {
       const stale = await db.transaction(async (tx) =>
         loaded.edit.correctHistorical(tx, historical.id, {

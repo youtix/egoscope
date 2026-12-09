@@ -204,6 +204,28 @@ describe('checkEventParts', () => {
     ]);
   });
 
+  it.each([
+    [undefined, 'type_missing'],
+    ['no-such-type', 'type_unknown'],
+  ])(
+    '[IMP-12] [IMP-19] ignores an event of type %s dated before the first NBA game, its %s refusal behind the date',
+    (eventType, reason) => {
+      const early = event({
+        eventType,
+        publicDate: readDate(BEFORE_FIRST_GAME),
+        sources: [source(BEFORE_FIRST_GAME)],
+      });
+
+      expect(checkEventParts(early, 1, CONTEXT)).toMatchObject({
+        ignoreReasons: ['before_first_nba_game'],
+        refusals: [{ reason }],
+      });
+      expect(checkEvents([early], CONTEXT)).toStrictEqual([
+        { position: 1, outcome: 'ignored', reason: 'before_first_nba_game' },
+      ]);
+    },
+  );
+
   it('[IMP-11] [IMP-12] [IMP-13] [IMP-14] finds nothing on an event that every check accepts', () => {
     expect(checkEventParts(event(), 1, CONTEXT)).toStrictEqual({
       ignoreReasons: [],

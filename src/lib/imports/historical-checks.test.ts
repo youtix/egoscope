@@ -57,6 +57,7 @@ const DISALLOWED_POST = typedSource('https://reddit.com/r/hoops/1', '2024-11-20'
 const WITH_POST = { sources: [STORED_SOURCE, DISALLOWED_POST] };
 const SECOND_DROPPED = [{ kind: 'source_dropped', position: 2, cause: 'disallowed_domain' }];
 const NOT_VALIDATED = [{ kind: 'ignored', reason: 'type_not_validated' }];
+const NO_VALID_SOURCE = [{ kind: 'refused', refusal: { reason: 'no_valid_source' } }];
 // The shortest maximum description length the owner can set, and a description longer.
 const SHORT_MAX_DESCRIPTION = 80;
 const LONG_DESCRIPTION_LENGTH = 90;
@@ -68,10 +69,8 @@ function leadRefusal(sourcePosition: number) {
 
 /** A typed source of `url`, published on 20 November 2024 at `time`, UTC. */
 function timedSource(url: string, time: string): TypedSource {
-  return {
-    ...typedSource(url, '2024-11-20'),
-    publication: { on: '2024-11-20', time, timeZone: UTC },
-  };
+  const publication = { on: '2024-11-20', time, timeZone: UTC };
+  return { ...typedSource(url, '2024-11-20'), publication };
 }
 
 describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -79,12 +78,10 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let playerId: string;
   let eventId: number;
   let storedDescription: string;
+  type Override = typeof parameterOverrides.$inferInsert;
 
   /** Overrides the parameter `parameterKey` with `value`. */
-  async function setParam(
-    parameterKey: (typeof parameterOverrides.$inferInsert)['parameterKey'],
-    value: unknown,
-  ) {
+  async function setParam(parameterKey: Override['parameterKey'], value: unknown) {
     await db.insert(parameterOverrides).values({ parameterKey, value });
   }
 
@@ -432,6 +429,9 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const passes = { ok: true, value: { expectedVersion: VERSION, researchConfidence: 'low' } };
 
     await expect(check({ researchConfidence: 'low' })).resolves.toStrictEqual(passes);
+    // Behind the type's reason, the drop of a stored source on a domain disallowed since,
+    // and the event's want of a valid source, stay the stored event's.
+    await setParam('imports.disallowedSourceDomains', ['news.example.com', 'reddit.com']);
     await expect(
       check({
         researchConfidence: 'low',
@@ -467,10 +467,12 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).resolves.toStrictEqual([{ kind: 'source_dropped', position: 1, cause: 'disallowed_domain' }]);
   });
 
-  it('[IMP-32] [IMP-14] knows a stored source on a domain disallowed since at another position', async () => {
+  it('[IMP-32] [IMP-14] knows a stored source on a domain disallowed since at another position, but refuses to remove every source', async () => {
     await setParam('imports.disallowedSourceDomains', ['news.example.com']);
     const sources = [typedSource(KEPT_LINK, '2024-11-20'), STORED_SOURCE];
     await expect(check({ sources })).resolves.toMatchObject({ ok: true });
+    // One source at least must stay, whatever the stored event has.
+    await expect(problemsOf({ sources: [] })).resolves.toStrictEqual(NO_VALID_SOURCE);
   });
 
   it('[IMP-32] [IMP-12] corrects an event dated before a first NBA game recorded since, but refuses a new problem and a new date still before that game', async () => {
@@ -498,6 +500,7 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(
       problemsOf({ sources: [early, typedSource(NEW_LINK, '2024-11-18')] }),
     ).resolves.toStrictEqual(leadRefusal(2));
+    await expect(problemsOf({ sources: [early, early] })).resolves.toStrictEqual(leadRefusal(2));
   });
 
   it('[IMP-32] [CL-IMP-16] passes more stored sources than a lower maximum keeps, but refuses one more', async () => {

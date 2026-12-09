@@ -79,15 +79,18 @@ function isSameSource(stored: StoredSource, source: ResearchSource): boolean {
  * as it is, if any (IMP-32): the same link, outlet and title, trimmed as they are stored,
  * and the same publication date once read, the same day and the same instant or no time
  * on both. Sources are compared by what they are, never by their positions, which move.
+ * Each stored source is left as it is by one source at most, the first in the corrected
+ * order, as the write of the correction keeps each stored row once: a copy of it is added.
  */
 export function unchangedSources<S extends StoredSource>(
   stored: readonly S[],
   corrected: ResearchEvent,
 ): readonly (Match<S> | undefined)[] {
-  const numbered = stored.map((source, index) => ({ position: index + 1, source }));
-  return corrected.sources.map((source) =>
-    numbered.find((match) => isSameSource(match.source, source)),
-  );
+  const unused = stored.map((source, index) => ({ position: index + 1, source }));
+  return corrected.sources.map((source) => {
+    const index = unused.findIndex((match) => isSameSource(match.source, source));
+    return index === -1 ? undefined : unused.splice(index, 1)[0];
+  });
 }
 
 /** A problem of an event, the value it concerns and its code. */
@@ -139,8 +142,10 @@ function keyOf(subject: Subject, code: string): string {
 /**
  * Whether a problem of the corrected event is new (IMP-32): it is the stored event's only
  * when it concerns a value that the correction leaves as it is, and the stored event has
- * it on that value. The sources as a whole stand for themselves: `no_valid_source` is new
- * only when the stored event does not have it.
+ * it on that value. The sources as a whole stand for themselves while one source at least
+ * stays: `no_valid_source` is then new only when the stored event does not have it, and a
+ * correction that leaves no source is new whatever the stored event has, since one source
+ * at least must stay (IMP-32).
  */
 function newness(pair: CheckedPair): (problem: Found) => boolean {
   const { stored, corrected, before } = pair;
@@ -148,7 +153,7 @@ function newness(pair: CheckedPair): (problem: Found) => boolean {
     type: corrected.eventType === stored.eventTypeId,
     publicDate: isSameDate(stored.referenceDate, corrected.publicDate),
     description: corrected.description === stored.description,
-    sources: true,
+    sources: corrected.sources.length > 0,
   };
   const matches = unchangedSources(stored.sources, corrected);
   const storedSubject = (subject: Subject): Subject | undefined => {

@@ -67,6 +67,20 @@ describe('unchangedSources', () => {
     ]);
   });
 
+  it('[IMP-32] leaves each stored source as it is once, in the corrected order, so that a copy of it is an added source', () => {
+    const asStored = typed(STORED_LINK, '2024-11-20', AS_STORED);
+    const timed = typed(TIMED_LINK, '2024-11-20T18:00:00-05:00');
+
+    expect(unchangedSources(STORED, withSources([asStored, timed, asStored, timed]))).toStrictEqual(
+      [
+        { position: 1, source: STORED[0] },
+        { position: 2, source: STORED[1] },
+        undefined,
+        undefined,
+      ],
+    );
+  });
+
   it.each([
     ['another link', typed(`${STORED_LINK}/more`, '2024-11-20', AS_STORED)],
     ['another outlet', typed(STORED_LINK, '2024-11-20', { ...AS_STORED, outlet: 'Daily' })],
