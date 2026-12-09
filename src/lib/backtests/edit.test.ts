@@ -34,13 +34,14 @@ import type { RequestCancel, RequestReduction } from './edit';
 import type { Database, Transaction } from '@/lib/db';
 import type { PlayerRow, TypePeriod } from '@/lib/testing';
 
-// The request is created on 2 November 2026 and edited on 11 November, both in Paris.
+// The request is created on 2 November 2026 and edited on 12 November, both in Paris: the
+// edit at 00:30 in Paris, still 11 November in UTC, so that its day is the owner's (CL-BKT-10).
 const CREATED_AT = toEpochMs(Date.UTC(2026, 10, 2, 10, 0));
-const EDITED_AT = toEpochMs(Date.UTC(2026, 10, 11, 10, 0));
+const EDITED_AT = toEpochMs(Date.UTC(2026, 10, 11, 23, 30));
 const VALIDATED_BEFORE = Date.UTC(2026, 9, 1, 10, 0);
 const VALIDATED_AFTER = Date.UTC(2026, 10, 5, 10, 0);
 const CREATED_ON = '2026-11-02';
-const EDITED_ON = '2026-11-11';
+const EDITED_ON = '2026-11-12';
 const FIRST_GAME_ON = '2022-10-18';
 const FEUD = 'public-feud';
 const RECORD = 'record-approach';
@@ -48,7 +49,6 @@ const COMPLETE = 'trade-rumor';
 const OLD = 'old-type';
 const REFERENCE = 'REQ-2026-0001';
 const TO_2022_23 = { removedTypeIds: [], season: '2022-23' } as const;
-const STATS_SOURCE = 'sportsdataverse_espn' as const;
 // Each stored season with its first and last game days; 2026-27 is in progress.
 const SEASONS = [
   ['2021-22', '2021-10-19', '2022-06-16'],
@@ -90,7 +90,7 @@ const second = (type: ReturnType<typeof planned>) => ({ ...type, version: 2 });
 const asked = (typeId: string, name: string, endOn: string) =>
   `Type "${typeId}": ${name}\nPeriod to cover: from ${FIRST_GAME_ON} to ${endOn} inclusive`;
 
-/** A request canceled by the owner on 11 November, with its reason or none (BKT-14). */
+/** A request canceled by the owner on 12 November, with its reason or none (BKT-14). */
 const cancellation = (reason: string | null) => ({
   status: 'canceled',
   canceledAt: new Date(EDITED_AT),
@@ -107,7 +107,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
   /** Stores two games of each season; gives the first game of 2022-23, his first. */
   async function storeSeasons(): Promise<number> {
     const at = new Date(CREATED_AT);
-    const statsSource = STATS_SOURCE;
+    const statsSource = 'sportsdataverse_espn' as const;
     await db.insert(seasons).values(SEASONS.map(([season]) => ({ season, statsSource })));
     const days = SEASONS.flatMap(([season, ...ends]) => ends.map((on) => ({ season, on })));
     const rows = await db
@@ -148,7 +148,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     };
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  /** From now on, the owner edits on 11 November. */
+  /** From now on, the owner edits on 12 November, at 00:30 in Paris. */
   function editDay() {
     restoreClock();
     restoreClock = installFakeClock(fixedClock(EDITED_AT));
@@ -262,8 +262,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await validated(RECORD, VALIDATED_BEFORE);
     await setStatus(OLD, 'withdrawn');
     editDay();
-    const before = await screenOf(id);
-    expect(before.outdated).toStrictEqual([MEDIA_STORM]);
+    expect(await screenOf(id)).toMatchObject({ outdated: [MEDIA_STORM] });
 
     expect(await edit.update(id)).toStrictEqual(ok({ rowVersion: 2 }));
 
@@ -329,8 +328,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await insertEventType(db, { id: FEUD, name: 'Public feud' });
     const request = await requestOf([STORM, period(FEUD, '2024-07-01')]);
     editDay();
-    const before = await screenOf(request.id);
-    expect(before.isCopiedTextStale).toBe(false);
+    expect(await screenOf(request.id)).toMatchObject({ isCopiedTextStale: false });
 
     const reduced = await edit.reduce({ requestId: request.id, ...TO_2022_23 });
 
@@ -448,7 +446,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(await seasonsOf(request.id + other.id)).toStrictEqual([]);
   });
 
-  it('[BKT-14] [TEL-18] cancels a request to do with an optional reason, after which a new request can be created; a canceled or imported request is neither updated, reduced nor canceled', async () => {
+  it('[BKT-14] [TEL-18] [CL-IHM-18] cancels a request to do with an optional reason, after which a new request can be created; a canceled or imported request is neither updated, reduced nor canceled, and an update sent at the version before its cancellation gives it canceled', async () => {
     await insertEventType(db);
     const first = await created();
     const p02 = await insertPlayer(db, { source: 'p02' });
@@ -486,7 +484,11 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
       refusals: Array.from({ length: 6 }, () => err('request_not_to_do')),
       outbox: [],
     });
-    expect(await row(first)).toMatchObject(cancellation('Asked twice by mistake.'));
+    const stored = await row(first);
+    expect(stored).toMatchObject(cancellation('Asked twice by mistake.'));
+    // The version is checked before the status: the screen still showing version 1, the
+    // owner sees the request canceled elsewhere (CL-IHM-18).
+    expect(await edit.update(first, 1)).toStrictEqual(err(changedElsewhere(stored)));
   });
 
   it('[BKT-14] [CA-BKT-09] cancels the request to do of a player withdrawn with the reason "player withdrawn", leaves it to do when he is paused, and does nothing without one', async () => {
@@ -547,24 +549,25 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
   it('[CL-IHM-18] [BKT-14] locks the request before it reads its version or its status, so that no import or other edit slips in', async () => {
     await insertEventType(db);
     const request = await requestOf();
+    const stale = { requestId: request.id, expectedVersion: 2 };
     const statements: Statement[] = [];
 
+    // Each stale edit sends its lock alone, so that any read before it would come first.
     await db.transaction(async (tx) => {
       recordStatements(tx, statements);
-      await cancel(tx, { requestId: request.id, expectedVersion: 2 });
+      await update(tx, stale);
+      await reduce(tx, { ...stale, removedTypeIds: [] });
+      await cancel(tx, stale);
       await cancelRequestToDo(tx, player.id, 'player_withdrawn');
     });
 
-    const locks = statements.filter(({ query }) => query.endsWith(' for update'));
-    expect(
-      locks.map(({ query, params }) => [query.slice(query.indexOf(' where ')), params]),
-    ).toStrictEqual([
-      [' where "backtest_requests"."id" = $1 for update', [request.id]],
-      [
-        ' where ("backtest_requests"."player_id" = $1 and "backtest_requests"."status" = $2) for update',
-        [player.id, 'to_do'],
-      ],
-    ]);
-    expect(statements[0]).toBe(locks[0]);
+    const wheres = (list: readonly Statement[]) =>
+      list.map(({ query, params }) => [query.slice(query.indexOf(' where ')), params]);
+    const byId = [' where "backtest_requests"."id" = $1 for update', [request.id]];
+    const byPlayer = [
+      ' where ("backtest_requests"."player_id" = $1 and "backtest_requests"."status" = $2) for update',
+      [player.id, 'to_do'],
+    ];
+    expect(wheres(statements.slice(0, 4))).toStrictEqual([byId, byId, byId, byPlayer]);
   });
 });

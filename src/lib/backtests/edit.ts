@@ -5,26 +5,30 @@
 // calendar dates written YYYY-MM-DD, compared as written (CL-IMP-09).
 import 'server-only';
 
-import { and, eq, notInArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
-import { backtestRequests, backtestRequestTypes } from '@/lib/db';
+import { backtestRequests } from '@/lib/db';
 import { firstNbaGame, seasonSpans } from '@/lib/games';
 import { record } from '@/lib/journal';
 import { getParam } from '@/lib/params';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import { reduceExtent, updateExtent } from '@/lib/stats-engine';
-import { broadeningVersions, getType, validatedSheets } from '@/lib/taxonomy';
 import { now, userDay } from '@/lib/time';
 
-import { coverage, latestOf } from './coverage';
+import {
+  addedSheets,
+  coveredTypes,
+  plannedTypes,
+  researchSheets,
+  savePlan,
+  writeTypeChanges,
+} from './edit-plan';
 import { regeneratePrompt } from './prompt';
 
 import type { Reader } from './request-reads';
 import type { BacktestRequestRow } from './types';
 import type { Transaction } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
-import type { CoveredResearchType, PlannedType } from '@/lib/stats-engine';
-import type { ValidatedSheet } from '@/lib/taxonomy';
 
 /** The request an edit changes and the row version its screen showed (CL-IHM-18). */
 export type RequestEdit = Readonly<{ requestId: number; expectedVersion: number }>;
@@ -100,136 +104,6 @@ async function save(
     .where(eq(backtestRequests.id, request.id));
   await record(tx, { messageKey: change.messageKey, backtestRequestId: request.id });
   return { rowVersion };
-}
-
-/** The planned types of the request, the requested ones and those a reduction took out (CL-BKT-07). */
-async function plannedTypes(db: Reader, requestId: number): Promise<readonly PlannedType[]> {
-  const rows = await db
-    .select({
-      eventTypeId: backtestRequestTypes.eventTypeId,
-      periodStartOn: backtestRequestTypes.periodStartOn,
-      periodEndOn: backtestRequestTypes.periodEndOn,
-      isRequested: backtestRequestTypes.isRequested,
-    })
-    .from(backtestRequestTypes)
-    .where(eq(backtestRequestTypes.backtestRequestId, requestId));
-  return rows.map((row) => ({ ...row, periodStartOn: row.periodStartOn ?? undefined }));
-}
-
-/** Saves each planned type's period and whether the prompt asks for it (CL-BKT-07). */
-async function savePlan(
-  tx: Transaction,
-  requestId: number,
-  plan: readonly PlannedType[],
-): Promise<void> {
-  await Promise.all(
-    plan.map(async (type) =>
-      tx
-        .update(backtestRequestTypes)
-        .set({
-          periodStartOn: type.periodStartOn ?? null,
-          periodEndOn: type.periodEndOn,
-          isRequested: type.isRequested,
-        })
-        .where(
-          and(
-            eq(backtestRequestTypes.backtestRequestId, requestId),
-            eq(backtestRequestTypes.eventTypeId, type.eventTypeId),
-          ),
-        ),
-    ),
-  );
-}
-
-/** The validated research types with their current sheets, and their identifiers (CL-BKT-03). */
-async function researchSheets(tx: Transaction) {
-  const sheets = await validatedSheets(tx, 'research_prompt');
-  return { sheets, ids: new Set(sheets.map((sheet) => sheet.id)) };
-}
-
-/**
- * The research types an update adds (CL-BKT-08 step 1): those validated or reactivated
- * after the request's creation, by their dated transitions (TAX-10), that it does not
- * plan; one validated before it stays out.
- */
-async function addedSheets(
-  tx: Transaction,
-  createdAt: Date,
-  {
-    sheets,
-    planned,
-  }: Readonly<{ sheets: readonly ValidatedSheet[]; planned: readonly PlannedType[] }>,
-): Promise<readonly ValidatedSheet[]> {
-  const plannedIds = new Set(planned.map((type) => type.eventTypeId));
-  const candidates = sheets.filter((sheet) => !plannedIds.has(sheet.id));
-  const types = await Promise.all(candidates.map(async (sheet) => getType(tx, sheet.id)));
-  // Lot 2 (CL-BKT-08 step 1): the type of every attached detected event that is neither
-  // dismissed nor withdrawn and that the request does not plan, as for the deadline
-  // (CL-BKT-23), joins these types here (BI-backtests-detection).
-  return candidates.filter((_, index) =>
-    (types[index]?.transitions ?? []).some(
-      (transition) => transition.to === 'validated' && transition.at > createdAt.getTime(),
-    ),
-  );
-}
-
-/** The added types with the player's coverage of them, which a supplement reads (CL-BKT-05). */
-async function coveredTypes(
-  tx: Transaction,
-  playerId: string,
-  added: readonly ValidatedSheet[],
-): Promise<readonly CoveredResearchType[]> {
-  const ids = added.map((sheet) => sheet.id);
-  const versions = await broadeningVersions(tx, ids);
-  const entries = await coverage(tx, playerId);
-  return entries
-    .filter((entry) => ids.includes(entry.eventTypeId))
-    .map((entry) => ({
-      eventTypeId: entry.eventTypeId,
-      isCalendarDerived: false,
-      coveredPeriods: entry.coveredPeriods,
-      latestBroadeningVersion: latestOf(versions.get(entry.eventTypeId)),
-    }));
-}
-
-type TypeChanges = Readonly<{
-  added: readonly ValidatedSheet[];
-  plan: readonly PlannedType[];
-  validatedIds: ReadonlySet<string>;
-}>;
-
-/**
- * Drops the types no longer validated, from the planned types too (CL-BKT-07), and
- * writes the added types that have a day to research, each at its current sheet version.
- */
-async function writeTypeChanges(
-  tx: Transaction,
-  requestId: number,
-  { added, plan, validatedIds }: TypeChanges,
-): Promise<void> {
-  await tx
-    .delete(backtestRequestTypes)
-    .where(
-      and(
-        eq(backtestRequestTypes.backtestRequestId, requestId),
-        notInArray(backtestRequestTypes.eventTypeId, [...validatedIds]),
-      ),
-    );
-  const rows = added.flatMap((sheet) => {
-    const type = plan.find((planned) => planned.eventTypeId === sheet.id);
-    return type === undefined
-      ? []
-      : {
-          backtestRequestId: requestId,
-          eventTypeId: sheet.id,
-          sheetVersionNumber: sheet.versionNumber,
-          periodStartOn: type.periodStartOn ?? null,
-          periodEndOn: type.periodEndOn,
-        };
-  });
-  if (rows.length > 0) {
-    await tx.insert(backtestRequestTypes).values(rows);
-  }
 }
 
 /**
