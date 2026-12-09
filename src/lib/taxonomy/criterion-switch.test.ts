@@ -177,7 +177,7 @@ describe('the criterion switched off for a type', { timeout: DATABASE_TEST_TIMEO
     jobs: [],
   };
 
-  it('[CL-TAX-17] [TAX-21] switches a criterion off, writing a history entry without a version, a journal entry, the date of the last calculation change and a full recalculation', async () => {
+  it('[CL-TAX-17] [TAX-21] [SEN-37] switches a criterion off, writing a history entry without a version, a journal entry, the date of the last calculation change and a full recalculation', async () => {
     const saved = await save('playing_time_too_low');
 
     const type = await typeOf();
