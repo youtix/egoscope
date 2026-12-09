@@ -1,8 +1,14 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Gallery } from './gallery';
+
+// The gallery's own address, with no parameter.
+vi.mock(import('next/navigation'), async (importOriginal) => {
+  const navigation = await importOriginal();
+  return { ...navigation, useSearchParams: () => new navigation.ReadonlyURLSearchParams() };
+});
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -35,6 +41,7 @@ describe('Gallery', () => {
       'Notices',
       'Blocks',
       'Lists',
+      'Filters',
       'Figures',
     ]);
   });
@@ -126,6 +133,16 @@ describe('Gallery', () => {
         .map((link) => link.textContent),
     );
     expect(slices).toStrictEqual([['Next page'], ['Previous page']]);
+  });
+
+  it('shows a filter of several fields on its own address', () => {
+    render(<Gallery />);
+
+    const filters = screen.getByRole('region', { name: 'Filters' });
+    expect(within(filters).getByRole('search', { name: 'Sample runs' })).toHaveAttribute(
+      'action',
+      '/dev/ui',
+    );
   });
 
   it(

@@ -186,22 +186,28 @@ export function PlayersList({ page }: Readonly<{ page: PlayersPage }>): ReactNod
       <PageHeader title={heading} description={formatZoneStatement(zone)} actions={newPlayerLink} />
       <PagedList
         label={title}
-        path={paths.players()}
-        stateFilter={{
-          label: sentence('players.status'),
-          name: PARAMS.status,
-          options: STATUSES.map((status) => ({
-            value: status,
-            label: label('PlayerStatus', status),
-          })),
-          value: query.status,
+        filter={{
+          path: paths.players(),
+          fields: [
+            {
+              kind: 'choice',
+              label: sentence('players.status'),
+              name: PARAMS.status,
+              options: STATUSES.map((status) => ({
+                value: status,
+                label: label('PlayerStatus', status),
+              })),
+              value: query.status,
+            },
+            {
+              kind: 'search',
+              label: sentence('interface.searchByName'),
+              name: PARAMS.search,
+              value: query.search,
+            },
+          ],
+          applyLabel: sentence('interface.showPlayers'),
         }}
-        search={{
-          label: sentence('interface.searchByName'),
-          name: PARAMS.search,
-          value: query.search,
-        }}
-        applyLabel={sentence('interface.showPlayers')}
         items={players.map((player, index) => ({
           key: player.id,
           content: <PlayerItem player={player} zone={zone} plainTerms={index > 0} />,

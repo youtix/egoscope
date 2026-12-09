@@ -8,6 +8,12 @@ vi.mock(import('next/server'), async (importOriginal) => ({
   connection: vi.fn(),
 }));
 
+// The filter sample of the gallery reads its own address, which a request gives.
+vi.mock(import('next/navigation'), async (importOriginal) => {
+  const navigation = await importOriginal();
+  return { ...navigation, useSearchParams: () => new navigation.ReadonlyURLSearchParams() };
+});
+
 // What `notFound()` throws, which Next.js answers with the not-found page.
 const NOT_FOUND = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' };
 

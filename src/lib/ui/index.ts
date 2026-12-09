@@ -16,6 +16,7 @@ export { Checkbox } from './checkbox';
 export { ChangedElsewhereNotice } from './changed-elsewhere-notice';
 export { ConfirmDialog } from './confirm-dialog';
 export type { ConfirmationStep } from './confirm-dialog';
+export { DateInput } from './date-input';
 export { Form } from './form';
 export type { FieldErrors } from './form-context';
 export { FormField } from './form-field';
@@ -50,8 +51,10 @@ export { StatusPill } from './status-pill';
 export type { Tone } from './tone';
 
 // --- Lists and tables ----------------------------------------------------------
+export { FilterForm } from './filter-form';
+export type { FilterField } from './filter-form';
 export { PagedList } from './paged-list';
-export type { ListItem, NameSearch, StateFilter } from './paged-list';
+export type { ListItem } from './paged-list';
 export { Pagination } from './pagination';
 export type { PageLink } from './pagination';
 export { Table } from './table';

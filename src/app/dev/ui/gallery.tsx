@@ -6,6 +6,7 @@ import { ButtonSamples, NoticeSamples, TextSamples } from './action-samples';
 import { BlockSamples, ListSamples } from './content-samples';
 import { DialogSamples, PasteSample } from './dialog-samples';
 import { FigureSamples } from './figure-samples';
+import { FilterSample } from './filter-samples';
 import { ChangedElsewhereSample, FieldsSample } from './form-samples';
 
 import type { ReactNode } from 'react';
@@ -69,6 +70,9 @@ export function Gallery(): ReactNode {
       </Section>
       <Section title="Lists">
         <ListSamples />
+      </Section>
+      <Section title="Filters">
+        <FilterSample />
       </Section>
       <Section title="Figures">
         <FigureSamples />
