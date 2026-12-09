@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { coverage, plannedEnds } from '@/lib/backtests';
 import { createTestDatabase } from '@/lib/db';
+import { get as getPlayer } from '@/lib/players';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
@@ -27,6 +28,12 @@ vi.mock(import('@/lib/backtests'), async (importOriginal) => {
     coverage: vi.fn(actual.coverage),
     plannedEnds: vi.fn(actual.plannedEnds),
   };
+});
+
+// The read of the player runs as it is, so that a test sees whether it ran.
+vi.mock(import('@/lib/players'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, get: vi.fn(actual.get) };
 });
 
 // A uuid that names no player.
@@ -111,9 +118,14 @@ describe('profileScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertCalendarType(db);
 
     expect(await profileScreen(db, 'not-a-uuid', MEDIA_STORM)).toBeNull();
-    expect(await profileScreen(db, UNKNOWN_PLAYER, MEDIA_STORM)).toBeNull();
-    expect(await profileScreen(db, playerId, 'no-such-type')).toBeNull();
-    expect(await profileScreen(db, playerId, BIRTHDAY)).toBeNull();
+    // A malformed identifier names no player, and the screen reads nothing for it.
+    expect(getPlayer).not.toHaveBeenCalled();
+    const refused = [
+      await profileScreen(db, UNKNOWN_PLAYER, MEDIA_STORM),
+      await profileScreen(db, playerId, 'no-such-type'),
+      await profileScreen(db, playerId, BIRTHDAY),
+    ];
+    expect(refused).toStrictEqual([null, null, null]);
   });
 });
 

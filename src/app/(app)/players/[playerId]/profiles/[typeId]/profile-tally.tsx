@@ -1,10 +1,8 @@
-import { Card, GlossaryTerm } from '@/lib/ui';
+import { Card, DefinitionList, GlossaryTerm } from '@/lib/ui';
 import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
-import { Facts } from './facts';
-
-import type { Fact } from './facts';
 import type { CalculationValues, CaseStatusReason, DoubtfulCaseCriterion } from '@/lib/sensitivity';
+import type { DefinitionItem } from '@/lib/ui';
 import type { ReactNode } from 'react';
 
 /** A reason that an event left the tally for (SEN-33). */
@@ -107,7 +105,7 @@ function withReasons<K extends string>(
 }
 
 /** The fact of the events that left the tally, by reason, while some did; a withdrawal never shows (SEN-33). */
-function exitsFact(exits: CalculationValues['exits']): readonly Fact[] {
+function exitsFact(exits: CalculationValues['exits']): readonly DefinitionItem[] {
   const details = reasonList(EXIT_LABELS, exits);
   return details === null
     ? []
@@ -115,8 +113,8 @@ function exitsFact(exits: CalculationValues['exits']): readonly Fact[] {
 }
 
 /** The counts of the tally, each case once under its state, with the reasons of each state (SEN-20, SEN-32, IHM-48). */
-function tallyFacts({ tally, reasons }: TallyValues): readonly Fact[] {
-  const term = (key: string, text: ReactNode, details: ReactNode): Fact => ({
+function tallyFacts({ tally, reasons }: TallyValues): readonly DefinitionItem[] {
+  const term = (key: string, text: ReactNode, details: ReactNode): DefinitionItem => ({
     key,
     term: text,
     details,
@@ -171,7 +169,7 @@ function tallyFacts({ tally, reasons }: TallyValues): readonly Fact[] {
 export function ProfileTally({ values }: Readonly<{ values: TallyValues }>): ReactNode {
   return (
     <Card title={sentence('sensitivity.tally')}>
-      <Facts facts={[...tallyFacts(values), ...exitsFact(values.exits)]} />
+      <DefinitionList items={[...tallyFacts(values), ...exitsFact(values.exits)]} />
     </Card>
   );
 }
