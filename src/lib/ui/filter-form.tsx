@@ -1,7 +1,6 @@
 'use client';
 
 import NextForm from 'next/form';
-import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useMemo, useRef } from 'react';
 
 import { Button } from './button';
@@ -180,8 +179,13 @@ function FilterControl({ field }: FilterControlProps): ReactNode {
  * time the address changes (Apply, the way back, the back button, a page link),
  * so that the screen beside them shows the active filter (IHM-49); while the
  * address stays the same, and when the page's code loads, they keep what the
- * owner typed. A refused value heads the form in a summary that takes the focus and
- * shows beside its field; the browser's own checks are off, since the server
+ * owner typed. It reads the address from the browser after each of its renders,
+ * not from the router, so that it renders outside the router too, as in a test;
+ * it must therefore render again at each navigation, as the fresh fields that a
+ * server component gives it make it do, whereas a client parent that kept its
+ * element would leave the fields on the last address. A refused value heads the
+ * form in a summary that takes the focus and shows beside its field; the
+ * browser's own checks are off, since the server
  * checks in the app's words. The link back to the unfiltered view shows when the
  * screen passes its label. Each field is labeled (IHM-62), on a target a thumb
  * hits comfortably and with its error written (IHM-61), and the fields wrap one
@@ -200,17 +204,20 @@ export function FilterForm<T extends string>({
   const errors = refusal?.errors ?? NO_ERRORS;
   const state = useMemo(() => ({ formId, errors }), [formId, errors]);
   const applied = new URLSearchParams(fields.flatMap((field) => fieldEntries(field))).toString();
-  // The query string of the address whose values the fields last showed: the
-  // fields follow a new address, never a render of the same one.
-  const address = useSearchParams().toString();
-  const shownAddressRef = useRef(address);
+  // The query string of the address whose values the fields last showed, null
+  // before the first render's effect: the fields follow a new address, never a
+  // render of the same one nor the first, a hydration included. The address is
+  // read after each render, outside the router's context, since the router writes
+  // a new address into the history before the effects of the render that shows it.
+  const shownAddressRef = useRef<string | null>(null);
   useEffect(() => {
-    if (formRef.current === null || shownAddressRef.current === address) {
-      return;
-    }
+    const address = new URLSearchParams(globalThis.location.search).toString();
+    const shownAddress = shownAddressRef.current;
     shownAddressRef.current = address;
-    showApplied(formRef.current, applied);
-  }, [address, applied]);
+    if (shownAddress !== null && shownAddress !== address && formRef.current !== null) {
+      showApplied(formRef.current, applied);
+    }
+  });
   return (
     <FormContext value={state}>
       <NextForm

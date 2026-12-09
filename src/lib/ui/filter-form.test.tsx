@@ -3,24 +3,13 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { FilterForm } from './filter-form';
 
 import type { FilterField } from './filter-form';
 import type { FieldErrors } from './form-context';
 import type { ReactNode } from 'react';
-
-// The query string of the address that the filter is on.
-const address = vi.hoisted(() => ({ query: '' }));
-
-vi.mock(import('next/navigation'), async (importOriginal) => {
-  const navigation = await importOriginal();
-  return {
-    ...navigation,
-    useSearchParams: () => new navigation.ReadonlyURLSearchParams(address.query),
-  };
-});
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -91,10 +80,19 @@ function RunFilter({
   );
 }
 
-/** Puts the filter on the address that applies `applied`, followed by `rest`, such as a page. */
+// The path of the screen, which the link back to the unfiltered view loads bare.
+const SCREEN_PATH = '/players';
+
+/** Puts the browser on the screen's address that applies `applied`, followed by `rest`, such as a page. */
 function openAddress(applied: Applied, rest = ''): void {
   const { late, ...values } = applied;
-  address.query = new URLSearchParams({ ...values, ...(late && { late: 'on' }) }).toString() + rest;
+  const query = new URLSearchParams({ ...values, ...(late && { late: 'on' }) }).toString();
+  globalThis.history.replaceState(null, '', `${SCREEN_PATH}?${query}${rest}`);
+}
+
+/** Puts the browser on the screen's bare address, as the link back to the unfiltered view does. */
+function openBareAddress(): void {
+  globalThis.history.replaceState(null, '', SCREEN_PATH);
 }
 
 /** The form element of the filter of runs. */
@@ -108,7 +106,7 @@ function filterForm(): HTMLFormElement {
 
 describe('FilterForm', () => {
   beforeEach(() => {
-    address.query = '';
+    openBareAddress();
   });
 
   it('[IHM-18] [IHM-62] shows each field with the value that the address applies, named by its label', () => {
@@ -268,6 +266,21 @@ describe('FilterForm', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Late runs only' }));
 
     openAddress(FILTERED, '&page=2');
+    rerender(<RunFilter applied={FILTERED} />);
+
+    expect(filterForm()).toHaveFormValues(FILTERED);
+  });
+
+  it('[IHM-18] empties every field on the bare address of the way back, then shows the filter again on the return to it, as the back button gives', () => {
+    openAddress(FILTERED);
+    const { rerender } = render(<RunFilter applied={FILTERED} />);
+
+    openBareAddress();
+    rerender(<RunFilter />);
+
+    expect(filterForm()).toHaveFormValues(UNFILTERED);
+
+    openAddress(FILTERED);
     rerender(<RunFilter applied={FILTERED} />);
 
     expect(filterForm()).toHaveFormValues(FILTERED);
