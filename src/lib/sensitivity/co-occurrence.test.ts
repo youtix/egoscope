@@ -50,16 +50,24 @@ describe('the types that cases co-occur with', { timeout: DATABASE_TEST_TIMEOUT_
     db = database.db;
     const restoreClock = installFakeClock(fixedClock(START));
     world = await playerWithEveryStatus(db, await profiledPlayer(db));
-    for (const [id, status] of [
-      [ARENA, 'validated'],
-      [TRADE, 'validated'],
-      [WITHDRAWN, 'withdrawn'],
-      [OTHER_WITHDRAWN, 'withdrawn'],
-      [PROPOSED, 'proposed'],
-      [REJECTED, 'rejected'],
-    ] as const) {
-      await insertEventType(db, { id, name: id, status });
+    for (const id of [ARENA, TRADE]) {
+      await insertEventType(db, { id, name: id });
     }
+    for (const id of [WITHDRAWN, OTHER_WITHDRAWN]) {
+      await insertEventType(db, {
+        id,
+        name: id,
+        status: 'withdrawn',
+        withdrawalReasonKind: 'split_into',
+      });
+    }
+    await insertEventType(db, { id: PROPOSED, name: PROPOSED, status: 'proposed' });
+    await insertEventType(db, {
+      id: REJECTED,
+      name: REJECTED,
+      status: 'rejected',
+      rejectionReason: 'out_of_scope',
+    });
     return async () => {
       restoreClock();
       await database.close();
