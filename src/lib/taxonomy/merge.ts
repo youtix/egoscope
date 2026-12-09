@@ -24,7 +24,7 @@ import { now } from '@/lib/time';
 
 import { changeContent } from './modify';
 import { fieldErrors, sheetColumns } from './proposals';
-import { sheetContent } from './queries';
+import { SHEET_CONTENT, sheetContent } from './queries';
 import { checklistFor, missingSheetElements } from './validate';
 
 import type { ModifiedSheet } from './modify';
@@ -153,7 +153,8 @@ async function sheetRefusal(
   if (fields !== undefined) {
     return { kind: 'invalid_fields', fields };
   }
-  const missing = missingSheetElements(sheetColumns(request.sheet, false));
+  // The content as a version keeps it, typed as a row is: its fields were checked above.
+  const missing = missingSheetElements(SHEET_CONTENT.parse(sheetColumns(request.sheet, false)));
   if (missing.length > 0) {
     return { kind: 'incomplete_sheet', missing };
   }
