@@ -14,7 +14,7 @@ import { toEpochMs } from '@/lib/time';
 import { wakeAt } from '@/lib/wake-plan';
 
 import type { NewForecastVersionRow } from './types';
-import type { Transaction } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { Forecast } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
@@ -111,8 +111,8 @@ async function forecastOf(tx: Transaction, stored: CaseToTrack, at: EpochMs) {
   return forecastAt({ pairVersions, trendVersions }, at);
 }
 
-/** The forecast version row of `forecast`, effective at `at`: source `none` without one. */
-function versionRow(
+/** The forecast version row of `forecast`, effective at `at`: source `none` without one (SUI-08, SUI-09). */
+export function versionRow(
   trackedCaseId: number,
   at: EpochMs,
   forecast: Forecast | null,
@@ -134,14 +134,22 @@ function versionRow(
   };
 }
 
-/** When `game-tracking` last started, null before its first run. */
-async function lastGameTrackingStart(tx: Transaction): Promise<EpochMs | null> {
-  const [row] = await tx
+/** When `game-tracking` last started, null before its first run (CL-TRV-08). */
+export async function lastGameTrackingStart(db: Database | Transaction): Promise<EpochMs | null> {
+  const [row] = await db
     .select({ at: max(taskRuns.startedAt) })
     .from(taskRuns)
     .where(eq(taskRuns.taskKey, GAME_TRACKING));
   const at = row?.at ?? null;
   return at === null ? null : instant(at);
+}
+
+/**
+ * The expected availability of a game's statistics: its scheduled start plus the delay of the
+ * daily statistics update, in hours (STA-32, CL-TRV-08).
+ */
+export function statisticsDueAt(scheduledStartAt: EpochMs, delayHours: number): EpochMs {
+  return toEpochMs(scheduledStartAt + delayHours * HOUR_MS);
 }
 
 /**
@@ -154,7 +162,7 @@ async function wakeForStatistics(tx: Transaction, game: ExpectedGameStart | null
     return;
   }
   const delayHours = await getParam(tx, 'games.dailyUpdateDelayHours');
-  const dueAt = toEpochMs(game.scheduledStartAt + delayHours * HOUR_MS);
+  const dueAt = statisticsDueAt(game.scheduledStartAt, delayHours);
   const lastStart = await lastGameTrackingStart(tx);
   if (lastStart === null || lastStart < dueAt) {
     await wakeAt(dueAt, GAME_TRACKING);
