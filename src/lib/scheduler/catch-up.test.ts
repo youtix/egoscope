@@ -234,13 +234,13 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[TRV-30] [CA-TRV-09] [CL-TRV-07] [CL-TRV-08] resumes the cut runs of a chained task and of the statistics update as their catch-up runs, with their parent run and their competition day', async () => {
+  it('[TRV-30] [CA-TRV-09] [CL-TRV-07] [CL-TRV-08] resumes the cut runs of a chained task and of the statistics update as their catch-up runs, with their pass, which their handlers get, their parent run and their competition day', async () => {
     const { execute } = await load();
-    const calls: { task: string; cursor: string | null }[] = [];
+    const calls: { task: string; cursor: string | null; passId: string }[] = [];
     const resumable = (task: ScheduledTask): ScheduledTask => ({
       ...task,
-      run: async ({ cursor }) => {
-        calls.push({ task: task.key, cursor });
+      run: async ({ cursor, passId }) => {
+        calls.push({ task: task.key, cursor, passId });
         return answer({ kind: 'done', result: 'succeeded' } as const)();
       },
     });
@@ -310,8 +310,8 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       })),
     }).toStrictEqual({
       calls: [
-        { task: 'detection', cursor: 'd' },
-        { task: 'statistics-update', cursor: 's' },
+        { task: 'detection', cursor: 'd', passId: PASS },
+        { task: 'statistics-update', cursor: 's', passId: PASS },
       ],
       misses: [
         { task: 'detection', dueAt: nov(25, 3, 1) },
