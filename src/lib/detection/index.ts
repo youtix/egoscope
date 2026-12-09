@@ -53,5 +53,29 @@ export { classificationChain } from './classification-chain';
 // corrections.ts: correct
 // runs.ts: purgeExpiredRuns, addRunCounters
 // queries.ts: notRelevant, runs, qualityIndicators, dismissalRateByBand, articleFate, exposure, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
+// instructions sits in queries.ts, detectedEvents and detectedEventDetail in
+// detected-events.ts, articleFate and notRelevant in article-fate.ts, split for their size
+export { instructions } from './queries';
+export type { DetectionListPage, ModelInstructions } from './queries';
+export { detectedEventDetail, detectedEvents } from './detected-events';
+export type {
+  AttachedArticle,
+  DetectedEventDetail,
+  DetectedEventLine,
+  DetectedEventMarkName,
+  DetectedEventsFilter,
+  EventDismissal,
+} from './detected-events';
+export { articleFate, notRelevant } from './article-fate';
+export type {
+  ArticleFate,
+  FateFact,
+  FateResult,
+  NotRelevantAnswer,
+  NotRelevantArticle,
+  NotRelevantFilter,
+  RecognizedPlayer,
+  ResultProvenance,
+} from './article-fate';
 // erase.ts: eraseEventData, erasePlayerData, previewErasure
 // merge.ts is internal to the module (the merge of two detected events, DET-47): nothing of it is exported here.
