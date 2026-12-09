@@ -152,6 +152,7 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       name: 'Withdrawn rumor',
       status: 'withdrawn',
       withdrawalReasonKind: 'entered',
+      withdrawalReason: 'Covered by another type.',
     });
     const number = await sheetOn(p01, null);
     for (const eventTypeId of ['media-storm', WITHDRAWN_TYPE, TRADE_REQUEST]) {

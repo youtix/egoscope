@@ -171,7 +171,6 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
       publicationDateOn: '2026-11-19',
     });
     await db.insert(eventSources).values([given(2, 'second'), given(1, 'first')]);
-    // The derived event joins first, by its instant, though written second.
     await insertSheetEvent(db, {
       sectionId: initial.id,
       playerEventId: press.id,
@@ -182,12 +181,21 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
       playerEventId: derived.id,
       overrides: { detectionConfidenceAtIssue: null },
     });
+    // An event that joined the section before the press one, though written after it.
+    const joinedFirst = await insertDetectedEvent(db, { playerId });
+    await insertSheetEvent(db, { sectionId: initial.id, playerEventId: joinedFirst.id });
 
     const found = await get(db, number);
 
     const sections = found.ok ? found.value.sections : [];
     expect(sections.map((section) => section.events)).toStrictEqual([
       [
+        expect.objectContaining({
+          eventId: joinedFirst.id,
+          addedAt: AT,
+          detectionConfidenceAtIssue: 85,
+          origin: { kind: 'press', sources: [] },
+        }),
         {
           eventId: press.id,
           sectionId: initial.id,
@@ -276,6 +284,14 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
         await insertSheetOutcome(db, { sheetEventId: placed.id, overrides: { recordedAt: at(5) } }),
       );
     }
+    const { id: otherSheet } = await insertAlertSheet(db, { playerId });
+    const otherSection = await insertSheetSection(db, { alertSheetId: otherSheet });
+    const elsewhere = await insertDetectedEvent(db, { playerId });
+    const placedElsewhere = await insertSheetEvent(db, {
+      sectionId: otherSection.id,
+      playerEventId: elsewhere.id,
+    });
+    await insertSheetOutcome(db, { sheetEventId: placedElsewhere.id });
     const after = await insertSheetSnapshot(db, {
       owner: { outcomeId: outcomes[1]?.id ?? 0 },
       overrides: { validCount: 8, historicalCount: 7, trackedCount: 1 },

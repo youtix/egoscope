@@ -117,6 +117,12 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       overrides: { state: 'superseded', supersededAt: at(1), supersessionReason: 'postponed' },
     });
     await insertExpectedGame(db, { alertSheetId: number, gameId: secondGame });
+    const { id: otherSheet } = await insertAlertSheet(db, { playerId });
+    const otherSection = await insertSheetSection(db, {
+      alertSheetId: otherSheet,
+      overrides: { eventTypeId: TRADE_REQUEST },
+    });
+    await insertSheetSnapshot(db, { owner: { sectionId: otherSection.id } });
 
     const found = await get(db, number);
 
@@ -248,6 +254,11 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         detail: { added: ['small_sample'] },
       },
     });
+
+    const { id: otherSheet } = await insertAlertSheet(db, { playerId });
+    await insertExpectedGame(db, { alertSheetId: otherSheet, gameId: current });
+    await insertSheetCaveat(db, { alertSheetId: otherSheet });
+    await insertSheetUpdate(db, { alertSheetId: otherSheet });
 
     const found = await get(db, number);
 
