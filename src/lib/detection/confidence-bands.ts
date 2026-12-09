@@ -57,10 +57,9 @@ const rowOf = (band: ConfidenceBand | null, tally: Tally): BandDismissals => ({
  * The share of dismissed events per band of detection confidence, over the events created
  * in the period (DET-25, DET-56, CL-DET-24): the bands of `detection.confidenceBandWidth`
  * points, only those holding an event, from the lowest, then one user-origin row for the
- * events whose classification origin is `user` (CL-DET-07), whatever confidence they store.
- * An event of the model that has no confidence has no band and is left out. An event counts
- * as dismissed when it is dismissed at the time of the read, whatever the instant of its
- * dismissal. The confidence is the model's self-assessment, not a probability (DET-25).
+ * events whose classification origin is `user` (CL-DET-07). An event of the model that has
+ * no confidence has no band and is left out. An event counts as dismissed when it is
+ * dismissed at the time of the read, whatever the instant of its dismissal. The confidence is the model's self-assessment, not a probability (DET-25).
  */
 export async function dismissalRateByBand(
   db: Executor,
