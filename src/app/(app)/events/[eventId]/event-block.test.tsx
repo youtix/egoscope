@@ -120,6 +120,21 @@ function linksShown(): readonly (readonly [string | null, string | null])[] {
   return screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]);
 }
 
+/**
+ * Everything the block writes outside its list of facts, as read: its actions. A field that the
+ * block shows in a paragraph, a notice or any other element beside the list is found here.
+ */
+function textOutsideFacts(container: HTMLElement): string {
+  const copy = container.cloneNode(true);
+  if (!(copy instanceof Element)) {
+    throw new TypeError('The block was not copied.');
+  }
+  for (const list of copy.querySelectorAll('dl')) {
+    list.remove();
+  }
+  return copy.textContent;
+}
+
 /** The events rows' writes of a test, its sources and corrections. */
 const insertSources = (db: Database, values: (typeof eventSources.$inferInsert)[]) =>
   db.insert(eventSources).values(values);
@@ -254,7 +269,7 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       precedence: 'to_verify',
     });
 
-    await shown(event.id);
+    const { container } = await shown(event.id);
 
     expect(factsShown()).toStrictEqual([
       ...IDENTITY_FACTS,
@@ -266,8 +281,10 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Game stakes', 'High (origin: You)'],
       ...NO_CASE_NO_CORRECTION,
     ]);
-    expect(fact('Return from injury')).toHaveTextContent(/^Yes \(origin: Research\)$/u);
-    expect(fact('Game stakes')).toHaveTextContent(/^High \(origin: You\)$/u);
+    expect(textOutsideFacts(container)).toBe('Correct the eventWithdraw and erase this event');
+    expect([fact('Return from injury').textContent, fact('Game stakes').textContent]).toStrictEqual(
+      ['Yes (origin: Research)', 'High (origin: You)'],
+    );
     expect(screen.queryByText(/injur/iu, { ignore: 'dt, dt *' })).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('ZZNOTE');
   });
@@ -287,7 +304,7 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
     });
 
-    await shown(event.id);
+    const { container } = await shown(event.id);
 
     expect(factsShown()).toStrictEqual([
       ...IDENTITY_FACTS,
@@ -299,6 +316,7 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Game stakes', 'Unknown'],
       ...NO_CASE_NO_CORRECTION,
     ]);
+    expect(textOutsideFacts(container)).toBe('Withdraw and erase this event');
     expect(screen.queryByText(/injur/iu, { ignore: 'dt, dt *' })).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('ZZCOMMENT');
     expect(document.body).not.toHaveTextContent('87');

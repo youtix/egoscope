@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import axe from 'axe-core';
 import { and, eq, gt } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -36,6 +37,8 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDb: harness.getDb,
 }));
 
+// The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
+const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 9));
 const PLAYER = 'Ansel Varga';
 const FIRST_CORRECTION = new Date(Date.UTC(2024, 10, 21, 9));
@@ -277,6 +280,34 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
     expect(factLabels()).toStrictEqual(CALENDAR_FACTS_WITHOUT_BASIS);
     expect(fact('Opponent')).toHaveTextContent(/^Pine Valley Lynx$/u);
     expect(fact('Home or away')).toHaveTextContent(/^Home$/u);
+  });
+
+  it('[IHM-61] passes the WCAG 2.2 AA rules for a game that no longer places him, with both teams and no side', async () => {
+    const db = await servedDatabase();
+    const { event } = await birthdayOnNextGameDay(db);
+
+    const { container } = await shown(event.id);
+
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[CL-VUE-15] [CL-TAX-18] names both teams, without a side nor a basis, for a former-team event once none of his team games is stored', async () => {
+    const db = await servedDatabase();
+    const event = await formerTeamEvent(db, AT_HOME_AGAINST_LYNX);
+    await db.delete(boxScores).where(eq(boxScores.playerId, event.playerId));
+
+    await shown(event.id);
+
+    expect(factsShown().slice(GAME_FACTS_START)).toStrictEqual([
+      [
+        'Derived game',
+        'Tuesday 18 November 2025, 01:30 Paris time — Monday evening in the US Pine Valley Lynx at Redstone Comets',
+      ],
+      ['Return from injury', 'Unknown'],
+      ['Game stakes', 'Unknown'],
+      ['Case', 'Not in a case yet'],
+      ['Correction history', 'Never corrected'],
+    ]);
   });
 
   it('[CL-IHM-21] [CL-VUE-15] names the home team as the opponent of an away game, and the side as away', async () => {
