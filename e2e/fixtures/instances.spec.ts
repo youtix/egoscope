@@ -36,7 +36,7 @@ test.describe('an instance of its own', () => {
         name: `Wystan Fairlow ${instance.key}`,
         status: 'paused',
       },
-      request: { id: expect.any(Number), reference: expect.stringMatching(/^REQ-2026-\d{4}$/u) },
+      request: { id: expect.any(Number), reference: expect.stringMatching(/^REQ-\d{4}-\d{4}$/u) },
       imported: { id: expect.any(Number), sequenceNumber: expect.any(Number) },
       eventType: { id: 'media-storm', name: 'Media storm' },
       event: {
@@ -76,7 +76,7 @@ test.describe('an instance of its own', () => {
       },
       request: {
         id: expect.any(Number),
-        reference: expect.stringMatching(/^REQ-2026-\d{4}$/u),
+        reference: expect.stringMatching(/^REQ-\d{4}-\d{4}$/u),
         startOn: '2023-10-24',
         endOn: '2026-11-08',
       },

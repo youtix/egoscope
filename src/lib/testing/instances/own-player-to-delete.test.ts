@@ -9,7 +9,9 @@ import {
   drafts,
   events,
   followedPlayers,
+  games,
   imports,
+  statsSourceMappings,
 } from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
 import { withdraw } from '@/lib/players';
@@ -143,6 +145,69 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         originDevice: 'device-of-the-instance',
       },
     ]);
+  });
+
+  it('[JOU-10] [SEN-02] gives him the mapping, the birthday and the team that his statistics and his birthday event presuppose: every line of his and his birthday game agree with them', async () => {
+    const written = await ownPlayerToDelete.write(db, A);
+
+    const [player] = await db
+      .select()
+      .from(followedPlayers)
+      .where(eq(followedPlayers.id, written.player.id));
+    const [mapping] = await db
+      .select()
+      .from(statsSourceMappings)
+      .where(eq(statsSourceMappings.playerId, written.player.id));
+    const team: unknown = mapping?.playerFileTeamId;
+    expect(team).toStrictEqual(expect.any(Number));
+    expect({ player, mapping }).toMatchObject({
+      player: { birthdayMonth: 10, birthdayDay: 26, birthdayOrigin: 'stats_source' },
+      mapping: {
+        status: 'established',
+        sourcePlayerRef: 'own-player-188785e9f1',
+        establishedAt: new Date(AT),
+        playerFileReadAt: new Date(AT),
+      },
+    });
+    const lines = await db
+      .select()
+      .from(boxScores)
+      .where(eq(boxScores.playerId, written.player.id));
+    const [birthdayGame] = await db
+      .select()
+      .from(games)
+      .innerJoin(events, eq(events.derivedGameId, games.id))
+      .where(eq(events.id, written.calendarEvent.id));
+    expect({
+      lines: lines.length,
+      lineRefs: [...new Set(lines.map(({ sourcePlayerRef }) => sourcePlayerRef))],
+      lineTeams: [...new Set(lines.map(({ teamId }) => teamId))],
+      gameDay: birthdayGame?.games.gameDayOn,
+      eventDay: birthdayGame?.events.referenceDateOn,
+      playsHisBirthdayGame: [
+        birthdayGame?.games.homeTeamId,
+        birthdayGame?.games.awayTeamId,
+      ].includes(mapping?.playerFileTeamId ?? undefined),
+    }).toStrictEqual({
+      lines: SEASON_GAMES,
+      lineRefs: ['own-player-188785e9f1'],
+      lineTeams: [team],
+      gameDay: '2026-10-26',
+      eventDay: '2026-10-26',
+      playsHisBirthdayGame: true,
+    });
+  });
+
+  it('[JOU-10] gives each key its own source reference, so that two instances never map to one source player', async () => {
+    await ownPlayerToDelete.write(db, A);
+    await ownPlayerToDelete.write(db, B);
+
+    await expect(
+      db
+        .select({ ref: statsSourceMappings.sourcePlayerRef })
+        .from(statsSourceMappings)
+        .orderBy(asc(statsSourceMappings.id)),
+    ).resolves.toStrictEqual([{ ref: 'own-player-188785e9f1' }, { ref: 'own-player-d97933a0b4' }]);
   });
 
   it('throws, naming the refusal, when the server refuses the draft of his request, and writes nothing that lasts', async () => {

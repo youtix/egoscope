@@ -12,6 +12,7 @@ import {
 import { listRegistry } from '@/lib/params';
 import { databaseVolume } from '@/lib/quotas';
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
+import quotaLimits from '@data/fixtures/testing/quota-limits.json';
 import candidateTypeSheets from '@data/seeds/event-types.json';
 
 import { setOwnerParam } from '../factories/params';
@@ -160,26 +161,49 @@ describe(
       await expect(db.$count(typeSheetVersions)).resolves.toBe(1);
     });
 
-    it('writes one successful statistics update, the last, which stands exactly three days before a clock set three days later', async () => {
+    it('[TRV-26] [TRV-32] writes the last successful statistics update three days before a clock set three days later, then a failed run and a late one, so that the last run is none of the last success', async () => {
       restoreClock();
       restoreClock = installFakeClock(fixedClock(toEpochMs(STATISTICS_UPDATED_AT + THREE_DAYS_MS)));
 
       await applyScenarios(db, [NO_UPDATE, NO_UPDATE]);
 
-      const runs = await db.select().from(taskRuns);
-      expect(runs).toHaveLength(1);
-      expect(runs[0]).toMatchObject({
-        taskKey: 'statistics-update',
-        trigger: 'scheduled',
-        result: 'succeeded',
-        parentRunId: null,
-        competitionDayOn: '2026-11-15',
-        probeCount: 1,
-        dueAt: new Date(STATISTICS_UPDATED_AT),
-        startedAt: new Date(STATISTICS_UPDATED_AT),
-        finishedAt: new Date(STATISTICS_UPDATED_AT),
-      });
-      expect(now() - (runs[0]?.finishedAt?.getTime() ?? 0)).toBe(THREE_DAYS_MS);
+      const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.dueAt));
+      expect(runs).toMatchObject([
+        {
+          taskKey: 'statistics-update',
+          trigger: 'scheduled',
+          result: 'succeeded',
+          parentRunId: null,
+          competitionDayOn: '2026-11-15',
+          probeCount: 1,
+          dueAt: new Date(Date.UTC(2026, 10, 16, 11, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 16, 11, 0)),
+          finishedAt: new Date(Date.UTC(2026, 10, 16, 11, 2)),
+        },
+        {
+          taskKey: 'statistics-update',
+          trigger: 'scheduled',
+          result: 'failed',
+          competitionDayOn: '2026-11-16',
+          dueAt: new Date(Date.UTC(2026, 10, 17, 11, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 17, 11, 0)),
+          finishedAt: new Date(Date.UTC(2026, 10, 17, 11, 2)),
+        },
+        {
+          taskKey: 'statistics-update',
+          trigger: 'scheduled',
+          result: 'source_late',
+          competitionDayOn: '2026-11-17',
+          dueAt: new Date(Date.UTC(2026, 10, 18, 11, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 18, 11, 0)),
+          finishedAt: new Date(Date.UTC(2026, 10, 18, 11, 2)),
+        },
+      ]);
+      expect(new Set(runs.map(({ passId }) => passId)).size).toBe(runs.length);
+      const succeeded = runs.filter(({ result }) => result === 'succeeded');
+      expect(succeeded).toHaveLength(1);
+      expect(succeeded[0]?.finishedAt?.getTime()).toBe(STATISTICS_UPDATED_AT);
+      expect(now() - STATISTICS_UPDATED_AT).toBe(THREE_DAYS_MS);
     });
 
     it('[CA-TRV-18] [TRV-54] gives the one full export of 10 November 2026, from which the reminder falls due 31 days later and not before, and leaves it once when applied again', async () => {
@@ -234,6 +258,12 @@ describe(
       await expect(enteredLimits(db)).resolves.toStrictEqual(SHEET_VALUES);
     });
 
+    it('[CL-TRV-12] gives a value to the limits of the registry and to no other key', () => {
+      expect(Object.keys(quotaLimits).toSorted((a, b) => a.localeCompare(b, 'en'))).toStrictEqual(
+        SHEET_KEYS,
+      );
+    });
+
     it('[CL-TRV-12] leaves a limit that is entered already as it is, and every version when applied again', async () => {
       await setOwnerParam(db, LOT_TWO_LIMIT_KEY, OTHER_VALUE);
 
@@ -274,7 +304,7 @@ describe(
         value: NAMES.toReversed(),
       });
 
-      await expect(db.$count(taskRuns)).resolves.toBe(1);
+      await expect(db.$count(taskRuns)).resolves.toBe(3);
       await expect(db.$count(exportDownloads)).resolves.toBe(1);
       await expect(isAtEightyFivePercent(db)).resolves.toBe(true);
     });
