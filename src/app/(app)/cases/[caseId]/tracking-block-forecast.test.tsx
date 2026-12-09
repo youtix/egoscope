@@ -67,7 +67,7 @@ function factsOf(view: HTMLElement): readonly Fact[] {
 }
 
 /** The block of a tracked case, in a state of its forecast. */
-const shown = (tracked: Tracked) =>
+const shown = (tracked: Tracked & Partial<Pick<TrackedCase, 'forecastAtTipOff'>>) =>
   render(<TrackingForecast tracked={tracked} zone={ZONE} />).container;
 
 describe('the forecast of a tracked case', () => {
@@ -150,7 +150,12 @@ describe('the forecast of a tracked case', () => {
   it.each(['excluded', 'not_measurable', 'measured'] as const)(
     '[IHM-50] [SUI-09] shows nothing of a forecast for a case that is %s and has none, neither its versions nor a forecast at tip-off',
     (status) => {
-      const container = shown({ status, forecast: null, forecastVersions: VERSIONS });
+      const container = shown({
+        status,
+        forecast: null,
+        forecastVersions: VERSIONS,
+        forecastAtTipOff: { tipOffAt: FROZEN_AT, forecast: PROFILE },
+      });
 
       expect(container).toBeEmptyDOMElement();
     },

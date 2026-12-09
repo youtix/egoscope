@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, games, trackedCases } from '@/lib/db';
+import { cases, createTestDatabase, games, trackedCases } from '@/lib/db';
 import { resetParam, setParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -300,6 +300,80 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(() => {
       assertNoBettingWords(texts.join(' / '));
     }).not.toThrow();
+  });
+
+  it('[SUI-17] [CL-SUI-19] [CL-SUI-10] shows the decisions after tip-off in their recording order, a measured-game change decided after the start of the game it replaced included', async () => {
+    const replaced = await teamOneGameOn(db, '2026-11-10');
+    const measured = await teamOneGameOn(db, '2026-11-13');
+    const tracked = await trackedCaseOf({ measuredGameId: measured.gameId });
+    // Recorded first, decided last: after the start of the game now measured.
+    await insertTrackedDecision(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        kind: 'case_excluded',
+        effect: 'exit',
+        decidedAt: new Date(measured.scheduledStartAt + HOUR_MS),
+      },
+    });
+    // Recorded second, decided between the two games: after the start of the game it
+    // replaced and before the start of the game now measured, so that only the replaced
+    // game places it after tip-off.
+    await insertTrackedDecision(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        kind: 'reference_date_corrected',
+        effect: 'measured_game_change',
+        decidedAt: new Date(replaced.scheduledStartAt + HOUR_MS),
+        replacedGameStartAt: new Date(replaced.scheduledStartAt),
+      },
+    });
+    // Recorded third, decided before both games: not after tip-off.
+    await insertTrackedDecision(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        kind: 'event_dismissed',
+        effect: 'exit',
+        decidedAt: new Date(replaced.scheduledStartAt - HOUR_MS),
+      },
+    });
+
+    const view = await openCase(tracked.caseId);
+
+    const decisions = within(view).getByRole('region', { name: 'Decisions after tip-off' });
+    expect(factsOf(decisions)).toStrictEqual([
+      ['Sat 14 Nov 2026, 04:30', 'Case excludedLeft the counts'],
+      ['Wed 11 Nov 2026, 04:30', 'Reference date correctedMeasured game changed'],
+    ]);
+  });
+
+  it('[IHM-50] [SUI-09] shows nothing of a forecast for a case that is not measurable, has none frozen and holds a version in force at its tip-off', async () => {
+    const game = await teamOneGameOn(db, '2026-11-10');
+    const tracked = await trackedCaseOf({ measuredGameId: game.gameId });
+    await db
+      .update(cases)
+      .set({ status: 'not_measurable', statusReason: 'insufficient_baseline' })
+      .where(eq(cases.id, tracked.caseId));
+    await insertForecastVersion(db, {
+      trackedCaseId: tracked.id,
+      overrides: {
+        effectiveAt: new Date(game.scheduledStartAt - HOUR_MS),
+        source: 'player_profile',
+        level: 'probable',
+        direction: 'increase',
+        announcedMeanGap: 0.6,
+        caseCount: 12,
+        profileConfidence: 'medium',
+      },
+    });
+
+    const view = await openCase(tracked.caseId);
+
+    expect(factsOf(view)).toStrictEqual([
+      ['Created', 'Sunday 8 November 2026, 14:00 Paris time'],
+      ['Recording', 'Recorded in time'],
+      ['Measured game', GAME_IN_FULL],
+    ]);
+    expect(view).not.toHaveTextContent(/forecast|player profile|probable|increase|Awaiting game/iu);
   });
 
   it('refuses to show a case without a database, a deployment fault that the error screen shows', async () => {
