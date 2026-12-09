@@ -1,24 +1,32 @@
 // The games of tracked cases, read for the read model of tracking (SUI-03, SUI-18, CL-SUI-12,
 // CL-SUI-13, CL-SUI-14): the measured game that file 08 established, and the expected game,
 // derived on read and never stored, from the case's earliest-recorded detected or
-// calendar-derived event, as a regrouping exit is tied to it (tracking-and-validation.md §1.6).
+// calendar-derived event, as a regrouping exit is tied to it (tracking-and-validation.md §1.6):
+// a calendar-derived event's own derived game, else the expected game that expectedGames of
+// the games module gives after a detected event's reference instant. Each game comes with
+// its scheduled start and its mark "time TBD" (STA-31, CL-STA-14).
 
 import { and, asc, inArray } from 'drizzle-orm';
 
 import { events, games } from '@/lib/db';
-import { gameLog } from '@/lib/games';
+import { expectedGames } from '@/lib/games';
 import { toEpochMs } from '@/lib/time';
 
 import { instantOf, required } from './stored-values';
 
 import type { Database, Transaction } from '@/lib/db';
-import type { GameId, PlayerId } from '@/lib/stats-engine';
-import type { EpochMs } from '@/lib/time';
+import type { StoredGame } from '@/lib/games';
+import type { ExpectedGame, GameId, PlayerId } from '@/lib/stats-engine';
+import type { EpochMs, TipOff } from '@/lib/time';
 
 type Reader = Database | Transaction;
 
-/** A game of a tracked case, by its identifier and its last known scheduled start (CL-SUI-13). */
-export type TrackedGame = Readonly<{ gameId: GameId; scheduledStartAt: EpochMs }>;
+/**
+ * A game of a tracked case, by its identifier, with its last known scheduled start and
+ * whether its time is to be determined, the start being then its deemed start (STA-31,
+ * CL-STA-14, CL-SUI-13).
+ */
+export type TrackedGame = TipOff & Readonly<{ gameId: GameId }>;
 
 /** A case whose games are read: its player and its measured game, if established. */
 export type CaseOfPlayer = Readonly<{
@@ -66,45 +74,34 @@ async function expectingEvents(
   return Map.groupBy(rows, ({ caseId }) => caseId);
 }
 
-/** The scheduled starts of the games given by identifier (CL-SUI-13). */
+/** The scheduled starts and marks "time TBD" of the games given by identifier (CL-SUI-13). */
 async function gamesById(
   db: Reader,
   ids: readonly number[],
 ): Promise<ReadonlyMap<number, TrackedGame>> {
   const rows = await db
-    .select({ gameId: games.id, scheduledStartAt: games.scheduledStartAt })
+    .select({
+      gameId: games.id,
+      scheduledStartAt: games.scheduledStartAt,
+      isStartTimeTbd: games.isStartTimeTbd,
+    })
     .from(games)
     .where(inArray(games.id, [...ids]));
   return new Map(
-    rows.map(({ gameId, scheduledStartAt }) => [
+    rows.map(({ gameId, scheduledStartAt, isStartTimeTbd }) => [
       gameId,
-      { gameId, scheduledStartAt: instantOf(scheduledStartAt) },
+      { gameId, scheduledStartAt: instantOf(scheduledStartAt), isStartTimeTbd },
     ]),
   );
 }
 
-/**
- * The expected game after a detected event's reference instant, for one player (SUI-03,
- * SUI-18, CL-SUI-12): the first game of his teams that starts strictly after the instant, a
- * postponed or canceled game left out, and a game he is known not to have played passed over
- * for the next one. One read of his game log, from the earliest instant, serves every instant.
- */
-async function expectedAfter(
-  db: Reader,
-  playerId: PlayerId,
-  instants: readonly EpochMs[],
-): Promise<(instant: EpochMs) => TrackedGame | null> {
-  if (instants.length === 0) {
-    return () => null;
+/** An expected game of the games module as a game of a tracked case (CL-SUI-13). */
+function trackedOf(expected: ExpectedGame<StoredGame> | null): TrackedGame | null {
+  if (expected === null) {
+    return null;
   }
-  const log = await gameLog(db, playerId, toEpochMs(Math.min(...instants)));
-  const candidates = log.filter(({ participation }) => participation !== 'not_played');
-  return (instant) => {
-    const found = candidates.find(({ game }) => game.scheduledStartAt > instant);
-    return found === undefined
-      ? null
-      : { gameId: found.game.id, scheduledStartAt: toEpochMs(found.game.scheduledStartAt) };
-  };
+  const { id, scheduledStartAt, isStartTimeTbd } = expected.game;
+  return { gameId: id, scheduledStartAt: toEpochMs(scheduledStartAt), isStartTimeTbd };
 }
 
 /** The reference instant of a detected event, which its expected game follows (CL-SUI-12). */
@@ -120,9 +117,10 @@ type PlayerCases = Readonly<{
 }>;
 
 /**
- * The expected game of each case of one player, by case identifier (CL-SUI-12, CL-SUI-14,
- * CA-SUI-12): a calendar-derived event's derived game, else the game after a detected
- * event's reference instant; none for a case left with neither.
+ * The expected game of each case of one player, by case identifier (SUI-03, SUI-18,
+ * CL-SUI-12, CL-SUI-14, CA-SUI-12): a calendar-derived event's derived game, which no
+ * postponement moves, else his expected game after a detected event's reference instant,
+ * from one expectedGames read for all his detected cases; none for a case left with neither.
  */
 async function expectedGamesOfPlayer(
   db: Reader,
@@ -132,7 +130,7 @@ async function expectedGamesOfPlayer(
   const instants = ofCases
     .filter(({ event }) => event?.origin === 'detected')
     .map(({ event }) => referenceOf(required(event)));
-  const after = await expectedAfter(db, playerId, instants);
+  const after = await expectedGames(db, playerId, instants);
   return ofCases.map(({ caseId, event }) => {
     if (event === undefined) {
       return [caseId, null];
@@ -141,16 +139,17 @@ async function expectedGamesOfPlayer(
       caseId,
       event.origin === 'calendar'
         ? required(known.get(required(event.derivedGameId)))
-        : after(referenceOf(event)),
+        : trackedOf(after.get(referenceOf(event)) ?? null),
     ];
   });
 }
 
 /**
  * The expected and measured games of the cases, by case identifier (SUI-03, SUI-18,
- * CL-SUI-12 to CL-SUI-14, CA-SUI-12): the expected game derived on read, one read of a game
- * log per player, so a postponed expected game gives way to the next once the schedule says
- * so; the measured game with its last known scheduled start.
+ * CL-SUI-12 to CL-SUI-14, CA-SUI-12): the expected game derived on read, one expectedGames
+ * read per player, so that a postponed expected game, or one he did not play, gives way to
+ * the next once the schedule says so; the measured game with its last known scheduled start;
+ * each with its mark "time TBD".
  */
 export async function gamesOfCases(
   db: Reader,

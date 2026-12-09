@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, asc, eq, gt, inArray, or } from 'drizzle-orm';
+import { and, asc, eq, gt } from 'drizzle-orm';
 
 import {
   followedPlayers,
@@ -13,7 +13,6 @@ import {
 import { err, ok } from '@/lib/result';
 import {
   seasonBaseline as baselineOfSeason,
-  expectedGameOf,
   nextGameOf,
   phaseState,
   playingTimeThreshold,
@@ -37,6 +36,7 @@ import {
   seasonDays,
   seasonFrom,
   storedGame,
+  teamScheduleAfter,
 } from './stored-schedule';
 
 import type {
@@ -50,7 +50,6 @@ import type { Result } from '@/lib/result';
 import type {
   BaselineGame,
   EngineParams,
-  ExpectedGame,
   FirstNbaGame,
   GameId,
   NextGame,
@@ -174,19 +173,11 @@ export async function nextGame(
   return ok(nextGameOf(of, { season, nextSeasonGames }, at));
 }
 
-/** His membership and the stored games of his teams that start after `after`. */
-async function teamScheduleAfter(db: Reader, playerId: PlayerId, after: EpochMs) {
-  const player = await membershipOf(db, playerId);
-  const teamIds = [...new Set(player.stints.map(({ teamId }) => teamId))];
-  const ofTeams = or(inArray(games.homeTeamId, teamIds), inArray(games.awayTeamId, teamIds));
-  const startsAfter = gt(games.scheduledStartAt, new Date(after));
-  const rows = await db.select().from(games).where(and(startsAfter, ofTeams));
-  return { player, games: rows.map((row) => storedGame(row)) };
-}
-
 /**
  * His team games that start strictly after `after`, in order, each with his participation
  * and minutes (STA-27, CL-STA-04, CL-STA-05): teamGames over the stored games of his teams.
+ * Its first entry is the first official game of his teams after the instant, whatever his
+ * participation, that the precedence shortcut of the import preview reads (CL-IMP-17).
  */
 export async function gameLog(
   db: Reader,
@@ -195,19 +186,6 @@ export async function gameLog(
 ): Promise<readonly TeamGame<StoredGame>[]> {
   const schedule = await teamScheduleAfter(db, playerId, after);
   return teamGames(schedule.player, schedule.games, after);
-}
-
-/**
- * His expected game after `after` (STA-27, STA-28, CL-IMP-17): the first official game of
- * his teams that starts strictly after it, read at each call; null while none is stored.
- */
-export async function expectedGame(
-  db: Reader,
-  playerId: PlayerId,
-  after: EpochMs,
-): Promise<ExpectedGame<StoredGame> | null> {
-  const schedule = await teamScheduleAfter(db, playerId, after);
-  return expectedGameOf(schedule.player, schedule.games, after);
 }
 
 /**
