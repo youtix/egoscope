@@ -29,11 +29,14 @@ import type {
 } from '@/lib/stats-source';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
-const MINUTE = 60_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 // The default retry interval of the statistics source (STA-36).
 const RETRY_INTERVAL_MS = 4 * HOUR;
+// The budget of a run on a clock that moves a second at each reading: 600 readings.
+const TICKING_RUN_MS = 10 * MINUTE;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
@@ -71,24 +74,34 @@ type Call = Readonly<{
   ctx: CallContext;
 }>;
 
-/** The fake, every read it is asked recorded in `calls`. */
+// More reads than any test asks for: a run that reads again and again, such as one that
+// leases a waiting unit, then fails at once instead of spinning until the test times out.
+const MAX_CALLS = 50;
+
+/** The fake, every read it is asked recorded in `calls`, at most `MAX_CALLS`. */
 function recorded(fake: StatsSource, calls: Call[]): StatsSource {
+  const note = (call: Call): void => {
+    calls.push(call);
+    if (calls.length > MAX_CALLS) {
+      throw new Error(`The run asked the source more than ${String(MAX_CALLS)} times.`);
+    }
+  };
   return {
     ...fake,
     getSeasonGames: async (ctx, request) => {
-      calls.push({ operation: 'games', request, ctx });
+      note({ operation: 'games', request, ctx });
       return fake.getSeasonGames(ctx, request);
     },
     getSeasonBoxScores: async (ctx, request) => {
-      calls.push({ operation: 'box_scores', request, ctx });
+      note({ operation: 'box_scores', request, ctx });
       return fake.getSeasonBoxScores(ctx, request);
     },
     getSeasonPlayers: async (ctx, request) => {
-      calls.push({ operation: 'directory', request, ctx });
+      note({ operation: 'directory', request, ctx });
       return fake.getSeasonPlayers(ctx, request);
     },
     getPlayerRecords: async (ctx, request) => {
-      calls.push({ operation: 'records', request, ctx });
+      note({ operation: 'records', request, ctx });
       return fake.getPlayerRecords(ctx, request);
     },
   };
@@ -488,11 +501,26 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await wakePlan.writePlan(PLAN);
     return entered.ok;
   };
+  /**
+   * Runs the queue within ten minutes on a clock that moves a second at each reading, so that a
+   * run leasing a deferred unit again and again ends, and fails, instead of spinning.
+   */
+  const runOnATickingClock = async () => {
+    const restore = installFakeClock({
+      now: () => {
+        clock.advance(SECOND);
+        return clock.now();
+      },
+    });
+    const outcome = await run(recorded(fake, calls), toEpochMs(clock.now() + TICKING_RUN_MS));
+    restore();
+    return outcome;
+  };
 
   it('[STA-39] [CA-STA-13] keeps the reserve of the quota for levels 1 and 2, a unit of another level deferred to its renewal', async () => {
     const isEntered = await hasUsedAllButTheReserve();
 
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    await expect(runOnATickingClock()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
     expect([
       isEntered,
       ...calls.map(({ operation, request }) => `${operation} ${request.season}`),
@@ -513,8 +541,8 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
   it('[STA-39] [CA-STA-13] reads a unit deferred for quota once the quota renews, never losing it', async () => {
     await hasUsedAllButTheReserve();
-    await run();
-    clock.advance(NEXT_UTC_DAY - NOW + MINUTE);
+    await runOnATickingClock();
+    clock.advance(NEXT_UTC_DAY - clock.now() + MINUTE);
 
     await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
     expect(calls.map((call) => asked(call)).at(-1)).toStrictEqual({

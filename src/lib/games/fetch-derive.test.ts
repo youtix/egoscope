@@ -131,14 +131,14 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
       .where(and(eq(boxScores.playerId, playerId), ne(boxScores.status, 'unavailable')))
       .orderBy(asc(gameRows.scheduledStartAt));
-  /** The games of p08's lines in the source's file of the last season, read whole. */
+  /** The games p08 played, by the source's file of the last season read whole. */
   const sourceGamesOfP08 = async () => {
     const call = { deadline: toEpochMs(clock.now() + HOUR), signal: new AbortController().signal };
     const read = { season: LAST_SEASON, players: ['p08'], knownVersion: null };
     const outcome = await fake.getSeasonBoxScores(call, read);
     const lines = outcome.ok && outcome.value.kind === 'read' ? outcome.value.data : [];
     return lines
-      .filter((line) => line.player === 'p08')
+      .filter((line) => line.player === 'p08' && !line.didNotPlay)
       .map((line) => line.game)
       .toSorted(byCodeUnits);
   };

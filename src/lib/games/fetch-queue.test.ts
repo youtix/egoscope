@@ -56,10 +56,17 @@ const QUIET: FetchQueueHooks = {
 /** One read that the source answered: its operation, season and the version it was sent. */
 type Call = Readonly<{ operation: string; season: Season; knownVersion: SourceVersion | null }>;
 
-/** The source, every read it is asked recorded in `calls`. */
+// More reads than any test asks for: a run that reads again and again, such as one that
+// leases a waiting unit, then fails at once instead of spinning until the test times out.
+const MAX_CALLS = 50;
+
+/** The source, every read it is asked recorded in `calls`, at most `MAX_CALLS`. */
 function recorded(fake: StatsSource, calls: Call[]): StatsSource {
   const note = (operation: string, { season, knownVersion }: SeasonRequest): void => {
     calls.push({ operation, season, knownVersion });
+    if (calls.length > MAX_CALLS) {
+      throw new Error(`The run asked the source more than ${String(MAX_CALLS)} times.`);
+    }
   };
   return {
     ...fake,
