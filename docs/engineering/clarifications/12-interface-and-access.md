@@ -241,8 +241,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** IHM-33; CL-IHM-22
 - **Problem:** IHM-33 lists the closed sheets « la plus récente d'abord » without saying by which instant or how ties go, and gives the canceled sheets no order.
 - **Ruling:**
-  - Both list the most recently produced sheet first (`produced_at`, which the index `alert_sheets_status_idx` `(status, produced_at)` serves); ties go by sheet number, the highest first.
-  - As built: `newestFirst` (`src/lib/alerts/queries.ts`), which `list` applies.
+  - Both list the most recently produced sheet first (`produced_at`); ties go by sheet number, the highest first.
+  - As built: `newestFirst` (`src/lib/alerts/queries.ts`), which `list` applies in memory to the sheets that its filters keep.
 - **Why:** the owner looks back from the latest sheet, as CL-IHM-22 orders the open sheets without a known game.
 - **Owner review:** no
 
