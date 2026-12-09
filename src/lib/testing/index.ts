@@ -146,6 +146,19 @@ export type { DetectionFactoryOptions } from './factories/detection';
 
 // --- alerts-tracking-telegram ----------------------------------------------------
 
+// factories/alerts.ts
+export {
+  insertAlertSheet,
+  insertExpectedGame,
+  insertSheetCaveat,
+  insertSheetEvent,
+  insertSheetOutcome,
+  insertSheetSection,
+  insertSheetSnapshot,
+  insertSheetUpdate,
+} from './factories/alerts';
+export type { AlertFactoryOptions } from './factories/alerts';
+
 // factories/tracking.ts
 export {
   insertAwaitingCase,
