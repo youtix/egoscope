@@ -225,6 +225,19 @@ describe('the memory ceiling of the lock wrapper', { timeout: WRAPPER_TEST_TIMEO
     },
   );
 
+  it('ends a probe that gives no answer at its time limit and runs the command without a ceiling', async () => {
+    const outcome = await withLock(whole('echo out; exit 5'), lockFolder(), {
+      EGOSCOPE_TEST_SCOPE: 'slow',
+    });
+
+    expect(outcome.code).toBe(5);
+    expect(outcome.stdout).toBe('out\n');
+    expect(outcome.stderr).toBe(
+      '[lock] No memory ceiling here (systemd-run gave no answer within 5 seconds): running the command without one.\n',
+    );
+    expect(outcome.calls).toStrictEqual([probe(half)]);
+  });
+
   it('names the ceiling only when asked', async () => {
     const verbose = await withLock(whole('exit 0'), lockFolder(), { EGOSCOPE_LOCK_VERBOSE: '1' });
 
