@@ -146,6 +146,21 @@ export type { DetectionFactoryOptions } from './factories/detection';
 
 // --- alerts-tracking-telegram ----------------------------------------------------
 
+// factories/tracking.ts
+export {
+  insertAwaitingCase,
+  insertCategoryChange,
+  insertDetectedTrackedCase,
+  insertForecastVersion,
+  insertRegroupingExit,
+  insertTrackedCase,
+  insertTrackedDecision,
+  insertTrackedGameResult,
+  readInStorageOrder,
+  teamOneGameOn,
+} from './factories/tracking';
+export type { TrackingFactoryOptions } from './factories/tracking';
+
 // --- interface -------------------------------------------------------------------
 
 // --- sensitive-crosscutting ------------------------------------------------------
