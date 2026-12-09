@@ -49,6 +49,12 @@ const WORLD_SCENARIO_NAMES = [
   'birthday-on-next-game-day',
   'player-with-cases-of-every-status',
   'general-trend-with-history',
+  'press-sources-in-every-status',
+  'collection-runs-with-a-failed-source',
+  'classification-queue-with-incident',
+  'kept-not-relevant-articles',
+  'detected-events-with-every-mark',
+  'player-with-exposure-counts',
 ];
 const MEDIA_STORM = 'media-storm';
 // The import's checks as the request of the request-to-do scenario calls them, with the
