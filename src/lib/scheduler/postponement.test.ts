@@ -109,37 +109,34 @@ async function playBeats(db: Database, api: Api, beats: readonly Beat[]) {
         : { kind: 'done', result: chunk === 'fails' ? 'failed' : 'succeeded' };
     },
   };
-  // The instants of the passes that ran, under the lease.
-  const passes: number[] = [];
   try {
     for (const beat of beats) {
       clock.advance(beat.minutes * MINUTE);
       chunk = beat.chunk;
       stopped = Promise.withResolvers<'stopped'>();
       await (beat.isAsked ? api.requestRun(db, [purge], 'purge') : Promise.resolve());
-      const at = clock.now();
-      const outcome = await Promise.race([api.execute(db, [purge]), stopped.promise]);
-      passes.push(...(outcome === 'stopped' || outcome.ok ? [at] : []));
+      await Promise.race([api.execute(db, [purge]), stopped.promise]);
     }
   } finally {
     restore();
   }
-  return { calls, passes };
+  return { calls };
 }
 
-/** What `playBeats` played: the handler's calls and the instants of the passes that ran. */
+/** What `playBeats` played: the handler's calls. */
 type Played = Awaited<ReturnType<typeof playBeats>>;
 
 /**
- * What the journal holds wrong once `calls` are made in `passes` (TRV-28, TRV-33, CL-TRV-07,
- * CL-TRV-08): the latest occurrence at a call, when later than that of every scheduled run that
- * started before the call, and not journaled as postponed although the call's run does not
- * stand for it, being on demand or due before it, whether that run runs on from an earlier
- * pass, resumes a cut one or was asked; a postponement journaled twice; one that is no
- * occurrence, or whose run is scheduled and due at or after it, which that run stands for; and
- * one whose run had ended when the occurrence came or, for a catch-up run, was missed.
+ * What the journal holds wrong once `calls` are made (TRV-28, TRV-33, CL-TRV-07, CL-TRV-08):
+ * the latest occurrence at a call, when later than that of every scheduled run that started
+ * before the call, and not journaled as postponed although the call's run does not stand for
+ * it, being on demand or due before it, whether that run runs on from an earlier pass, resumes
+ * a cut one or was asked; a postponement journaled twice; one that is no occurrence, or whose
+ * run is scheduled and due at or after it, which that run stands for; and one whose run had
+ * ended when the occurrence came or, for a catch-up run, was missed, or started only after the
+ * occurrence's own run.
  */
-async function postponementsOf(db: Database, { calls, passes }: Played) {
+async function postponementsOf(db: Database, { calls }: Played) {
   const runs = await db.select().from(taskRuns);
   const entries = await db.select().from(journalEntries);
   const misses = await db
@@ -176,18 +173,25 @@ async function postponementsOf(db: Database, { calls, passes }: Played) {
     .map((entry) => entry.occurredAt.getTime());
   const twice = dues.filter((due, index) => dues.indexOf(due) !== index);
   // An occurrence waited for the run of its entry when that run had not ended once the
-  // occurrence came, or, for a catch-up run, once it was missed, and had started by the first
-  // pass from then, being running or going first in it (TRV-28, CL-COL-20, CL-TRV-07).
+  // occurrence came, or, for a catch-up run, once it was missed, and had started before the
+  // occurrence's own run, the first scheduled run due at or after it to start from then: it was
+  // running then, or went before that run in a pass, after another run that went first too,
+  // such as a resumption (TRV-28, CL-COL-20, CL-TRV-07).
   const missedAt = (due: number) => {
     const miss = misses.find((one) => Number(one.dueAt) === due);
     return miss === undefined ? Infinity : Math.min(due + MARGIN, miss.at.getTime());
   };
-  const firstPassFrom = (at: number) => Math.min(...passes.filter((pass) => pass >= at));
-  const isHeldAt = (id: number | null, came: number) =>
-    startOf(id) <= firstPassFrom(came) && endOf(id) > came;
+  const ownStart = (due: number, from: number) =>
+    Math.min(
+      ...runs.map(({ id }) =>
+        isStoodFor(id, due) && startOf(id) >= from ? startOf(id) : Infinity,
+      ),
+    );
+  const isHeldAt = (id: number | null, due: number, came: number) =>
+    startOf(id) < ownStart(due, came) && endOf(id) > came;
   const untrue = postponed
     .map(({ taskRunId, occurredAt }) => [taskRunId, occurredAt.getTime()] as const)
-    .filter(([id, due]) => !isHeldAt(id, due) && !isHeldAt(id, missedAt(due)))
+    .filter(([id, due]) => !isHeldAt(id, due, due) && !isHeldAt(id, due, missedAt(due)))
     .map(([, due]) => due);
   return { unjournaled, twice, unsound, untrue };
 }
