@@ -94,7 +94,7 @@ The fact a message notifies (TEL-02, TEL-34), one row per fact; an incident mess
 | `message_id`            | integer          | no   | —       | → `notification_messages.id` `ON DELETE CASCADE`, named `notification_message_facts_message_id_fk`                                                                                                                                                                                                                                                                                                                                                                                       | —     | TEL-02            |
 | `message_kind`          | text             | no   | —       | the message's `kind`, copied at insert for the unique indexes; immutable; `notification_message_facts_message_kind_check` `CHECK (message_kind IN ('backtest_request_to_do','deadline_changed','deadline_reminder','alert','alert_update','tracked_game_result','new_type_proposal','incident_start','incident_reminder','incident_end','export_reminder','link_confirmation','test_message','pass_digest','quiet_hours_digest','catch_up','daily_cap_reached','chat_unlinked_notice'))` | —     | TEL-17            |
 | `backtest_request_id`   | integer          | yes  | null    | → core `backtest_requests.id` `ON DELETE RESTRICT`, named `notification_message_facts_backtest_request_id_fk`                                                                                                                                                                                                                                                                                                                                                                            | EV    | TEL-09, TEL-10    |
-| `deadline_game_id`      | integer          | yes  | null    | → core `games.id` `ON DELETE RESTRICT`; the request's deadline game, for `deadline_changed` and `deadline_reminder`, and set for every such fact: `CHECK ((message_kind IN ('deadline_changed','deadline_reminder')) = (deadline_game_id IS NOT NULL))`. Not in the schema on `main`: F-followups-events-check, a schema follow-up, adds it, with its migration                                                                                                                          | —     | TEL-10, CL-TEL-18 |
+| `deadline_game_id`      | integer          | yes  | null    | → core `games.id` `ON DELETE RESTRICT`; the request's deadline game, for `deadline_changed` and `deadline_reminder`, and set for every such fact: `notification_message_facts_deadline_game_check` `CHECK ((message_kind IN ('deadline_changed','deadline_reminder')) = (deadline_game_id IS NOT NULL))`, migration `0011_deadline_fact_names_its_game`                                                                                                                                  | —     | TEL-10, CL-TEL-18 |
 | `alert_sheet_id`        | integer          | yes  | null    | → `alert_sheets.id` `ON DELETE RESTRICT`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | EV    | TEL-11            |
 | `alert_sheet_update_id` | integer          | yes  | null    | → `alert_sheet_updates.id` `ON DELETE RESTRICT`, named `notification_message_facts_alert_sheet_update_id_fk`                                                                                                                                                                                                                                                                                                                                                                             | EV    | TEL-12            |
 | `case_id`               | integer          | yes  | null    | → core `cases.id` `ON DELETE CASCADE`: a regrouping or a merge moves the fact first (below); any other deletion of the case — a manual deletion or a replacement at import of its last event (IMP-29, IMP-33), a derivation drop — takes the fact with it                                                                                                                                                                                                                                | EV    | TEL-13            |
@@ -102,7 +102,7 @@ The fact a message notifies (TEL-02, TEL-34), one row per fact; an incident mess
 | `incident_id`           | integer          | yes  | null    | → core `incidents.id` `ON DELETE CASCADE`; for a start or a reminder, the first incident of the cycle; for an end, the incident whose closing it follows (§1.7)                                                                                                                                                                                                                                                                                                                          | —     | TEL-15, CL-TEL-08 |
 | `reminder_number`       | smallint         | yes  | null    | `incident_reminder` only: 1, 2, …; `CHECK ((message_kind = 'incident_reminder') = (reminder_number IS NOT NULL))`                                                                                                                                                                                                                                                                                                                                                                        | —     | TEL-15            |
 
-- **Check:** `CHECK (num_nonnulls(backtest_request_id, alert_sheet_id, alert_sheet_update_id, case_id, event_type_id, incident_id) = 1)`; `deadline_game_id` only with `backtest_request_id`; `CHECK ((message_kind IN ('deadline_changed','deadline_reminder')) = (deadline_game_id IS NOT NULL))`, a deadline game for every `deadline_changed` and `deadline_reminder` fact and for no other. Not in the schema on `main`: F-followups-events-check, a schema follow-up, adds it, with its migration.
+- **Check:** `CHECK (num_nonnulls(backtest_request_id, alert_sheet_id, alert_sheet_update_id, case_id, event_type_id, incident_id) = 1)`; `notification_message_facts_deadline_check` `CHECK (deadline_game_id IS NULL OR backtest_request_id IS NOT NULL)`, a deadline game only with a request; `notification_message_facts_deadline_game_check` `CHECK ((message_kind IN ('deadline_changed','deadline_reminder')) = (deadline_game_id IS NOT NULL))`, a deadline game for every `deadline_changed` and `deadline_reminder` fact and for no other (migration `0011_deadline_fact_names_its_game`).
 - **Unique and indexes (one fact, one message):**
 
   | Index                                     | Columns                                   | Where                                     |
@@ -265,7 +265,7 @@ A message is created only when the chat is linked, the master switch (`notificat
 
 ## 5. Exchange formats — the data of each template
 
-The composer builds each text from one of the data shapes below, in English, with the fixed sentences of the glossary (§7.5, §8.1); it formats instants in the owner's zone, names the zone after every clock time, and adds a game's US date when it differs (`CL-TEL-03`, `CL-IHM-07`). URLs come from the navigation module, absolute, without any secret (TEL-07). Types are TypeScript; every field is required.
+The composer builds each text from one of the data shapes below, in English, with the fixed sentences of the glossary (§7.5, §8.1); it formats instants in the owner's zone, names the zone after every clock time, and adds a game's US date when it differs (`CL-TEL-03`, `CL-IHM-07`). URLs come from the navigation module, absolute, without any secret (TEL-07). Types are TypeScript; every field is required. The types live in `src/lib/notifications/templates/data.ts`.
 
 ```ts
 type MessageGame = {
@@ -319,7 +319,7 @@ type DeadlineChangedData = {
   playerName: string;
   event: EventDesignation; // the new event
   deadline: MessageGame;
-  timeRemainingMs: number;
+  timeRemainingMs: number | null; // null once tip-off has passed
   previousDeadlineStartAt: EpochMs | null;
   typeNotInRequest: boolean; // updating the request would include it (BKT-07)
   tipOffPassed: boolean;
@@ -383,7 +383,7 @@ type TrackedGameResultData = {
   kind: 'tracked_game_result';
   playerName: string;
   game: { scheduledStartAt: EpochMs; usDate: IsoDate; opponentName: string } | null;
-  result: TrackedGameResult; // tracking-and-validation.md §5.1
+  result: TrackedResultContent; // the part of the result row that a message reads (tracking-and-validation.md §5.1)
   statusReasonLabel: string | null; // the reason replacing the measurement
   belowThreshold: { validCount: number; threshold: number } | null; // SEN-31 label (CL-TEL-16)
   targetUrl: string; // the sheet and its outcome, else the case
@@ -401,7 +401,7 @@ type NewTypeProposalData = {
 
 type IncidentData = {
   kind: 'incident_start' | 'incident_reminder';
-  incidentKind: IncidentKind;
+  incidentKind: NotifiedIncidentKind; // the kinds that CL-TEL-17 notifies
   subjects: string[]; // outlet names of the sources, or the service role's label
   since: EpochMs;
   classification: {
@@ -415,7 +415,7 @@ type IncidentData = {
 
 type IncidentEndData = {
   kind: 'incident_end';
-  incidentKind: IncidentKind;
+  incidentKind: NotifiedIncidentKind; // the kinds that CL-TEL-17 notifies
   subjects: string[];
   startedAt: EpochMs; // first start of the cycle
   endedAt: EpochMs; // final end (CL-TEL-08)
