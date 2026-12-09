@@ -423,6 +423,10 @@ describe('checkEvents', () => {
     expect(decide({ publicDate: readDate(null) })).toBe('refused: public_date_missing');
   });
 
+  it('[IMP-11] [IMP-19] refuses an event whose unknown type is its only defect', () => {
+    expect(decide({ eventType: 'press-conference' })).toBe('refused: type_unknown');
+  });
+
   it('[IMP-17] [CL-IMP-13] warns each accepted event that cites a cleaned link of another accepted one, once per other event, in their order, in one pass over 20,000 events', () => {
     // The first and the third share a link once cleaned; a refused and an ignored event
     // share the second's. Further on, a link shared by three events, two events that share

@@ -74,6 +74,10 @@ export type {
   ImportWarning,
 } from './research-result/check-events';
 
+// research-result/check-event-parts.ts
+export { checkEventParts } from './research-result/check-event-parts';
+export type { EventPartChecks } from './research-result/check-event-parts';
+
 // research-result/check-sources.ts
 export { checkSources } from './research-result/check-sources';
 export type {

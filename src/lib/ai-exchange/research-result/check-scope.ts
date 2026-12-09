@@ -115,20 +115,30 @@ export type Scope =
       warnings: readonly ScopeWarning[];
     }>;
 
-type TypeResolution =
+/**
+ * The verdict on the type of an event (IMP-11): refused, with its defect; ignored, with
+ * its reason; or taken, with the type it takes and its warnings.
+ */
+export type TypeCheck =
   | Readonly<{ kind: 'refused'; refusal: ScopeRefusal }>
   | Readonly<{ kind: 'ignored'; reason: ImportIgnoreReason }>
-  | Readonly<{
-      kind: 'taken';
-      type: CheckedEventType;
-      period: Period;
-      warnings: readonly ScopeWarning[];
-    }>;
+  | Readonly<{ kind: 'taken'; type: CheckedEventType; warnings: readonly ScopeWarning[] }>;
 
-type DateCheck =
+/**
+ * The verdict on the public date of an event (IMP-12): refused, with its defect; ignored,
+ * with its reason; or dated, with the date as read and its warnings.
+ */
+export type DateCheck =
   | Readonly<{ kind: 'refused'; refusal: ScopeRefusal }>
   | Readonly<{ kind: 'ignored'; reason: ImportIgnoreReason }>
   | Readonly<{ kind: 'dated'; date: ExchangeDate; warnings: readonly ScopeWarning[] }>;
+
+/** The verdicts on the type and on the public date of an event, each given on its own (IMP-11, IMP-12). */
+export type ScopeParts = Readonly<{ type: TypeCheck; publicDate: DateCheck }>;
+
+// The verdict on a type, and the requested period of the type of the request that judges
+// the event, when one does.
+type TypeResolution = Readonly<{ check: TypeCheck; period: Period | undefined }>;
 
 const PUBLIC_DATE_REFUSALS: Readonly<Record<DateReadingError['kind'], ScopeRefusal>> = {
   missing: { reason: 'public_date_missing' },
@@ -215,6 +225,8 @@ function judgingType(
  * a warning, when the request holds either, and a requested split type takes the owner's
  * choice, both in the requested period of the type of the request that judges the event
  * (CL-IMP-09). That type, when the result does not declare it covered, gives a warning.
+ * The period of the type of the request that judges the event comes with the verdict,
+ * even when that type is ignored as not validated or as a split type to ignore.
  */
 function resolveType(
   eventType: string | undefined,
@@ -228,21 +240,24 @@ function resolveType(
   const type = facts.taxonomy.find(({ id }) => id === typeId);
   if (type === undefined) {
     return {
-      kind: 'refused',
-      refusal: { reason: eventType === undefined ? 'type_missing' : 'type_unknown' },
+      check: {
+        kind: 'refused',
+        refusal: { reason: eventType === undefined ? 'type_missing' : 'type_unknown' },
+      },
+      period: undefined,
     };
   }
   if (type.standing === 'calendar_derived') {
-    return { kind: 'ignored', reason: 'calendar_derived_type' };
+    return { check: { kind: 'ignored', reason: 'calendar_derived_type' }, period: undefined };
   }
   const requested = judgingType(type, facts.requestedTypes);
   if (requested === undefined) {
-    return { kind: 'ignored', reason: 'type_not_requested' };
+    return { check: { kind: 'ignored', reason: 'type_not_requested' }, period: undefined };
   }
   const choice = facts.splitChoices.find((answer) => answer.position === position)?.choice;
   const taken = takeType(type, requested, choice);
   if (typeof taken === 'string') {
-    return { kind: 'ignored', reason: taken };
+    return { check: { kind: 'ignored', reason: taken }, period: requested.period };
   }
   const warnings: readonly ScopeWarning[] = [
     ...(type.standing === 'merged'
@@ -252,7 +267,7 @@ function resolveType(
       ? []
       : [{ kind: 'type_not_declared_covered' } satisfies ScopeWarning]),
   ];
-  return { kind: 'taken', type: taken, period: requested.period, warnings };
+  return { check: { kind: 'taken', type: taken, warnings }, period: requested.period };
 }
 
 /** Whether a calendar date lies outside a period, whose bounds are inside it (CL-IMP-09). */
@@ -262,15 +277,15 @@ function isOutside(on: string, period: Period): boolean {
 
 /**
  * Why a calendar date leaves its event outside the request (IMP-12, CL-IMP-09), if it
- * does: outside the requested period of the event's type, when it has a type to take,
- * then before the player's first NBA game, whatever its type.
+ * does: outside the requested period of the type of the request that judges the event,
+ * when one does, then before the player's first NBA game, whatever its type.
  */
 function ignoreReason(
   on: string,
-  type: TypeResolution,
+  period: Period | undefined,
   facts: ScopeFacts,
 ): ImportIgnoreReason | undefined {
-  if (type.kind === 'taken' && isOutside(on, type.period)) {
+  if (period !== undefined && isOutside(on, period)) {
     return 'outside_requested_period';
   }
   const lowerBound = facts.firstNbaGameOn ?? facts.declaredPeriod.startOn;
@@ -280,18 +295,22 @@ function ignoreReason(
 /**
  * The public date of an event (IMP-12, CL-IMP-08, CL-IMP-09): missing, malformed or
  * nonexistent, it refuses the event. Its calendar date outside the requested period of
- * the event's type, or before the US date of the player's first NBA game (before the
- * start of the declared period when that date is unknown), ignores it; outside the
- * declared period, it gives a warning, as its spelling may (CL-IMP-08). An event without
- * a type to take has no requested period to compare, but no type would bring it before
- * the first NBA game into the request.
+ * the type of the request that judges the event, or before the US date of the player's
+ * first NBA game (before the start of the declared period when that date is unknown),
+ * ignores it; outside the declared period, it gives a warning, as its spelling may
+ * (CL-IMP-08). An event that no type of the request judges has no requested period to
+ * compare, but no type would bring it before the first NBA game into the request.
  */
-function checkPublicDate(reading: DateReading, type: TypeResolution, facts: ScopeFacts): DateCheck {
+function checkPublicDate(
+  reading: DateReading,
+  period: Period | undefined,
+  facts: ScopeFacts,
+): DateCheck {
   if (!reading.ok) {
     return { kind: 'refused', refusal: PUBLIC_DATE_REFUSALS[reading.error.kind] };
   }
   const { on } = reading.date;
-  const reason = ignoreReason(on, type, facts);
+  const reason = ignoreReason(on, period, facts);
   if (reason !== undefined) {
     return { kind: 'ignored', reason };
   }
@@ -304,6 +323,23 @@ function checkPublicDate(reading: DateReading, type: TypeResolution, facts: Scop
 }
 
 /**
+ * The verdicts on the type and on the public date of the event at its 1-based position,
+ * each given whatever the other is (IMP-11, IMP-12, IMP-32, CL-IMP-09, CL-IMP-21,
+ * CL-IMP-29): the date is judged even when the type is refused or ignored, against the
+ * requested period of the type of the request that judges the event when one does (for a
+ * type not validated today, or a split type that the owner chose to ignore), and
+ * otherwise against the player's first NBA game alone. `checkScope` reads them.
+ */
+export function checkScopeParts(
+  event: ResearchEvent,
+  position: number,
+  facts: ScopeFacts,
+): ScopeParts {
+  const { check, period } = resolveType(event.eventType, position, facts);
+  return { type: check, publicDate: checkPublicDate(event.publicDate, period, facts) };
+}
+
+/**
  * The scope of an event at its 1-based position (IMP-11, IMP-12, CL-IMP-09, CL-IMP-21,
  * CL-IMP-29): ignored when its type is calendar-derived, not in the request (nor, for a
  * type absorbed by a merge, its survivor), not validated today or a split type that the
@@ -312,14 +348,15 @@ function checkPublicDate(reading: DateReading, type: TypeResolution, facts: Scop
  * with every defect found, when its type is missing or unknown or its public date
  * missing, malformed or nonexistent; valid otherwise, with the type it takes: its own,
  * the survivor of a merge with the CL-IMP-21 version, the owner's choice for a split
- * type, or that choice still to make.
+ * type, or that choice still to make. The reason that the type gives to ignore the event
+ * comes before the one that the date gives, and both before the refusals. The import
+ * itself reads `checkScopeParts` through `checkEventParts`, whose tests prove its order.
  */
 export function checkScope(event: ResearchEvent, position: number, facts: ScopeFacts): Scope {
-  const type = resolveType(event.eventType, position, facts);
+  const { type, publicDate: date } = checkScopeParts(event, position, facts);
   if (type.kind === 'ignored') {
     return type;
   }
-  const date = checkPublicDate(event.publicDate, type, facts);
   if (date.kind === 'ignored') {
     return date;
   }
