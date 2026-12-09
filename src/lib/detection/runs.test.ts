@@ -221,6 +221,40 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toStrictEqual([[detection.id, 'detection', toEpochMs(STARTED + HOUR_MS), 3]]);
   });
 
+  it('[DET-55] [CL-DET-25] adds the chunks of the chain that the scheduler builds, collection then detection then its resumptions, to the entry of the detection run alone', async () => {
+    const db = await database();
+    const collection = await insertCollectionRun(db, {
+      overrides: { taskKey: 'news-collection', startedAt: new Date(STARTED) },
+    });
+    const detection = await insertCollectionRun(db, {
+      overrides: {
+        taskKey: 'detection',
+        startedAt: new Date(STARTED + HOUR_MS),
+        parentRunId: collection.id,
+      },
+    });
+    const firstResumption = await chainedTo(db, detection.id, toEpochMs(STARTED + 2 * HOUR_MS));
+    const secondResumption = await chainedTo(db, firstResumption, toEpochMs(STARTED + 3 * HOUR_MS));
+
+    await addRunCounters(db, detection.id, { articlesReceived: 1, articlesStillQueued: 40 });
+    await addRunCounters(db, firstResumption, { articlesReceived: 10, articlesStillQueued: 25 });
+    await Promise.all([
+      addRunCounters(db, secondResumption, { articlesReceived: 100 }),
+      addRunCounters(db, secondResumption, { articlesReceived: 1000 }),
+    ]);
+
+    const entries = await runs(db);
+    expect(
+      entries.map(({ taskRunId, taskKey, startedAt, counters }) => [
+        taskRunId,
+        taskKey,
+        startedAt,
+        counters.articlesReceived,
+        counters.articlesStillQueued,
+      ]),
+    ).toStrictEqual([[detection.id, 'detection', toEpochMs(STARTED + HOUR_MS), 1111, 25]]);
+  });
+
   it('[DET-55] [CL-DET-25] gives a resumption of another task an entry of its own', async () => {
     const db = await database();
     const detection = await runStartedAt(db, STARTED);
