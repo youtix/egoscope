@@ -103,7 +103,9 @@ for how long, and gives up when one run has held the lock for more than 30 minut
 Once it holds its slot, the command runs under a memory ceiling of its own wherever
 `systemd-run --user --scope` works, half of the installed memory for a whole-project script and a
 quarter for a narrow one, without swap, so that a command that runs away is ended alone with status
-137 and a line that says so; the cure is to find what grows, never a larger ceiling.
+137 and a line that says so; the cure is to find what grows, never a larger ceiling. Each Node
+process under it gets the 4 GiB V8 heap it has without a ceiling on a machine of 16 GB, or the whole
+ceiling where that is smaller.
 
 ## Layout
 

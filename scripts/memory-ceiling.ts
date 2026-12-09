@@ -12,6 +12,13 @@
  * - The command starts as `systemd-run --user --scope … -- <command>`, in place: it keeps
  *   its process, its descriptors, its output and its exit status. With `OOMPolicy=kill`,
  *   the kernel ends the whole scope with SIGKILL as soon as it kills one of its processes.
+ * - Node sizes the V8 heap of a process from the `memory.max` of its scope instead of the
+ *   installed memory: on a machine of 16 GB, 2,096 MiB under the half and 2,017 MiB under
+ *   the quarter, instead of 4,144 MiB without a ceiling, and a whole-project ESLint run
+ *   runs out of 2,096 MiB. So the command starts with a `NODE_OPTIONS` that gives each
+ *   Node process the heap it has there without a ceiling, `--max-old-space-size=4096`, or
+ *   the whole ceiling where that is smaller: the ceiling, not the heap, bounds the command.
+ *   The caller's own `NODE_OPTIONS` come after, so that a heap it sets wins.
  * - A probe, the same scope around `true`, finds once per run whether the system grants
  *   the ceiling: macOS, a container and a CI runner without a user manager do not, nor
  *   a systemd older than 243, which refuses `OOMPolicy=`, and the command runs there
@@ -49,9 +56,17 @@ const PROBE_TIMEOUT_MS = 5000;
 const MS_PER_SECOND = 1000;
 const GIB_EXPONENT = 30;
 const BYTES_PER_GIB = 2 ** GIB_EXPONENT;
+const MIB_EXPONENT = 20;
+const BYTES_PER_MIB = 2 ** MIB_EXPONENT;
+/**
+ * The largest V8 heap, in MiB, that Node gives a process by itself on a 64-bit machine,
+ * as on the build machine without a ceiling.
+ */
+const LARGEST_NODE_HEAP_MIB = 4096;
 // A line writes a ceiling in GiB with two decimals, such as 7.69.
 const GIB_DECIMALS = 2;
 const SCOPE_PROGRAM = 'systemd-run';
+const NODE_OPTIONS = 'NODE_OPTIONS';
 
 /** The ceiling of a command of kind `scope` on a machine with `installedBytes` of memory. */
 export function ceilingFor(scope: Scope, installedBytes: number): Ceiling {
@@ -59,8 +74,19 @@ export function ceilingFor(scope: Scope, installedBytes: number): Ceiling {
   return { bytes: Math.floor(installedBytes * share.fraction), share };
 }
 
-/** The arguments of `systemd-run` that start a command in a scope bounded by `ceiling`. */
-const scopeFlags = ({ bytes }: Ceiling): string[] => [
+/**
+ * The V8 heap, in MiB, of each Node process of a command under `ceiling`: the heap it
+ * has without a ceiling, or the whole ceiling where that is smaller.
+ */
+export function heapFor({ bytes }: Ceiling): number {
+  return Math.min(Math.floor(bytes / BYTES_PER_MIB), LARGEST_NODE_HEAP_MIB);
+}
+
+/**
+ * The arguments of `systemd-run` that start a command in a scope bounded by `ceiling`,
+ * with the variables of `settings` (`-E NAME=value` each) set for it.
+ */
+const scopeFlags = ({ bytes }: Ceiling, settings: readonly string[] = []): string[] => [
   '--user',
   '--scope',
   '-q',
@@ -70,8 +96,15 @@ const scopeFlags = ({ bytes }: Ceiling): string[] => [
   'MemorySwapMax=0',
   '-p',
   'OOMPolicy=kill',
+  ...settings,
   '--',
 ];
+
+/** The `NODE_OPTIONS` of a command under `ceiling`: its heap, then the caller's own options. */
+function nodeOptionsFor(ceiling: Ceiling, callerOptions: string | undefined): string {
+  const heap = `--max-old-space-size=${String(heapFor(ceiling))}`;
+  return callerOptions === undefined || callerOptions === '' ? heap : `${heap} ${callerOptions}`;
+}
 
 const errorCode = (error: Error): unknown => ('code' in error ? error.code : undefined);
 
@@ -101,9 +134,20 @@ export function readProbe(run: ProbeRun): Probe {
   return { ok: true };
 }
 
-/** The command line to start: the command in its scope when the probe granted the ceiling. */
-export function commandLine(limit: Limit, command: readonly string[]): string[] {
-  return limit.probe.ok ? [SCOPE_PROGRAM, ...scopeFlags(limit.ceiling), ...command] : [...command];
+/**
+ * The command line to start: the command in its scope, with the heap of its Node
+ * processes before the caller's own `callerOptions`, when the probe granted the ceiling.
+ */
+export function commandLine(
+  limit: Limit,
+  command: readonly string[],
+  callerOptions: string | undefined = process.env[NODE_OPTIONS],
+): string[] {
+  if (!limit.probe.ok) {
+    return [...command];
+  }
+  const settings = ['-E', `${NODE_OPTIONS}=${nodeOptionsFor(limit.ceiling, callerOptions)}`];
+  return [SCOPE_PROGRAM, ...scopeFlags(limit.ceiling, settings), ...command];
 }
 
 /** Writes a ceiling's bytes in GiB, such as "7.69 GiB". */
