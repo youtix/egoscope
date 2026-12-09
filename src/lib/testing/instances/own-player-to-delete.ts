@@ -6,6 +6,7 @@ import {
   events,
   followedPlayers,
   games,
+  playerTeamChanges,
   statsSourceMappings,
   teamSourceRefs,
 } from '@/lib/db';
@@ -74,9 +75,16 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
 /**
  * Establishes his mapping as a confirmation leaves it (JOU-10): his source reference, the
  * birthday and the team that the source gives, and the instant of the read. Only then does
- * the source give him statistics, which it writes. Gives his team.
+ * the source give him statistics, which it writes. He follows that team as `players.add`
+ * leaves a player (CL-JOU-20): the current team and the first row of his team history,
+ * entered when he was added, which the first read of his player file leaves as it is, since
+ * it gives the same team. Gives his team.
  */
-async function establishMapping(db: Database, playerId: string, key: InstanceKey) {
+async function establishMapping(
+  db: Database,
+  { id: playerId, addedAt }: Readonly<{ id: string; addedAt: Date }>,
+  key: InstanceKey,
+) {
   const team = firstRow(
     await db
       .select({ id: teamSourceRefs.teamId })
@@ -91,8 +99,17 @@ async function establishMapping(db: Database, playerId: string, key: InstanceKey
       birthdayMonth: BIRTHDAY_MONTH,
       birthdayDay: BIRTHDAY_DAY,
       birthdayOrigin: 'stats_source',
+      currentTeamId: team.id,
     })
     .where(eq(followedPlayers.id, playerId));
+  await db.insert(playerTeamChanges).values({
+    playerId,
+    changedAt: addedAt,
+    previousTeamId: null,
+    newTeamId: team.id,
+    origin: 'entered',
+    gameId: null,
+  });
   await db
     .update(statsSourceMappings)
     .set({
@@ -196,7 +213,7 @@ async function deriveBirthday(db: Database, playerId: string, teamId: number) {
 
 /**
  * Writes the instance `key`: the paused player `Corwin Tallis <key>`, mapped to a source
- * player of his own reference, born on 26 October and playing for the team of his lines,
+ * player of his own reference, born on 26 October and following the team of his lines,
  * his request imported with one valid case and its historical event, his birthday event
  * derived from the calendar for his team's game of 26 October 2026 with its tracked case,
  * and a request to do with the draft of its pasted result. Answers what it wrote.
@@ -206,7 +223,7 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete>
   await insertLeagueSeason(db, MEASURED_SEASON);
   await insertLeagueSeason(db, CALENDAR_SEASON);
   const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
-  const teamId = await establishMapping(db, player.id, key);
+  const teamId = await establishMapping(db, player, key);
   const request = await insertRequest(db, { playerId: player.id });
   const imported = await insertImport(db, { request });
   const { validCase, historicalEvent } = await measureFirstGame(db, {

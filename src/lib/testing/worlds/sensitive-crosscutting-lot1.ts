@@ -25,23 +25,35 @@ import type { EpochMs } from '@/lib/time';
 /** The identifier of the validated type of the bereavement scenarios, a candidate of the reference data. */
 export const BEREAVEMENT = 'bereavement';
 
-// The statistics update runs at 12:00 Paris, 06:00 US Eastern, the morning after its
-// competition day, so more than three hours after that day's last tip-off (STA-32, H-TRV-07),
-// and takes two minutes.
-const MS_PER_HOUR = 3_600_000;
-const UPDATE_HOUR_EASTERN = 6;
-const UPDATE_HOUR_EASTERN_MS = UPDATE_HOUR_EASTERN * MS_PER_HOUR;
-const UPDATE_DURATION_MS = 120_000;
-const LATE_DAY_PROBES = 5;
+// The daily statistics update of a competition day is one run (CL-TRV-23): it starts the
+// morning after at the default start, 15:00 Paris, which is 09:00 US Eastern in November,
+// probes the source every probe interval, and ends at the cut-off, 20:00 Paris, when the
+// source is late; a run that lands its refresh takes two minutes (STA-32).
+const MS_PER_MINUTE = 60_000;
+const MINUTES_PER_HOUR = 60;
+const MS_PER_HOUR = MINUTES_PER_HOUR * MS_PER_MINUTE;
+const START_HOUR_EASTERN = 9;
+const CUTOFF_HOUR_EASTERN = 14;
+const START_OFFSET_MS = START_HOUR_EASTERN * MS_PER_HOUR;
+const CUTOFF_OFFSET_MS = CUTOFF_HOUR_EASTERN * MS_PER_HOUR;
+const PROBE_INTERVAL_MS = MS_PER_HOUR;
+const UPDATE_DURATION_MS = 2 * MS_PER_MINUTE;
 const UPDATE_DAY_MS = 86_400_000;
+// The probes of a late day: one at the start and one every interval until the cut-off.
+const LATE_DAY_PROBES = (CUTOFF_OFFSET_MS - START_OFFSET_MS) / PROBE_INTERVAL_MS;
+// The refresh that the source made the morning of the first run, between 11:30 and 13:30 UTC
+// as the service sheet measured: the one that the first run ingested and the last that the
+// probes of the next two days saw, since the source made none after the games of those days.
+const REFRESH_BEFORE_START_MINUTES = 50;
+const REFRESH_BEFORE_START_MS = REFRESH_BEFORE_START_MINUTES * MS_PER_MINUTE;
 
 /**
  * When the last successful statistics update of `noStatisticsUpdateForThreeDays` finished:
- * two minutes after 06:00 US Eastern (12:00 Paris) on 16 November 2026. A journey sets
- * the clock three days later, through `/api/test/clock`.
+ * two minutes after its start at 15:00 Paris (09:00 US Eastern) on 16 November 2026. A
+ * journey sets the clock three days later, through `/api/test/clock`.
  */
 export const STATISTICS_UPDATED_AT: EpochMs = toEpochMs(
-  gameDayStart(toIsoDate('2026-11-16')) + UPDATE_HOUR_EASTERN_MS + UPDATE_DURATION_MS,
+  gameDayStart(toIsoDate('2026-11-16')) + START_OFFSET_MS + UPDATE_DURATION_MS,
 );
 
 /**
@@ -74,24 +86,28 @@ const BEREAVEMENT_SHEET = {
 
 // The runs of `statistics-update` that the scenario writes, a day apart: the last success,
 // for the competition day of 15 November, then a failed run and a run that ended
-// `source_late` (the probes of a late day go on until the cut-off), none after them.
+// `source_late` at the cut-off, none after them. The last two saw no refresh after the games
+// of their day, so their last refresh is the one that the success ingested.
 const UPDATE_RUNS = [
   {
     result: 'succeeded',
     competitionDayOn: '2026-11-15',
     probeCount: 1,
+    lengthMs: UPDATE_DURATION_MS,
     passId: '7d2e5b0a-3c41-4f6e-8a19-b0c7d9e1f204',
   },
   {
     result: 'failed',
     competitionDayOn: '2026-11-16',
     probeCount: 1,
+    lengthMs: UPDATE_DURATION_MS,
     passId: '2b9f4c1d-6e08-4a35-9d72-c1e4f5a60b13',
   },
   {
     result: 'source_late',
     competitionDayOn: '2026-11-17',
     probeCount: LATE_DAY_PROBES,
+    lengthMs: CUTOFF_OFFSET_MS - START_OFFSET_MS + UPDATE_DURATION_MS,
     passId: 'e5a31c7f-8d92-4b60-a4c8-39d0b2f17e56',
   },
 ] as const;
@@ -122,11 +138,12 @@ export async function validatedBereavementType(db: Database): Promise<EventTypeR
 /**
  * Sets a state of the whole installation, loaded only by journeys that run on a server of
  * their own (TRV-26, TRV-32): no successful statistics update for three days. Three runs
- * of `statistics-update`, a day apart, at 12:00 Paris: a success finishing at
+ * of `statistics-update`, a day apart, from 15:00 Paris: a success finishing at
  * `STATISTICS_UPDATED_AT`, which the clock set three days later leaves the last one, then a
- * failed run and a run that ended `source_late`, so that the last run and the last success
- * are two rows. They are written as the task runs table keeps them. Once applied, it is
- * left as it is.
+ * failed run and a run that ended `source_late` at the cut-off, 20:00 Paris, after five
+ * hourly probes that saw no refresh after the games (CL-TRV-23), so that the last run and
+ * the last success are two rows. They are written as the task runs table keeps them. Once
+ * applied, it is left as it is.
  */
 export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void> {
   const lastSuccessAt = new Date(STATISTICS_UPDATED_AT);
@@ -137,12 +154,12 @@ export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void
   if (held.length > 0) {
     return;
   }
+  const firstStartedAt = STATISTICS_UPDATED_AT - UPDATE_DURATION_MS;
+  const lastRefreshSeenAt = new Date(firstStartedAt - REFRESH_BEFORE_START_MS);
   await db.insert(taskRuns).values(
-    UPDATE_RUNS.map((run, index) => {
-      const startedAt = new Date(
-        STATISTICS_UPDATED_AT - UPDATE_DURATION_MS + index * UPDATE_DAY_MS,
-      );
-      const finishedAt = new Date(startedAt.getTime() + UPDATE_DURATION_MS);
+    UPDATE_RUNS.map(({ lengthMs, ...run }, index) => {
+      const startedAt = new Date(firstStartedAt + index * UPDATE_DAY_MS);
+      const finishedAt = new Date(startedAt.getTime() + lengthMs);
       return {
         ...run,
         taskKey: 'statistics-update',
@@ -151,7 +168,7 @@ export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void
         startedAt,
         progressAt: finishedAt,
         finishedAt,
-        lastRefreshSeenAt: finishedAt,
+        lastRefreshSeenAt,
       } as const;
     }),
   );
