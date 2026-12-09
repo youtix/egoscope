@@ -153,11 +153,12 @@ export {
 export type { DetectedEvents } from './worlds/collection-detection-lot2';
 // worlds/collection-detection-lot2-collection.ts
 export {
-  collectionRunsWithAFailedSource,
   keptNotRelevantArticles,
   pressSourcesInEveryStatus,
 } from './worlds/collection-detection-lot2-collection';
 export type { SourcesByStatus, SourceStatus } from './worlds/collection-detection-lot2-collection';
+// worlds/collection-detection-lot2-runs.ts
+export { collectionRunsWithAFailedSource } from './worlds/collection-detection-lot2-runs';
 
 // --- alerts-tracking-telegram ----------------------------------------------------
 

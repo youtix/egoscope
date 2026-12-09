@@ -1,43 +1,47 @@
 // The collection half of the Lot 2 world of collection and detection (module map,
 // testing): press sources in each health and activation status, collection runs and the
 // articles kept as not relevant. Every outlet and title is invented (ADR 0006).
-import { eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
-import { articles, collectionSourceReads, pressSources } from '@/lib/db';
+import { articles, pressSources } from '@/lib/db';
 import { getParam } from '@/lib/params';
 import { now, toEpochMs, userDay } from '@/lib/time';
 
 import {
   insertArticle,
-  insertCollectionRun,
   insertDailyCount,
   insertDeactivation,
   insertGap,
   insertPressSource,
-  insertSourceRead,
 } from '../factories/collection';
-import { firstRow } from '../rows';
 
 import type { Database } from '@/lib/db';
 import type { IsoDate } from '@/lib/time';
 
-type SourceRow = typeof pressSources.$inferSelect;
+/** A press source as the database holds it. */
+export type SourceRow = typeof pressSources.$inferSelect;
 type ArticleRow = typeof articles.$inferSelect;
 type ArticleColumns = Partial<typeof articles.$inferInsert>;
-type ReadColumns = Partial<typeof collectionSourceReads.$inferInsert>;
 
 export const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
-const WEEK_MS = 604_800_000;
-const MONTH_MS = 2_592_000_000;
+export const DAY_MS = 86_400_000;
+export const WEEK_MS = 604_800_000;
+export const MONTH_MS = 2_592_000_000;
 // The counters of each of the last days of the working source, and how many days it keeps.
 export const COUNTED_DAYS = 3;
 const NEW_PER_DAY = 12;
 const KEPT_PER_DAY = 4;
 const DATED_PER_DAY = 10;
-// The failed runs of the down source and the attempts of a failed read, and the silence period.
-export const FAILED_ATTEMPTS = 3;
+// The consecutive failed runs of the down source of the status scenario (COL-41), and the
+// silence period of the silent one (COL-42).
+const FAILED_RUNS = 3;
 const SILENCE_PERIOD_DAYS = 7;
+// The down source of the status scenario was read until four days ago and failed from three
+// days ago, down since the second failed run; the gap that its last read found began a day
+// before that read (COL-41, COL-46).
+const LAST_READ_DAYS_AGO = 4;
+const STREAK_DAYS_AGO = 3;
+const DOWN_SINCE_DAYS_AGO = 2;
 
 /** The instant `ms` before the clock, as a column takes it. */
 export const ago = (ms: number): Date => new Date(now() - ms);
@@ -49,12 +53,12 @@ export const story = (title: string): string =>
 export const dayAgo = (zone: string, days: number): IsoDate =>
   userDay(toEpochMs(now() - days * DAY_MS), zone);
 
-// The invented sources: the statuses, in the order they are written, and the outlet and the
-// feed of each.
-const STATUSES = ['working', 'neverRead', 'down', 'silent', 'deactivated', 'withdrawn'] as const;
+// The invented sources: the outlet and the feed of each status.
 /** The status of a source of `pressSourcesInEveryStatus`. */
-export type SourceStatus = (typeof STATUSES)[number];
-const SOURCES: Readonly<Record<SourceStatus, Readonly<{ outlet: string; name: string }>>> = {
+export type SourceStatus =
+  'working' | 'neverRead' | 'down' | 'silent' | 'deactivated' | 'withdrawn';
+export type Outlet = Readonly<{ outlet: string; name: string }>;
+const SOURCES: Readonly<Record<SourceStatus, Outlet>> = {
   working: { outlet: 'Harbor City Hoops Daily', name: 'harbor-city-hoops' },
   neverRead: { outlet: 'Lakefront Ledger Sports', name: 'lakefront-ledger' },
   down: { outlet: 'Bayview Herald Sports', name: 'bayview-herald' },
@@ -65,25 +69,52 @@ const SOURCES: Readonly<Record<SourceStatus, Readonly<{ outlet: string; name: st
 /** What `pressSourcesInEveryStatus` gives: one source per status. */
 export type SourcesByStatus = Readonly<Record<SourceStatus, SourceRow>>;
 
+// The outlets of the other scenarios, each its own, so that no scenario writes on the source
+// of another: the one of the kept, queued and sourcing articles (the runs have theirs).
+const OWN_SOURCES = {
+  kept: { outlet: 'Copperfield Courier Sports', name: 'copperfield-courier' },
+  queued: { outlet: 'Summit Lane Sports Desk', name: 'summit-lane' },
+  sourcing: { outlet: 'Marlow Bay Sports Wire', name: 'marlow-bay' },
+} as const satisfies Readonly<Record<string, Outlet>>;
+// The source that a scenario other than the status one writes its articles on.
+type OwnSource = keyof typeof OWN_SOURCES;
+
+/** The columns of a source that is read and brings articles, since `since` (COL-40). */
+export const workingColumns = (since: Date, lastReadAt: Date): Partial<SourceRow> => ({
+  healthStatus: 'working',
+  firstSuccessfulReadAt: since,
+  lastSuccessfulReadAt: lastReadAt,
+  lastNewArticleAt: lastReadAt,
+  healthStatusChangedAt: since,
+});
+
 /** The columns that make a source what its status says, as of the clock (COL-09, COL-40 to COL-43). */
 function statusColumns(status: SourceStatus): Partial<SourceRow> {
-  const read = { firstSuccessfulReadAt: ago(MONTH_MS), lastSuccessfulReadAt: ago(HOUR_MS) };
   switch (status) {
     case 'working': {
-      return { ...read, healthStatus: 'working', lastNewArticleAt: ago(HOUR_MS) };
+      return workingColumns(ago(MONTH_MS), ago(HOUR_MS));
     }
     case 'down': {
       return {
-        ...read,
         healthStatus: 'down',
-        consecutiveFailedRuns: FAILED_ATTEMPTS,
-        failureStreakStartedAt: ago(DAY_MS),
+        firstSuccessfulReadAt: ago(MONTH_MS),
+        lastSuccessfulReadAt: ago(LAST_READ_DAYS_AGO * DAY_MS),
+        consecutiveFailedRuns: FAILED_RUNS,
+        failureStreakStartedAt: ago(STREAK_DAYS_AGO * DAY_MS),
+        healthStatusChangedAt: ago(DOWN_SINCE_DAYS_AGO * DAY_MS),
         proposedFeedUrl: feed('bayview-herald-moved'),
       };
     }
     case 'silent': {
-      const silence = { silencePeriodDays: SILENCE_PERIOD_DAYS, lastNewArticleAt: ago(MONTH_MS) };
-      return { ...read, healthStatus: 'silent', ...silence };
+      // Read without a new article for the whole silence period: silent since it ended.
+      return {
+        healthStatus: 'silent',
+        firstSuccessfulReadAt: ago(MONTH_MS),
+        lastSuccessfulReadAt: ago(HOUR_MS),
+        silencePeriodDays: SILENCE_PERIOD_DAYS,
+        lastNewArticleAt: ago(MONTH_MS),
+        healthStatusChangedAt: ago(MONTH_MS - SILENCE_PERIOD_DAYS * DAY_MS),
+      };
     }
     case 'deactivated': {
       return { activationStatus: 'deactivated' };
@@ -111,144 +142,100 @@ async function writeCounters(db: Database, pressSourceId: number): Promise<void>
   }
 }
 
+// The gap that the down source's last read found: its feed's oldest item is an hour older (COL-46).
+const GAP_START_MS = (LAST_READ_DAYS_AGO + 1) * DAY_MS;
+const GAP_END_MS = LAST_READ_DAYS_AGO * DAY_MS + HOUR_MS;
+const GAP_DETECTED_MS = LAST_READ_DAYS_AGO * DAY_MS;
+
 // What a source of a status carries beside its columns: counters, a gap or a deactivation
 // (COL-11, COL-46).
 const COMPANIONS: Partial<
   Record<SourceStatus, (db: Database, pressSourceId: number) => Promise<unknown>>
 > = {
   working: writeCounters,
-  down: async (db, pressSourceId) => insertGap(db, { pressSourceId }),
+  down: async (db, pressSourceId) => {
+    const overrides = {
+      gapStartAt: ago(GAP_START_MS),
+      gapEndAt: ago(GAP_END_MS),
+      detectedAt: ago(GAP_DETECTED_MS),
+    };
+    return insertGap(db, { pressSourceId, overrides });
+  },
   deactivated: async (db, pressSourceId) => insertDeactivation(db, { pressSourceId }),
 };
 
-/** Writes the six sources, each with what its status carries. */
-async function writeSources(db: Database): Promise<void> {
-  for (const status of STATUSES) {
-    const { outlet, name } = SOURCES[status];
-    const own = { outletName: outlet, feedUrl: feed(name), feedUrlKey: feed(name) };
-    const written = await insertPressSource(db, {
-      overrides: { ...own, ...statusColumns(status) },
-    });
-    await COMPANIONS[status]?.(db, written.id);
+/**
+ * The source of the outlet under its feed address: the one that is there already, or the
+ * one written with `columns`, which says so.
+ */
+export async function sourceWritten(
+  db: Database,
+  { outlet, name }: Outlet,
+  columns: Partial<SourceRow>,
+): Promise<Readonly<{ source: SourceRow; isNew: boolean }>> {
+  const [held] = await db
+    .select()
+    .from(pressSources)
+    .where(eq(pressSources.feedUrl, feed(name)));
+  if (held !== undefined) {
+    return { source: held, isNew: false };
   }
+  const own = { outletName: outlet, feedUrl: feed(name), feedUrlKey: feed(name) };
+  const source = await insertPressSource(db, { overrides: { ...own, ...columns } });
+  return { source, isNew: true };
 }
 
-/** The six sources of the world, by status, written first when none is there. */
-export async function sourcesOf(db: Database): Promise<SourcesByStatus> {
-  const addresses = STATUSES.map((status) => feed(SOURCES[status].name));
-  const held = async () =>
-    db.select().from(pressSources).where(inArray(pressSources.feedUrl, addresses));
-  const before = await held();
-  if (before.length === 0) {
-    await writeSources(db);
+/** The source of a status, written first with what its status carries when none is there. */
+async function statusSource(db: Database, status: SourceStatus): Promise<SourceRow> {
+  const { source, isNew } = await sourceWritten(db, SOURCES[status], statusColumns(status));
+  if (isNew) {
+    await COMPANIONS[status]?.(db, source.id);
   }
-  const rows = await held();
-  const pick = (status: SourceStatus): SourceRow =>
-    firstRow(
-      rows.filter(({ feedUrl }) => feedUrl === feed(SOURCES[status].name)),
-      `the ${status} source`,
-    );
-  return {
-    working: pick('working'),
-    neverRead: pick('neverRead'),
-    down: pick('down'),
-    silent: pick('silent'),
-    deactivated: pick('deactivated'),
-    withdrawn: pick('withdrawn'),
-  };
+  return source;
 }
 
 /**
  * Press sources in each health status (COL-40) and activation status (COL-09, COL-10): a
  * working one with three days of indicators (COL-11), one never read, one down for three
  * runs that proposes a new address (COL-41, COL-43) and shows a possible gap (COL-46), one
- * silent for its period (COL-42), one deactivated and one withdrawn. Once applied, it is
- * left as it is and gives the rows it found.
+ * silent for its period (COL-42), one deactivated and one withdrawn, the dates of each
+ * agreeing with its status. Once applied, it is left as it is and gives the rows it found.
  */
 export async function pressSourcesInEveryStatus(db: Database): Promise<SourcesByStatus> {
-  return sourcesOf(db);
-}
-
-/** An article of the source, titled, its columns replaced by `overrides` (COL-25). */
-export async function article(
-  db: Database,
-  of: Readonly<{ sourceId: number; title: string }>,
-  overrides: ArticleColumns = {},
-): Promise<ArticleRow> {
-  const { sourceId, title } = of;
-  const columns = { title, titleKey: title.toLowerCase(), link: story(title) };
-  return insertArticle(db, { pressSourceId: sourceId, overrides: { ...columns, ...overrides } });
-}
-
-// The articles that the earlier run recorded, and the one that the later run's catch-up did.
-const EARLIER_TITLES = [
-  'Harbor City edges the Lakeshore team in overtime',
-  'Guard from Harbor City returns after a short rest',
-];
-const CATCH_UP_TITLE = 'Coach praises the bench of Harbor City';
-const FAILED_READ = { outcome: 'failure', failureReason: 'unreachable' } as const;
-
-/** A run of `news-collection` that ended `ms` before the clock. */
-async function runEndedAgo(db: Database, ms: number) {
-  const at = ago(ms);
-  return insertCollectionRun(db, { overrides: { dueAt: at, startedAt: at, finishedAt: at } });
-}
-
-/** The read of the source in the run, one new item unless `overrides` says otherwise. */
-async function readOf(
-  db: Database,
-  ids: Readonly<{ taskRunId: number; pressSourceId: number }>,
-  overrides: ReadColumns,
-): Promise<void> {
-  await insertSourceRead(db, { ...ids, overrides: { itemsRead: 1, newArticles: 1, ...overrides } });
-}
-
-/** The reads of the two runs: the first one, the catch-up of the later one, and the failed read. */
-async function writeReads(
-  db: Database,
-  ids: Readonly<{ earlier: number; later: number; working: number; down: number }>,
-): Promise<void> {
-  const items = EARLIER_TITLES.length;
-  const first = { readAt: ago(DAY_MS), itemsRead: items, newArticles: items };
-  await readOf(db, { taskRunId: ids.earlier, pressSourceId: ids.working }, first);
-  const catchUp = {
-    readAt: ago(HOUR_MS),
-    catchUpReferenceAt: ago(DAY_MS),
-    uncollectedPeriodStartAt: ago(DAY_MS),
-    uncollectedPeriodEndAt: ago(HOUR_MS),
+  return {
+    working: await statusSource(db, 'working'),
+    neverRead: await statusSource(db, 'neverRead'),
+    down: await statusSource(db, 'down'),
+    silent: await statusSource(db, 'silent'),
+    deactivated: await statusSource(db, 'deactivated'),
+    withdrawn: await statusSource(db, 'withdrawn'),
   };
-  await readOf(db, { taskRunId: ids.later, pressSourceId: ids.working }, catchUp);
-  const none = { itemsRead: 0, newArticles: 0 };
-  const failure = { readAt: ago(HOUR_MS), readAttempts: FAILED_ATTEMPTS, ...none, ...FAILED_READ };
-  await readOf(db, { taskRunId: ids.later, pressSourceId: ids.down }, failure);
 }
 
 /**
- * Two collection runs of the press sources (COL-13, COL-45, COL-48, CL-COL-07): the
- * earlier one read the working source and recorded two articles; the later one found the
- * down source unreachable after three attempts and read the working one as a catch-up of
- * the period that no run had read, recording one more article. Once applied, it is left
- * as it is, and gives null.
+ * The working source of the scenario that owns it, written first when none is there: read
+ * and bringing articles for a month, so that its articles agree with its dates (COL-40).
  */
-export async function collectionRunsWithAFailedSource(db: Database): Promise<number | null> {
-  const { working, down } = await sourcesOf(db);
-  const read = eq(collectionSourceReads.pressSourceId, down.id);
-  if ((await db.$count(collectionSourceReads, read)) > 0) {
-    return null;
-  }
-  const earlier = await runEndedAgo(db, DAY_MS);
-  const later = await runEndedAgo(db, HOUR_MS);
-  for (const title of EARLIER_TITLES) {
-    await article(db, { sourceId: working.id, title }, { firstTaskRunId: earlier.id });
-  }
-  await article(db, { sourceId: working.id, title: CATCH_UP_TITLE }, { firstTaskRunId: later.id });
-  await writeReads(db, {
-    earlier: earlier.id,
-    later: later.id,
-    working: working.id,
-    down: down.id,
-  });
-  return later.id;
+export async function ownSource(db: Database, which: OwnSource): Promise<SourceRow> {
+  const columns = workingColumns(ago(MONTH_MS), ago(HOUR_MS));
+  const { source } = await sourceWritten(db, OWN_SOURCES[which], columns);
+  return source;
+}
+
+/** An article of the source, titled with its outlet, its columns replaced by `overrides` (COL-25). */
+export async function article(
+  db: Database,
+  of: Readonly<{ source: SourceRow; title: string }>,
+  overrides: ArticleColumns = {},
+): Promise<ArticleRow> {
+  const { source, title } = of;
+  const columns = {
+    title,
+    titleKey: title.toLowerCase(),
+    outletName: source.outletName,
+    link: story(title),
+  };
+  return insertArticle(db, { pressSourceId: source.id, overrides: { ...columns, ...overrides } });
 }
 
 // Every reason that an article is kept as not relevant (CL-DET-01, CL-DET-12, CL-DET-27).
@@ -267,26 +254,23 @@ const keptTitle = (reason: string): string =>
   `Kept article of the reason ${reason.replaceAll('_', ' ')}`;
 
 /**
- * One kept article for each reason an article is not relevant (CL-DET-01, COL-33, DET-16):
- * of the working source, its processing status not relevant, its retention clock started
- * now. Once applied, it is left as it is and gives null.
+ * One kept article for each reason an article is not relevant (CL-DET-01, DET-16): of a
+ * source of their own, their processing status not relevant, their retention clock started
+ * an hour ago. Once applied, it is left as it is and gives null.
  */
 export async function keptNotRelevantArticles(db: Database): Promise<number | null> {
-  const { working } = await sourcesOf(db);
+  const source = await ownSource(db, 'kept');
   const first = eq(articles.link, story(keptTitle('no_followed_player')));
   if ((await db.$count(articles, first)) > 0) {
     return null;
   }
   for (const reason of REASONS) {
-    await article(
-      db,
-      { sourceId: working.id, title: keptTitle(reason) },
-      {
-        processingStatus: 'not_relevant',
-        notRelevantReasons: [reason],
-        retentionClockStartedAt: ago(HOUR_MS),
-      },
-    );
+    const kept: ArticleColumns = {
+      processingStatus: 'not_relevant',
+      notRelevantReasons: [reason],
+      retentionClockStartedAt: ago(HOUR_MS),
+    };
+    await article(db, { source, title: keptTitle(reason) }, kept);
   }
   return REASONS.length;
 }

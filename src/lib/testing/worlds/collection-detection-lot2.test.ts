@@ -1,19 +1,19 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, like } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   articleAttachments,
   articleParts,
   articles,
-  collectionGaps,
-  collectionSourceReads,
+  classificationFacts,
+  classificationIncidentDetails,
+  classificationResults,
   createTestDatabase,
   eventMarks,
   events,
+  eventStatusChanges,
   exposureCounts,
   incidents,
-  pressSourceDailyCounts,
-  pressSourceDeactivations,
   pressSources,
 } from '@/lib/db';
 import { classificationIncidentSummary, queue, queueSummary } from '@/lib/detection';
@@ -22,8 +22,9 @@ import { open } from '@/lib/incidents';
 import { isDetectedAfterTipOff } from '@/lib/stats-engine';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { leaguePlayerId } from '../factories/players';
-import { applyScenarios } from '../scenarios';
+import { insertBoxScores, insertLeagueSeason } from '../factories/games';
+import { insertPlayer, leaguePlayerId } from '../factories/players';
+import { applyScenarios, scenarios } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { collectionDetectionLot2 } from './collection-detection-lot2';
 
@@ -39,10 +40,21 @@ const EVENTS = 'detected-events-with-every-mark';
 const EXPOSURE = 'player-with-exposure-counts';
 const NAMES = [SOURCES, RUNS, QUEUE, KEPT, EVENTS, EXPOSURE];
 const P02 = leaguePlayerId('p02');
+const P03 = leaguePlayerId('p03');
+const P10 = leaguePlayerId('p10');
 const CONFIDENT = 88;
+// The sources of the world: the six of the statuses, the two that the runs read, and one
+// each for the kept, queued and sourcing articles.
+const SOURCE_COUNT = 11;
 // The articles written by the world: three recorded by the runs, five of the queue, nine
 // kept as not relevant and three that source one event.
 const ARTICLES = 20;
+const EVENT_COUNT = 6;
+const EXPOSURE_DAYS = 3;
+const QUEUE_ITEMS = 5;
+
+/** The instant `ms` before the clock, as a column holds it. */
+const ago = (ms: number): Date => new Date(AT - ms);
 
 /** Applies the scenarios, which must all be known. */
 async function load(db: Database, names: readonly string[]): Promise<void> {
@@ -69,124 +81,6 @@ describe(
       expect(Object.keys(collectionDetectionLot2)).toStrictEqual(NAMES);
     });
 
-    it('[COL-09] [COL-40] [COL-42] [COL-43] loads the sources in every health and activation status, one proposing an address', async () => {
-      await load(db, [SOURCES]);
-
-      await expect(
-        db
-          .select({
-            outlet: pressSources.outletName,
-            health: pressSources.healthStatus,
-            activation: pressSources.activationStatus,
-            failedRuns: pressSources.consecutiveFailedRuns,
-            proposed: pressSources.proposedFeedUrl,
-            silence: pressSources.silencePeriodDays,
-          })
-          .from(pressSources)
-          .orderBy(asc(pressSources.id)),
-      ).resolves.toStrictEqual([
-        {
-          outlet: 'Harbor City Hoops Daily',
-          health: 'working',
-          activation: 'active',
-          failedRuns: 0,
-          proposed: null,
-          silence: null,
-        },
-        {
-          outlet: 'Lakefront Ledger Sports',
-          health: 'never_read',
-          activation: 'active',
-          failedRuns: 0,
-          proposed: null,
-          silence: null,
-        },
-        {
-          outlet: 'Bayview Herald Sports',
-          health: 'down',
-          activation: 'active',
-          failedRuns: 3,
-          proposed: 'https://feeds.example.test/bayview-herald-moved.xml',
-          silence: null,
-        },
-        {
-          outlet: 'Quarry Hill Courier',
-          health: 'silent',
-          activation: 'active',
-          failedRuns: 0,
-          proposed: null,
-          silence: 7,
-        },
-        {
-          outlet: 'Pinecrest Press Box',
-          health: 'never_read',
-          activation: 'deactivated',
-          failedRuns: 0,
-          proposed: null,
-          silence: null,
-        },
-        {
-          outlet: 'Old Mill Gazette',
-          health: 'never_read',
-          activation: 'withdrawn',
-          failedRuns: 0,
-          proposed: null,
-          silence: null,
-        },
-      ]);
-    });
-
-    it('[COL-09] [COL-11] [COL-46] gives the indicators, the open deactivation and the gap, once', async () => {
-      await load(db, [SOURCES, SOURCES]);
-
-      await expect(
-        db
-          .select({
-            day: pressSourceDailyCounts.collectedOn,
-            added: pressSourceDailyCounts.newArticles,
-            kept: pressSourceDailyCounts.prefilterKept,
-            dated: pressSourceDailyCounts.exactlyDated,
-          })
-          .from(pressSourceDailyCounts)
-          .orderBy(asc(pressSourceDailyCounts.collectedOn)),
-      ).resolves.toStrictEqual([
-        { day: '2026-11-18', added: 12, kept: 4, dated: 10 },
-        { day: '2026-11-19', added: 12, kept: 4, dated: 10 },
-        { day: '2026-11-20', added: 12, kept: 4, dated: 10 },
-      ]);
-      await expect(db.$count(pressSourceDeactivations)).resolves.toBe(1);
-      await expect(db.$count(collectionGaps)).resolves.toBe(1);
-      await expect(db.$count(pressSources)).resolves.toBe(6);
-    });
-
-    it('[COL-41] [COL-48] loads runs that read a source as a catch-up and failed to read another after three attempts', async () => {
-      await load(db, [RUNS]);
-
-      await expect(
-        db
-          .select({
-            outcome: collectionSourceReads.outcome,
-            reason: collectionSourceReads.failureReason,
-            attempts: collectionSourceReads.readAttempts,
-            catchUp: collectionSourceReads.catchUpReferenceAt,
-            recorded: collectionSourceReads.newArticles,
-          })
-          .from(collectionSourceReads)
-          .orderBy(asc(collectionSourceReads.id)),
-      ).resolves.toStrictEqual([
-        { outcome: 'success', reason: null, attempts: 1, catchUp: null, recorded: 2 },
-        {
-          outcome: 'success',
-          reason: null,
-          attempts: 1,
-          catchUp: new Date(AT - 24 * HOUR_MS),
-          recorded: 1,
-        },
-        { outcome: 'failure', reason: 'unreachable', attempts: 3, catchUp: null, recorded: 0 },
-      ]);
-      await expect(db.$count(articles)).resolves.toBe(3);
-    });
-
     it('[DET-09] [DET-11] loads the queue in its order, a failed item apart and the classification incident open', async () => {
       await load(db, [QUEUE]);
 
@@ -209,141 +103,80 @@ describe(
       });
     });
 
-    it('[COL-33] keeps one article for each reason it is not relevant, its retention clock started', async () => {
-      await load(db, [KEPT]);
+    it('[DET-09] [DET-11] writes the queue articles, their parts and the incident as a stop of the queue would', async () => {
+      await load(db, [QUEUE]);
 
       await expect(
         db
           .select({
+            title: articles.title,
+            outlet: articles.outletName,
+            source: pressSources.outletName,
             status: articles.processingStatus,
-            reasons: articles.notRelevantReasons,
-            clock: articles.retentionClockStartedAt,
+            player: articleParts.playerId,
+            part: articleParts.status,
+            kind: articleParts.queueEntryKind,
+            queuedAt: articleParts.queuedAt,
+            failedAt: articleParts.classificationFailedAt,
+            attempts: articleParts.cycleAttempts,
           })
-          .from(articles)
-          .orderBy(asc(articles.id)),
+          .from(articleParts)
+          .innerJoin(articles, eq(articles.id, articleParts.articleId))
+          .innerJoin(pressSources, eq(pressSources.id, articles.firstPressSourceId))
+          .orderBy(asc(articleParts.queuedAt)),
       ).resolves.toStrictEqual(
-        [
-          'no_followed_player',
-          'no_fact',
-          'below_threshold',
-          'below_coverage_threshold',
-          'old_fact',
-          'already_reported_by_backtest',
-          'type_rejected_or_withdrawn',
-          'proposal_rejected',
-          'detached_by_user',
-        ].map((reason) => ({
-          status: 'not_relevant',
-          reasons: [reason],
-          clock: new Date(AT - HOUR_MS),
+        (
+          [
+            ['Second guard misses practice with a sore knee', 'owner_request', 5, true],
+            ['Second guard on the front page again', 'first_classification', 4, false],
+            [
+              'Second guard and the new offense of his team',
+              'automatic_reclassification',
+              3,
+              false,
+            ],
+            ['Second guard answers the critics after the win', 'owner_request', 2, false],
+            ['Second guard asks for the ball in the final minutes', 'owner_request', 1, false],
+          ] as const
+        ).map(([title, kind, hours, isFailed]) => ({
+          title,
+          outlet: 'Summit Lane Sports Desk',
+          source: 'Summit Lane Sports Desk',
+          status: 'awaiting_classification',
+          player: P02,
+          part: 'pending',
+          kind,
+          queuedAt: ago(hours * HOUR_MS),
+          failedAt: isFailed ? ago(HOUR_MS) : null,
+          attempts: isFailed ? 3 : 0,
         })),
       );
-    });
-
-    it('[DET-21] [DET-32] [DET-43] loads detected events with each mark, a dismissed one and one born of three articles', async () => {
-      await load(db, [EVENTS]);
-
-      const rows = await db
-        .select({
-          description: events.description,
-          status: events.detectedStatus,
-          origin: events.classificationOrigin,
-          confidence: events.detectionConfidence,
-          created: events.createdAt,
-          reference: events.referenceAt,
-        })
-        .from(events)
-        .orderBy(asc(events.id));
-      expect(
-        rows.map(({ description, status, origin, confidence }) => [
-          description,
-          status,
-          origin,
-          confidence,
-        ]),
-      ).toStrictEqual([
-        ['Harbor City guard dated by a late report.', 'detected', 'model', CONFIDENT],
-        ['Harbor City guard repeats an earlier storm.', 'detected', 'model', CONFIDENT],
-        ['Harbor City guard reported with a long description.', 'detected', 'model', CONFIDENT],
-        ['Harbor City guard noticed after his game began.', 'detected', 'user', CONFIDENT],
-        ['Harbor City guard mentioned in passing.', 'dismissed', 'model', CONFIDENT],
-        ['Harbor City guard covered by three outlets.', 'detected', 'model', CONFIDENT],
-      ]);
-      // Created an hour after the tip-off of the game that dates it: the derived mark.
-      const late = rows[3];
-      expect((late?.created.getTime() ?? 0) - (late?.reference?.getTime() ?? 0)).toBe(HOUR_MS);
       await expect(
         db
           .select({
-            event: eventMarks.playerEventId,
-            mark: eventMarks.mark,
-            status: eventMarks.status,
+            kind: incidents.kind,
+            role: incidents.serviceRole,
+            status: incidents.status,
+            causes: incidents.quotaCauses,
+            details: incidents.details,
+            openedAt: incidents.openedAt,
+            cause: classificationIncidentDetails.cause,
           })
-          .from(eventMarks)
-          .orderBy(asc(eventMarks.id)),
+          .from(incidents)
+          .innerJoin(
+            classificationIncidentDetails,
+            eq(classificationIncidentDetails.incidentId, incidents.id),
+          ),
       ).resolves.toStrictEqual([
-        { event: 1, mark: 'dating_to_verify', status: 'set' },
-        { event: 2, mark: 'possible_historical_duplicate', status: 'set' },
-        { event: 3, mark: 'description_to_review', status: 'set' },
-      ]);
-      await expect(
-        db
-          .select({
-            event: articleAttachments.playerEventId,
-            reference: articleAttachments.isReference,
-          })
-          .from(articleAttachments)
-          .orderBy(asc(articleAttachments.id)),
-      ).resolves.toStrictEqual([
-        { event: 6, reference: true },
-        { event: 6, reference: false },
-        { event: 6, reference: false },
-      ]);
-    });
-
-    it('[DET-57] loads the exposure counts of a player, one per day', async () => {
-      await load(db, [EXPOSURE]);
-
-      await expect(
-        db
-          .select({
-            player: exposureCounts.playerId,
-            day: exposureCounts.countedOn,
-            count: exposureCounts.articleCount,
-          })
-          .from(exposureCounts)
-          .orderBy(asc(exposureCounts.countedOn)),
-      ).resolves.toStrictEqual([
-        { player: P02, day: '2026-11-18', count: 1 },
-        { player: P02, day: '2026-11-19', count: 2 },
-        { player: P02, day: '2026-11-20', count: 3 },
-      ]);
-    });
-
-    it('[DET-33] [CL-DET-16] gives the mark detected after tip-off to the late event alone, read from his expected game', async () => {
-      await load(db, [EVENTS]);
-
-      const rows = await db.select().from(events).orderBy(asc(events.id));
-      const marks: [string, boolean][] = [];
-      for (const row of rows) {
-        const reference = row.referenceAt === null ? null : toEpochMs(row.referenceAt.getTime());
-        const expected =
-          reference === null ? null : await expectedGame(db, row.playerId, reference);
-        const isLate = isDetectedAfterTipOff({
-          createdAt: toEpochMs(row.createdAt.getTime()),
-          measuredGameStartAt: null,
-          expectedGameStartAt: expected === null ? null : expected.game.scheduledStartAt,
-        });
-        marks.push([row.description, isLate]);
-      }
-
-      expect(marks).toStrictEqual([
-        ['Harbor City guard dated by a late report.', false],
-        ['Harbor City guard repeats an earlier storm.', false],
-        ['Harbor City guard reported with a long description.', false],
-        ['Harbor City guard noticed after his game began.', true],
-        ['Harbor City guard mentioned in passing.', false],
-        ['Harbor City guard covered by three outlets.', false],
+        {
+          kind: 'quota_reached',
+          role: 'language_model',
+          status: 'open',
+          causes: ['limit_reached'],
+          details: { waitingArticles: 4 },
+          openedAt: ago(0),
+          cause: 'limit_reached',
+        },
       ]);
     });
 
@@ -359,39 +192,221 @@ describe(
 
       await load(db, [QUEUE]);
 
-      await expect(db.$count(incidents)).resolves.toBe(1);
+      await expect(
+        db
+          .select({
+            causes: incidents.quotaCauses,
+            details: incidents.details,
+            cause: classificationIncidentDetails.cause,
+          })
+          .from(incidents)
+          .innerJoin(
+            classificationIncidentDetails,
+            eq(classificationIncidentDetails.incidentId, incidents.id),
+          ),
+      ).resolves.toStrictEqual([
+        {
+          causes: ['limit_reached', 'not_answering'],
+          details: { waitingArticles: 9 },
+          cause: 'limit_reached',
+        },
+      ]);
       await expect(classificationIncidentSummary(db, [])).resolves.toMatchObject({
         cause: 'limit_reached',
         eligible: 4,
       });
-      await expect(
-        db.select({ causes: incidents.quotaCauses }).from(incidents),
-      ).resolves.toStrictEqual([{ causes: ['limit_reached', 'not_answering'] }]);
     });
 
-    it('keeps the rows of the other worlds as they are and gives each scenario players of its own', async () => {
-      const profiled = leaguePlayerId('p01');
-      await load(db, ['profiled-player', 'birthday-on-next-game-day']);
-      const before = await db.$count(events, eq(events.playerId, profiled));
+    it('[DET-32] [DET-43] loads detected events of one player with each mark, a dismissed one and one born of three articles', async () => {
+      await load(db, [EVENTS]);
 
-      await load(db, NAMES);
-
-      await expect(db.$count(events, eq(events.playerId, profiled))).resolves.toBe(before);
-      const exposed = await db
-        .selectDistinct({ id: exposureCounts.playerId })
-        .from(exposureCounts)
-        .orderBy(asc(exposureCounts.playerId));
-      const detected = await db
-        .selectDistinct({ id: events.playerId })
+      const rows = await db
+        .select({
+          player: events.playerId,
+          description: events.description,
+          status: events.detectedStatus,
+          origin: events.classificationOrigin,
+          confidence: events.detectionConfidence,
+          created: events.createdAt,
+          reason: events.dismissalReason,
+          dismissedAt: events.dismissedAt,
+        })
         .from(events)
-        .orderBy(asc(events.playerId));
-      const parted = await db
-        .selectDistinct({ id: articleParts.playerId })
-        .from(articleParts)
-        .orderBy(asc(articleParts.playerId));
-      expect(exposed.map(({ id }) => id)).toStrictEqual([leaguePlayerId('p10')]);
-      expect(detected.map(({ id }) => id)).toStrictEqual([profiled, leaguePlayerId('p03')]);
-      expect(parted.map(({ id }) => id)).toStrictEqual([P02, leaguePlayerId('p03')]);
+        .orderBy(asc(events.id));
+      const ordinary = {
+        player: P03,
+        status: 'detected',
+        origin: 'model',
+        confidence: CONFIDENT,
+        created: ago(0),
+        reason: null,
+        dismissedAt: null,
+      };
+      expect(rows).toStrictEqual([
+        { ...ordinary, description: 'Harbor City guard dated by a late report.' },
+        { ...ordinary, description: 'Harbor City guard repeats an earlier storm.' },
+        { ...ordinary, description: 'Harbor City guard reported with a long description.' },
+        {
+          ...ordinary,
+          description: 'Harbor City guard noticed after his game began.',
+          origin: 'user',
+          created: rows[3]?.created,
+        },
+        {
+          ...ordinary,
+          description: 'Harbor City guard mentioned in passing.',
+          status: 'dismissed',
+          reason: 'not_an_event',
+          dismissedAt: ago(HOUR_MS),
+        },
+        { ...ordinary, description: 'Harbor City guard covered by three outlets.' },
+      ]);
+      await expect(
+        db
+          .select({
+            description: events.description,
+            mark: eventMarks.mark,
+            status: eventMarks.status,
+            setAt: eventMarks.setAt,
+            resolvedAt: eventMarks.resolvedAt,
+          })
+          .from(eventMarks)
+          .innerJoin(events, eq(events.id, eventMarks.playerEventId))
+          .orderBy(asc(eventMarks.id)),
+      ).resolves.toStrictEqual(
+        (
+          [
+            ['Harbor City guard dated by a late report.', 'dating_to_verify'],
+            ['Harbor City guard repeats an earlier storm.', 'possible_historical_duplicate'],
+            ['Harbor City guard reported with a long description.', 'description_to_review'],
+          ] as const
+        ).map(([description, mark]) => ({
+          description,
+          mark,
+          status: 'set',
+          setAt: ago(0),
+          resolvedAt: null,
+        })),
+      );
+      await expect(
+        db
+          .select({
+            description: events.description,
+            to: eventStatusChanges.toStatus,
+            reason: eventStatusChanges.dismissalReason,
+            changedAt: eventStatusChanges.changedAt,
+          })
+          .from(eventStatusChanges)
+          .innerJoin(events, eq(events.id, eventStatusChanges.playerEventId)),
+      ).resolves.toStrictEqual([
+        {
+          description: 'Harbor City guard mentioned in passing.',
+          to: 'dismissed',
+          reason: 'not_an_event',
+          changedAt: ago(HOUR_MS),
+        },
+      ]);
+    });
+
+    it('[DET-27] [DET-30] sources the event of three articles by attachments of a source of their own, the first giving the date', async () => {
+      await load(db, [EVENTS]);
+
+      await expect(
+        db
+          .select({
+            event: events.description,
+            title: articles.title,
+            outlet: articles.outletName,
+            source: pressSources.outletName,
+            status: articles.processingStatus,
+            isReference: articleAttachments.isReference,
+            outcome: classificationFacts.outcome,
+            reason: classificationFacts.notRelevantReason,
+            confidence: classificationFacts.detectionConfidence,
+            part: articleParts.status,
+            kind: articleParts.queueEntryKind,
+            player: articleParts.playerId,
+          })
+          .from(articleAttachments)
+          .innerJoin(articles, eq(articles.id, articleAttachments.articleId))
+          .innerJoin(pressSources, eq(pressSources.id, articles.firstPressSourceId))
+          .innerJoin(events, eq(events.id, articleAttachments.playerEventId))
+          .innerJoin(
+            classificationFacts,
+            eq(classificationFacts.id, articleAttachments.classificationFactId),
+          )
+          .innerJoin(
+            classificationResults,
+            eq(classificationResults.id, classificationFacts.classificationResultId),
+          )
+          .innerJoin(articleParts, eq(articleParts.id, classificationResults.articlePartId))
+          .orderBy(asc(articleAttachments.id)),
+      ).resolves.toStrictEqual(
+        ['first', 'second', 'third'].map((rank) => ({
+          event: 'Harbor City guard covered by three outlets.',
+          title: `Three outlets cover the guard, ${rank} report`,
+          outlet: 'Marlow Bay Sports Wire',
+          source: 'Marlow Bay Sports Wire',
+          status: 'attached',
+          isReference: rank === 'first',
+          outcome: 'attached',
+          reason: null,
+          confidence: CONFIDENT,
+          part: 'classified',
+          kind: null,
+          player: P03,
+        })),
+      );
+    });
+
+    it('[DET-33] [CL-DET-16] gives the mark detected after tip-off to the late event alone, read from his expected game of the season, an earlier season being stored too', async () => {
+      await insertLeagueSeason(db, '2025-26');
+      const player = await insertPlayer(db, { source: 'p03' });
+      await insertBoxScores(db, { playerId: player.id, source: 'p03', season: '2025-26' });
+      await load(db, [EVENTS]);
+
+      const rows = await db.select().from(events).orderBy(asc(events.id));
+      const marks: [string, boolean, string | null][] = [];
+      for (const row of rows) {
+        const reference = row.referenceAt === null ? null : toEpochMs(row.referenceAt.getTime());
+        const expected =
+          reference === null ? null : await expectedGame(db, row.playerId, reference);
+        const isLate = isDetectedAfterTipOff({
+          createdAt: toEpochMs(row.createdAt.getTime()),
+          measuredGameStartAt: null,
+          expectedGameStartAt: expected === null ? null : expected.game.scheduledStartAt,
+        });
+        marks.push([row.description, isLate, expected === null ? null : expected.game.season]);
+      }
+
+      // The other events are dated now, after every game of the league's season.
+      expect(marks).toStrictEqual([
+        ['Harbor City guard dated by a late report.', false, null],
+        ['Harbor City guard repeats an earlier storm.', false, null],
+        ['Harbor City guard reported with a long description.', false, null],
+        ['Harbor City guard noticed after his game began.', true, '2026-27'],
+        ['Harbor City guard mentioned in passing.', false, null],
+        ['Harbor City guard covered by three outlets.', false, null],
+      ]);
+    });
+
+    it('[DET-57] loads the exposure counts of a player of its own, one per day', async () => {
+      await load(db, [EXPOSURE]);
+
+      await expect(
+        db
+          .select({
+            player: exposureCounts.playerId,
+            day: exposureCounts.countedOn,
+            count: exposureCounts.articleCount,
+          })
+          .from(exposureCounts)
+          .orderBy(asc(exposureCounts.countedOn)),
+      ).resolves.toStrictEqual([
+        { player: P10, day: '2026-11-18', count: 1 },
+        { player: P10, day: '2026-11-19', count: 2 },
+        { player: P10, day: '2026-11-20', count: 3 },
+      ]);
     });
 
     it('applies every scenario together, then again in the reverse order, and leaves what it wrote as it is', async () => {
@@ -406,8 +421,64 @@ describe(
       const first = await counts();
       await load(db, NAMES.toReversed());
 
-      expect(first).toStrictEqual([6, ARTICLES, 6, 3]);
+      expect(first).toStrictEqual([SOURCE_COUNT, ARTICLES, EVENT_COUNT, EXPOSURE_DAYS]);
       await expect(counts()).resolves.toStrictEqual(first);
     });
+
+    const EVERY_SCENARIO = [
+      ['in the order they are registered', [...scenarios.keys()]],
+      ['in the reverse order', [...scenarios.keys()].toReversed()],
+    ] as const;
+
+    it.each(EVERY_SCENARIO)(
+      'combines with every scenario of every world, %s, applied twice, and leaves what it wrote as it is',
+      async (_order, names) => {
+        const counts = async () => [
+          await db.$count(articles),
+          await db.$count(articleParts),
+          await db.$count(events),
+          await db.$count(exposureCounts),
+          await db.$count(incidents),
+          await db.$count(pressSources),
+        ];
+
+        await load(db, names);
+        const first = await counts();
+        await load(db, names.toReversed());
+
+        await expect(counts()).resolves.toStrictEqual(first);
+        await expect(
+          db.$count(events, like(events.description, 'Harbor City guard%')),
+        ).resolves.toBe(EVENT_COUNT);
+      },
+    );
+
+    it.each(EVERY_SCENARIO)(
+      'combines with every scenario of every world, %s, each scenario keeping to its own player',
+      async (_order, names) => {
+        await load(db, names);
+
+        await expect(db.$count(events, eq(events.playerId, P03))).resolves.toBe(EVENT_COUNT);
+        await expect(
+          db
+            .selectDistinct({ player: events.playerId })
+            .from(events)
+            .where(like(events.description, 'Harbor City guard%')),
+        ).resolves.toStrictEqual([{ player: P03 }]);
+        await expect(db.$count(articleParts, eq(articleParts.playerId, P02))).resolves.toBe(
+          QUEUE_ITEMS,
+        );
+        const waiting = await queue(db);
+        expect(waiting.eligible.flatMap(({ playerIds }) => playerIds)).toStrictEqual([
+          P02,
+          P02,
+          P02,
+          P02,
+        ]);
+        await expect(db.$count(exposureCounts, eq(exposureCounts.playerId, P10))).resolves.toBe(
+          EXPOSURE_DAYS,
+        );
+      },
+    );
   },
 );
