@@ -417,9 +417,9 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it("[CL-STA-15] [CL-STA-30] stops a current-season file that the source published once and no longer answers, before any due date, and takes a past season's as data", async () => {
-    const publishedOnce = (season: Season) => ({
+    const publishedOnce = (season: Season): typeof statsSourceVersions.$inferInsert => ({
       statsSource: SOURCE,
-      resource: 'season_players' as const,
+      resource: 'season_players',
       season,
       version: `season_players ${season} r1`,
       fetchedAt: new Date(NOW - DAY),
