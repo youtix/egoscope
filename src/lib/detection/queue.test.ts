@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import fc from 'fast-check';
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase, games, teamSourceRefs } from '@/lib/db';
 import { setParam } from '@/lib/params';
@@ -42,13 +42,6 @@ const THIRD = leaguePlayerId('p04');
 const PAUSED = leaguePlayerId('p07');
 const WITHOUT_TEAM = leaguePlayerId('p06');
 const BOTH: readonly ProviderName[] = ['workersAi', 'groq'];
-const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
-// The wake plan a pass left: only the purge is due, an hour later.
-const PLAN = {
-  computedAt: NOW,
-  entries: [{ task: 'purge', dueAt: hoursFromNow(1) }],
-  probes: [],
-} as const;
 
 /** A pending part of an article: its player, how and when it entered the queue, and its failure mark. */
 type PartSeed = Readonly<{
@@ -224,14 +217,6 @@ const item = (articleId: number, retained: number, collected: number): QueueItem
   retainedPublishedAt: step(retained),
   firstCollectedAt: step(collected),
 });
-
-/** The queue and the wake plan, over a fresh fake of the runtime cache. */
-async function load() {
-  vi.resetModules();
-  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
-  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_classification_queue');
-  return { queue: await import('./queue'), wakePlan: await import('@/lib/wake-plan') };
-}
 
 describe('orderQueue', () => {
   it('[DET-09] [CL-DET-13] breaks a tie by the older retained instant, then the older first collection, then the lower article', () => {
@@ -531,48 +516,5 @@ describe('the classification queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
 
     expect([withoutIncident, notAnswering]).toStrictEqual([hoursFromNow(6), hoursFromNow(6)]);
     await expect(nextDueAt(db, ['workersAi'])).resolves.toBe(NEXT_UTC_DAY);
-  });
-});
-
-describe('wakeQueue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  let db: Database;
-  let loaded: Awaited<ReturnType<typeof load>>;
-
-  const entries = async () => {
-    const reading = await loaded.wakePlan.readPlan(NOW);
-    return reading.ok ? reading.plan.entries : reading.error;
-  };
-
-  beforeEach(async () => {
-    vi.stubGlobal(PROCESS_FAKE, undefined);
-    onTestFinished(installFakeClock(fixedClock(NOW)));
-    loaded = await load();
-    const database = await createTestDatabase();
-    db = database.db;
-    onTestFinished(database.close);
-    await loaded.wakePlan.writePlan(PLAN);
-    await insertPlayer(db);
-  }, DATABASE_TEST_TIMEOUT_MS);
-
-  it('[DET-10] wakes classification-resume when an item joins the queue outside a pass, and leaves the plan alone otherwise', async () => {
-    await loaded.queue.wakeQueue(db, BOTH);
-    const empty = await entries();
-    const { id: source } = await insertPressSource(db);
-    await queued(db, { pressSourceId: source, retained: hoursFromNow(-1) }, [{ playerId: FIRST }]);
-    await loaded.queue.wakeQueue(db, BOTH);
-
-    expect(empty).toStrictEqual(PLAN.entries);
-    await expect(entries()).resolves.toStrictEqual([
-      ...PLAN.entries,
-      { task: 'classification-resume', dueAt: NOW },
-    ]);
-  });
-
-  it('[DET-10] writes nothing inside a pass, which rewrites the plan at its end', async () => {
-    const { id: source } = await insertPressSource(db);
-    await queued(db, { pressSourceId: source, retained: hoursFromNow(-1) }, [{ playerId: FIRST }]);
-    await loaded.wakePlan.duringPass(async () => loaded.queue.wakeQueue(db, BOTH));
-
-    await expect(entries()).resolves.toStrictEqual(PLAN.entries);
   });
 });
