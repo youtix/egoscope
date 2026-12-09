@@ -1,4 +1,4 @@
-import { events } from '@/lib/db';
+import { events, eventSources } from '@/lib/db';
 import { now } from '@/lib/time';
 
 import { firstRow } from '../rows';
@@ -53,6 +53,45 @@ export async function insertHistoricalEvent(
     originImportId,
     ...overrides,
   });
+}
+
+/** A source of an event as the database holds it. */
+export type EventSourceRow = typeof eventSources.$inferSelect;
+
+/** What `insertEventSource` takes: the event that the source is cited for, and the columns to write otherwise. */
+export type SourceFactoryOptions = Readonly<{
+  playerEventId: number;
+  overrides?: Partial<typeof eventSources.$inferInsert>;
+}>;
+
+// The press article that a source cites by default: a report of the media storm's day.
+const WIDE_COVERAGE_URL = 'https://news.example.com/media-storm';
+const WIDE_COVERAGE = {
+  position: 1,
+  url: WIDE_COVERAGE_URL,
+  cleanedUrl: WIDE_COVERAGE_URL,
+  outlet: 'Courtside Daily',
+  title: 'A day of wide coverage',
+  publicationDateOn: '2024-11-20',
+} as const;
+
+/**
+ * Writes a source of the event `playerEventId` (TRV-76): the first, a press article
+ * of Courtside Daily published on 20 November 2024, dated to the day, added now by no
+ * import, its link never checked nor spot-checked. `overrides` replaces any column.
+ */
+export async function insertEventSource(
+  db: Database,
+  { playerEventId, overrides = {} }: SourceFactoryOptions,
+): Promise<EventSourceRow> {
+  const addedAt = new Date(now());
+  return firstRow(
+    await db
+      .insert(eventSources)
+      .values({ ...WIDE_COVERAGE, playerEventId, addedAt, ...overrides })
+      .returning(),
+    'the source written',
+  );
 }
 
 /**

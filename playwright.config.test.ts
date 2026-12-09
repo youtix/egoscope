@@ -75,6 +75,10 @@ const NO_SCENARIO = /^scenarios\s*:\s*\[\s*\]\s*(?=[,}])/u;
 // opening parenthesis, then the seed path in a string whose quote closes.
 const WRITING_CALL = /\b(?<method>post|put|patch|delete|fetch|sendBeacon|XMLHttpRequest)\b/gu;
 const SEED_ARGUMENT = /^\s*\(\s*(?<quote>['"`])\/api\/test\/seed\k<quote>/u;
+// The fixture that seeds rows of the test's own, which a spec names in the parameters of
+// its test, renamed or not, so that the word is always there.
+const INSTANCE_FIXTURE = /\binstance\b/gu;
+const WRITES = 'uses the instance fixture, which writes';
 
 /** Whether `file` may import `module`: the fixtures, a file of its folder, Playwright's types. */
 function canImport(file: string, module: string, isTypeOnly: boolean): boolean {
@@ -116,9 +120,11 @@ function loadingProblem(file: string, text: string): string | undefined {
  * The problems of the file `file`, of e2e/first-start/, whose text is `source`, against the
  * rule that a first-start journey only reads: it imports only the fixtures of
  * e2e/fixtures/test, the files of its folder and Playwright's types; it names no test
- * control but the seed; it seeds no scenario; and it names `post`, `put`, `patch`,
- * `delete`, `fetch`, `sendBeacon` and `XMLHttpRequest` only to call the seed. What the guard does not recognize as allowed is a
- * problem. Each problem is "<file>:<line>: <what>", in the order of the lines.
+ * control but the seed; it seeds no scenario; it names `post`, `put`, `patch`,
+ * `delete`, `fetch`, `sendBeacon` and `XMLHttpRequest` only to call the seed; and it never
+ * names the word `instance`, since the `instance` fixture writes. What the guard does not
+ * recognize as allowed is a problem. Each problem is "<file>:<line>: <what>", in the order
+ * of the lines.
  */
 function readOnlyProblems(file: string, source: string): readonly string[] {
   const found = [
@@ -142,6 +148,7 @@ function readOnlyProblems(file: string, source: string): readonly string[] {
         ? undefined
         : `calls ${match.groups?.['method'] ?? ''} with a first argument other than '${SEED_PATH}'`,
     })),
+    ...Array.from(source.matchAll(INSTANCE_FIXTURE), ({ index }) => ({ index, problem: WRITES })),
   ];
   return found
     .filter((entry) => entry.problem !== undefined)
@@ -468,6 +475,16 @@ describe('the first-start journeys only read', () => {
       `${SAMPLE}:13: imports ../fixtures/server-start`,
       `${SAMPLE}:14: loads a module in a form that the guard refuses`,
       `${SAMPLE}:15: loads a module in a form that the guard refuses`,
+    ]);
+  });
+
+  it('refuses the instance fixture, which writes, wherever a spec names it', () => {
+    const fixture = `test('reads', async ({ page, instance }) => {
+const { instance: rows } = fixtures;`;
+
+    expect(readOnlyProblems(SAMPLE, fixture)).toStrictEqual([
+      `${SAMPLE}:1: uses the instance fixture, which writes`,
+      `${SAMPLE}:2: uses the instance fixture, which writes`,
     ]);
   });
 

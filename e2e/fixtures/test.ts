@@ -1,15 +1,19 @@
 /**
  * The `test` and `expect` of every end-to-end spec: Playwright's, with the
  * accessibility watch of accessibility.ts on the test's `page` and on every page
- * that the test passes to `accessibility.watch`, and a browser context that starts
- * signed in, unless the spec says `test.use({ signedIn: false })`. CLAUDE.md,
- * "End-to-end tests", states what the watch checks, and when.
+ * that the test passes to `accessibility.watch`, a browser context that starts
+ * signed in, unless the spec says `test.use({ signedIn: false })`, and the test's
+ * `instance`, the key of its own rows on the server of its project and the seed of a
+ * per-caller scenario under it (instances.ts). CLAUDE.md, "End-to-end tests", states
+ * what the watch checks, and when.
  */
 import { test as base, expect } from '@playwright/test';
 
 import { watchPages } from './accessibility';
+import { instanceKey, seedInstance } from './instances';
 
 import type { Watches } from './accessibility';
+import type { InstanceAnswer, InstanceName } from './instances';
 import type { BrowserContext, Page } from '@playwright/test';
 
 /** The options of a spec, which `test.use` or a project sets. */
@@ -39,8 +43,18 @@ type Accessibility = Readonly<{
   check: (page?: Page) => Promise<void>;
 }>;
 
+/**
+ * The instance of a test: its key, and the seed of a per-caller scenario under that key,
+ * which gives what the scenario wrote. The server refuses a scenario seeded twice under
+ * one key, in the test or in a run of it before on the same server.
+ */
+type Instance = Readonly<{
+  key: string;
+  seed: <Name extends InstanceName>(name: Name) => Promise<InstanceAnswer<Name>>;
+}>;
+
 export const test = base.extend<
-  SessionOptions & { accessibility: Accessibility; watches: Watches }
+  SessionOptions & { accessibility: Accessibility; instance: Instance; watches: Watches }
 >({
   signedIn: [true, { option: true }],
   context: async ({ context, signedIn }, use) => {
@@ -66,6 +80,15 @@ export const test = base.extend<
     await use({
       watch: watches.watch,
       check: async (target = page) => watches.check(target),
+    });
+  },
+  // A request to the server of the project, which the test's pages and their watch
+  // never see.
+  instance: async ({ request }, use, testInfo) => {
+    const key = instanceKey(testInfo);
+    await use({
+      key,
+      seed: async <Name extends InstanceName>(name: Name) => seedInstance(request, key, name),
     });
   },
 });

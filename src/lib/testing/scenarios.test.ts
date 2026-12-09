@@ -477,6 +477,13 @@ describe('the scenarios', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
   });
 
+  it('knows no per-caller scenario, which only a seed under a key applies', async () => {
+    await expect(applyScenarios(db, ['own-profiled-player'])).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'unknown_scenarios', names: ['own-profiled-player'] },
+    });
+  });
+
   it.each([
     ['two media storms', result, 2],
     ['no event', emptyResult, 0],
