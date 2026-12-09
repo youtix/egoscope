@@ -35,9 +35,18 @@ export type {
   SwitchedOffCriterion,
 } from './proposals';
 
-// validate.ts: validate, checklistFor
+// validate.ts
+export { checklistFor, recordProposedSupplements, validate } from './validate';
+export type {
+  ChecklistPoint,
+  SheetElement,
+  Validated,
+  Validation,
+  ValidationChecklist,
+  ValidationRefusal,
+} from './validate';
 
-// modify.ts: modify, defaultQualification, recordProposedSupplements
+// modify.ts: modify, defaultQualification
 export { defaultQualification, modify } from './modify';
 export type {
   ModificationFieldErrors,
