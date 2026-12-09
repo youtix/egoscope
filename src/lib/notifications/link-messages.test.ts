@@ -184,6 +184,20 @@ describe('the messages of the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_M
       ]);
       expect(await link()).toMatchObject([{ ...ABSENT, lastSuccessfulSendAt: null }]);
     });
+
+    it('[TEL-29] makes only its own confirmation sent, an earlier one left to send for the delivery', async () => {
+      fake.failNext('sendMessage', [{ kind: 'unreachable' }]);
+      await linkChat(OWNER);
+
+      await linkChat(OWNER);
+
+      const [received] = fake.inbox(OWNER.id);
+      const rows = await messageRows();
+      expect(rows.map((row) => [row.kind, row.status, row.telegramMessageId])).toStrictEqual([
+        ['link_confirmation', 'to_send', null],
+        ['link_confirmation', 'sent', received?.messageId],
+      ]);
+    });
   });
 
   describe('the notice to the replaced chat', () => {
