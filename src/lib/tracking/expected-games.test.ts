@@ -18,6 +18,7 @@ import {
   insertRequest,
   insertTrackedCase,
   leaguePlayerId,
+  readInStorageOrder,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -33,6 +34,15 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const REFERENCE = new Date(Date.UTC(2026, 10, 8, 12, 0));
 const HOUR = 3_600_000;
 const P01 = leaguePlayerId('p01');
+
+/** A detected event of the case, with the columns given. */
+async function detectedOf(
+  db: Database,
+  caseId: number,
+  overrides: Readonly<{ referenceAt: Date; createdAt?: Date }>,
+) {
+  return insertDetectedEvent(db, { playerId: P01, overrides: { caseId, ...overrides } });
+}
 
 describe('the expected game of a tracked case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -127,29 +137,34 @@ describe('the expected game of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     expect(read?.recordingTiming).toBe('recorded_in_time');
   });
 
-  it('[CL-SUI-12] takes the expected game from the earliest-recorded detected event, never a historical one', async () => {
+  it('[CL-SUI-12] takes the expected game from the earliest-recorded detected event, by creation then id, never a historical one', async () => {
     const request = await insertRequest(db, { playerId: P01 });
     const imported = await insertImport(db, { request });
-    const row = await insertAwaitingCase(db, { playerId: P01 });
+    const { scheduledStartAt } = await teamOneGameOn(db, '2026-11-10');
+    const afterStart = new Date(scheduledStartAt + HOUR);
+    const byCreation = await insertAwaitingCase(db, { playerId: P01 });
     await insertHistoricalEvent(db, {
       playerId: P01,
       originImportId: imported.id,
-      overrides: { caseId: row.id },
+      overrides: { caseId: byCreation.id, createdAt: new Date(NOW - 2 * HOUR) },
     });
-    const { scheduledStartAt } = await teamOneGameOn(db, '2026-11-10');
-    const later = new Date(scheduledStartAt + HOUR);
-    const first = await insertDetectedEvent(db, {
-      playerId: P01,
-      overrides: { caseId: row.id, referenceAt: later },
+    await detectedOf(db, byCreation.id, { referenceAt: afterStart });
+    await detectedOf(db, byCreation.id, {
+      referenceAt: REFERENCE,
+      createdAt: new Date(NOW - HOUR),
     });
-    await insertDetectedEvent(db, {
-      playerId: P01,
-      overrides: { caseId: row.id, referenceAt: REFERENCE },
-    });
+    const byId = await insertAwaitingCase(db, { playerId: P01 });
+    const first = await detectedOf(db, byId.id, { referenceAt: afterStart });
+    await detectedOf(db, byId.id, { referenceAt: REFERENCE });
     // Rewriting the first-recorded event stores it after the other: only its id puts it first.
-    await db.update(events).set({ referenceAt: later }).where(eq(events.id, first.id));
-    await insertTrackedCase(db, { caseId: row.id });
-    const read = await trackedCase(db, row.id);
-    expect(read?.expectedGame).toStrictEqual(await teamOneGameOn(db, '2026-11-13'));
+    await db.update(events).set({ referenceAt: afterStart }).where(eq(events.id, first.id));
+    await insertTrackedCase(db, { caseId: byCreation.id });
+    await insertTrackedCase(db, { caseId: byId.id });
+    const [createdFirst, storedFirst] = await readInStorageOrder(db, async (tx) => [
+      await trackedCase(tx, byCreation.id),
+      await trackedCase(tx, byId.id),
+    ]);
+    expect(createdFirst?.expectedGame).toStrictEqual(await teamOneGameOn(db, '2026-11-10'));
+    expect(storedFirst?.expectedGame).toStrictEqual(await teamOneGameOn(db, '2026-11-13'));
   });
 });

@@ -1,4 +1,4 @@
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 
 import {
   caseCategoryChanges,
@@ -17,7 +17,7 @@ import { firstRow } from '../rows';
 import { insertDetectedEvent } from './events';
 import { MEDIA_STORM } from './taxonomy';
 
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 import type { InferInsertModel, InferSelectModel, Table } from 'drizzle-orm';
 
@@ -102,7 +102,7 @@ export async function insertDetectedTrackedCase(
     playerId,
     overrides: {
       caseId: row.id,
-      referenceAt: row.referenceInstantAt ?? row.createdAt,
+      referenceAt: row.referenceInstantAt,
       createdAt: row.createdAt,
     },
   });
@@ -128,6 +128,22 @@ export async function teamOneGameOn(
   const onDay = and(eq(games.gameDayOn, day), ofTeam);
   const game = firstRow(await db.select().from(games).where(onDay), `the game of team 1 on ${day}`);
   return { gameId: game.id, scheduledStartAt: toEpochMs(game.scheduledStartAt.getTime()) };
+}
+
+/**
+ * Runs `read` in a transaction whose index scans are off, so that rows come in the order the
+ * table stores them unless the read orders them: a test of an `ORDER BY` rewrites a row, which
+ * stores it last, and an index in the order asked would otherwise hide a missing `ORDER BY`.
+ */
+export async function readInStorageOrder<T>(
+  db: Database,
+  read: (tx: Transaction) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL enable_indexscan = off`);
+    await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
+    return read(tx);
+  });
 }
 
 /**

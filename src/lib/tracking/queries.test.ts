@@ -23,6 +23,7 @@ import {
   insertTrackedGameResult,
   leaguePlayerId,
   MEDIA_STORM,
+  readInStorageOrder,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -196,7 +197,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       trackedCaseId,
       overrides: { effectiveAt: new Date(beforeStart), ...versionColumns(PROFILE_FORECAST) },
     });
-    const read = await trackedCase(db, tracked.caseId);
+    const read = await readInStorageOrder(db, async (tx) => trackedCase(tx, tracked.caseId));
     expect(read?.forecastVersions).toStrictEqual([
       { id: first.id, effectiveAt: CREATED, forecast: null },
       { id: beforeStartVersion.id, effectiveAt: beforeStart, forecast: PROFILE_FORECAST },
@@ -285,7 +286,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       .update(trackedCases)
       .set({ category: 'refuted' })
       .where(eq(trackedCases.id, tracked.id));
-    const read = await trackedCase(db, tracked.caseId);
+    const read = await readInStorageOrder(db, async (tx) => trackedCase(tx, tracked.caseId));
     expect(read?.category).toBe('refuted');
     expect(read?.categoryHistory).toStrictEqual([
       { changedAt: NOW, category: 'confirmed', normalizedGap: 1.2, gapStatus: 'provisional' },
@@ -323,7 +324,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       .update(trackedCaseDecisions)
       .set({ decidedAt: new Date(afterStart) })
       .where(eq(trackedCaseDecisions.id, exit.id));
-    const read = await trackedCase(db, tracked.caseId);
+    const read = await readInStorageOrder(db, async (tx) => trackedCase(tx, tracked.caseId));
     const ofDecision = { playerEventId: null, replacedGameStartAt: null };
     expect(read?.decisions).toStrictEqual([
       {
@@ -366,7 +367,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       trackedCaseId,
       overrides: { kind: 'indicative', content: { kind: 'indicative' } },
     });
-    const read = await trackedCase(db, tracked.caseId);
+    const read = await readInStorageOrder(db, async (tx) => trackedCase(tx, tracked.caseId));
     const ofCase = { trackedCaseId, caseId: tracked.caseId };
     expect(read?.results).toStrictEqual([
       {
@@ -397,7 +398,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       await detected(db, { playerId: P02 });
       const earlier = await detected(db);
       await insertAwaitingCase(db, { playerId: P01, overrides: HISTORICAL });
-      const read = await trackedCasesOfPlayer(db, P01);
+      const read = await readInStorageOrder(db, async (tx) => trackedCasesOfPlayer(tx, P01));
       const following = await teamOneGameOn(db, '2026-11-13');
       expect(read.map(({ id, expectedGame }) => [id, expectedGame])).toStrictEqual([
         [earlier.id, next],
@@ -419,14 +420,16 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         .update(trackedGameResults)
         .set({ content: {} })
         .where(eq(trackedGameResults.id, ownResult.id));
-      const byIds = await results(db, { resultIds: [p02Result.id, ownResult.id] });
-      expect(idsOf(byIds)).toStrictEqual([ownResult.id, p02Result.id]);
-      expect(idsOf(await results(db, { caseId: other.caseId }))).toStrictEqual([otherResult.id]);
-      expect(idsOf(await results(db, { playerId: P02 }))).toStrictEqual([p02Result.id]);
-      expect(idsOf(await results(db, { playerId: P01 }))).toStrictEqual([
-        ownResult.id,
-        otherResult.id,
-      ]);
+      const read = await readInStorageOrder(db, async (tx) => ({
+        byIds: await results(tx, { resultIds: [p02Result.id, ownResult.id] }),
+        ofCase: await results(tx, { caseId: other.caseId }),
+        ofP02: await results(tx, { playerId: P02 }),
+        ofP01: await results(tx, { playerId: P01 }),
+      }));
+      expect(idsOf(read.byIds)).toStrictEqual([ownResult.id, p02Result.id]);
+      expect(idsOf(read.ofCase)).toStrictEqual([otherResult.id]);
+      expect(idsOf(read.ofP02)).toStrictEqual([p02Result.id]);
+      expect(idsOf(read.ofP01)).toStrictEqual([ownResult.id, otherResult.id]);
     });
   });
 });

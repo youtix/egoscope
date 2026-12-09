@@ -1,7 +1,7 @@
 // The games of tracked cases, read for the read model of tracking (SUI-03, SUI-18, CL-SUI-12,
 // CL-SUI-13, CL-SUI-14): the measured game that file 08 established, and the expected game,
 // derived on read and never stored, from the case's earliest-recorded detected or
-// calendar-derived event.
+// calendar-derived event, as a regrouping exit is tied to it (tracking-and-validation.md §1.6).
 
 import { and, asc, inArray } from 'drizzle-orm';
 
@@ -43,8 +43,9 @@ type ExpectingEvent = Readonly<{
 }>;
 
 /**
- * The earliest-recorded detected or calendar-derived event of each case, by case
- * identifier, whose reference sets its expected game (CL-SUI-12, CL-SUI-14).
+ * The detected and calendar-derived events of each case, by case identifier, the
+ * earliest-recorded first (the earliest `created_at`, then the lower id: events-and-cases.md
+ * §2.5), whose reference sets its expected game (CL-SUI-12, CL-SUI-14).
  */
 async function expectingEvents(
   db: Reader,
@@ -61,7 +62,7 @@ async function expectingEvents(
     .where(
       and(inArray(events.caseId, [...caseIds]), inArray(events.origin, [...EXPECTING_ORIGINS])),
     )
-    .orderBy(asc(events.id));
+    .orderBy(asc(events.createdAt), asc(events.id));
   return Map.groupBy(rows, ({ caseId }) => caseId);
 }
 

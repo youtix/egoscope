@@ -156,6 +156,7 @@ export {
   insertTrackedCase,
   insertTrackedDecision,
   insertTrackedGameResult,
+  readInStorageOrder,
   teamOneGameOn,
 } from './factories/tracking';
 export type { TrackingFactoryOptions } from './factories/tracking';
