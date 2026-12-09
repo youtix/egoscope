@@ -158,7 +158,7 @@ type DetectedCaseOptions = Readonly<{
 
 /** Writes his media-storm case of origin tracked, from an article of 11:00, and gives its identifier. */
 async function detectedCase(db: Database, options: DetectedCaseOptions = {}): Promise<number> {
-  const { createdAt = DETECTED_AT, overrides } = options;
+  const { createdAt = DETECTED_AT, overrides = {} } = options;
   const written = await insertAwaitingCaseWithEvent(db, {
     playerId: P01,
     createdAt,

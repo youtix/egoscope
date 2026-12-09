@@ -100,7 +100,7 @@ async function expectedGameOf(
   const expected = await expectedGame(tx, stored.playerId, instant(stored.referenceInstantAt));
   return expected === null
     ? null
-    : { gameId: expected.game.id, scheduledStartAt: expected.game.scheduledStartAt };
+    : { gameId: expected.game.id, scheduledStartAt: toEpochMs(expected.game.scheduledStartAt) };
 }
 
 /** The forecast in force at `at` from the historical-only profile of the pair and trend of the type (SUI-08, SUI-11). */
