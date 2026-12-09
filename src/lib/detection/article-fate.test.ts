@@ -324,11 +324,24 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       classificationResultId: second.result.id,
       overrides: { detectionConfidence: 30, justification: 'The coverage stayed local.' },
     });
-    // Written again, the first answer is stored last.
+    // Written again, the first answer, its result, its part and its player are stored last,
+    // whichever of their tables a join reads first.
     await db
       .update(classificationFacts)
       .set({ detectionConfidence: 40 })
       .where(eq(classificationFacts.id, below.id));
+    await db
+      .update(classificationResults)
+      .set({ classifiedAt: sql`${classificationResults.classifiedAt}` })
+      .where(eq(classificationResults.id, mixed.result.id));
+    await db
+      .update(articleParts)
+      .set({ recognizedAt: sql`${articleParts.recognizedAt}` })
+      .where(eq(articleParts.id, mixed.part.id));
+    await db
+      .update(followedPlayers)
+      .set({ displayName: 'Ansel Varga' })
+      .where(eq(followedPlayers.id, P01));
 
     const page = await readInStorageOrder(db, async (tx) => notRelevant(tx));
 
