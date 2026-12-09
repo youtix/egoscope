@@ -290,7 +290,7 @@ describe('the wake plan', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[TRV-30] [CL-TRV-23] makes a run to resume or a requested run due at once, and a run waiting for the source due at its cut-off with its probe', async () => {
+  it('[TRV-30] [CL-TRV-23] makes a run to resume or a requested run due at once, and a run waiting for the source due at its cut-off with its probe, but one whose work began due at once', async () => {
     const { computeWakePlan } = await load();
     await reset('Europe/Paris');
     const at = utc(11, 25, 15);
@@ -339,10 +339,20 @@ describe('the wake plan', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         passId,
       },
       { taskKey: 'link-check', trigger: 'on_demand', dueAt: new Date(at - MINUTE) },
+      // A task with the update's guard, whose run's work began a minute ago.
+      {
+        taskKey: 'game-tracking',
+        trigger: 'scheduled',
+        dueAt: new Date(at - 60 * MINUTE),
+        startedAt: new Date(at - 60 * MINUTE),
+        progressAt: new Date(at - MINUTE),
+        passId,
+      },
     ]);
     const later = task('purge', [{ kind: 'daily', times: () => ['04:00'] }]);
     const registry = [
       update,
+      { ...update, key: 'game-tracking' },
       later,
       { ...later, key: 'backup' },
       { ...later, key: 'link-check' },
@@ -351,6 +361,7 @@ describe('the wake plan', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       computedAt: at,
       entries: [
         { task: 'statistics-update', dueAt: toEpochMs(at + 4 * 60 * MINUTE) },
+        { task: 'game-tracking', dueAt: at },
         { task: 'purge', dueAt: at },
         { task: 'backup', dueAt: at },
         { task: 'link-check', dueAt: at },

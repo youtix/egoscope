@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestDatabase, journalEntries } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { DATABASE_TEST_TIMEOUT_MS, noQueryDatabase } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
@@ -85,5 +85,43 @@ describe('the counters flush', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .from(journalEntries)
       .where(eq(journalEntries.messageKey, 'trigger_refusals_counted'));
     expect(counted).toStrictEqual([{ params: { count: 3, firstAt: at(-3), lastAt: at(-1) } }]);
+  });
+
+  it('[CL-TRV-25] journals once the count of the updates beyond those kept one by one, of every kind of conversation, at the last of them, though a drain gives it back', async () => {
+    const { flushCounters, fake } = await load();
+    const none = { tags: '', deltas: [] };
+    const beyond = [
+      { kind: 'private', count: 3, firstAt: at(-5), lastAt: at(-1) },
+      { kind: 'group', count: 2, firstAt: at(-4), lastAt: at(-3) },
+    ];
+    const counters = { attempts: none, beyond, probeCalls: none };
+    await fake.set('wake:counters', counters, 3600);
+    await flushCounters(db);
+    await fake.set('wake:counters', counters, 3600);
+    await flushCounters(db);
+    const entries = await db
+      .select({ messageKey: journalEntries.messageKey, params: journalEntries.messageParams })
+      .from(journalEntries);
+    expect(entries).toStrictEqual([
+      {
+        messageKey: 'telegram_updates_counted',
+        params: {
+          privateCount: 3,
+          groupCount: 2,
+          channelCount: 0,
+          firstAt: at(-5),
+          lastAt: at(-1),
+        },
+      },
+    ]);
+  });
+
+  it('[CL-TRV-25] makes no query when the cache counted nothing', async () => {
+    const { flushCounters, fake } = await load();
+    const none = { tags: '', deltas: [] };
+    await fake.set('wake:counters', { attempts: none, beyond: [], probeCalls: none }, 3600);
+    const stub = noQueryDatabase();
+    await flushCounters(stub.db);
+    expect(stub.attempts()).toStrictEqual([]);
   });
 });

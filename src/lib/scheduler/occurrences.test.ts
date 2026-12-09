@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { latestTimedAtOrBefore } from './occurrences';
+import { firstOccurrenceAfter, latestTimedAtOrBefore } from './occurrences';
 
 import type { TaskSchedule } from './types';
 import type { ParamReader } from '@/lib/params';
@@ -55,5 +55,16 @@ describe('the latest occurrence of the timed schedules', () => {
       nov(17, 22),
       null,
     ]);
+  });
+});
+
+describe('the first occurrence after an instant', () => {
+  it("[TRV-27] [CL-TRV-18] is the next one after an instant that is itself an occurrence, in the owner's zone", () => {
+    const local = { times: ['04:00'], weekday: 'every_day' } as const;
+    const justBefore = toEpochMs(nov(25, 3) - 1);
+    expect([
+      firstOccurrenceAfter(nov(25, 3), local, 'Europe/Paris'),
+      firstOccurrenceAfter(justBefore, local, 'Europe/Paris'),
+    ]).toStrictEqual([nov(26, 3), nov(25, 3)]);
   });
 });

@@ -163,7 +163,9 @@ async function deriveAfter(parents: readonly TaskKey[], computedIn: number | nul
   const registry: ScheduledTask[] = [
     { key: 'statistics-update', schedules: daily, run },
     { key: 'statistics-fetch', schedules: daily, run },
-    { key: 'calendar-derivation', schedules: [{ kind: 'chained', after: parents }, computed], run },
+    // The computed schedule comes first, so that the run follows the parent of the chained one
+    // wherever it is in the list.
+    { key: 'calendar-derivation', schedules: [computed, { kind: 'chained', after: parents }], run },
   ];
   await execute(database.db, registry);
   clock.advance(nov(25, 3, 10) - clock.now());

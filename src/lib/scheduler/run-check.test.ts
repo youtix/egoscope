@@ -503,4 +503,18 @@ describe('the run check', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       result: 'succeeded',
     });
   });
+  it('[TRV-31] [CL-TRV-08] starts at the occurrence of the last scheduled success, and judges no occurrence before it', async () => {
+    const { checkMissedRuns } = await load();
+    // The purge succeeded on the 20th and on the 23rd, with no run nor entry in between: the
+    // check starts at the 23rd's occurrence and judges neither the 21st nor the 22nd.
+    await insertRuns([
+      { taskKey: 'purge', dueAt: nov(20, 3), result: 'succeeded' },
+      { taskKey: 'purge', dueAt: nov(23, 3), result: 'succeeded' },
+    ]);
+    const check = await checkMissedRuns(db, [purge], nov(23, 10));
+    expect({ check, misses: await missesOf() }).toStrictEqual({
+      check: { ok: true, caughtUp: [] },
+      misses: [],
+    });
+  });
 });

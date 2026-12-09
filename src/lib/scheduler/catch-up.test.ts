@@ -344,7 +344,7 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[TRV-31] [CL-TRV-08] starts in the same pass, under its id, the catch-up run of an occurrence that the end of the pass finds missed while budget remains', async () => {
+  it('[TRV-31] [CL-TRV-08] starts in the same pass, under its id, the catch-up run of an occurrence that the end of the pass finds missed while budget remains, and no task that came due meanwhile', async () => {
     const { execute } = await load();
     const passAt = nov(25, 4, 59);
     const clock = fixedClock(passAt);
@@ -371,7 +371,14 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         return answer({ kind: 'done', result: 'succeeded' } as const)();
       },
     };
-    const pass = await execute(db, [slow, purge]);
+    // A backup whose owner computes 05:00, which comes during the pass, after the backup's turn:
+    // the end of the pass runs only the catch-up run, and the backup waits for the next pass.
+    const backup: ScheduledTask = {
+      key: 'backup',
+      schedules: [{ kind: 'computed', nextDueAt: answer(nov(25, 5)) }],
+      run: answer({ kind: 'done', result: 'succeeded' } as const),
+    };
+    const pass = await execute(db, [backup, slow, purge]);
     const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
     const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
     const passId = runs[1]?.passId;
@@ -496,7 +503,7 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { checkMissedRuns, computeWakePlan, execute } = await load();
     // The purge succeeded on the 24th at 03:00 UTC; its scheduled run of the 25th failed.
     const ran = (dueAt: EpochMs, result: 'succeeded' | 'failed') => ({
-      taskKey: 'purge',
+      taskKey: 'purge' as const,
       trigger: 'scheduled' as const,
       dueAt: new Date(dueAt),
       startedAt: new Date(dueAt),
@@ -518,24 +525,12 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect({
       check,
       plan: plan.entries,
-      catchUp: runs.slice(3).map(({ trigger, dueAt, startedAt, result }) => ({
-        trigger,
-        dueAt,
-        startedAt,
-        result,
-      })),
+      catchUp: runs.slice(3).map((run) => [run.trigger, run.dueAt, run.startedAt, run.result]),
       isClosed: opened.map(({ closedAt }) => closedAt !== null),
     }).toStrictEqual({
       check: { ok: true, caughtUp: ['purge'] },
       plan: [{ task: 'purge', dueAt: nov(25, 3) }],
-      catchUp: [
-        {
-          trigger: 'scheduled',
-          dueAt: new Date(nov(25, 3)),
-          startedAt: new Date(passAt),
-          result: 'succeeded',
-        },
-      ],
+      catchUp: [['scheduled', new Date(nov(25, 3)), new Date(passAt), 'succeeded']],
       isClosed: [true],
     });
   });

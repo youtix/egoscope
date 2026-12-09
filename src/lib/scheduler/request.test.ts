@@ -121,4 +121,16 @@ describe('an on-demand run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await db.select().from(taskRuns)).toHaveLength(1);
     expect(scheduled.after).not.toHaveBeenCalled();
   });
+
+  it("[TRV-28] [TRV-33] defers an asked run only behind a run of its own task, never behind another task's", async () => {
+    const { requestRun } = await load();
+    await db.insert(taskRuns).values({
+      taskKey: 'backup',
+      trigger: 'scheduled',
+      dueAt: new Date(AT - MINUTE),
+      startedAt: new Date(AT - MINUTE),
+      passId: '00000000-0000-4000-8000-000000000002',
+    });
+    expect(await requestRun(db, [purge], 'purge')).toStrictEqual({ ok: true, deferred: false });
+  });
 });

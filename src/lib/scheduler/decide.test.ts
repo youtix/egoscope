@@ -35,13 +35,17 @@ async function load() {
   };
 }
 
-/** A statistics update whose guard's probe gives `outcome`, and notes each call. */
-function guarded(outcome: ProbeOutcome, calls: WakeProbe[]): ScheduledTask {
+/** A statistics update whose guard's probe, of `kind`, gives `outcome`, and notes each call. */
+function guarded(
+  outcome: ProbeOutcome,
+  calls: WakeProbe[],
+  kind: WakeProbe['kind'] = 'stats-source-refresh',
+): ScheduledTask {
   return {
     key: 'statistics-update',
     schedules: [{ kind: 'daily', times: () => ['15:00'] }],
     readyGuard: {
-      probe: 'stats-source-refresh',
+      probe: kind,
       call: async (probe) => {
         await Promise.resolve();
         calls.push(probe);
@@ -125,6 +129,48 @@ describe('the decision of a tick', () => {
     expect(stub.attempts()).toStrictEqual([]);
   });
 
+  it('[TRV-13] [CL-TRV-23] makes a probe through the guard that declares its kind, from its very due instant, and writes the plan back only when a probe moved', async () => {
+    const { decide, fake, wakePlan } = await load();
+    const poll: WakeProbe = { kind: 'telegram-polling', dueAt: AT, state: { version: 'v1' } };
+    const nextPoll: WakeProbe = { ...poll, dueAt: at(60) };
+    await wakePlan.writePlan({ computedAt: at(-10), entries: [], probes: [poll] });
+    const statsCalls: WakeProbe[] = [];
+    const pollCalls: WakeProbe[] = [];
+    const registry = [
+      guarded({ found: false, next: NEXT_PROBE }, statsCalls),
+      guarded({ found: false, next: nextPoll }, pollCalls, 'telegram-polling'),
+    ];
+    const decisions = [await decide(registry, AT)];
+    const writes = [fake.writeCount('wake:plan')];
+    // Five minutes on, the polling's next call is still to come: the plan stays as it is.
+    decisions.push(await decide(registry, at(5)));
+    writes.push(fake.writeCount('wake:plan'));
+    expect({ decisions, statsCalls, pollCalls, writes }).toStrictEqual({
+      decisions: [{ kind: 'idle' }, { kind: 'idle' }],
+      statsCalls: [],
+      pollCalls: [poll],
+      writes: [2, 2],
+    });
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
+  it('[TRV-13] takes for a failing cache only a plan missing within the hour after this instance wrote it, not one that it wrote two hours later, as when the clock moved back, nor an unreadable one', async () => {
+    const { decide, fake } = await load();
+    const { notePlanWritten } = await import('./decide');
+    const decisions = [await decide([], AT)];
+    notePlanWritten(at(120));
+    decisions.push(await decide([], at(5)));
+    notePlanWritten(at(5));
+    await fake.set('wake:plan', 'garbled', 60);
+    decisions.push(await decide([], at(10)));
+    expect(decisions).toStrictEqual([
+      { kind: 'database', reason: 'missing' },
+      { kind: 'database', reason: 'missing' },
+      { kind: 'database', reason: 'unreadable' },
+    ]);
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
   it('[TRV-13] allows one database pass an hour per server instance while the cache fails', async () => {
     const { decide, fake } = await load();
     fake.setAvailable(false);
@@ -164,6 +210,27 @@ describe('the decision of a tick', () => {
         { kind: 'database', reason: 'missing' },
       ]);
       expect(stub.attempts()).toStrictEqual([]);
+    },
+  );
+
+  it(
+    '[TRV-13] takes a plan missing after a pass whose write of it failed for a plan never written, and checks the database at the next tick',
+    { timeout: DATABASE_TEST_TIMEOUT_MS },
+    async () => {
+      const { decide, execute, fake } = await load();
+      const decisions = [await decide([], AT)];
+      const database = await createTestDatabase();
+      fake.setWritable(false);
+      try {
+        await execute(database.db, []);
+      } finally {
+        await database.close();
+      }
+      decisions.push(await decide([], at(5)));
+      expect(decisions).toStrictEqual([
+        { kind: 'database', reason: 'missing' },
+        { kind: 'database', reason: 'missing' },
+      ]);
     },
   );
 });
