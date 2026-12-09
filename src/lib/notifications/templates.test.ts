@@ -71,15 +71,7 @@ const ALERT: AlertData = {
   sheetNumber: 14,
   playerName: 'Player A',
   events: [EVENT],
-  sections: [
-    {
-      typeName: 'Public humiliation',
-      values: {
-        kind: 'profile',
-        profile: PROFILE,
-      },
-    },
-  ],
+  sections: [{ typeName: 'Public humiliation', values: { kind: 'profile', profile: PROFILE } }],
   moreCount: 0,
   expectedGame: WEDNESDAY_GAME,
   caveatKinds: ['small_sample'],
@@ -101,15 +93,7 @@ const RESULT: TrackedGameResultData = {
     category: 'confirmed',
     recordedAfterTipOff: false,
     lateForecast: false,
-    profile: {
-      validCount: 8,
-      meanGap: 0.86,
-      rangeLow: 0.15,
-      rangeHigh: 1.57,
-      verdictLevel: 'possible',
-      direction: 'increase',
-      verdictChanged: false,
-    },
+    profile: { ...PROFILE, verdictChanged: false },
     noBacktestYet: false,
   },
   statusReasonLabel: null,
@@ -291,11 +275,9 @@ describe('renderMessage', () => {
       'A measure of the past, not a forecast.',
     ]);
     expect(forecastLines(forecasts)).toStrictEqual(['late forecast', 'Category: No forecast.']);
-    expect(
-      texts.filter((text) =>
-        /groq|workers ai|cloudflare|hugging face|neon|vercel|github|espn/iu.test(text),
-      ),
-    ).toStrictEqual([]);
+    expect(texts.join('\n')).not.toMatch(
+      /groq|workers ai|cloudflare|hugging face|neon|vercel|github|espn/iu,
+    );
   });
 
   it('[TEL-07] links every message but the unlinked notice to the absolute addresses of its data, and to nothing else', () => {
@@ -333,9 +315,9 @@ describe('renderMessage', () => {
 const NAME_MAX_LENGTH = 500;
 // The characters of a name that Telegram's HTML mode escapes, up to five units more each
 // (`&quot;`): at most this many in one name. At 500 characters, a backtest request, whose six
-// names are the most of any message, passes the limit from 23 escaped characters in each of
-// them, which no bound of the data prevents yet (a maximum length of names at entry is a later
-// task).
+// names are the most of any message, passes the limit from 20 escaped characters in each of
+// them (WORST_RECORDS), which no bound of the data prevents yet (a maximum length of names at
+// entry is a later task).
 const ESCAPED_PER_NAME_MAX = 16;
 // The longest list of events, sections and digest lines: the largest value of
 // `notifications.maxDetailedFacts` (1 to 50, H-TEL-03).
@@ -361,13 +343,9 @@ const OTHER_INCIDENT_KINDS = [
   'logins_refused',
 ] as const;
 
-/** A bug of the test: EVERY_KIND holds no message of `kind`. */
-const missing = (kind: TemplateData['kind']): never => {
-  throw new Error(`EVERY_KIND holds no message of the kind ${kind}.`);
-};
 /** The message of `kind` in EVERY_KIND, which the property draws over. */
 const baseOf = (kind: TemplateData['kind']): TemplateData =>
-  EVERY_KIND.find((data) => data.kind === kind) ?? missing(kind);
+  EVERY_KIND.find((data) => data.kind === kind) ?? expect.unreachable(`No ${kind} message.`);
 /** The data of `base` with the values that `drawn` draws in place of its own. */
 const over = <T extends TemplateData>(
   base: T,
@@ -419,10 +397,7 @@ const belowThreshold = fc.option(verdict).map((drawn) => ({
 const sectionValues = fc.oneof(profiled, belowThreshold);
 const section = fc.record({ typeName: optionalName, values: sectionValues });
 const changeReasons = fc.constantFrom(
-  'postponed' as const,
-  'brought_forward' as const,
-  'canceled' as const,
-  'player_did_not_play' as const,
+  ...(['postponed', 'brought_forward', 'canceled', 'player_did_not_play'] as const),
 );
 const updateChange = fc.oneof(
   drawnEvent.map((event) => ({ kind: 'new_event' as const, event })),
@@ -434,11 +409,13 @@ const updateChange = fc.oneof(
     .map((change) => ({ kind: 'event_no_longer_applies' as const, ...change })),
 );
 const categories = fc.constantFrom<CaseCategory>('confirmed', 'refuted', 'neutral', 'no_forecast');
+// Both gaps are given: a result has the gap of its kind unless a reason takes its place, and
+// the message then writes the reason alone, so a missing gap would write no other text.
 const resultFlags = fc.record({
   kind: fc.constantFrom('indicative' as const, 'final' as const),
-  normalizedGap: fc.option(fc.constant(1.07)),
+  normalizedGap: fc.constant(1.07),
   gapStatus: fc.constantFrom('provisional' as const, 'final' as const, null),
-  indicativeComparison: fc.option(fc.constant(0.95)),
+  indicativeComparison: fc.constant(0.95),
   category: fc.option(categories),
   recordedAfterTipOff: flag,
   lateForecast: flag,
@@ -462,9 +439,7 @@ const incidentSubjects = fc.oneof(outlets, quota);
 const nearestPlayer = fc.option(fc.record({ playerName: name, game: drawnGame }));
 const plannedResumeAt = fc.option(fc.constant(utc(18, 6)));
 const causes = fc.constantFrom(
-  'limit_reached' as const,
-  'refused_before_limit' as const,
-  'not_answering' as const,
+  ...(['limit_reached', 'refused_before_limit', 'not_answering'] as const),
 );
 const classification = fc.option(
   fc.record({ waitingArticles: fc.nat(), nearestPlayer, plannedResumeAt, cause: causes }),
@@ -544,13 +519,53 @@ const anyMessage = fc.oneof(
   // The export reminder and the service messages, which hold no name, list or flag.
   fc.constantFrom(...EVERY_KIND),
 );
+const ZONES = [PARIS, LOS_ANGELES];
+
+// The longest name that the property draws: NAME_MAX_LENGTH characters, the first
+// ESCAPED_PER_NAME_MAX of them escaped.
+const WORST_NAME = '"'.repeat(ESCAPED_PER_NAME_MAX).padEnd(NAME_MAX_LENGTH, 'a');
+const WORST_GAME = { ...THURSDAY_GAME, opponentName: WORST_NAME };
+const WORST_GAMES = { previousGame: WORST_GAME, expectedGame: WORST_GAME };
+// The values that make each message of a fixed shape, which no fit bounds, the longest that the
+// property draws of its kind, as measured over every value it draws for that kind: every name
+// at its worst, every flag set and every option given, the event of the calendar, the reason
+// and the status whose words are the longest, a number past the largest that `fc.nat` draws.
+// Each message reads its own fields and none of the others. The result keeps the content of
+// RESULT: the content that the property draws adds about 160 characters at most, and the result
+// stays over 1,700 characters under the limit.
+const WORST = {
+  playerName: WORST_NAME,
+  teamName: WORST_NAME,
+  event: { origin: 'calendar', typeName: WORST_NAME, game: WORST_GAME },
+  deadline: WORST_GAME,
+  isUrgent: true,
+  tipOffPassed: true,
+  sheetNumber: Number.MAX_SAFE_INTEGER,
+  sheetStatus: 'canceled',
+  change: { kind: 'expected_game_changed', ...WORST_GAMES, reason: 'player_did_not_play' },
+  game: WORST_GAME,
+  statusReasonLabel: WORST_NAME,
+  belowThreshold: { validCount: 4, threshold: 5 },
+  name: WORST_NAME,
+  definition: WORST_NAME,
+  articleCount: Number.MAX_SAFE_INTEGER,
+} as const;
+// The worst of the backtest request, the deadline change, the reminder, the update, the result
+// and the proposal, the first seven of EVERY_KIND but the alert, in both zones, which the
+// property checks before its draws. With ESCAPED_PER_NAME_MAX escaped characters per name, the
+// request measures 4,003 characters in Paris, 93 under the limit, and the others 3,548 at
+// most; with 19, the request measures 4,093, and with 20, 4,123, over the limit.
+const WORST_RECORDS = EVERY_KIND.slice(0, 7)
+  .filter((data) => data !== ALERT)
+  .flatMap((data) => ZONES.map((zone): [TemplateData, string] => [{ ...data, ...WORST }, zone]));
 
 describe('the bound of every message', () => {
   it('[TEL-08] [CL-TEL-14] keeps every message of every kind within MESSAGE_MAX_LENGTH as stored, markup included', () => {
     fc.assert(
-      fc.property(anyMessage, fc.constantFrom(PARIS, LOS_ANGELES), (data, zone) => {
+      fc.property(anyMessage, fc.constantFrom(...ZONES), (data, zone) => {
         expect(renderMessage(data, zone).length).toBeLessThanOrEqual(MESSAGE_MAX_LENGTH);
       }),
+      { examples: WORST_RECORDS },
     );
   });
 });

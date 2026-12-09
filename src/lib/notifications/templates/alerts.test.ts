@@ -483,18 +483,21 @@ describe('the bounds of an alert', () => {
     expect(text.length + sectionLength + 1).toBeGreaterThan(MESSAGE_MAX_LENGTH);
   });
 
-  it('[CL-TEL-14] keeps every fact of an alert that measures the limit exactly, and drops one fact one character over', () => {
+  it('[CL-TEL-14] keeps every fact of an alert that measures the limit exactly, and one character over drops one event, every section kept', () => {
     const events = times(2, EVENT);
-    const padding = MESSAGE_MAX_LENGTH - alertMessage({ ...ALERT, events }, PARIS).length;
+    const sections = [SECTION, { ...SECTION, typeName: 'Player conflict' }];
+    const conflictLine = PROFILE_LINES[0]?.replace('Public humiliation', 'Player conflict');
     const named = (playerName: string): readonly string[] =>
-      linesOf(alertMessage({ ...ALERT, playerName, events }, PARIS));
+      linesOf(alertMessage({ ...ALERT, playerName, events, sections }, PARIS));
+    const padding = MESSAGE_MAX_LENGTH - named('Player A').join('\n').length;
     const atTheLimit = named(`Player A${'a'.repeat(padding)}`);
     const overTheLimit = named(`Player A${'a'.repeat(padding + 1)}`);
 
     expect(atTheLimit.join('\n')).toHaveLength(MESSAGE_MAX_LENGTH);
     expect(atTheLimit.slice(1, 3)).toStrictEqual([EVENT_LINE, EVENT_LINE]);
     expect(atTheLimit.slice(-3)).toStrictEqual([CAVEATS_LINE, SHEET_14_LINK, CLOSING_LINE]);
-    expect(overTheLimit.slice(1, 3)).toStrictEqual([EVENT_LINE, PROFILE_LINES[0]]);
+    // One event less fits: it is dropped and counted, and both sections are kept.
+    expect(overTheLimit.slice(1, 7)).toStrictEqual([EVENT_LINE, ...PROFILE_LINES, conflictLine]);
     expect(overTheLimit.slice(-3)).toStrictEqual([
       'and 1 more on the sheet',
       SHEET_14_LINK,

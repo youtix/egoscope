@@ -221,7 +221,8 @@ export function alertMessage(data: AlertData, zone: string): string {
       plain(sentence('notifications.closingLine')),
     ]);
   };
-  // The first that fits, or the fewest facts when none does: a line is never cut.
+  // The first that fits, or the fewest facts when none does, which is the last candidate: a line
+  // is never cut.
   const kept =
     keptCandidates(data).find((candidate) => composed(candidate).length <= MESSAGE_MAX_LENGTH) ??
     fewest(data);
