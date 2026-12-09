@@ -24,7 +24,31 @@ export type {
   PressSourceRow,
 } from './types';
 
-// sources.ts: trialRead, addSource, editSource, setSourceActivation, withdrawSource
+// sources.ts, with source-trial.ts, its trial read
+export { addSource, editSource, setSourceActivation, withdrawSource } from './sources';
+export type {
+  ActivationChange,
+  ActivationRefusal,
+  AddRefusal,
+  EditRefusal,
+  InvalidFields,
+  NewSource,
+  SourceEdit,
+  SourceField,
+  SourceWithdrawn,
+} from './sources';
+export { previewTrial, sourceRefusalMessage, trialRead } from './source-trial';
+export type {
+  AlreadyRegistered,
+  InvalidTrial,
+  PreviewItem,
+  Trial,
+  TrialItem,
+  TrialPreview,
+  TrialRead,
+  TrialRefusal,
+  UnknownZone,
+} from './source-trial';
 // run.ts: runCollection, requestOnDemand, setArticleStatus, countPrefilterKept, checkFeeds
 // dating.ts
 export { ownerSourceInstant } from './dating';
