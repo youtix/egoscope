@@ -48,7 +48,7 @@ const COMPLETE = 'trade-rumor';
 const OLD = 'old-type';
 const REFERENCE = 'REQ-2026-0001';
 const TO_2022_23 = { removedTypeIds: [], season: '2022-23' } as const;
-const STATS_SOURCE = 'sportsdataverse_espn';
+const STATS_SOURCE = 'sportsdataverse_espn' as const;
 // Each stored season with its first and last game days; 2026-27 is in progress.
 const SEASONS = [
   ['2021-22', '2021-10-19', '2022-06-16'],
