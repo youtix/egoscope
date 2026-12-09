@@ -27,6 +27,8 @@ const MAX_SILENCE_DAYS = 30;
 // `press_sources.outlet_name` reads it: `trim` keeps the next line, U+0085 (COL-06).
 const NOT_ONLY_WHITE_SPACE =
   /[^\t\n\v\f\r \u{85}\u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]/u;
+// The character that no text column holds, refused in an outlet name rather than at its insert.
+const NULL_CHARACTER = '\u{0}';
 const LANGUAGES: readonly Language[] = ['en', 'fr'];
 const SOURCE_FIELDS: readonly SourceField[] = [
   'outletName',
@@ -37,6 +39,10 @@ const SOURCE_FIELDS: readonly SourceField[] = [
 ];
 // Serializes the registrations of an address, so that two at once never pass COL-07 both.
 const ADDRESS_LOCK = 'egoscope.collection.feed-addresses';
+// The shortest deactivation period, the precision of an instant: a reactivation at the
+// instant of its deactivation, or after a clock that stepped back, closes the period this
+// long after it opened, since `press_source_deactivations` ends a period after its start.
+const SHORTEST_PERIOD_MS = 1;
 
 /** A field of a source that the owner enters. */
 export type SourceField =
@@ -114,15 +120,16 @@ const languageOf = (text: string): Language | undefined =>
   LANGUAGES.find((language) => language === text);
 
 /**
- * The settings the owner entered, checked: an outlet name, English or French, a known
- * outlet zone or none, the attestation of an addition, the silence period of an edit.
+ * The settings the owner entered, checked: an outlet name without a null character, English
+ * or French, a known outlet zone or none, the attestation of an addition, the silence period
+ * of an edit.
  */
 function checkedSettings(entered: EnteredSettings): Result<Settings, InvalidFields> {
   const outletName = entered.outletName.trim();
   const language = languageOf(entered.language);
   const zone = outletZoneOf(entered.outletTimeZone);
   const invalid: Readonly<Record<SourceField, boolean>> = {
-    outletName: !NOT_ONLY_WHITE_SPACE.test(outletName),
+    outletName: !NOT_ONLY_WHITE_SPACE.test(outletName) || outletName.includes(NULL_CHARACTER),
     language: language === undefined,
     outletTimeZone: zone === undefined,
     silencePeriodDays:
@@ -289,6 +296,30 @@ export async function editSource(
 }
 
 /**
+ * Closes the open deactivation period of the source `sourceId`, locked for the change, now,
+ * or the shortest period after it opened when the clock reads no later instant (COL-09).
+ */
+async function closeOpenPeriod(tx: Transaction, sourceId: number): Promise<void> {
+  const [open] = await tx
+    .select({ id: pressSourceDeactivations.id, at: pressSourceDeactivations.deactivatedAt })
+    .from(pressSourceDeactivations)
+    .where(
+      and(
+        eq(pressSourceDeactivations.pressSourceId, sourceId),
+        isNull(pressSourceDeactivations.reactivatedAt),
+      ),
+    );
+  if (open === undefined) {
+    return;
+  }
+  const reactivatedAt = Math.max(now(), open.at.getTime() + SHORTEST_PERIOD_MS);
+  await tx
+    .update(pressSourceDeactivations)
+    .set({ reactivatedAt: new Date(reactivatedAt) })
+    .where(eq(pressSourceDeactivations.id, open.id));
+}
+
+/**
  * Closes the open deactivation period of the source `sourceId` when it is reactivated, or
  * opens one when it is deactivated; false when a deactivation finds one open (COL-09).
  */
@@ -297,19 +328,11 @@ async function hasMovedPeriod(
   sourceId: number,
   isActive: boolean,
 ): Promise<boolean> {
-  const at = new Date(now());
   if (isActive) {
-    await tx
-      .update(pressSourceDeactivations)
-      .set({ reactivatedAt: at })
-      .where(
-        and(
-          eq(pressSourceDeactivations.pressSourceId, sourceId),
-          isNull(pressSourceDeactivations.reactivatedAt),
-        ),
-      );
+    await closeOpenPeriod(tx, sourceId);
     return true;
   }
+  const at = new Date(now());
   const opened = await tx
     .insert(pressSourceDeactivations)
     .values({ pressSourceId: sourceId, deactivatedAt: at })

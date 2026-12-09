@@ -35,6 +35,8 @@ const MAX_EPOCH_MS = 8.64e15;
 const PREVIEW_ITEM_COUNT = 10;
 // The start of a public feed's address, as `press_sources` checks it (COL-02).
 const WEB_ADDRESS = /^https?:\/\//u;
+// The scheme of a web address in any case, which a trial writes in lower case (COL-02).
+const WEB_SCHEME = /^https?:/iu;
 
 /** A feed item as a trial keeps it: its title and the date that dates it (COL-19), as text. */
 export type TrialItem = Readonly<{ title: string | null; date: string | null }>;
@@ -267,17 +269,17 @@ async function readOnce(
  * `quotas.withQuota` (counted, never deferred), and stores nothing (variant A, step 2,
  * COL-02, DSN-02): the trial for the device and its preview without an outlet zone, the
  * instant of the read standing for the first collection. An address that is not http or
- * https is refused; one that carries a user name or a password, like a feed that requires
- * identification, is refused before any read, so that no credential is ever sent; a failed
- * read is refused with its reason, and a feed whose items carry no publication or update
- * date is refused (COL-04, CA-COL-01, CA-COL-02). Only the first items are kept, their
- * titles cut to a bounded length (C-11).
+ * https, its scheme read in any case and written in lower case, is refused; one that carries
+ * a user name or a password, like a feed that requires identification, is refused before
+ * any read, so that no credential is ever sent; a failed read is refused with its reason,
+ * and a feed whose items carry no publication or update date is refused (COL-04, CA-COL-01,
+ * CA-COL-02). Only the first items are kept, their titles cut to a bounded length (C-11).
  */
 export async function trialRead(
   db: Database,
   feedUrl: string,
 ): Promise<Result<TrialRead, TrialRefusal>> {
-  const address = feedUrl.trim();
+  const address = feedUrl.trim().replace(WEB_SCHEME, (scheme) => scheme.toLowerCase());
   if (!isWebAddress(address)) {
     return err({ kind: 'not_a_web_address' });
   }
