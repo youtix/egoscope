@@ -60,7 +60,7 @@ const COLUMNS = [
 const INDEXES = [
   'CREATE INDEX case_history_entries_case_idx ON public.case_history_entries USING btree (case_id, recorded_at)',
   'CREATE UNIQUE INDEX case_history_entries_pkey ON public.case_history_entries USING btree (id)',
-  'CREATE INDEX case_manual_decisions_case_idx ON public.case_manual_decisions USING btree (case_id, decided_at)',
+  'CREATE INDEX case_manual_decisions_case_idx ON public.case_manual_decisions USING btree (case_id, id)',
   'CREATE UNIQUE INDEX case_manual_decisions_pkey ON public.case_manual_decisions USING btree (id)',
   'CREATE UNIQUE INDEX case_review_flags_key ON public.case_review_flags USING btree (case_id, flag)',
   'CREATE UNIQUE INDEX case_review_flags_pkey ON public.case_review_flags USING btree (id)',

@@ -86,7 +86,7 @@ export const statsSourceMappings = pgTable(
     check('stats_source_mappings_status_check', oneOf(table.status, MAPPING_STATUSES)),
     check(
       'stats_source_mappings_established_check',
-      sql`(${table.status} = 'established') = (${table.sourcePlayerRef} IS NOT NULL AND ${table.establishedAt} IS NOT NULL)`,
+      sql`(${table.status} = 'established') = (${table.sourcePlayerRef} IS NOT NULL) AND (${table.status} = 'established') = (${table.establishedAt} IS NOT NULL)`,
     ),
     check(
       'stats_source_mappings_player_file_check',

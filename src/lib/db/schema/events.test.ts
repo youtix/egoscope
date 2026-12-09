@@ -59,6 +59,7 @@ const INDEXES = [
   'CREATE INDEX events_player_reference_date_idx ON public.events USING btree (player_id, reference_date_on)',
   'CREATE INDEX events_player_type_idx ON public.events USING btree (player_id, event_type_id)',
   'CREATE INDEX events_type_idx ON public.events USING btree (event_type_id) WHERE (type_link_mark IS NOT NULL)',
+  'CREATE INDEX events_unmarked_type_idx ON public.events USING btree (event_type_id) WHERE (type_link_mark IS NULL)',
 ];
 
 // Its references, each with the ON DELETE rule of the model; that of the case cannot
@@ -410,6 +411,19 @@ describe('the events table', { timeout: 60_000 }, () => {
     const insert = db.insert(events).values(event);
 
     await expect(insert).rejects.toMatchObject(violationOf(`events_${check}_check`));
+  });
+
+  it('[CL-DET-07] refuses a confidence on an event that the owner classified, and that alone', async () => {
+    const byOwner = { ...DETECTED, classificationOrigin: 'user' } as const;
+    const insert = db.insert(events).values({ ...byOwner, detectionConfidence: 80 });
+
+    await expect(insert).rejects.toMatchObject(violationOf('events_user_classification_check'));
+    const accepted = db
+      .insert(events)
+      .values([byOwner, { ...DETECTED, detectionConfidence: 80 }])
+      .returning({ id: events.id });
+
+    await expect(accepted).resolves.toHaveLength(2);
   });
 
   it('[VUE-04] [TAX-23] [CL-TAX-08] refuses an event of no followed player, or under no version of its sheet', async () => {

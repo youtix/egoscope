@@ -468,21 +468,14 @@ describe('the tables of the followed players statistics', { timeout: 60_000 }, (
     ).resolves.toStrictEqual([{ ref: '4433221' }, { ref: null }]);
   });
 
-  // Each mapping breaks one clause: established exactly with its identity and its date.
+  // Each mapping breaks one clause: its identity and its date each follow its status.
   it.each([
-    {
-      mapping: 'established without its identity',
-      change: { status: 'established', establishedAt: FETCHED_AT },
-    },
-    {
-      mapping: 'established without its date',
-      change: { status: 'established', sourcePlayerRef: '4433221' },
-    },
-    {
-      mapping: 'to establish with a confirmed identity',
-      change: { sourcePlayerRef: '4433221', establishedAt: FETCHED_AT },
-    },
-  ] as const)('refuses a mapping $mapping', async ({ change }) => {
+    ['established without its identity', { status: 'established', establishedAt: FETCHED_AT }],
+    ['established without its date', { status: 'established', sourcePlayerRef: '4433221' }],
+    ['to establish with both', { sourcePlayerRef: '4433221', establishedAt: FETCHED_AT }],
+    ['to establish with a source identity alone', { sourcePlayerRef: '4433221' }],
+    ['to establish with a confirmation date alone', { establishedAt: FETCHED_AT }],
+  ] as const)('refuses a mapping %s', async (_mapping, change) => {
     const insert = db.insert(statsSourceMappings).values({ playerId, ...SOURCE, ...change });
 
     await expect(insert).rejects.toMatchObject(

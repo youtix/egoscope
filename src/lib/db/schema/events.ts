@@ -133,8 +133,8 @@ function valueChecks(table: EventColumns): CheckBuilder[] {
 /**
  * The row checks of events: each origin holds the DSN-06 items it has and no other,
  * a historical event dated as written with its precision, a dismissed one its reason
- * and its instant, and a known context indication its origin (DSN-06, DSN-07, DET-43,
- * IMP-12, CL-DSN-20, CL-IMP-09).
+ * and its instant, an owner's classification no confidence, and a known context
+ * indication its origin (DSN-06, DSN-07, DET-43, IMP-12, CL-DSN-20, CL-IMP-09, CL-DET-07).
  */
 function originChecks(table: EventColumns): CheckBuilder[] {
   const historicalOnly = [
@@ -174,6 +174,11 @@ function originChecks(table: EventColumns): CheckBuilder[] {
     check(
       'events_dismissal_comment_check',
       sql`${table.dismissalReason} <> 'other' OR ${table.dismissalComment} IS NOT NULL`,
+    ),
+    // An owner's classification has no confidence; the context stays the owner's to correct.
+    check(
+      'events_user_classification_check',
+      sql`${table.classificationOrigin} IS DISTINCT FROM 'user' OR ${table.detectionConfidence} IS NULL`,
     ),
     check(
       'events_injury_return_with_origin_check',
@@ -261,6 +266,9 @@ export const events = pgTable(
     index('events_type_idx')
       .on(table.eventTypeId)
       .where(sql`${table.typeLinkMark} IS NOT NULL`),
+    index('events_unmarked_type_idx')
+      .on(table.eventTypeId)
+      .where(sql`${table.typeLinkMark} IS NULL`),
     index('events_player_reference_date_idx').on(table.playerId, table.referenceDateOn),
     index('events_player_reference_at_idx').on(table.playerId, table.referenceAt),
     index('events_origin_import_idx').on(table.originImportId),

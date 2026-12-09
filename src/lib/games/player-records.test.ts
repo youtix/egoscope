@@ -352,7 +352,7 @@ describe('the records of the player file', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
-  it("[STA-03] applies nothing of a record of an identity that is no longer his established mapping, even when it is another player's now or a mapping to establish names it, and writes no read of that player on his mapping", async () => {
+  it("[STA-03] applies nothing of a record of an identity that is no longer his established mapping, even when it is another player's now, and writes no read of that player on his mapping", async () => {
     const pineValley = await teamOf('2');
     const playerId = await follow('p02', '2');
     const record = await recordOf('p02');
@@ -363,11 +363,8 @@ describe('the records of the player file', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
     const reopened = await read(playerId, record);
     await read(other, record);
-    // A mapping to establish that names an identity, which its row check allows.
-    await confirmNamesake(playerId);
-    const unconfirmed = await read(playerId, await recordOf('p03'));
 
-    expect([formerIdentity, reopened, unconfirmed]).toStrictEqual([NOTHING, NOTHING, NOTHING]);
+    expect([formerIdentity, reopened]).toStrictEqual([NOTHING, NOTHING]);
     await expect(playerOf(playerId)).resolves.toStrictEqual({
       teamId: pineValley,
       ...NO_BIRTHDAY,
