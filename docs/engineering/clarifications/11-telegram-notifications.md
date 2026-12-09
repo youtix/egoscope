@@ -135,8 +135,14 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 - **Affects:** edge case « Message trop long pour Telegram », TEL-19
 - **Problem:** the edge case gives the method but not the limit.
-- **Ruling:** a message's text is at most 4,096 characters, Telegram's limit for a text message, a constant of the transport recorded in its service sheet and not a setting. A longer composition drops whole fact lines from the end, adds "and N more" with a link to the home screen, and is never cut inside a line.
-- **Why:** the edge case gives the method and the transport the number.
+- **Ruling:**
+  - Every message's text is at most 4,096 characters, Telegram's limit for a text message, counted on the stored text with its markup (`text.length`, never fewer than what Postgres or Telegram counts). The constant stays a constant of the transport, recorded in its service sheet, and not a setting.
+  - An alert or an alert update details at most `notifications.maxDetailedFacts` events and as many sections, then one line "and {n} more on the sheet", one count for the events and sections left out; the message's link to the sheet is where the rest is read. To fit the limit, the message drops events down to one, then sections down to one.
+  - An incident's affected line names the subjects that fit and counts the others: "Affected: {subjects}, and {n} more."
+  - A digest keeps whole fact lines: to fit the limit, it drops them from the end and counts them in its line "and {n} more", linked to Home (TEL-19).
+  - No text is cut inside a line.
+  - The code is `alertMessage`, `digest` and the incident's affected line in `src/lib/notifications/templates/`.
+- **Why:** the edge case gives the method and the transport the number. An alert's remainder is read through its link to the sheet rather than the edge case's « lien vers l'accueil », since the sheet holds every event and section that the alert leaves out.
 - **Owner review:** no
 
 ## CL-TEL-15 — Language of the messages
@@ -234,9 +240,39 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - Each bound of quiet hours is the instant of its wall-clock time on that night in the owner's time zone. A bound that occurs twice takes its first occurrence; a bound that does not exist takes the first instant after the gap, as CL-TRV-18 rules for the configured times.
   - Example: with quiet hours from 23:00 to 02:30 in Paris on the night of 24 to 25 October 2026, they end at 00:30 UTC, the first 02:30; a message may then leave while the owner's clock reads 02:00 to 02:30 for the second time.
-  - Not in the code on `main`: AT-notify-restraint (#573) builds `quietPeriodAt` in `src/lib/notifications/restraint.ts`, whose description states this rule.
+  - The code is `quietPeriodAt` (`src/lib/notifications/restraint.ts`), whose description states this rule.
 - **Why:** one testable instant for each bound, by the rule of the configured times; the cost is less than an hour a year of messages sent while the owner's clock shows a time inside the quiet hours: half an hour in the example, 59 minutes for quiet hours that end at 02:59 in Paris, whose first occurrence is 00:59 UTC, while the clock reads 02:00 to 02:59 again from 01:00 to 01:59 UTC.
 - **Owner review:** yes — on the night the clocks go back, quiet hours that end in the repeated hour end at its first occurrence, so messages may leave while the clock reads that hour for the second time.
+
+## CL-TEL-25 — An approximately dated source
+
+- **Affects:** COL-20, COL-21, COL-22, TEL-06, TEL-11; CL-TEL-03
+- **Problem:** the retained instant of an approximately dated source is the latest instant compatible with what the feed says (COL-21), never later than its first collection (COL-22), so for an owner east of the outlet its day can be the day after the one the article prints.
+- **Ruling:**
+  - A message writes such a source as a bound, "no later than" its full date in the owner's zone, with no clock time, in a sentence of its own with its glossary row.
+  - An exactly dated source and an undated one are written as before.
+  - The data model does not change and stores no date as the feed printed it.
+  - The code is `designation` (`src/lib/notifications/templates/text.ts`), with the sentence `notifications.reportedNoLaterThan`.
+- **Why:** the stored instant is an upper bound, and a bound written as such is true in every zone.
+- **Owner review:** no
+
+## CL-TEL-26 — The title of the quiet-hours digest
+
+- **Affects:** TEL-20, TEL-21; CL-TEL-03, CL-IHM-04
+- **Problem:** the title "Egoscope · During quiet hours (23:00 – 08:00)" holds two clock times without a zone, while CL-IHM-04 and CL-TEL-03 name the zone after a clock time.
+- **Ruling:** the title stays as the domain model's §5 writes it, without a zone: the two times are the bounds of the owner's own daily setting, which TEL-20 defines in the owner's zone, not an instant.
+- **Why:** the letter of CL-TEL-03 is "every date with a clock time", and the specification's example writes the title so.
+- **Owner review:** no
+
+## CL-TEL-27 — A thing said once
+
+- **Affects:** TEL-08, TEL-11, ALE-14, ALE-16, ALE-24
+- **Problem:** a late alert says "late sheet" and "type not covered" twice, in the caveats line (ALE-16) and on lines of their own (TEL-11, ALE-14).
+- **Ruling:**
+  - The caveats line lists the titles of every caveat of the sheet except "late sheet" and "type not covered", which the message writes on lines of their own: the late mark of TEL-11, and the uncovered type with its supplementary request (ALE-14).
+  - The code is the caveats line of `alertMessage` (`src/lib/notifications/templates/alerts.ts`).
+- **Why:** TEL-08 asks for short messages, and a thing said twice is longer and no clearer.
+- **Owner review:** no
 
 ## Passed to the glossary
 

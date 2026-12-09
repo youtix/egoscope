@@ -383,6 +383,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - A call deferred because a limit is reached by count opens `quota_reached` with the cause `limit_reached` for every service other than the language models, whose stop the classification incident of CL-DET-04 reports: the stats source (STA-39), and the backup storage for a file above its size limit. Such a file is deferred with `availableAt` null, since no instant lets it through.
   - `quota_warning` also opens for the language-model role: CL-DET-04 and CL-DET-05 replace only its `quota_reached`.
   - The link check is not a guarded service: it has no quota parameter. Telegram's probe calls count no message.
+  - The press feeds are a guarded service with no quota parameter: every read goes through the guard, which never defers it and, with no declared limit, stores no count, gives no warning and never opens `quota_reached`.
   - `quotas.backupStorage.requestsPerHour` is a reference value, counted in the window the provider reports and never deferring a call by its count; a refusal holds the storage until the reported reset (CL-TRV-27).
   - The usage sentences of the status screen follow the glossary's (§7.4) without "Paris time": the screen states the zone once (CL-IHM-04).
 - **Why:** one unit per measure and one rule per kind of service make the counts testable and keep the status screen consistent; the provider's own counting decides where it reports it.

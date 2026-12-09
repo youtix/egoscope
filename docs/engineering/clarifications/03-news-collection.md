@@ -244,6 +244,16 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Why:** COL-46 only says when the warning is raised; a read without a gap is the first evidence that the feed now covers the interval between two collections.
 - **Owner review:** no
 
+## CL-COL-25 — An empty title key
+
+- **Affects:** COL-30; CL-COL-01
+- **Problem:** a title made only of punctuation gives the title key `''` (`titleKey` of `src/lib/collection/item-forms.ts`), so read to the letter COL-30 takes two different items of one outlet published within `collection.titleDedupWindowHours` for one article.
+- **Ruling:**
+  - An item whose title key is empty is never a duplicate by its title; the link and the other clues of COL-30 still apply.
+  - The code is `articleWithTitle` (`src/lib/collection/dedup.ts`), which makes no query for an empty key.
+- **Why:** an empty key says nothing about the article.
+- **Owner review:** no
+
 ## Passed to the glossary
 
 - Health states « jamais lue », « fonctionnelle », « en panne », « muette »; activation states « active », « désactivée », « retirée » (a withdrawn source, not a withdrawn event).

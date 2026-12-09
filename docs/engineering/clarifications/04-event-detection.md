@@ -57,7 +57,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A failed item is never resubmitted automatically; it stays in the queue view with its mark (IHM-71) and among the waiting items of the status screen (TRV-46) until the owner retries or classifies it (DET-13, DET-22).
   - A pass or a resume run stops submitting at the first call refused for quota, including a refusal before the declared limit (TRV-06), or not answered; the other eligible items wait.
   - When a run stops that way with eligible items left, one classification incident is opened or kept open; its message names the cause: quota reached; refused before the declared limit, inviting the owner to check the free-tier conditions; or service not answering. A change of cause updates the open incident without a new message. It closes at the end of the first run after which no item is eligible.
-  - The resume task is due, while an item is eligible, 6 hours (parameter, H-DET-05) after the end of the last run that processed the queue, pass or resume, or at the provider's quota reset when that comes first — when that run stopped for a provider's quota and the reset instant is known, from the provider's declared boundary (CL-TRV-12) or the rate-limit headers of its refusal. Every scheduled collection pass also processes the queue.
+  - The incident's current cause is the row of `classification_incident_details`, and `incidents.quota_causes` keeps every cause it had, the current one first.
+  - The resume task is due, while an item is eligible, 6 hours (parameter, H-DET-05) after the end of the last run that processed the queue, pass or resume, or at the provider's quota reset when that comes first — when that run stopped for a provider's quota and the reset instant is known, from the provider's declared boundary (CL-TRV-12) or the rate-limit headers of its refusal. Every scheduled collection pass also processes the queue. With no run of `detection` or `classification-resume` ended yet, the resume task is due at once.
   - An owner's new attempt (DET-22) or new classification (DET-50) that makes an item eligible makes the resume task due at once, as an on-demand run (TRV-33), subject to the quota: while the provider's limit for the period is reached (TRV-04, TRV-06), the item waits for the run that the previous rule makes due. The incident's planned resumption follows from these two rules (CL-DET-05).
 - **Why:** items that need the owner cannot keep an automatic incident open for ever, and variant A and the edge case require an incident when the model is down. With one provider, the overflow of the 23:00 run would otherwise be classified around 05:00 Paris time, after most tip-offs, although the allocation renews hours earlier. An owner who asks for a new attempt expects it now, within the quota.
 - **Owner review:** yes
@@ -68,8 +69,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** DET-11 requires the number of waiting articles, the concerned player whose game is nearest and the planned resume time, without defining the last two; the TEL-15 example shows "140 of 210 articles" and "at the next pass" instead.
 - **Ruling:** the incident, on screen and in its Telegram message, states:
   - the number of eligible waiting articles when it opens (the screen shows the current number);
-  - the nearest player: among the active players recognized in eligible items, the one whose next game (STA-26) starts first, with that game's date, time and opponent; if none has a known next game, a sentence saying so;
-  - the planned resume: the first run of the resume task or of a collection pass due at or after the quota's reset instant when it is known, otherwise the next run of either (CL-DET-04), as a date and time in the owner's zone;
+  - the nearest player: among the active players recognized in eligible items, the one whose next game (STA-26) starts first, with that game's date, time and opponent, a tie going to the first in name order; a paused player and an unknown next game give none, and if no player is left, the incident says "No player of the waiting articles has a known next game." (glossary §7.6);
+  - the planned resume, as a date and time in the owner's zone: the quota's reset when it is known, since the resume task is due then at the latest (CL-DET-04); otherwise the earlier of the instant the resume task is due and the next `collection.times` pass at or after now in `display.timeZone`, found on the calendar so that a day of 23 or 25 hours skips nothing (TRV-70); while the cause is `not_answering`, no reset is known and the resume task is due by the interval alone;
   - the cause (CL-DET-04).
   - The example's article count may stay as extra context; the items above are required.
 - **Why:** DET-11 owns the content and wins over the TEL-15 example (a requirement wins over an example).
@@ -151,6 +152,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   2. automatic reclassifications (DET-36, DET-07), the oldest trigger first;
   3. items with an active recognized player whose next game (STA-26) starts within the queue priority horizon (default 48 hours from the run), the earliest such game first, an article with several players taking its earliest;
   4. all others, the oldest retained publication instant first, including items whose players' next games are all unknown.
+  - When several pending parts of an article entered under its strongest kind at different instants, an owner's request takes the latest of them, so that the owner's newest request comes first, and every other kind the earliest, the oldest trigger.
   - Ties: the older retained instant, then the older first collection, then the article identifier.
 - **Why:** this is DET-09's order made total; DET-12 itself calls DET-07 a reclassification.
 - **Owner review:** no
@@ -295,6 +297,17 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:** As written in the annex: « un record ne donne qu'un événement » is an exclusion criterion of the sheet, which the classifier receives in full (DET-14) with the player's recent events (CL-DET-11); the application keeps no list of records. A later article about the same record that the model still reports as a new fact creates a new event, which the owner merges into the first one (DET-47), the correction DET-43 prescribes for the duplicate of another detected event.
 - **Why:** the criterion belongs to the sheet the model applies, and a register of records would be a second taxonomy that the specs do not provide.
 - **Owner review:** no
+
+## CL-DET-29 — The team clue of the prefilter
+
+- **Affects:** DET-04; H-DET-02
+- **Problem:** DET-04 counts « le nom de son équipe » as a clue without saying which name.
+- **Ruling:**
+  - The clue is the team's `name` (such as "Comets"), found with the matching rules of a variant; the location and the name together hold it; the location alone and the abbreviation are no clue.
+  - The team is the one that the followed player's record holds when the pass runs; a player without a known team has no team clue.
+  - Not in the code on `main`: CD-detection-prefilter (issue #140) builds it.
+- **Why:** the location names a city, which many articles cite without the team, and the abbreviation is short enough to match unrelated words.
+- **Owner review:** yes — the owner may want the city to count.
 
 ## Passed to the glossary
 
