@@ -209,7 +209,8 @@ async function writeReads(
     uncollectedPeriodEndAt: ago(HOUR_MS),
   };
   await readOf(db, { taskRunId: ids.later, pressSourceId: ids.working }, catchUp);
-  const failure = { readAt: ago(HOUR_MS), readAttempts: FAILED_ATTEMPTS, ...FAILED_READ };
+  const none = { itemsRead: 0, newArticles: 0 };
+  const failure = { readAt: ago(HOUR_MS), readAttempts: FAILED_ATTEMPTS, ...none, ...FAILED_READ };
   await readOf(db, { taskRunId: ids.later, pressSourceId: ids.down }, failure);
 }
 
