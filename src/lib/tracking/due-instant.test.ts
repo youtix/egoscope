@@ -6,6 +6,7 @@ import { setParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCaseWithEvent,
+  insertBoxScores,
   insertEventType,
   insertLeagueSeason,
   insertPlayer,
@@ -72,6 +73,7 @@ describe('when game-tracking is next due', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await insertEventType(db);
     await insertLeagueSeason(db, '2026-27');
     await insertPlayer(db);
+    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     ({ scheduledStartAt: firstStart } = await teamOneGameOn(db, '2026-11-10'));
     ({ scheduledStartAt: secondStart, gameId: secondGameId } = await teamOneGameOn(
       db,
