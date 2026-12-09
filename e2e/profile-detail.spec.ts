@@ -36,8 +36,10 @@ test.describe('the profile detail', () => {
     await expect(page).toHaveURL(/\/players\/[0-9a-f-]{36}\/profiles\/media-storm$/u);
     await expect(page.getByRole('heading', { level: 1, name: 'Profile detail' })).toBeVisible();
     const main = page.getByRole('main');
-    await expect(main.getByText(ANSEL, { exact: true })).toBeVisible();
-    await expect(main.getByText('Media storm', { exact: true })).toBeVisible();
+    // The player and the type of the profile, among the facts of the summary.
+    const facts = main.getByRole('definition');
+    await expect(facts.filter({ hasText: /^Ansel Varga$/u })).toBeVisible();
+    await expect(facts.filter({ hasText: /^Media storm$/u })).toBeVisible();
     await expect(main.getByText('7 valid cases: 7 historical')).toBeVisible();
     await expect(main.getByRole('heading', { level: 2, name: 'Tally' })).toBeVisible();
     await expect(main.getByRole('heading', { level: 2, name: 'Checks' })).toBeVisible();
