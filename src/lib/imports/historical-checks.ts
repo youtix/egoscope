@@ -1,10 +1,14 @@
-// The checks of a historical correction (IMP-32, CL-IMP-31): the event that the correction
-// would leave, run through the import's checks of IMP-11 to IMP-14 against the player's
-// NBA career. They sit apart from historical-edit.ts only to keep each file within the
-// size limits.
+// The checks of a historical correction (IMP-32, CL-IMP-31), read causally by the
+// coordinator decision of 2 December on IMP-32: the import's checks of IMP-11 to IMP-14
+// run against the player's NBA career on the stored event and on the event that the
+// correction would leave, each with its own type, and the correction is refused only for
+// the problems that it causes itself (correction-causes.ts): every problem of a value
+// that it changes, none that the stored event already has on a value that it leaves as
+// it is. They sit apart from historical-edit.ts only to keep each file within the size
+// limits.
 import 'server-only';
 
-import { checkEvents } from '@/lib/ai-exchange';
+import { checkEventParts } from '@/lib/ai-exchange';
 import { firstNbaGame } from '@/lib/games';
 import { getParams } from '@/lib/params';
 import { err, ok } from '@/lib/result';
@@ -22,16 +26,16 @@ import {
   userDay,
 } from '@/lib/time';
 
+import { correctionCauses, unchangedSources } from './correction-causes';
+
 import type {
-  AcceptedEvent,
   CheckedSource,
   DateReading,
-  EventCheck,
   EventCheckContext,
+  EventPartChecks,
   ExchangeDate,
   ImportIgnoreReason,
   ImportRefusal,
-  ImportWarning,
   ResearchEvent,
   ResearchSource,
   SourceWarning,
@@ -88,9 +92,10 @@ export type HistoricalCorrection = Pick<
   }>;
 
 /**
- * A check of IMP-11 to IMP-14 that the corrected event fails, under the code that the
- * import gives it (IMP-32): a refusal, a reason to ignore the event, a source that the
- * import would not keep, or more sources than an import keeps (`backtests.maxSourcesPerEvent`).
+ * A check of IMP-11 to IMP-14 that the corrected event fails because of the correction,
+ * under the code that the import gives it (IMP-32): a refusal, a reason to ignore the
+ * event, a source that the import would not keep, or more sources than an import keeps
+ * (`backtests.maxSourcesPerEvent`).
  */
 export type CorrectionProblem =
   | Readonly<{ kind: 'refused'; refusal: ImportRefusal }>
@@ -104,7 +109,12 @@ export type FailedChecks = Readonly<{
   problems: readonly CorrectionProblem[];
 }>;
 
-type SourceDrop = Extract<CorrectionProblem, Readonly<{ kind: 'source_dropped' }>>;
+/** What the checks of the stored event and of the corrected one share: all but their types (CL-IMP-31). */
+type SharedContext = Omit<EventCheckContext, 'taxonomy' | 'requestedTypes'> &
+  Readonly<{ sheetVersion: number }>;
+
+/** An event as the checks read it, its type always given. */
+type CheckedEvent = ResearchEvent & Readonly<{ eventType: string }>;
 
 const UTC = 'UTC';
 const MS_PER_MINUTE = 60_000;
@@ -170,15 +180,16 @@ function researchSource(
 }
 
 /**
- * The event as the correction would leave it, as the checks read it: its context, its
- * research confidence and its unverified note left out, since they refuse nothing (IMP-15)
- * and `applyCorrection` checks the note (DSN-20, DSN-21).
+ * The event as the correction would leave it, as the checks read it, the stored event
+ * itself for a correction that gives nothing: its context, its research confidence and
+ * its unverified note left out, since they refuse nothing (IMP-15) and `applyCorrection`
+ * checks the note (DSN-20, DSN-21).
  */
 function correctedEvent(
   event: HistoricalEvent,
   correction: HistoricalCorrection,
   ownerZone: string,
-): ResearchEvent {
+): CheckedEvent {
   const { publicDate, sources } = correction;
   const description = (correction.description ?? event.description).trim();
   return {
@@ -223,28 +234,24 @@ function taxonomyOf(resolution: TypeResolution): readonly TaxonomyType[] {
 }
 
 /**
- * What the checks of a correction depend on (IMP-32, CL-IMP-31): the type of the event as
- * the only one requested, over the player's NBA career up to the owner's day of the
- * correction, from his first NBA game or with no lower bound while it is unknown; the
- * parameters of the import, and the instant of the correction (CL-IMP-10). The covered
- * types and the sheet version only give warnings and a version that a correction does not
- * keep, `applyCorrection` stamping the version in force (CL-TAX-22): none is declared
- * covered, and the version is the event's own.
+ * What the checks of a correction depend on besides the type (IMP-32, CL-IMP-31): the
+ * player's NBA career up to the owner's day of the correction, from his first NBA game or
+ * with no lower bound while it is unknown; the parameters of the import, and the instant
+ * of the correction (CL-IMP-10). The covered types and the sheet version only give
+ * warnings and a version that a correction does not keep, `applyCorrection` stamping the
+ * version in force (CL-TAX-22): none is declared covered, and the version is the event's
+ * own.
  */
-async function checkContext(
+async function sharedContext(
   tx: Transaction,
   event: HistoricalEvent,
-  of: Readonly<{ eventType: string; params: ParamReader }>,
-): Promise<EventCheckContext> {
-  const { params } = of;
-  const taxonomy = taxonomyOf(await resolveTypeId(tx, of.eventType));
-  const sheetVersion = event.sheetVersionNumber;
+  params: ParamReader,
+): Promise<SharedContext> {
   const at = now();
   const career = { startOn: NO_LOWER_BOUND, endOn: userDay(at, params.get('display.timeZone')) };
   const first = await firstNbaGame(tx, event.playerId);
   return {
-    taxonomy,
-    requestedTypes: taxonomy.map(({ id }) => ({ id, period: career, sheetVersion })),
+    sheetVersion: event.sheetVersionNumber,
     coveredTypes: [],
     declaredPeriod: career,
     firstNbaGameOn: first?.firstNbaGameOn,
@@ -260,31 +267,20 @@ async function checkContext(
   };
 }
 
-/** The sources that the import would not keep, each with its position and cause (IMP-14). */
-function droppedSources(warnings: readonly ImportWarning[]): readonly SourceDrop[] {
-  return warnings.filter((warning): warning is SourceDrop => warning.kind === 'source_dropped');
-}
-
 /**
- * The accepted event, or the problems of its check (IMP-11 to IMP-14, IMP-19), followed
- * by the `others` that the correction has besides.
+ * Every problem that the checks of IMP-11 to IMP-14 find on `event` (IMP-32): its type as
+ * the only one requested, over the career, and the context shared by both events.
  */
-function verdict(
-  check: EventCheck,
-  others: readonly CorrectionProblem[],
-): Result<AcceptedEvent, readonly CorrectionProblem[]> {
-  if (check.outcome === 'ignored') {
-    return err([{ kind: 'ignored', reason: check.reason }, ...others]);
-  }
-  const dropped = [...droppedSources(check.warnings), ...others];
-  if (check.outcome === 'refused') {
-    const refusals = check.refusals.map((refusal): CorrectionProblem => ({
-      kind: 'refused',
-      refusal,
-    }));
-    return err([...refusals, ...dropped]);
-  }
-  return dropped.length > 0 ? err(dropped) : ok(check.event);
+async function partChecks(
+  tx: Transaction,
+  event: CheckedEvent,
+  shared: SharedContext,
+): Promise<EventPartChecks> {
+  const taxonomy = taxonomyOf(await resolveTypeId(tx, event.eventType));
+  const { sheetVersion, ...rest } = shared;
+  const period = shared.declaredPeriod;
+  const requestedTypes = taxonomy.map(({ id }) => ({ id, period, sheetVersion }));
+  return checkEventParts(event, 1, { ...rest, taxonomy, requestedTypes });
 }
 
 /** A date that the checks accepted, as `events` stores it (CL-IMP-09). */
@@ -302,12 +298,109 @@ function correctedSource(source: CheckedSource): CorrectedSource {
   return { url, cleanedUrl, outlet: outlet ?? null, title: title ?? null, publication };
 }
 
+/** A source that the correction leaves as it is, as stored (CL-IMP-25). */
+function storedSource(source: HistoricalEvent['sources'][number]): CorrectedSource {
+  const { url, cleanedUrl, outlet, title, publicationDate } = source;
+  return { url, cleanedUrl, outlet, title, publication: publicationDate };
+}
+
+/** -1, 0 or 1 as the first value comes before, with or after the second. */
+function compare(left: number | string, right: number | string): number {
+  return Number(left > right) - Number(left < right);
+}
+
 /**
- * The correction of the historical event `event` that `events.applyCorrection` takes,
- * once the event it would leave passes the import's checks of IMP-11 to IMP-14 against
- * the player's NBA career up to the owner's day (IMP-32, CL-IMP-31), or every check it
- * fails, with the import's code: its typed dates read in their zones, and its sources
- * trimmed, with their cleaned links, oldest first (CL-IMP-14, CL-IMP-16).
+ * Sources from the oldest, as an import keeps them (CL-IMP-16): by calendar date, then,
+ * on one date, a source with a time before one without, and sources with a time by their
+ * instants; the sort keeps full ties in their order.
+ */
+function byAge(left: CorrectedSource, right: CorrectedSource): number {
+  const byDate = compare(left.publication.on, right.publication.on);
+  return byDate === 0
+    ? compare(left.publication.at ?? Infinity, right.publication.at ?? Infinity)
+    : byDate;
+}
+
+/**
+ * Every source of a correction that passes, oldest first (CL-IMP-16): one that the
+ * correction leaves as it is, as stored, even when a check drops it now, since that drop
+ * is the stored event's; an added or changed one as the checks keep it, with its cleaned
+ * link (CL-IMP-14, CL-IMP-25).
+ */
+function correctionSources(
+  event: HistoricalEvent,
+  corrected: ResearchEvent,
+  after: EventPartChecks,
+): readonly CorrectedSource[] {
+  const listed = unchangedSources(event.sources, corrected).flatMap((match, index) =>
+    match === undefined
+      ? after.keptSources
+          .filter(({ position }) => position === index + 1)
+          .map((kept) => correctedSource(kept))
+      : [storedSource(match.source)],
+  );
+  return listed.toSorted(byAge);
+}
+
+/** Whether a text given is the stored one once trimmed, none and an empty text alike (CL-IMP-26). */
+function isSameText(given: string | null, stored: string | null): boolean {
+  return (given?.trim() ?? '') === (stored ?? '');
+}
+
+/** The description and the unverified note of a correction, each unless it is the stored one once trimmed. */
+function changedTexts(
+  event: HistoricalEvent,
+  texts: Readonly<{
+    description: HistoricalCorrection['description'];
+    unverifiedNote: HistoricalCorrection['unverifiedNote'];
+  }>,
+): Pick<EventCorrection, 'description' | 'unverifiedNote'> {
+  const { description, unverifiedNote } = texts;
+  return {
+    ...(description !== undefined &&
+      !isSameText(description, event.description) && { description }),
+    ...(unverifiedNote !== undefined &&
+      !isSameText(unverifiedNote, event.unverifiedNote) && { unverifiedNote }),
+  };
+}
+
+/**
+ * The correction that `events.applyCorrection` takes once it passes the checks: its typed
+ * public date as read, its sources as `correctionSources` gives them, and none of the
+ * fields given with their stored values, a type equal to the stored one and a description
+ * or an unverified note equal to it once trimmed, so that the checks of an event's
+ * creation (DSN-20, DSN-21) refuse no value that the owner left as it was.
+ */
+function passingCorrection(
+  event: HistoricalEvent,
+  correction: HistoricalCorrection,
+  checked: Readonly<{ corrected: ResearchEvent; after: EventPartChecks }>,
+): EventCorrection {
+  const { publicDate, sources, eventTypeId, description, unverifiedNote, ...plain } = correction;
+  const { corrected, after } = checked;
+  const typed = publicDate === undefined ? undefined : corrected.publicDate;
+  return {
+    ...plain,
+    ...(eventTypeId !== undefined && eventTypeId !== event.eventTypeId && { eventTypeId }),
+    ...changedTexts(event, { description, unverifiedNote }),
+    ...(typed?.ok === true && { publicDate: publicDateOf(typed.date) }),
+    ...(sources !== undefined && { sources: correctionSources(event, corrected, after) }),
+  };
+}
+
+/**
+ * The correction of the historical event `event` that `events.applyCorrection` takes, or
+ * the checks that it fails, with the import's codes (IMP-11 to IMP-14, IMP-32, CL-IMP-31).
+ * Read causally, by the coordinator decision of 2 December on IMP-32: the checks run
+ * against the player's NBA career up to the owner's day on the stored event and on the
+ * event that the correction would leave, each with its own type, and the correction is
+ * refused for each problem that it causes itself. A value that it changes is checked like
+ * a new one, so every problem of a changed type (which must be validated), public date or
+ * description, or of an added or changed source, refuses it; a problem that the stored
+ * event already has on a value that it leaves as it is refuses nothing, such as a type
+ * withdrawn since the import or a stored source on a domain disallowed since. Its typed
+ * dates are read in their zones, and its sources come trimmed, with their cleaned links,
+ * oldest first (CL-IMP-14, CL-IMP-16).
  */
 export async function checkedCorrection(
   tx: Transaction,
@@ -315,26 +408,19 @@ export async function checkedCorrection(
   correction: HistoricalCorrection,
 ): Promise<Result<EventCorrection, FailedChecks>> {
   const params = await getParams(tx);
-  const corrected = correctedEvent(event, correction, params.get('display.timeZone'));
-  const eventType = correction.eventTypeId ?? event.eventTypeId;
-  const context = await checkContext(tx, event, { eventType, params });
-  const { maxSourcesPerEvent } = context;
-  const others: readonly CorrectionProblem[] =
-    corrected.sources.length > maxSourcesPerEvent
-      ? [{ kind: 'too_many_sources', maxSourcesPerEvent }]
-      : [];
-  const results = checkEvents([corrected], context).map((check) => verdict(check, others));
-  const problems = results.flatMap((result) => (result.ok ? [] : result.error));
-  const [accepted] = results.flatMap((result) => (result.ok ? [result.value] : []));
-  if (accepted === undefined) {
-    return err({ kind: 'failed_checks', problems });
-  }
-  const { publicDate, sources, ...plain } = correction;
-  return ok({
-    ...plain,
-    ...(publicDate !== undefined && { publicDate: publicDateOf(accepted.publicDate) }),
-    ...(sources !== undefined && {
-      sources: accepted.sources.map((kept) => correctedSource(kept)),
-    }),
+  const ownerZone = params.get('display.timeZone');
+  const shared = await sharedContext(tx, event, params);
+  const stored = correctedEvent(event, { expectedVersion: correction.expectedVersion }, ownerZone);
+  const corrected = correctedEvent(event, correction, ownerZone);
+  const after = await partChecks(tx, corrected, shared);
+  const problems = correctionCauses({
+    stored: event,
+    corrected,
+    before: await partChecks(tx, stored, shared),
+    after,
+    maxSourcesPerEvent: shared.maxSourcesPerEvent,
   });
+  return problems.length > 0
+    ? err({ kind: 'failed_checks', problems })
+    : ok(passingCorrection(event, correction, { corrected, after }));
 }

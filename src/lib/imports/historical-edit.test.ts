@@ -6,6 +6,7 @@ import {
   eventCorrections,
   events,
   eventSources,
+  eventTypes,
   journalEntries,
   parameterOverrides,
   recalculationJobs,
@@ -78,7 +79,7 @@ async function load() {
   };
 }
 
-describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   type Changes = Omit<HistoricalCorrection, 'expectedVersion'>;
 
   let db: Database;
@@ -353,6 +354,35 @@ describe('historical corrections and deletions', { timeout: DATABASE_TEST_TIMEOU
       expect(outcome).toMatchObject({ ok: true, value: { changed: [] } });
       expect(await jobs()).toStrictEqual([]);
       expect(await journaled()).toStrictEqual([]);
+    });
+
+    it('[IMP-32] [IMP-11] corrects the confidence of an event whose type was withdrawn since, then journals it and recalculates the player', async () => {
+      await db
+        .update(eventTypes)
+        .set({
+          status: 'withdrawn',
+          withdrawalReasonKind: 'entered',
+          withdrawalReason: 'Too rare.',
+        })
+        .where(eq(eventTypes.id, MEDIA_STORM));
+
+      const outcome = await correct(historical, { researchConfidence: 'low' });
+
+      expect(outcome).toMatchObject({ ok: true, value: { changed: ['research_confidence'] } });
+      expect({ jobs: await jobs(), journal: await journaled() }).toStrictEqual({
+        jobs: [jobOf(playerId, [MEDIA_STORM])],
+        journal: [{ messageKey: 'historical_event_corrected', playerEventId: historical.id }],
+      });
+      // The stored type and description given back are no change.
+      const again = await correct(
+        { ...historical, rowVersion: historical.rowVersion + 1 },
+        {
+          researchConfidence: 'medium',
+          eventTypeId: MEDIA_STORM,
+          description: ` ${historical.description} `,
+        },
+      );
+      expect(again).toMatchObject({ ok: true, value: { changed: ['research_confidence'] } });
     });
 
     it('[IMP-32] [CL-IHM-18] refuses a stale version, a player change, a missing event and a detected one', async () => {

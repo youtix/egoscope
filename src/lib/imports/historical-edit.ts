@@ -123,10 +123,14 @@ async function followCorrection(
  * Corrects event `eventId` in the caller's transaction `tx`, if its version is still the
  * one the screen showed (CL-IHM-18). A historical event takes a validated type, a public
  * date and time, a description, sources (at least one), its context, its research
- * confidence and its unverified note, once the event it would leave passes the import's
- * checks of IMP-11 to IMP-14 against the player's NBA career up to the day of the
- * correction: a correction that would make the import refuse or ignore it, or drop one of
- * its sources, is refused with the import's codes (IMP-32, CL-IMP-31). A typed time,
+ * confidence and its unverified note. The import's checks of IMP-11 to IMP-14 run against
+ * the player's NBA career up to the day of the correction, read causally by the
+ * coordinator decision of 2 December on IMP-32: a correction that itself makes the import
+ * refuse or ignore the event, or drop one of its sources, is refused with the import's
+ * codes (IMP-32, CL-IMP-31), every problem of a value that it changes counting, while a
+ * problem that the stored event already has on a value that it leaves as it is, such as a
+ * type withdrawn since the import, does not; a field given with its stored value is no
+ * change, and is not checked again as a new value would be. A typed time,
  * 00:00 included, is read in its zone, the owner's by default. A calendar-derived event
  * takes its two context indications alone (ADR 0015, CL-IHM-21); a detected event is
  * `detection`'s. `events.applyCorrection` writes the change, traced with its date and
