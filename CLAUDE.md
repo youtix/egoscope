@@ -122,11 +122,12 @@ gives no difference.
 ## Design system
 
 - Screens are built from `@/lib/ui` (decision record 0029), never from raw `<button>`, `<input>`,
-  `<select>`, `<textarea>` or `<dialog>` elements, nor from another component library. Colors are
-  the tokens of `src/app/globals.css` (`bg-canvas`, `text-ink`, `text-ink-muted`, `bg-accent`…):
-  Tailwind's palette is removed, and no screen writes a `dark:` variant, since the tokens follow
-  the phone's theme. Targets are at least `min-h-touch`; no text is truncated (`truncate`,
-  `line-clamp`) and labels wrap (IHM-60, IHM-61).
+  `<select>`, `<textarea>`, `<dialog>`, `<form>`, `<details>` or `<summary>` elements, which lint
+  refuses outside `src/lib/ui/`, nor from another component library. Colors are the tokens of
+  `src/app/globals.css` (`bg-canvas`, `text-ink`, `text-ink-muted`, `bg-accent`…): Tailwind's
+  palette is removed, and no screen writes a `dark:` variant, since the tokens follow the phone's
+  theme. Targets are at least `min-h-touch`; no text is truncated (`truncate`, `line-clamp`) and
+  labels wrap (IHM-60, IHM-61).
 - A form is a `Form` around `FormField`s, wired to a Server Action through `useActionState`: it
   shows the errors in its summary and beside each field, keeps the owner's input when the action
   refuses it, and its submit `Button` waits while the action runs. A confirmation is a

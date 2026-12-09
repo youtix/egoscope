@@ -1057,6 +1057,17 @@ const composed = defineConfig(
     },
   },
   {
+    // A screen is built from the components of @/lib/ui, which alone write the native
+    // elements that they replace (decision record 0029, CLAUDE.md "Design system";
+    // scripts/eslint-raw-elements.ts).
+    name: 'egoscope/design-system',
+    files: ['src/**/*.tsx'],
+    ignores: ['src/lib/ui/**'],
+    rules: {
+      'egoscope/no-raw-elements': 'error',
+    },
+  },
+  {
     name: 'egoscope/next-default-exports',
     files: NEXT_DEFAULT_EXPORT_FILES,
     rules: {
