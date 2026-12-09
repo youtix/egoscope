@@ -78,7 +78,7 @@ describe(
     }
 
     /** A request to do of a new player, created on 2 November with `types`. */
-    async function requestOf(source: string, types: readonly TypePeriod[]) {
+    async function requestOf(source: 'p01' | 'p02', types: readonly TypePeriod[]) {
       const player = await insertPlayer(db, { source });
       const overrides = { createdAt: new Date(CREATED_AT) };
       return insertRequest(db, { playerId: player.id, types, overrides });
