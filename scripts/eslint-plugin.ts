@@ -20,6 +20,9 @@
  * - `hermetic-test-routes`, in eslint-hermetic-routes.ts: a route under /api/test/
  *   whose handler does not start as /api/test/ping does, waiting for the request,
  *   then answering only in the hermetic mode.
+ * - `no-raw-elements`, in eslint-raw-elements.ts: a native element that a component of
+ *   `@/lib/ui` replaces, and the import of `next/form`, outside `src/lib/ui/` (CLAUDE.md,
+ *   "Design system").
  */
 import { AST_NODE_TYPES, AST_TOKEN_TYPES, ASTUtils, ESLintUtils } from '@typescript-eslint/utils';
 import ts from 'typescript';
@@ -27,6 +30,7 @@ import ts from 'typescript';
 import { noAdHocFormat } from './eslint-format-rule';
 import { hermeticTestRoutes } from './eslint-hermetic-routes';
 import { layerImports, lotBoundary, moduleOrder } from './eslint-module-order';
+import { noRawElements } from './eslint-raw-elements';
 import { noAmbientTime, noDefaultLocale, noLocalTime } from './eslint-time-rules';
 import { destructured, withoutTypes } from './vitest-holders';
 import { contextPart, vitestNames } from './vitest-names';
@@ -389,6 +393,7 @@ const rules = {
   'no-coverage-hints': noCoverageHints,
   'no-default-locale': noDefaultLocale,
   'no-local-time': noLocalTime,
+  'no-raw-elements': noRawElements,
   'no-skipped-tests': noSkippedTests,
   'no-tool-pragmas': noToolPragmas,
 };

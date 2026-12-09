@@ -16,7 +16,7 @@
  *   and the rules of the `egoscope` plugin that have no file of their own;
  * - scripts/vitest-names.test.ts, vitest-holders.test.ts, eslint-time-rules.test.ts,
  *   eslint-format-rule.test.ts, eslint-module-order.test.ts and
- *   eslint-hermetic-routes.test.ts: the plugin's rules of the files that they test.
+ *   eslint-hermetic-routes.test.ts and eslint-raw-elements.test.ts: the plugin's rules of the files that they test.
  * typescript-estree's automatic single-run mode is off: under CI=true it would
  * reuse an isolated program across the many lints of one probe path.
  * The TypeScript program of the probe project holds the probe files, the caller's own files
@@ -82,6 +82,7 @@ const PROBE_FILES: readonly string[] = [
   'src/app/players/[playerId]/page.tsx',
   'src/app/players/page.tsx',
   'src/app/probe/helper.ts',
+  'src/app/probe/probe-view.test.tsx',
   'src/app/probe/probe-view.tsx',
   'src/app/probe/route.ts',
   'src/lib/Bad_Module/probe.ts',
@@ -100,6 +101,7 @@ const PROBE_FILES: readonly string[] = [
   'src/lib/log/probe.ts',
   'src/lib/log/sinks/probe.ts',
   'src/lib/probe/BadName.ts',
+  'src/lib/probe/probe-view.tsx',
   'src/lib/probe/probe.test.ts',
   'src/lib/probe/probe.ts',
   'src/lib/probe/use-probe.ts',
@@ -111,6 +113,8 @@ const PROBE_FILES: readonly string[] = [
   'src/lib/stats-engine/probe.ts',
   'src/lib/stats-engine/view-probe.tsx',
   'src/lib/time/probe.ts',
+  'src/lib/ui/figures/probe-view.tsx',
+  'src/lib/ui/probe-view.tsx',
 ];
 
 // Two modules that import each other: a cycle needs real files.
@@ -207,8 +211,8 @@ export const PROBE_TIMEOUT_MS = 120_000;
 
 /**
  * Creates a temporary probe project and its linter. `ownFiles` are the other paths that the
- * caller lints with `eslint` itself, files of the copied `src/` or files that it writes
- * before its first lint: the program holds them beside the probe files.
+ * caller lints, with `lint` or with `eslint` itself, files of the copied `src/` or files that
+ * it writes before its first lint: the program holds them beside the probe files.
  */
 export function createProbes(ownFiles: readonly string[] = []): Probes {
   const project = createProbeProject(ownFiles);
