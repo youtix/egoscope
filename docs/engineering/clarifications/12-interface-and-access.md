@@ -236,6 +236,47 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Why:** the first label is where the owner meets a term on a screen, so one tap there gives its definition, as IHM-15 asks, while a tap target on every occurrence, inside sentences and values too, would clutter the screens; Help keeps every definition at hand.
 - **Owner review:** yes — on each screen, only the first label of each glossary term opens its definition; its other occurrences and the terms inside sentences, values, notices and Telegram texts stay plain, and Help lists every definition.
 
+## CL-IHM-27 — The closed and canceled alert sheets
+
+- **Affects:** IHM-33; CL-IHM-22
+- **Problem:** IHM-33 orders the open sheets but not the closed and canceled sections.
+- **Ruling:**
+  - Both list the most recently produced sheet first (`produced_at`, which the index `alert_sheets_status_idx` `(status, produced_at)` serves); ties go by sheet number, the highest first. CL-IHM-22 does not change.
+  - Not in the code on `main`: AT-alert-queries (issue #133) builds it.
+- **Why:** the owner looks back from the latest sheet, as CL-IHM-22 orders the open sheets without a known game.
+- **Owner review:** no
+
+## CL-IHM-28 — The guide's step on event types
+
+- **Affects:** IHM-53; CL-BKT-03
+- **Problem:** the step "Validate at least one event type" of the start guide (IHM-53) does not say which validated types check it.
+- **Ruling:**
+  - The step is checked by a validated research type only, as CL-BKT-03 reads "validated type" for the request; a validated calendar-derived type does not check it.
+  - Not in the code on `main`: UI-home-guide (issue #182) builds it.
+- **Why:** the guide leads to the first backtest, which only a research type opens.
+- **Owner review:** no
+
+## CL-IHM-29 — Logging out offline
+
+- **Affects:** IHM-08, IHM-58
+- **Problem:** IHM-08 offers logging out on this device and on every device, without saying what the button does offline.
+- **Ruling:**
+  - Logging out, on this device and on every device, is disabled offline and says why, like every action that needs the server (IHM-58).
+  - Not in the code on `main`: UI-settings-account (issue #183) builds it.
+- **Why:** ending a session is the server's act, and clearing the device alone would leave the session open behind a screen that says otherwise.
+- **Owner review:** no
+
+## CL-IHM-30 — The players list as built
+
+- **Affects:** IHM-21, JOU-28; CL-JOU-14, CL-STA-20
+- **Problem:** the specs do not say which part of the backtest status, the current team and the next game the players list shows when the player page shows them in full.
+- **Ruling:**
+  - In the list, a backtest status "to do" shows without its deadline, since the next game has its own column, and "imported" shows the owner's day (`display.timeZone`) of the player's latest import, without the covered types; both are shown in full on the player page (CL-JOU-14).
+  - A current team that the latest stored season no longer lists shows "Without team".
+  - While the day's schedule is not read (`schedule_not_read`), a row shows "No game scheduled" with no reason.
+- **Why:** the list keeps one line per fact and leaves the detail to the player page; a team that no stored season lists plays no more, and a schedule not read yet gives no reason to state.
+- **Owner review:** no
+
 ## Passed to the glossary
 
 - Navigation labels, screen titles, banners, empty states and the short notice « Mesure du passé, hypothèse non démontrée, aucune recommandation de pari ».

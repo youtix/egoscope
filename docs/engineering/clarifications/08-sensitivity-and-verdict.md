@@ -131,7 +131,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 
 - **Affects:** SEN-17, SEN-27, SEN-44, SEN-45, IMP-32, DET-48, « Cas limites » (correction de la date)
 - **Problem:** decisions "survive recalculations and parameter changes", but nothing says what happens when the case's measured game changes.
-- **Ruling:** A manual decision belongs to the measured game it was made on. When the case's measured game changes — a corrected date, an older source, a dating mark lifted or a reference date advanced (lot 2), a new derivation — the decision stops applying, stays in the case history, and the case gets the review flag "manual decision to review: the measured game changed", shown on the case and in the to-do list (the SEN-16 mechanism). The owner decides again on the new game. The flag is raised as soon as the case's game differs from the game of its latest decision. The manual decisions of a case are ordered by their recording, their id, everywhere: its latest decision is the one recorded last, and `decided_at` is what the owner reads. Not in the code on `main`: the engine's `latestDecision` and the case detail's loader of `sensitivity` (`case-detail.ts`) still order them by `decided_at`, then id, until their follow-up. A recalculation or a parameter change that keeps the measured game keeps the decision (SEN-17). A decision rules only a measured or excluded case, the states SEN-17 decides on: a case awaiting its game or not measurable at the decision's game keeps its state, and the decision applies again once the case is measured or excluded there.
+- **Ruling:** A manual decision belongs to the measured game it was made on. When the case's measured game changes — a corrected date, an older source, a dating mark lifted or a reference date advanced (lot 2), a new derivation — the decision stops applying, stays in the case history, and the case gets the review flag "manual decision to review: the measured game changed", shown on the case and in the to-do list (the SEN-16 mechanism). The owner decides again on the new game. The flag is raised as soon as the case's game differs from the game of its latest decision. The manual decisions of a case are ordered by their recording, their id, everywhere: its latest decision is the one recorded last, and `decided_at` is what the owner reads. A recalculation or a parameter change that keeps the measured game keeps the decision (SEN-17). A decision rules only a measured or excluded case, the states SEN-17 decides on: a case awaiting its game or not measurable at the decision's game keeps its state, and the decision applies again once the case is measured or excluded there.
 - **Why:** a decision about one game's context says nothing about another game.
 - **Owner review:** yes — after a correction that changes the measured game, an earlier exclusion or reinstatement stops applying until the owner confirms it again.
 
@@ -303,6 +303,17 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - The events of proposed and rejected types still form cases (SEN-05, CL-SEN-06); they mark no other case.
 - **Why:** a type that does not serve the calculation (TAX-11) must not change a validated type's profile; a withdrawn type's archived profile is still recalculated (SEN-19), and the validated types on its game are as much a confounder there as anywhere.
 - **Owner review:** yes — the case of a withdrawn, proposed or rejected type co-occurs with the validated types' cases on its game but marks none of them, so with the co-occurrence criterion on an archived profile loses its cases that share a game with a validated type, while two withdrawn types on one game do not co-occur.
+
+## CL-SEN-30 — An incomplete profile
+
+- **Affects:** SEN-46, BKT-06, IHM-23; CL-SEN-13
+- **Problem:** SEN-46 gives a profile one mention, "incomplete profile", without saying which gaps of the player's backtests it covers.
+- **Ruling:** as built:
+  - "Incomplete profile" (SEN-46) covers every gap that BKT-06 names: a type that the import left out, an answer cut in mid-career, and a part removed by a reduction. A hole before a covered period, and a type covered only under sheet versions older than its latest broadening (TAX-24, CL-BKT-05), make it incomplete too; the days gone by since the end of the last planned period are no gap (BKT-09).
+  - It is read from the player's requests and their types (`requestsOfPlayer` and `get` of `@/lib/backtests`): whether a type was requested, and the end of its period. The code is `src/app/(app)/players/[playerId]/planned-ends.ts` and `line-warnings.ts`.
+  - One limit: no request stores the day of its last update, so a period updated after its creation and then reduced to a season end between the creation and the update counts only up to that season end.
+- **Why:** BKT-06 names the gaps, and SEN-46 gives them one mention.
+- **Owner review:** no
 
 ## Passed to the glossary
 
