@@ -51,7 +51,13 @@ export type {
   SubstantiveChangeScope,
 } from './modify';
 
-// criterion-switch.ts: setSwitchedOffCriterion
+// criterion-switch.ts
+export { setSwitchedOffCriterion } from './criterion-switch';
+export type {
+  CriterionSwitch,
+  CriterionSwitched,
+  CriterionSwitchRefusal,
+} from './criterion-switch';
 
 // merge.ts: merge
 
