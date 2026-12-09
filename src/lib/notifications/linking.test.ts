@@ -396,7 +396,7 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await link()).toMatchObject([{ status: 'linked', chatId: NEW_PHONE.id }]);
     });
 
-    it('[TEL-29] [TEL-31] links until the code expires, and refuses it from its expiry on', async () => {
+    it('[TEL-29] [TEL-31] [CA-TEL-12] links until the code expires, and refuses it from its expiry on', async () => {
       fake.deliver(OWNER, '/start');
       const { code } = await start();
       setClock(NOW + VALIDITY_MS);

@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 
-import { asc } from 'drizzle-orm';
+import { asc, like } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -8,6 +8,7 @@ import {
   notificationDailyCounts,
   notificationMessages,
   parameterOverrides,
+  quotaUsage,
   telegramLinks,
 } from '@/lib/db';
 import { createFakeTelegram } from '@/lib/telegram';
@@ -34,9 +35,12 @@ const HOUR_MS = 60 * MINUTE_MS;
 const CALL_BUDGET_MS = 86_400_000;
 const SECRET_KEY = randomBytes(32);
 const APP_BASE_URL = 'https://egoscope.example.test';
-// A delay just past the second that the notice waits for at most.
-const PAST_THE_WAIT_MS = 1500;
+// A delay well past the second that the notice waits for at most, so that a slow runner,
+// whose clock moves on between the refusal and the notice, never brings it within that second.
+const PAST_THE_WAIT_MS = 5000;
 const DAILY_CAP = 3;
+// The one limit of Telegram that the owner enters, one fixed window a second (telegram sheet).
+const TELEGRAM_LIMIT = 'quotas.telegram.messagesPerSecond';
 // A zone fourteen hours ahead of UTC, where the owner's day is another one than UTC's.
 const AHEAD_ZONE = 'Pacific/Kiritimati';
 const OWNER: Chat = { id: 700_000_101, type: 'private' };
@@ -105,6 +109,15 @@ describe('the messages of the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_M
         sentCount: notificationDailyCounts.sentCount,
       })
       .from(notificationDailyCounts);
+  const telegramUsage = async () =>
+    db
+      .select({
+        limitKey: quotaUsage.limitKey,
+        periodStartAt: quotaUsage.periodStartAt,
+        used: quotaUsage.used,
+      })
+      .from(quotaUsage)
+      .where(like(quotaUsage.limitKey, 'quotas.telegram.%'));
   const link = async () => db.select().from(telegramLinks);
   const messageRows = async () =>
     db.select().from(notificationMessages).orderBy(asc(notificationMessages.id));
@@ -314,29 +327,40 @@ describe('the messages of the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_M
 
     it.each([
       {
-        title: 'below the daily cap, sends the notice and counts it',
+        title:
+          'below the daily cap, sends the notice and counts it, toward the quota of Telegram too',
         sentCount: DAILY_CAP - 1,
         status: 'sent',
         oldChatMessages: 2,
+        telegramMessages: 3,
       },
       {
-        title: 'at the daily cap, discards the notice unsent and uncounted',
+        title:
+          'at the daily cap, discards the notice unsent and uncounted, at no cost to the quota of Telegram',
         sentCount: DAILY_CAP,
         status: 'discarded',
         oldChatMessages: 1,
+        telegramMessages: 2,
       },
-    ] as const)('[TEL-22] [CL-TEL-07] $title', async ({ sentCount, status, oldChatMessages }) => {
-      await setParam('notifications.dailyCap', DAILY_CAP);
-      await db.insert(notificationDailyCounts).values({ capDay: '2026-11-21', sentCount });
-      await linkChat(OWNER);
+    ] as const)(
+      '[TEL-22] [TRV-03] [CL-TEL-07] $title',
+      async ({ sentCount, status, oldChatMessages, telegramMessages }) => {
+        await setParam('notifications.dailyCap', DAILY_CAP);
+        await db.insert(notificationDailyCounts).values({ capDay: '2026-11-21', sentCount });
+        await linkChat(OWNER);
 
-      await linkChat(NEW_PHONE);
+        await linkChat(NEW_PHONE);
 
-      const discardReason = status === 'sent' ? null : 'daily_cap';
-      expect(await notices()).toMatchObject([{ status, discardReason }]);
-      expect(fake.inbox(OWNER.id)).toHaveLength(oldChatMessages);
-      expect(firstLines(fake.inbox(NEW_PHONE.id))).toStrictEqual([CONFIRMATION[0]]);
-      expect(await dailyCounts()).toStrictEqual([{ capDay: '2026-11-21', sentCount: DAILY_CAP }]);
-    });
+        const discardReason = status === 'sent' ? null : 'daily_cap';
+        expect(await notices()).toMatchObject([{ status, discardReason }]);
+        expect(fake.inbox(OWNER.id)).toHaveLength(oldChatMessages);
+        expect(firstLines(fake.inbox(NEW_PHONE.id))).toStrictEqual([CONFIRMATION[0]]);
+        expect(await dailyCounts()).toStrictEqual([{ capDay: '2026-11-21', sentCount: DAILY_CAP }]);
+        // Every call of the test falls in the second of NOW, the one window of the limit.
+        expect(await telegramUsage()).toStrictEqual([
+          { limitKey: TELEGRAM_LIMIT, periodStartAt: new Date(NOW), used: telegramMessages },
+        ]);
+      },
+    );
   });
 });

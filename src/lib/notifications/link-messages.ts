@@ -77,19 +77,22 @@ export async function sendConfirmation(
     telegramMessageId: sent.value.messageId,
   } as const;
   const toSend = and(eq(notificationMessages.id, id), eq(notificationMessages.status, 'to_send'));
+  // The link row first, then the message, the order of every change of the link (`unlink`).
   await db.transaction(async (tx) => {
-    await tx.update(notificationMessages).set(delivery).where(toSend);
     await tx
       .update(telegramLinks)
       .set({ lastSuccessfulSendAt: sentAt })
       .where(eq(telegramLinks.chatId, chat));
+    await tx.update(notificationMessages).set(delivery).where(toSend);
   });
 }
 
 /**
  * Holds the owner's day of `at` in `notification_daily_counts`, its row created when missing,
  * until the transaction ends (notifications domain model §1.6), and says what the daily cap
- * makes of the notice (CL-TEL-07).
+ * makes of the notice (CL-TEL-07). Whether the day has its cap message changes nothing: the
+ * cap message never takes the place of a notice to a chat that is no longer linked, so a
+ * notice at the cap is discarded either way.
  */
 async function capOfDay(tx: Transaction, at: EpochMs, zone: string) {
   const capDay = userDay(at, zone);
@@ -101,13 +104,8 @@ async function capOfDay(tx: Transaction, at: EpochMs, zone: string) {
       set: { sentCount: sql`${notificationDailyCounts.sentCount}` },
     })
     .returning({ sentCount: notificationDailyCounts.sentCount });
-  const capMessage = and(
-    eq(notificationMessages.kind, 'daily_cap_reached'),
-    eq(notificationMessages.capDay, capDay),
-  );
-  const hasCapMessage = (await tx.$count(notificationMessages, capMessage)) > 0;
   const dailyCap = await getParam(tx, 'notifications.dailyCap');
-  const cap = { sentCount: day?.sentCount ?? 0, capMessageExists: hasCapMessage };
+  const cap = { sentCount: day?.sentCount ?? 0, capMessageExists: true };
   return { capDay, decision: capDecision(NOTICE, cap, dailyCap) };
 }
 
