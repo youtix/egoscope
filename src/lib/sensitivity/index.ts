@@ -39,6 +39,12 @@ export type {
 
 // full-recalculation.ts: requestFullRecalculation
 
+// co-occurrence.ts: coOccurringTypeIds
+export { coOccurringTypeIds } from './co-occurrence';
+
+// engine-params.ts: paramsInForce
+export { paramsInForce } from './engine-params';
+
 // manual-decisions.ts: excludeCase, reinstateCase, acknowledgeReviewFlag
 export { acknowledgeReviewFlag, excludeCase, reinstateCase } from './manual-decisions';
 export type {

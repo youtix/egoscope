@@ -15,7 +15,7 @@ import type {
   verdictHistoryEntries,
 } from '@/lib/db';
 import type { Result } from '@/lib/result';
-import type { CaseId } from '@/lib/stats-engine';
+import type { CaseId, PlayerEventId } from '@/lib/stats-engine';
 
 export type CaseRow = typeof cases.$inferSelect;
 export type NewCaseRow = typeof cases.$inferInsert;
@@ -38,14 +38,24 @@ export type NewRecalculationJobRow = typeof recalculationJobs.$inferInsert;
 export type ProfileValueVersionRow = typeof profileValueVersions.$inferSelect;
 export type NewProfileValueVersionRow = typeof profileValueVersions.$inferInsert;
 
-/** A case that a regrouping emptied, and the case that its events joined. */
-export type Regrouping = Readonly<{ emptiedCaseId: CaseId; survivingCaseId: CaseId }>;
+/**
+ * A case that a regrouping emptied, the events that it held before the write, in their order
+ * of recording (`created_at`, then identifier), and the case that the first of them joined,
+ * whatever its origin. The events may have gone to several cases: a reaction reads each one's
+ * origin and present case in its transaction, where the moves of the write are visible.
+ */
+export type Regrouping = Readonly<{
+  emptiedCaseId: CaseId;
+  emptiedEventIds: readonly PlayerEventId[];
+  survivingCaseId: CaseId;
+}>;
 
 /**
  * The regrouping reactions of the module map (section 1.10), which
  * `sensitivity.processRecalculationJobs(ctx, reactions)` calls in its transaction before it
  * deletes a case that a regrouping emptied, while that case and its gap are still readable
- * (CL-SUI-16). A Lot 1 build passes the empty list, which does nothing; a failure rolls the
+ * (CL-SUI-16), with the case that its earliest-recorded event joined and the events that it
+ * held. A Lot 1 build passes the empty list, which does nothing; a failure rolls the
  * regrouping back.
  */
 export type RegroupingReactions<E = never> = (

@@ -38,7 +38,7 @@ const SOURCE_URL = 'https://news.example.com/2024/11/11/storm';
 const ANY_ID: unknown = expect.any(Number);
 const ANY_DAY: unknown = expect.any(String);
 /** The one read of the co-occurring types, which `getCase` sends for a case that has a game. */
-const CO_OCCURRENCE_READ = 'select distinct "cases"."event_type_id" from "cases" ';
+const CO_OCCURRENCE_READ = 'select "cases"."id", "other_case"."event_type_id" from "cases" ';
 
 /** `value`, which the test expects to be there. */
 function present<T>(value: T | undefined): T {
