@@ -37,7 +37,7 @@ export function instanceKey({
 
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
-const INSTANCE_ANSWERS = {
+const INSTANCE_SCHEMAS = {
   'own-bereavement-request-to-do': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({
@@ -68,11 +68,18 @@ const INSTANCE_ANSWERS = {
   }),
 };
 
+// What each per-caller scenario answers, by name, and the schema of each answer as a plain
+// reader of that answer, so that a name chosen at run time gives its own answer's type.
+type Answers = {
+  [Name in keyof typeof INSTANCE_SCHEMAS]: z.output<(typeof INSTANCE_SCHEMAS)[Name]>;
+};
+const INSTANCE_ANSWERS: { [Name in keyof Answers]: z.ZodType<Answers[Name]> } = INSTANCE_SCHEMAS;
+
 /** The name of a per-caller scenario. */
-export type InstanceName = keyof typeof INSTANCE_ANSWERS;
+export type InstanceName = keyof Answers;
 
 /** What the per-caller scenario `Name` answers. */
-export type InstanceAnswer<Name extends InstanceName> = z.output<(typeof INSTANCE_ANSWERS)[Name]>;
+export type InstanceAnswer<Name extends InstanceName> = Answers[Name];
 
 // What the seed answers a seed under a key.
 const SEEDED = z.strictObject({
@@ -80,11 +87,6 @@ const SEEDED = z.strictObject({
   instance: z.string(),
   written: z.record(z.string(), z.unknown()),
 });
-
-/** `value` as `schema` reads it, which throws when it does not hold. */
-function parseAnswer<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> {
-  return schema.parse(value);
-}
 
 /**
  * Seeds the instance `key` of the per-caller scenario `name` through `request`, on the
@@ -104,5 +106,5 @@ export async function seedInstance<Name extends InstanceName>(
   const seeded = SEEDED.parse(await response.json());
   expect(seeded.instance).toBe(key);
   expect(seeded.applied).toStrictEqual([name]);
-  return parseAnswer(INSTANCE_ANSWERS[name], seeded.written[name]);
+  return INSTANCE_ANSWERS[name].parse(seeded.written[name]);
 }
