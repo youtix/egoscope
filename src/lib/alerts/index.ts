@@ -26,5 +26,19 @@ export type {
 // update.ts: addSource, onEventDismissed, onEventReinstated, onExpectedGameChanged, refreshExpectedGames, onContextCorrected, recordProfileChanges
 // membership.ts: onAttachmentCorrected, onCalendarEventDropped
 // close.ts: recordOutcomeChange, close
-// queries.ts: list, get, sheetOfEvent, openSheets, lateSheets
+// queries.ts: list, sheetOfEvent, openSheets, lateSheets
+export { lateSheets, list, openSheets, sheetOfEvent } from './queries';
+export type {
+  AlertHistory,
+  AlertSheetFilters,
+  AlertSheetLine,
+  OutcomeSummary,
+  SheetOfEvent,
+} from './queries';
+// sheet-detail.ts: get, the slot of queries.ts split for size
+export { get } from './sheet-detail';
+export type { AlertSheetDetail, SheetSection } from './sheet-detail';
+export type { SheetEventBlock, SheetOutcome } from './sheet-events';
+export type { RelatedSheet, SubjectNotice } from './sheet-context';
+export type { ExpectedGameEntry, SheetSnapshot } from './sheet-values';
 // erase.ts: eraseEventData, erasePlayerData, erasedWith
