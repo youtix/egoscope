@@ -11,7 +11,7 @@ import {
   updateVersioned,
 } from '@/lib/db';
 import { record } from '@/lib/journal';
-import { err, ok } from '@/lib/result';
+import { changedElsewhere, err, ok } from '@/lib/result';
 import { requestRecalculation } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
 
@@ -105,6 +105,8 @@ const FIRST_VERSION = 1;
  * The elements of TAX-01 that `sheet` leaves empty, in the order of the sheet: none for a
  * complete sheet (TAX-01, TAX-12). Validation, reactivation, merge and split check it
  * before any write, so that the row check of a validated type never answers for them.
+ * An empty element is null, as every writer of the sheet stores a blank text
+ * (`editProposal`, `sheetColumns`): pass the stored row or `sheetColumns`, never raw input.
  */
 export function missingSheetElements(sheet: CompleteSheetColumns): readonly SheetElement[] {
   return SHEET_ELEMENTS.filter((element) => sheet[element] === null);
@@ -204,17 +206,19 @@ async function applyValidation(tx: Transaction, type: EventTypeRow): Promise<Val
 /**
  * Validates the proposed type `typeId` in the caller's transaction `tx`, only if its
  * version is still `validation.expectedVersion`: the explicit act of the owner, the one
- * way a type becomes validated (TAX-12, TAX-20, D-12, CL-IHM-18). Refused, before any
- * write, when the type is gone or not proposed, when its sheet misses an element of
- * TAX-01, naming each one, and then when a point of its checklist (`checklistFor`) is not
- * among those the owner confirmed, naming each one; refused when its version moved on,
- * with the type as it now stands. A validation moves the type to validated with a dated
- * transition, creates version 1 of kind `validation` with the full content of the sheet
- * (the edits of the proposal made none, CL-TAX-06), erases its illustration sources
- * (CL-TAX-16), journals the owner's act, requests a full derivation, cause
- * `type_validated`, for every eligible player of a calendar-derived type (CL-TAX-19,
- * CL-TAX-20), and a full recalculation, cause `taxonomy_changed` (CL-SEN-17). The
- * supplementary requests that a research type calls for are the screen's, through
+ * way a type becomes validated (TAX-12, TAX-20, D-12, CL-IHM-18). Refused before any
+ * write, in this order: when the type is gone; when it is not proposed; when its version
+ * moved on, with the type as it now stands, so that the screen never reads a reason drawn
+ * from a sheet it did not show; when its sheet misses an element of TAX-01, naming each
+ * one; and when a point of its checklist (`checklistFor`) is not among those the owner
+ * confirmed, naming each one. The save itself is still refused, with the type as it now
+ * stands, when the version moves on between the read and the write. A validation moves
+ * the type to validated with a dated transition, creates version 1 of kind `validation`
+ * with the full content of the sheet (the edits of the proposal made none, CL-TAX-06),
+ * erases its illustration sources (CL-TAX-16), journals the owner's act, requests a full
+ * derivation, cause `type_validated`, for every eligible player of a calendar-derived type
+ * (CL-TAX-19, CL-TAX-20), and a full recalculation, cause `taxonomy_changed` (CL-SEN-17).
+ * The supplementary requests that a research type calls for are the screen's, through
  * `recordProposedSupplements` (TAX-20, CL-BKT-25).
  */
 export async function validate(
@@ -228,6 +232,9 @@ export async function validate(
   }
   if (before.status !== 'proposed') {
     return err({ kind: 'not_proposed', status: before.status });
+  }
+  if (before.rowVersion !== validation.expectedVersion) {
+    return err(changedElsewhere(before));
   }
   const refusal = refusalOf(before, validation.confirmed);
   if (refusal !== undefined) {
