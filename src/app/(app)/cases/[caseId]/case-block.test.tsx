@@ -395,9 +395,10 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const [game] = await db.select().from(games).where(eq(games.id, world.birthday.gameId));
     const { awayTeamId, season } = present(game);
     // His team at the game is the home team, from his team history: the away team is his opponent.
+    const opponent = present(awayTeamId ?? undefined);
     const [name] = await db
       .delete(teamSeasons)
-      .where(and(eq(teamSeasons.teamId, awayTeamId), eq(teamSeasons.season, season)))
+      .where(and(eq(teamSeasons.teamId, opponent), eq(teamSeasons.season, season)))
       .returning();
     onTestFinished(async () => {
       await db.insert(teamSeasons).values(present(name));
