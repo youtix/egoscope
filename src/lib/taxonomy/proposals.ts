@@ -10,7 +10,7 @@ import { now } from '@/lib/time';
 
 import { allocateIdentifier } from './identifiers';
 
-import type { EventTypeRow, NewEventTypeRow } from './types';
+import type { EventTypeRow } from './types';
 import type { NoLongerExists, Transaction } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
 
@@ -148,10 +148,10 @@ export async function fieldErrors(
   return Object.keys(fields).length === 0 ? undefined : fields;
 }
 
-/** The columns of `event_types` that a sheet fills. */
+/** The columns of `event_types` that a sheet fills, as a stored row holds them: an empty one is null. */
 type SheetColumns = Required<
   Pick<
-    NewEventTypeRow,
+    EventTypeRow,
     | 'name'
     | 'definition'
     | 'inclusionCriteria'
