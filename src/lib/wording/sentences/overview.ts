@@ -66,7 +66,7 @@ export const overviewSentences = {
     'A probable verdict needs a stronger signal than a possible one. The number of false signals that chance alone would produce is shown beside the profile list. The date of the last parameter change and the history of verdicts are kept, and profiles are judged on tracked cases.',
   pitfallComparisonsRemains:
     'The app does not correct verdicts for the number of pairs examined, it shows that number. The attention you give to striking profiles stays a bias.',
-  pitfallHighStakesTitle: 'High-stakes games',
+  pitfallHighStakesTitle: 'High-stakes game',
   pitfallHighStakes:
     'A playoff game pushes every player to raise his game. An event just before it can seem to have produced an effect that the importance of the game alone explains.',
   pitfallHighStakesLimits:

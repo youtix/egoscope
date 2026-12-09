@@ -12,7 +12,7 @@ const PITFALL_TITLES = [
   'Small samples',
   'Regression to the mean',
   'Many comparisons',
-  'High-stakes games',
+  'High-stakes game',
   'Bias of press stories',
   'Decisions made after seeing the result',
 ];
