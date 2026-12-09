@@ -194,8 +194,9 @@ gives no difference.
 - The hermetic mode, `EGOSCOPE_FAKES=all`: every outside service is a fake, and without a
   database URL the database is PGlite in memory, fresh at each start. `EGOSCOPE_FAKES` beside
   a real credential, which `src/lib/env/server-env.ts` marks as such, or on a production
-  deployment makes the configuration invalid, and the server refuses to start. `isHermetic()`
-  from `@/lib/env` says whether the mode is on.
+  deployment makes the configuration invalid, and the server refuses to start. Every hermetic
+  server carries a dummy `FINGERPRINT_KEY`, which is no real credential, so that the withdrawal
+  ledger can hash. `isHermetic()` from `@/lib/env` says whether the mode is on.
 - `/api/test/*` controls the running app from the specs, in the hermetic mode only: every route
   there calls `isHermetic()` first, after `await connection()`, and answers 404 otherwise, as
   `/api/test/ping` does; lint refuses a handler there that starts in any other way. A new control
@@ -398,7 +399,8 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   `LOG_LEVEL=INFO`, invalidates all of it, and a valid one, such as `LOG_LEVEL=error`, changes
   what the logger writes. So every test starts from every variable of the schema in
   `src/lib/env/server-env.ts` pinned, whatever the shell exports: `test.env` in `vitest.config.ts`
-  sets `NODE_ENV` to `test` and the others to `''`, which leaves them unset, and a test of
+  sets `NODE_ENV` to `test`, `FINGERPRINT_KEY` to a dummy key, computed there, and the others to
+  `''`, which leaves them unset, and a test of
   `src/lib/env/` fails when a variable of the schema is missing there, so a new variable joins
   that list in the same change. A test that loads `@/lib/env` afresh, directly or through a module
   that reads it such as `@/lib/log` or `@/lib/db`, stubs only what it needs before loading it; a

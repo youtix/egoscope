@@ -485,21 +485,24 @@ describe('isCredential', () => {
 });
 
 describe('readServerEnv', () => {
-  it('[TRV-76] starts every test with every variable of the schema unset, whatever the shell exports', () => {
+  it('[TRV-76] starts every test with every variable of the schema pinned, whatever the shell exports: NODE_ENV, a dummy key of the withdrawal ledger, the others unset', () => {
     const pinned = Object.fromEntries(
       SERVER_ENV_VARIABLES.map((name) => [name, process.env[name]]),
     );
+    const values: Readonly<Record<string, string>> = {
+      NODE_ENV: 'test',
+      FINGERPRINT_KEY: Buffer.alloc(32, 1).toString('base64url'),
+    };
 
     expect(pinned).toStrictEqual(
-      Object.fromEntries(
-        SERVER_ENV_VARIABLES.map((name) => [name, name === 'NODE_ENV' ? 'test' : '']),
-      ),
+      Object.fromEntries(SERVER_ENV_VARIABLES.map((name) => [name, values[name] ?? ''])),
     );
   });
 
   it('validates process.env once, when the module loads', async () => {
     vi.resetModules();
     vi.stubEnv('LOG_LEVEL', 'debug');
+    vi.stubEnv('FINGERPRINT_KEY', '');
     const { readServerEnv } = await import('./server-env');
 
     const first = readServerEnv();

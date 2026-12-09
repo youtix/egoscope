@@ -184,3 +184,12 @@ export type {
 // --- interface -------------------------------------------------------------------
 
 // --- sensitive-crosscutting ------------------------------------------------------
+
+// factories/withdrawal-ledger.ts
+export {
+  insertDeletedPlayerEntry,
+  insertWithdrawalFingerprint,
+  insertWithdrawnEventCount,
+  ledgerEntryCounts,
+} from './factories/withdrawal-ledger';
+export type { LedgerEntryCounts } from './factories/withdrawal-ledger';

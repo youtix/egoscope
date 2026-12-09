@@ -170,7 +170,7 @@ describe('redact, examples', () => {
   });
 
   it.each([
-    ['holds no secret', { LOG_LEVEL: 'debug' }],
+    ['holds no secret', { LOG_LEVEL: 'debug', FINGERPRINT_KEY: '' }],
     [
       'is invalid, so that no secret reached a service',
       { LOG_LEVEL: 'INFO', TELEGRAM_BOT_TOKEN: BOT_TOKEN },

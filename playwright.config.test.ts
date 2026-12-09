@@ -41,13 +41,15 @@ function schemaVariables(): readonly string[] {
   return Array.from(shape.matchAll(DECLARED), (match) => match.groups?.['name'] ?? '');
 }
 // The environment of every hermetic server: every variable of the schema pinned empty, all
-// the fakes, the account's dummy initial password, and no credential.
+// the fakes, the account's dummy initial password, a dummy key of the withdrawal ledger
+// (32 equal bytes in base64url), and no credential.
 const HERMETIC_ENV = {
   ...Object.fromEntries(schemaVariables().map((name) => [name, ''])),
   EGOSCOPE_FAKES: 'all',
   EGOSCOPE_LOT: '1',
   EGOSCOPE_E2E_LOT2_BUILD: 'false',
   INITIAL_PASSWORD: TEST_ACCOUNT_INITIAL,
+  FINGERPRINT_KEY: Buffer.alloc(32, 1).toString('base64url'),
   NODE_ENV: 'production',
   NEXT_TELEMETRY_DISABLED: '1',
 };

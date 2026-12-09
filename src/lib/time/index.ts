@@ -1,4 +1,4 @@
-export { compareIsoDates, parseIsoDate, toIsoDate } from './calendar-date';
+export { addDays, compareIsoDates, parseIsoDate, toIsoDate } from './calendar-date';
 export type { IsoDate, IsoDateResult, TimeParseError } from './calendar-date';
 export { fixedClock, installFakeClock, now, systemClock } from './clock';
 export type { Clock, FixedClock } from './clock';

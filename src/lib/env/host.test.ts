@@ -58,6 +58,7 @@ describe('hostCheck', () => {
     const { hostCheck } = await serverWith({
       VERCEL_ENV: 'production',
       VERCEL_DEPLOYMENT_ID: 'dpl_madeUp',
+      FINGERPRINT_KEY: '',
     });
 
     expect(hostCheck()).toStrictEqual({

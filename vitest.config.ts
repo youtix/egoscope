@@ -30,7 +30,8 @@ const exclude = [...configDefaults.exclude, ...IGNORED_FOLDERS.map((folder) => `
 // test starts without, whatever the shell exports: it may export the production
 // connection strings (TRV-76), and the environment is valid or invalid as one
 // whole. Empty, which the schema reads as unset; a test stubs what it needs. A
-// test of src/lib/env fails when a variable of the schema is missing here.
+// test of src/lib/env fails when a variable of the schema is missing from `test.env`,
+// which pins the key of the withdrawal ledger to a dummy instead.
 const UNSET_SERVER_VARIABLES = [
   'LOG_LEVEL',
   'VERCEL_ENV',
@@ -40,7 +41,6 @@ const UNSET_SERVER_VARIABLES = [
   'DATABASE_URL_UNPOOLED',
   'CRON_SECRET',
   'INITIAL_PASSWORD',
-  'FINGERPRINT_KEY',
   'BACKUP_GITHUB_REPOSITORY',
   'BACKUP_GITHUB_TOKEN',
   'BACKUP_ENCRYPTION_KEY',
@@ -54,13 +54,21 @@ const UNSET_SERVER_VARIABLES = [
   'EGOSCOPE_FAKES',
 ];
 
-// The environment that every test starts from: no variable of the server set,
+// The key of the withdrawal ledger (src/lib/events/ledger.ts), which every deployment
+// holds and every later caller's tests need: a dummy of 32 equal bytes in base64url,
+// which no deployment holds, computed so that no key is written as a literal.
+const KEY_BYTES = 32;
+const DUMMY_KEY_BYTE = 1;
+const DUMMY_FINGERPRINT_KEY = Buffer.alloc(KEY_BYTES, DUMMY_KEY_BYTE).toString('base64url');
+
+// The environment that every test starts from: no other variable of the server set,
 // NODE_ENV as Vitest sets it, and the machine's zone pinned, as the clock is
 // (vitest.pinned-clock.ts). The zone is UTC+14, whose date differs from the UTC date
 // fourteen hours a day, so that a test that reads the machine's zone fails on every
 // machine, not on some.
 const serverEnvironment = {
   ...Object.fromEntries(UNSET_SERVER_VARIABLES.map((name) => [name, ''])),
+  FINGERPRINT_KEY: DUMMY_FINGERPRINT_KEY,
   NODE_ENV: 'test' as const,
   TZ: 'Pacific/Kiritimati',
 };
