@@ -8,6 +8,7 @@ import {
   classificationFacts,
   classificationResults,
   createTestDatabase,
+  followedPlayers,
 } from '@/lib/db';
 import { setParam } from '@/lib/params';
 import {
@@ -138,11 +139,15 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
         classifiedAt: at(hoursAgo(4)),
       },
     });
-    // Written again, the first part and the first result are stored last.
+    // Written again, the first part, its player and the first result are stored last.
     await db
       .update(articleParts)
       .set({ recognizedAt: at(NOW) })
       .where(eq(articleParts.id, first.part.id));
+    await db
+      .update(followedPlayers)
+      .set({ displayName: 'Ansel Varga' })
+      .where(eq(followedPlayers.id, P01));
     await db
       .update(classificationResults)
       .set({ classifiedAt: sql`${classificationResults.classifiedAt}` })
