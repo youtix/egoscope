@@ -5,6 +5,8 @@
 // Never re-exported by index.ts.
 import { now, toEpochMs } from '@/lib/time';
 
+import { withoutControlCharacters } from './syndication-fields';
+
 import type { PressFeedsErrorKind } from './errors';
 import type { CallContext, FeedItem, FeedRead, PressFeeds, PressFeedsOutcome } from './types';
 
@@ -94,6 +96,12 @@ async function givesItemsAsGiven({ feeds, feedUrl }: PressFeedsHarness): Promise
       'empty texts given instead of null',
       items.filter((item) => TEXT_FIELDS.some((field) => item[field] === '')),
     ),
+    ...problem(
+      'texts holding a control character that XML refuses',
+      items
+        .flatMap((item) => TEXT_FIELDS.map((field) => item[field]))
+        .filter((text) => text !== null && text !== withoutControlCharacters(text)),
+    ),
   ];
 }
 
@@ -173,7 +181,8 @@ export const PRESS_FEEDS_CONTRACT: readonly ContractCase[] = [
     check: readsConditionally,
   },
   {
-    title: 'gives each identifier trimmed, and null for a text that an item lacks',
+    title:
+      'gives each identifier trimmed, null for a text that an item lacks, and no control character that XML refuses',
     check: givesItemsAsGiven,
   },
   {

@@ -39,6 +39,17 @@ const itemsOf = (outcome: Outcome): readonly FeedItem[] =>
 const versionOf = (outcome: Outcome): string | null =>
   outcome.ok && outcome.value.kind === 'read' ? outcome.value.version : null;
 
+const EMPTY_ITEM: FeedItem = {
+  identifier: null,
+  link: null,
+  title: null,
+  publishedAt: null,
+  updatedAt: null,
+  language: null,
+  originOutlet: null,
+  excerpt: null,
+};
+
 /** What a read answered: the kind of its value, or its error. */
 const answerOf = (outcome: Outcome): unknown => (outcome.ok ? outcome.value.kind : outcome.error);
 
@@ -202,6 +213,37 @@ describe('createFakePressFeeds', () => {
       ok: false,
       error: { kind: 'unreachable' },
     });
+  });
+
+  it('[TRV-17] drops from the texts of a published or posted item the control characters that no feed item holds, but the tab and the line ends', async () => {
+    const feeds = createFakePressFeeds();
+    const controls = '\u{0}\u{1}\u{8}\u{B}\u{C}\u{E}\u{1F}';
+    feeds.publish(QUIET_CORNER, {
+      items: [
+        {
+          identifier: ` q-1${controls} `,
+          link: `https://quietcorner.example.test/q-1${controls}`,
+          title: `Tab\tline\nreturn\r${controls}`,
+          language: `f${controls}r`,
+          originOutlet: `Out${controls}let`,
+          excerpt: `Ex${controls}cerpt`,
+        },
+      ],
+    });
+    feeds.post(QUIET_CORNER, { title: `H${controls}i` });
+
+    expect(itemsOf(await read(feeds, QUIET_CORNER))).toStrictEqual([
+      { ...EMPTY_ITEM, title: 'Hi' },
+      {
+        ...EMPTY_ITEM,
+        identifier: 'q-1',
+        link: 'https://quietcorner.example.test/q-1',
+        title: 'Tab\tline\nreturn\r',
+        language: 'fr',
+        originOutlet: 'Outlet',
+        excerpt: 'Excerpt',
+      },
+    ]);
   });
 
   it('answers unreachable without a request after the deadline of its call', async () => {

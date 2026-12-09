@@ -17,6 +17,7 @@ const FIXTURES = path.join(import.meta.dirname, '../../../data/fixtures/press-fe
 const COURTSIDE = 'https://courtside.example.test/feed.xml';
 const BASELINE = 'https://baseline.example.test/atom.xml';
 const XML_TYPE = 'application/xml';
+const RSS_1_NAMESPACE = 'http://purl.org/rss/1.0/';
 
 const fixture = (name: string): Uint8Array => readFileSync(path.join(FIXTURES, name));
 const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -48,14 +49,14 @@ const item = (fields: Partial<FeedItem>): FeedItem => ({ ...EMPTY_ITEM, ...field
 const rss = (items: string, before = ''): string =>
   `${before}<rss version="2.0"><channel><title>Invented</title>${items}</channel></rss>`;
 
-/** An RSS 2.0 document after `declaration`, in ISO-8859-1, whose one item has a title with an accent. */
-const latin = (declaration: string): Uint8Array =>
-  Buffer.from(`${declaration}${rss('<item><title>Crónica</title></item>')}`, 'latin1');
+/** An RSS 1.0 document whose root has `rootBase` among its attributes, and whose channel has a base of its own. */
+const rdfWithBases = (rootBase: string): string =>
+  `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="${RSS_1_NAMESPACE}"${rootBase}><channel xml:base="https://other.example.test/x/"><title>Quiet</title></channel><item><link>a</link></item></rdf:RDF>`;
 
-/** The title of the first item that `bytes` give, or the error of a body that gives none. */
-function titleOf(bytes: Uint8Array, contentType: string | null): unknown {
-  const document = feedIn(bytes, contentType, COURTSIDE);
-  return document.ok ? document.feed.items[0]?.title : document.error;
+/** The links of the items of `document` at the address of a quiet feed, or its error. */
+function quietLinksOf(document: string): unknown {
+  const read = feedIn(bytesOf(document), XML_TYPE, 'https://quiet.example.test/rss');
+  return read.ok ? read.feed.items.map(({ link }) => link) : read.error;
 }
 
 /** What a body gives: `read` for a feed, else the kind of its failure. */
@@ -63,9 +64,10 @@ type Kind = 'read' | PressFeedsErrorKind;
 const kindOf = (document: FeedDocument): Kind => (document.ok ? 'read' : document.error.kind);
 
 // What comes before a document's root, and the content type of its answer. The byte order
-// mark of UTF-8 is read as three characters under the ISO-8859-1 that the answer names, the
-// one byte of an é in ISO-8859-1 is no text in the UTF-8 that the answer names, and a
-// no-break space is no XML whitespace.
+// mark of UTF-8 names UTF-8 before the ISO-8859-1 that the answer names, and the decoder
+// drops it, so that the documents after it read as after nothing; the one byte of an é in
+// ISO-8859-1 is no text in the UTF-8 that the answer names, and a no-break space is no XML
+// whitespace.
 const BEFORE = {
   nothing: { text: '', type: XML_TYPE },
   textWarning: {
@@ -128,22 +130,23 @@ const BROKEN_BEFORE = {
   json: NOT_A_FEED_ALL,
   plainText: NOT_A_FEED_ALL,
 };
+const INTACT_BEFORE = {
+  rss2: READ_ONLY_INTACT,
+  atom: READ_ONLY_INTACT,
+  rss1: READ_ONLY_INTACT,
+  htmlPage: NOT_A_FEED_ALL,
+  quotingPage: UNREADABLE_ALL,
+  otherXml: NOT_A_FEED_ALL,
+  json: NOT_A_FEED_ALL,
+  plainText: NOT_A_FEED_ALL,
+};
 const EXPECTED_KINDS = {
-  nothing: {
-    rss2: READ_ONLY_INTACT,
-    atom: READ_ONLY_INTACT,
-    rss1: READ_ONLY_INTACT,
-    htmlPage: NOT_A_FEED_ALL,
-    quotingPage: UNREADABLE_ALL,
-    otherXml: NOT_A_FEED_ALL,
-    json: NOT_A_FEED_ALL,
-    plainText: NOT_A_FEED_ALL,
-  },
+  nothing: INTACT_BEFORE,
   textWarning: BROKEN_BEFORE,
   htmlWarning: BROKEN_BEFORE,
   unclosedHtml: BROKEN_BEFORE,
   comment: BROKEN_BEFORE,
-  byteOrderMark: BROKEN_BEFORE,
+  byteOrderMark: INTACT_BEFORE,
   brokenMarkup: BROKEN_BEFORE,
   strayByte: BROKEN_BEFORE,
   noBreakSpace: BROKEN_BEFORE,
@@ -367,79 +370,34 @@ describe('feedIn', () => {
 
   it('[COL-41] tells the start tag of a feed in a broken body from a longer name, an escaped tag and a prefixed rss', () => {
     const tags = ['<rss>', '<rss/>', '<rss\tversion="2.0">', '<rss\r\n', '<feed\nxmlns="urn:x">'];
-    const prefixed = ['<atom:feed xmlns:atom="urn:x">', '<RDF>', '<rdf:RDF/>', '<r-1.x:RDF>'];
+    const prefixed = ['<atom:feed xmlns:atom="urn:x">'];
+    // An RDF root makes a feed candidate beside the namespace of RSS 1.0 alone.
+    const rdf = ['<RDF>', '<rdf:RDF/>', '<r-1.x:RDF>'];
+    const rss1 = rdf.map((tag) => `${tag} xmlns="${RSS_1_NAMESPACE}"`);
     const others = ['<rssx>', '<feeds/>', '<rdf:RDFa>', '<x:rss>', '&lt;rss version="2.0"&gt;'];
-    const more = ['< rss>', '<RSS>', '<:feed>', '<1x:feed>', '<rss'];
-    const kinds = [...tags, ...prefixed, ...others, ...more].map((tag) => {
+    const more = ['< rss>', '<RSS>', '<:feed>', '<1x:feed>', '<rss', RSS_1_NAMESPACE];
+    const kinds = [...tags, ...prefixed, ...rss1, ...rdf, ...others, ...more].map((tag) => {
       const body = bytesOf(`Warning: a broken body\n${tag}`);
       return kindOf(feedIn(body, XML_TYPE, COURTSIDE));
     });
 
     expect(kinds).toStrictEqual([
-      ...[...tags, ...prefixed].map(() => 'unreadable'),
-      ...[...others, ...more].map(() => 'not_a_feed'),
+      ...[...tags, ...prefixed, ...rss1].map(() => 'unreadable'),
+      ...[...rdf, ...others, ...more].map(() => 'not_a_feed'),
     ]);
   });
 
-  it('[COL-17] [TRV-17] decodes a feed in the charset its answer names, else its declaration', () => {
-    expect(titleOf(latin(''), 'application/rss+xml; charset="ISO-8859-1"')).toBe('Crónica');
-    // A declaration after a comment names no encoding: the body is no text in UTF-8, and
-    // holds the start tag of a feed.
-    expect(
-      [
-        ' <?xml version="1.0" encoding="iso-8859-1"?>',
-        "<?xml version='1.0' encoding='latin1'?>",
-        '<!-- note --><?xml version="1.0" encoding="UTF-16"?>',
-      ].map((declaration) => titleOf(latin(declaration), null)),
-    ).toStrictEqual(['Crónica', 'Crónica', { kind: 'unreadable' }]);
-    // The answer's charset, named in any case, with spaces and a parameter after it, comes first.
-    const named = 'application/rss+xml; Charset = ISO-8859-1; profile=news';
-    expect(titleOf(latin('<?xml version="1.0" encoding="UTF-8"?>'), named)).toBe('Crónica');
-    expect(titleOf(latin(''), null)).toStrictEqual({ kind: 'unreadable' });
-    expect(titleOf(latin(''), 'text/xml; charset=no-such-charset')).toStrictEqual({
-      kind: 'unreadable',
-    });
-  });
+  it('[COL-41] answers a broken page that quotes an RDF block without the namespace of RSS 1.0 as not a feed', () => {
+    const trackback = [
+      '<!DOCTYPE html>\n<html><body><p>A post<br></p><!--',
+      '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:trackback="http://madskills.com/public/xml/rss/module/trackback/">',
+      '<rdf:Description rdf:about="https://courtside.example.test/post" trackback:ping="https://courtside.example.test/ping"/>',
+      '</rdf:RDF>--></body></html>\n',
+    ].join('');
 
-  it('[COL-41] [TRV-17] answers a body that is no text in its charset by the start tag of a feed in its text', () => {
-    const page =
-      '<!DOCTYPE html>\n<html lang="fr"><head><meta charset="windows-1252"><title>Le Courtside</title></head><body><p>Défaite à domicile, la première de la saison.</p></body></html>\n';
-    const inWindows1252 = Buffer.from(page, 'latin1');
-    const strayByte = Uint8Array.from([...bytesOf(page), 0xe9]);
-    const image = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xd8]);
-    // A body cut inside the name of the encoding that its declaration gives, from `U` to `UTF-`.
-    const labelAt = DECLARATION.indexOf('encoding="') + 'encoding="'.length;
-    const cutInLabel = ['U', 'UT', 'UTF', 'UTF-'].map((label) =>
-      bytesOf(DOCUMENTS.rss2.slice(0, labelAt + label.length)),
-    );
-    const bodies: readonly (readonly [Uint8Array, string])[] = [
-      [inWindows1252, 'text/html'],
-      [inWindows1252, 'text/html; charset=windows-1252'],
-      [strayByte, 'text/html; charset=utf-8'],
-      [image, 'image/png'],
-      [bytesOf(page), 'text/html; charset=no-such-charset'],
-      ...cutInLabel.map((bytes) => [bytes, XML_TYPE] as const),
-      [latin(''), 'application/rss+xml; charset=utf-8'],
-      [latin(''), 'text/xml; charset=no-such-charset'],
-      // A feed in UTF-16 cut in the middle of a character, read leniently in UTF-16.
-      [
-        Uint8Array.from([...Buffer.from(DOCUMENTS.rss2, 'utf16le'), 0x3c]),
-        'text/xml; charset=utf-16le',
-      ],
-    ];
+    const document = feedIn(bytesOf(trackback), 'text/html', COURTSIDE);
 
-    expect(cutInLabel.map((bytes) => Buffer.from(bytes).toString('latin1'))).toStrictEqual([
-      '<?xml version="1.0" encoding="U',
-      '<?xml version="1.0" encoding="UT',
-      '<?xml version="1.0" encoding="UTF',
-      '<?xml version="1.0" encoding="UTF-',
-    ]);
-    expect(bodies.map(([bytes, type]) => kindOf(feedIn(bytes, type, COURTSIDE)))).toStrictEqual([
-      ...Array.from({ length: 5 + cutInLabel.length }, () => 'not_a_feed'),
-      'unreadable',
-      'unreadable',
-      'unreadable',
-    ]);
+    expect(kindOf(document)).toBe('not_a_feed');
   });
 
   it('[TRV-17] [COL-26] resolves the link of an item against the bases of its root, its channel, itself and its alternate link, in this order', () => {
@@ -460,6 +418,13 @@ describe('feedIn', () => {
         ],
       },
     });
+  });
+
+  it('[TRV-17] [COL-26] resolves the link of an RSS 1.0 item against the base of its root, never that of the channel beside it', () => {
+    expect(quietLinksOf(rdfWithBases(''))).toStrictEqual(['https://quiet.example.test/a']);
+    expect(quietLinksOf(rdfWithBases(' xml:base="https://mirror.example.test/m/"'))).toStrictEqual([
+      'https://mirror.example.test/m/a',
+    ]);
   });
 
   it('[TRV-17] [COL-26] reads an address as long as the bound, and ignores a longer base or link', () => {

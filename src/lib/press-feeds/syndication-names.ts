@@ -7,7 +7,8 @@
 export type Name = readonly [uri: string, local: string];
 
 const ATOM = 'http://www.w3.org/2005/Atom';
-const RSS_1 = 'http://purl.org/rss/1.0/';
+/** The namespace of RSS 1.0, which a broken document that may be such a feed holds (COL-41). */
+export const RSS_1 = 'http://purl.org/rss/1.0/';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const DC = 'http://purl.org/dc/elements/1.1/';
 // eslint-disable-next-line unicorn/prefer-https -- a namespace is a name that XML compares as written, not an address to request

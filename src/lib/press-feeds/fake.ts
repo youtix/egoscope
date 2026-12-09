@@ -4,6 +4,8 @@
 import { now, parseTimestamp } from '@/lib/time';
 import world from '@data/fixtures/press-feeds/world.json';
 
+import { withoutControlCharacters } from './syndication-fields';
+
 import type { PressFeedsError } from './errors';
 import type {
   CallContext,
@@ -70,15 +72,19 @@ function dateOf(text: string | undefined): ParsedTimestamp | null {
   return parsed.timestamp;
 }
 
+/** A text that a test wrote, without the control characters that no feed item holds (TRV-17). */
+const textOf = (text: string | undefined): string | null =>
+  text === undefined ? null : withoutControlCharacters(text);
+
 const itemOf = (item: FakeItem): FeedItem => ({
-  identifier: item.identifier?.trim() ?? null,
-  link: item.link ?? null,
-  title: item.title ?? null,
+  identifier: textOf(item.identifier)?.trim() ?? null,
+  link: textOf(item.link),
+  title: textOf(item.title),
   publishedAt: dateOf(item.published),
   updatedAt: dateOf(item.updated),
-  language: item.language ?? null,
-  originOutlet: item.originOutlet ?? null,
-  excerpt: item.excerpt ?? null,
+  language: textOf(item.language),
+  originOutlet: textOf(item.originOutlet),
+  excerpt: textOf(item.excerpt),
 });
 
 /** Says whether the call may no longer run: its signal aborted, or its deadline passed. */

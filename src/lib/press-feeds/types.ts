@@ -9,7 +9,10 @@ export type CallMetadata = Readonly<{ httpRequests: number; bytesReceived: numbe
 
 /**
  * A feed item as the feed gives it, each field null when the item lacks it or leaves it
- * empty, so that an item without a link or a title shows it (COL-17–COL-27):
+ * empty, so that an item without a link or a title shows it (COL-17–COL-27). No text field
+ * holds U+0000 nor any other C0 control character but the tab, the line feed and the
+ * carriage return, and a field of the real reader holds 65,536 UTF-16 code units at most
+ * (TRV-17):
  * its identifier (RSS `guid`, Atom `id`) trimmed (CL-COL-01); its publication and update
  * dates as written, with or without a time or a zone (COL-19, COL-20); the language it
  * declares (COL-17); the origin outlet an aggregator names (COL-06); its title and its
