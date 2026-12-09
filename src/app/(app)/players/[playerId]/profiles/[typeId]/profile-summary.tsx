@@ -292,11 +292,7 @@ export function ProfileSummaryView({
         {trend}
       </Card>
       <ProfileTally values={profile.values} />
-      <ProfileChecks
-        values={profile.values}
-        isRangeShownBefore={isShownBefore('range')}
-        isVerdictShownBefore={isShownBefore('verdict')}
-      />
+      <ProfileChecks values={profile.values} isRangeShownBefore={isShownBefore('range')} />
       <Card>
         <DefinitionList items={calculationFacts(profile, zone)} />
         <MethodNotice href={paths.method()} />

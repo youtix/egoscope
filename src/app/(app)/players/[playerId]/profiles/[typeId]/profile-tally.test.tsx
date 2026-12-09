@@ -2,6 +2,8 @@ import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
+import { assertNoBettingWords } from '@/lib/wording';
+
 import { ProfileTally } from './profile-tally';
 
 import type { CalculationValues } from '@/lib/sensitivity';
@@ -63,12 +65,18 @@ function reasonsOf(label: string): readonly string[] {
         .map((item) => item.textContent);
 }
 
+/** Expects the tally as it shows to break no WCAG 2.2 A or AA rule and to hold no betting word (IHM-50, SEN-42). */
+async function expectSoundTally(): Promise<void> {
+  const results = await axe.run(document.body, WCAG_22_AA);
+  expect(results.violations).toStrictEqual([]);
+  expect(() => {
+    assertNoBettingWords(document.body.textContent);
+  }).not.toThrow();
+}
+
 describe('ProfileTally', () => {
   it('[SEN-20] [SEN-32] [IHM-48] counts the events and the cases, each case under its state with its reasons', async () => {
-    const { container } = render(
-      <ProfileTally values={{ tally: TALLY, reasons: REASONS, exits: {} }} />,
-    );
-    const results = await axe.run(container, WCAG_22_AA);
+    render(<ProfileTally values={{ tally: TALLY, reasons: REASONS, exits: {} }} />);
 
     expect(labels()).toStrictEqual([
       'Events',
@@ -96,10 +104,10 @@ describe('ProfileTally', () => {
       ['Awaiting game', 'Excluded (doubtful case)'].map((label) => reasonsOf(label)),
     ).toStrictEqual([['Game not played yet 1'], ['Unusual stakes 1', 'Excluded by you 1']]);
     expect(screen.getByRole('button', { name: 'Excluded (doubtful case)' })).toBeVisible();
-    expect(results.violations).toStrictEqual([]);
+    await expectSoundTally();
   });
 
-  it('[SEN-33] shows the events that left the tally by reason, in the order of the glossary', () => {
+  it('[SEN-33] shows the events that left the tally by reason, in the order of the glossary', async () => {
     render(
       <ProfileTally
         values={{
@@ -120,9 +128,10 @@ describe('ProfileTally', () => {
       'Replaced at import 1',
       'No longer derived from the calendar 1',
     ]);
+    await expectSoundTally();
   });
 
-  it('[SEN-33] shows no exit while no event left the tally, and no reason for a state without cases', () => {
+  it('[SEN-33] shows no exit while no event left the tally, and no reason for a state without cases', async () => {
     const none = { awaitingGame: {}, notMeasurable: {}, excluded: {} };
     render(<ProfileTally values={{ tally: TALLY, reasons: none, exits: {} }} />);
 
@@ -130,5 +139,6 @@ describe('ProfileTally', () => {
     expect(screen.queryByText('Left the tally')).not.toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
     expect(factOf('Excluded (doubtful case)')).toBe('2');
+    await expectSoundTally();
   });
 });

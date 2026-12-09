@@ -17,8 +17,26 @@ type Labeled<K extends string> = Readonly<{ values: readonly K[]; labelOf: (valu
 /** How many cases or events have each value of `K`, values that none has left out. */
 type Counts<K extends string> = Readonly<Partial<Record<K, number>>>;
 
+/** The values of `K` that `L` leaves out. */
+type LeftOut<K extends string, L extends readonly K[]> = Exclude<K, L[number]>;
+
+/** `list` itself. */
+function sameList<L>(list: L): L {
+  return list;
+}
+
+/**
+ * A list of every value of `K`, which the type check refuses while it leaves one out, so
+ * that a value added to a stored set never drops out of the tally unseen.
+ */
+function everyValueOf<K extends string>(): <const L extends readonly K[]>(
+  list: L & ([LeftOut<K, L>] extends [never] ? unknown : Readonly<{ leftOut: LeftOut<K, L> }>),
+) => L {
+  return sameList;
+}
+
 // The values that the tally counts, in the order of their glossary tables (section 4.1).
-const STATUS_REASONS: readonly CaseStatusReason[] = [
+const STATUS_REASONS = everyValueOf<CaseStatusReason>()([
   'game_not_played_yet',
   'statistics_pending',
   'mapping_not_established',
@@ -33,23 +51,23 @@ const STATUS_REASONS: readonly CaseStatusReason[] = [
   'season_not_covered',
   'precedence_not_established',
   'derived_game_missed',
-];
-const CRITERIA: readonly DoubtfulCaseCriterion[] = [
+]);
+const CRITERIA = everyValueOf<DoubtfulCaseCriterion>()([
   'playing_time_too_low',
   'injury_return',
   'unusual_stakes',
   'opponent_strength',
   'co_occurring',
   'manual',
-];
-const EXIT_REASONS: readonly ExitReason[] = [
+]);
+const EXIT_REASONS = everyValueOf<ExitReason>()([
   'dismissed',
   'merged',
   'deleted',
   'replaced_at_import',
   'erased',
   'no_longer_derived',
-];
+]);
 const STATUS_REASON_LABELS: Labeled<CaseStatusReason> = {
   values: STATUS_REASONS,
   labelOf: (reason) => valueLabel('CaseStatusReason', reason),
