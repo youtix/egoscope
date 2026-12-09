@@ -115,6 +115,16 @@ describe('purgeExpiredFingerprints', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await expect(remaining()).resolves.toStrictEqual([[], []]);
   });
 
+  it('[CL-DSN-07] keeps an entry younger than the horizon although every stored backup started after its instant plus the margin', async () => {
+    // A withdrawal a week ago, the first weekly backup yesterday: the horizon still runs.
+    const weekOld = NOW - 7 * DAY_MS;
+    await insertEntries([weekOld]);
+
+    await purge(EIGHT_WEEKS, register([NOW - DAY_MS, weekOld + BACKUP_HOLD_MARGIN_MS]));
+
+    await expect(remaining()).resolves.toStrictEqual([[weekOld], [weekOld]]);
+  });
+
   it('[CL-DSN-07] keeps an entry that the earliest of several stored backups holds back', async () => {
     await insertEntries([OLD]);
 
@@ -144,12 +154,15 @@ describe('purgeExpiredFingerprints', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
 
   it('[CL-DSN-07] [CL-TRV-04] erases exactly the entries older than the horizon that no stored backup holds back, whatever the register holds', async () => {
     // Instants on a grid of half hours around the horizon's start, so that the
-    // properties meet both bounds exactly; a horizon of one to sixty days.
+    // properties meet both bounds exactly; a horizon of one to sixty days. Backups start
+    // up to 18 hours after the horizon's start, so that many start after every entry
+    // plus the margin, and an entry younger than the horizon is then held back by none.
     const offset = fc.integer({ min: -12, max: 12 }).map((steps) => steps * STEP_MS);
+    const backupOffset = fc.integer({ min: -12, max: 36 }).map((steps) => steps * STEP_MS);
     const scenario = fc.record({
       horizonDays: fc.integer({ min: 1, max: 60 }),
       entries: fc.uniqueArray(offset, { minLength: 1, maxLength: 8 }),
-      starts: fc.array(offset, { maxLength: 4 }),
+      starts: fc.array(backupOffset, { maxLength: 4 }),
       inDoubt: fc.boolean(),
     });
 

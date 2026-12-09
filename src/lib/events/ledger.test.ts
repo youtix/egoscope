@@ -41,8 +41,14 @@ const TYPE = 'missed-practice';
 const OTHER_TYPE = 'public-dispute';
 // A day whose window crosses the end of February.
 const DAY = '2026-03-01';
-// 03:30 UTC on 10 March: still 9 March in New York (UTC−5), 10 March in Paris (UTC+1).
+// 03:30 UTC on 10 March: still 9 March in New York (UTC−4 since daylight saving time
+// began on 8 March), 10 March in Paris (UTC+1).
 const LATE_EVENING_IN_NEW_YORK = toEpochMs(Date.UTC(2026, 2, 10, 3, 30));
+// The widest window that imports.duplicateMaxDateGapDays allows, and a list of subjects
+// whose 2 × 7 + 1 = 15 candidate hashes each (75,000) pass the 65,535 parameters that
+// one statement can bind, even at one parameter per hash.
+const WIDEST_WINDOW = 7;
+const LARGE_LIST = 5000;
 const MISSING_KEY =
   'The withdrawal ledger needs FINGERPRINT_KEY, which the server environment does not hold ' +
   'valid: set it as its line of .env.example says, FINGERPRINT_KEY=<32 random bytes in ' +
@@ -63,6 +69,11 @@ function subject(
 ): FingerprintSubject {
   const written = typeof reference === 'string' ? toIsoDate(reference) : reference;
   return { playerId: PLAYER, eventTypeId: TYPE, reference: written, ...other };
+}
+
+/** An event of `PLAYER` on `day`, of a type of its own for each `index`. */
+function typed(index: number, day = DAY): FingerprintSubject {
+  return subject(day, { eventTypeId: `type-${String(index)}` });
 }
 
 /** The ledger of a server whose configuration holds `variables`, loaded afresh. */
@@ -303,6 +314,27 @@ describe('the withdrawal ledger', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await expect(
         match(subject('2026-03-02'), subject(DAY), subject('2026-02-28')),
       ).resolves.toStrictEqual(['exact', 'exact', 'window']);
+    });
+
+    it('[CL-IMP-28] [CL-TRV-06] answers a list of 5,000 subjects at a window of 7 days, whose candidates pass the parameters that one statement can bind, each in its place', async () => {
+      await setParameter('imports.duplicateMaxDateGapDays', WIDEST_WINDOW);
+      const middle = LARGE_LIST / 2;
+      const last = LARGE_LIST - 1;
+      await withdraw(typed(0));
+      await withdraw(typed(middle, '2026-03-08'));
+      await withdraw(typed(middle + 1, '2026-03-09'));
+      await withdraw(typed(last));
+      const answers = new Map([
+        [0, 'exact'],
+        [middle, 'window'],
+        [last, 'exact'],
+      ]);
+
+      await expect(
+        match(...Array.from({ length: LARGE_LIST }, (_, index) => typed(index))),
+      ).resolves.toStrictEqual(
+        Array.from({ length: LARGE_LIST }, (_, index) => answers.get(index) ?? 'none'),
+      );
     });
 
     it('answers an empty list without a query', async () => {
