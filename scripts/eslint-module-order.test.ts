@@ -217,6 +217,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       [probe('screen-parts'), 'tasks'],
       [probe('screen-parts'), 'events'],
       [probe('screen-parts'), 'telegram'],
+      [probe('screen-parts'), 'notifications'],
       [probe('collection'), 'press-feeds'],
       [probe('events'), 'stats-source'],
       [ROUTE_PROBE, 'detection'],

@@ -988,10 +988,10 @@ Check every item that applies before opening a pull request.
 ```mermaid
 flowchart TB
   subgraph composition["Composition"]
+    screenParts["screen-parts"]
     tasks["tasks"]
     todo["todo"]
     withdrawal["withdrawal"]
-    screen_parts["screen-parts"]
   end
   subgraph lot2["Domain, Lot 2"]
     notifications["notifications"]
