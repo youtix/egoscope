@@ -327,9 +327,12 @@ export type { ValidationRowPlace, ValidationRowScope } from './tracking/table-ro
 export type { CaseSetValues, CategoryCounts } from './tracking/row-values';
 export type { SeparateCounts, TouchedCount } from './tracking/row-values';
 
+// tracking/historical-mean-gap.ts
+export type { TableHistoricalCase } from './tracking/historical-mean-gap';
+
 // tracking/validation-table.ts
 export { validationRows } from './tracking/validation-table';
-export type { RegroupingExit, TableHistoricalCase } from './tracking/validation-table';
+export type { RegroupingExit } from './tracking/validation-table';
 export type { ValidationRow, ValidationTableInput } from './tracking/validation-table';
 
 // --- alerts/ ---------------------------------------------------------------------

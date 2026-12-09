@@ -7,12 +7,12 @@
 // change made after seeing that game's result stays visible once the case points to a later
 // game (CL-SUI-03). A case is touched as soon as one of its decisions is a post-tip-off
 // decision: it tests nothing and shows once, by the effect of its latest decision, whether
-// that one came after tip-off or not. The latest decision is the one recorded last, the last of
-// the decisions as the engine is given them, in the order of their identifiers: its instant only
-// places it against a game, it never says which decision is the latest (CL-SUI-10). A case all of whose events are dismissed leaves every
-// calculation: it shows nowhere when no decision touched it and the dismissal that left none
-// of its events came before tip-off, and only among the cases now out of the counts
-// otherwise. A parameter change is no decision (CL-SUI-04).
+// that one came after tip-off or not. The latest decision is the one recorded last, the last of the
+// decisions as the engine is given them, in the order of their identifiers: its instant only places
+// it against a game, it never says which decision is the latest (CL-SUI-10). A case all of whose
+// events are dismissed leaves every calculation: it shows nowhere when no decision touched it and
+// the dismissal that left none of its events came before tip-off, and only among the cases now out
+// of the counts otherwise. A parameter change is no decision (CL-SUI-04).
 
 import { isDetectedAfterTipOff } from '../measured-game/late-detection';
 
@@ -100,12 +100,11 @@ export function isPostTipOffDecision(decision: TrackedCaseDecision, games: TipOf
  * post-tip-off decision (`isPostTipOffDecision`). A case all of whose events are dismissed is
  * `removed` when no decision touched it and the dismissal that left none of them came before
  * tip-off, and an `exit` otherwise, so that a sorting made after seeing a result stays
- * visible. Otherwise a touched case stands by the effect of its latest decision, post-tip-off
- * or not, `exit`, `entry` or `measured_game_change`: the last one given, the one recorded last
- * (CL-SUI-10), whatever the instants, which only place a decision against a game. A case that
- * no decision touched is `untouched`, so
- * that dismissing or reinstating one event of a case that keeps another counts apart only
- * through the decision recorded for it.
+ * visible. Otherwise a touched case stands by the effect of its latest decision, post-tip-off or
+ * not, `exit`, `entry` or `measured_game_change`: the last one given, the one recorded last
+ * (CL-SUI-10), whatever the instants, which only place a decision against a game. A case that no
+ * decision touched is `untouched`, so that dismissing or reinstating one event of a case that keeps
+ * another counts apart only through the decision recorded for it.
  */
 export function decisionStanding(input: DecisionStandingInput): DecisionStanding {
   const { decisions, allEventsDismissedAt } = input;

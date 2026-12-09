@@ -3,17 +3,18 @@
 // regrouping exits and the valid historical cases: the tracking service reads them and adds
 // the table's header. The rows and their order come from table-rows.ts; each tracked case that
 // shows counts once in each row it belongs to, in the one place that case-place.ts gives it;
-// each row carries the values of row-values.ts. The table informs and stops nothing (SUI-29).
+// each row carries the values of row-values.ts, and the current mean gap of its valid historical
+// cases that historical-mean-gap.ts gives. The table informs and stops nothing (SUI-29).
 
-import { compareCasesInFixedOrder } from '../profiles/verdict';
-import { gapSummary } from './assessment';
 import { casePlace, overallSubrowOf } from './case-place';
+import { currentHistoricalMeanGap, historicalMembers } from './historical-mean-gap';
 import { caseSetValues, separateCounts } from './row-values';
 import { isInRow, tableRows } from './table-rows';
 
-import type { CaseId, EngineParams, EpochMs, EventTypeId, PlayerEventId, PlayerId } from '../types';
+import type { EngineParams, EventTypeId, PlayerEventId, PlayerId } from '../types';
 import type { GapSummary } from './assessment';
 import type { OverallSubrowKind, TableTrackedCase } from './case-place';
+import type { HistoricalMember, TableHistoricalCase } from './historical-mean-gap';
 import type { CaseSetValues, PlacedCase, SeparateCounts } from './row-values';
 import type { PlacedRow, RowMember, TableRoster, ValidationRowPlace } from './table-rows';
 
@@ -28,15 +29,6 @@ export type RegroupingExit = Readonly<{
   eventTypeId: EventTypeId;
   overallSubrow: OverallSubrowKind | null;
   gapInForecastDirection: number | null;
-}>;
-
-/** A valid historical case, with its measured game's scheduled start (SUI-24, CL-SUI-02). */
-export type TableHistoricalCase = Readonly<{
-  caseId: CaseId;
-  playerId: PlayerId;
-  eventTypeId: EventTypeId;
-  measuredGameScheduledStartAt: EpochMs;
-  normalizedGap: number;
 }>;
 
 /**
@@ -75,7 +67,7 @@ type ShownCase = RowMember & PlacedCase & Readonly<{ isCoOccurring: boolean }>;
 type TableMembers = Readonly<{
   shown: readonly ShownCase[];
   exits: readonly RegroupingExit[];
-  historical: readonly (TableHistoricalCase & RowMember)[];
+  historical: readonly HistoricalMember[];
 }>;
 
 function shownCases(trackedCases: readonly TableTrackedCase[]): ShownCase[] {
@@ -96,14 +88,11 @@ function rowOf(row: PlacedRow, members: TableMembers, params: EngineParams): Val
   const exitGaps = members.exits
     .filter((exit) => isInRow(place, exit))
     .map(({ gapInForecastDirection }) => gapInForecastDirection);
-  const historicalGaps = members.historical
-    .filter((member) => isInRow(place, member))
-    .map(({ normalizedGap }) => normalizedGap);
   return {
     ...place,
     archived,
     ...caseSetValues(cases, 'testing', params),
-    currentHistoricalMeanGap: gapSummary(historicalGaps),
+    currentHistoricalMeanGap: currentHistoricalMeanGap(place, members.historical),
     latePart: caseSetValues(cases, 'late', params),
     separateCounts: separateCounts(cases, exitGaps),
     coOccurringCount: cases.filter(({ isCoOccurring }) => isCoOccurring).length,
@@ -129,9 +118,7 @@ export function validationRows(input: ValidationTableInput, params: EngineParams
   const members: TableMembers = {
     shown: shownCases(input.trackedCases),
     exits: input.regroupingExits,
-    historical: input.historicalCases
-      .toSorted(compareCasesInFixedOrder)
-      .map((item) => ({ ...item, overallSubrow: null })),
+    historical: historicalMembers(input.historicalCases),
   };
   return tableRows(input, [...members.shown, ...members.exits]).map((row) =>
     rowOf(row, members, params),
