@@ -64,7 +64,7 @@ const FIELD_CLASSES = 'min-w-0 flex-1 basis-48';
 const PERIOD_CLASSES = 'min-w-0 flex-1 basis-99';
 
 /** The parameters that the fields send, each with the value that the address applies. */
-function fieldEntries(field: FilterField): readonly (readonly [string, string])[] {
+function fieldEntries(field: FilterField): [string, string][] {
   switch (field.kind) {
     case 'period': {
       return [

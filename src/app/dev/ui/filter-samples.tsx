@@ -92,10 +92,12 @@ export function FilterSample(): ReactNode {
         },
       ]}
       applyLabel="Apply the filters"
-      {...(isFiltered && { resetLabel: 'Clear the filters' })}
-      {...(!period.ok && {
-        refusal: { title: 'The filters were not applied', errors: periodErrors(period.error) },
-      })}
+      {...(isFiltered ? { resetLabel: 'Clear the filters' } : {})}
+      {...(period.ok
+        ? {}
+        : {
+            refusal: { title: 'The filters were not applied', errors: periodErrors(period.error) },
+          })}
     />
   );
 }

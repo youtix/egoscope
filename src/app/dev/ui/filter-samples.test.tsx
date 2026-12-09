@@ -42,7 +42,7 @@ describe('FilterSample', () => {
     expect(within(filter).queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('[IHM-18] [IHM-49] shows the values that the address applies, and the way back', () => {
+  it('[IHM-18] shows the values that the address applies, and the way back', () => {
     const filter = sampleOn(APPLIED);
 
     expect(filter).toHaveFormValues({

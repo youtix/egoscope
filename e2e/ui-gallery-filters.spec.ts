@@ -44,6 +44,7 @@ for (const colorScheme of THEMES) {
       await expect(filter.getByRole('checkbox', { name: 'Late runs only' })).toBeChecked();
       await expect(filter.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
       await expect(apply).toBeFocused();
+      await expect(apply).toBeInViewport();
     });
 
     test('[TRV-72] [IHM-61] refuses an end before the start, in a summary that takes the focus and names the end date', async ({

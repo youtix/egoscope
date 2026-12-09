@@ -217,7 +217,7 @@ describe('FilterForm', () => {
     ).toStrictEqual(['true', null, null, 'true', null]);
   });
 
-  it('[IHM-18] [IHM-49] shows in every field what the address applies whenever it changes, over what the owner typed', async () => {
+  it('[IHM-18] shows in every field what the address applies whenever it changes, over what the owner typed', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<RunFilter applied={FILTERED} />);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Source' }), 'Harbor Gazette');
