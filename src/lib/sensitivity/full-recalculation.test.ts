@@ -70,8 +70,10 @@ const PERIOD_DATES = { startOn: '2023-10-24', endOn: '2025-06-02' };
 const PERIOD = [{ eventTypeId: MEDIA_STORM, ...PERIOD_DATES }];
 const PRESS_CONFERENCE = 'press-conference';
 const FULL: RecalculationScope = { kind: 'full' };
-// A case threshold other than the default, which a pair's value versions keep.
-const VERDICT_AT = 3;
+// A case threshold above every valid count of the tests, which a pair's value versions keep.
+const CASE_THRESHOLD = 6;
+// The identifiers of a value version and of its owner, which two databases give apart.
+const UNOWNED = { id: 0, sensitivityProfileId: 0, generalTrendId: 0 };
 // The reads of the statistics source, none of which a job may call (STA-43).
 const SOURCE_READS = [
   'checkHealth',
@@ -257,10 +259,8 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await run(db, CUT);
     const [started] = await jobsOf(db);
     const ofJob = eq(recalculationJobs.id, started?.id ?? 0);
-    await db
-      .update(recalculationJobs)
-      .set({ leaseExpiresAt: new Date(LATER) })
-      .where(ofJob);
+    const held = { leaseExpiresAt: new Date(LATER) };
+    await db.update(recalculationJobs).set(held).where(ofJob);
 
     // A call whose own budget runs on still leaves the job to the invocation that holds it.
     await expect(run(db, LATER)).resolves.toStrictEqual(
@@ -272,10 +272,8 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     };
     await expect(profiled()).resolves.toStrictEqual([1, 0]);
 
-    await db
-      .update(recalculationJobs)
-      .set({ leaseExpiresAt: new Date(T) })
-      .where(ofJob);
+    const passed = { leaseExpiresAt: new Date(T) };
+    await db.update(recalculationJobs).set(passed).where(ofJob);
     await run(db, CUT);
     await expect(profiled()).resolves.toStrictEqual([1, 1]);
     const cursor = { phase: 'players', after: higher.id, trendTypes: null, profileCount: 2 };
@@ -290,9 +288,8 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await request(db, FULL, 'parameter_change');
     await run(db, CUT);
     const threshold = DEFAULT_PARAMS.sensitivity.minValidCases;
-    await db
-      .insert(parameterOverrides)
-      .values({ parameterKey: 'sensitivity.minValidCases', value: threshold + 1 });
+    const saved = { parameterKey: 'sensitivity.minValidCases', value: threshold + 1 } as const;
+    await db.insert(parameterOverrides).values(saved);
 
     await run(db, LATER);
 
@@ -322,7 +319,7 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       return rows.map(({ id, status }) => [id, status]);
     };
     const answers: unknown[] = [];
-    for (const step of [null, CUT, CUT, CUT, CUT, LATER, null]) {
+    for (const step of [null, CUT, CUT, CUT, CUT, LATER, LATER, null]) {
       answers.push(step === null ? await states() : await run(db, step));
     }
 
@@ -333,7 +330,7 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       job === full ? 'running' : 'pending',
     ]);
     const done = ok({ kind: 'done' });
-    expect(answers).toStrictEqual([running, byFull, byFull, byFull, byOldest, done, []]);
+    expect(answers).toStrictEqual([running, byFull, byFull, byFull, byOldest, done, done, []]);
   });
 
   it('[STA-43] [SEN-36] asks the statistics source nothing during a full job', async () => {
@@ -481,27 +478,37 @@ describe('the operations around the runner', { timeout: DATABASE_TEST_TIMEOUT_MS
     await expect(run(db, LATER)).rejects.toThrow('has no parameter snapshot');
   });
 
-  it('[CL-SEN-18] appends the value versions in every job but a full one of cause recalculation', async () => {
+  it('[CL-SEN-18] [SEN-37] appends the value versions in every job but a full one of cause recalculation, and records verdict changes under its cause', async () => {
     const db = await database();
     const [lower] = await twoPlayers(db);
     await request(db, FULL, 'parameter_change');
     await run(db, LATER);
     // A new case threshold alone changes the values that a pair's versions keep.
     const parameterKey = 'sensitivity.minValidCases';
-    await db.insert(parameterOverrides).values({ parameterKey, value: VERDICT_AT });
+    await db.insert(parameterOverrides).values({ parameterKey, value: CASE_THRESHOLD });
     await request(db, { kind: 'import', playerIds: [lower.id] }, 'recalculation');
     await run(db, LATER);
+    // Then a high confidence from two valid cases changes each pair's verdict values too.
+    const ofThreshold = eq(parameterOverrides.parameterKey, parameterKey);
     await db
       .update(parameterOverrides)
-      .set({ value: VERDICT_AT + 1 })
-      .where(eq(parameterOverrides.parameterKey, parameterKey));
+      .set({ value: CASE_THRESHOLD + 1 })
+      .where(ofThreshold);
+    await db.insert(parameterOverrides).values([
+      { parameterKey: 'sensitivity.confidenceMediumFromCases', value: 1 },
+      { parameterKey: 'sensitivity.confidenceHighFromCases', value: 2 },
+    ]);
     await request(db, FULL, 'parameter_change');
     await run(db, LATER);
 
-    const { versions } = await written(db);
+    const { versions, verdicts } = await written(db);
     const ofPairs = versions.filter(({ sensitivityProfileId }) => sensitivityProfileId !== null);
     const thresholds = ofPairs.map(({ validCaseThreshold }) => validCaseThreshold);
-    expect(thresholds).toStrictEqual([5, 5, 3, 4, 4]);
+    const changes = verdicts.filter(({ sensitivityProfileId }) => sensitivityProfileId !== null);
+    expect({ thresholds, causes: changes.map(({ cause }) => cause) }).toStrictEqual({
+      thresholds: [5, 5, 6, 7, 7],
+      causes: ['parameter_change', 'parameter_change'],
+    });
   });
 });
 
@@ -512,12 +519,8 @@ async function comparable(db: Database) {
     cases: rows.cases.map((row) => ({ ...row, id: 0, rowVersion: 0 })),
     profiles: rows.profiles.map((row) => ({ ...row, id: 0, parameterSnapshotId: 0 })),
     trends: rows.trends.map((row) => ({ ...row, id: 0, parameterSnapshotId: 0 })),
-    versions: rows.versions.map((row) => ({
-      ...row,
-      id: 0,
-      sensitivityProfileId: row.sensitivityProfileId === null ? null : 0,
-      generalTrendId: row.generalTrendId === null ? null : 0,
-    })),
+    // Owners zeroed: a pair's version still shows by its case threshold, which a trend's lacks.
+    versions: rows.versions.map((row) => ({ ...row, ...UNOWNED })),
   };
 }
 
