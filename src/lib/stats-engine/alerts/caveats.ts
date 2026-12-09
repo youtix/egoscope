@@ -1,10 +1,11 @@
 // The caveats of an alert sheet (ALE-16, CL-ALE-03, CL-ALE-05, CL-ALE-13, CL-DET-07,
 // ADR 0016): every caveat that applies, none ever hidden, read from the frozen profile and
 // trend values of its sections, its events, what is known of its expected game and its
-// marks. Whether the game's stakes are high and whether its opponent makes a case doubtful
-// come from the cases/ and schedule/ rules, which the caller applies (SEN-14, SEN-15);
-// freezing the caveats at the game's scheduled start is the alerts module's (CL-ALE-07).
-// Every threshold is received as data, and compared with in caveat-thresholds.ts.
+// marks. Whether the expected game's stakes are high and whether its opponent's strength
+// would make a case doubtful come from expectedGameContext (expected-game-context.ts),
+// which applies the rules of cases/game-criteria.ts (SEN-14, SEN-15); freezing the caveats
+// at the game's scheduled start is the alerts module's (CL-ALE-07). The thresholds come as
+// data, and caveat-thresholds.ts compares the values with them.
 
 import { isBelowThreshold, isConfidenceNearThreshold, isSmallTrend } from './caveat-thresholds';
 
