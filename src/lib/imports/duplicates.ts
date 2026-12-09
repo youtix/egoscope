@@ -293,13 +293,17 @@ export async function findDuplicates(
     ]),
   );
   return search.results.map((_, index): ResultMatch => {
+    const match = added.get(index);
+    if (match !== undefined) {
+      return match;
+    }
     const resultOriginal = resultOriginals.get(index);
     if (resultOriginal !== undefined) {
       return { kind: 'result_duplicate', index: resultOriginal };
     }
     const savedOriginal = savedOriginals.get(index);
-    return savedOriginal === undefined || search.keptAsDistinct.has(index)
-      ? (added.get(index) ?? { kind: 'awaiting_type' })
+    return savedOriginal === undefined
+      ? { kind: 'awaiting_type' }
       : { kind: 'saved_duplicate', playerEventId: savedOriginal };
   });
 }

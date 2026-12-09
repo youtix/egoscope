@@ -202,6 +202,23 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
     return id;
   }
 
+  /** Records a calendar-derived birthday event of the player and gives its day (CL-IMP-29). */
+  async function calendarDay(): Promise<string> {
+    await insertCalendarType(db);
+    const season = await insertLeagueSeason(db, '2024-25');
+    const [gameId = 0] = season.values();
+    const derived = await db.transaction(async (tx) =>
+      createCalendarDerived(tx, {
+        playerId: PLAYER,
+        eventTypeId: BIRTHDAY,
+        sheetVersionNumber: 1,
+        derivedGameId: gameId,
+        description: { template: 'birthday', player: 'The player' },
+      }),
+    );
+    return derived.ok ? derived.value.playerEvent.referenceDate : '';
+  }
+
   /** What the correspondences find for `results` of the player. */
   async function find(
     results: readonly ResultEvent[],
@@ -265,12 +282,12 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
     it('[IMP-25] [CL-IMP-12] compares the instant of a timed value, never the date it is written with', async () => {
       // 23:00 UTC on 14 January, written on the 14th at UTC−5: its days run to the 15th.
       const original = await saved(SAVED_DAY, { at: Date.UTC(2021, 0, 14, 23) });
-      // 04:00 UTC on 18 January, written on the 17th at UTC−5: its days start on the 17th.
+      // 04:00 UTC on 18 January, written on the 17th at UTC−5: 3 days and 5 hours later.
       const late = atInstant('2021-01-17', Date.UTC(2021, 0, 18, 4), NEW_YORK_OFFSET_MINUTES);
 
       expect(await find([result('2021-01-17'), result(late)])).toStrictEqual([
         savedDuplicate(original),
-        savedDuplicate(original),
+        added(),
       ]);
     });
 
@@ -311,19 +328,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
     });
 
     it("[CL-IMP-29] never takes another player's event, a detected event or a calendar-derived event as a candidate", async () => {
-      await insertCalendarType(db);
-      const season = await insertLeagueSeason(db, '2024-25');
-      const [gameId = 0] = season.values();
-      const derived = await db.transaction(async (tx) =>
-        createCalendarDerived(tx, {
-          playerId: PLAYER,
-          eventTypeId: BIRTHDAY,
-          sheetVersionNumber: 1,
-          derivedGameId: gameId,
-          description: { template: 'birthday', player: 'The player' },
-        }),
-      );
-      const day = derived.ok ? derived.value.playerEvent.referenceDate : toIsoDate(SAVED_DAY);
+      const day = await calendarDay();
       await saved(day, { playerId: OTHER_PLAYER, links: [LINK] });
       const referenceAt = new Date(gameDayStart(day));
       await insertDetectedEvent(db, { playerId: PLAYER, overrides: { referenceAt } });
@@ -468,6 +473,17 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
         ],
         deletedCount: 4,
         correctedCount: 1,
+      });
+    });
+
+    it('[IMP-29] [CL-IMP-29] never deletes a calendar-derived event, whatever the periods', async () => {
+      const day = await calendarDay();
+      const periods = [{ eventTypeId: BIRTHDAY, startOn: day, endOn: day }];
+
+      expect(await replacementScope(db, PLAYER, periods)).toStrictEqual({
+        types: [{ eventTypeId: BIRTHDAY, playerEventIds: [], correctedCount: 0 }],
+        deletedCount: 0,
+        correctedCount: 0,
       });
     });
 
