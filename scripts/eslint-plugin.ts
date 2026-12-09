@@ -28,8 +28,10 @@ import { noAdHocFormat } from './eslint-format-rule';
 import { hermeticTestRoutes } from './eslint-hermetic-routes';
 import { layerImports, lotBoundary, moduleOrder } from './eslint-module-order';
 import { noAmbientTime, noDefaultLocale, noLocalTime } from './eslint-time-rules';
-import { contextPart, destructured, vitestNames } from './vitest-names';
+import { destructured, withoutTypes } from './vitest-holders';
+import { contextPart, vitestNames } from './vitest-names';
 
+import type { ArgumentPart } from './vitest-names';
 import type {
   ParserServicesWithTypeInformation,
   TSESLint,
@@ -254,33 +256,20 @@ const noToolPragmas = createRule<[{ equivalentMutants: boolean }], 'prettier' | 
 );
 
 /**
- * Says whether `callee` is skip() from the test context (vitest-names.ts): `context.skip`
- * or `context['skip']`, where `context` holds the whole context, also under another name
- * (`const current = context`), or a destructured `skip`, but not `cursor.skip` on a fixture.
+ * Says whether `node`, under any type assertion, is a name that holds `part` of the test
+ * context (vitest-names.ts): the whole of it (`context`, also after `const current = context`
+ * or `const { ...rest } = context`) or its skip (`({ skip }) => …`), but not a fixture.
  */
-function isContextSkip(callee: TSESTree.Expression, scope: TSESLint.Scope.Scope): boolean {
-  const isMember =
-    callee.type === AST_NODE_TYPES.MemberExpression &&
-    ASTUtils.getPropertyName(callee, scope) === 'skip';
-  const holder = isMember ? callee.object : callee;
+function isContextName(
+  node: TSESTree.Expression,
+  part: ArgumentPart,
+  scope: TSESLint.Scope.Scope,
+): boolean {
+  const name = withoutTypes(node);
   return (
-    holder.type === AST_NODE_TYPES.Identifier &&
-    contextPart(holder, scope, CONTEXT_OWNERS) === (isMember ? 'whole' : 'skip')
+    name.type === AST_NODE_TYPES.Identifier && contextPart(name, scope, CONTEXT_OWNERS) === part
   );
 }
-
-/**
- * Says whether `property`, a key of the pattern that destructures `holder`, is skip() from
- * the test context: `skip` in `const { skip } = context` or `const { skip: pass } = context`.
- */
-const isContextSkipKey = (
-  property: TSESTree.Property,
-  holder: TSESTree.Node,
-  scope: TSESLint.Scope.Scope,
-): boolean =>
-  ASTUtils.getPropertyName(property, scope) === 'skip' &&
-  holder.type === AST_NODE_TYPES.Identifier &&
-  contextPart(holder, scope, CONTEXT_OWNERS) === 'whole';
 
 /**
  * The skipping options that `call` gives a test or a suite, with their names, in the
@@ -347,32 +336,41 @@ const noSkippedTests = createRule({
     };
     return {
       CallExpression(node): void {
-        if (isContextSkip(node.callee, scope)) {
+        if (isContextName(node.callee, 'skip', scope)) {
           report(node.callee, 'skip');
         }
         for (const [option, name] of skippingOptions(node, scope, services)) {
           report(option, name);
         }
       },
-      // Each member of a chain is visited on its own, so each is reported once.
+      // Each member of a chain is visited on its own, so each is reported once, and so is
+      // the skip of the whole test context, whether it is called there or not.
       MemberExpression(node): void {
-        const name = skippingMember(node, node.object, node);
+        const isSkip =
+          ASTUtils.getPropertyName(node, scope) === 'skip' &&
+          isContextName(node.object, 'whole', scope);
+        const name = skippingMember(node, node.object, node) ?? (isSkip ? 'skip' : undefined);
         if (name !== undefined) {
           report(node, name);
         }
       },
       // A skipping member of a Vitest object, at any depth of the pattern, and the `skip`
-      // key of the pattern itself when its value is the whole test context.
+      // key of the pattern itself when its value is the whole test context, read from the
+      // value at the top of the pattern or from a default value on the way.
       'ObjectPattern > Property'(node: TSESTree.Property): void {
-        const source = destructured(node);
-        if (source === undefined) {
-          return;
-        }
         // The name bound, without its default value: `pending` in `{ skip: pending = noop }`.
         const bound =
           node.value.type === AST_NODE_TYPES.AssignmentPattern ? node.value.left : node.value;
-        const isSkip = source.isKey && isContextSkipKey(node, source.holder, scope);
-        const name = skippingMember(node, source.holder, bound) ?? (isSkip ? 'skip' : undefined);
+        const isSkip = (holder: TSESTree.Expression, isKey: boolean): boolean =>
+          isKey &&
+          ASTUtils.getPropertyName(node, scope) === 'skip' &&
+          isContextName(holder, 'whole', scope);
+        const name = destructured(node)
+          .map(
+            ({ holder, isKey }) =>
+              skippingMember(node, holder, bound) ?? (isSkip(holder, isKey) ? 'skip' : undefined),
+          )
+          .find((found) => found !== undefined);
         if (name !== undefined) {
           report(node, name);
         }

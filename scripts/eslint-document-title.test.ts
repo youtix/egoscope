@@ -15,7 +15,8 @@ const PAGE = 'src/app/probe/page.tsx';
 const VIEW = 'src/app/probe/probe-view.tsx';
 const ROOT_LAYOUT = 'src/app/layout.tsx';
 const GLOBAL_ERROR = 'src/app/global-error.tsx';
-const { project, eslint, remove } = createProbes([PAGE, VIEW, ROOT_LAYOUT, GLOBAL_ERROR]);
+// The page and the view are probe files already; the root layout and the global error are not.
+const { project, lint, remove } = createProbes([ROOT_LAYOUT, GLOBAL_ERROR]);
 
 // The three restrictions, in the order of DOCUMENT_TITLE_SYNTAX.
 const KINDS = ['metadata', 'generateMetadata', 'element'] as const;
@@ -23,10 +24,7 @@ type Kind = (typeof KINDS)[number];
 
 /** The restrictions of a single title that `code`, linted as `file`, breaks. */
 async function findings(file: string, code: string): Promise<readonly Kind[]> {
-  const [result] = await eslint.lintText(code, { filePath: path.join(project, file) });
-  const messages = result?.messages ?? [];
-  // A probe that does not parse would make "not reported" assertions pass vacuously.
-  expect(messages.filter((message) => message.fatal === true)).toStrictEqual([]);
+  const messages = await lint(file, code);
   return messages
     .filter((message) => message.ruleId === 'no-restricted-syntax')
     .map(

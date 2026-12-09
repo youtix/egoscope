@@ -5,9 +5,11 @@
  * (`import { it as check }`), a member of the vitest namespace (`vitest.it`), or
  * the name of a variable that holds it (`const databaseTest = it.extend({…})`).
  * Also what a name holds of the test context, so that the rule knows the context
- * from the fixtures that come with it, and what a destructuring pattern reads from.
+ * from the fixtures that come with it.
  */
 import { AST_NODE_TYPES, ASTUtils, TSESLint } from '@typescript-eslint/utils';
+
+import { heldValue, isTypeWrapper } from './vitest-holders';
 
 import type { TSESTree } from '@typescript-eslint/utils';
 
@@ -18,7 +20,7 @@ const TABLE_MEMBERS: ReadonlySet<string> = new Set(['each', 'for']);
 const AROUND_EACH = 'aroundEach';
 
 /** What a name holds of a callback's argument, such as the test context: all of it, or its `skip`. */
-type ArgumentPart = 'whole' | 'skip';
+export type ArgumentPart = 'whole' | 'skip';
 
 /**
  * The node that `node`, a link of a chain of members and calls, reads from, or
@@ -32,11 +34,7 @@ function linkTarget(node: TSESTree.Node): TSESTree.Node | undefined {
   if (node.type === AST_NODE_TYPES.CallExpression) {
     return node.callee;
   }
-  return node.type === AST_NODE_TYPES.ChainExpression ||
-    node.type === AST_NODE_TYPES.TSAsExpression ||
-    node.type === AST_NODE_TYPES.TSNonNullExpression ||
-    node.type === AST_NODE_TYPES.TSSatisfiesExpression ||
-    node.type === AST_NODE_TYPES.TSTypeAssertion
+  return node.type === AST_NODE_TYPES.ChainExpression || isTypeWrapper(node)
     ? node.expression
     : undefined;
 }
@@ -199,10 +197,11 @@ function receiverOf(callback: TSESTree.Node): TSESTree.CallExpression | undefine
 }
 
 /**
- * The parameter that `node` names, directly or through the variables that hold it, each
- * declared with a name as its whole value (`current` after `const current = context`), with
- * the last name looked up. A cycle of such declarations, or a value of any other kind (a
- * pattern, a member, a call), leads to no parameter.
+ * The parameter that `node` names, directly or through the variables that hold it as a whole
+ * (`heldValue`), each declared with a name as its value, under any type assertion: `current`
+ * after `const current = context as typeof context`, `rest` after
+ * `const { ...rest } = context`. The last name looked up comes with it. A cycle of such
+ * declarations, or a value of any other kind (a member, a call), leads to no parameter.
  */
 function parameterBehind(
   node: TSESTree.Identifier,
@@ -221,10 +220,9 @@ function parameterBehind(
       return { definition, name: name.name };
     }
     const init =
-      definition?.type === TSESLint.Scope.DefinitionType.Variable &&
-      definition.node.id.type === AST_NODE_TYPES.Identifier
-        ? definition.node.init
-        : null;
+      definition?.type === TSESLint.Scope.DefinitionType.Variable
+        ? heldValue(definition)
+        : undefined;
     if (init?.type !== AST_NODE_TYPES.Identifier) {
       return undefined;
     }
@@ -326,33 +324,5 @@ export function contextPart(
   const names = vitestNames(receiver.callee, scope);
   return names.some((name) => owners.has(name))
     ? argumentPart(parameter.definition, parameter.name, contextArgument(callback, receiver, scope))
-    : undefined;
-}
-
-/** The outermost pattern that holds `pattern` in a property's value: `{ a: { b } }` for `{ b }`. */
-function outermostPattern(pattern: TSESTree.Node): TSESTree.Node {
-  const { parent } = pattern;
-  return parent?.type === AST_NODE_TYPES.Property ? outermostPattern(parent.parent) : pattern;
-}
-
-/**
- * The value that the pattern holding `property` destructures, read from its outermost
- * pattern, and whether `property` is a key of that pattern itself: `it`, a key of it, in
- * `const { skip } = it`, and `it`, not a key of it, in `const { concurrent: { skip } } = it`.
- * A pattern that a default value follows destructures that value (`{ skip } = {}`).
- */
-export function destructured(
-  property: TSESTree.Property,
-): Readonly<{ holder: TSESTree.Node; isKey: boolean }> | undefined {
-  const pattern = outermostPattern(property.parent);
-  const { parent } = pattern;
-  const isKey = pattern === property.parent;
-  if (parent?.type === AST_NODE_TYPES.VariableDeclarator && parent.id === pattern) {
-    return parent.init === null ? undefined : { holder: parent.init, isKey };
-  }
-  return (parent?.type === AST_NODE_TYPES.AssignmentExpression ||
-    parent?.type === AST_NODE_TYPES.AssignmentPattern) &&
-    parent.left === pattern
-    ? { holder: parent.right, isKey }
     : undefined;
 }

@@ -10,8 +10,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { MODULE_ORDER } from './eslint-module-order';
 import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
-import type { Linter } from 'eslint';
-
 const ROOT = path.join(import.meta.dirname, '..');
 const ORDER = 'egoscope/module-order';
 const BOUNDARY = 'egoscope/lot-boundary';
@@ -61,33 +59,15 @@ const IMPORTERS = [
 // Written before the first lint, so that the TypeScript project service sees them.
 const TEST_PROBES = [TEST_PROBE, MACHINERY_TEST_PROBE, PORT_TEST_PROBE];
 const OWN_PROBES = [...IMPORTERS.map((module) => probe(module)), ...TEST_PROBES, ROUTE_PROBE];
-const { eslint, project, remove } = createProbes(OWN_PROBES);
+const { project, lint, ruleIds, remove } = createProbes(OWN_PROBES);
 for (const file of OWN_PROBES) {
   mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
   writeFileSync(path.join(project, file), 'export {};\n');
 }
 
-/** The problems that `code`, linted as `file`, holds. */
-async function problemsIn(file: string, code: string): Promise<readonly Linter.LintMessage[]> {
-  const [result] = await eslint.lintText(code, { filePath: path.join(project, file) });
-  const messages = result?.messages ?? [];
-  const fatal = messages.find((message) => message.fatal === true);
-  if (fatal !== undefined) {
-    // A probe that does not parse would make "not reported" assertions pass vacuously.
-    throw new Error(`Probe ${file} does not parse: ${fatal.message}`);
-  }
-  return messages;
-}
-
-/** The rules that report a problem in `code`, linted as `file`. */
-async function rulesIn(file: string, code: string): Promise<readonly (string | null)[]> {
-  const messages = await problemsIn(file, code);
-  return messages.map((message) => message.ruleId);
-}
-
 /** What layer-imports says of `code`, linted as `file`. */
 async function layerMessages(file: string, code: string): Promise<readonly string[]> {
-  const messages = await problemsIn(file, code);
+  const messages = await lint(file, code);
   return messages.filter(({ ruleId }) => ruleId === LAYERS).map(({ message }) => message);
 }
 
@@ -137,7 +117,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       ['events', 'withdrawal'],
       ['todo', 'tasks'],
     ])('rejects %s importing %s, which comes after it', async (importer, imported) => {
-      expect(await rulesIn(probe(importer), reExportOf(imported))).toContain(ORDER);
+      expect(await ruleIds(probe(importer), reExportOf(imported))).toContain(ORDER);
     });
 
     it.each([
@@ -153,7 +133,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       ['a star re-export', "export * as games from '@/lib/games';\n"],
       ['a deep import', "export { probe } from '@/lib/games/queries';\n"],
     ])('rejects it through %s', async (_form, code) => {
-      expect(await rulesIn(probe('players'), code)).toContain(ORDER);
+      expect(await ruleIds(probe('players'), code)).toContain(ORDER);
     });
 
     it.each([
@@ -163,13 +143,13 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       ['tasks', 'notifications'],
       ['events', 'events'],
     ])('lets %s import %s', async (importer, imported) => {
-      expect(await rulesIn(probe(importer), reExportOf(imported))).not.toContain(ORDER);
+      expect(await ruleIds(probe(importer), reExportOf(imported))).not.toContain(ORDER);
     });
 
     it('lets only tests import the test support, and holds tests to the order otherwise', async () => {
-      expect(await rulesIn(probe('events'), reExportOf('testing'))).toContain(ORDER);
-      expect(await rulesIn(TEST_PROBE, reExportOf('testing'))).not.toContain(ORDER);
-      expect(await rulesIn(TEST_PROBE, reExportOf('games'))).toContain(ORDER);
+      expect(await ruleIds(probe('events'), reExportOf('testing'))).toContain(ORDER);
+      expect(await ruleIds(TEST_PROBE, reExportOf('testing'))).not.toContain(ORDER);
+      expect(await ruleIds(TEST_PROBE, reExportOf('games'))).toContain(ORDER);
     });
   });
 
@@ -210,7 +190,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
 
   describe('lot-boundary: nothing below the lot boundary imports Lot 2', () => {
     it.each(LOT_2)('rejects a Lot 1 domain module importing %s', async (imported) => {
-      expect(await rulesIn(probe('events'), reExportOf(imported))).toContain(BOUNDARY);
+      expect(await ruleIds(probe('events'), reExportOf(imported))).toContain(BOUNDARY);
     });
 
     it.each([
@@ -219,7 +199,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       ['a Lot 1 port', 'stats-source'],
       ['the pure core', 'stats-engine'],
     ])('rejects %s, here %s, importing a Lot 2 port', async (_layer, importer) => {
-      expect(await rulesIn(probe(importer), reExportOf('telegram'))).toContain(BOUNDARY);
+      expect(await ruleIds(probe(importer), reExportOf('telegram'))).toContain(BOUNDARY);
     });
 
     it.each([
@@ -230,7 +210,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       [probe('events'), 'stats-source'],
       [ROUTE_PROBE, 'detection'],
     ])('lets %s import %s', async (file, imported) => {
-      const rules = await rulesIn(file, reExportOf(imported));
+      const rules = await ruleIds(file, reExportOf(imported));
 
       expect(rules).not.toContain(BOUNDARY);
       expect(rules).not.toContain(ORDER);

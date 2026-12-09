@@ -1,8 +1,6 @@
 // Proves where no-ad-hoc-format bites: in src/, tests included, outside src/lib/time and
 // src/lib/wording, for each of the ten formats and each way of naming one, and nowhere
 // else. Deliberate violations are linted in the probe project of lint-probes.ts.
-import path from 'node:path';
-
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
@@ -10,19 +8,7 @@ import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 const RULE = 'egoscope/no-ad-hoc-format';
 // A file of the wording module, which the probe project copies from src/ with the rest.
 const WORDING_FILE = 'src/lib/wording/numbers.ts';
-const { eslint, project, ruleIds, remove } = createProbes([WORDING_FILE]);
-
-/** The rules that report a problem in `code`, linted as `file`, any file of the probe project. */
-async function rulesIn(file: string, code: string): Promise<readonly (string | null)[]> {
-  const [result] = await eslint.lintText(code, { filePath: path.join(project, file) });
-  const messages = result?.messages ?? [];
-  const fatal = messages.find((message) => message.fatal === true);
-  if (fatal !== undefined) {
-    // A probe that does not parse would make "not reported" assertions pass vacuously.
-    throw new Error(`Probe ${file} does not parse: ${fatal.message}`);
-  }
-  return messages.map((message) => message.ruleId);
-}
+const { ruleIds, remove } = createProbes([WORDING_FILE]);
 
 const FORMATS = [
   ['toFixed', 'export const text = (value: number): string => value.toFixed(2);\n'],
@@ -81,7 +67,7 @@ describe(
     });
 
     it.each(FORMATS)('[IHM-13] lets src/lib/wording write %s', async (_format, code) => {
-      expect(await rulesIn(WORDING_FILE, code)).not.toContain(RULE);
+      expect(await ruleIds(WORDING_FILE, code)).not.toContain(RULE);
     });
 
     it.each(['scripts/probe.ts', 'e2e/fixtures.ts'])(
