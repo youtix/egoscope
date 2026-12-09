@@ -54,6 +54,8 @@ const COUNTER_SUMS = {
 // (CL-DET-25). The chain climbs only through parents of the same task: a detection run that is
 // chained after a collection run (TRV-26) has an entry of its own (DET-55). A parent that the
 // purge deleted leaves its child as the root. UNION stops a chain that loops.
+// The `coalesce(…, taskRunId)` fallback is reached only by a chain that loops, which no write of
+// the scheduler makes.
 const SAME_TASK_PARENT = sql`(
   select parent.id from task_runs as parent
     where parent.id = run.parent_run_id and parent.task_key = run.task_key
