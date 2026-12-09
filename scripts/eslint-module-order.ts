@@ -8,8 +8,8 @@
  *   before it in the allowed order of section 1.3. Its tests may also import the shared
  *   test support, `testing`, which the order puts last and no production code imports
  *   (section 1.1).
- * - `layer-imports` (section 1.1): a port imports only `env`, `log`, `time` and `result`,
- *   narrower than the order, and the machinery never imports the pure core outside its
+ * - `layer-imports` (section 1.1): a port imports only `env`, `log`, `time`, `result` and
+ *   `outbound-addresses`, narrower than the order, and the machinery never imports the pure core outside its
  *   tests, but for `drafts`, which checks the size of a pasted text with `ai-exchange`
  *   (its row in section 2). `module-order` keeps `testing` to the tests of a port.
  * - `lot-boundary` (section 1.2, rule 9; ADR 0001): the machinery, the pure core, the Lot 1
@@ -30,7 +30,15 @@ const createRule = ESLintUtils.RuleCreator<{ requiresTypeChecking?: boolean }>(
 );
 
 // The layers of the allowed order (module map, section 1.3), each in its order.
-const MACHINERY_WITHOUT_DATABASE = ['env', 'log', 'result', 'time', 'wording', 'ui'];
+const MACHINERY_WITHOUT_DATABASE = [
+  'env',
+  'log',
+  'result',
+  'time',
+  'outbound-addresses',
+  'wording',
+  'ui',
+];
 const LOT_1_PORTS = ['stats-source', 'link-check', 'backup-storage', 'runtime-cache'];
 const LOT_2_PORTS = ['language-model', 'press-feeds', 'telegram'];
 const PURE_CORE = ['stats-engine', 'ai-exchange'];
@@ -91,7 +99,14 @@ const BELOW_LOT_BOUNDARY: ReadonlySet<string> = new Set([
 // and the pure core, which only the tests of the machinery import, and `drafts` for the size
 // of a pasted text (its row in section 2).
 const PORTS: ReadonlySet<string> = new Set([...LOT_1_PORTS, ...LOT_2_PORTS]);
-const PORT_IMPORTS: ReadonlySet<string> = new Set(['env', 'log', 'time', 'result', TEST_SUPPORT]);
+const PORT_IMPORTS: ReadonlySet<string> = new Set([
+  'env',
+  'log',
+  'time',
+  'result',
+  'outbound-addresses',
+  TEST_SUPPORT,
+]);
 const MACHINERY_MODULES: ReadonlySet<string> = new Set(MACHINERY);
 const PURE_CORE_MODULES: ReadonlySet<string> = new Set(PURE_CORE);
 const PURE_CORE_OF_MACHINERY: ReadonlyMap<string, string> = new Map([['drafts', 'ai-exchange']]);
@@ -207,7 +222,7 @@ export const layerImports = createRule({
         'Allow a port and the machinery only the imports that their layer of the module map allows.',
     },
     messages: {
-      port: '`{{importer}}` is a port, which imports only `env`, `log`, `time` and `result` (module map, section 1.1), and `{{imported}}` is none of them: pass what the port needs as an argument, or move the code that needs `{{imported}}` into a module that calls the port.',
+      port: '`{{importer}}` is a port, which imports only `env`, `log`, `time`, `result` and `outbound-addresses` (module map, section 1.1), and `{{imported}}` is none of them: pass what the port needs as an argument, or move the code that needs `{{imported}}` into a module that calls the port.',
       machinery:
         '`{{importer}}` belongs to the machinery, which imports only earlier machinery and the ports (module map, section 1.1), and `{{imported}}` is the pure core: only the tests of the machinery import it, and `drafts` imports `ai-exchange` for the size of a pasted text (section 2).',
     },

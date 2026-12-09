@@ -1,7 +1,8 @@
-// Which IP addresses the link check may connect to: public unicast ones only. A
-// link comes from outside, from a research result that an AI wrote, so nothing
-// stops it from pointing inside: the machine itself, a private network, the
-// metadata service of the host (TRV-66). Every block of the IANA special-purpose
+// Which IP addresses an adapter that connects to an address from outside may connect
+// to: public unicast ones only. Such an address comes from outside (a link of a
+// research result that an AI wrote, a feed's server and each of its redirects), so
+// nothing stops it from pointing inside: the machine itself, a private network, the
+// metadata service of the host (TRV-66, CL-IMP-25). Every block of the IANA special-purpose
 // registries for IPv4 and IPv6 (RFC 6890 and its updates) that is not globally
 // reachable is refused whole, its anycast exceptions included, since no article
 // lives on a protocol's anycast address; multicast is refused too, and so is the
@@ -34,7 +35,7 @@ export type RefusedKind =
   | 'multicast'
   | 'reserved';
 
-/** What an IP address is for the link check: `public`, or why it is not. */
+/** What an IP address is for an adapter that connects to it: `public`, or why it is not. */
 export type AddressKind = 'public' | RefusedKind;
 
 /** A block of addresses: the network part of its first address, and the bits of the host part. */
@@ -183,7 +184,7 @@ function ipv6Kind(address: bigint): AddressKind {
 
 /**
  * Says whether `address`, an IPv4 or IPv6 address as text, is a public unicast
- * address that the link check may connect to, and if not, why (TRV-66, CL-IMP-25):
+ * address that an adapter may connect to from outside, and if not, why (TRV-66, CL-IMP-25):
  * the kind of its block, or `unreadable` for a text that is not an address, or that
  * carries a zone. An IPv4 address is public in no refused block. An IPv6 address in a
  * refused block has that block's kind; any other is judged by the IPv4 address it holds

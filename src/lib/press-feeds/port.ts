@@ -3,7 +3,7 @@ import 'server-only';
 import { adapterFor, readServerEnv } from '@/lib/env';
 
 import { createFakePressFeeds } from './fake';
-import { createSyndicationPressFeeds } from './syndication';
+import { createSyndicationPressFeeds } from './syndication-http';
 
 import type { FakePressFeeds } from './fake';
 import type { PressFeeds } from './types';

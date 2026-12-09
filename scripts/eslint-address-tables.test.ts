@@ -1,6 +1,6 @@
 // Proves the line that eslint-address-tables.ts draws: an IP literal passes in the two
-// address tables of the link check and nowhere else, since sonarjs/no-hardcoded-ip still
-// refuses one in the other files of the link check, in their tests and in another
+// address tables of the outbound addresses and nowhere else, since sonarjs/no-hardcoded-ip
+// still refuses one in the files of the link check, in their tests and in another
 // module. The probes are linted with the full configuration in the probe project of
 // lint-probes.ts.
 import { afterAll, describe, expect, it } from 'vitest';
@@ -13,9 +13,12 @@ const RULE = 'sonarjs/no-hardcoded-ip';
 const ADDRESS = "export const ADDRESS = '10.0.0.1';\n";
 // The two tables, written out rather than read from eslint-address-tables.ts, so that a file
 // added to that list fails the probes below.
-const TABLES = ['src/lib/link-check/address-rules.ts', 'src/lib/link-check/address-rules.test.ts'];
+const TABLES = [
+  'src/lib/outbound-addresses/address-rules.ts',
+  'src/lib/outbound-addresses/address-rules.test.ts',
+];
 
-describe('the address tables of the link check', { timeout: PROBE_TIMEOUT_MS }, () => {
+describe('the address tables of the outbound addresses', { timeout: PROBE_TIMEOUT_MS }, () => {
   afterAll(remove);
 
   it.each(TABLES)('lets %s hold an IP literal', async (file) => {

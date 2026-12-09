@@ -80,7 +80,7 @@ const reExportOf = (module: string): string => `export { probe } from '@/lib/${m
 
 /** What layer-imports says to the port `importer` that imports `imported`. */
 const portMessage = (importer: string, imported: string): string =>
-  `\`${importer}\` is a port, which imports only \`env\`, \`log\`, \`time\` and \`result\` (module map, section 1.1), and \`${imported}\` is none of them: pass what the port needs as an argument, or move the code that needs \`${imported}\` into a module that calls the port.`;
+  `\`${importer}\` is a port, which imports only \`env\`, \`log\`, \`time\`, \`result\` and \`outbound-addresses\` (module map, section 1.1), and \`${imported}\` is none of them: pass what the port needs as an argument, or move the code that needs \`${imported}\` into a module that calls the port.`;
 
 /** What layer-imports says to the machinery module `importer` that imports `imported`. */
 const machineryMessage = (importer: string, imported: string): string =>
@@ -155,10 +155,13 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
 
   describe('layer-imports: a port and the machinery import only what their layer allows', () => {
     it.each(PORTS)(
-      'lets the port %s import env, log, time and result, and nothing else',
+      'lets the port %s import env, log, time, result and outbound-addresses, and nothing else',
       async (port) => {
-        const code = ['env', 'log', 'time', 'result', 'wording']
-          .map((module) => `export { probe as ${module} } from '@/lib/${module}';\n`)
+        const code = ['env', 'log', 'time', 'result', 'outbound-addresses', 'wording']
+          .map(
+            (module, index) =>
+              `export { probe as probe${String(index)} } from '@/lib/${module}';\n`,
+          )
           .join('');
 
         await expect(layerMessages(probe(port), code)).resolves.toStrictEqual([
