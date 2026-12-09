@@ -407,6 +407,29 @@ for (const colorScheme of THEMES) {
       await expect(term).toBeFocused();
     });
 
+    test("[IHM-15] [CL-IHM-26] opens the definition of a record fact's term, and closes it", async ({
+      page,
+    }) => {
+      const blocks = page.getByRole('region', { name: 'Blocks' });
+      const term = blocks.getByRole('term').filter({ hasText: /^Player/u });
+      const button = term.getByRole('button', { name: 'Player', exact: true });
+      const definition = page.getByText('An NBA player you put on the follow list.', {
+        exact: true,
+      });
+      await expect(definition).toBeHidden();
+
+      await button.click();
+      await expect(definition).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(definition).toBeHidden();
+
+      await button.press('Enter');
+      await expect(definition).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(definition).toBeHidden();
+      await expect(button).toBeFocused();
+    });
+
     test('[IHM-15] [CL-IHM-26] opens the definition of each first label of the figures, and only the first label is a button', async ({
       page,
     }) => {

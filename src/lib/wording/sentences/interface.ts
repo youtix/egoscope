@@ -194,5 +194,48 @@ export const interfaceSentences = {
   periodEndsBeforeStart:
     'The last day is before the first day: choose the first day or a later one.',
 
+  // The event page and the player's events (IHM-67, IHM-22, CL-IHM-21, CL-VUE-15,
+  // CL-DSN-15): the labels of an event's facts and of its derived game, after glossary
+  // section 3.3 (the values of the stored sets are `valueLabel`'s); how a sheet version
+  // names another type's sheet (CL-TAX-08), an indication its origin, a correction its
+  // values, a value it kept that no longer reads, and a derivation its basis; the actions;
+  // why a block shows nothing, and what fills the player's empty list
+  versionOfSheet: '{version}, sheet of {type}',
+  eventOrigin: 'Origin',
+  referenceDate: 'Reference date',
+  beforeTipOff: '{date}, before tip-off',
+  precision: 'Precision',
+  description: 'Description',
+  sources: 'Sources',
+  sourceLink: 'Link',
+  sourceOutlet: 'Outlet',
+  sourceTitle: 'Title',
+  sourcePublished: 'Published',
+  derivedGame: 'Derived game',
+  opponent: 'Opponent',
+  teamName: '{location} {name}',
+  homeOrAway: 'Home or away',
+  derivationBasis: 'Basis of the derivation',
+  birthdayBasis: 'His recorded birthday, {date}',
+  formerTeamBasis: 'His last game for {team}, {date}',
+  returnFromInjury: 'Return from injury',
+  gameStakes: 'Game stakes',
+  indicationWithOrigin: '{value} (origin: {origin})',
+  notInCaseYet: 'Not in a case yet',
+  correctionHistory: 'Correction history',
+  neverCorrected: 'Never corrected',
+  unknownValue: 'Unknown',
+  correctionEntry: '{date} — {field}',
+  correctionWithValues: '{date} — {field}, from {before} to {after}',
+  datedValue: '{date} ({precision})',
+  correctTheEvent: 'Correct the event',
+  correctTheContext: 'Correct the context',
+  eventNotRead: 'The app cannot read this event right now: try again in a few minutes.',
+  playerEvents: 'Events',
+  noEventYet: 'No event yet',
+  noEventReason:
+    'His events appear once a backtest result is imported for him or his schedule gives a calendar-derived one.',
+  eventsNotRead: 'The app cannot read his events right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
