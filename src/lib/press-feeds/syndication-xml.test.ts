@@ -383,12 +383,15 @@ describe('feedIn', () => {
 
   it('[COL-17] [TRV-17] decodes a feed in the charset its answer names, else its declaration', () => {
     expect(titleOf(latin(''), 'application/rss+xml; charset="ISO-8859-1"')).toBe('Crónica');
+    // A declaration after a comment names no encoding: the body is no text in UTF-8, and
+    // holds the start tag of a feed.
     expect(
       [
         ' <?xml version="1.0" encoding="iso-8859-1"?>',
         "<?xml version='1.0' encoding='latin1'?>",
+        '<!-- note --><?xml version="1.0" encoding="UTF-16"?>',
       ].map((declaration) => titleOf(latin(declaration), null)),
-    ).toStrictEqual(['Crónica', 'Crónica']);
+    ).toStrictEqual(['Crónica', 'Crónica', { kind: 'unreadable' }]);
     // The answer's charset, named in any case, with spaces and a parameter after it, comes first.
     const named = 'application/rss+xml; Charset = ISO-8859-1; profile=news';
     expect(titleOf(latin('<?xml version="1.0" encoding="UTF-8"?>'), named)).toBe('Crónica');

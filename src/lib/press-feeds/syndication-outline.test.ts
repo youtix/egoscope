@@ -100,15 +100,12 @@ const PREFIXED_TAG = `<x${numbered(MAX_FEED_ATTRIBUTES - 1, prefixed)}/>`;
 const declaring = (length: number, tags: string): string =>
   `<rss version="2.0" xmlns:p="${namespaceOf(length)}"><channel>${tags}</channel></rss>`;
 
-/** The errors that the outlines of `documents` count, the time they took and the bytes of the largest. */
-function timed(
-  documents: readonly string[],
-): Readonly<{ errors: number[]; elapsedMs: number; largestBytes: number }> {
+/** The errors that the outlines of `documents` count, and the time they took. */
+function timed(documents: readonly string[]): Readonly<{ errors: number[]; elapsedMs: number }> {
   const started = performance.now();
   const errors = documents.map((text) => outlineOf(text).errors);
   const elapsedMs = performance.now() - started;
-  const largestBytes = Math.max(...documents.map((text) => bytesOf(text).byteLength));
-  return { errors, elapsedMs, largestBytes };
+  return { errors, elapsedMs };
 }
 
 /** The links of the items that `bytes` give, or the error of a body that gives none, and the time the read took. */
