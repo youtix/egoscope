@@ -1,12 +1,20 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { ceilingFor, commandLine, killNotice, noticeFor, readProbe } from './memory-ceiling';
+import {
+  ceilingFor,
+  commandLine,
+  heapFor,
+  killNotice,
+  noticeFor,
+  readProbe,
+} from './memory-ceiling';
 import {
   holdLikeOlderWrapper,
+  LOCK,
   LOCK_2,
   lockFolder,
   narrowCommands,
@@ -24,6 +32,11 @@ import type { Ceiling, Limit, Probe, ProbeRun } from './memory-ceiling';
 // halves and quarters do not divide evenly.
 const MACHINE = 16_515_461_120;
 const ODD = 16_000_000_002;
+// A machine of 8 GiB, whose half is exactly the largest heap that Node gives by itself.
+const SMALL = 8_589_934_592;
+const LARGEST_NODE_HEAP_MIB = 4096;
+// The mode of a stand-in program: executable.
+const EXECUTABLE = 0o755;
 const GRANTED: Probe = { ok: true };
 const BUS = 'Failed to connect to bus: No medium found';
 const FAILED: Probe = {
@@ -50,9 +63,11 @@ const spawnError = (code: string, message: string): Error =>
 
 const limitOf = (ceiling: Ceiling, probe: Probe): Limit => ({ ceiling, probe });
 
-/** The arguments that the fake `systemd-run` records before the command, for `bytes`. */
-const scopeFlags = (bytes: number): string =>
-  `--user --scope -q -p MemoryMax=${String(bytes)} -p MemorySwapMax=0 -p OOMPolicy=kill --`;
+/** The properties of the scope under `bytes`, as the fake `systemd-run` records them. */
+const scopeProperties = (bytes: number): string =>
+  `--user --scope -q -p MemoryMax=${String(bytes)} -p MemorySwapMax=0 -p OOMPolicy=kill`;
+/** The arguments that the fake `systemd-run` records before the probe's `true`. */
+const scopeFlags = (bytes: number): string => `${scopeProperties(bytes)} --`;
 
 // The ceilings of this machine, with literal fractions, so that a changed share fails.
 const half = Math.floor(totalmem() / 2);
@@ -60,6 +75,12 @@ const quarter = Math.floor(totalmem() / 4);
 const HALF_GIB = (half / 2 ** 30).toFixed(2);
 /** What the fake `systemd-run` records for the probe under `bytes`. */
 const probe = (bytes: number): string => `${scopeFlags(bytes)} true`;
+/** The heap that the command's Node processes get under `bytes`, in MiB. */
+const heapOf = (bytes: number): number =>
+  Math.min(Math.floor(bytes / 2 ** 20), LARGEST_NODE_HEAP_MIB);
+/** What the fake `systemd-run` records before the command, for `bytes`. */
+const commandFlags = (bytes: number): string =>
+  `${scopeProperties(bytes)} -E NODE_OPTIONS=--max-old-space-size=${String(heapOf(bytes))} --`;
 const NO_CEILING = `[lock] No memory ceiling here (systemd-run ended with status 1: ${BUS}): running the command without one.\n`;
 
 describe('the memory ceiling', () => {
@@ -72,17 +93,52 @@ describe('the memory ceiling', () => {
     expect(ceilingFor(scope, installed).bytes).toBe(bytes);
   });
 
-  it('starts the command under the ceiling, word for word, only when the probe grants it', () => {
-    const ceiling = ceilingFor('whole-project', MACHINE);
-    const command = ['vitest', 'run', 'src/lib/foo'];
+  it.each([
+    [MACHINE, 'whole-project', 4096],
+    [MACHINE, 'narrow', 3937],
+    [ODD, 'narrow', 3814],
+    [SMALL, 'whole-project', 4096],
+    [SMALL, 'narrow', 2048],
+  ] as const)(
+    'gives the Node processes of a %s-byte %s ceiling a heap of %i MiB',
+    (installed, scope, mib) => {
+      expect(heapFor(ceilingFor(scope, installed))).toBe(mib);
+    },
+  );
 
-    expect(commandLine(limitOf(ceiling, GRANTED), command)).toStrictEqual(
-      'systemd-run --user --scope -q -p MemoryMax=8257730560 -p MemorySwapMax=0 -p OOMPolicy=kill -- vitest run src/lib/foo'.split(
+  it.each([
+    ['no options of its own', undefined],
+    ['empty options of its own', ''],
+  ])(
+    'starts the command under the ceiling, word for word, only when the probe grants it, for a caller with %s',
+    (_caller, callerOptions) => {
+      const ceiling = ceilingFor('whole-project', MACHINE);
+      const command = ['vitest', 'run', 'src/lib/foo'];
+
+      expect(commandLine(limitOf(ceiling, GRANTED), command, callerOptions)).toStrictEqual(
+        'systemd-run --user --scope -q -p MemoryMax=8257730560 -p MemorySwapMax=0 -p OOMPolicy=kill -E NODE_OPTIONS=--max-old-space-size=4096 -- vitest run src/lib/foo'.split(
+          ' ',
+        ),
+      );
+      expect(commandLine(limitOf(ceiling, FAILED), command, callerOptions)).toStrictEqual(command);
+      expect(commandLine(limitOf(ceiling, MISSING), command, callerOptions)).toStrictEqual(command);
+    },
+  );
+
+  it("puts the caller's own Node options after the heap of the ceiling, so that its own heap wins", () => {
+    const ceiling = ceilingFor('narrow', MACHINE);
+    const own = '--enable-source-maps --max-old-space-size=1000';
+
+    expect(commandLine(limitOf(ceiling, GRANTED), ['eslint', '.'], own)).toStrictEqual([
+      'systemd-run',
+      ...'--user --scope -q -p MemoryMax=4128865280 -p MemorySwapMax=0 -p OOMPolicy=kill -E'.split(
         ' ',
       ),
-    );
-    expect(commandLine(limitOf(ceiling, FAILED), command)).toStrictEqual(command);
-    expect(commandLine(limitOf(ceiling, MISSING), command)).toStrictEqual(command);
+      `NODE_OPTIONS=--max-old-space-size=3937 ${own}`,
+      '--',
+      'eslint',
+      '.',
+    ]);
   });
 
   it.each<[string, Partial<ProbeRun>, Probe]>([
@@ -186,7 +242,7 @@ describe('the memory ceiling of the lock wrapper', { timeout: WRAPPER_TEST_TIMEO
     expect(outcome.stderr).toBe('');
     expect(outcome.calls).toStrictEqual([
       probe(half),
-      `${scopeFlags(half)} sh -c printf "%s|" "$@"; exit 3 sh src/lib/foo --flag`,
+      `${commandFlags(half)} sh -c printf "%s|" "$@"; exit 3 sh src/lib/foo --flag`,
     ]);
   });
 
@@ -203,7 +259,7 @@ describe('the memory ceiling of the lock wrapper', { timeout: WRAPPER_TEST_TIMEO
     expect(outcome.code).toBe(0);
     expect(outcome.calls).toStrictEqual([
       probe(quarter),
-      `${scopeFlags(quarter)} ${command.join(' ')}`,
+      `${commandFlags(quarter)} ${command.join(' ')}`,
     ]);
   });
 
@@ -285,7 +341,7 @@ describe('the memory ceiling of the lock wrapper', { timeout: WRAPPER_TEST_TIMEO
 
     expect(whileWaiting).toStrictEqual([probe(half)]);
     expect(outcome.code).toBe(0);
-    expect(outcome.calls).toStrictEqual([probe(half), `${scopeFlags(half)} sh -c exit 0 sh`]);
+    expect(outcome.calls).toStrictEqual([probe(half), `${commandFlags(half)} sh -c exit 0 sh`]);
   });
 
   it.each([
@@ -327,6 +383,63 @@ describe('the memory ceiling of the lock wrapper', { timeout: WRAPPER_TEST_TIMEO
 
     expect(outcome.code).toBe(code);
     expect(outcome.stderr).toBe(lines[line]);
+  });
+
+  it.each([
+    ['', {}, ''],
+    [' after its own', { NODE_OPTIONS: '--enable-source-maps' }, ' --enable-source-maps'],
+  ])(
+    'gives the Node processes of a command under the ceiling their heap%s',
+    async (_own, extra, own) => {
+      const outcome = await withLock(whole('printf "%s" "$NODE_OPTIONS"'), lockFolder(), extra);
+
+      expect(outcome.code).toBe(0);
+      expect(outcome.stdout).toBe(`--max-old-space-size=${String(heapOf(half))}${own}`);
+    },
+  );
+
+  it('leaves the Node options of a command that runs without a ceiling as they are', async () => {
+    const outcome = await withLock(whole('printf "%s" "$NODE_OPTIONS"'), lockFolder(), {
+      EGOSCOPE_TEST_SCOPE: 'refused',
+      NODE_OPTIONS: '--enable-source-maps',
+    });
+
+    expect(outcome.code).toBe(0);
+    expect(outcome.stdout).toBe('--enable-source-maps');
+  });
+
+  it('neither probes nor bounds a run that finds no git directory', async () => {
+    const folder = lockFolder();
+    const bin = path.join(folder, 'bin');
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexit 128\n', { mode: EXECUTABLE });
+
+    const outcome = await withLock(whole('printf "%s" "$NODE_OPTIONS"; exit 6'), folder, {
+      EGOSCOPE_LOCK_DIR: '',
+      EGOSCOPE_LOCK_VERBOSE: '1',
+      PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+    });
+
+    expect(outcome.code).toBe(6);
+    expect(outcome.stdout).toBe('');
+    expect(outcome.stderr).toBe(
+      '[lock] No git directory or no flock here: running without the shared lock.\n',
+    );
+    expect(outcome.calls).toStrictEqual([]);
+  });
+
+  it('runs the command without a ceiling when no slot it may take can be locked', async () => {
+    const folder = lockFolder();
+    mkdirSync(path.join(folder, LOCK));
+
+    const outcome = await withLock(whole('printf "%s" "$NODE_OPTIONS"; exit 6'), folder);
+
+    expect(outcome.code).toBe(6);
+    expect(outcome.stdout).toBe('');
+    expect(outcome.stderr).toContain(
+      `[lock] Cannot lock ${path.join(folder, LOCK)}: running without the shared lock.\n`,
+    );
+    expect(outcome.calls).toStrictEqual([probe(half)]);
   });
 
   it('passes SIGTERM on to a command that runs without a ceiling', async () => {

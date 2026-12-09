@@ -38,9 +38,10 @@ const ENDED = 'Z';
 const SLOW_SCOPE_SECONDS = 6;
 /**
  * The fake `systemd-run` of every run, in a folder of its own whose `calls` file it
- * writes to. It records its arguments as one line, then, as the real one does, looks the
- * program up and starts the command in place, or refuses as a machine without a user
- * manager does when the run's environment has EGOSCOPE_TEST_SCOPE=refused. With
+ * writes to. It records its arguments as one line, then, as the real one does, sets the
+ * variables of its `-E` arguments, looks the program up and starts the command in place,
+ * or refuses as a machine without a user manager does when the run's environment has
+ * EGOSCOPE_TEST_SCOPE=refused. With
  * EGOSCOPE_TEST_SCOPE=slow it answers nothing for SLOW_SCOPE_SECONDS, then grants: it
  * becomes `sleep` in place, so that the probe's time limit ends it and no orphan keeps
  * its error output open.
@@ -56,7 +57,10 @@ const fakeScope = (calls: string): string =>
     '  echo "Failed to connect to bus: No medium found" >&2',
     '  exit 1',
     'fi',
-    'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done',
+    'while [ $# -gt 0 ] && [ "$1" != -- ]; do',
+    '  if [ "$1" = -E ]; then export "$2"; shift; fi',
+    '  shift',
+    'done',
     'shift',
     'if ! command -v "$1" > /dev/null; then',
     '  echo "Failed to find executable $1: No such file or directory" >&2',
@@ -133,6 +137,7 @@ export function start(args: readonly string[], folder: string, extra: Env = {}):
     EGOSCOPE_LOCK_HELD: undefined,
     EGOSCOPE_LOCK_VERBOSE: undefined,
     EGOSCOPE_TEST_SCOPE: undefined,
+    NODE_OPTIONS: undefined,
     EGOSCOPE_LOCK_DIR: folder,
     ...extra,
     PATH: `${scope.bin}:${extra['PATH'] ?? process.env['PATH'] ?? ''}`,
