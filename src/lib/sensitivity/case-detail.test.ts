@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
   caseHistoryEntries,
@@ -8,6 +9,7 @@ import {
   caseTriggeredCriteria,
   createTestDatabase,
   eventSources,
+  games,
 } from '@/lib/db';
 import {
   BIRTHDAY,
@@ -35,6 +37,8 @@ const FIRST_DECISION_ID = 9001;
 const SOURCE_URL = 'https://news.example.com/2024/11/11/storm';
 const ANY_ID: unknown = expect.any(Number);
 const ANY_DAY: unknown = expect.any(String);
+/** The one read of the co-occurring types, which `getCase` sends for a case that has a game. */
+const CO_OCCURRENCE_READ = 'select distinct "event_type_id" from "cases" ';
 
 /** `value`, which the test expects to be there. */
 function present<T>(value: T | undefined): T {
@@ -53,6 +57,32 @@ function sourceOf(playerEventId: number, path: string) {
     cleanedUrl: `https://news.example.com/${path}`,
     publicationDateOn: '2024-10-23',
   };
+}
+
+/** A game as a history entry shows it: its id, its start and its TBD flag. */
+async function gameOf(db: Database, id: number) {
+  const [game] = await db.select().from(games).where(eq(games.id, id));
+  const { scheduledStartAt, isStartTimeTbd } = present(game);
+  return { id, scheduledStartAt: scheduledStartAt.getTime(), isStartTimeTbd };
+}
+
+/** How many statements reading the co-occurring types `getCase` sends for the case, the session's logger put back afterwards. */
+async function coOccurrenceReads(db: Database, caseId: number): Promise<number> {
+  const statements: string[] = [];
+  const original: unknown = Reflect.get(db._.session, 'logger');
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string) => {
+        statements.push(query);
+      },
+    },
+  });
+  try {
+    await getCase(db, caseId);
+  } finally {
+    Object.assign(db._.session, { logger: original });
+  }
+  return statements.filter((statement) => statement.startsWith(CO_OCCURRENCE_READ)).length;
 }
 
 describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -238,12 +268,60 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         recordedAt: AT - HOUR_MS,
         status: 'measured',
         statusReason: null,
-        measuredGameId,
+        measuredGame: await gameOf(db, measuredGameId),
         normalizedGap: 0.5,
         gapStatus: 'final',
         cause: 'stats_correction',
       },
     ]);
+  });
+
+  it('[SEN-07] [SEN-37] [CL-SEN-12] gives each history entry the id, start and TBD flag of its own game, and none to an entry without a game', async () => {
+    const { id: caseId, measuredGameId: secondGame } = present(world.profiled.cases[2]);
+    const firstGameId = present(present(world.profiled.cases[0]).measuredGameId ?? undefined);
+    const secondGameId = present(secondGame ?? undefined);
+    onTestFinished(async () => {
+      await db.update(games).set({ isStartTimeTbd: false }).where(eq(games.id, secondGameId));
+    });
+    await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, secondGameId));
+    await db.insert(caseHistoryEntries).values([
+      { caseId, recordedAt: new Date(AT), status: 'awaiting_game', cause: 'recalculation' },
+      {
+        caseId,
+        recordedAt: new Date(AT - HOUR_MS),
+        status: 'measured',
+        measuredGameId: firstGameId,
+        cause: 'new_cases',
+      },
+      {
+        caseId,
+        recordedAt: new Date(AT - HALF_HOUR_MS),
+        status: 'measured',
+        measuredGameId: secondGameId,
+        cause: 'event_corrected_or_removed',
+      },
+    ]);
+
+    const detail = await getCase(db, caseId);
+
+    const first = await gameOf(db, firstGameId);
+    const second = await gameOf(db, secondGameId);
+    expect(first.scheduledStartAt).not.toBe(second.scheduledStartAt);
+    expect(first.isStartTimeTbd).toBe(false);
+    expect(second.isStartTimeTbd).toBe(true);
+    expect(detail?.history.map(({ measuredGame }) => measuredGame)).toStrictEqual([
+      first,
+      second,
+      null,
+    ]);
+  });
+
+  it('[SEN-06] [CL-SEN-06] sends no read of the co-occurring types for a case without a game, and one for a case with a game', async () => {
+    const { notMeasurable, profiled } = world;
+
+    expect(notMeasurable.measuredGameId).toBeNull();
+    expect(await coOccurrenceReads(db, notMeasurable.id)).toBe(0);
+    expect(await coOccurrenceReads(db, present(profiled.cases[0]).id)).toBe(1);
   });
 
   it('[SEN-17] [CL-SEN-12] gives the manual decisions of a case in the order they were recorded, by id, whatever their instants and the order of their rows', async () => {

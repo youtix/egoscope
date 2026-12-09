@@ -86,9 +86,9 @@ export const sensitivitySentences = {
   // the labels of its facts, as glossary sections 3.3, 3.6 and 3.7 give them; the
   // mentions of glossary section 7.2; where a source was published, the opponent of the
   // measured game by his team's full name, the link to the event's sheet (IHM-67) and
-  // the games of the baseline; the status a manual decision found (SEN-17); and the
-  // values that triggered each criterion (SEN-11 to SEN-15, SEN-06), "case" and "game"
-  // agreeing with their counts
+  // the games of the baseline; the status a manual decision found (SEN-17); a history
+  // entry that lost its game (CL-SEN-12); and the values that triggered each criterion
+  // (SEN-11 to SEN-15, SEN-06), "case" and "game" agreeing with their counts
   caseOrigin: 'Origin',
   caseStatus: 'Status',
   statusReason: 'Reason',
@@ -109,6 +109,7 @@ export const sensitivitySentences = {
   comment: 'Comment',
   caseHistory: 'History',
   changeCause: 'Cause',
+  noMeasuredGame: 'No measured game',
   roundedMinutes: 'rounded minutes',
   partialBaseline: 'partial',
   uncertainPrecedence: 'uncertain precedence',
