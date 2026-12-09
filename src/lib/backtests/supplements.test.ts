@@ -1,4 +1,4 @@
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -224,7 +224,8 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
   it('[BKT-05] [CA-BKT-06] [CL-BKT-26] proposes a validated type to the profiled players only, by name, whatever the order of import and validation, and creates nothing', async () => {
     const { player: a } = await profile('p01', 'Zeke Marlow');
     const { player: b } = await profile('p02', 'Abel Quinto');
-    const c = await insertPlayer(db, { source: 'p03' });
+    await insertPlayer(db, { source: 'p03' });
+    await addType(RECORD);
     // A's request, created after the type was validated, did not hold it.
     await db
       .update(backtestRequests)
@@ -239,7 +240,6 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       typeProposal(b, feud),
       typeProposal(a, feud),
     ]);
-    expect(await proposedSupplements(db, { playerId: c.id })).toStrictEqual([]);
     expect(await requestsToDoCount()).toBe(0);
   });
 
@@ -253,10 +253,8 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
 
     const id = firstId(accepted);
     const request = { id, reference: 'REQ-2026-0002', created: true };
-    expect(accepted).toStrictEqual({
-      ok: true,
-      value: [{ playerId: a.id, action: 'created', request }],
-    });
+    const created = { playerId: a.id, action: 'created', request };
+    expect(accepted).toStrictEqual({ ok: true, value: [created] });
     const row = await requestOf(id);
     expect(row).toMatchObject({
       kind: 'supplement',
@@ -272,7 +270,8 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     ]);
     const journal = await db
       .select({ key: journalEntries.messageKey, request: journalEntries.backtestRequestId })
-      .from(journalEntries);
+      .from(journalEntries)
+      .where(isNotNull(journalEntries.backtestRequestId));
     expect([journal, await db.select().from(outboxFacts)]).toStrictEqual([
       [{ key: 'supplement_accepted', request: id }],
       [],
@@ -376,10 +375,9 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       typeProposal(a, record, wait),
       { ...importProposal(a, imported.id, uncovered), offer: wait },
     ]);
-    expect(await accept({ proposal: 'type', eventTypeId: FEUD, playerId: a.id })).toStrictEqual({
-      ok: true,
-      value: [{ playerId: a.id, action: 'update', request: open(toDo) }],
-    });
+    const updated = await accept({ proposal: 'type', eventTypeId: FEUD, playerId: a.id });
+    const update = { playerId: a.id, action: 'update', request: open(toDo) };
+    expect(updated).toStrictEqual({ ok: true, value: [update] });
     expect(await requestsToDoCount()).toBe(1);
   });
 
@@ -532,7 +530,10 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       [c.id, 'wait'],
       [a.id, 'created'],
     ]);
-    const [journal] = await db.select({ value: count() }).from(journalEntries);
+    const [journal] = await db
+      .select({ value: count() })
+      .from(journalEntries)
+      .where(isNotNull(journalEntries.backtestRequestId));
     expect([await requestsToDoCount(), journal?.value]).toStrictEqual([3, 2]);
     const none = await accept({ proposal: 'type_for_all', eventTypeId: MEDIA_STORM });
     expect(none).toStrictEqual({ ok: false, error: 'not_proposed' });

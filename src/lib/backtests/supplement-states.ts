@@ -141,14 +141,10 @@ async function lastValidations(
       from: eventTypeStatusChanges.fromStatus,
     })
     .from(eventTypeStatusChanges)
-    .where(
-      and(
-        inArray(eventTypeStatusChanges.eventTypeId, [...typeIds]),
-        eq(eventTypeStatusChanges.toStatus, 'validated'),
-      ),
-    )
+    .where(inArray(eventTypeStatusChanges.eventTypeId, [...typeIds]))
     .orderBy(asc(eventTypeStatusChanges.changedAt), asc(eventTypeStatusChanges.id));
-  // The later move of a type replaces the earlier one.
+  // The later change of a type replaces the earlier one: the last change of a validated
+  // type is its move to validated.
   return new Map(
     rows.map((row) => [row.eventTypeId, { at: toEpochMs(row.at.getTime()), from: row.from }]),
   );
