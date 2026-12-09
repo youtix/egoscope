@@ -330,24 +330,12 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[TRV-50] [CL-TRV-04] gives each failed storing its cause, records it once, and opens one "backup failed" incident per cause', async () => {
     const scripts: readonly ((storage: FakeBackupStorage) => void)[] = [
-      (storage) => {
-        storage.setAccess('not_configured');
-      },
-      (storage) => {
-        storage.setAccess('token_expired');
-      },
-      (storage) => {
-        storage.failNext('ensureContainer', UNAVAILABLE);
-      },
-      (storage) => {
-        storage.setPrivate(false);
-      },
-      (storage) => {
-        storage.failNext('upload', UNAVAILABLE);
-      },
-      (storage) => {
-        storage.failNext('list', UNAVAILABLE);
-      },
+      (storage) => storage.setAccess('not_configured'),
+      (storage) => storage.setAccess('token_expired'),
+      (storage) => storage.failNext('ensureContainer', UNAVAILABLE),
+      (storage) => storage.setPrivate(false),
+      (storage) => storage.failNext('upload', UNAVAILABLE),
+      (storage) => storage.failNext('list', UNAVAILABLE),
     ];
     const causes: string[] = [];
     for (const script of scripts) {
@@ -458,6 +446,26 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(counted).toStrictEqual([{ used: 5 }]);
     expect([refused, held]).toStrictEqual(['storage_unreachable', 'upload_failed']);
+  });
+
+  it('[TRV-50] [CL-TRV-04] records a stored backup in one transaction: its register row, the five storing causes closed and its journal entry', async () => {
+    for (const cause of STORING_CAUSES) {
+      await modules.backup.recordFailure(db, { kind: 'weekly', startedAt: AT }, cause);
+    }
+    const file = { id: '7', name: 'stored.bin', sizeBytes: 640, createdAt: AT, complete: true };
+
+    const stored = await modules.backup.recordStored(db, { kind: 'manual', startedAt: AT }, file);
+
+    const rows = await registerOf(db);
+    expect(stored).toMatchObject({
+      kind: 'manual',
+      startedAt: AT,
+      objectName: 'stored.bin',
+      sizeBytes: 640,
+    });
+    expect(rows.map((row) => [row.status, row.objectName])).toContainEqual(['done', 'stored.bin']);
+    expect(await openCauses(db)).toStrictEqual([]);
+    expect(await messagesOf(db)).toContain('backup_stored');
   });
 
   it('[CA-TRV-29] [TRV-50] with eight backups kept, makes a new weekly backup out of the database, journals it, and deletes the oldest', async () => {
