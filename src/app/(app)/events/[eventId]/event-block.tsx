@@ -51,7 +51,9 @@ function basisOf(type: TypeDetail, player: PlayerDetail, game: DerivedGame): Der
   if (type.calendarDerivation === 'birthday') {
     return player.birthday === null
       ? null
-      : sentence('interface.birthdayBasis', { date: formatDayAndMonth(player.birthday) });
+      : sentence('interface.birthdayBasis', {
+          date: formatDayAndMonth(player.birthday.month, player.birthday.day),
+        });
   }
   const last = game.lastGameForOpponentOn;
   return last === null || game.opponent === null
