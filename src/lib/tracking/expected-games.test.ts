@@ -35,13 +35,16 @@ const REFERENCE = new Date(Date.UTC(2026, 10, 8, 12, 0));
 const HOUR = 3_600_000;
 const P01 = leaguePlayerId('p01');
 
-/** A detected event of the case, with the columns given. */
+/** A detected event of the case, recorded now unless `overrides` says otherwise. */
 async function detectedOf(
   db: Database,
   caseId: number,
   overrides: Readonly<{ referenceAt: Date; createdAt?: Date }>,
 ) {
-  return insertDetectedEvent(db, { playerId: P01, overrides: { caseId, ...overrides } });
+  return insertDetectedEvent(db, {
+    playerId: P01,
+    overrides: { caseId, createdAt: new Date(NOW), ...overrides },
+  });
 }
 
 describe('the expected game of a tracked case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
