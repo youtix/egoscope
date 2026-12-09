@@ -147,11 +147,8 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   const run = async (
     source: StatsSource = recorded(fake, calls),
     deadline = toEpochMs(clock.now() + DAY),
-  ) =>
-    queue.processFetchQueue(
-      { db, source, deadline, signal: new AbortController().signal, taskRunId },
-      QUIET,
-    );
+    signal = new AbortController().signal,
+  ) => queue.processFetchQueue({ db, source, deadline, signal, taskRunId }, QUIET);
   const planEntries = async () => {
     const reading = await wakePlan.readPlan(clock.now());
     return reading.ok ? reading.plan.entries : reading.error;
@@ -380,15 +377,27 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await expect(units()).resolves.toStrictEqual([]);
   });
 
-  it('[TRV-30] finishes a player-file unit with no player left to ask', async () => {
+  it('[TRV-30] finishes a player-file unit with no player left to ask, its cursor written on it alone', async () => {
+    // A unit due later, whose cursor the read of the player file leaves alone.
+    await db.insert(fetchQueueItems).values({
+      statsSource: 'sportsdataverse_espn',
+      kind: 'season_games',
+      season: '2024-25',
+      priority: 5,
+      nextAttemptAt: new Date(FAR),
+    });
     await records();
     await run();
     await followUnlisted();
     await records();
-    await run();
+    const signal = new AbortController().signal;
+    await run(recorded(fake, calls), FAR, signal);
 
-    expect(calls.map(({ request }) => request.players)).toStrictEqual([['x99']]);
-    await expect(units()).resolves.toStrictEqual([]);
+    // The call asked x99 alone, with the run's signal and deadline.
+    expect(
+      calls.map(({ request, ctx }) => [request.players, ctx.signal === signal, ctx.deadline]),
+    ).toStrictEqual([[['x99'], true, FAR]]);
+    await expect(units()).resolves.toMatchObject([{ kind: 'season_games', cursor: null }]);
     await expect(versions()).resolves.toStrictEqual([]);
   });
 
@@ -475,15 +484,16 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   });
 
   /**
-   * Sets the day's quota of the source at 20 requests, then uses 18, all but the reserve of two
-   * (STA-39): a level-2 unit takes one, and a level-3 unit that took the other would be read.
+   * Sets the day's quota of the source at 25 requests, of which levels 3 to 5 may use 22.5 (STA-39),
+   * then uses 21: a level-2 unit takes one more, and the one request of a level-3 unit would then
+   * go over the 22.5, while a unit estimated at no request would still be read.
    */
   const hasUsedAllButTheReserve = async () => {
     const entered = await db.transaction(async (tx) =>
-      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 20, expectedVersion: 0 }),
+      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 25, expectedVersion: 0 }),
     );
     const call = { deadline: FAR, signal: new AbortController().signal };
-    for (let used = 0; used < 18; used += 1) {
+    for (let used = 0; used < 21; used += 1) {
       await withQuota(
         db,
         { service: 'statsSource', estimate: { requests: 1 }, priority: false },

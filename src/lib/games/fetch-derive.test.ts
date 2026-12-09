@@ -24,9 +24,18 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
-// Far longer than a run of these tests takes: a run that spins, a unit kept or leased again
-// and again on the fixed clock, is aborted then and fails instead of hanging.
-const RUN_LIMIT_MS = 20_000;
+// Checks of a run's signal, far more than any run of these tests makes: a run that spins on
+// the fixed clock, a unit kept or leased again and again, is aborted then and fails, since
+// no timer, the test's time limit included, fires while it spins.
+const MAX_SIGNAL_CHECKS = 500;
+
+/** A run's signal, which reads aborted once checked more than `MAX_SIGNAL_CHECKS` times. */
+const spinGuard = (): AbortSignal => {
+  const checks = Array.from({ length: MAX_SIGNAL_CHECKS }, () => false).values();
+  return Object.defineProperty(new AbortController().signal, 'aborted', {
+    get: () => checks.next().value ?? true,
+  });
+};
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
   trigger: 'scheduled',
@@ -110,7 +119,7 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
         db,
         source: fake,
         deadline: toEpochMs(clock.now() + DAY),
-        signal: AbortSignal.timeout(RUN_LIMIT_MS),
+        signal: spinGuard(),
         taskRunId,
       },
       spying(log),
