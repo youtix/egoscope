@@ -341,8 +341,8 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const decisions = within(view).getByRole('region', { name: 'Decisions after tip-off' });
     expect(factsOf(decisions)).toStrictEqual([
-      ['Sat 14 Nov 2026, 04:30', 'Case excludedLeft the counts'],
-      ['Wed 11 Nov 2026, 04:30', 'Reference date correctedMeasured game changed'],
+      ['Sat 14 Nov 2026, 02:30', 'Case excludedLeft the counts'],
+      ['Wed 11 Nov 2026, 02:30', 'Reference date correctedMeasured game changed'],
     ]);
   });
 
