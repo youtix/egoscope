@@ -17,11 +17,11 @@ type ProfileChecksProps = Readonly<{
 }>;
 
 // The words of a verdict's level and direction (SEN-23, SEN-24, D-16).
-const LEVEL_WORDS: Readonly<Record<CalculationValues['verdict']['level'], SentenceKey>> = {
+const LEVEL_WORDS = {
   inconclusive: 'sensitivity.inconclusive',
   possible: 'sensitivity.possible',
   probable: 'sensitivity.probable',
-};
+} as const satisfies Readonly<Record<CalculationValues['verdict']['level'], SentenceKey>>;
 const DIRECTION_WORDS = {
   increase: 'sensitivity.increase',
   decrease: 'sensitivity.decrease',

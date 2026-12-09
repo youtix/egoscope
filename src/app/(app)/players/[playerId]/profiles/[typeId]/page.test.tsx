@@ -17,7 +17,7 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 }));
 // The summary and the zone statement prove themselves in their own tests.
 vi.mock(import('./profile-summary'), () => ({
-  ProfileSummary: vi.fn(() => <p>The summary of the profile</p>),
+  ProfileSummary: vi.fn<typeof ProfileSummary>(),
   ProfileSummaryView: vi.fn(),
 }));
 vi.mock(import('./queries'), () => ({
@@ -52,11 +52,7 @@ describe('ProfileDetailPage', () => {
       vi.mocked(profileZoneStatement).mock.invocationCallOrder[0] ?? 0,
     );
     expect(screen.getByRole('heading', { level: 1, name: 'Profile detail' })).toBeVisible();
-    expect(
-      ['Times in Paris time', 'The summary of the profile'].map(
-        (text) => screen.queryAllByText(text).length,
-      ),
-    ).toStrictEqual([1, 1]);
+    expect(screen.getByText('Times in Paris time')).toBeVisible();
     expect(vi.mocked(ProfileSummary).mock.calls[0]?.[0]).toStrictEqual({
       playerId: PLAYER_ID,
       typeId: 'media-storm',

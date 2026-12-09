@@ -14,6 +14,7 @@ const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
 vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
 // The reads of the settings run as they are, unless a test gives their answer.
+// @ts-expect-error -- a mock of the generic read of a setting loses its type parameter.
 vi.mock(import('@/lib/params'), async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, getUiSetting: vi.fn(actual.getUiSetting) };
