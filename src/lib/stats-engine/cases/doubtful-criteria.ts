@@ -5,12 +5,14 @@
 // look at the playing time, the absences, the stakes, the opponent and the co-occurring
 // types. A type sheet can switch one of them off, and that one is then never evaluated
 // for the type's cases (ADR 0016, CL-SEN-13). Manual decisions (SEN-17) are not among them.
+// The calculated stakes and the opponent's strength are the rules of game-criteria.ts,
+// which judge a game and which an alert sheet's expected game goes through too.
 
 import { byScheduledStart } from '../schedule/series';
 import { teamRecord } from '../schedule/team-record';
+import { calculatedStakes, opponentOf, opponentStrength } from './game-criteria';
 
 import type { Participation } from '../performance/participation';
-import type { TeamWinLossRecord } from '../schedule/team-record';
 import type {
   EngineParams,
   EpochMs,
@@ -20,9 +22,7 @@ import type {
   ScheduleGame,
   TeamId,
 } from '../types';
-
-// sensitivity.opponentWinShareLow and sensitivity.opponentWinShareHigh are percentages.
-const PERCENT = 100;
+import type { CalculatedStakesValues, GameCriterion, JudgedRecord } from './game-criteria';
 
 /**
  * The context indications of an event (SEN-13, SEN-14): whether the press presents its
@@ -67,15 +67,13 @@ export type TriggeredCriterion =
       criterion: 'unusual_stakes';
       condition: 'calculated';
       /** A play-in game, or a playoff game with its elimination flag (SEN-14, CL-STA-18). */
-      triggeringValues:
-        | Readonly<{ phase: 'play_in' }>
-        | Readonly<{ phase: 'playoffs'; isEliminationGame: boolean | null }>;
+      triggeringValues: CalculatedStakesValues;
     }>
   | Readonly<{
       criterion: 'opponent_strength';
       condition: null;
       /** The opponent's record behind its share of wins, and whether it is the previous season's (SEN-15). */
-      triggeringValues: Readonly<{ wins: number; losses: number; isPreviousSeason: boolean }>;
+      triggeringValues: JudgedRecord;
     }>
   | Readonly<{
       criterion: 'co_occurring';
@@ -156,9 +154,6 @@ type Evaluation = Readonly<{
 
 /** A run of team games he missed (CL-SEN-09). */
 type AbsenceRun = Readonly<{ runLength: number; gamesWithoutBoxScore: number }>;
-
-/** The opponent's record that its level is judged on (SEN-15). */
-type JudgedRecord = TeamWinLossRecord & Readonly<{ isPreviousSeason: boolean }>;
 
 const NOT_TRIGGERED: Evaluation = { triggeredCriteria: [], isNotEvaluable: false };
 const NOT_EVALUABLE: Evaluation = { triggeredCriteria: [], isNotEvaluable: true };
@@ -259,34 +254,30 @@ function injuryReturn(
 }
 
 /**
- * The calculated condition of unusual stakes (SEN-14, CL-SEN-10, CL-STA-18): every
- * play-in game; a playoff game that eliminates a team, or any playoff game with
- * sensitivity.allPlayoffGamesUnusualStakes; not evaluable for another playoff game whose
- * elimination flag is unknown.
+ * The evaluation of a criterion of the measured game (CL-SEN-10): its entry when it is
+ * triggered, its notice when it is not evaluable.
  */
-function calculatedStakes(
-  measuredGame: DoubtfulCaseCriteriaInput['measuredGame'],
-  params: EngineParams,
+function evaluationOf<Values>(
+  criterion: GameCriterion<Values>,
+  entryOf: (triggeringValues: Values) => TriggeredCriterion,
 ): Evaluation {
-  const { game, isEliminationGame } = measuredGame;
-  if (game.phase === 'regular_season') {
-    return NOT_TRIGGERED;
+  if (criterion.status === 'triggered') {
+    return triggered(entryOf(criterion.triggeringValues));
   }
-  if (game.phase === 'play_in') {
-    return triggered({
+  return criterion.status === 'not_evaluable' ? NOT_EVALUABLE : NOT_TRIGGERED;
+}
+
+/** The calculated condition of unusual stakes, for the measured game (SEN-14, CL-STA-18). */
+function measuredGameStakes(input: DoubtfulCaseCriteriaInput, params: EngineParams): Evaluation {
+  const { game, isEliminationGame } = input.measuredGame;
+  return evaluationOf(
+    calculatedStakes({ phase: game.phase, isEliminationGame }, params.sensitivity),
+    (triggeringValues) => ({
       criterion: 'unusual_stakes',
       condition: 'calculated',
-      triggeringValues: { phase: game.phase },
-    });
-  }
-  if (isEliminationGame === true || params.sensitivity.allPlayoffGamesUnusualStakes) {
-    return triggered({
-      criterion: 'unusual_stakes',
-      condition: 'calculated',
-      triggeringValues: { phase: game.phase, isEliminationGame },
-    });
-  }
-  return isEliminationGame === null ? NOT_EVALUABLE : NOT_TRIGGERED;
+      triggeringValues,
+    }),
+  );
 }
 
 /**
@@ -296,7 +287,7 @@ function calculatedStakes(
  */
 function unusualStakes(input: DoubtfulCaseCriteriaInput, params: EngineParams): Evaluation {
   const isFlagged = input.contextIndications.some((context) => context.gameStakes === 'high');
-  const calculated = calculatedStakes(input.measuredGame, params);
+  const calculated = measuredGameStakes(input, params);
   return {
     triggeredCriteria: [...(isFlagged ? [FLAGGED_STAKES] : []), ...calculated.triggeredCriteria],
     isNotEvaluable: calculated.isNotEvaluable,
@@ -304,48 +295,21 @@ function unusualStakes(input: DoubtfulCaseCriteriaInput, params: EngineParams): 
 }
 
 /**
- * The opponent's record that its level is judged on (SEN-15, CL-SEN-10, CL-STA-19): the
- * final regular-season games of the measured game's season, the measured game alone left
- * out, the later ones included, and those played so far for a season under way; with fewer
- * than sensitivity.opponentMinGames of them, the whole regular season before; none when
- * that one holds no game either.
+ * Opponent strength, for the measured game's opponent (SEN-15, CL-SEN-10): its records of
+ * the measured game's season, that game left out, and of the season before.
  */
-function judgedRecord(
-  opponentId: TeamId,
-  input: DoubtfulCaseCriteriaInput,
-  params: EngineParams,
-): JudgedRecord | undefined {
-  const season = teamRecord(input.seasonSchedule, opponentId, input.measuredGame.game.id);
-  if (season.wins + season.losses >= params.sensitivity.opponentMinGames) {
-    return { ...season, isPreviousSeason: false };
-  }
-  const previousSeason = teamRecord(input.previousSeasonSchedule, opponentId);
-  return previousSeason.wins + previousSeason.losses > 0
-    ? { ...previousSeason, isPreviousSeason: true }
-    : undefined;
-}
-
-/**
- * Opponent strength (SEN-15, CL-SEN-10): the opponent's share of wins is strictly below
- * sensitivity.opponentWinShareLow or strictly above sensitivity.opponentWinShareHigh,
- * compared without a division, so that a share of exactly 25 % stays normal. Without a
- * record, the criterion is not evaluable.
- */
-function opponentStrength(input: DoubtfulCaseCriteriaInput, params: EngineParams): Evaluation {
+function measuredGameOpponent(input: DoubtfulCaseCriteriaInput, params: EngineParams): Evaluation {
   const { game, teamId } = input.measuredGame;
-  const opponentId = game.homeTeamId === teamId ? game.awayTeamId : game.homeTeamId;
-  const record = judgedRecord(opponentId, input, params);
-  if (record === undefined) {
-    return NOT_EVALUABLE;
-  }
-  const { opponentWinShareLow, opponentWinShareHigh } = params.sensitivity;
-  const games = record.wins + record.losses;
-  const isUnusual =
-    PERCENT * record.wins < opponentWinShareLow * games ||
-    PERCENT * record.wins > opponentWinShareHigh * games;
-  return isUnusual
-    ? triggered({ criterion: 'opponent_strength', condition: null, triggeringValues: record })
-    : NOT_TRIGGERED;
+  const opponentId = opponentOf(game, teamId);
+  const records = {
+    season: teamRecord(input.seasonSchedule, opponentId, game.id),
+    previousSeason: teamRecord(input.previousSeasonSchedule, opponentId),
+  };
+  return evaluationOf(opponentStrength(records, params.sensitivity), (triggeringValues) => ({
+    criterion: 'opponent_strength',
+    condition: null,
+    triggeringValues,
+  }));
 }
 
 /** Co-occurring (SEN-06): another type's case shares the measured game, while its parameter is on. */
@@ -377,7 +341,7 @@ export function doubtfulCaseCriteria(
     criterion !== input.switchedOffCriterion;
   const stakes = isEvaluated('unusual_stakes') ? unusualStakes(input, params) : NOT_TRIGGERED;
   const opponent = isEvaluated('opponent_strength')
-    ? opponentStrength(input, params)
+    ? measuredGameOpponent(input, params)
     : NOT_TRIGGERED;
   return {
     triggeredCriteria: [

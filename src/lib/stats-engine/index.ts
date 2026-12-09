@@ -185,6 +185,9 @@ export type { DecidableCase } from './cases/manual-decisions';
 export type { DecidedCase } from './cases/manual-decisions';
 export type { ManualDecision } from './cases/manual-decisions';
 
+// cases/game-criteria.ts
+export type { GameCriteriaParams } from './cases/game-criteria';
+
 // --- profiles/ -------------------------------------------------------------------
 
 // profiles/tally.ts
@@ -366,6 +369,10 @@ export type {
 
 // alerts/caveat-thresholds.ts
 export type { CaveatProfile, CaveatThresholds, CaveatTrend } from './alerts/caveat-thresholds';
+
+// alerts/expected-game-context.ts
+export { expectedGameContext } from './alerts/expected-game-context';
+export type { ExpectedGameFacts } from './alerts/expected-game-context';
 
 // --- backtest/ -------------------------------------------------------------------
 
