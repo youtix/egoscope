@@ -95,7 +95,9 @@ const HOSTILE_DEPTH = 6000;
 // Each hostile text took between half a second and three before the scan. A scan of one of
 // the longest takes 15 ms at most on a GitHub runner and a few tens on a loaded machine,
 // while a scan that searched again for the end of a script that it did not find took 164 ms
-// there. The fastest of a few runs is measured, so that a pause of the machine does not count.
+// there for `<script>` repeated, and over 300 ms on a developer's machine for `<style></`
+// repeated, against 13 ms at most with the search remembered. The fastest of a few runs is
+// measured, so that a pause of the machine does not count.
 const REMOVAL_BUDGET_MS = 100;
 const TIMED_RUNS = 3;
 
@@ -273,6 +275,12 @@ describe('the forms in which collection compares and keeps an item', () => {
     expect(plainExcerpt('either/or > neither', EXCERPT_LENGTH)).toBe('either/or > neither');
   });
 
+  it('[COL-27] ends a script or a style only at an end tag named in ASCII letters', () => {
+    // A long s matches `s` only by Unicode case folding: the content runs to the next end tag.
+    expect(plainExcerpt('a<script>b</\u{17F}cript>c</script>d', EXCERPT_LENGTH)).toBe('a d');
+    expect(plainExcerpt('a<style>b</\u{17F}tyle>c</style>d', EXCERPT_LENGTH)).toBe('a d');
+  });
+
   it('[COL-27] ends a script or a style at its end tag in any case, never at an end tag alone', () => {
     expect(
       plainExcerpt(
@@ -321,11 +329,13 @@ describe('the forms in which collection compares and keeps an item', () => {
       ['<script>'.repeat(HOSTILE_SCRIPTS), null] as const,
       [nested(HOSTILE_DEPTH), 'i>'] as const,
       ...hostile(FIELD_CHARS),
+      [filled('<style></', FIELD_CHARS), '</'.repeat(EXCERPT_LENGTH / '</'.length)] as const,
     ];
     const outcomes = texts.map(([text]) => timedExcerpt(text));
 
     expect(texts.map(([text]) => text.length)).toStrictEqual([
       40_000, 40_000, 40_000, 48_000, 18_002, 65_536, 65_536, 65_536, 65_536, 65_534, 65_527,
+      65_529,
     ]);
     expect(outcomes).toStrictEqual(texts.map(([, excerpt]) => ({ excerpt, isWithinBudget: true })));
   });

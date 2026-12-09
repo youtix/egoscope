@@ -72,12 +72,15 @@ function dateOf(text: string | undefined): ParsedTimestamp | null {
   return parsed.timestamp;
 }
 
+/** No text for an empty one, as the reader gives none (TRV-17). */
+const nonEmpty = (text: string): string | null => (text === '' ? null : text);
+
 /** A text that a test wrote, without the control characters that no feed item holds (TRV-17). */
 const textOf = (text: string | undefined): string | null =>
-  text === undefined ? null : withoutControlCharacters(text);
+  text === undefined ? null : nonEmpty(withoutControlCharacters(text));
 
 const itemOf = (item: FakeItem): FeedItem => ({
-  identifier: textOf(item.identifier)?.trim() ?? null,
+  identifier: nonEmpty(textOf(item.identifier)?.trim() ?? ''),
   link: textOf(item.link),
   title: textOf(item.title),
   publishedAt: dateOf(item.published),

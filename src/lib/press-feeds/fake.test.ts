@@ -215,7 +215,7 @@ describe('createFakePressFeeds', () => {
     });
   });
 
-  it('[TRV-17] drops from the texts of a published or posted item the control characters that no feed item holds, but the tab and the line ends', async () => {
+  it('[TRV-17] drops from the texts of a published or posted item the control characters that no feed item holds, but the tab and the line ends, and gives no text that nothing is left of', async () => {
     const feeds = createFakePressFeeds();
     const controls = '\u{0}\u{1}\u{8}\u{B}\u{C}\u{E}\u{1F}';
     feeds.publish(QUIET_CORNER, {
@@ -231,8 +231,18 @@ describe('createFakePressFeeds', () => {
       ],
     });
     feeds.post(QUIET_CORNER, { title: `H${controls}i` });
+    // A text of control characters alone, or an identifier of spaces, is no text, as the reader gives.
+    feeds.post(QUIET_CORNER, {
+      identifier: ` ${controls} `,
+      link: controls,
+      title: controls,
+      language: controls,
+      originOutlet: controls,
+      excerpt: controls,
+    });
 
     expect(itemsOf(await read(feeds, QUIET_CORNER))).toStrictEqual([
+      EMPTY_ITEM,
       { ...EMPTY_ITEM, title: 'Hi' },
       {
         ...EMPTY_ITEM,
