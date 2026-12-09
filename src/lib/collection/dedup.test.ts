@@ -15,7 +15,7 @@ import { getParams } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS, insertCollectionRun, insertPressSource } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { recordItem } from './dedup';
+import { linkDigest, recordItem } from './dedup';
 
 import type { CollectedItem, ItemOutcome, ItemRead } from './dedup';
 import type { ArticleRow, PressSourceRow } from './types';
@@ -285,6 +285,21 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
 
       expect(outcome.kind).toBe('new');
     });
+
+    it('[COL-30] never takes an item whose title key is empty for a known article by its title', async () => {
+      const first = await record(feedItem({ title: '!!!', identifier: 'urn:item:9' }));
+      const second = await record(feedItem({ link: `${LINK}-2`, title: '???' }));
+
+      expect([first.kind, second.kind]).toStrictEqual(['new', 'new']);
+      expect(await stored((row) => row.titleKey)).toStrictEqual(['', '']);
+      const byLink = await record(feedItem({ link: `${LINK}?utm_source=feed`, title: '...' }));
+      const byIdentifier = await record(
+        feedItem({ link: `${LINK}-3`, title: '?!', identifier: 'urn:item:9' }),
+      );
+      const known = { ...first, kind: 'known' };
+      expect([byLink, byIdentifier]).toStrictEqual([known, known]);
+      expect(await storedArticles()).toHaveLength(2);
+    });
   });
 
   describe('deduplication traces', () => {
@@ -527,5 +542,13 @@ describe('the deduplication of collected items', { timeout: DATABASE_TEST_TIMEOU
         },
       ]);
     });
+  });
+});
+
+describe('the digest of a cleaned link', () => {
+  it('[COL-34] is the SHA-256 of the link, as a plain byte array', () => {
+    const vector = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+
+    expect(linkDigest('abc')).toStrictEqual(new Uint8Array(Buffer.from(vector, 'hex')));
   });
 });
