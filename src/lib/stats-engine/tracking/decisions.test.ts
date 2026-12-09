@@ -53,9 +53,19 @@ const effect = fc.constantFrom<PostTipOffDecisionEffect>('exit', 'entry', 'measu
 const instant = fc.integer({ min: MEASURED_START - 4, max: MEASURED_START + 4 });
 const maybeInstant = fc.option(instant, { nil: null });
 
-/** The effect of the last of some decisions, in their recording order, `untouched` without one. */
-function latestEffectOf(decisions: readonly TrackedCaseDecision[]): DecisionStanding {
-  return decisions.at(-1)?.effect ?? 'untouched';
+/** Some items in their recording order, with the last one drawn apart, null for an empty list. */
+type Drawn<T> = Readonly<{ list: readonly T[]; last: T | null }>;
+
+/**
+ * Draws a list of at most six items, the empty one included, with its last item drawn apart, so
+ * that an oracle reads that item without reading the list given to the code.
+ */
+function drawnList<T>(item: fc.Arbitrary<T>): fc.Arbitrary<Drawn<T>> {
+  return fc
+    .option(fc.tuple(fc.array(item, { maxLength: 5 }), item), { nil: null })
+    .map((drawn) =>
+      drawn === null ? { list: [], last: null } : { list: [...drawn[0], drawn[1]], last: drawn[1] },
+    );
 }
 
 /** Whether a decision of the list is after the measured game's start, or after the game it replaced. */
@@ -71,23 +81,23 @@ function isTouched(decisions: readonly TrackedCaseDecision[]): boolean {
 
 /** The standing that a case of GAMES takes, written apart from the code under test. */
 function expectedStanding(
-  decisions: readonly TrackedCaseDecision[],
+  { list: decisions, last }: Drawn<TrackedCaseDecision>,
   allEventsDismissedAt: EpochMs | null,
 ): DecisionStanding {
   const wasTouched = isTouched(decisions);
   if (allEventsDismissedAt !== null) {
     return wasTouched || allEventsDismissedAt >= MEASURED_START ? 'exit' : 'removed';
   }
-  return wasTouched ? latestEffectOf(decisions) : 'untouched';
+  return wasTouched ? (last?.effect ?? 'untouched') : 'untouched';
 }
 
 /** The standings that adding replaced starts may turn a standing into. */
 function standingsAfterReplacedStarts(
   before: DecisionStanding,
-  decisions: readonly TrackedCaseDecision[],
+  latest: TrackedCaseDecision | null,
 ): readonly DecisionStanding[] {
   if (before === 'untouched') {
-    return ['untouched', latestEffectOf(decisions)];
+    return ['untouched', latest?.effect ?? 'untouched'];
   }
   return before === 'removed' ? ['removed', 'exit'] : [before];
 }
@@ -251,12 +261,12 @@ describe('decisionStanding', () => {
       decidedAt: fc.integer({ min: 0, max: 10_000 }),
       replacedGameStartAt: fc.constant(null),
     });
+    const earlierAndLast = fc.tuple(fc.array(plain, { size: 'medium' }), plain);
     fc.assert(
-      fc.property(fc.array(plain, { size: 'medium' }), (decisions) => {
+      fc.property(earlierAndLast, ([earlier, last]) => {
+        const decisions = [...earlier, last];
         const isTouchedCase = decisions.some(({ decidedAt }) => decidedAt >= MEASURED_START);
-        expect(standingOf({ decisions })).toBe(
-          isTouchedCase ? decisions.at(-1)?.effect : 'untouched',
-        );
+        expect(standingOf({ decisions })).toBe(isTouchedCase ? last.effect : 'untouched');
       }),
     );
   });
@@ -283,7 +293,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     expect(changedStandingOf({ decisions: [noGame] })).toBe('untouched');
   });
 
-  it('[SUI-17] [CL-DET-15] leaves a case untouched by an exit or an entry before the new game, whatever replaced start it carries', () => {
+  it('[SUI-17] [CL-DET-15] [CL-SUI-19] leaves a case untouched by an exit or an entry before the new game, whatever replaced start it carries', () => {
     expect(changedStandingOf({ decisions: [decision('exit', CHANGED_AT, REPLACED_START)] })).toBe(
       'untouched',
     );
@@ -305,7 +315,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     );
   });
 
-  it('[SUI-17] [CL-SUI-10] stands a changed case by its latest decision even before the new game starts', () => {
+  it('[SUI-17] [CL-SUI-10] [CL-SUI-19] stands a changed case by its latest decision even before the new game starts', () => {
     const exited = [CHANGE, decision('exit', CHANGED_AT + 2000)];
     expect(changedStandingOf({ decisions: exited })).toBe('exit');
     expect(
@@ -320,7 +330,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
     );
   });
 
-  it('[SUI-16] [CL-DET-09] [CL-DET-15] removes an untouched case all of whose events were dismissed before the new game', () => {
+  it('[SUI-16] [CL-DET-09] [CL-DET-15] [CL-SUI-19] removes an untouched case all of whose events were dismissed before the new game', () => {
     const dismissedAt = CHANGED_AT + 2000;
     expect(
       changedStandingOf({ decisions: [EARLY_CHANGE], allEventsDismissedAt: dismissedAt }),
@@ -344,23 +354,19 @@ describe('decisionStanding of a case whose measured game was changed', () => {
       replacedGameStartAt: maybeInstant,
     });
     fc.assert(
-      fc.property(
-        fc.array(anyDecision, { maxLength: 6 }),
-        maybeInstant,
-        (decisions, allEventsDismissedAt) => {
-          expect(standingOf({ decisions, allEventsDismissedAt })).toBe(
-            expectedStanding(decisions, allEventsDismissedAt),
-          );
-        },
-      ),
+      fc.property(drawnList(anyDecision), maybeInstant, (drawn, allEventsDismissedAt) => {
+        expect(standingOf({ decisions: drawn.list, allEventsDismissedAt })).toBe(
+          expectedStanding(drawn, allEventsDismissedAt),
+        );
+      }),
     );
   });
 
   it('[SUI-17] [CL-SUI-03] [CL-SUI-19] changes, by replaced starts, only an untouched standing into the latest effect and a removed one into an exit, and nothing by those of exits and entries', () => {
     const plain = fc.record({ effect, decidedAt: instant, replacedGameStartAt: fc.constant(null) });
-    const pairsArbitrary = fc.array(fc.tuple(plain, maybeInstant), { maxLength: 6 });
+    const pairsArbitrary = drawnList(fc.tuple(plain, maybeInstant));
     fc.assert(
-      fc.property(pairsArbitrary, maybeInstant, (pairs, allEventsDismissedAt) => {
+      fc.property(pairsArbitrary, maybeInstant, ({ list: pairs, last }, allEventsDismissedAt) => {
         const decisions = pairs.map(([item]) => item);
         const before = standingOf({ decisions, allEventsDismissedAt });
         const withStarts = pairs.map(([item, start]) => ({
@@ -370,7 +376,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
         const onExitsAndEntries = withStarts.map((item) =>
           item.effect === 'measured_game_change' ? { ...item, replacedGameStartAt: null } : item,
         );
-        expect(standingsAfterReplacedStarts(before, decisions)).toContain(
+        expect(standingsAfterReplacedStarts(before, last?.[0] ?? null)).toContain(
           standingOf({ decisions: withStarts, allEventsDismissedAt }),
         );
         expect(standingOf({ decisions: onExitsAndEntries, allEventsDismissedAt })).toBe(before);

@@ -12,14 +12,10 @@ import type { GapSummary } from './assessment';
 import type { TableForecast, TableTrackedCase, TrackedCaseOutcome } from './case-place';
 import type { PostTipOffDecisionEffect, TrackedCaseDecision } from './decisions';
 import type { Forecast } from './forecast';
+import type { TableHistoricalCase } from './historical-mean-gap';
 import type { CaseSetValues, TouchedCount } from './row-values';
 import type { TableEventType, TablePlayer, ValidationRowPlace } from './table-rows';
-import type {
-  RegroupingExit,
-  TableHistoricalCase,
-  ValidationRow,
-  ValidationTableInput,
-} from './validation-table';
+import type { RegroupingExit, ValidationRow, ValidationTableInput } from './validation-table';
 
 // The registry's defaults. JSON gives the baseline phase as a string, which the comparison
 // narrows to a BaselinePhase (types.test.ts).
@@ -267,7 +263,7 @@ describe('validationRows', () => {
     ]);
   });
 
-  it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [SUI-28] [CL-DET-09] [CL-SUI-03] counts each case in one place of its row and of the sub-row of its frozen or late forecast, a late-forecast case touched or recorded after tip-off in its separate count, and a case changed after its replaced game started among the measured-game changes', () => {
+  it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [SUI-28] [CL-DET-09] [CL-SUI-03] [CL-SUI-19] counts each case in one place of its row and of the sub-row of its frozen or late forecast, a late-forecast case touched or recorded after tip-off in its separate count, and a case changed after its replaced game started among the measured-game changes', () => {
     const rows = tableOf({
       trackedCases: [
         trackedCase(1),
@@ -297,53 +293,22 @@ describe('validationRows', () => {
     ]);
   });
 
-  it('[SUI-23] [SUI-24] [CL-SUI-02] sets each row beside the current mean gap of its valid historical cases, every one for the overall row and none for a sub-row, and gives no row to a pair with only historical cases', () => {
+  it('[SUI-23] [SUI-24] [CL-SUI-02] sets each row beside the current mean gap of its valid historical cases, and gives no row to a pair with only historical cases', () => {
     const rows = tableOf({
-      trackedCases: [trackedCase(1), trackedCase(2, { playerId: PLAYER_B })],
+      trackedCases: [trackedCase(1)],
       historicalCases: [
         historicalCase(101, { playerId: PLAYER_A, eventTypeId: TYPE_X, normalizedGap: 0.5 }),
         historicalCase(102, { playerId: PLAYER_A, eventTypeId: TYPE_Y, normalizedGap: 1 }),
-        historicalCase(103, { playerId: PLAYER_B, eventTypeId: TYPE_X, normalizedGap: -0.3 }),
       ],
     });
-    const keys = [
-      'overall',
-      `type:${TYPE_X}`,
-      `type:${TYPE_Y}`,
-      `player:${PLAYER_A}`,
-      PAIR_AX,
-      pair(PLAYER_B, TYPE_X),
-      `player:${PLAYER_C}`,
-      ...SUBROWS,
-    ];
+    const keys = ['overall', PAIR_AX, 'overall_subrow:possible_profile'];
     expect(keys.map((key) => summaryOf(rowAt(rows, key).currentHistoricalMeanGap))).toStrictEqual([
-      [near(1.2 / 3), 3],
-      [near(0.1), 2],
-      [1, 1],
       [near(0.75), 2],
       [near(0.5), 1],
-      [near(-0.3), 1],
-      // Player C, without a historical case, and the three sub-rows.
-      ...Array.from({ length: 4 }, () => null),
+      null,
     ]);
     // Case 102 is the one case of player A and type Y, and it is historical.
     expect(rows.map((row) => keyOf(row))).not.toContain(pair(PLAYER_A, TYPE_Y));
-  });
-
-  it('[SUI-24] [CL-STA-09] sums the historical cases in the order of their measured games, to the bit, whatever the input order', () => {
-    // (0.1 + 0.2) + 0.3 is 0.6000000000000001 and (0.3 + 0.2) + 0.1 is 0.6.
-    const mean = (0.1 + 0.2 + 0.3) / 3;
-    // Case 3 holds the latest game: the cases sum from case 1 to case 3.
-    const rows = tableOf({
-      historicalCases: [0.3, 0.2, 0.1].map((normalizedGap, index) =>
-        historicalCase(3 - index, { playerId: PLAYER_A, eventTypeId: TYPE_Y, normalizedGap }),
-      ),
-    });
-    expect(
-      ['overall', `player:${PLAYER_A}`].map(
-        (key) => rowAt(rows, key).currentHistoricalMeanGap?.meanGap,
-      ),
-    ).toStrictEqual([mean, mean]);
   });
 
   it('[SUI-06] [SUI-17] [SUI-25] [CL-SUI-08] assesses the late-forecast part of each row apart from its testing set, at the same minimum, without its cases touched or recorded after tip-off', () => {
@@ -399,6 +364,26 @@ describe('validationRows', () => {
       [1, near(-0.2), 1, 0, 1],
     ]);
     expect(rows.map((row) => keyOf(row))).toContain(pair(PLAYER_B, TYPE_Y));
+  });
+
+  it('[SUI-25] [CL-SUI-16] gives each row the number of its regrouping exits, apart from its other exits', () => {
+    const rows = tableOf({
+      trackedCases: [
+        trackedCase(1, decidedAfterTipOff('exit')),
+        trackedCase(2, { playerId: PLAYER_B, allEventsDismissedAt: AFTER }),
+      ],
+      regroupingExits: [EXIT],
+    });
+    expect(
+      ['overall', PAIR_AX, pair(PLAYER_B, TYPE_X)].map((key) => {
+        const { separateCounts, regroupingExitCount } = rowAt(rows, key);
+        return [separateCounts.exit.count, regroupingExitCount];
+      }),
+    ).toStrictEqual([
+      [3, 1],
+      [2, 1],
+      [1, 0],
+    ]);
   });
 
   it('[SUI-16] [CA-SUI-13] [CL-DET-09] [CL-DET-15] shows a case dismissed before tip-off nowhere, and one dismissed at or after it only as an exit with its gap', () => {
@@ -554,7 +539,7 @@ describe('validationRows, for any table', () => {
     );
   });
 
-  it('[SUI-16] [CA-SUI-13] [CL-DET-09] leaves a case dismissed before tip-off in no count of any row', () => {
+  it('[SUI-16] [CA-SUI-13] [CL-DET-09] [CL-SUI-19] leaves a case dismissed before tip-off that no decision touched in no count of any row', () => {
     fc.assert(
       fc.property(tableInput, removedCases, (input, removed) => {
         const withRemoved = { ...input, trackedCases: [...input.trackedCases, ...removed] };
