@@ -47,7 +47,7 @@ async function gameStartOf(db: Database | Transaction, row: WaitingRow): Promise
   }
   const after = toEpochMs(row.referenceInstantAt.getTime());
   const expected = await expectedGame(db, row.playerId, after);
-  return expected?.game.scheduledStartAt ?? null;
+  return expected === null ? null : toEpochMs(expected.game.scheduledStartAt);
 }
 
 /**
