@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 
-import { coverage } from '@/lib/backtests';
+import { coverage, plannedEnds } from '@/lib/backtests';
 import { getDb, isUuid } from '@/lib/db';
 import { remainingRefusalSum } from '@/lib/imports';
 import { paths } from '@/lib/navigation';
@@ -21,7 +21,6 @@ import {
 import { formatCount, sentence } from '@/lib/wording';
 
 import { lineWarnings } from './line-warnings';
-import { plannedEnds } from './planned-ends';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
