@@ -297,6 +297,18 @@ describe('fixed sentences', () => {
     );
   });
 
+  it('[CL-IHM-18] gives every editing screen the three texts of the notice of an object changed elsewhere', () => {
+    expect([
+      sentence('interface.changedElsewhereTitle'),
+      sentence('interface.changedElsewhereMessage'),
+      sentence('interface.currentVersionTitle'),
+    ]).toStrictEqual([
+      'Changed elsewhere',
+      'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
+      'Current version',
+    ]);
+  });
+
   it('[ALE-17] gives the standing notice that ends every alert sheet', () => {
     expect(sentence('alerts.standingNotice')).toBe(
       'This sheet describes past games. It does not predict the next game and is not a betting recommendation.',

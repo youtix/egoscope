@@ -17,6 +17,7 @@ import {
   Textarea,
   TextInput,
 } from '@/lib/ui';
+import { sentence } from '@/lib/wording';
 
 import type { FieldErrors } from '@/lib/ui';
 import type { ReactNode } from 'react';
@@ -147,9 +148,9 @@ export function ChangedElsewhereSample(): ReactNode {
     <Form action={dispatch} errorSummaryTitle="The note was not saved">
       {current !== undefined && (
         <ChangedElsewhereNotice
-          title="Changed elsewhere"
-          message="This note changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again."
-          currentVersionTitle="Current version"
+          title={sentence('interface.changedElsewhereTitle')}
+          message={sentence('interface.changedElsewhereMessage')}
+          currentVersionTitle={sentence('interface.currentVersionTitle')}
         >
           <DefinitionList items={[{ term: 'Note', details: current }]} />
         </ChangedElsewhereNotice>

@@ -247,5 +247,12 @@ export const interfaceSentences = {
   reloadApp: 'Reload the app',
   reloadWaitsForDraft: 'The app reloads once your draft is saved.',
 
+  // an object changed elsewhere while the owner edits it (CL-IHM-18): the three texts that every
+  // editing screen passes to ChangedElsewhereNotice
+  changedElsewhereTitle: 'Changed elsewhere',
+  changedElsewhereMessage:
+    'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
+  currentVersionTitle: 'Current version',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
