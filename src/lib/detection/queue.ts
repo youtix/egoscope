@@ -18,7 +18,6 @@ import { getParam } from '@/lib/params';
 import { variantsOfActivePlayers } from '@/lib/players';
 import { nextAvailableAt } from '@/lib/quotas';
 import { now, toEpochMs } from '@/lib/time';
-import { wakeAt } from '@/lib/wake-plan';
 
 import type { ArticlePartRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
@@ -76,7 +75,7 @@ export type OpenClassificationIncident = Readonly<{
 
 const HOUR_MS = 3_600_000;
 // The task that resumes the queue, and the tasks whose runs process it (CL-DET-04).
-const RESUME_TASK = 'classification-resume';
+export const RESUME_TASK = 'classification-resume';
 const QUEUE_TASKS = ['detection', RESUME_TASK] as const;
 // The order of the entry kinds: the owner's requests, then the automatic
 // reclassifications, then the first classifications (CL-DET-13).
@@ -395,16 +394,4 @@ export async function nextDueAt(
   const afterInterval = lastEnd + intervalHours * HOUR_MS;
   const reset = await quotaResetAt(db, chain);
   return toEpochMs(reset === null ? afterInterval : Math.min(afterInterval, reset));
-}
-
-/**
- * Pulls the wake plan after items join the queue (module map §1.9, DET-10): the
- * `classification-resume` task is woken at `nextDueAt`, when an item is eligible. Inside
- * a database pass, which rewrites the plan at its end, `wakeAt` writes nothing.
- */
-export async function wakeQueue(db: Reader, chain: readonly ProviderName[]): Promise<void> {
-  const dueAt = await nextDueAt(db, chain);
-  if (dueAt !== null) {
-    await wakeAt(dueAt, RESUME_TASK);
-  }
 }

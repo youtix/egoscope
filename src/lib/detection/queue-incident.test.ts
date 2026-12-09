@@ -466,6 +466,32 @@ describe('the summaries of the classification queue', { timeout: DATABASE_TEST_T
     });
   });
 
+  it('[DET-10] [CL-DET-04] plans the resumption at the next run of classification-resume or of a collection, never at a quota reset, for a chain without a provider', async () => {
+    await queued(db, { pressSourceId }, [{ playerId: SECOND }]);
+    await insertCollectionRun(db, {
+      overrides: { taskKey: 'detection', finishedAt: new Date(hoursFromNow(-1)) },
+    });
+    await save(db, { key: 'detection.queueResumeIntervalHours', value: 12, expectedVersion: 0 });
+    await save(db, { key: 'collection.times', value: ['06:00'], expectedVersion: 0 });
+    await stop(db, 'limit_reached');
+    await refuseWorkersAi(db);
+    const incident = await classificationIncidentSummary(db, []);
+    // The 06:00 collection of 16 November in Paris, before the interval ends at 06:00 UTC.
+    const nextMorning = toEpochMs(Date.UTC(2026, 10, 16, 5));
+
+    expect(incident?.plannedResumptionAt).toBe(nextMorning);
+    await expect(queueSummary(db, [])).resolves.toStrictEqual({
+      eligible: 1,
+      failed: 0,
+      nextResumptionAt: nextMorning,
+    });
+    await expect(queueSummary(db, ['workersAi'])).resolves.toStrictEqual({
+      eligible: 1,
+      failed: 0,
+      nextResumptionAt: NEXT_UTC_DAY,
+    });
+  });
+
   it('[DET-11] [TRV-46] counts the eligible and the failed items, with no resumption while none is eligible', async () => {
     await queued(db, { pressSourceId }, [{ playerId: FIRST, failedAt: hoursFromNow(-0.5) }]);
     const failedOnly = await queueSummary(db, ['workersAi']);
