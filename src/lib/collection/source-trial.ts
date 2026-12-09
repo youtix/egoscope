@@ -37,6 +37,8 @@ const PREVIEW_ITEM_COUNT = 10;
 const WEB_ADDRESS = /^https?:\/\//u;
 // The scheme of a web address in any case, which a trial writes in lower case (COL-02).
 const WEB_SCHEME = /^https?:/iu;
+// The character that a Postgres text cannot hold.
+const NULL_CHARACTER = '\u{0}';
 
 /** A feed item as a trial keeps it: its title and the date that dates it (COL-19), as text. */
 export type TrialItem = Readonly<{ title: string | null; date: string | null }>;
@@ -122,9 +124,17 @@ function timestampOf(text: string): ParsedTimestamp | null {
   return parsed.ok ? parsed.timestamp : null;
 }
 
-/** Whether `text` is an http or https address of bounded length (COL-02). */
+/**
+ * Whether `text` is an http or https address of bounded length (COL-02), without a null
+ * character, which an address can parse with but a stored text cannot hold.
+ */
 function isWebAddress(text: string): boolean {
-  return text.length <= FEED_URL_MAX_LENGTH && WEB_ADDRESS.test(text) && URL.canParse(text);
+  return (
+    text.length <= FEED_URL_MAX_LENGTH &&
+    WEB_ADDRESS.test(text) &&
+    !text.includes(NULL_CHARACTER) &&
+    URL.canParse(text)
+  );
 }
 
 /** Whether the address names a user or a password, which a read would send (DSN-02). */

@@ -125,7 +125,7 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** The number of rows of every table of the application, by table. */
   async function rowCounts(): Promise<ReadonlyMap<string, number>> {
@@ -361,6 +361,16 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
     );
   });
 
+  it('[COL-02] refuses an address that holds a null character before any read', async () => {
+    const reads = publish([TIMED]);
+
+    expect(await loaded.trialRead(db, 'https://hoops.example.test/fe\u{0}ed.xml')).toStrictEqual({
+      ok: false,
+      error: { kind: 'not_a_web_address' },
+    });
+    expect(reads).not.toHaveBeenCalled();
+  });
+
   it('[COL-02] reads an address of the longest length a trial keeps', async () => {
     const longest = `${FEED}?${'a'.repeat(2048 - FEED.length - 1)}`;
     fakePressFeeds().publish(longest, { items: [TIMED] });
@@ -456,6 +466,7 @@ describe('the preview of a trial passed back', () => {
     ['no object', 'trial'],
     ['an address that is no web address', { ...TRIAL, feedUrl: 'ftp://hoops.example.test/feed' }],
     ['an address with a credential', { ...TRIAL, feedUrl: 'https://reader@hoops.example.test/f' }],
+    ['an address with a null character', { ...TRIAL, feedUrl: `${FEED}\u{0}` }],
     ['an address too long', { ...TRIAL, feedUrl: `${FEED}?${'a'.repeat(2048 - FEED.length)}` }],
     ['a negative instant', { ...TRIAL, readAt: -1 }],
     ['an instant between two milliseconds', { ...TRIAL, readAt: AT + 0.5 }],

@@ -4,7 +4,7 @@
 // withdrawal, each journaled in the transaction of the change (TRV-41).
 import 'server-only';
 
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNull, max, ne, sql } from 'drizzle-orm';
 
 import { pressSourceDeactivations, pressSources, updateVersioned } from '@/lib/db';
 import { record } from '@/lib/journal';
@@ -320,6 +320,20 @@ async function closeOpenPeriod(tx: Transaction, sourceId: number): Promise<void>
 }
 
 /**
+ * The instant at which a deactivation of the source `sourceId` opens its period: now, or the
+ * end of its last period when the clock reads no later instant, so that no two periods of a
+ * source overlap (COL-09).
+ */
+async function periodStart(tx: Transaction, sourceId: number): Promise<number> {
+  const last = await tx
+    .select({ at: max(pressSourceDeactivations.reactivatedAt) })
+    .from(pressSourceDeactivations)
+    .where(eq(pressSourceDeactivations.pressSourceId, sourceId));
+  const ends = last.map((row) => row.at).filter((at) => at !== null);
+  return Math.max(now(), ...ends.map((at) => at.getTime()));
+}
+
+/**
  * Closes the open deactivation period of the source `sourceId` when it is reactivated, or
  * opens one when it is deactivated; false when a deactivation finds one open (COL-09).
  */
@@ -332,7 +346,7 @@ async function hasMovedPeriod(
     await closeOpenPeriod(tx, sourceId);
     return true;
   }
-  const at = new Date(now());
+  const at = new Date(await periodStart(tx, sourceId));
   const opened = await tx
     .insert(pressSourceDeactivations)
     .values({ pressSourceId: sourceId, deactivatedAt: at })

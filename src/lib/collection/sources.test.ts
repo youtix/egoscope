@@ -81,7 +81,7 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const add = async (input: NewSource) => db.transaction(async (tx) => addSource(tx, input));
   const edit = async (id: number, change: SourceEdit) =>
@@ -431,7 +431,7 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
       ]);
     });
 
-    it('[COL-09] reactivates a source at the instant of its deactivation, or after the clock stepped back, closing the period after it opened', async () => {
+    it('[COL-09] reactivates a source at the instant of its deactivation, or after the clock stepped back, each period opening where the last one closed and closing after it opened', async () => {
       const source = await must(add(entered(COURTSIDE)));
       const off = await must(activate(source, false));
 
@@ -443,7 +443,11 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
       expect([on, onAgain].map((row) => row.activationStatus)).toStrictEqual(['active', 'active']);
       expect(await periods()).toStrictEqual([
         { pressSourceId: source.id, deactivatedAt: new Date(AT), reactivatedAt: new Date(AT + 1) },
-        { pressSourceId: source.id, deactivatedAt: new Date(AT), reactivatedAt: new Date(AT + 1) },
+        {
+          pressSourceId: source.id,
+          deactivatedAt: new Date(AT + 1),
+          reactivatedAt: new Date(AT + 2),
+        },
       ]);
       const entries = await journaled();
       expect(entries.slice(1)).toStrictEqual([
@@ -452,6 +456,13 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
         entry('press_source_deactivated', source.id),
         entry('press_source_activated', source.id),
       ]);
+      const other = await must(add(entered(BASELINE, 'Baseline')));
+      await must(activate(other, false));
+      expect(await periods()).toContainEqual({
+        pressSourceId: other.id,
+        deactivatedAt: new Date(AT - HOUR_MS),
+        reactivatedAt: null,
+      });
     });
 
     it('[COL-09] reactivates a deactivated source that holds no open period', async () => {
