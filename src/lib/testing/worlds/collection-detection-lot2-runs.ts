@@ -93,14 +93,20 @@ type RunsAndSources = Readonly<{
   failing: SourceRow;
 }>;
 
+/** The instants of an article published and collected `ms` before the clock. */
+const collectedAt = (ms: number) => ({
+  retainedPublishedAt: ago(ms),
+  firstCollectedAt: ago(ms),
+});
+
 /** The three articles that the runs recorded, each at the end of the run that recorded it. */
 async function writeRunArticles(db: Database, ids: RunsAndSources): Promise<void> {
   const { earlier, later, read } = ids;
   for (const title of EARLIER_TITLES) {
-    const recorded = { firstTaskRunId: earlier, firstCollectedAt: ago(DAY_MS) };
+    const recorded = { firstTaskRunId: earlier, ...collectedAt(DAY_MS) };
     await article(db, { source: read, title }, recorded);
   }
-  const catchUp = { firstTaskRunId: later, firstCollectedAt: ago(HOUR_MS) };
+  const catchUp = { firstTaskRunId: later, ...collectedAt(HOUR_MS) };
   await article(db, { source: read, title: CATCH_UP_TITLE }, catchUp);
 }
 
