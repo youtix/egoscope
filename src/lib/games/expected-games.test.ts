@@ -24,6 +24,7 @@ import { gameLog, nextGame } from './queries';
 import type { StoredGame } from './stored-schedule';
 import type { Database } from '@/lib/db';
 import type { ExpectedGame } from '@/lib/stats-engine';
+import type { EpochMs } from '@/lib/time';
 
 // Sunday 8 November 2026, noon in New York: 2026-27 is played up to the 7th, and team 1
 // plays next on the 10th, the 13th and the 16th, its last stored games (the league's README).
@@ -88,6 +89,13 @@ const summary = (expected: ExpectedGame<StoredGame> | null | undefined) =>
   expected === null || expected === undefined
     ? expected
     : [expected.game.id, expected.teamId, expected.participation, expected.minutes];
+
+/** A read's answer "no game scheduled" for `reason`. */
+const answer = (reason: string) => ({ ok: true, value: { kind: 'no_game_scheduled', reason } });
+/** A refused read. */
+const refusal = (error: unknown) => ({ ok: false, error });
+/** The same expected value for two reads. */
+const twice = <T>(value: T) => [value, value];
 
 describe('the expected game read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -195,6 +203,10 @@ describe('the expected game read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     statements.length = 0;
     await expectedGames(db, P01, [NOW, DECEMBER, toEpochMs(NOW - HOUR), NOW]);
     expect(statements).toHaveLength(SCHEDULE_STATEMENTS);
+    // The games read keeps his teams' games after the earliest instant, an hour before now.
+    expect(statements.at(-1)).toMatch(
+      /where \("games"\."scheduled_start_at" > \$1 and \("games"\."home_team_id" in \(\$2\) or "games"\."away_team_id" in \(\$3\)\)\) \["2026-11-08T16:00:00\.000Z",\d+,\d+\]$/,
+    );
   });
 
   it('[SUI-03] [CL-STA-05] follows an entered team change', async () => {
@@ -210,27 +222,26 @@ describe('the expected game read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect(expected?.teamId).toBe(team3);
   });
 
-  it('[STA-26] [CL-BKT-23] gives, when none is known, the answer of his next game for a player without a team and for a refused read', async () => {
+  it('[STA-26] [CL-BKT-23] gives, when none is known, the answer of his next game: the schedule not published, a player without a team, a refused read', async () => {
+    /** The answer when none is known, and that of his next game, for `playerId` at `at`. */
+    const bothAt = async (playerId: string, at: EpochMs) => [
+      await expectedGameUnknown(db, playerId, at),
+      await nextGame(db, playerId, at),
+    ];
+    const notPublished = await bothAt(P01, DECEMBER);
+    const unknownPlayer = await bothAt(UNKNOWN_PLAYER, NOW);
+    const unread = await bothAt(P01, UNREAD_SEASON_DAY);
     await db
       .update(followedPlayers)
       .set({ currentTeamId: null })
       .where(eq(followedPlayers.id, P01));
-    const withoutTeam = { kind: 'no_game_scheduled', reason: 'player_without_team' };
-    await expect(expectedGameUnknown(db, P01, NOW)).resolves.toStrictEqual({
-      ok: true,
-      value: withoutTeam,
+    const withoutTeam = await bothAt(P01, NOW);
+    expect({ notPublished, withoutTeam, unknownPlayer, unread }).toStrictEqual({
+      notPublished: twice(answer('schedule_not_published')),
+      withoutTeam: twice(answer('player_without_team')),
+      unknownPlayer: twice(refusal({ kind: 'player_not_found' })),
+      unread: twice(refusal({ kind: 'schedule_not_read', candidates: ['2027-28', '2028-29'] })),
     });
-    await expect(nextGame(db, P01, NOW)).resolves.toStrictEqual({ ok: true, value: withoutTeam });
-    await expect(expectedGameUnknown(db, UNKNOWN_PLAYER, NOW)).resolves.toStrictEqual({
-      ok: false,
-      error: { kind: 'player_not_found' },
-    });
-    const unread = await expectedGameUnknown(db, P01, UNREAD_SEASON_DAY);
-    expect(unread).toStrictEqual({
-      ok: false,
-      error: { kind: 'schedule_not_read', candidates: ['2027-28', '2028-29'] },
-    });
-    await expect(nextGame(db, P01, UNREAD_SEASON_DAY)).resolves.toStrictEqual(unread);
   });
 
   it('[CL-STA-05] [CL-BKT-23] answers "player without a team" when his current team has a next game that his membership does not give him', async () => {
