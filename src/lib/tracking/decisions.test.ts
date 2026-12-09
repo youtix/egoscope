@@ -62,7 +62,8 @@ function stored(decision: DecisionInput) {
     effect: decision.effect,
     eventId: decision.eventId,
     decidedAt: decision.decidedAt,
-    replacedGameStartAt: 'replacedGameStartAt' in decision ? decision.replacedGameStartAt : null,
+    replacedGameStartAt:
+      decision.effect === 'measured_game_change' ? decision.replacedGameStartAt : null,
   };
 }
 
@@ -169,6 +170,25 @@ describe('the decisions on a tracked case', { timeout: DATABASE_TEST_TIMEOUT_MS 
     const laterGame = { measuredGameStartAt: laterStart, expectedGameStartAt: null };
     expect(changes.map((change) => change.replacedGameStartAt)).toStrictEqual([TIP_OFF]);
     expect(changes.map((change) => isPostTipOffDecision(change, laterGame))).toStrictEqual([true]);
+  });
+
+  it('[CL-SUI-19] keeps no replaced start for an exit or an entry, even one built from a measured-game change', async () => {
+    const { caseId, eventId } = await trackedCase();
+    const change = {
+      kind: 'reference_date_corrected',
+      effect: 'measured_game_change',
+      eventId,
+      decidedAt: AFTER,
+      replacedGameStartAt: TIP_OFF,
+    } as const;
+    const exit: DecisionInput = { ...change, kind: 'context_corrected', effect: 'exit' };
+    const entry: DecisionInput = { ...change, kind: 'dating_mark_lifted', effect: 'entry' };
+
+    const results = await decideEach(caseId, [exit, entry]);
+
+    expect(results).toStrictEqual([RECORDED, RECORDED]);
+    const kept = await decisionsOf(db, caseId);
+    expect(kept.map((decision) => decision.replacedGameStartAt)).toStrictEqual([null, null]);
   });
 
   it('[SUI-17] [CL-SUI-10] makes the decision recorded last the present situation of the case, whatever the instants', async () => {

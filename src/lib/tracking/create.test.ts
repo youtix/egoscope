@@ -31,7 +31,7 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
-import type { EpochMs } from '@/lib/time';
+import type { EpochMs, FixedClock } from '@/lib/time';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const HOUR_MS = 3_600_000;
@@ -220,6 +220,8 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
   let wakePlan: Loaded['wakePlan'];
   let gameId: number;
   let birthdayGameId: number;
+  // The clock, at 17:00 on 10 November when each test starts.
+  let clock: FixedClock;
 
   /** `createTrackedCase` in a transaction of its own. */
   const track = async (caseId: number) =>
@@ -248,7 +250,8 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
-    onTestFinished(installFakeClock(fixedClock(DETECTED_AT)));
+    clock = fixedClock(DETECTED_AT);
+    onTestFinished(installFakeClock(clock));
     ({ tracking, wakePlan } = await load());
     const database = await createTestDatabase();
     db = database.db;
@@ -259,6 +262,8 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
   describe('createTrackedCase', () => {
     it('[SUI-01] [CA-SUI-01] adds the extension of a detected case, awaiting its game, created when detected, recorded in time', async () => {
       const caseId = await detectedCase(db);
+      // The extension is added at 18:00, an hour after the detection, still before the game.
+      clock.advance(HOUR_MS);
 
       const created = await track(caseId);
 
@@ -278,6 +283,9 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
         'tracked',
         'awaiting_game',
         DETECTED_AT,
+      ]);
+      await expect(versionsOf(db, caseId)).resolves.toStrictEqual([
+        { effectiveAt: DETECTED_AT, ...NO_FORECAST },
       ]);
       const timing = recordingTiming({
         createdAt: DETECTED_AT,
@@ -492,6 +500,8 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
       const historical = await detectedCase(db, { overrides: { origin: 'historical' } });
       const changedAt = toEpochMs(DETECTED_AT + HOUR_MS);
       await insertVersion(db, { subject, values: PROBABLE_DECREASE, effectiveAt: changedAt });
+      // The reconciliation runs two days later, long after the trend changed at 18:00.
+      clock.advance(2 * DAY_MS);
 
       const created = await ensure();
 

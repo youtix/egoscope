@@ -80,9 +80,12 @@ async function isRecorded(
   return rows.length > 0;
 }
 
-/** The start a decision keeps of the game it replaced: a measured-game change's, none for the other effects. */
+/**
+ * The start a decision keeps of the game it replaced: a measured-game change's, none for the
+ * other effects, even when the object carries one.
+ */
 function replacedGameStart(decision: DecisionInput): Date | null {
-  const start = 'replacedGameStartAt' in decision ? decision.replacedGameStartAt : null;
+  const start = decision.effect === 'measured_game_change' ? decision.replacedGameStartAt : null;
   return start === null ? null : new Date(start);
 }
 
