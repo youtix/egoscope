@@ -269,6 +269,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-bereavement-request-to-do',
       'own-player-to-delete',
       OWN_PROFILED_PLAYER,
+      'own-request-to-do',
     ]);
     expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);
   });

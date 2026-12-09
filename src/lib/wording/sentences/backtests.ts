@@ -24,5 +24,25 @@ export const backtestsSentences = {
   reductionLeavesNoType:
     'This reduction would leave no type to research. Choose a later season or keep at least one type.',
 
+  // The prompt block of a request's page: the prompt folded, copied or shared in one tap,
+  // the time of its last copy and the warning when the prompt changed after it, the
+  // research tool; offline, the copy goes to the clipboard and its time is not recorded
+  // (IHM-27, IHM-39, IHM-44, BKT-20, CL-BKT-12, CL-IHM-14)
+  promptCopy: 'Copy prompt',
+  promptShare: 'Share',
+  promptCopied: 'Prompt copied',
+  promptCopiedOffline: 'Prompt copied. Offline: the time of this copy is not recorded.',
+  promptCopyRefused:
+    'Your phone did not allow copying. The text is selected: press and hold it, then choose Copy.',
+  promptShowAll: 'Show all',
+  promptShowLess: 'Show less',
+  promptLastCopy: 'prompt copied on {date} at {time}',
+  copiedTextStale: 'The copied text is no longer up to date',
+  openResearchTool: 'Open research tool',
+  promptUnavailable: 'The prompt could not be read: reload the screen to try again.',
+  copyRequestGone: 'This request no longer exists, so the copy was not recorded.',
+  copyNotRecorded:
+    'The prompt is copied, but its copy time was not recorded: copy it again to record it.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
