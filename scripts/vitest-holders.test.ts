@@ -73,6 +73,15 @@ describe('no-skipped-tests through the holders', { timeout: PROBE_TIMEOUT_MS }, 
     expect(await reports(inTest(body))).toBe(1);
   });
 
+  it('lets a test read and call the members of its context other than skip', async () => {
+    const statements = [
+      '    const { name } = context.task;',
+      "    context.expect(name).toBe('skips');",
+    ].join('\n');
+
+    expect(await reports(inContext(statements))).toBe(0);
+  });
+
   it('lets a row of a table read a skip key of its own through a rest and a type assertion', async () => {
     const body = [
       "  it.each([{ skip: (count: number): number => count }])('reads', (row) => {",
