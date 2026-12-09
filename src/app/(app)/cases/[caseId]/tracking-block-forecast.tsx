@@ -1,4 +1,4 @@
-import { formatInstant } from '@/lib/time';
+import { formatInstant, toEpochMs } from '@/lib/time';
 import { Card, Direction, GlossaryTerm, StatusPill } from '@/lib/ui';
 import { formatCount, formatGap, label, sentence, valueLabel } from '@/lib/wording';
 
@@ -72,7 +72,7 @@ function versionFact(version: TrackedCase['forecastVersions'][number], zone: str
   const { forecast } = version;
   return {
     key: String(version.id),
-    term: formatInstant(version.effectiveAt, zone, 'short'),
+    term: formatInstant(toEpochMs(version.effectiveAt), zone, 'short'),
     details:
       forecast === null ? (
         valueLabel('ForecastState', 'none')
