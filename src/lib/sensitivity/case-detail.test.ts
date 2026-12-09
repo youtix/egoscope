@@ -4,12 +4,19 @@ import {
   caseHistoryEntries,
   caseManualDecisions,
   caseReviewFlags,
+  cases,
+  caseTriggeredCriteria,
   createTestDatabase,
   eventSources,
 } from '@/lib/db';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
   insertHistoricalEvent,
+  insertPlayer,
+  insertValidCase,
+  MEDIA_STORM,
   playerWithEveryStatus,
   profiledPlayer,
 } from '@/lib/testing';
@@ -109,7 +116,7 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[SEN-02] [IHM-25] gives a calendar-derived case its derived game', async () => {
+  it('[SEN-02] [IHM-25] [CL-VUE-15] gives a calendar-derived case its derived game and the birthday it was derived from', async () => {
     const { birthday } = world;
 
     await expect(getCase(db, birthday.tracked.id)).resolves.toMatchObject({
@@ -119,7 +126,11 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           id: birthday.event.id,
           origin: 'calendar',
           sources: [],
-          derivedGame: { id: birthday.gameId, gameDay: '2026-10-26' },
+          derivedGame: {
+            id: birthday.gameId,
+            gameDay: '2026-10-26',
+            basis: { kind: 'birthday', month: 10, day: 26 },
+          },
         },
       ],
     });
@@ -295,6 +306,94 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { id: first.id, urls: ['https://news.example.com/first-report'] },
       { id: second.id, urls: ['https://news.example.com/second-report'] },
     ]);
+  });
+
+  it('[SEN-06] [SEN-18] gives a co-occurring case the other types it shares its game with', async () => {
+    const caseId = world.birthday.tracked.id;
+    await db.insert(caseTriggeredCriteria).values({
+      caseId,
+      criterion: 'co_occurring',
+      condition: null,
+      triggeringValues: { coOccurringTypeIds: ['media-storm', 'trade-rumor'] },
+    });
+
+    const detail = await getCase(db, caseId);
+
+    expect(detail?.criteria).toStrictEqual([
+      {
+        criterion: 'co_occurring',
+        condition: null,
+        triggeringValues: { coOccurringTypeIds: ['media-storm', 'trade-rumor'] },
+      },
+    ]);
+  });
+
+  it('[SEN-06] [CL-SEN-06] [CL-SEN-29] marks co-occurring the cases of his that share a game with a validated type, whatever their state and the parameter', async () => {
+    const { excluded, profiled, notMeasurable } = world;
+    const playerId = profiled.player.id;
+    const measuredGameId = present(excluded.measuredGameId ?? undefined);
+    const proposed = await insertEventType(db, {
+      id: 'proposed-rumor',
+      name: 'Proposed rumor',
+      status: 'proposed',
+    });
+    const birthdayCase = await insertValidCase(db, {
+      playerId,
+      measuredGameId,
+      overrides: { eventTypeId: BIRTHDAY },
+    });
+    const proposedCase = await insertValidCase(db, {
+      playerId,
+      measuredGameId,
+      overrides: { eventTypeId: proposed.id },
+    });
+    const ids = [excluded.id, birthdayCase.id, proposedCase.id, notMeasurable.id];
+    const otherGame = present(profiled.cases[0]).id;
+
+    const details = await Promise.all(
+      [...ids, otherGame].map(async (caseId) => getCase(db, caseId)),
+    );
+
+    expect(
+      details.map((detail) => ({
+        isCoOccurring: detail?.isCoOccurring,
+        types: detail?.coOccurringTypeIds,
+      })),
+    ).toStrictEqual([
+      { isCoOccurring: true, types: [BIRTHDAY] },
+      { isCoOccurring: true, types: [MEDIA_STORM] },
+      { isCoOccurring: true, types: [BIRTHDAY, MEDIA_STORM] },
+      { isCoOccurring: false, types: [] },
+      { isCoOccurring: false, types: [] },
+    ]);
+    expect(details[0]?.criteria.map(({ criterion }) => criterion)).toStrictEqual([
+      'unusual_stakes',
+    ]);
+  });
+
+  it('[SEN-06] [CL-SEN-06] counts no case of another followed player on the same game', async () => {
+    const lonely = present(world.profiled.cases[0]);
+    const measuredGameId = present(lonely.measuredGameId ?? undefined);
+    const teammate = await insertPlayer(db, { source: 'p05' });
+    const rumor = await insertEventType(db, { id: 'arena-rumor', name: 'Arena rumor' });
+    await db.insert(cases).values({
+      playerId: teammate.id,
+      eventTypeId: rumor.id,
+      origin: 'historical',
+      status: 'awaiting_game',
+      statusReason: 'statistics_pending',
+      referenceInstantOrigin: 'known_in_advance',
+      measuredGameId,
+      createdAt: new Date(AT),
+      computedAt: new Date(AT),
+    });
+
+    const detail = await getCase(db, lonely.id);
+
+    expect({
+      isCoOccurring: detail?.isCoOccurring,
+      types: detail?.coOccurringTypeIds,
+    }).toStrictEqual({ isCoOccurring: false, types: [] });
   });
 
   it('[IHM-25] answers null for a case that does not exist', async () => {

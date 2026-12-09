@@ -1,7 +1,7 @@
 // The read of one case's detail (module map, section 2.4; IHM-25): its events with their
 // sources or derived game and their context indications, the calculation of its gap, its
 // criteria with their values, its review flags, manual decisions and history.
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
@@ -12,17 +12,20 @@ import {
   caseTriggeredCriteria,
   events,
   eventSources,
-  games,
+  eventTypes,
 } from '@/lib/db';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import { caseEventOf, casesWhere } from './case-queries';
+import { derivedGamesOf } from './derived-game';
 
 import type { CaseEvent, CaseLine } from './case-queries';
+import type { DerivedGame } from './derived-game';
 import type {
   CaseHistoryEntryRow,
   CaseManualDecisionRow,
   CaseReviewFlagRow,
+  CaseRow,
   CaseTriggeredCriterionRow,
 } from './types';
 import type { Database, Transaction } from '@/lib/db';
@@ -48,18 +51,18 @@ export type CaseEventSource = Readonly<{
 export type CaseEventDetail = CaseEvent &
   Readonly<{
     sources: readonly CaseEventSource[];
-    derivedGame: Readonly<{ id: number; gameDay: IsoDate }> | null;
+    derivedGame: DerivedGame | null;
     injuryReturn: EventRow['injuryReturn'];
     injuryReturnOrigin: EventRow['injuryReturnOrigin'];
     gameStakes: EventRow['gameStakes'];
     gameStakesOrigin: EventRow['gameStakesOrigin'];
   }>;
 
-/** A criterion retained on a case, `calculated` or `flagged` for the two that have a condition, with the values that triggered it (SEN-11 to SEN-18). */
+/** A criterion retained on a case, `calculated` or `flagged` for the two that have a condition, with the values that triggered it, the other types' identifiers of a co-occurring case among them (SEN-06, SEN-11 to SEN-18). */
 export type CaseCriterion = Readonly<{
   criterion: CaseTriggeredCriterionRow['criterion'];
   condition: CaseTriggeredCriterionRow['condition'];
-  triggeringValues: Readonly<Record<string, string | number | boolean | null>>;
+  triggeringValues: Readonly<Record<string, string | number | boolean | null | readonly string[]>>;
 }>;
 
 /** A review flag on a case, raised on a game, acknowledged or not (SEN-16, SEN-17). */
@@ -93,12 +96,13 @@ export type CaseHistoryItem = Readonly<{
 }>;
 
 /**
- * A case's detail (SEN-18, SEN-40, IHM-25, STA-12): its line, with its events in detail;
+ * A case's detail (SEN-06, SEN-18, SEN-40, IHM-25, STA-12): its line, with its events in detail;
  * the three numbers of its gap (the index, and the mean and standard deviation of the
  * baseline, in the line) with the measured game's Game Score and the rounded-minutes
  * mention; the playing-time threshold of its season and the team games missed before;
  * the notices that the opponent's level or the stakes could not be evaluated; its
- * criteria with their values; its review flags; its manual decisions; its history.
+ * criteria with their values; whether it is co-occurring, with the other types whose
+ * cases share its game; its review flags; its manual decisions; its history.
  */
 export type CaseDetail = Omit<CaseLine, 'events' | 'criteria'> &
   Readonly<{
@@ -110,15 +114,23 @@ export type CaseDetail = Omit<CaseLine, 'events' | 'criteria'> &
     opponentStrengthNotEvaluable: boolean;
     stakesNotEvaluable: boolean;
     criteria: readonly CaseCriterion[];
+    isCoOccurring: boolean;
+    coOccurringTypeIds: readonly string[];
     reviewFlags: readonly CaseFlag[];
     decisions: readonly CaseDecisionItem[];
     history: readonly CaseHistoryItem[];
   }>;
 
-const TRIGGERING_VALUES = z.record(
+// One triggering value: a number, a flag, a code value, or the other types of a
+// co-occurring case.
+const TRIGGERING_VALUE = z.union([
   z.string(),
-  z.union([z.string(), z.number(), z.boolean(), z.null()]),
-);
+  z.number(),
+  z.boolean(),
+  z.null(),
+  z.array(z.string()),
+]);
+const TRIGGERING_VALUES = z.record(z.string(), TRIGGERING_VALUE);
 
 /** The instant of a timestamp column. */
 const at = (value: Date): EpochMs => toEpochMs(value.getTime());
@@ -126,9 +138,8 @@ const at = (value: Date): EpochMs => toEpochMs(value.getTime());
 /** The events of a case in detail, by id: their sources by position, and their derived game. */
 async function eventDetails(db: Reader, caseId: number): Promise<CaseEventDetail[]> {
   const rows = await db
-    .select({ event: events, derived: { id: games.id, gameDay: games.gameDayOn } })
+    .select()
     .from(events)
-    .leftJoin(games, eq(games.id, events.derivedGameId))
     .where(eq(events.caseId, caseId))
     .orderBy(asc(events.id));
   const sources = await db
@@ -137,7 +148,8 @@ async function eventDetails(db: Reader, caseId: number): Promise<CaseEventDetail
     .innerJoin(events, eq(events.id, eventSources.playerEventId))
     .where(eq(events.caseId, caseId))
     .orderBy(asc(eventSources.position));
-  return rows.map(({ event, derived }) => ({
+  const derivedGames = await derivedGamesOf(db, caseId);
+  return rows.map((event) => ({
     ...caseEventOf(event),
     sources: sources
       .filter((source) => source.event_sources.playerEventId === event.id)
@@ -148,12 +160,37 @@ async function eventDetails(db: Reader, caseId: number): Promise<CaseEventDetail
         publicationDateOn: toIsoDate(source.publicationDateOn),
         linkStatus: source.linkStatus,
       })),
-    derivedGame: derived === null ? null : { id: derived.id, gameDay: toIsoDate(derived.gameDay) },
+    derivedGame: derivedGames.get(event.id) ?? null,
     injuryReturn: event.injuryReturn,
     injuryReturnOrigin: event.injuryReturnOrigin,
     gameStakes: event.gameStakes,
     gameStakesOrigin: event.gameStakesOrigin,
   }));
+}
+
+/**
+ * The types of the other cases of his on the case's measured game, whatever their state,
+ * each once in id order: a case shares its game only with the cases of a validated type,
+ * and a case without a game shares none (SEN-06, CL-SEN-06, CL-SEN-29).
+ */
+async function coOccurringTypeIdsOf(db: Reader, stored: CaseRow): Promise<readonly string[]> {
+  if (stored.measuredGameId === null) {
+    return [];
+  }
+  const others = await db
+    .selectDistinct({ id: cases.eventTypeId })
+    .from(cases)
+    .innerJoin(eventTypes, eq(eventTypes.id, cases.eventTypeId))
+    .where(
+      and(
+        eq(cases.playerId, stored.playerId),
+        eq(cases.measuredGameId, stored.measuredGameId),
+        ne(cases.eventTypeId, stored.eventTypeId),
+        eq(eventTypes.status, 'validated'),
+      ),
+    )
+    .orderBy(asc(cases.eventTypeId));
+  return others.map(({ id }) => id);
 }
 
 /**
@@ -215,12 +252,15 @@ async function caseRecords(db: Reader, caseId: number) {
 }
 
 /**
- * One case's detail, or null when there is none (SEN-07, SEN-11 to SEN-18, SEN-40,
- * IHM-25, CL-VUE-15): what its line shows, its events with their sources or derived game
- * and their context indications with their origin, the calculation of its gap, its
+ * One case's detail, or null when there is none (SEN-06, SEN-07, SEN-11 to SEN-18, SEN-40,
+ * IHM-25, CL-SEN-06, CL-VUE-15): what its line shows, its events with their sources or
+ * derived game, its date, teams and the basis of its derivation, and their context
+ * indications with their origin, the calculation of its gap, its
  * minutes with the rounded-minutes mention, its criteria with their triggering values
- * and condition (the `calculated` origin of an indication), its review flags, its manual
- * decisions and the history of its status, game and gap.
+ * and condition (the `calculated` origin of an indication), whether it is co-occurring
+ * with the other types that share its game, whatever the parameter that may make it
+ * doubtful, its review flags, its manual decisions and the history of its status, game
+ * and gap.
  */
 export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | null> {
   const [found] = await casesWhere(db, eq(cases.id, caseId));
@@ -228,6 +268,7 @@ export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | 
     return null;
   }
   const { stored, line } = found;
+  const coOccurringTypeIds = await coOccurringTypeIdsOf(db, stored);
   return {
     ...line,
     events: await eventDetails(db, caseId),
@@ -237,6 +278,8 @@ export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | 
     teamGamesMissedBefore: stored.teamGamesMissedBefore,
     opponentStrengthNotEvaluable: stored.opponentStrengthNotEvaluable,
     stakesNotEvaluable: stored.stakesNotEvaluable,
+    isCoOccurring: coOccurringTypeIds.length > 0,
+    coOccurringTypeIds,
     ...(await caseRecords(db, caseId)),
   };
 }

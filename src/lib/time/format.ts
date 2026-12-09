@@ -99,6 +99,15 @@ export function formatDate(day: IsoDate, form: DisplayForm = 'short'): string {
 }
 
 /**
+ * A day of a month without a year or a weekday, as a birthday is recorded (CL-JOU-16,
+ * CL-VUE-15): "26 October", "29 February". Throws for a month that the calendar does not
+ * have.
+ */
+export function formatDayAndMonth(month: number, day: number): string {
+  return `${String(day)} ${nameAt(MONTHS, month)}`;
+}
+
+/**
  * An instant in the owner's zone, on the 24-hour clock (TRV-71, ADR 0010):
  * "Wednesday 18 November 2026, 01:30 Paris time" in full, which names the
  * zone as `formatZoneName` does, or "Wed 18 Nov 2026, 01:30" in short, on a
