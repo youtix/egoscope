@@ -135,7 +135,7 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
-  it('[SUI-01] is absent for a historical case and for a number that names no case', async () => {
+  it('[SUI-03] is absent for a historical case and for a number that names no case', async () => {
     await trackedCaseOf();
     const historical = await insertAwaitingCase(db, {
       playerId: PLAYER,
