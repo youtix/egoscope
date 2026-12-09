@@ -9,7 +9,7 @@ import { and, eq } from 'drizzle-orm';
 import { exportDownloads, taskRuns } from '@/lib/db';
 import { listRegistry } from '@/lib/params';
 import { databaseVolume } from '@/lib/quotas';
-import { gameDayStart, toIsoDate } from '@/lib/time';
+import { gameDayStart, toEpochMs, toIsoDate } from '@/lib/time';
 import quotaLimits from '@data/fixtures/testing/quota-limits.json';
 
 import { setOwnerParam } from '../factories/params';
@@ -25,12 +25,24 @@ import type { EpochMs } from '@/lib/time';
 /** The identifier of the validated type of the bereavement scenarios, a candidate of the reference data. */
 export const BEREAVEMENT = 'bereavement';
 
+// The statistics update runs at 12:00 Paris, 06:00 US Eastern, the morning after its
+// competition day, so more than three hours after that day's last tip-off (STA-32, H-TRV-07),
+// and takes two minutes.
+const MS_PER_HOUR = 3_600_000;
+const UPDATE_HOUR_EASTERN = 6;
+const UPDATE_HOUR_EASTERN_MS = UPDATE_HOUR_EASTERN * MS_PER_HOUR;
+const UPDATE_DURATION_MS = 120_000;
+const LATE_DAY_PROBES = 5;
+const UPDATE_DAY_MS = 86_400_000;
+
 /**
  * When the last successful statistics update of `noStatisticsUpdateForThreeDays` finished:
- * the start of 16 November 2026, US Eastern. A journey sets the clock three days later,
- * through `/api/test/clock`.
+ * two minutes after 06:00 US Eastern (12:00 Paris) on 16 November 2026. A journey sets
+ * the clock three days later, through `/api/test/clock`.
  */
-export const STATISTICS_UPDATED_AT: EpochMs = gameDayStart(toIsoDate('2026-11-16'));
+export const STATISTICS_UPDATED_AT: EpochMs = toEpochMs(
+  gameDayStart(toIsoDate('2026-11-16')) + UPDATE_HOUR_EASTERN_MS + UPDATE_DURATION_MS,
+);
 
 /**
  * When the last full export of `databaseAtEightyFivePercent` was downloaded: the start of
@@ -60,11 +72,29 @@ const BEREAVEMENT_SHEET = {
     'Intimate-subject mark; the description gives no name, family relationship or cause; the player may miss games, and his measured game is then the game of his return.',
 } as const;
 
-// The statistics update that ran on the competition day before, and its probe: one run,
-// due and started at once.
-const UPDATE_COMPETITION_DAY = '2026-11-15';
-const UPDATE_PASS = '7d2e5b0a-3c41-4f6e-8a19-b0c7d9e1f204';
-const UPDATE_PROBES = 1;
+// The runs of `statistics-update` that the scenario writes, a day apart: the last success,
+// for the competition day of 15 November, then a failed run and a run that ended
+// `source_late` (the probes of a late day go on until the cut-off), none after them.
+const UPDATE_RUNS = [
+  {
+    result: 'succeeded',
+    competitionDayOn: '2026-11-15',
+    probeCount: 1,
+    passId: '7d2e5b0a-3c41-4f6e-8a19-b0c7d9e1f204',
+  },
+  {
+    result: 'failed',
+    competitionDayOn: '2026-11-16',
+    probeCount: 1,
+    passId: '2b9f4c1d-6e08-4a35-9d72-c1e4f5a60b13',
+  },
+  {
+    result: 'source_late',
+    competitionDayOn: '2026-11-17',
+    probeCount: LATE_DAY_PROBES,
+    passId: 'e5a31c7f-8d92-4b60-a4c8-39d0b2f17e56',
+  },
+] as const;
 
 // The lots of the registry that the scenario reads: every one, Lot 2's limits included.
 const EVERY_LOT = 2;
@@ -91,33 +121,40 @@ export async function validatedBereavementType(db: Database): Promise<EventTypeR
 
 /**
  * Sets a state of the whole installation, loaded only by journeys that run on a server of
- * their own (TRV-32, TRV-26): no successful statistics update for three days. One run of
- * `statistics-update` succeeded at `STATISTICS_UPDATED_AT`, which the clock set three days
- * later leaves the last one, written as the task runs table keeps it. Once applied, it is
+ * their own (TRV-26, TRV-32): no successful statistics update for three days. Three runs
+ * of `statistics-update`, a day apart, at 12:00 Paris: a success finishing at
+ * `STATISTICS_UPDATED_AT`, which the clock set three days later leaves the last one, then a
+ * failed run and a run that ended `source_late`, so that the last run and the last success
+ * are two rows. They are written as the task runs table keeps them. Once applied, it is
  * left as it is.
  */
 export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void> {
-  const finishedAt = new Date(STATISTICS_UPDATED_AT);
+  const lastSuccessAt = new Date(STATISTICS_UPDATED_AT);
   const held = await db
     .select({ id: taskRuns.id })
     .from(taskRuns)
-    .where(and(eq(taskRuns.taskKey, 'statistics-update'), eq(taskRuns.finishedAt, finishedAt)));
+    .where(and(eq(taskRuns.taskKey, 'statistics-update'), eq(taskRuns.finishedAt, lastSuccessAt)));
   if (held.length > 0) {
     return;
   }
-  await db.insert(taskRuns).values({
-    taskKey: 'statistics-update',
-    trigger: 'scheduled',
-    dueAt: finishedAt,
-    startedAt: finishedAt,
-    progressAt: finishedAt,
-    finishedAt,
-    result: 'succeeded',
-    passId: UPDATE_PASS,
-    competitionDayOn: UPDATE_COMPETITION_DAY,
-    probeCount: UPDATE_PROBES,
-    lastRefreshSeenAt: finishedAt,
-  });
+  await db.insert(taskRuns).values(
+    UPDATE_RUNS.map((run, index) => {
+      const startedAt = new Date(
+        STATISTICS_UPDATED_AT - UPDATE_DURATION_MS + index * UPDATE_DAY_MS,
+      );
+      const finishedAt = new Date(startedAt.getTime() + UPDATE_DURATION_MS);
+      return {
+        ...run,
+        taskKey: 'statistics-update',
+        trigger: 'scheduled',
+        dueAt: startedAt,
+        startedAt,
+        progressAt: finishedAt,
+        finishedAt,
+        lastRefreshSeenAt: finishedAt,
+      } as const;
+    }),
+  );
 }
 
 /**
@@ -126,7 +163,8 @@ export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void
  * export for 31 days once the clock stands that far after `LAST_FULL_EXPORT_AT`. The
  * capacity entered is the database's size as measured now over 0.85, in whole megabytes
  * rounded down, so that the share stays at or above 85 %, whatever limit was entered
- * before unless it gives that share already; the one full export is written as the
+ * before unless it gives that share already (a capacity entered tighter than that is
+ * therefore left as it is, which no scenario of the world enters); the one full export is written as the
  * downloads table keeps it. Once applied, it is left as it is.
  */
 export async function databaseAtEightyFivePercent(db: Database): Promise<void> {
