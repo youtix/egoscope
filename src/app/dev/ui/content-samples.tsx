@@ -31,6 +31,7 @@ const ROWS = [
 ];
 
 const STATES = {
+  kind: 'choice',
   label: 'State',
   name: 'state',
   options: [
@@ -38,7 +39,7 @@ const STATES = {
     { value: 'closed', label: 'Closed' },
   ],
   value: 'open',
-};
+} as const;
 
 const ITEMS = [
   {
@@ -110,10 +111,11 @@ export function ListSamples(): ReactNode {
       />
       <PagedList
         label="Samples"
-        path="/dev/ui"
-        stateFilter={STATES}
-        search={{ label: 'Search by name', name: 'q', value: '' }}
-        applyLabel="Apply"
+        filter={{
+          path: '/dev/ui',
+          fields: [STATES, { kind: 'search', label: 'Search by name', name: 'q', value: '' }],
+          applyLabel: 'Apply',
+        }}
         items={ITEMS}
         emptyState={null}
         pagination={
@@ -137,9 +139,11 @@ export function ListSamples(): ReactNode {
       />
       <PagedList
         label="Closed samples"
-        path="/dev/ui"
-        stateFilter={{ ...STATES, name: 'closedState', value: 'closed' }}
-        applyLabel="Apply"
+        filter={{
+          path: '/dev/ui',
+          fields: [{ ...STATES, name: 'closedState', value: 'closed' }],
+          applyLabel: 'Apply',
+        }}
         items={[]}
         emptyState={
           <EmptyState

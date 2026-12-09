@@ -15,6 +15,8 @@ export type { DisplayForm, TipOff } from './format';
 export { formatDuration, formatRelative } from './format-duration';
 export { compareInstants, toEpochMs } from './instant';
 export type { EpochMs } from './instant';
+export { parsePeriod, periodInstants } from './period';
+export type { DatePeriod, InstantPeriod, PeriodError, PeriodParams, PeriodResult } from './period';
 export { parseTimestamp } from './parse-timestamp';
 export type { ParsedTimestamp, TimestampResult } from './parse-timestamp';
 export { isSameTimeZone } from './same-zone';

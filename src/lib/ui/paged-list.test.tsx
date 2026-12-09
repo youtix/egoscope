@@ -6,12 +6,14 @@ import { EmptyState } from './empty-state';
 import { PagedList } from './paged-list';
 import { Pagination } from './pagination';
 
-import type { ListItem, NameSearch, StateFilter } from './paged-list';
+import type { FilterField } from './filter-form';
+import type { ListItem } from './paged-list';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 
-const STATES: StateFilter = {
+const STATES: FilterField = {
+  kind: 'choice',
   label: 'State',
   name: 'state',
   options: [
@@ -22,7 +24,7 @@ const STATES: StateFilter = {
   value: 'paused',
 };
 
-const SEARCH: NameSearch = { label: 'Search by name', name: 'q', value: 'Tor' };
+const SEARCH: FilterField = { kind: 'search', label: 'Search by name', name: 'q', value: 'Tor' };
 
 const ITEMS: readonly ListItem[] = [
   { key: 'p1', content: 'Tormund Vale' },
@@ -36,10 +38,7 @@ describe('PagedList', () => {
     render(
       <PagedList
         label="Players"
-        path="/"
-        stateFilter={STATES}
-        search={SEARCH}
-        applyLabel="Apply"
+        filter={{ path: '/', fields: [STATES, SEARCH], applyLabel: 'Apply' }}
         items={ITEMS}
         emptyState={EMPTY}
       />,
@@ -63,9 +62,7 @@ describe('PagedList', () => {
     render(
       <PagedList
         label="Players"
-        path="/"
-        stateFilter={STATES}
-        applyLabel="Apply"
+        filter={{ path: '/', fields: [STATES], applyLabel: 'Apply' }}
         items={ITEMS}
         emptyState={EMPTY}
         pagination={
@@ -91,9 +88,7 @@ describe('PagedList', () => {
     render(
       <PagedList
         label="Players"
-        path="/"
-        stateFilter={STATES}
-        applyLabel="Apply"
+        filter={{ path: '/', fields: [STATES], applyLabel: 'Apply' }}
         items={[]}
         emptyState={EMPTY}
       />,
@@ -107,10 +102,7 @@ describe('PagedList', () => {
     const { container } = render(
       <PagedList
         label="Players"
-        path="/"
-        stateFilter={STATES}
-        search={SEARCH}
-        applyLabel="Apply"
+        filter={{ path: '/', fields: [STATES, SEARCH], applyLabel: 'Apply' }}
         items={ITEMS}
         emptyState={EMPTY}
       />,
