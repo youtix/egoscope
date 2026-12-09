@@ -1,0 +1,155 @@
+/**
+ * The memory ceiling under which scripts/with-lock.ts starts its command once it holds
+ * its slot, so that a command that runs away is ended alone by the system instead of
+ * filling the memory of the machine.
+ *
+ * - A whole-project command may take half of the installed memory, a narrow one a
+ *   quarter, whichever slot it takes, both without swap: one whole-project and one
+ *   narrow command, or two narrow ones, may run together, so the commands of the lock
+ *   never take more than three quarters of the machine, and a runaway ends at once
+ *   instead of stalling the machine in swap. No variable switches the ceiling off or
+ *   raises it: a command that passes it is a defect to find.
+ * - The command starts as `systemd-run --user --scope … -- <command>`, in place: it keeps
+ *   its process, its descriptors, its output and its exit status. With `OOMPolicy=kill`,
+ *   the kernel ends the whole scope with SIGKILL as soon as it kills one of its processes.
+ * - A probe, the same scope around `true`, finds once per run whether the system grants
+ *   the ceiling: macOS, a container and a CI runner without a user manager do not, nor
+ *   a systemd older than 243, which refuses `OOMPolicy=`, and the command runs there
+ *   without one. `systemd-run` is found on the PATH, so that a test can put a fake first.
+ */
+import { spawnSync } from 'node:child_process';
+import { totalmem } from 'node:os';
+
+import type { Scope } from './command-scope';
+import type { SpawnSyncReturns } from 'node:child_process';
+
+/** A share of the installed memory, and how a line writes it. */
+type Share = Readonly<{ fraction: number; words: string }>;
+/** The ceiling of one run, in bytes, and the share it comes from. */
+export type Ceiling = Readonly<{ bytes: number; share: Share }>;
+/** What the probe found: the ceiling is granted, or why not, and whether the program is missing. */
+export type Probe = Readonly<{ ok: true } | { ok: false; error: string; missing: boolean }>;
+/** The ceiling of a run and whether the system grants it. */
+export type Limit = Readonly<{ ceiling: Ceiling; probe: Probe }>;
+/** What a `spawnSync` of the probe returns, as far as its reading needs. */
+export type ProbeRun = Pick<SpawnSyncReturns<string>, 'status' | 'signal' | 'stderr' | 'error'>;
+
+const HALF = 0.5;
+const QUARTER = 0.25;
+/** The share of a whole-project command, which holds slot 1. */
+const WHOLE_PROJECT_SHARE: Share = { fraction: HALF, words: 'half' };
+/** The share of a narrow command, which runs beside a whole-project one or another narrow one. */
+const NARROW_SHARE: Share = { fraction: QUARTER, words: 'a quarter' };
+const SHARES: Readonly<Record<Scope, Share>> = {
+  'whole-project': WHOLE_PROJECT_SHARE,
+  narrow: NARROW_SHARE,
+};
+/** How long the probe may take: `systemd-run` answers in about 60 ms. */
+const PROBE_TIMEOUT_MS = 5000;
+const MS_PER_SECOND = 1000;
+const GIB_EXPONENT = 30;
+const BYTES_PER_GIB = 2 ** GIB_EXPONENT;
+// A line writes a ceiling in GiB with two decimals, such as 7.69.
+const GIB_DECIMALS = 2;
+const SCOPE_PROGRAM = 'systemd-run';
+
+/** The ceiling of a command of kind `scope` on a machine with `installedBytes` of memory. */
+export function ceilingFor(scope: Scope, installedBytes: number): Ceiling {
+  const share = SHARES[scope];
+  return { bytes: Math.floor(installedBytes * share.fraction), share };
+}
+
+/** The arguments of `systemd-run` that start a command in a scope bounded by `ceiling`. */
+const scopeFlags = ({ bytes }: Ceiling): string[] => [
+  '--user',
+  '--scope',
+  '-q',
+  '-p',
+  `MemoryMax=${String(bytes)}`,
+  '-p',
+  'MemorySwapMax=0',
+  '-p',
+  'OOMPolicy=kill',
+  '--',
+];
+
+const errorCode = (error: Error): unknown => ('code' in error ? error.code : undefined);
+
+const refused = (error: string): Probe => ({ ok: false, error, missing: false });
+
+/** Reads what the probe's `systemd-run` answered, without ever throwing. */
+export function readProbe(run: ProbeRun): Probe {
+  const { error, signal, status } = run;
+  if (error !== undefined && errorCode(error) === 'ENOENT') {
+    return { ok: false, error: `${SCOPE_PROGRAM} is missing`, missing: true };
+  }
+  if (error !== undefined && errorCode(error) === 'ETIMEDOUT') {
+    const seconds = PROBE_TIMEOUT_MS / MS_PER_SECOND;
+    return refused(`${SCOPE_PROGRAM} gave no answer within ${String(seconds)} seconds`);
+  }
+  if (error !== undefined) {
+    return refused(`${SCOPE_PROGRAM} cannot start: ${error.message}`);
+  }
+  if (signal !== null) {
+    return refused(`${SCOPE_PROGRAM} was ended by ${signal}`);
+  }
+  if (status !== 0) {
+    const [firstLine = ''] = run.stderr.split('\n', 1);
+    const detail = firstLine === '' ? '' : `: ${firstLine}`;
+    return refused(`${SCOPE_PROGRAM} ended with status ${String(status)}${detail}`);
+  }
+  return { ok: true };
+}
+
+/** The command line to start: the command in its scope when the probe granted the ceiling. */
+export function commandLine(limit: Limit, command: readonly string[]): string[] {
+  return limit.probe.ok ? [SCOPE_PROGRAM, ...scopeFlags(limit.ceiling), ...command] : [...command];
+}
+
+/** Writes a ceiling's bytes in GiB, such as "7.69 GiB". */
+const inGib = ({ bytes }: Ceiling): string =>
+  `${(bytes / BYTES_PER_GIB).toFixed(GIB_DECIMALS)} GiB`;
+
+/** Writes a ceiling's share, such as "half of the installed memory, without swap". */
+const shareOf = ({ share }: Ceiling): string =>
+  `${share.words} of the installed memory, without swap`;
+
+/**
+ * The line that a run prints about its ceiling, if any: the ceiling only when asked
+ * (`isAsked`); its absence always where `systemd-run` exists, since a ceiling was
+ * expected there, and only when asked where it is missing, as in CI.
+ */
+export function noticeFor({ ceiling, probe }: Limit, isAsked: boolean): string | undefined {
+  if (probe.ok) {
+    return isAsked ? `[lock] Memory ceiling: ${inGib(ceiling)}, ${shareOf(ceiling)}.` : undefined;
+  }
+  return isAsked || !probe.missing
+    ? `[lock] No memory ceiling here (${probe.error}): running the command without one.`
+    : undefined;
+}
+
+/** The line for a command that ended by SIGKILL: none when it ran without a ceiling. */
+export function killNotice({ ceiling, probe }: Limit): string | undefined {
+  return probe.ok
+    ? `[lock] The command was ended by SIGKILL under its memory ceiling of ${inGib(ceiling)} (${shareOf(ceiling)}): the system ends a command that passes its ceiling, and nothing else. Find what grows, such as an endless read or a copy per test; never raise the ceiling.`
+    : undefined;
+}
+
+/**
+ * Finds by a real probe whether the system bounds a command of kind `scope` by its
+ * ceiling, prints the line that the run calls for, and returns the run's limit.
+ */
+export function startCeiling(scope: Scope, isAsked: boolean): Limit {
+  const ceiling = ceilingFor(scope, totalmem());
+  const run = spawnSync(SCOPE_PROGRAM, [...scopeFlags(ceiling), 'true'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    encoding: 'utf8',
+    timeout: PROBE_TIMEOUT_MS,
+  });
+  const limit = { ceiling, probe: readProbe(run) };
+  const notice = noticeFor(limit, isAsked);
+  if (notice !== undefined) {
+    console.error(notice);
+  }
+  return limit;
+}
