@@ -21,6 +21,12 @@ const SECOND_MS = 1000;
 const DEFAULT_TIMEOUT_MS = 10 * SECOND_MS;
 const HOUR_MS = 3_600_000;
 const MORE_THAN_ONE_READ = 30;
+/**
+ * The reads that one call of the job may make. The reads of a call that never ends cannot be
+ * waited out by a timer, since they only ever yield to the microtask queue: the call fails at
+ * this count, far above what any test needs, instead of running without end.
+ */
+const READS_BOUND = 1000;
 /** An address that redirects of a source lead to, and that is itself no source. */
 const MOVED = 'https://news.test/moved';
 
@@ -76,6 +82,26 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         overrides: { position: n, url: linkOf(n), cleanedUrl: linkOf(n) },
       });
     }
+  }
+
+  /** Runs one call of the job, and fails the test when the call makes more reads than the bound. */
+  async function runCall(run: LinkCheckRun): ReturnType<typeof loaded.checks.processLinkChecks> {
+    let reads = 0;
+    const bounded = new Proxy(db, {
+      get(target, property, receiver) {
+        if (property === 'select') {
+          reads += 1;
+          if (reads > READS_BOUND) {
+            throw new Error(
+              `The call made more than ${String(READS_BOUND)} reads and never ended.`,
+            );
+          }
+        }
+        const value: unknown = Reflect.get(target, property, receiver);
+        return value;
+      },
+    });
+    return loaded.checks.processLinkChecks(bounded, run);
   }
 
   async function storedSources() {
@@ -140,7 +166,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       }
       fake.answer(MOVED, { status: 404 });
 
-      const outcome = await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      const outcome = await runCall(budget(HOUR_MS));
 
       expect(outcome).toStrictEqual({ kind: 'done', checked: 11, notFound: 4 });
       expect(await storedSources()).toStrictEqual(
@@ -170,9 +196,9 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await addSources(1, 2);
       watchProbes();
 
-      await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      await runCall(budget(HOUR_MS));
       clock.advance(HOUR_MS);
-      const again = await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      const again = await runCall(budget(HOUR_MS));
 
       expect(calls).toStrictEqual([linkOf(1), linkOf(2)]);
       expect(again).toStrictEqual({ kind: 'done', checked: 0, notFound: 0 });
@@ -183,7 +209,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       loaded.port.fakeLinkCheck().answer(linkOf(1), { status: 410 });
       await addSources(1);
 
-      await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      await runCall(budget(HOUR_MS));
 
       expect(await storedSources()).toHaveLength(1);
       const remaining = await db.select({ id: events.id }).from(events);
@@ -195,7 +221,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await switchOff();
       watchProbes();
 
-      const outcome = await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      const outcome = await runCall(budget(HOUR_MS));
 
       expect(outcome).toStrictEqual({ kind: 'done', checked: 0, notFound: 0 });
       expect(calls).toStrictEqual([]);
@@ -213,7 +239,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
       const run = budget(HOUR_MS);
 
-      await loaded.checks.processLinkChecks(db, run);
+      await runCall(run);
 
       expect(probe).toHaveBeenCalledExactlyOnceWith(
         { deadline: run.endsAt, signal: run.signal },
@@ -228,11 +254,11 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
 
       // Probes start at 0 s and 10 s: at 20 s the budget of 20 s leaves no room for a 10 s timeout.
-      const first = await loaded.checks.processLinkChecks(db, budget(2 * DEFAULT_TIMEOUT_MS));
+      const first = await runCall(budget(2 * DEFAULT_TIMEOUT_MS));
       expect(first).toStrictEqual({ kind: 'more', checked: 2, notFound: 0 });
       expect(calls).toStrictEqual([linkOf(3), linkOf(1)]);
 
-      const second = await loaded.checks.processLinkChecks(db, budget(10 * DEFAULT_TIMEOUT_MS));
+      const second = await runCall(budget(10 * DEFAULT_TIMEOUT_MS));
       expect(second).toStrictEqual({ kind: 'done', checked: 3, notFound: 0 });
       expect(calls).toStrictEqual([linkOf(3), linkOf(1), linkOf(2), linkOf(5), linkOf(4)]);
     });
@@ -241,11 +267,11 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await addSources(1);
       watchProbes();
 
-      const short = await loaded.checks.processLinkChecks(db, budget(DEFAULT_TIMEOUT_MS - 1));
+      const short = await runCall(budget(DEFAULT_TIMEOUT_MS - 1));
       expect(short).toStrictEqual({ kind: 'more', checked: 0, notFound: 0 });
       expect(calls).toStrictEqual([]);
 
-      const exact = await loaded.checks.processLinkChecks(db, budget(DEFAULT_TIMEOUT_MS));
+      const exact = await runCall(budget(DEFAULT_TIMEOUT_MS));
       expect(exact).toStrictEqual({ kind: 'done', checked: 1, notFound: 0 });
       expect(calls).toStrictEqual([linkOf(1)]);
     });
@@ -255,7 +281,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await addSources(...numbers);
       watchProbes();
 
-      const outcome = await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      const outcome = await runCall(budget(HOUR_MS));
 
       expect(outcome).toStrictEqual({ kind: 'done', checked: MORE_THAN_ONE_READ, notFound: 0 });
       expect(calls).toStrictEqual(numbers.map((n) => linkOf(n)));
@@ -270,7 +296,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         }
       });
 
-      const outcome = await loaded.checks.processLinkChecks(db, {
+      const outcome = await runCall({
         endsAt: toEpochMs(START + HOUR_MS),
         signal: controller.signal,
       });
@@ -289,7 +315,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         }
       });
 
-      const outcome = await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      const outcome = await runCall(budget(HOUR_MS));
 
       expect(outcome).toStrictEqual({ kind: 'done', checked: 1, notFound: 0 });
     });
@@ -308,7 +334,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await loaded.checks.nextDueAt(db, AT)).toBeNull();
 
       await addSources(1);
-      await loaded.checks.processLinkChecks(db, budget(HOUR_MS));
+      await runCall(budget(HOUR_MS));
 
       expect(await loaded.checks.nextDueAt(db, AT)).toBeNull();
     });
