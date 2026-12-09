@@ -144,13 +144,23 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       expect(outcome).toStrictEqual({ kind: 'done', checked: 11, notFound: 4 });
       expect(await storedSources()).toStrictEqual(
-        ['not_found', 'not_found', 'not_found', null, null, null, null, null, null, null].map(
-          (linkStatus, index) => ({
-            url: linkOf(index + 1),
-            linkStatus,
-            linkCheckedAt: new Date(START),
-          }),
-        ),
+        [
+          'not_found',
+          'not_found',
+          'not_found',
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          'not_found',
+        ].map((linkStatus, index) => ({
+          url: linkOf(index + 1),
+          linkStatus,
+          linkCheckedAt: new Date(START),
+        })),
       );
     });
 
