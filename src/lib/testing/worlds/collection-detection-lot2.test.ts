@@ -197,7 +197,7 @@ describe(
       await incidentOf({ kind: 'quota_warning', serviceRole: 'language_model' });
       await incidentOf({
         kind: 'quota_reached',
-        serviceRole: 'news_feeds',
+        serviceRole: 'database',
         quotaCauses: ['refused_before_limit'],
       });
       const adopted = await incidentOf({
@@ -247,7 +247,7 @@ describe(
         },
         {
           kind: 'quota_reached',
-          role: 'news_feeds',
+          role: 'database',
           status: 'open',
           causes: ['refused_before_limit'],
           details: {},
