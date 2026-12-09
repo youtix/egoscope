@@ -56,11 +56,11 @@ type QueueKind = 'owner_request' | 'automatic_reclassification' | 'first_classif
 
 // The season of the invented league that holds the late event's game, and the invented
 // player of each scenario: none is a player of the common scenarios or of the Lot 1 world,
-// and no two scenarios share one, so that a journey finds the rows of its scenario by its
-// player.
+// no two scenarios share one, and none has a namesake in the league (`p02` and `p03` share a
+// name), so that a journey finds the rows of its scenario by the player's name.
 const SEASON = '2026-27';
-const QUEUE_PLAYER: LeaguePlayer = 'p02';
-const EVENTS_PLAYER: LeaguePlayer = 'p03';
+const QUEUE_PLAYER: LeaguePlayer = 'p07';
+const EVENTS_PLAYER: LeaguePlayer = 'p05';
 const EXPOSURE_PLAYER: LeaguePlayer = 'p10';
 // The classification attempts of a cycle that ended in failure (DET-22).
 const CLASSIFICATION_ATTEMPTS = 3;
@@ -138,7 +138,7 @@ async function openClassificationIncident(db: Database, waitingArticles: number)
 
 /**
  * The classification queue with its open incident (DET-09, DET-11, CL-DET-04, CL-DET-13):
- * for the second invented player, two items requested by the owner at distinct instants,
+ * for an invented player of its own, two items requested by the owner at distinct instants,
  * one automatic reclassification and one first classification, all eligible, and one item
  * whose classification failed, listed apart; the language model's incident of a limit
  * reached, open, with the four articles waiting. Once applied, it is left as it is and
@@ -298,7 +298,7 @@ async function markedEvents(db: Database, playerId: string): Promise<readonly Ev
 }
 
 /**
- * The detected events of the third invented player with each mark (DET-21, DET-32, DET-33,
+ * The detected events of an invented player of their own with each mark (DET-21, DET-32, DET-33,
  * DET-43, DET-58, CL-DET-16): one with its dating to verify, one that may repeat a
  * historical event, one whose description is to review, one dated a day before the tip-off
  * of his team's first game of 2026-27, his expected game, and created an hour after it, and
@@ -324,8 +324,8 @@ export async function detectedEventsWithEveryMark(db: Database): Promise<Detecte
 }
 
 /**
- * A player with exposure counts (DET-06, DET-57, JOU-03): the tenth invented player,
- * followed, with the number of articles that cited him on each of the last three days of
+ * A player with exposure counts (DET-06, DET-57, JOU-03): an invented player of
+ * its own, followed, with the number of articles that cited him on each of the last three days of
  * the owner's zone, 1, 2 and 3 from the oldest. Once applied, it is left as it is and
  * gives null.
  */
