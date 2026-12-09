@@ -28,14 +28,13 @@ export type DetectionCounters = Omit<DetectionRunRow, 'id' | 'taskRunId'>;
 export type DetectionCounterDelta = Partial<DetectionCounters>;
 
 const added = (column: PgColumn) => sql`${column} + excluded.${sql.identifier(column.name)}`;
-// A counter adds up across the chunks of a run; the calls left are those of the last chunk.
+// A flow adds up across the chunks of a run.
 const COUNTER_SUMS = {
   articlesReceived: added(detectionRuns.articlesReceived),
   articlesNotPrefilteredIn: added(detectionRuns.articlesNotPrefilteredIn),
   articlesClassified: added(detectionRuns.articlesClassified),
   articlesClassifiedWithoutFact: added(detectionRuns.articlesClassifiedWithoutFact),
   articlesFailed: added(detectionRuns.articlesFailed),
-  articlesStillQueued: added(detectionRuns.articlesStillQueued),
   factsAttachedToExistingEvent: added(detectionRuns.factsAttachedToExistingEvent),
   factsBelowThreshold: added(detectionRuns.factsBelowThreshold),
   factsBelowCoverageThreshold: added(detectionRuns.factsBelowCoverageThreshold),
@@ -46,13 +45,30 @@ const COUNTER_SUMS = {
   descriptionsReplaced: added(detectionRuns.descriptionsReplaced),
   eventsCreated: added(detectionRuns.eventsCreated),
   quotaCallsUsed: added(detectionRuns.quotaCallsUsed),
+  // A state at the end of the run: the last chunk's value, kept when a chunk gives none.
   quotaCallsLeft: sql`coalesce(excluded.quota_calls_left, ${detectionRuns.quotaCallsLeft})`,
 };
 
+// The root of the chain of runs that `taskRunId` continues through `parent_run_id`, or the run
+// itself when it has no parent: the run whose entry the whole chain adds to (CL-DET-25). A
+// parent that the purge deleted leaves its child as the root. UNION stops a chain that loops.
+const rootOfChain = (taskRunId: number) => sql<number>`coalesce((
+  with recursive chain(id, parent_run_id) as (
+    select id, parent_run_id from task_runs where id = ${taskRunId}
+    union
+    select parent.id, parent.parent_run_id
+      from task_runs as parent
+      join chain on parent.id = chain.parent_run_id
+  )
+  select id from chain where parent_run_id is null
+), ${taskRunId})`;
+
 /**
  * Adds a chunk's counters to the entry of the run `taskRunId`, which the first chunk
- * creates: a run that resumes adds to the same entry, so the entry counts the whole run
- * (DET-55, CL-DET-25). The calls left are replaced by the chunk's value when it gives one.
+ * creates. A resumption after an interruption is a new task run chained to the run it
+ * continues by `parent_run_id`: its chunks add to the entry of the first run of the chain,
+ * so the entry counts the whole run (DET-55, CL-DET-25). The articles still waiting and the
+ * calls left are states at the end of the run: a chunk that gives one replaces it.
  */
 export async function addRunCounters(
   db: Executor,
@@ -61,8 +77,16 @@ export async function addRunCounters(
 ): Promise<void> {
   await db
     .insert(detectionRuns)
-    .values({ ...delta, taskRunId })
-    .onConflictDoUpdate({ target: detectionRuns.taskRunId, set: COUNTER_SUMS });
+    .values({ ...delta, taskRunId: rootOfChain(taskRunId) })
+    .onConflictDoUpdate({
+      target: detectionRuns.taskRunId,
+      set: {
+        ...COUNTER_SUMS,
+        ...(delta.articlesStillQueued !== undefined && {
+          articlesStillQueued: sql`excluded.articles_still_queued`,
+        }),
+      },
+    });
 }
 
 /** A period of the indicators: from `from`, included, to `to`, excluded (CL-DET-24). */

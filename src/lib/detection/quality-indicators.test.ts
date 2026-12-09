@@ -226,31 +226,34 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
     ]);
   });
 
-  it('[DET-56] [CL-DET-24] counts the corrections of detected events and the rescues apart, each by its own instant', async () => {
+  it('[DET-56] [CL-DET-24] [CA-DET-33] counts the events corrected and the events rescued apart, each once however many fields or corrections it has, each by its own instant', async () => {
     const { db, detectedBy } = await seededDatabase();
     const alpha = await detectedBy(ALPHA, inPeriod(-5 * DAY_MS));
+    const alphaAgain = await detectedBy(ALPHA, inPeriod(-5 * DAY_MS));
     const beta = await detectedBy(BETA, inPeriod(-5 * DAY_MS));
     const origin = await insertImport(db, { request: await insertRequest(db, { playerId: P01 }) });
     const historical = await insertHistoricalEvent(db, {
       playerId: P01,
       originImportId: origin.id,
     });
-    const correction = (playerEventId: number, field: 'description' | 'rescued', at: number) => ({
-      playerEventId,
-      field,
-      correctedAt: inPeriod(at),
-    });
-    await db
-      .insert(eventCorrections)
-      .values([
-        correction(alpha.id, 'description', 0),
-        correction(alpha.id, 'description', HOUR_MS),
-        correction(alpha.id, 'rescued', 2 * HOUR_MS),
-        correction(beta.id, 'rescued', DAY_MS - 1),
-        correction(beta.id, 'rescued', DAY_MS),
-        correction(beta.id, 'description', -1),
-        correction(historical.id, 'description', HOUR_MS),
-      ]);
+    const correction = (
+      playerEventId: number,
+      field: 'description' | 'event_type' | 'rescued',
+      at: number,
+    ) => ({ playerEventId, field, correctedAt: inPeriod(at) });
+    await db.insert(eventCorrections).values([
+      // One correction of two fields writes a row for each, at the same instant.
+      correction(alpha.id, 'description', 0),
+      correction(alpha.id, 'event_type', 0),
+      // A second correction of the same event, later in the period.
+      correction(alpha.id, 'description', HOUR_MS),
+      correction(alpha.id, 'rescued', 2 * HOUR_MS),
+      correction(alphaAgain.id, 'description', HOUR_MS),
+      correction(beta.id, 'rescued', DAY_MS - 1),
+      correction(beta.id, 'rescued', DAY_MS),
+      correction(beta.id, 'description', -1),
+      correction(historical.id, 'description', HOUR_MS),
+    ]);
 
     const rows = await qualityIndicators(db, PERIOD);
 
@@ -378,35 +381,45 @@ describe(
         overrides: { changedAt: new Date(at), dismissalReason: reason },
       });
 
-    // A detected event created a day before the first game, whose expected game is that one.
-    // It is created long after the season, so that only its reference instant finds the game.
-    const expectingFirstGame = async (modelId: string) =>
-      detectedBy(modelId, new Date(NOW), { referenceAt: new Date(firstStart - DAY_MS) });
+    // A detected event of `model`, created long after the season so that only its reference instant, a day
+    // before the first game, finds the game it expects, in the case `caseId` if one is given, dismissed at `at`.
+    const dismissedAt = async (
+      at: number,
+      options: Readonly<{ model: string; reason?: DismissalReason; caseId?: number }>,
+    ) => {
+      const { model, reason, caseId } = options;
+      const event = await detectedBy(model, new Date(NOW), {
+        ...(caseId !== undefined && { caseId }),
+        referenceAt: new Date(firstStart - DAY_MS),
+      });
+      await dismissal(event.id, at, reason);
+      return event;
+    };
 
     it('[DET-56] [CL-DET-15] [CA-DET-33] places a dismissal against the measured game’s scheduled start once established, even when an earlier game is expected', async () => {
       expect(firstStart).toBeLessThan(secondStart);
-      const event = await detectedBy(ALPHA, new Date(NOW), {
-        caseId: secondCaseId,
-        referenceAt: new Date(firstStart - DAY_MS),
-      });
-      await dismissal(event.id, firstStart + HOUR_MS);
-      await dismissal(event.id, secondStart - 1);
-      await dismissal(event.id, secondStart);
-      await dismissal(event.id, secondStart + HOUR_MS);
+      const model = 'Epsilon/model-measured';
+      // The game expected after the reference instant is the first one: only the measured game, the second, tells.
+      for (const at of [
+        firstStart + HOUR_MS,
+        secondStart - 1,
+        secondStart,
+        secondStart + HOUR_MS,
+      ]) {
+        await dismissedAt(at, { model, caseId: secondCaseId });
+      }
 
       const rows = await qualityIndicators(db, EVERY_TIME);
 
-      expect(indicatorsOf(rows, ALPHA)?.dismissals).toStrictEqual([
+      expect(indicatorsOf(rows, model)?.dismissals).toStrictEqual([
         { reason: 'not_an_event', beforeTipOff: 2, afterTipOff: 2 },
       ]);
     });
 
     it('[DET-56] [CL-DET-15] places a dismissal against the expected game after the event’s reference instant when no game is measured, at or after its start being after', async () => {
-      const event = await expectingFirstGame(BETA);
-      await dismissal(event.id, firstStart - HOUR_MS);
-      await dismissal(event.id, firstStart - 1);
-      await dismissal(event.id, firstStart);
-      await dismissal(event.id, firstStart + 1);
+      for (const at of [firstStart - HOUR_MS, firstStart - 1, firstStart, firstStart + 1]) {
+        await dismissedAt(at, { model: BETA });
+      }
 
       const rows = await qualityIndicators(db, EVERY_TIME);
 
@@ -429,23 +442,24 @@ describe(
       ]);
     });
 
-    it('[DET-56] [CL-DET-24] [CA-DET-33] counts the dismissals of the period by reason in the order of the codes, leaving out reinstatements and dismissals outside it', async () => {
+    it('[DET-56] [CL-DET-24] [CA-DET-33] counts the events dismissed in the period by reason in the order of the codes, leaving out reinstatements and dismissals outside it', async () => {
       const model = 'Delta/model-tiny';
       const period = {
         from: toEpochMs(firstStart - 2 * HOUR_MS),
         to: toEpochMs(firstStart + 2 * HOUR_MS),
       };
-      const event = await expectingFirstGame(model);
-      await dismissal(event.id, firstStart - HOUR_MS, 'not_an_event');
-      await dismissal(event.id, firstStart - 2 * HOUR_MS, 'not_an_event');
-      await dismissal(event.id, firstStart + HOUR_MS, 'not_an_event');
-      await dismissal(event.id, firstStart + 1, 'old_fact');
-      await dismissal(event.id, firstStart - 1, 'duplicate_of_historical_event');
-      await dismissal(event.id, firstStart - 2 * HOUR_MS - 1, 'old_fact');
-      await dismissal(event.id, firstStart + 2 * HOUR_MS, 'old_fact');
+      await dismissedAt(firstStart - HOUR_MS, { model, reason: 'not_an_event' });
+      await dismissedAt(firstStart - 2 * HOUR_MS, { model, reason: 'not_an_event' });
+      await dismissedAt(firstStart + HOUR_MS, { model, reason: 'not_an_event' });
+      await dismissedAt(firstStart + 1, { model, reason: 'old_fact' });
+      await dismissedAt(firstStart - 1, { model, reason: 'duplicate_of_historical_event' });
+      await dismissedAt(firstStart - 2 * HOUR_MS - 1, { model, reason: 'old_fact' });
+      await dismissedAt(firstStart + 2 * HOUR_MS, { model, reason: 'old_fact' });
       await dismissal(historicalEventId, firstStart, 'old_fact');
+      // Reinstated in the period, an event that was dismissed before it: no dismissal of the period.
+      const reinstated = await dismissedAt(firstStart - 3 * HOUR_MS, { model, reason: 'old_fact' });
       await insertEventStatusChange(db, {
-        playerEventId: event.id,
+        playerEventId: reinstated.id,
         overrides: {
           changedAt: new Date(firstStart + 1),
           toStatus: 'detected',
@@ -466,6 +480,39 @@ describe(
           { reason: 'old_fact', beforeTipOff: 0, afterTipOff: 1 },
         ],
       });
+    });
+
+    it('[DET-56] [CA-DET-33] counts an event dismissed, reinstated and dismissed again once, by its latest dismissal of the period, and keeps a dismissal that a reinstatement followed', async () => {
+      const model = 'Zeta/model-twice';
+      const twice = await dismissedAt(firstStart - HOUR_MS, { model, reason: 'not_an_event' });
+      await insertEventStatusChange(db, {
+        playerEventId: twice.id,
+        overrides: {
+          changedAt: new Date(firstStart - HOUR_MS / 2),
+          toStatus: 'detected',
+          dismissalReason: null,
+        },
+      });
+      await dismissal(twice.id, firstStart + HOUR_MS, 'old_fact');
+      const reinstated = await dismissedAt(firstStart - 2 * HOUR_MS, {
+        model,
+        reason: 'duplicate_of_historical_event',
+      });
+      await insertEventStatusChange(db, {
+        playerEventId: reinstated.id,
+        overrides: {
+          changedAt: new Date(firstStart - HOUR_MS),
+          toStatus: 'detected',
+          dismissalReason: null,
+        },
+      });
+
+      const rows = await qualityIndicators(db, EVERY_TIME);
+
+      expect(indicatorsOf(rows, model)?.dismissals).toStrictEqual([
+        { reason: 'duplicate_of_historical_event', beforeTipOff: 1, afterTipOff: 0 },
+        { reason: 'old_fact', beforeTipOff: 0, afterTipOff: 1 },
+      ]);
     });
   },
 );

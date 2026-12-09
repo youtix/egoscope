@@ -3,19 +3,20 @@
 // at each read, and a dismissal's position against the game too (CL-DET-15).
 import 'server-only';
 
-import { and, asc, eq, gte, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lt, or, sql } from 'drizzle-orm';
 
 import {
   articleAttachments,
+  cases,
   classificationFacts,
   classificationResults,
   eventCorrections,
   events,
   eventStatusChanges,
   eventTypes,
+  games,
 } from '@/lib/db';
 import { expectedGame } from '@/lib/games';
-import { caseOfEvent } from '@/lib/sensitivity';
 import { isPostTipOff } from '@/lib/stats-engine';
 import { toEpochMs } from '@/lib/time';
 
@@ -23,6 +24,7 @@ import type { DetectionPeriod } from './runs';
 import type { Database, Transaction } from '@/lib/db';
 import type { DismissalReason } from '@/lib/events';
 import type { TipOffGames } from '@/lib/stats-engine';
+import type { EpochMs } from '@/lib/time';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 
 type Executor = Database | Transaction;
@@ -109,13 +111,31 @@ async function createdModels(db: Executor, period: DetectionPeriod) {
   return rows.map(({ model }) => model);
 }
 
-/** The fields and models of the corrections made in the period to detected events, rescues included. */
+/**
+ * The events corrected or rescued in the period, each once per kind whatever the number of
+ * fields or of corrections, with its model (DET-56, CA-DET-33): one correction writes a row
+ * for each field it changes.
+ */
 async function correctedModels(db: Executor, period: DetectionPeriod) {
-  return db
-    .select({ field: eventCorrections.field, model: modelOfEvent(db) })
+  const rows = await db
+    .select({
+      eventId: eventCorrections.playerEventId,
+      field: eventCorrections.field,
+      model: modelOfEvent(db),
+    })
     .from(eventCorrections)
     .innerJoin(events, eq(events.id, eventCorrections.playerEventId))
     .where(and(eq(events.origin, 'detected'), inPeriod(eventCorrections.correctedAt, period)));
+  const modelOf = new Map(rows.map(({ eventId, model }) => [eventId, model]));
+  const eventsWith = (isRescue: boolean) =>
+    [
+      ...new Set(
+        rows
+          .filter(({ field }) => (field === RESCUED_FIELD) === isRescue)
+          .map((row) => row.eventId),
+      ),
+    ].map((eventId) => modelOf.get(eventId) ?? null);
+  return { corrected: eventsWith(false), rescued: eventsWith(true) };
 }
 
 /** The models of the type proposals that detection transmitted in the period (DET-56, CL-DET-24). */
@@ -128,53 +148,45 @@ async function proposalModels(db: Executor, period: DetectionPeriod) {
 }
 
 type Dismissal = Readonly<{
-  eventId: number;
   playerId: string;
   referenceAt: Date;
   changedAt: Date;
   reason: DismissalReason;
+  measuredGameStartAt: Date | null;
   model: string | null;
 }>;
 
-/** The dismissals of detected events recorded in the period, with the model of each event. */
+/**
+ * The events dismissed in the period, each by its latest dismissal of the period, which
+ * gives its reason and its position, with the model of the event and the scheduled start of
+ * its case's measured game when the case has one (DET-56, CA-DET-33, CL-DET-15, CL-DET-24).
+ */
 async function dismissals(db: Executor, period: DetectionPeriod): Promise<readonly Dismissal[]> {
   return db
-    .select({
-      eventId: events.id,
+    .selectDistinctOn([eventStatusChanges.playerEventId], {
       playerId: events.playerId,
       referenceAt: sql<Date>`${events.referenceAt}`.mapWith(events.createdAt),
       changedAt: eventStatusChanges.changedAt,
       reason: sql<DismissalReason>`${eventStatusChanges.dismissalReason}`,
+      measuredGameStartAt: games.scheduledStartAt,
       model: modelOfEvent(db),
     })
     .from(eventStatusChanges)
     .innerJoin(events, eq(events.id, eventStatusChanges.playerEventId))
+    .leftJoin(cases, eq(cases.id, events.caseId))
+    .leftJoin(games, eq(games.id, cases.measuredGameId))
     .where(
       and(
         eq(events.origin, 'detected'),
         eq(eventStatusChanges.toStatus, 'dismissed'),
         inPeriod(eventStatusChanges.changedAt, period),
       ),
+    )
+    .orderBy(
+      eventStatusChanges.playerEventId,
+      desc(eventStatusChanges.changedAt),
+      desc(eventStatusChanges.id),
     );
-}
-
-/**
- * The games a dismissal is placed against: the scheduled start of the measured game of
- * the event's case once established, else of the expected game after the event's
- * reference instant, which is read only when the measured game is not (CL-DET-15).
- */
-async function tipOffGamesOf(db: Executor, dismissal: Dismissal): Promise<TipOffGames> {
-  const found = await caseOfEvent(db, dismissal.eventId);
-  const measuredGameStartAt = found?.measuredGame?.scheduledStartAt ?? null;
-  if (measuredGameStartAt !== null) {
-    return { measuredGameStartAt, expectedGameStartAt: null };
-  }
-  const expected = await expectedGame(
-    db,
-    dismissal.playerId,
-    toEpochMs(dismissal.referenceAt.getTime()),
-  );
-  return { measuredGameStartAt, expectedGameStartAt: expected?.game.scheduledStartAt ?? null };
 }
 
 const compareText = (left: string, right: string): number => left.localeCompare(right, 'en');
@@ -202,29 +214,50 @@ function dismissalCounts(
 
 type PlacedDismissal = Dismissal & Readonly<{ isAfter: boolean }>;
 
-/** Each dismissal with its position against the game: after tip-off or not (CL-DET-15). */
+/**
+ * Each dismissal with its position against the game: after tip-off or not (CL-DET-15). The
+ * measured game's start comes with the dismissal; the expected game after the event's
+ * reference instant is read, one query at a time, only for a dismissal whose case has no
+ * measured game, once for each player and reference instant.
+ */
 async function placeDismissals(
   db: Executor,
   dismissed: readonly Dismissal[],
 ): Promise<readonly PlacedDismissal[]> {
-  return Promise.all(
-    dismissed.map(async (dismissal) => ({
-      ...dismissal,
-      isAfter: isPostTipOff(
-        toEpochMs(dismissal.changedAt.getTime()),
-        await tipOffGamesOf(db, dismissal),
-      ),
-    })),
-  );
+  const expectedStarts = new Map<string, EpochMs | null>();
+  const expectedStartOf = async ({ playerId, referenceAt }: Dismissal): Promise<EpochMs | null> => {
+    const reference = toEpochMs(referenceAt.getTime());
+    const key = `${playerId}@${String(reference)}`;
+    if (!expectedStarts.has(key)) {
+      const expected = await expectedGame(db, playerId, reference);
+      expectedStarts.set(key, expected?.game.scheduledStartAt ?? null);
+    }
+    return expectedStarts.get(key) ?? null;
+  };
+  const placed: PlacedDismissal[] = [];
+  for (const dismissal of dismissed) {
+    const { measuredGameStartAt } = dismissal;
+    const tipOff: TipOffGames =
+      measuredGameStartAt === null
+        ? { measuredGameStartAt: null, expectedGameStartAt: await expectedStartOf(dismissal) }
+        : {
+            measuredGameStartAt: toEpochMs(measuredGameStartAt.getTime()),
+            expectedGameStartAt: null,
+          };
+    const changedAt = toEpochMs(dismissal.changedAt.getTime());
+    placed.push({ ...dismissal, isAfter: isPostTipOff(changedAt, tipOff) });
+  }
+  return placed;
 }
 
 /**
  * The quality indicators of the detection over a period, one row per provider and model
  * ID, in the order of the stored value and the owner's own classification last (DET-56,
  * CA-DET-33, CL-DET-24): the events detected, by their creation instant; the dismissals,
- * by their instant, with their reason and their position against the measured game's
- * scheduled start, else the expected game's (CL-DET-15); the corrections and the rescues,
- * by theirs; and the proposals, by their transmission instant. The detection confidence
+ * each event once, by its latest dismissal of the period, with that dismissal's reason
+ * and position against the measured game's scheduled start, else the expected game's
+ * (CL-DET-15); the events corrected and the events rescued, each once, by the instant of
+ * their corrections; and the proposals, by their transmission instant. The detection confidence
  * is the model's self-assessment, not a probability (DET-25).
  */
 export async function qualityIndicators(
@@ -238,13 +271,10 @@ export async function qualityIndicators(
     dismissals(db, period),
   ]);
   const placed = await placeDismissals(db, dismissed);
-  const rescued = corrected.filter(({ field }) => field === RESCUED_FIELD);
   const tallies = {
     detected: countBy(created),
-    corrected: countBy(
-      corrected.filter(({ field }) => field !== RESCUED_FIELD).map(({ model }) => model),
-    ),
-    rescued: countBy(rescued.map(({ model }) => model)),
+    corrected: countBy(corrected.corrected),
+    rescued: countBy(corrected.rescued),
     proposed: countBy(proposed),
   };
   const models = new Set([

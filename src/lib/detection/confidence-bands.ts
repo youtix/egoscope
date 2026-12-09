@@ -20,7 +20,7 @@ export type ConfidenceBand = Readonly<{ from: number; to: number }>;
 
 /**
  * The events of one band, how many of them are dismissed and their share; the band is
- * `null` for the user-origin row, the events that no model gave a confidence (CL-DET-07).
+ * `null` for the user-origin row, the events that the owner classified (CL-DET-07).
  */
 export type BandDismissals = Readonly<{
   band: ConfidenceBand | null;
@@ -28,6 +28,15 @@ export type BandDismissals = Readonly<{
   dismissed: number;
   dismissalRate: number;
 }>;
+
+type Tally = Readonly<{ events: number; dismissed: number }>;
+
+const NONE: Tally = { events: 0, dismissed: 0 };
+
+const added = (sofar: Tally, total: number, isDismissed: boolean): Tally => ({
+  events: sofar.events + total,
+  dismissed: sofar.dismissed + (isDismissed ? total : 0),
+});
 
 /** The first value of the band that holds `confidence`: the last band takes the top value of the scale. */
 const bandStart = (confidence: number, width: number): number =>
@@ -38,12 +47,20 @@ const bandFrom = (from: number, width: number): ConfidenceBand => ({
   to: from + width >= MAX_CONFIDENCE ? MAX_CONFIDENCE : from + width - 1,
 });
 
+const rowOf = (band: ConfidenceBand | null, tally: Tally): BandDismissals => ({
+  band,
+  ...tally,
+  dismissalRate: tally.dismissed / tally.events,
+});
+
 /**
  * The share of dismissed events per band of detection confidence, over the events created
  * in the period (DET-25, DET-56, CL-DET-24): the bands of `detection.confidenceBandWidth`
  * points, only those holding an event, from the lowest, then one user-origin row for the
- * events without a model confidence (CL-DET-07). The confidence is the model's
- * self-assessment, not a probability (DET-25).
+ * events whose classification origin is `user` (CL-DET-07), whatever confidence they store.
+ * An event of the model that has no confidence has no band and is left out. An event counts
+ * as dismissed when it is dismissed at the time of the read, whatever the instant of its
+ * dismissal. The confidence is the model's self-assessment, not a probability (DET-25).
  */
 export async function dismissalRateByBand(
   db: Executor,
@@ -53,6 +70,7 @@ export async function dismissalRateByBand(
   const [createdFrom, createdBefore] = [new Date(period.from), new Date(period.to)];
   const rows = await db
     .select({
+      origin: events.classificationOrigin,
       confidence: events.detectionConfidence,
       status: events.detectedStatus,
       total: count(),
@@ -65,26 +83,26 @@ export async function dismissalRateByBand(
         lt(events.createdAt, createdBefore),
       ),
     )
-    .groupBy(events.detectionConfidence, events.detectedStatus);
-  type Tally = { events: number; dismissed: number };
-  type BandedTally = [from: number, tally: Tally];
-  const bands = new Map<number | null, Tally>();
-  for (const { confidence, status, total } of rows) {
-    const key = confidence === null ? null : bandStart(confidence, width);
-    const sofar = bands.get(key) ?? { events: 0, dismissed: 0 };
-    bands.set(key, {
-      events: sofar.events + total,
-      dismissed: sofar.dismissed + (status === 'dismissed' ? total : 0),
-    });
+    .groupBy(events.classificationOrigin, events.detectionConfidence, events.detectedStatus);
+  const bands = new Map<number, Tally>();
+  let owner = NONE;
+  for (const { origin, confidence, status, total } of rows) {
+    const isDismissed = status === 'dismissed';
+    if (origin === 'user') {
+      owner = added(owner, total, isDismissed);
+    } else if (confidence !== null) {
+      const from = bandStart(confidence, width);
+      bands.set(from, added(bands.get(from) ?? NONE, total, isDismissed));
+    }
   }
-  const entries = [...bands];
-  const banded = entries
-    .filter((entry): entry is BandedTally => entry[0] !== null)
-    .toSorted(([first], [second]) => first - second);
-  const userOrigin = entries.filter(([from]) => from === null);
-  return [...banded, ...userOrigin].map(([from, tally]) => ({
-    band: from === null ? null : bandFrom(from, width),
-    ...tally,
-    dismissalRate: tally.dismissed / tally.events,
-  }));
+  // The bands come in order by construction, from the lowest, then the owner's row.
+  const starts = Array.from(
+    { length: Math.ceil(MAX_CONFIDENCE / width) },
+    (_, index) => index * width,
+  );
+  const banded = starts.flatMap((from) => {
+    const tally = bands.get(from);
+    return tally === undefined ? [] : [rowOf(bandFrom(from, width), tally)];
+  });
+  return owner.events === 0 ? banded : [...banded, rowOf(null, owner)];
 }

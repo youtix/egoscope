@@ -37,11 +37,16 @@ async function seededDatabase(): Promise<Database> {
   return opened.db;
 }
 
-type Seeded = Readonly<{ confidence: number | null; isDismissed?: boolean; at?: number }>;
+type Seeded = Readonly<{
+  confidence: number | null;
+  origin?: 'model' | 'user';
+  isDismissed?: boolean;
+  at?: number;
+}>;
 
 /** Writes the detected events, at `at` milliseconds into the period, dismissed or not. */
 async function seeded(db: Database, events: readonly Seeded[]): Promise<void> {
-  for (const { confidence, isDismissed = false, at = HOUR_MS } of events) {
+  for (const { confidence, origin = 'model', isDismissed = false, at = HOUR_MS } of events) {
     const dismissal = isDismissed
       ? ({
           detectedStatus: 'dismissed',
@@ -54,7 +59,7 @@ async function seeded(db: Database, events: readonly Seeded[]): Promise<void> {
       overrides: {
         createdAt: inPeriod(at),
         detectionConfidence: confidence,
-        classificationOrigin: confidence === null ? 'user' : 'model',
+        classificationOrigin: origin,
         ...dismissal,
       },
     });
@@ -114,13 +119,13 @@ describe(
       ]);
     });
 
-    it('[DET-56] [DET-25] [CL-DET-07] [CL-DET-24] adds one user-origin row, last, for the events that no model gave a confidence, and leaves out the events that are not detected', async () => {
+    it('[DET-56] [DET-25] [CL-DET-07] [CL-DET-24] adds one user-origin row, last, for the events that the owner classified, and leaves out the events that are not detected', async () => {
       const db = await seededDatabase();
       await seeded(db, [
         { confidence: 85 },
-        { confidence: null },
-        { confidence: null, isDismissed: true },
-        { confidence: null },
+        { confidence: null, origin: 'user' },
+        { confidence: null, origin: 'user', isDismissed: true },
+        { confidence: null, origin: 'user' },
       ]);
       const origin = await insertImport(db, {
         request: await insertRequest(db, { playerId: P01 }),
@@ -137,6 +142,37 @@ describe(
         row({ from: 80, to: 89, events: 1, dismissed: 0, dismissalRate: 0 }),
         row({ from: null, to: 0, events: 3, dismissed: 1, dismissalRate: 1 / 3 }),
       ]);
+    });
+
+    it('[CL-DET-07] [DET-25] puts an event whose classification origin is the owner in the user-origin row whatever confidence it stores, and leaves out a model event that has none', async () => {
+      const db = await seededDatabase();
+      await seeded(db, [
+        { confidence: 72, origin: 'user', isDismissed: true },
+        { confidence: 75 },
+        { confidence: null, origin: 'user' },
+        { confidence: null },
+      ]);
+
+      const rates = await dismissalRateByBand(db, PERIOD);
+
+      expect(rates).toStrictEqual([
+        row({ from: 70, to: 79, events: 1, dismissed: 0, dismissalRate: 0 }),
+        row({ from: null, to: 0, events: 2, dismissed: 1, dismissalRate: 0.5 }),
+      ]);
+    });
+
+    it('[DET-56] [DET-25] lists the bands from the lowest whatever the order the events were created in', async () => {
+      const db = await seededDatabase();
+      await seeded(db, [
+        { confidence: 95 },
+        { confidence: 5 },
+        { confidence: 55 },
+        { confidence: 15 },
+      ]);
+
+      const rates = await dismissalRateByBand(db, PERIOD);
+
+      expect(rates.map(({ band }) => band?.from)).toStrictEqual([0, 10, 50, 90]);
     });
 
     it('[DET-56] [CL-DET-24] gives no row at all when no event was created in the period', async () => {
