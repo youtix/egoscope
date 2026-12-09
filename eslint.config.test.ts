@@ -465,15 +465,13 @@ describe('eslint.config.ts', { timeout: PROBE_TIMEOUT_MS }, () => {
   });
 
   describe('preset rules, as tuned', () => {
-    // A test that checks types alone asserts by expectTypeOf; the ES2024 library has no
-    // Iterator#toArray, so unicorn/prefer-iterator-to-array is off and prefer-spread stays.
+    // A test that checks types alone asserts by expectTypeOf. The rules that the ES2024
+    // library lacks are probed in scripts/eslint-library-gaps.test.ts.
     it.each([
       ['vitest/expect-expect', 'expectTypeOf<1>().toEqualTypeOf<1>();', []],
       ['vitest/expect-expect', 'void Math.max(1, 2);', ['vitest/expect-expect']],
-      ['unicorn/prefer-', 'void [...MAP.keys()];', []],
-      ['unicorn/prefer-', 'void Array.from(MAP.keys());', ['unicorn/prefer-spread']],
     ])('report, of the rules %s, on the test body %s: %j', async (prefix, body, rules) => {
-      const code = `import { describe, expect, expectTypeOf, it } from 'vitest';\n\nconst MAP = new Map([[1, 2]]);\n\ndescribe('probe', () => {\n  it('checks', () => {\n    ${body}\n  });\n});\n`;
+      const code = `import { describe, expect, expectTypeOf, it } from 'vitest';\n\ndescribe('probe', () => {\n  it('checks', () => {\n    ${body}\n  });\n});\n`;
       const reported = await ruleIds('src/lib/probe/probe.test.ts', code);
 
       expect(reported.filter((rule) => rule?.startsWith(prefix) === true)).toStrictEqual(rules);

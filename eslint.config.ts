@@ -37,6 +37,7 @@ import tseslint from 'typescript-eslint';
 
 import { ADDRESS_TABLES } from './scripts/eslint-address-tables';
 import { DOCUMENT_TITLE_SYNTAX } from './scripts/eslint-document-title';
+import { LIBRARY_GAPS } from './scripts/eslint-library-gaps';
 import { E2E_SYNTAX, E2E_TEST_IMPORT } from './scripts/eslint-playwright';
 import { egoscopePlugin } from './scripts/eslint-plugin';
 import { testSupportZone } from './scripts/eslint-test-support';
@@ -816,11 +817,9 @@ const composed = defineConfig(
       'unicorn/name-replacements': 'off',
       // React components return null and JSON carries null; banning it fights both.
       'unicorn/no-null': 'off',
-      // It refuses `[...map.keys()]` for Iterator#toArray, which the ES2024 library of
-      // tsconfig.json and tsconfig.pure-core.json lacks, while unicorn/prefer-spread,
-      // which stays, refuses `Array.from(map.keys())`: no code satisfied both. The rule
-      // comes back with a move to the ES2025 library.
-      'unicorn/prefer-iterator-to-array': 'off',
+      // The four unicorn rules that ask for a method the ES2024 library lacks, each with
+      // its reason and the library that brings it back (scripts/eslint-library-gaps.ts).
+      ...LIBRARY_GAPS,
     },
   },
 

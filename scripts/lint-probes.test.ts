@@ -24,6 +24,21 @@ const GLOBALS_ROOT = '.probe/globals.ts';
 // The declarations of Next.js that type process.env.NODE_ENV, which no probe file imports.
 const NEXT_GLOBALS = 'node_modules/next/types/global.d.ts';
 
+// The real files of src/ that a probe file takes the place of, with the placeholder `export {};`.
+const REPLACED_FILES = [
+  'src/lib/env/index.ts',
+  'src/lib/link-check/address-rules.test.ts',
+  'src/lib/link-check/address-rules.ts',
+  'src/lib/link-check/http.test.ts',
+  'src/lib/link-check/http.ts',
+  'src/lib/log/console-sink.ts',
+];
+// What the guards say of a file when a declaration that reaches past its file escapes the probe program.
+const UNSEEN =
+  'the lint probes would not see its declarations: include it in the program of the probe project (lint-probes.ts).';
+const REPLACED_UNSEEN =
+  'a probe file takes its place, so the lint probes would not see its declarations: move them to a file of their own.';
+
 // The compiler options that hold an absolute path, which differs from one folder to the other.
 const PATH_OPTIONS = new Set(['configFilePath', 'pathsBasePath', 'tsBuildInfoFile']);
 
@@ -183,8 +198,22 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
     // own root of the packages' declarations, and holds them through the files of src/.
     expect(extra).toStrictEqual([GLOBALS_ROOT]);
     expect(wholeFiles).toContain(NEXT_GLOBALS);
-    expect([...wholeFiles].filter((file) => !probeFiles.has(file))).toStrictEqual([]);
+    expect(missingFromProbes(project).map((file) => `${file}: ${UNSEEN}`)).toStrictEqual([]);
     expect(probeFiles).toStrictEqual(wholeFiles);
+  });
+
+  it('finds no declaration that reaches past its file in the files of src/ that a probe file replaces', () => {
+    // Neither program of the comparison above holds these files as src/ writes them.
+    const replaced = filesBelow(project).filter(
+      (file) =>
+        file.startsWith('src/') && existsSync(path.join(ROOT, file)) && wasWritten(project, file),
+    );
+    const reaching = replaced.filter(
+      (file) => reachOfText(file, readFileSync(path.join(ROOT, file), 'utf8')).length > 0,
+    );
+
+    expect(new Set(replaced)).toStrictEqual(new Set(REPLACED_FILES));
+    expect(reaching.map((file) => `${file}: ${REPLACED_UNSEEN}`)).toStrictEqual([]);
   });
 
   it('names a file of src/ that declares a global outside the probe program of most callers', () => {
