@@ -2,9 +2,10 @@
 // elements below it that the reader looks up, kept as a strict XML parser meets them
 // (TRV-17). The parser reads no DTD and knows only the five entities that XML predefines,
 // so that a stranger's document can neither make it fetch an entity nor expand one. It
-// stops at the first error, an element nested past a bound or a start tag with more
-// attributes than a bound included, and keeps only the elements and attributes that the
-// reader looks up, among them the first items of a feed, up to a bound.
+// stops at the first error, an element nested past a bound, a start tag with more
+// attributes than a bound and a name in a namespace longer than a bound included, and
+// keeps only the elements and attributes that the reader looks up, among them the first
+// items of a feed, up to a bound.
 import { SaxesParser } from 'saxes';
 
 import {
@@ -41,6 +42,16 @@ export const MAX_FEED_DEPTH = 64;
  * bound keeps the read of a body of up to the byte bound short.
  */
 export const MAX_FEED_ATTRIBUTES = 256;
+
+/**
+ * The longest namespace name that a name of a document may be in, in characters: a
+ * feed's namespaces are a few dozen characters long, and a name in a longer one is an
+ * error (TRV-17). The parser checks the attributes of a start tag for duplicates by a key
+ * that spells out the namespace of each prefixed one, so a long namespace, declared once
+ * and used by every attribute of many start tags, would cost its length at each, and its
+ * square at each start tag once V8 no longer hashes a key that long by its characters.
+ */
+export const MAX_NAMESPACE_CHARS = 256;
 
 // The characters given to the parser at a time: a handler cannot stop the parser within
 // a write, so a document that fails, by an error or by a bound, is dropped at the end of
@@ -223,16 +234,42 @@ class Outline {
 }
 
 /**
+ * The strict parser, for which a name in a namespace longer than the bound is an error,
+ * resolved as if its prefix were not declared: the parser then never spells that
+ * namespace out again, not even in the rest of the slice of the error.
+ */
+class BoundedParser extends SaxesParser<{ xmlns: true }> {
+  readonly #onLongNamespace: () => void;
+
+  constructor(onLongNamespace: () => void) {
+    super({ xmlns: true });
+    this.#onLongNamespace = onLongNamespace;
+  }
+
+  override resolve(prefix: string): string | undefined {
+    const uri = super.resolve(prefix);
+    if (uri !== undefined && uri.length > MAX_NAMESPACE_CHARS) {
+      this.#onLongNamespace();
+      return undefined;
+    }
+    return uri;
+  }
+}
+
+/**
  * The outline of `text` (TRV-17): its syndication root and the elements kept below it,
- * and the number of errors that the parser met. The parser takes `text` a slice at a
- * time and stops after the slice of the first error, which settles the answer, so that a
- * document full of errors, one nested past the depth bound, whose cost would grow with
- * the square of its depth, or one whose start tag holds more attributes than their
- * bound, each of which could cost an error at the tag's end, costs a slice or two.
+ * and the number of errors that the parser met, each name in a namespace longer than the
+ * bound counted as one. The parser takes `text` a slice at a time and stops after the
+ * slice of the first error, which settles the answer, so that a document full of errors,
+ * one nested past the depth bound, whose cost would grow with the square of its depth,
+ * or one whose start tag holds more attributes than their bound, each of which could cost
+ * an error at the tag's end, costs a slice or two.
  */
 export function outlineOf(text: string): DocumentOutline {
-  const parser = new SaxesParser({ xmlns: true });
   const outline = new Outline();
+  const parser = new BoundedParser(() => {
+    outline.fail();
+  });
   const gather = (chunk: string): void => {
     outline.gather(chunk);
   };

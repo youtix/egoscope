@@ -7,6 +7,7 @@ import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
 import { PRESS_FEEDS_CONTRACT } from './contract';
 import { createSyndicationPressFeeds, FEED_USER_AGENT, MAX_FEED_BYTES } from './syndication';
+import { MAX_ADDRESS_CHARS } from './syndication-xml';
 
 import type { PressFeedsHarness } from './contract';
 import type { CallContext, FeedRead, PressFeedsOutcome } from './types';
@@ -89,19 +90,45 @@ const broken = (): ReadableStream<Uint8Array> =>
     },
   });
 
-/** A body that never ends, which records under `name` in `cancelled` that the read let go of it. */
-const endlessBody = (cancelled: string[], name: string): ReadableStream<Uint8Array> =>
-  new ReadableStream({
+/** A body of `bytes`, one chunk after the other, which records under `name` in `cancelled` that the read let go of it. */
+function chunked(bytes: Uint8Array, cancelled: string[], name: string): ReadableStream<Uint8Array> {
+  let start = 0;
+  return new ReadableStream({
     pull: (controller) => {
-      controller.enqueue(new Uint8Array(CHUNK_BYTES));
+      if (start < bytes.byteLength) {
+        controller.enqueue(bytes.subarray(start, start + CHUNK_BYTES));
+        start += CHUNK_BYTES;
+      } else {
+        controller.close();
+      }
     },
     cancel: () => {
       cancelled.push(name);
     },
   });
+}
+
+/** An RSS 2.0 feed of `bytes` bytes, which a comment fills out. */
+function feedOfBytes(bytes: number): Uint8Array {
+  const [open, close] = [`${RSS.slice(0, -'</rss>'.length)}<!--`, '--></rss>'];
+  return new TextEncoder().encode(
+    `${open}${'x'.repeat(bytes - open.length - close.length)}${close}`,
+  );
+}
 
 /** An address of the redirects' world. */
 const moveAt = (name: string): string => `https://moves.example.test/${name}`;
+
+/** The address at `index` in the run of redirects `run`. */
+const hop = (run: string, index: number): string =>
+  `https://hops.example.test/${run}/${String(index)}`;
+
+/** A run of `count` temporary redirects named `name`, each to the next address of the run, the last to the feed. */
+const run = (name: string, count: number): [string, Route][] =>
+  Array.from({ length: count }, (_, index) => [
+    hop(name, index),
+    redirect(302, index === count - 1 ? COURTSIDE : hop(name, index + 1)),
+  ]);
 
 const courtsideFeed = conditional(fixture('courtside-rss.xml'), COURTSIDE_TAG);
 
@@ -170,6 +197,7 @@ describe('createSyndicationPressFeeds', () => {
   it('[COL-41] reads conditionally on the stored entity tag, else on the stored date', async () => {
     const dated = 'https://dated.example.test/rss';
     const plain = 'https://plain.example.test/rss';
+    const both = 'https://both.example.test/rss';
     const modified = 'Fri, 20 Nov 2026 23:00:00 GMT';
     const requests = serve({
       [COURTSIDE]: courtsideFeed,
@@ -178,6 +206,7 @@ describe('createSyndicationPressFeeds', () => {
           ? new Response(null, { status: 304 })
           : new Response(RSS, { headers: { 'last-modified': modified } }),
       [plain]: () => new Response(RSS),
+      [both]: () => new Response(RSS, { headers: { 'last-modified': modified, etag: '"both-1"' } }),
     });
     const notModified = {
       ok: true,
@@ -191,6 +220,7 @@ describe('createSyndicationPressFeeds', () => {
       await read(dated, modified),
       await read(COURTSIDE, COURTSIDE_TAG),
       await read(COURTSIDE, 'W/"older"'),
+      await read(both),
     ];
 
     expect(outcomes.map((outcome) => outcomeOf(outcome))).toMatchObject([
@@ -199,6 +229,7 @@ describe('createSyndicationPressFeeds', () => {
       { kind: 'not_modified' },
       { kind: 'not_modified' },
       { kind: 'read', version: COURTSIDE_TAG },
+      { kind: 'read', version: '"both-1"' },
     ]);
     expect(outcomes.slice(2, 4)).toStrictEqual([notModified, notModified]);
     expect(
@@ -212,6 +243,7 @@ describe('createSyndicationPressFeeds', () => {
       [modified, null],
       [null, COURTSIDE_TAG],
       [null, 'W/"older"'],
+      [null, null],
     ]);
   });
 
@@ -342,17 +374,16 @@ describe('createSyndicationPressFeeds', () => {
     });
   });
 
-  it('[CL-COL-19] [COL-41] fails a redirect with no web address to follow, or past the bound, with its status', async () => {
-    const loop = 'https://loop.example.test/rss';
+  it('[CL-COL-19] [COL-41] fails a redirect with no web address to follow with its status', async () => {
+    const tooLong = `https://moves.example.test/${'a'.repeat(MAX_ADDRESS_CHARS)}`;
     serve({
-      'https://moves.example.test/nowhere': redirect(302, null),
-      'https://moves.example.test/ftp': redirect(301, 'ftp://files.example.test/feed'),
-      [loop]: redirect(301, loop),
+      [moveAt('nowhere')]: redirect(302, null),
+      [moveAt('ftp')]: redirect(301, 'ftp://files.example.test/feed'),
+      [moveAt('long')]: redirect(307, tooLong),
+      [tooLong]: courtsideFeed,
     });
     const outcomes = await Promise.all(
-      ['https://moves.example.test/nowhere', 'https://moves.example.test/ftp', loop].map(
-        async (url) => read(url),
-      ),
+      ['nowhere', 'ftp', 'long'].map(async (name) => read(moveAt(name))),
     );
 
     expect(
@@ -360,8 +391,43 @@ describe('createSyndicationPressFeeds', () => {
     ).toStrictEqual([
       [{ kind: 'http_error', status: 302 }, 1],
       [{ kind: 'http_error', status: 301 }, 1],
-      [{ kind: 'http_error', status: 301 }, 6],
+      [{ kind: 'http_error', status: 307 }, 1],
     ]);
+  });
+
+  it('[CL-COL-19] [COL-41] follows a run of five redirects, and fails a sixth with its status', async () => {
+    serve(Object.fromEntries([...run('five', 5), ...run('six', 6), [COURTSIDE, courtsideFeed]]));
+    const outcomes = [await read(hop('five', 0)), await read(hop('six', 0))];
+
+    expect(
+      outcomes.map((outcome) => [
+        outcome.ok ? outcome.value.kind : outcome.error,
+        outcome.call.httpRequests,
+      ]),
+    ).toStrictEqual([
+      ['read', 6],
+      [{ kind: 'http_error', status: 302 }, 6],
+    ]);
+  });
+
+  it('[COL-17] [COL-26] reads a feed in the charset that only its answer names, and its links against the address that answered', async () => {
+    const mirror = 'https://mirror.example.test/news/feed.xml';
+    const latin =
+      '<rss version="2.0"><channel><item><title>Crónica</title><link>a1</link></item></channel></rss>';
+    serve({
+      [moveAt('latin')]: redirect(302, mirror),
+      [mirror]: () =>
+        new Response(Buffer.from(latin, 'latin1'), {
+          headers: { 'content-type': 'application/rss+xml; charset=ISO-8859-1' },
+        }),
+    });
+
+    await expect(read(moveAt('latin'))).resolves.toMatchObject({
+      ok: true,
+      value: {
+        feed: { items: [{ title: 'Crónica', link: 'https://mirror.example.test/news/a1' }] },
+      },
+    });
   });
 
   it('[TRV-17] [COL-26] never requests an external entity or an external DTD that a feed names', async () => {
@@ -387,7 +453,9 @@ describe('createSyndicationPressFeeds', () => {
 
   it('[TRV-17] answers a body nested past the depth bound as unreadable within its deadline', async () => {
     const deep = 'https://deep.example.test/rss';
-    const levels = 80_000;
+    // Far past the bound, and few enough that without the bound, or without the stop at the
+    // first error, the parse ends within seconds, then fails the test.
+    const levels = 16_000;
     const body = `<rss version="2.0">${'<a>'.repeat(levels)}${'</a>'.repeat(levels)}</rss>`;
     serve({ [deep]: () => new Response(body) });
     const deadlineMs = 1000;
@@ -426,43 +494,51 @@ describe('createSyndicationPressFeeds', () => {
     ]);
   });
 
-  it('[TRV-17] stops reading a body past the byte bound and answers it as unreadable', async () => {
-    const endless = 'https://endless.example.test/rss';
+  it('[TRV-17] reads a feed as large as the byte bound, and stops reading a larger one at the chunk past the bound, as unreadable', async () => {
+    const cancelled: string[] = [];
+    const atBound = 'https://bound.example.test/at';
+    const pastBound = 'https://bound.example.test/past';
     serve({
-      [endless]: () =>
-        new Response(
-          new ReadableStream({
-            pull: (controller) => {
-              controller.enqueue(new Uint8Array(CHUNK_BYTES));
-            },
-          }),
-        ),
+      [atBound]: () => new Response(chunked(feedOfBytes(MAX_FEED_BYTES), cancelled, 'at')),
+      [pastBound]: () =>
+        new Response(chunked(feedOfBytes(MAX_FEED_BYTES + 2 * CHUNK_BYTES), cancelled, 'past')),
     });
-    const outcome = await read(endless);
+    const outcomes = [await read(atBound), await read(pastBound)];
 
     expect(MAX_FEED_BYTES).toBe(4 * 1024 * 1024);
-    expect(outcome).toMatchObject({ ok: false, error: { kind: 'unreadable' } });
-    expect(outcome.call.bytesReceived).toBeGreaterThan(MAX_FEED_BYTES);
-    expect(outcome.call.bytesReceived).toBeLessThanOrEqual(MAX_FEED_BYTES + CHUNK_BYTES);
+    expect(
+      outcomes.map((outcome) => [
+        outcome.ok ? outcome.value.kind : outcome.error,
+        outcome.call.bytesReceived,
+      ]),
+    ).toStrictEqual([
+      ['read', MAX_FEED_BYTES],
+      [{ kind: 'unreadable' }, MAX_FEED_BYTES + CHUNK_BYTES],
+    ]);
+    expect(cancelled).toStrictEqual(['past']);
   });
 
   it('[TRV-17] lets go of the body of a redirect, of an error status and of an answer past the byte bound', async () => {
     const cancelled: string[] = [];
     const moving = 'https://unread.example.test/moving';
     const failing = 'https://unread.example.test/failing';
-    const endless = 'https://unread.example.test/endless';
+    const large = 'https://unread.example.test/large';
+    const unread = new Uint8Array(2 * CHUNK_BYTES);
     serve({
       [moving]: () =>
-        new Response(endlessBody(cancelled, 'redirect'), {
+        new Response(chunked(unread, cancelled, 'redirect'), {
           status: 301,
           headers: { location: COURTSIDE },
         }),
-      [failing]: () => new Response(endlessBody(cancelled, 'error status'), { status: 500 }),
-      [endless]: () => new Response(endlessBody(cancelled, 'past the bound')),
+      [failing]: () => new Response(chunked(unread, cancelled, 'error status'), { status: 500 }),
+      [large]: () =>
+        new Response(
+          chunked(feedOfBytes(MAX_FEED_BYTES + 2 * CHUNK_BYTES), cancelled, 'past the bound'),
+        ),
       [COURTSIDE]: courtsideFeed,
     });
     // One read after the other, so that the bodies are let go of in this order.
-    const outcomes = [await read(moving), await read(failing), await read(endless)];
+    const outcomes = [await read(moving), await read(failing), await read(large)];
 
     expect(
       outcomes.map((outcome) => (outcome.ok ? outcome.value.kind : outcome.error.kind)),

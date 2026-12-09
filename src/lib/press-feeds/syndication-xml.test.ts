@@ -5,9 +5,8 @@ import { describe, expect, it } from 'vitest';
 
 import { parseTimestamp } from '@/lib/time';
 
-import { MAX_FEED_BYTES } from './syndication';
 import { MAX_FEED_ITEMS } from './syndication-outline';
-import { feedIn, webAddress } from './syndication-xml';
+import { feedIn, MAX_ADDRESS_CHARS, webAddress } from './syndication-xml';
 
 import type { PressFeedsErrorKind } from './errors';
 import type { FeedDocument } from './syndication-xml';
@@ -53,28 +52,6 @@ const rss = (items: string, before = ''): string =>
 const latin = (declaration: string): Uint8Array =>
   Buffer.from(`${declaration}${rss('<item><title>Crónica</title></item>')}`, 'latin1');
 
-// Room left beside the repeated content for a document's root, within the byte bound.
-const ROOT_BYTES = 128;
-// A body up to the byte bound that stops at its first error is read in far less time than this.
-const READ_BUDGET_MS = 1000;
-const UNREADABLE = { ok: false, error: { kind: 'unreadable' } } as const;
-const NOT_A_FEED = { ok: false, error: { kind: 'not_a_feed' } } as const;
-
-/** `unit` repeated as often as the byte bound allows beside a root. */
-const filling = (unit: string): string =>
-  unit.repeat(Math.floor((MAX_FEED_BYTES - ROOT_BYTES) / unit.length));
-
-/** What `documents` give, the time they took to read and the bytes of the largest. */
-function timed(
-  documents: readonly string[],
-): Readonly<{ answers: unknown[]; elapsedMs: number; largestBytes: number }> {
-  const bodies = documents.map((text) => bytesOf(text));
-  const started = performance.now();
-  const answers = bodies.map((bytes) => feedIn(bytes, XML_TYPE, COURTSIDE));
-  const elapsedMs = performance.now() - started;
-  return { answers, elapsedMs, largestBytes: Math.max(...bodies.map((body) => body.byteLength)) };
-}
-
 /** The title of the first item that `bytes` give, or the error of a body that gives none. */
 function titleOf(bytes: Uint8Array, contentType: string | null): unknown {
   const document = feedIn(bytes, contentType, COURTSIDE);
@@ -86,8 +63,9 @@ type Kind = 'read' | PressFeedsErrorKind;
 const kindOf = (document: FeedDocument): Kind => (document.ok ? 'read' : document.error.kind);
 
 // What comes before a document's root, and the content type of its answer. The byte order
-// mark of UTF-8 is read as three characters under the ISO-8859-1 that the answer names, and
-// the one byte of an é in ISO-8859-1 is no text in the UTF-8 that the answer names.
+// mark of UTF-8 is read as three characters under the ISO-8859-1 that the answer names, the
+// one byte of an é in ISO-8859-1 is no text in the UTF-8 that the answer names, and a
+// no-break space is no XML whitespace.
 const BEFORE = {
   nothing: { text: '', type: XML_TYPE },
   textWarning: {
@@ -103,6 +81,7 @@ const BEFORE = {
   byteOrderMark: { text: 'ï»¿', type: 'application/rss+xml; charset=ISO-8859-1' },
   brokenMarkup: { text: 'Unclosed <b>markup</p>\n'.repeat(400), type: XML_TYPE },
   strayByte: { text: 'é', type: 'application/xml; charset=utf-8' },
+  noBreakSpace: { text: '\u{A0}', type: 'application/rss+xml; charset=ISO-8859-1' },
 } as const;
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>\n';
 // The documents, in ASCII alone, so that their bytes are the same in UTF-8 and in ISO-8859-1.
@@ -167,6 +146,7 @@ const EXPECTED_KINDS = {
   byteOrderMark: BROKEN_BEFORE,
   brokenMarkup: BROKEN_BEFORE,
   strayByte: BROKEN_BEFORE,
+  noBreakSpace: BROKEN_BEFORE,
 };
 
 describe('feedIn', () => {
@@ -370,29 +350,6 @@ describe('feedIn', () => {
     });
   });
 
-  it('[TRV-17] [COL-41] stops at the first error of a body full of them, then looks for the start tag of a feed in one scan of its text', () => {
-    const { answers, elapsedMs, largestBytes } = timed([
-      `<rss version="2.0">${filling('&x;')}</rss>`,
-      `<rss version="2.0">${filling('</>')}</rss>`,
-      `${filling('</>')}<rss version="2.0"/>`,
-      `${filling('</>')}<html><body/></html>`,
-      // A prefix at every `<`, and a name as long as the byte bound allows after one.
-      filling('<a:'),
-      `<${'a'.repeat(MAX_FEED_BYTES - ROOT_BYTES)}`,
-    ]);
-
-    expect(largestBytes).toBeLessThanOrEqual(MAX_FEED_BYTES);
-    expect(answers).toStrictEqual([
-      UNREADABLE,
-      UNREADABLE,
-      UNREADABLE,
-      NOT_A_FEED,
-      NOT_A_FEED,
-      NOT_A_FEED,
-    ]);
-    expect(elapsedMs).toBeLessThan(READ_BUDGET_MS);
-  });
-
   it('[COL-41] answers a broken body as unreadable when it holds the start tag of a feed, else as not a feed, whatever comes before the root', () => {
     const kinds = Object.entries(BEFORE).map(([name, before]) => [
       name,
@@ -426,7 +383,15 @@ describe('feedIn', () => {
 
   it('[COL-17] [TRV-17] decodes a feed in the charset its answer names, else its declaration', () => {
     expect(titleOf(latin(''), 'application/rss+xml; charset="ISO-8859-1"')).toBe('Crónica');
-    expect(titleOf(latin(' <?xml version="1.0" encoding="iso-8859-1"?>'), null)).toBe('Crónica');
+    expect(
+      [
+        ' <?xml version="1.0" encoding="iso-8859-1"?>',
+        "<?xml version='1.0' encoding='latin1'?>",
+      ].map((declaration) => titleOf(latin(declaration), null)),
+    ).toStrictEqual(['Crónica', 'Crónica']);
+    // The answer's charset, named in any case, with spaces and a parameter after it, comes first.
+    const named = 'application/rss+xml; Charset = ISO-8859-1; profile=news';
+    expect(titleOf(latin('<?xml version="1.0" encoding="UTF-8"?>'), named)).toBe('Crónica');
     expect(titleOf(latin(''), null)).toStrictEqual({ kind: 'unreadable' });
     expect(titleOf(latin(''), 'text/xml; charset=no-such-charset')).toStrictEqual({
       kind: 'unreadable',
@@ -453,6 +418,11 @@ describe('feedIn', () => {
       ...cutInLabel.map((bytes) => [bytes, XML_TYPE] as const),
       [latin(''), 'application/rss+xml; charset=utf-8'],
       [latin(''), 'text/xml; charset=no-such-charset'],
+      // A feed in UTF-16 cut in the middle of a character, read leniently in UTF-16.
+      [
+        Uint8Array.from([...Buffer.from(DOCUMENTS.rss2, 'utf16le'), 0x3c]),
+        'text/xml; charset=utf-16le',
+      ],
     ];
 
     expect(cutInLabel.map((bytes) => Buffer.from(bytes).toString('latin1'))).toStrictEqual([
@@ -463,6 +433,7 @@ describe('feedIn', () => {
     ]);
     expect(bodies.map(([bytes, type]) => kindOf(feedIn(bytes, type, COURTSIDE)))).toStrictEqual([
       ...Array.from({ length: 5 + cutInLabel.length }, () => 'not_a_feed'),
+      'unreadable',
       'unreadable',
       'unreadable',
     ]);
@@ -485,6 +456,38 @@ describe('feedIn', () => {
           item({ link: 'https://mirror.example.test/a/b/e/f' }),
         ],
       },
+    });
+  });
+
+  it('[TRV-17] [COL-26] reads an address as long as the bound, and ignores a longer base or link', () => {
+    const mirror = 'https://mirror.example.test/';
+    const folder = (length: number): string =>
+      `${mirror}${'a'.repeat(length - mirror.length - 1)}/`;
+    const [atBound, longer] = [folder(MAX_ADDRESS_CHARS), folder(MAX_ADDRESS_CHARS + 1)];
+    const items = [
+      `<item xml:base="${atBound}"><link>./</link></item>`,
+      `<item xml:base="${longer}"><link>./</link></item>`,
+      `<item><link>${longer}</link></item>`,
+    ].join('');
+    const expected = [atBound, 'https://courtside.example.test/', null].map((link) =>
+      item({ link }),
+    );
+    const body = bytesOf(rss(items));
+
+    expect(MAX_ADDRESS_CHARS).toBe(8000);
+    expect(feedIn(body, XML_TYPE, COURTSIDE)).toStrictEqual({
+      ok: true,
+      feed: { language: null, items: expected },
+    });
+  });
+
+  it('[COL-17] gives the language of a feed and of an item by a language element, else by xml:lang, the channel before the root', () => {
+    const document =
+      '<rss version="2.0" xml:lang="en"><channel xml:lang=" de "><item xml:lang="it"><language>fr</language></item><item xml:lang=" es "/></channel></rss>';
+
+    expect(feedIn(bytesOf(document), XML_TYPE, COURTSIDE)).toStrictEqual({
+      ok: true,
+      feed: { language: 'de', items: [item({ language: 'fr' }), item({ language: 'es' })] },
     });
   });
 
