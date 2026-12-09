@@ -77,7 +77,7 @@ function modelOfEvent(db: Executor) {
   return sql<string | null>`(${model})`;
 }
 
-/** The model of a proposal: the answer of the first fact of kind `new_type` that created it (DET-56, CL-DET-24). */
+/** The model of a proposal: the earliest answer with a fact of kind `new_type` for it (DET-56, CL-DET-24). */
 function modelOfProposal(db: Executor) {
   const model = db
     .select({ modelId: classificationResults.modelId })
@@ -92,7 +92,7 @@ function modelOfProposal(db: Executor) {
         eq(classificationFacts.eventTypeId, eventTypes.id),
       ),
     )
-    .orderBy(asc(classificationFacts.id))
+    .orderBy(asc(classificationResults.classifiedAt), asc(classificationFacts.id))
     .limit(1);
   return sql<string | null>`(${model})`;
 }
