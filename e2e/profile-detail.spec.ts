@@ -36,16 +36,18 @@ test.describe('the profile detail', () => {
     await expect(page).toHaveURL(/\/players\/[0-9a-f-]{36}\/profiles\/media-storm$/u);
     await expect(page.getByRole('heading', { level: 1, name: 'Profile detail' })).toBeVisible();
     const main = page.getByRole('main');
+    // The router keeps the player page it came from, hidden, beside the profile detail.
+    const shownText = (text: string) => main.getByText(text).filter({ visible: true });
     // The player and the type of the profile, among the facts of the summary.
     const facts = main.getByRole('definition');
     await expect(facts.filter({ hasText: /^Ansel Varga$/u })).toBeVisible();
     await expect(facts.filter({ hasText: /^Media storm$/u })).toBeVisible();
-    await expect(main.getByText('7 valid cases: 7 historical')).toBeVisible();
+    await expect(shownText('7 valid cases: 7 historical')).toBeVisible();
     await expect(main.getByRole('heading', { level: 2, name: 'Tally' })).toBeVisible();
     await expect(main.getByRole('heading', { level: 2, name: 'Checks' })).toBeVisible();
-    await expect(main.getByText('Including excluded cases')).toBeVisible();
-    await expect(main.getByText('Case threshold')).toBeVisible();
-    await expect(main.getByText('Last calculation')).toBeVisible();
+    await expect(shownText('Including excluded cases')).toBeVisible();
+    await expect(shownText('Case threshold')).toBeVisible();
+    await expect(shownText('Last calculation')).toBeVisible();
     assertNoBettingWords(await main.innerText());
 
     await main.getByRole('link', { name: 'Method and limits' }).click();
