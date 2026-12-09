@@ -32,7 +32,7 @@ const JOB_CURSOR = z.object({
   profileCount: z.number().int().nonnegative(),
 });
 
-/** The cursor that a running job's row holds; a running job without one is a bug, thrown. */
+/** The cursor that a running job's row holds (TRV-30); a running job without one is a bug, thrown. */
 export function readCursor(text: string | null): JobCursor {
   return JOB_CURSOR.parse(JSON.parse(text ?? 'null'));
 }
@@ -49,10 +49,12 @@ function firstAfter(ids: readonly string[], after: string | null): string | null
 }
 
 /**
- * The types whose trends a job recalculates once its players are done (SEN-34): every type
- * for a full job; the types it names; else every type of its players' profiles, cases and
- * events when it starts, so that a type that one of their cases leaves, by a requalification
- * or a deletion, has its trend recalculated too.
+ * The types whose trends a job recalculates once its players are done (SEN-34 item c,
+ * SEN-36): every type for a full job; else the types it names and every type of its
+ * players' profiles, cases and events when it starts, since each of their cases is written
+ * again: a type that one of their cases leaves, by a requalification or a deletion, and a
+ * type whose case changes with an event of another, as two cases on one game are set aside
+ * together (SEN-06), have their trends recalculated too.
  */
 async function trendTypesOf(
   tx: Transaction,
@@ -60,9 +62,6 @@ async function trendTypesOf(
 ): Promise<readonly string[] | null> {
   if (job.playerIds === null) {
     return null;
-  }
-  if (job.eventTypeIds !== null) {
-    return job.eventTypeIds;
   }
   const players = job.playerIds;
   const typed = await tx
@@ -81,10 +80,11 @@ async function trendTypesOf(
         .from(events)
         .where(inArray(events.playerId, players)),
     );
-  return typed.map(({ eventTypeId }) => eventTypeId);
+  const named = job.eventTypeIds ?? [];
+  return [...new Set([...named, ...typed.map(({ eventTypeId }) => eventTypeId)])];
 }
 
-/** The cursor of a job that starts: before its first player, with the types of its trends. */
+/** The cursor of a job that starts (SEN-34, TRV-30): before its first player, with the types of its trends. */
 export async function startCursor(tx: Transaction, job: RecalculationJobRow): Promise<JobCursor> {
   return {
     phase: 'players',

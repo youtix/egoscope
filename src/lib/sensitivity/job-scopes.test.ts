@@ -16,6 +16,7 @@ import {
   insertPlayer,
   insertProfile,
   insertRequest,
+  leaguePlayerId,
   MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -86,11 +87,15 @@ async function world() {
     await insertEventType(db, { id, name: id });
   }
   await insertLeagueSeason(db, SEASON);
-  const players = [
-    await insertPlayer(db, { source: 'p01' }),
-    await insertPlayer(db, { source: 'p02' }),
-    await insertPlayer(db, { source: 'p03' }),
-  ];
+  // Stored in descending identifier, so that only the order a query asks for gives them ascending.
+  const sources = (['p01', 'p02', 'p03'] as const).toSorted((left, right) => {
+    const [leftId, rightId] = [leaguePlayerId(left), leaguePlayerId(right)];
+    return Number(leftId < rightId) - Number(leftId > rightId);
+  });
+  const players = [];
+  for (const source of sources) {
+    players.push(await insertPlayer(db, { source }));
+  }
   return { db, ids: inCodeUnitOrder(players.map(({ id }) => id)) };
 }
 
@@ -163,16 +168,25 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
     ]);
   });
 
-  it('[SEN-34] [CL-SEN-17] covers in a job naming its types those types alone, in code-unit order', async () => {
+  it('[SEN-34] [SEN-06] covers in a job naming its types the trends of those types and of its players’ events, each once, in code-unit order', async () => {
     const { db, ids } = await world();
     const playerIds = [ids[2] ?? '', ids[0] ?? ''];
+    // His media storm, named too, and his press conference, which the job does not name.
+    for (const eventTypeId of [MEDIA_STORM, PRESS_CONFERENCE]) {
+      await insertDetectedEvent(db, { playerId: ids[0] ?? '', overrides: { eventTypeId } });
+    }
+    // Another player's trade rumor, which no type of the job's players reaches.
+    await insertDetectedEvent(db, {
+      playerId: ids[1] ?? '',
+      overrides: { eventTypeId: TRADE_RUMOR },
+    });
     const job = jobOf({ scope: 'import', playerIds, eventTypeIds: [MEDIA_STORM, BIRTHDAY] });
 
-    await expect(covered(db, job)).resolves.toStrictEqual({
-      cursor: { ...FIRST_CURSOR, trendTypes: [MEDIA_STORM, BIRTHDAY] },
-      players: [ids[0], ids[2]],
-      types: [BIRTHDAY, MEDIA_STORM],
-    });
+    const scope = await covered(db, job);
+
+    expect(scope.players).toStrictEqual([ids[0], ids[2]]);
+    expect(scope.types).toStrictEqual([BIRTHDAY, MEDIA_STORM, PRESS_CONFERENCE]);
+    expect(scope.cursor.trendTypes).toHaveLength(scope.types.length);
   });
 
   it('[SEN-34] [STA-43] evaluates in a statistics update the players it names and no other', async () => {
@@ -197,7 +211,7 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(evaluated).toStrictEqual([{ playerId: named }]);
   });
 
-  it('[SEN-34] writes in a job naming its types the profiles of those types alone', async () => {
+  it('[SEN-34] [SEN-06] writes in a job naming one type the profiles of every type of its player, whose cases it writes again', async () => {
     const { db, ids } = await world();
     const [playerId = ''] = ids;
     const imported = await insertImport(db, { request: await insertRequest(db, { playerId }) });
@@ -216,10 +230,11 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
 
     const typed = await db
       .selectDistinct({ eventTypeId: sensitivityProfiles.eventTypeId })
-      .from(sensitivityProfiles);
+      .from(sensitivityProfiles)
+      .orderBy(asc(sensitivityProfiles.eventTypeId));
     expect({ answer, typed }).toStrictEqual({
       answer: ok({ kind: 'done' }),
-      typed: [{ eventTypeId: TRADE_RUMOR }],
+      typed: [{ eventTypeId: MEDIA_STORM }, { eventTypeId: TRADE_RUMOR }],
     });
   });
 
@@ -239,8 +254,9 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
       answers.push(await processRecalculationJobs({ db, budget: { endsAt: T } }, []));
     }
 
-    const more = ok({ kind: 'more', cursor: '1' });
-    expect(answers).toStrictEqual([more, more, ok({ kind: 'done' })]);
+    // Its player, then its one trend with its end: the job ends in the unit of its last trend.
+    const done = ok({ kind: 'done' });
+    expect(answers).toStrictEqual([ok({ kind: 'more', cursor: '1' }), done, done]);
     const left = await db.select().from(recalculationJobs);
     const profiles = await db.select().from(sensitivityProfiles);
     expect({ left, profiles }).toStrictEqual({ left: [], profiles: [] });

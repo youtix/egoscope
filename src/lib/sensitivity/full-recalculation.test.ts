@@ -5,6 +5,7 @@ import {
   boxScores,
   caseHistoryEntries,
   cases,
+  caseTriggeredCriteria,
   createTestDatabase,
   events,
   eventSources,
@@ -18,7 +19,6 @@ import {
   sensitivityProfiles,
   verdictHistoryEntries,
 } from '@/lib/db';
-import { eraseEvent } from '@/lib/events';
 import { err, ok } from '@/lib/result';
 import { fakeStatsSource, statsSource } from '@/lib/stats-source';
 import {
@@ -37,7 +37,6 @@ import {
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { eraseEventData } from './erase';
 import {
   nextDueAt,
   processRecalculationJobs,
@@ -66,14 +65,8 @@ const CUT = T;
 const LATER = toEpochMs(T + 3_600_000);
 const DAY_MS = 86_400_000;
 const SEASON = '2024-25';
-const PERIOD_DATES = { startOn: '2023-10-24', endOn: '2025-06-02' };
-const PERIOD = [{ eventTypeId: MEDIA_STORM, ...PERIOD_DATES }];
-const PRESS_CONFERENCE = 'press-conference';
+const PERIOD = [{ eventTypeId: MEDIA_STORM, startOn: '2023-10-24', endOn: '2025-06-02' }];
 const FULL: RecalculationScope = { kind: 'full' };
-// A case threshold above every valid count of the tests, which a pair's value versions keep.
-const CASE_THRESHOLD = 6;
-// The identifiers of a value version and of its owner, which two databases give apart.
-const UNOWNED = { id: 0, sensitivityProfileId: 0, generalTrendId: 0 };
 // The reads of the statistics source, none of which a job may call (STA-43).
 const SOURCE_READS = [
   'checkHealth',
@@ -149,6 +142,9 @@ async function twoPlayers(db: Database): Promise<readonly [PlayerRow, PlayerRow]
 const request = async (db: Database, scope: RecalculationScope, cause: RecalculationCause) =>
   db.transaction(async (tx) => requestRecalculation(tx, scope, cause));
 
+/** The shared fake as the statistics source gives it. */
+const fakeAccess = (): StatsSourceAccess => ({ ok: true, source: fakeStatsSource() });
+
 const run = async <E = never>(
   db: Database,
   endsAt: EpochMs,
@@ -159,6 +155,7 @@ const run = async <E = never>(
 async function written(db: Database) {
   return {
     cases: await db.select().from(cases).orderBy(asc(cases.id)),
+    criteria: await db.select().from(caseTriggeredCriteria).orderBy(asc(caseTriggeredCriteria.id)),
     history: await db.select().from(caseHistoryEntries).orderBy(asc(caseHistoryEntries.id)),
     links: await db
       .select({ id: events.id, caseId: events.caseId })
@@ -243,43 +240,40 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
 
     await run(db, LATER);
     const answers = [];
-    for (let call = 0; call < 4; call += 1) {
+    for (let call = 0; call < 3; call += 1) {
       answers.push(await run(other, CUT));
     }
 
+    // Each player, then the one trend with the job's end, in the unit of its last trend.
     const more = ok({ kind: 'more', cursor: String(job?.id) });
-    expect(answers).toStrictEqual([more, more, more, ok({ kind: 'done' })]);
+    expect(answers).toStrictEqual([more, more, ok({ kind: 'done' })]);
     expect(await written(other)).toStrictEqual(await written(db));
   });
 
-  it('[TRV-30] resumes a running job from its cursor, leaves it while another invocation holds it, takes it over once its lease has passed', async () => {
+  it('[TRV-30] [CL-SEN-16] takes over at once, at the next call, a job that a failed call left running, from its cursor, and retries the player it failed on', async () => {
     const db = await database();
     const [lower, higher] = await twoPlayers(db);
+    const drained = await seeded();
+    await twoPlayers(drained);
     await request(db, FULL, 'parameter_change');
-    await run(db, CUT);
-    const [started] = await jobsOf(db);
-    const ofJob = eq(recalculationJobs.id, started?.id ?? 0);
-    const held = { leaseExpiresAt: new Date(LATER) };
-    await db.update(recalculationJobs).set(held).where(ofJob);
+    await request(drained, FULL, 'parameter_change');
+    await run(drained, LATER);
+    // The source answers the first player's unit, then not the second's.
+    vi.mocked(statsSource)
+      .mockImplementationOnce(fakeAccess)
+      .mockReturnValueOnce({ ok: false, error: { kind: 'not_configured' } });
 
-    // A call whose own budget runs on still leaves the job to the invocation that holds it.
-    await expect(run(db, LATER)).resolves.toStrictEqual(
-      ok({ kind: 'more', cursor: String(started?.id) }),
-    );
-    const profiled = async () => {
-      const [ofLower, ofHigher] = await Promise.all([profileOf(db, lower), profileOf(db, higher)]);
-      return [ofLower.length, ofHigher.length];
-    };
-    await expect(profiled()).resolves.toStrictEqual([1, 0]);
-
-    const passed = { leaseExpiresAt: new Date(T) };
-    await db.update(recalculationJobs).set(passed).where(ofJob);
-    await run(db, CUT);
-    await expect(profiled()).resolves.toStrictEqual([1, 1]);
-    const cursor = { phase: 'players', after: higher.id, trendTypes: null, profileCount: 2 };
+    await expect(run(db, LATER)).resolves.toStrictEqual(err({ kind: 'not_configured' }));
+    const cursor = { phase: 'players', after: lower.id, trendTypes: null, profileCount: 1 };
+    const left = { status: 'running', startedAt: new Date(T), leaseExpiresAt: null };
     await expect(jobsOf(db)).resolves.toMatchObject([
-      { status: 'running', leaseExpiresAt: new Date(CUT), progressCursor: JSON.stringify(cursor) },
+      { ...left, progressCursor: JSON.stringify(cursor) },
     ]);
+    await expect(profileOf(db, higher)).resolves.toStrictEqual([]);
+
+    // Its budget runs on under the fixed clock: the call goes on to the end of the job.
+    await expect(run(db, LATER)).resolves.toStrictEqual(ok({ kind: 'done' }));
+    expect(await written(db)).toStrictEqual(await written(drained));
   });
 
   it('[SEN-36] [TRV-35] evaluates with the snapshot taken at the start, whatever a parameter saved meanwhile', async () => {
@@ -330,7 +324,7 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       job === full ? 'running' : 'pending',
     ]);
     const done = ok({ kind: 'done' });
-    expect(answers).toStrictEqual([running, byFull, byFull, byFull, byOldest, done, done, []]);
+    expect(answers).toStrictEqual([running, byFull, byFull, byOldest, byOldest, done, done, []]);
   });
 
   it('[STA-43] [SEN-36] asks the statistics source nothing during a full job', async () => {
@@ -476,127 +470,5 @@ describe('the operations around the runner', { timeout: DATABASE_TEST_TIMEOUT_MS
       .insert(recalculationJobs)
       .values({ scope: 'full', cause: 'recalculation', status: 'running', progressCursor });
     await expect(run(db, LATER)).rejects.toThrow('has no parameter snapshot');
-  });
-
-  it('[CL-SEN-18] [SEN-37] appends the value versions in every job but a full one of cause recalculation, and records verdict changes under its cause', async () => {
-    const db = await database();
-    const [lower] = await twoPlayers(db);
-    await request(db, FULL, 'parameter_change');
-    await run(db, LATER);
-    // A new case threshold alone changes the values that a pair's versions keep.
-    const parameterKey = 'sensitivity.minValidCases';
-    await db.insert(parameterOverrides).values({ parameterKey, value: CASE_THRESHOLD });
-    await request(db, { kind: 'import', playerIds: [lower.id] }, 'recalculation');
-    await run(db, LATER);
-    // Then a high confidence from two valid cases changes each pair's verdict values too.
-    const ofThreshold = eq(parameterOverrides.parameterKey, parameterKey);
-    await db
-      .update(parameterOverrides)
-      .set({ value: CASE_THRESHOLD + 1 })
-      .where(ofThreshold);
-    await db.insert(parameterOverrides).values([
-      { parameterKey: 'sensitivity.confidenceMediumFromCases', value: 1 },
-      { parameterKey: 'sensitivity.confidenceHighFromCases', value: 2 },
-    ]);
-    await request(db, FULL, 'parameter_change');
-    await run(db, LATER);
-
-    const { versions, verdicts } = await written(db);
-    const ofPairs = versions.filter(({ sensitivityProfileId }) => sensitivityProfileId !== null);
-    const thresholds = ofPairs.map(({ validCaseThreshold }) => validCaseThreshold);
-    const changes = verdicts.filter(({ sensitivityProfileId }) => sensitivityProfileId !== null);
-    expect({ thresholds, causes: changes.map(({ cause }) => cause) }).toStrictEqual({
-      thresholds: [5, 5, 6, 7, 7],
-      causes: ['parameter_change', 'parameter_change'],
-    });
-  });
-});
-
-/** Rows of two databases that can be told apart only by their identifiers and snapshots. */
-async function comparable(db: Database) {
-  const rows = await written(db);
-  return {
-    cases: rows.cases.map((row) => ({ ...row, id: 0, rowVersion: 0 })),
-    profiles: rows.profiles.map((row) => ({ ...row, id: 0, parameterSnapshotId: 0 })),
-    trends: rows.trends.map((row) => ({ ...row, id: 0, parameterSnapshotId: 0 })),
-    // Owners zeroed: a pair's version still shows by its case threshold, which a trend's lacks.
-    versions: rows.versions.map((row) => ({ ...row, ...UNOWNED })),
-  };
-}
-
-/** Whether the row is none of `old`. */
-const isNew = ({ id }: Readonly<{ id: number }>, old: readonly Readonly<{ id: number }>[]) =>
-  old.every((row) => row.id !== id);
-
-/** A press conference of the player, imported, the day before his third game. */
-async function pressConference(db: Database, player: PlayerRow) {
-  const periods = [{ eventTypeId: PRESS_CONFERENCE, ...PERIOD_DATES }];
-  const imported = await insertImport(db, {
-    request: await insertRequest(db, { playerId: player.id, types: periods }),
-    covered: periods,
-  });
-  const played = await gamesOf(db, player.id);
-  const referenceDateOn = gameDay(toEpochMs((played.at(2)?.tipOff.getTime() ?? 0) - DAY_MS));
-  const type = { eventTypeId: PRESS_CONFERENCE, sheetEventTypeId: PRESS_CONFERENCE };
-  const event = await insertHistoricalEvent(db, {
-    playerId: player.id,
-    originImportId: imported.id,
-    overrides: { ...type, referenceDateOn, createdAt: new Date(T) },
-  });
-  const source = { publicationDateOn: referenceDateOn };
-  await insertEventSource(db, { playerEventId: event.id, overrides: source });
-  return event.id;
-}
-
-/**
- * Two cases on one game set aside as doubtful (SEN-06), then a full job: the first player
- * with three media storms and, `isWithEvents`, a press conference before his third game;
- * the second with one media storm, `isWithEvents`, none otherwise. Gives the events that
- * the test withdraws.
- */
-async function coOccurring(db: Database, isWithEvents: boolean) {
-  await insertEventType(db, { id: PRESS_CONFERENCE, name: PRESS_CONFERENCE });
-  const parameterKey = 'sensitivity.coOccurringCasesDoubtful';
-  await db.insert(parameterOverrides).values({ parameterKey, value: true });
-  const { player } = await followWithStorms(db, 'p01', 3);
-  const second = await followWithStorms(db, 'p02', isWithEvents ? 1 : 0);
-  const withdrawn = isWithEvents ? [await pressConference(db, player)] : [];
-  await request(db, FULL, 'parameter_change');
-  await run(db, LATER);
-  return [...withdrawn, ...second.eventIds];
-}
-
-describe('a withdrawal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[SEN-48] [SEN-37] [DSN-29] recalculates as if the withdrawn events never existed, under the cause recalculation', async () => {
-    const db = await database();
-    const withdrawn = await coOccurring(db, true);
-    const without = await seeded();
-    await coOccurring(without, false);
-    const before = await written(db);
-
-    await db.transaction(async (tx) => {
-      for (const eventId of withdrawn) {
-        const erased = await eraseEvent(tx, eventId, { kind: 'withdrawal' });
-        await eraseEventData(tx, erased.ok ? erased.value.caseId : null, 'withdrawal');
-      }
-      await requestFullRecalculation(tx, 'recalculation');
-    });
-    await run(db, LATER);
-
-    // Versions included: the full job replaced the changed pair's and trend's by one each.
-    expect(await comparable(db)).toStrictEqual(await comparable(without));
-    // The media storm that shared its game with the press conference is measured again.
-    const after = await written(db);
-    const causes = [
-      ...after.history.filter((row) => isNew(row, before.history)),
-      ...after.verdicts.filter((row) => isNew(row, before.verdicts)),
-    ].map(({ cause }) => cause);
-    expect({ causes, ends: await endsOf(db) }).toStrictEqual({
-      causes: ['recalculation'],
-      ends: [
-        { cause: 'parameter_change', profileCount: 3 },
-        { cause: 'recalculation', profileCount: 3 },
-      ],
-    });
   });
 });

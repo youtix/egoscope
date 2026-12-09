@@ -41,15 +41,14 @@ describe('whether a job covers a profile', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await expect(isProfileRecalculating(db, PROFILE)).resolves.toBe(true);
   });
 
-  it('[SEN-36] [CL-SEN-16] covers his profile by a job naming him with its type among others', async () => {
-    const db = await withJobs({ ...JOB, playerIds: [HIM], eventTypeIds: [BIRTHDAY, MEDIA_STORM] });
+  it('[SEN-36] [SEN-34] covers his profile by a job naming him and another type only, which writes every case of his again', async () => {
+    const db = await withJobs({ ...JOB, playerIds: [HIM], eventTypeIds: [BIRTHDAY] });
 
     await expect(isProfileRecalculating(db, PROFILE)).resolves.toBe(true);
   });
 
-  it('[SEN-36] [CL-SEN-16] does not cover his profile by his job of another type, nor by another player’s job of its type or of every type', async () => {
+  it('[SEN-36] [CL-SEN-16] does not cover his profile by another player’s job of its type or of every type', async () => {
     const db = await withJobs(
-      { ...JOB, playerIds: [HIM], eventTypeIds: [BIRTHDAY] },
       { ...JOB, playerIds: [OTHER], eventTypeIds: [MEDIA_STORM] },
       { ...JOB, playerIds: [OTHER] },
       { scope: 'statistics_update', cause: 'new_cases', playerIds: [OTHER], gameIds: [1] },

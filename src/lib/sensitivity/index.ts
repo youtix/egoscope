@@ -39,17 +39,14 @@ export type {
 
 // full-recalculation.ts: processRecalculationJobs, requestFullRecalculation, nextDueAt,
 //   purgeValueVersions; spread, for the size of a file, over full-recalculation.ts,
-//   job-scopes.ts, tracked-case-timing.ts and value-version-purge.ts
+//   job-units.ts, job-scopes.ts, tracked-case-timing.ts and value-version-purge.ts
 export {
   nextDueAt,
   processRecalculationJobs,
   requestFullRecalculation,
 } from './full-recalculation';
-export type {
-  RecalculationContext,
-  RecalculationProgress,
-  SourceNotConfigured,
-} from './full-recalculation';
+export type { RecalculationContext, RecalculationProgress } from './full-recalculation';
+export type { SourceNotConfigured } from './job-units';
 export { purgeValueVersions } from './value-version-purge';
 
 // co-occurrence.ts: coOccurringTypeIds

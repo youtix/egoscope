@@ -1,4 +1,4 @@
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { cases, createTestDatabase, games, profileValueVersions } from '@/lib/db';
@@ -95,7 +95,8 @@ describe('the purge of the value versions', { timeout: DATABASE_TEST_TIMEOUT_MS 
   it('[CL-SEN-18] [CL-SUI-03] keeps, for a pair and a type that a tracked case waits on, the version in force at its creation and those after', async () => {
     const { db, first, ofFirst, ofSecond, trend } = await world();
     const ofPair = await versions(db, { profileId: ofFirst.id }, [-2, -1, 0, 1]);
-    const ofOtherPair = await versions(db, { profileId: ofSecond.id }, [-1, 0]);
+    // The other player's pair keeps its latest alone: the first player's cases hold none of it.
+    const ofOtherPair = await versions(db, { profileId: ofSecond.id }, [-1, 1]);
     const ofTrend = await versions(db, { trendId: trend.id }, [-1, 1]);
     // A later case of the pair, read first, leaves the cutoff at the earliest one's creation.
     await waiting(db, { playerId: first.id, createdAt: createdAt(5) });
@@ -107,6 +108,21 @@ describe('the purge of the value versions', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
     const kept = [...ofPair.slice(2), ...ofOtherPair.slice(1), ...ofTrend];
     await expect(left(db)).resolves.toStrictEqual(kept);
+  });
+
+  it('[CL-SEN-18] keeps, of two versions in force from one instant, the later recorded, by id', async () => {
+    const { db, first, ofFirst } = await world();
+    const [, retimed = 0, atCreation] = await versions(db, { profileId: ofFirst.id }, [-1, 5, 0]);
+    // Moved back to the creation, its row comes after the next one in the order it is stored.
+    await db
+      .update(profileValueVersions)
+      .set({ effectiveAt: createdAt(0) })
+      .where(eq(profileValueVersions.id, retimed));
+    await waiting(db, { playerId: first.id, createdAt: createdAt(0) });
+
+    await expect(purge(db)).resolves.toBe(2);
+
+    await expect(left(db)).resolves.toStrictEqual([atCreation]);
   });
 
   it('[CL-SEN-18] keeps every version when none was in force at the creation of the waiting case', async () => {
