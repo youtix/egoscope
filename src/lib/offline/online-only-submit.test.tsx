@@ -3,6 +3,8 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { Form, FormField, TextInput } from '@/lib/ui';
+
 import { OnlineOnlySubmit } from './online-only-submit';
 
 import type { ReactNode } from 'react';
@@ -15,20 +17,18 @@ const NO_TYPE = 'Validate a type first: a backtest needs one.';
 /** A form whose action needs the server, with a field and the submit button. */
 function ImportForm({ onSubmit }: Readonly<{ onSubmit: (text: string) => void }>): ReactNode {
   return (
-    <form
-      aria-label="Import"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const text = new FormData(event.currentTarget).get('text');
+    <Form
+      action={(formData) => {
+        const text = formData.get('text');
         onSubmit(typeof text === 'string' ? text : '');
       }}
+      errorSummaryTitle="The import was not saved"
     >
-      <label>
-        Pasted text
-        <input name="text" />
-      </label>
+      <FormField name="text" label="Pasted text">
+        <TextInput />
+      </FormField>
       <OnlineOnlySubmit label="Save the import" />
-    </form>
+    </Form>
   );
 }
 
