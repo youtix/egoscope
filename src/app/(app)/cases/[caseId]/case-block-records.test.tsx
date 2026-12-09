@@ -1,5 +1,5 @@
 import { render, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
@@ -141,7 +141,8 @@ describe('the records of a case', () => {
     ]);
   });
 
-  it('[SEN-07] [CL-SEN-12] shows no game on a first entry that has none, and the game of two entries that differ only by it', () => {
+  it('[SEN-07] [CL-SEN-12] shows no game on a first entry that has none, and the game of two entries that differ only by it, each under a key of its own', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const history = [
       entryOf(0, 'measured', null),
       entryOf(0, 'measured', GAME_A),
@@ -159,5 +160,6 @@ describe('the records of a case', () => {
         'MeasuredMeasured game Saturday 21 November 2026, 01:00 Paris time — Friday evening in the USCause Recalculation',
       ],
     ]);
+    expect(consoleError).not.toHaveBeenCalled();
   });
 });
