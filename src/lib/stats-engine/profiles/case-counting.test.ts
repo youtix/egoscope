@@ -379,10 +379,14 @@ describe('evaluatePlayer of dismissed detected events', () => {
 
   it('[CL-SEN-06] [IMP-18] groups a historical event and a detected one not dismissed on its game into one counted case', () => {
     const source = { publicationDateOn: dayOf(T1), publicationAt: T1 };
-    const detected = eventAt(1, T1);
     const historical: EvaluationEvent = {
-      ...detected,
-      attachmentEvent: { ...detected.attachmentEvent, sources: [source] },
+      ...eventAt(1, T1),
+      attachmentEvent: {
+        kind: 'reference_instant',
+        sources: [source],
+        referenceInstantAt: T1,
+        referenceInstantOrigin: 'known_instant',
+      },
       stateEvent: { origin: 'historical', referenceDayOn: dayOf(T1) },
       researchConfidence: 'high',
     };
@@ -477,13 +481,7 @@ const anySpecs = fc.uniqueArray(
   }),
   { minLength: 1, maxLength: 6, selector: ({ eventId }) => eventId },
 );
-type Spec = Readonly<{
-  eventId: number;
-  eventTypeId: EventTypeId;
-  game: GameId;
-  relative: number;
-  offset: number | null;
-}>;
+type Spec = typeof anySpecs extends fc.Arbitrary<(infer S)[]> ? S : never;
 
 const instantOf = ({ game, relative }: Spec): EpochMs => startOf(game) + relative;
 /** The first game that starts strictly after the event. */
