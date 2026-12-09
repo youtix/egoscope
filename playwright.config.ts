@@ -8,6 +8,7 @@ import {
   hermeticServer,
   serverUrl,
 } from './e2e/fixtures/hermetic-server';
+import { ACCOUNT_ORDER } from './scripts/journey-order';
 
 import type { SessionOptions } from './e2e/fixtures/test';
 
@@ -19,7 +20,8 @@ const isCi = process.env['CI'] === 'true';
 const LOT_2_SPECS = 'lot2/**';
 // The guard spec starts servers of its own and opens no page: one project runs it.
 const GUARD_SPEC = 'hermetic-guard.spec.ts';
-// The journeys that change the account run on a server of their own, in one project.
+// The journeys that change the account, or a state of the whole installation, run on a
+// server of their own, in one project.
 const ACCOUNT_SPECS = 'account/**';
 // The journeys of a first start, which only read, run on a server of their own.
 const FIRST_START_SPECS = 'first-start/**';
@@ -80,11 +82,13 @@ export default defineConfig<SessionOptions>({
       testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, FIRST_START_SPECS, GUARD_SPEC],
       use: { ...PHONE, baseURL: serverUrl(1) },
     },
-    // The account journeys, which open their sessions themselves: one file, whose tests
-    // run one after another, on the desktop, the phone joining as a second device.
+    // The account journeys, which open their sessions themselves, on the desktop, the phone
+    // joining as a second device. The project runs one file, the list ACCOUNT_ORDER of
+    // scripts/journey-order.ts, which calls the journey files one after another, in the
+    // order that its test pins; a file's tests run in the order they are declared.
     {
       name: 'account',
-      testMatch: `${ACCOUNT_SPECS}/*.spec.ts`,
+      testMatch: ACCOUNT_ORDER,
       use: { ...DESKTOP, baseURL: accountServerUrl(), signedIn: false },
     },
     // The journeys of a first start, signed in, on the desktop and on the phone, so that

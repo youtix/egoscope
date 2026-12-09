@@ -205,10 +205,18 @@ gives no difference.
   has chosen. A spec that must start without a session turns off the `signedIn` option of
   `e2e/fixtures/test.ts`, true by default: it says `test.use({ signedIn: false })`.
   The journeys that change the account, such as a lockout, the choice of the password or the
-  sessions that end, live in `e2e/account/` and run one after another in the `account` project,
-  against a second start of the same build with an account of its own, so that they never end
-  the sessions of the other specs nor lock them out; they log in themselves, with
-  `TEST_ACCOUNT_INITIAL`, the dummy initial password of every hermetic server.
+  sessions that end, and those that change or depend on a state of the whole installation that
+  no instance isolates, such as a setting of the installation or its single draft, live in
+  `e2e/account/` and run in the `account` project, against a second start of the same build
+  with an account of its own, so that they never end the sessions of the other specs nor lock
+  them out. They run one after another in the order of `e2e/account/journey-order.spec.ts`,
+  which `scripts/journey-order.test.ts` pins: each file exports one function that the list
+  calls, a new journey joins at the end of the calls, and a closing check ends the list. The
+  access journeys come first: they log in with `TEST_ACCOUNT_INITIAL`, the dummy initial
+  password of every hermetic server, and choose `ACCOUNT_PASSWORD` of
+  `e2e/account/account-state.ts`. Every later journey logs in with `logInAsOwner` from there,
+  never through the session control, and leaves the account as it found it: that password, no
+  wrong password counted, the server's clock never set back nor released.
 - On a shared hermetic server (Lot 1, Lot 2), a journey asserts only what it seeded or created,
   never a state of the whole installation (an empty list, the exact total of a list that others
   add to, "no validated type"), since `/api/test/seed` only adds and journeys seed in any order;

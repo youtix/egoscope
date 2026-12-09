@@ -308,7 +308,7 @@ describe('playwright.config.ts', () => {
       },
       {
         name: 'account',
-        testMatch: 'account/**/*.spec.ts',
+        testMatch: 'account/journey-order.spec.ts',
         testIgnore: undefined,
         dependencies: undefined,
         signedIn: false,

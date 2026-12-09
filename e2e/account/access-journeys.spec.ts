@@ -1,17 +1,18 @@
 // The journeys that change the account of their own server (playwright.config.ts, the
 // account project): its first login and the choice of its password, a lockout, an
 // expired session. They run in this order, one after another, each going on from the
-// account that the one before left.
+// account that the one before left, and journey-order.spec.ts runs them first: they
+// choose the password ACCOUNT_PASSWORD, which the later journeys log in with.
 import { devices } from '@playwright/test';
 
 import { recordTitleGaps } from '../fixtures/document-titles';
 import { TEST_ACCOUNT_INITIAL } from '../fixtures/hermetic-server';
 import { expect, test } from '../fixtures/test';
+import { ACCOUNT_PASSWORD } from './account-state';
 
 import type { APIRequestContext, Page } from '@playwright/test';
 
-// The password that the owner chooses at the first login, and two that the app refuses.
-const OWNER_CHOICE = 'chosen-at-the-first-login-of-the-owner';
+// Two passwords that the app refuses; the owner chooses ACCOUNT_PASSWORD at the first login.
 const TOO_SHORT = 'eleven-char';
 const WRONG = 'a-guess-of-a-stranger';
 // Monday 7 January 2030, 10:00 Paris time, when the server and the browser stand
@@ -141,230 +142,237 @@ async function tokenOf(page: Page): Promise<string> {
   return session?.value.split('.', 1)[0] ?? '';
 }
 
-test.describe('the account journeys', () => {
-  test('[TRV-57] [IHM-06] [CA-TRV-30] [CA-IHM-19] [IHM-08] [IHM-10] [IHM-11] [TRV-62] [CL-IHM-10] [CL-TRV-05] [DSN-33] opens on the initial password only "Choose your password", then the screen asked for, and has the other devices erase their data, copies and drafts included, even one whose browser ignores Clear-Site-Data, one that opens the address of the ending or one that sends a login form left open', async ({
-    page,
-    browser,
-    baseURL,
-    accessibility,
-  }) => {
-    test.setTimeout(SIX_PAGES_JOURNEY_MS);
-    const phoneContext = await browser.newContext({
-      ...PHONE,
-      ...(baseURL !== undefined && { baseURL }),
+/** Declares the access journeys, which journey-order.spec.ts runs first. */
+export function accessJourneys(): void {
+  test.describe('the account journeys', () => {
+    test('[TRV-57] [IHM-06] [CA-TRV-30] [CA-IHM-19] [IHM-08] [IHM-10] [IHM-11] [TRV-62] [CL-IHM-10] [CL-TRV-05] [DSN-33] opens on the initial password only "Choose your password", then the screen asked for, and has the other devices erase their data, copies and drafts included, even one whose browser ignores Clear-Site-Data, one that opens the address of the ending or one that sends a login form left open', async ({
+      page,
+      browser,
+      baseURL,
+      accessibility,
+    }) => {
+      test.setTimeout(SIX_PAGES_JOURNEY_MS);
+      const phoneContext = await browser.newContext({
+        ...PHONE,
+        ...(baseURL !== undefined && { baseURL }),
+      });
+      const phone = await phoneContext.newPage();
+      await accessibility.watch(phone);
+      const phoneGaps = await recordTitleGaps(phone);
+      const tabletContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
+      const tablet = await tabletContext.newPage();
+      await accessibility.watch(tablet);
+      const tabletGaps = await recordTitleGaps(tablet);
+      const tabletAsked = addressesOf(tablet);
+      const asked = [addressesOf(page), addressesOf(phone), tabletAsked];
+
+      await phone.goto('/');
+      await expect(phone).toHaveURL('/log-in?next=%2F');
+      await logIn(phone, TEST_ACCOUNT_INITIAL);
+      await expect(phone).toHaveURL('/choose-password?next=%2F');
+      expect(await phoneGaps()).toStrictEqual([]);
+      await phone.evaluate((draft) => {
+        localStorage.setItem('draft', draft);
+      }, DRAFT);
+      await keepDeviceData(phone);
+      const phoneToken = await tokenOf(phone);
+      // A device whose browser ignores the Clear-Site-Data of the erase step: the login page
+      // then has it erase its data in script.
+      const deafContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
+      let ignoredClearings = 0;
+      await deafContext.route(
+        (url) => url.pathname === ERASE_STEP,
+        async (route) => {
+          const answer = await route.fetch({ maxRedirects: 0 });
+          const headers = Object.fromEntries(
+            Object.entries(answer.headers()).filter(([name]) => name !== 'clear-site-data'),
+          );
+          ignoredClearings += 'clear-site-data' in answer.headers() ? 1 : 0;
+          await route.fulfill({ response: answer, headers });
+        },
+      );
+      const deaf = await deafContext.newPage();
+      await accessibility.watch(deaf);
+      asked.push(addressesOf(deaf));
+      await deaf.goto('/');
+      await logIn(deaf, TEST_ACCOUNT_INITIAL);
+      await expect(deaf).toHaveURL('/choose-password?next=%2F');
+      await keepDeviceData(deaf);
+      const deafToken = await tokenOf(deaf);
+      await tablet.goto('/');
+      await logIn(tablet, TEST_ACCOUNT_INITIAL);
+      await expect(tablet).toHaveURL('/choose-password?next=%2F');
+      expect(await tabletGaps()).toStrictEqual([]);
+      await tablet.evaluate((draft) => {
+        localStorage.setItem('draft', draft);
+      }, DRAFT);
+      const tabletToken = await tokenOf(tablet);
+      // The laptop: a login form left open while it had no session, then a login in another tab.
+      const laptopContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
+      const oldForm = await laptopContext.newPage();
+      await accessibility.watch(oldForm);
+      const oldFormGaps = await recordTitleGaps(oldForm);
+      const laptop = await laptopContext.newPage();
+      await accessibility.watch(laptop);
+      const laptopGaps = await recordTitleGaps(laptop);
+      const oldFormAsked = addressesOf(oldForm);
+      asked.push(oldFormAsked, addressesOf(laptop));
+      await oldForm.goto('/log-in?next=%2F');
+      await expect(oldForm).toHaveURL('/log-in?next=%2F');
+      await expect(oldForm.getByLabel('Password')).toBeVisible();
+      await laptop.goto('/');
+      await logIn(laptop, TEST_ACCOUNT_INITIAL);
+      await expect(laptop).toHaveURL('/choose-password?next=%2F');
+      expect(await laptopGaps()).toStrictEqual([]);
+      await laptop.evaluate((draft) => {
+        localStorage.setItem('draft', draft);
+      }, DRAFT);
+      const laptopToken = await tokenOf(laptop);
+
+      const pageGaps = await recordTitleGaps(page);
+      await page.goto('/');
+      await logIn(page, TEST_ACCOUNT_INITIAL);
+      await expect(page).toHaveURL('/choose-password?next=%2F');
+      expect(await pageGaps()).toStrictEqual([]);
+      await expect(
+        page.getByRole('heading', { level: 1, name: 'Choose your password' }),
+      ).toBeVisible();
+      await page.getByLabel('New password').fill(TOO_SHORT);
+      await page.getByRole('button', { name: 'Save the password' }).click();
+      await expect(page.getByRole('alert', { name: 'Your password was not saved' })).toContainText(
+        'This password is too short: use at least 12 characters.',
+      );
+      await page.getByLabel('New password').fill(ACCOUNT_PASSWORD);
+      await page.getByRole('button', { name: 'Save the password' }).click();
+      await expect(page).toHaveURL('/');
+      expect(await pageGaps()).toStrictEqual([]);
+      const pageToken = await tokenOf(page);
+
+      await phone.reload();
+      await expect(phone).toHaveURL('/log-in?next=%2F&ended=password_changed');
+      await expect(phone.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
+      expect(await phone.evaluate(() => localStorage.length)).toBe(0);
+      await expect.poll(async () => deviceData(phone)).toStrictEqual(NO_DEVICE_DATA);
+      await phoneContext.close();
+
+      await deaf.reload();
+      await expect(deaf).toHaveURL(TOLD_PASSWORD_CHANGED);
+      await expect(deaf.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
+      await expect.poll(async () => deviceData(deaf)).toStrictEqual(NO_DEVICE_DATA);
+      expect(ignoredClearings).toBe(1);
+      await deafContext.close();
+
+      await tablet.goto(TOLD_PASSWORD_CHANGED);
+      await expect(tablet).toHaveURL(TOLD_PASSWORD_CHANGED);
+      await expect(
+        tablet.getByRole('status').filter({ hasText: 'Password changed' }),
+      ).toBeVisible();
+      expect(await tablet.evaluate(() => localStorage.length)).toBe(0);
+      expect(await tokenOf(tablet)).toBe('');
+      expect(erasures(tabletAsked)).toBe(1);
+      await logIn(tablet, ACCOUNT_PASSWORD);
+      await expect(tablet).toHaveURL('/');
+      expect(await tabletGaps()).toStrictEqual([]);
+      expect(erasures(tabletAsked)).toBe(1);
+      await tabletContext.close();
+
+      await logIn(oldForm, ACCOUNT_PASSWORD);
+      await expect(oldForm).toHaveURL(TOLD_PASSWORD_CHANGED);
+      await expect(
+        oldForm.getByRole('status').filter({ hasText: 'Password changed' }),
+      ).toBeVisible();
+      expect(await oldForm.evaluate(() => localStorage.length)).toBe(0);
+      expect(await tokenOf(oldForm)).toBe('');
+      expect(erasures(oldFormAsked)).toBe(1);
+      await logIn(oldForm, ACCOUNT_PASSWORD);
+      await expect(oldForm).toHaveURL('/');
+      expect(await oldFormGaps()).toStrictEqual([]);
+      expect(erasures(oldFormAsked)).toBe(1);
+      await laptopContext.close();
+
+      const addresses = asked.flat().join('\n');
+      for (const secret of [
+        TEST_ACCOUNT_INITIAL,
+        ACCOUNT_PASSWORD,
+        TOO_SHORT,
+        phoneToken,
+        deafToken,
+        pageToken,
+        tabletToken,
+        laptopToken,
+      ]) {
+        expect(secret).not.toBe('');
+        expect(addresses).not.toContain(secret);
+      }
     });
-    const phone = await phoneContext.newPage();
-    await accessibility.watch(phone);
-    const phoneGaps = await recordTitleGaps(phone);
-    const tabletContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
-    const tablet = await tabletContext.newPage();
-    await accessibility.watch(tablet);
-    const tabletGaps = await recordTitleGaps(tablet);
-    const tabletAsked = addressesOf(tablet);
-    const asked = [addressesOf(page), addressesOf(phone), tabletAsked];
 
-    await phone.goto('/');
-    await expect(phone).toHaveURL('/log-in?next=%2F');
-    await logIn(phone, TEST_ACCOUNT_INITIAL);
-    await expect(phone).toHaveURL('/choose-password?next=%2F');
-    expect(await phoneGaps()).toStrictEqual([]);
-    await phone.evaluate((draft) => {
-      localStorage.setItem('draft', draft);
-    }, DRAFT);
-    await keepDeviceData(phone);
-    const phoneToken = await tokenOf(phone);
-    // A device whose browser ignores the Clear-Site-Data of the erase step: the login page
-    // then has it erase its data in script.
-    const deafContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
-    let ignoredClearings = 0;
-    await deafContext.route(
-      (url) => url.pathname === ERASE_STEP,
-      async (route) => {
-        const answer = await route.fetch({ maxRedirects: 0 });
-        const headers = Object.fromEntries(
-          Object.entries(answer.headers()).filter(([name]) => name !== 'clear-site-data'),
-        );
-        ignoredClearings += 'clear-site-data' in answer.headers() ? 1 : 0;
-        await route.fulfill({ response: answer, headers });
-      },
-    );
-    const deaf = await deafContext.newPage();
-    await accessibility.watch(deaf);
-    asked.push(addressesOf(deaf));
-    await deaf.goto('/');
-    await logIn(deaf, TEST_ACCOUNT_INITIAL);
-    await expect(deaf).toHaveURL('/choose-password?next=%2F');
-    await keepDeviceData(deaf);
-    const deafToken = await tokenOf(deaf);
-    await tablet.goto('/');
-    await logIn(tablet, TEST_ACCOUNT_INITIAL);
-    await expect(tablet).toHaveURL('/choose-password?next=%2F');
-    expect(await tabletGaps()).toStrictEqual([]);
-    await tablet.evaluate((draft) => {
-      localStorage.setItem('draft', draft);
-    }, DRAFT);
-    const tabletToken = await tokenOf(tablet);
-    // The laptop: a login form left open while it had no session, then a login in another tab.
-    const laptopContext = await browser.newContext(baseURL === undefined ? {} : { baseURL });
-    const oldForm = await laptopContext.newPage();
-    await accessibility.watch(oldForm);
-    const oldFormGaps = await recordTitleGaps(oldForm);
-    const laptop = await laptopContext.newPage();
-    await accessibility.watch(laptop);
-    const laptopGaps = await recordTitleGaps(laptop);
-    const oldFormAsked = addressesOf(oldForm);
-    asked.push(oldFormAsked, addressesOf(laptop));
-    await oldForm.goto('/log-in?next=%2F');
-    await expect(oldForm).toHaveURL('/log-in?next=%2F');
-    await expect(oldForm.getByLabel('Password')).toBeVisible();
-    await laptop.goto('/');
-    await logIn(laptop, TEST_ACCOUNT_INITIAL);
-    await expect(laptop).toHaveURL('/choose-password?next=%2F');
-    expect(await laptopGaps()).toStrictEqual([]);
-    await laptop.evaluate((draft) => {
-      localStorage.setItem('draft', draft);
-    }, DRAFT);
-    const laptopToken = await tokenOf(laptop);
+    test('[TRV-61] [IHM-07] [CA-TRV-20] [CA-IHM-03] says until when logins are locked after five wrong passwords, refuses the right one meanwhile, and lets the owner in once the lockout ends', async ({
+      page,
+      request,
+      accessibility,
+    }) => {
+      await clock(request, { at: MONDAY });
+      await page.clock.install({ time: MONDAY });
+      const gaps = await recordTitleGaps(page);
+      const earlier = await page.context().newPage();
+      await accessibility.watch(earlier);
+      await earlier.goto('/log-in?next=%2F');
+      await page.goto('/log-in?next=%2F');
+      const notice = 'Login locked until Monday 7 January 2030, 10:15 Paris time';
 
-    const pageGaps = await recordTitleGaps(page);
-    await page.goto('/');
-    await logIn(page, TEST_ACCOUNT_INITIAL);
-    await expect(page).toHaveURL('/choose-password?next=%2F');
-    expect(await pageGaps()).toStrictEqual([]);
-    await expect(
-      page.getByRole('heading', { level: 1, name: 'Choose your password' }),
-    ).toBeVisible();
-    await page.getByLabel('New password').fill(TOO_SHORT);
-    await page.getByRole('button', { name: 'Save the password' }).click();
-    await expect(page.getByRole('alert', { name: 'Your password was not saved' })).toContainText(
-      'This password is too short: use at least 12 characters.',
-    );
-    await page.getByLabel('New password').fill(OWNER_CHOICE);
-    await page.getByRole('button', { name: 'Save the password' }).click();
-    await expect(page).toHaveURL('/');
-    expect(await pageGaps()).toStrictEqual([]);
-    const pageToken = await tokenOf(page);
+      await wrongTimes(page, WRONG_ATTEMPTS);
+      await expect(page.getByText(notice)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Log in' })).toBeDisabled();
+      const sent = addressesOf(page);
+      await logIn(page, ACCOUNT_PASSWORD);
 
-    await phone.reload();
-    await expect(phone).toHaveURL('/log-in?next=%2F&ended=password_changed');
-    await expect(phone.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
-    expect(await phone.evaluate(() => localStorage.length)).toBe(0);
-    await expect.poll(async () => deviceData(phone)).toStrictEqual(NO_DEVICE_DATA);
-    await phoneContext.close();
+      await logIn(earlier, ACCOUNT_PASSWORD);
+      await expect(earlier.getByText(notice)).toBeVisible();
+      await expect(earlier).toHaveURL('/log-in?next=%2F');
+      expect(sent).toStrictEqual([]);
 
-    await deaf.reload();
-    await expect(deaf).toHaveURL(TOLD_PASSWORD_CHANGED);
-    await expect(deaf.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
-    await expect.poll(async () => deviceData(deaf)).toStrictEqual(NO_DEVICE_DATA);
-    expect(ignoredClearings).toBe(1);
-    await deafContext.close();
+      await clock(request, { advanceMs: LOCKOUT_MS });
+      await page.clock.fastForward(LOCKOUT_MS);
+      await expect(page.getByRole('button', { name: 'Log in' })).toBeEnabled();
+      await expect(page.getByText(notice)).toBeHidden();
+      await logIn(page, ACCOUNT_PASSWORD);
+      await expect(page).toHaveURL('/');
+      expect(await gaps()).toStrictEqual([]);
+    });
 
-    await tablet.goto(TOLD_PASSWORD_CHANGED);
-    await expect(tablet).toHaveURL(TOLD_PASSWORD_CHANGED);
-    await expect(tablet.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
-    expect(await tablet.evaluate(() => localStorage.length)).toBe(0);
-    expect(await tokenOf(tablet)).toBe('');
-    expect(erasures(tabletAsked)).toBe(1);
-    await logIn(tablet, OWNER_CHOICE);
-    await expect(tablet).toHaveURL('/');
-    expect(await tabletGaps()).toStrictEqual([]);
-    expect(erasures(tabletAsked)).toBe(1);
-    await tabletContext.close();
+    test('[IHM-11] [TRV-62] [IHM-08] leads a device whose session expired to the login page, keeps its data and its cookie, stays there when it opens that page again, and returns it to the screen it asked for', async ({
+      page,
+      request,
+    }) => {
+      await clock(request, { at: TUESDAY });
+      const gaps = await recordTitleGaps(page);
+      await page.goto('/log-in?next=%2F%3Fsection%3Dtoday');
+      await logIn(page, ACCOUNT_PASSWORD);
+      await expect(page).toHaveURL('/?section=today');
+      expect(await gaps()).toStrictEqual([]);
+      await page.evaluate((draft) => {
+        localStorage.setItem('draft', draft);
+      }, DRAFT);
+      const token = await tokenOf(page);
 
-    await logIn(oldForm, OWNER_CHOICE);
-    await expect(oldForm).toHaveURL(TOLD_PASSWORD_CHANGED);
-    await expect(oldForm.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
-    expect(await oldForm.evaluate(() => localStorage.length)).toBe(0);
-    expect(await tokenOf(oldForm)).toBe('');
-    expect(erasures(oldFormAsked)).toBe(1);
-    await logIn(oldForm, OWNER_CHOICE);
-    await expect(oldForm).toHaveURL('/');
-    expect(await oldFormGaps()).toStrictEqual([]);
-    expect(erasures(oldFormAsked)).toBe(1);
-    await laptopContext.close();
+      await clock(request, { advanceMs: IDLE_LIMIT_MS });
+      await page.goto('/log-in?next=%2F%3Fsection%3Dtoday');
 
-    const addresses = asked.flat().join('\n');
-    for (const secret of [
-      TEST_ACCOUNT_INITIAL,
-      OWNER_CHOICE,
-      TOO_SHORT,
-      phoneToken,
-      deafToken,
-      pageToken,
-      tabletToken,
-      laptopToken,
-    ]) {
-      expect(secret).not.toBe('');
-      expect(addresses).not.toContain(secret);
-    }
+      await expect(page).toHaveURL(TOLD_EXPIRED);
+      await expect(page.getByRole('status').filter({ hasText: 'Session expired' })).toBeVisible();
+      expect(await page.evaluate(() => localStorage.getItem('draft'))).toBe(DRAFT);
+      expect(token).not.toBe('');
+      expect(await tokenOf(page)).toBe(token);
+
+      const asked = addressesOf(page);
+      await page.reload();
+      await expect(page).toHaveURL(TOLD_EXPIRED);
+      await expect(page.getByLabel('Password')).toBeVisible();
+      expect(erasures(asked)).toBe(0);
+      expect(await page.evaluate(() => localStorage.getItem('draft'))).toBe(DRAFT);
+      await logIn(page, ACCOUNT_PASSWORD);
+      await expect(page).toHaveURL('/?section=today');
+      expect(await gaps()).toStrictEqual([]);
+    });
   });
-
-  test('[TRV-61] [IHM-07] [CA-TRV-20] [CA-IHM-03] says until when logins are locked after five wrong passwords, refuses the right one meanwhile, and lets the owner in once the lockout ends', async ({
-    page,
-    request,
-    accessibility,
-  }) => {
-    await clock(request, { at: MONDAY });
-    await page.clock.install({ time: MONDAY });
-    const gaps = await recordTitleGaps(page);
-    const earlier = await page.context().newPage();
-    await accessibility.watch(earlier);
-    await earlier.goto('/log-in?next=%2F');
-    await page.goto('/log-in?next=%2F');
-    const notice = 'Login locked until Monday 7 January 2030, 10:15 Paris time';
-
-    await wrongTimes(page, WRONG_ATTEMPTS);
-    await expect(page.getByText(notice)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Log in' })).toBeDisabled();
-    const sent = addressesOf(page);
-    await logIn(page, OWNER_CHOICE);
-
-    await logIn(earlier, OWNER_CHOICE);
-    await expect(earlier.getByText(notice)).toBeVisible();
-    await expect(earlier).toHaveURL('/log-in?next=%2F');
-    expect(sent).toStrictEqual([]);
-
-    await clock(request, { advanceMs: LOCKOUT_MS });
-    await page.clock.fastForward(LOCKOUT_MS);
-    await expect(page.getByRole('button', { name: 'Log in' })).toBeEnabled();
-    await expect(page.getByText(notice)).toBeHidden();
-    await logIn(page, OWNER_CHOICE);
-    await expect(page).toHaveURL('/');
-    expect(await gaps()).toStrictEqual([]);
-  });
-
-  test('[IHM-11] [TRV-62] [IHM-08] leads a device whose session expired to the login page, keeps its data and its cookie, stays there when it opens that page again, and returns it to the screen it asked for', async ({
-    page,
-    request,
-  }) => {
-    await clock(request, { at: TUESDAY });
-    const gaps = await recordTitleGaps(page);
-    await page.goto('/log-in?next=%2F%3Fsection%3Dtoday');
-    await logIn(page, OWNER_CHOICE);
-    await expect(page).toHaveURL('/?section=today');
-    expect(await gaps()).toStrictEqual([]);
-    await page.evaluate((draft) => {
-      localStorage.setItem('draft', draft);
-    }, DRAFT);
-    const token = await tokenOf(page);
-
-    await clock(request, { advanceMs: IDLE_LIMIT_MS });
-    await page.goto('/log-in?next=%2F%3Fsection%3Dtoday');
-
-    await expect(page).toHaveURL(TOLD_EXPIRED);
-    await expect(page.getByRole('status').filter({ hasText: 'Session expired' })).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem('draft'))).toBe(DRAFT);
-    expect(token).not.toBe('');
-    expect(await tokenOf(page)).toBe(token);
-
-    const asked = addressesOf(page);
-    await page.reload();
-    await expect(page).toHaveURL(TOLD_EXPIRED);
-    await expect(page.getByLabel('Password')).toBeVisible();
-    expect(erasures(asked)).toBe(0);
-    expect(await page.evaluate(() => localStorage.getItem('draft'))).toBe(DRAFT);
-    await logIn(page, OWNER_CHOICE);
-    await expect(page).toHaveURL('/?section=today');
-    expect(await gaps()).toStrictEqual([]);
-  });
-});
+}
