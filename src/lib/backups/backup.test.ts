@@ -71,7 +71,7 @@ async function load(key: string) {
   return {
     backup: await import('./backup'),
     prune: await import('./prune'),
-    record: await import('./record'),
+    attempt: await import('./attempt'),
   };
 }
 
@@ -460,7 +460,7 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await run();
     for (const cause of [...STORING_CAUSES, 'verification_failed' as const]) {
       clock.advance(HOUR_MS);
-      await modules.record.recordFailure(db, { kind: 'weekly', startedAt: clock.now() }, cause);
+      await modules.attempt.recordFailure(db, { kind: 'weekly', startedAt: clock.now() }, cause);
     }
     const allOpen = await openCauses(db);
     clock.advance(HOUR_MS);
@@ -502,7 +502,7 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await keepOne();
     await run();
     clock.advance(HOUR_MS);
-    await modules.record.recordFailure(
+    await modules.attempt.recordFailure(
       db,
       { kind: 'weekly', startedAt: clock.now() },
       'verification_failed',
