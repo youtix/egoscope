@@ -27,6 +27,7 @@ import { qualityIndicators } from './quality-indicators';
 import type { ModelIndicators } from './quality-indicators';
 import type { Database } from '@/lib/db';
 import type { DismissalReason } from '@/lib/events';
+import type { ProfiledPlayer } from '@/lib/testing';
 
 const P01 = leaguePlayerId('p01');
 const NOW = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
@@ -287,9 +288,9 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
       });
     };
     await proposal('first-proposal', inPeriod(HOUR_MS));
-    await linkedFact('first-proposal', BETA, PERIOD_START + HOUR_MS);
-    // A later fact for the same proposal does not change the model that proposed it.
+    // The fact written first was answered last: the model that proposed the type is the earliest answer.
     await linkedFact('first-proposal', ALPHA, PERIOD_START + 2 * HOUR_MS);
+    await linkedFact('first-proposal', BETA, PERIOD_START + HOUR_MS);
     await proposal('second-proposal', inPeriod(0));
     await linkedFact('second-proposal', ALPHA, PERIOD_START);
     await proposal('early-proposal', inPeriod(-1));
@@ -317,6 +318,24 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
   });
 });
 
+/** The scheduled starts of the first two games that the profiled player's cases measure, and the rows the tests point at. */
+async function casesOf(db: Database, world: ProfiledPlayer) {
+  const [first, second] = world.cases;
+  const gameIds = world.cases.slice(0, 2).map(({ measuredGameId }) => measuredGameId ?? 0);
+  const measured = await db
+    .select({ id: games.id, startAt: games.scheduledStartAt })
+    .from(games)
+    .where(inArray(games.id, gameIds));
+  const startOf = (gameId: number | null | undefined): number =>
+    measured.find(({ id }) => id === gameId)?.startAt.getTime() ?? 0;
+  return {
+    firstStart: startOf(first?.measuredGameId),
+    secondStart: startOf(second?.measuredGameId),
+    secondCaseId: second?.id ?? 0,
+    historicalEventId: world.events[0]?.id ?? 0,
+  };
+}
+
 describe(
   'the dismissals among the quality indicators',
   { timeout: DATABASE_TEST_TIMEOUT_MS },
@@ -328,6 +347,7 @@ describe(
     let firstStart: number;
     let secondStart: number;
     let secondCaseId: number;
+    let historicalEventId: number;
 
     beforeAll(async () => {
       const restoreClock = installFakeClock(fixedClock(NOW));
@@ -340,16 +360,11 @@ describe(
       const world = await profiledPlayer(db);
       const source = await insertPressSource(db);
       detectedBy = detector(db, source.id);
-      const [first, second] = world.cases;
-      const measured = await db
-        .select({ id: games.id, startAt: games.scheduledStartAt })
-        .from(games)
-        .where(inArray(games.id, [first?.measuredGameId ?? 0, second?.measuredGameId ?? 0]));
-      const startOf = (id: number | null | undefined) =>
-        measured.find((game) => game.id === id)?.startAt.getTime() ?? 0;
-      firstStart = startOf(first?.measuredGameId);
-      secondStart = startOf(second?.measuredGameId);
-      secondCaseId = second?.id ?? 0;
+      const known = await casesOf(db, world);
+      firstStart = known.firstStart;
+      secondStart = known.secondStart;
+      secondCaseId = known.secondCaseId;
+      historicalEventId = known.historicalEventId;
     }, DATABASE_TEST_TIMEOUT_MS);
     afterAll(async () => close());
 
@@ -364,14 +379,13 @@ describe(
       });
 
     // A detected event created a day before the first game, whose expected game is that one.
+    // It is created long after the season, so that only its reference instant finds the game.
     const expectingFirstGame = async (modelId: string) =>
-      detectedBy(modelId, new Date(firstStart - DAY_MS), {
-        referenceAt: new Date(firstStart - DAY_MS),
-      });
+      detectedBy(modelId, new Date(NOW), { referenceAt: new Date(firstStart - DAY_MS) });
 
     it('[DET-56] [CL-DET-15] [CA-DET-33] places a dismissal against the measured game’s scheduled start once established, even when an earlier game is expected', async () => {
       expect(firstStart).toBeLessThan(secondStart);
-      const event = await detectedBy(ALPHA, new Date(firstStart - DAY_MS), {
+      const event = await detectedBy(ALPHA, new Date(NOW), {
         caseId: secondCaseId,
         referenceAt: new Date(firstStart - DAY_MS),
       });
@@ -429,6 +443,7 @@ describe(
       await dismissal(event.id, firstStart - 1, 'duplicate_of_historical_event');
       await dismissal(event.id, firstStart - 2 * HOUR_MS - 1, 'old_fact');
       await dismissal(event.id, firstStart + 2 * HOUR_MS, 'old_fact');
+      await dismissal(historicalEventId, firstStart, 'old_fact');
       await insertEventStatusChange(db, {
         playerEventId: event.id,
         overrides: {
@@ -440,16 +455,17 @@ describe(
 
       const rows = await qualityIndicators(db, period);
 
-      expect(rows).toStrictEqual([
-        {
-          ...emptyRow(model),
-          dismissals: [
-            { reason: 'duplicate_of_historical_event', beforeTipOff: 1, afterTipOff: 0 },
-            { reason: 'not_an_event', beforeTipOff: 2, afterTipOff: 1 },
-            { reason: 'old_fact', beforeTipOff: 0, afterTipOff: 1 },
-          ],
-        },
-      ]);
+      // The world is shared: the other tests dismissed events of their own models in this window.
+      // The dismissal of a historical event belongs to no detected event, so no row has no model.
+      expect(indicatorsOf(rows, null)).toBeUndefined();
+      expect(indicatorsOf(rows, model)).toStrictEqual({
+        ...emptyRow(model),
+        dismissals: [
+          { reason: 'duplicate_of_historical_event', beforeTipOff: 1, afterTipOff: 0 },
+          { reason: 'not_an_event', beforeTipOff: 2, afterTipOff: 1 },
+          { reason: 'old_fact', beforeTipOff: 0, afterTipOff: 1 },
+        ],
+      });
     });
   },
 );
