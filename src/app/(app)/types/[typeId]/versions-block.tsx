@@ -12,6 +12,7 @@ import { formatInstant } from '@/lib/time';
 import {
   Card,
   DefinitionList,
+  Disclosure,
   EmptyState,
   GlossaryTerm,
   LinkButton,
@@ -140,16 +141,16 @@ function valueText(
   return field.values?.get(value) ?? value;
 }
 
-/** The content before and after of a history entry, on demand: the fields that the change touched (TAX-21). */
+/** The content before and after of a history entry, on demand: the fields that the change touched, and nothing when it touched none (TAX-21). */
 function ContentChange({ entry }: Readonly<{ entry: SheetHistoryEntry }>): ReactNode {
   const touched = CONTENT_FIELDS.filter(
     (field) => entry.before[field.key] !== entry.after[field.key],
   );
+  if (touched.length === 0) {
+    return null;
+  }
   return (
-    <details>
-      <summary className="flex min-h-touch cursor-pointer items-center font-medium underline underline-offset-4">
-        {sentence('taxonomy.showContentChange')}
-      </summary>
+    <Disclosure summary={sentence('taxonomy.showContentChange')}>
       <DefinitionList
         items={touched.map((field) => ({
           term: field.label,
@@ -167,7 +168,7 @@ function ContentChange({ entry }: Readonly<{ entry: SheetHistoryEntry }>): React
           ),
         }))}
       />
-    </details>
+    </Disclosure>
   );
 }
 
@@ -309,11 +310,7 @@ export async function VersionsBlock({ typeId }: Readonly<{ typeId: string }>): P
         ) : (
           <ol className="flex flex-col gap-3">
             {history.map((entry) => (
-              <HistoryItem
-                key={`${String(entry.changedAt)}-${entry.changeKind}`}
-                entry={entry}
-                zone={zone}
-              />
+              <HistoryItem key={entry.id} entry={entry} zone={zone} />
             ))}
           </ol>
         )}

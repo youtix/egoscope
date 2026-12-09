@@ -89,13 +89,34 @@ function StatusSection({ group, firstDerivedId }: StatusSectionProps): ReactNode
 }
 
 /**
+ * The action that brings a first validated research type (IHM-55, IHM-56, CL-BKT-03): the
+ * review of the first proposal that research can look for, or the exploration when no such
+ * proposal is listed, a calendar-derived one needing no backtest (CL-TAX-20).
+ */
+function FirstTypeAction({ groups }: Readonly<{ groups: readonly StatusGroup[] }>): ReactNode {
+  const proposal = groups
+    .filter((group) => group.status === 'proposed')
+    .flatMap((group) => group.types)
+    .find((type) => !isCalendarDerived(type));
+  return proposal === undefined ? (
+    <LinkButton href={paths.exploreTypes()} label={sentence('interface.exploreNewTypes')} />
+  ) : (
+    <LinkButton
+      href={paths.typeSheet(proposal.id)}
+      label={sentence('interface.reviewProposal', { type: proposal.name })}
+    />
+  );
+}
+
+/**
  * The Types screen (IHM-31, TAX-10, TAX-15): the types by state, validated, proposed,
  * rejected and withdrawn, each state with its number of types, each type with its origin
  * and a link to its sheet, and the "derived from the calendar" mark of a calendar-derived
  * type (CL-TAX-20). Without a validated type it says so, recalls that no backtest can be
- * requested without one and puts the proposals first (IHM-55). "Explore new types" opens
- * the exploration, and "Merge" is offered only with two validated research types to merge
- * (TAX-27, CL-TAX-20). `groups` are those of `listByStatus`.
+ * requested without one, offers the review of the first research proposal, or the
+ * exploration without one, and puts the proposals first (IHM-55, IHM-56). "Explore new
+ * types" opens the exploration, and "Merge" is offered only with two validated research
+ * types to merge (TAX-27, CL-TAX-20). `groups` are those of `listByStatus`.
  */
 export function TypesByStatus({ groups }: Readonly<{ groups: readonly StatusGroup[] }>): ReactNode {
   const validated = groups
@@ -124,8 +145,9 @@ export function TypesByStatus({ groups }: Readonly<{ groups: readonly StatusGrou
       />
       {!hasValidated && (
         <EmptyState
-          title={sentence('interface.noValidatedType')}
+          title={sentence('interface.noValidatedTypeTitle')}
           reason={sentence('backtests.noRequestPossible')}
+          action={<FirstTypeAction groups={groups} />}
         />
       )}
       {ordered.map((group) => (

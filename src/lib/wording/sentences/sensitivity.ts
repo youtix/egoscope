@@ -34,14 +34,23 @@ export const sensitivitySentences = {
 
   // The general-trend block of the type sheet (IHM-31, IHM-56, SEN-19, SEN-28): the label
   // of the count of distinct players and of the archived mark, the link to the trend screen,
-  // and the empty state of a type with no case, which says why and leaves the action that
-  // fills it to the screen, "Request a backtest"
+  // and the empty states of a type with no trend, each saying why: a validated research type
+  // with no case, which leaves the action that fills it to the screen, "Request a backtest";
+  // a validated calendar-derived type, whose events come from the calendar (BKT-02,
+  // CL-BKT-03); a proposed, a rejected and a withdrawn type, which no backtest fills (TAX-31)
   distinctPlayers: 'Players',
   archived: 'Archived',
   openGeneralTrend: 'Open the general trend',
   noCaseForType: 'No case for this type yet',
   noCaseForTypeReason:
     "No event of this type has been found yet, so there is no case and no trend. A backtest looks for a player's past events.",
+  noCaseForCalendarTypeReason:
+    'Its events come from the calendar of the followed players, not from a backtest: they appear once a followed player has such a game.',
+  noTrendForType: 'No trend for this type',
+  noTrendProposed:
+    'A proposed type serves no calculation until you validate it, so it has no case and no trend.',
+  noTrendRejected: 'A rejected type serves no calculation, so it has no case and no trend.',
+  noTrendWithdrawn: 'This type is withdrawn and holds no case, so it has no trend.',
 
   // The notices and the warning of the general-trend block (IHM-48, SEN-36, CL-SEN-13,
   // CL-SEN-16): a recalculation or a wait for statistics, with the date of the last complete

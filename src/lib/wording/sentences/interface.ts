@@ -13,10 +13,14 @@ export const interfaceSentences = {
     'Egoscope measures how followed players played after public events. It does not predict games or give betting advice.',
 
   // Empty states, each with the action that fills it: no player (IHM-54); no validated
-  // type (IHM-55, CA-IHM-13); a player without a backtest, a type without a case of the
-  // backtest of {date}, nothing to do, and in Lot 2 no alert and no press source (IHM-56)
+  // type, the explanation of the inactive "Request a backtest" (IHM-55, CA-IHM-13), and the
+  // title of the Types screen without one, whose action reviews the proposal {type} (IHM-55,
+  // IHM-56); a player without a backtest, a type without a case of the backtest of {date},
+  // nothing to do, and in Lot 2 no alert and no press source (IHM-56)
   addPlayer: 'Add a player',
   noValidatedType: 'no validated type',
+  noValidatedTypeTitle: 'No validated type yet',
+  reviewProposal: 'Review the proposal "{type}"',
   noBacktestYet: 'no backtest yet',
   requestBacktest: 'Request a backtest',
   noEventOfType: 'no event of this type found by the backtest of {date}',

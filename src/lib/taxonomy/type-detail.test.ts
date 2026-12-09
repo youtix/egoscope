@@ -214,28 +214,32 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const before = { ...sheetContent(mediaStorm), switchedOffCriterion: null };
       const after = { ...before, inclusionCriteria: NARROWED };
       const switched = { ...after, switchedOffCriterion: 'co_occurring' };
-      await db.insert(typeSheetChanges).values([
-        {
-          eventTypeId: MEDIA_STORM,
-          changedAt: hourOf(6),
-          changeKind: 'criterion_switch',
-          contentBefore: after,
-          contentAfter: switched,
-        },
-        {
-          eventTypeId: MEDIA_STORM,
-          changedAt: hourOf(5),
-          changeKind: 'substantive',
-          substantiveScope: 'narrows',
-          reason: 'One day is enough.',
-          contentBefore: before,
-          contentAfter: after,
-          resultingVersionNumber: 2,
-        },
-      ]);
+      const [switchRow, substantiveRow] = await db
+        .insert(typeSheetChanges)
+        .values([
+          {
+            eventTypeId: MEDIA_STORM,
+            changedAt: hourOf(6),
+            changeKind: 'criterion_switch',
+            contentBefore: after,
+            contentAfter: switched,
+          },
+          {
+            eventTypeId: MEDIA_STORM,
+            changedAt: hourOf(5),
+            changeKind: 'substantive',
+            substantiveScope: 'narrows',
+            reason: 'One day is enough.',
+            contentBefore: before,
+            contentAfter: after,
+            resultingVersionNumber: 2,
+          },
+        ])
+        .returning({ id: typeSheetChanges.id });
 
       expect(await sheetHistory(db, MEDIA_STORM)).toStrictEqual([
         {
+          id: substantiveRow?.id,
           changedAt: toEpochMs(hourOf(5).getTime()),
           changeKind: 'substantive',
           substantiveScope: 'narrows',
@@ -245,6 +249,7 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           resultingVersionNumber: 2,
         },
         {
+          id: switchRow?.id,
           changedAt: toEpochMs(hourOf(6).getTime()),
           changeKind: 'criterion_switch',
           substantiveScope: null,

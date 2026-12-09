@@ -11,6 +11,12 @@ const BIRTHDAY = "Player's birthday";
 const FORMER_TEAM = 'Game against a former team';
 const CALENDAR_DERIVED_TYPES = [BIRTHDAY, FORMER_TEAM];
 const CALENDAR_MARK = 'derived from the calendar';
+// The first seeded proposal in the order of the screen (TAX-10), a type that research can look
+// for, the two calendar-derived ones coming right after it, and its sheet. Since it comes
+// first, this journey does not show that the link passes over a calendar-derived proposal:
+// the unit tests of the Types screen do.
+const FIRST_RESEARCH_PROPOSAL = 'Death of a loved one';
+const FIRST_RESEARCH_SHEET = '/types/bereavement';
 
 /** The "derived from the calendar" mark of the listed type named `name`. */
 const calendarMarkOf = (page: Page, name: string): Locator =>
@@ -34,7 +40,9 @@ test.describe('Types on a first start', () => {
     await page.goto('/types');
 
     await expect(page.getByRole('heading', { level: 1, name: 'Types' })).toBeVisible();
-    await expect(page.getByRole('heading', { level: 2, name: 'no validated type' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 2, name: 'No validated type yet' }),
+    ).toBeVisible();
     await expect(page.getByText(NO_REQUEST_POSSIBLE)).toBeVisible();
     const proposed = page.getByRole('region', { name: 'Proposed' });
     await expect(proposed.getByText('9 types')).toBeVisible();
@@ -58,5 +66,26 @@ test.describe('Types on a first start', () => {
     );
     await expect(calendarMarkOf(page, BIRTHDAY)).toBeVisible();
     await expect(calendarMarkOf(page, FORMER_TEAM)).toBeVisible();
+  });
+
+  test('[IHM-55] [IHM-56] [SEN-19] leads from the state without a validated type to the first research proposal, whose sheet has no trend and no backtest to request', async ({
+    page,
+  }) => {
+    await page.goto('/types');
+
+    await page
+      .getByRole('link', { name: `Review the proposal "${FIRST_RESEARCH_PROPOSAL}"` })
+      .click();
+
+    await expect(page).toHaveURL(FIRST_RESEARCH_SHEET);
+    await expect(
+      page.getByRole('heading', { level: 3, name: 'No trend for this type' }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        'A proposed type serves no calculation until you validate it, so it has no case and no trend.',
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Request a backtest' })).toHaveCount(0);
   });
 });
