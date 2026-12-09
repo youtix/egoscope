@@ -47,7 +47,8 @@ never in `src/`; `data/` holds no code. ESLint and `bun run lint:structure` enfo
    code. The tests of both may also import `vitest`, `fast-check` and fixtures from `@data/`; no
    other import is allowed, so that no package can bring Node or DOM types into the pure core.
 3. A route never imports from another route. Inside `src/app`, relative imports are `./name` only;
-   code that two routes need moves to `src/lib/<module>`.
+   code that two routes need moves to `src/lib/<module>`, and shared display code that reads a domain
+   module's values to `screen-parts`, since `ui` comes before the domain modules.
 4. Other code imports a module only as `@/lib/<module>`. Its `index.ts` only re-exports, by name
    (`export { x } from './x'`). No deep imports, no import cycles. A feature with a server half
    and a device half is two modules, `<feature>` and `device-<feature>`; the device module runs in
