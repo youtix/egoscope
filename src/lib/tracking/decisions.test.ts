@@ -215,7 +215,7 @@ describe('the decisions on a tracked case', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(kept.map((decision) => isPostTipOffDecision(decision, EXPECTED))).toStrictEqual([true]);
   });
 
-  it('[CL-SUI-14] refuses a dismissal and a player, type or date correction of a calendar-derived case, and takes its other decisions', async () => {
+  it('[CL-SUI-14] refuses a dismissal and a player, type or date correction of a calendar-derived case, and takes its other decisions and the dismissal of a detected case', async () => {
     const season = await insertLeagueSeason(db, '2026-27');
     const [derivedGameId = 0] = season.values();
     const calendar = await insertCalendarCase(db, {
@@ -243,12 +243,23 @@ describe('the decisions on a tracked case', { timeout: DATABASE_TEST_TIMEOUT_MS 
       { kind: 'case_excluded', effect: 'exit', eventId: null, decidedAt: AFTER },
     ];
 
+    const detected = await trackedCase();
+    const dismissal: DecisionInput = {
+      kind: 'event_dismissed',
+      effect: 'exit',
+      eventId: detected.eventId,
+      decidedAt: AFTER,
+    };
+
     const refusals = await decideEach(caseId, refused);
     const records = await decideEach(caseId, accepted);
+    const detectedRecord = await decide(detected.caseId, dismissal);
 
     const calendarRefusal = { ok: false, error: { kind: 'calendar_derived_case' } };
     expect(refusals).toStrictEqual(refused.map(() => calendarRefusal));
-    expect(records).toStrictEqual(accepted.map(() => RECORDED));
+    expect([...records, detectedRecord]).toStrictEqual(
+      [...accepted, dismissal].map(() => RECORDED),
+    );
     await expect(decisionsOf(db, caseId)).resolves.toStrictEqual(
       accepted.map((decision) => stored(decision)),
     );

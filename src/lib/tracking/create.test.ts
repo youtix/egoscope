@@ -17,13 +17,16 @@ import { recordingTiming } from '@/lib/stats-engine';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCaseWithEvent,
+  insertBoxScores,
   insertCalendarCase,
   insertDetectedEvent,
+  insertEventType,
   insertLeagueSeason,
   insertPlayer,
   insertProfile,
   insertTrend,
   leaguePlayerId,
+  MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -47,6 +50,8 @@ const AFTER_THE_SEASON = toEpochMs(Date.UTC(2027, 11, 1, 12, 0));
 // The default delay of the daily statistics update after the last tip-off (STA-32).
 const DEFAULT_DELAY_HOURS = 3;
 const STATISTICS_DUE_AT = toEpochMs(TIP_OFF + DEFAULT_DELAY_HOURS * HOUR_MS);
+// The database pass that ran game-tracking.
+const RUN_PASS_ID = '00000000-0000-4000-8000-0000000000a1';
 // The wake plan a pass left: only the purge is due, a month later.
 const PLAN = {
   computedAt: DETECTED_AT,
@@ -122,8 +127,9 @@ async function teamGame(db: Database, teamId: number, day: string): Promise<numb
 }
 
 /**
- * The league's 2026-27 season and its first player, in team 1, whose game of 10 November
- * starts at 19:30 in New York; gives that game and his game of 13 November.
+ * The league's 2026-27 season, the media storm, and the league's first player with his lines,
+ * in team 1, whose game of 10 November starts at 19:30 in New York; gives that game and his
+ * game of 13 November.
  */
 async function league(db: Database) {
   await insertLeagueSeason(db, '2026-27');
@@ -134,6 +140,8 @@ async function league(db: Database) {
       .where(eq(teamSourceRefs.sourceTeamRef, '1')),
   );
   await insertPlayer(db, { overrides: { currentTeamId: team.id } });
+  await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
+  await insertEventType(db, { id: MEDIA_STORM });
   const gameId = await teamGame(db, team.id, GAME_DAY);
   await db
     .update(games)
@@ -409,6 +417,7 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
         taskKey: 'game-tracking',
         trigger: 'scheduled',
         dueAt: new Date(DETECTED_AT),
+        passId: RUN_PASS_ID,
       } as const;
       await db.insert(taskRuns).values({ ...run, startedAt: new Date(STATISTICS_DUE_AT - 1) });
       await wakePlan.writePlan(PLAN);
@@ -480,15 +489,32 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
 
       const created = await ensure();
 
-      const createdCases = created.map(({ caseId, createdAt }) => ({ caseId, createdAt }));
+      const birthdayGame = only(await db.select().from(games).where(eq(games.id, birthdayGameId)));
+      const birthdayStart = birthdayGame.scheduledStartAt.getTime();
+      const createdCases = created.map(({ caseId, createdAt, expectedGame }) => ({
+        caseId,
+        createdAt,
+        expectedGame,
+      }));
       expect(createdCases.toSorted((left, right) => left.caseId - right.caseId)).toStrictEqual([
-        { caseId: missing, createdAt: DETECTED_AT },
-        { caseId: calendar, createdAt: DETECTED_AT },
+        {
+          caseId: missing,
+          createdAt: DETECTED_AT,
+          expectedGame: { gameId, scheduledStartAt: TIP_OFF },
+        },
+        {
+          caseId: calendar,
+          createdAt: DETECTED_AT,
+          expectedGame: { gameId: birthdayGameId, scheduledStartAt: birthdayStart },
+        },
       ]);
       const first = [{ effectiveAt: DETECTED_AT, ...TREND_FORECAST }];
-      await expect(versionsOf(db, immediate)).resolves.toStrictEqual(first);
-      await expect(versionsOf(db, missing)).resolves.toStrictEqual(first);
-      await expect(versionsOf(db, calendar)).resolves.toStrictEqual(first);
+      const versions = [
+        await versionsOf(db, immediate),
+        await versionsOf(db, missing),
+        await versionsOf(db, calendar),
+      ];
+      expect(versions).toStrictEqual([first, first, first]);
       await expect(extensionsOf(db, historical)).resolves.toStrictEqual([]);
     });
 
