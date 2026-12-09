@@ -89,7 +89,7 @@ describe('the preview of a birthday change', { timeout: DATABASE_TEST_TIMEOUT_MS
   });
 
   it('[CL-JOU-16] [CL-TAX-19] counts nothing for a withdrawn or unmapped player, a source not configured or a season the spans cannot tell', async () => {
-    const unmapped = await insertUnmappedPlayer(db);
+    const unmapped = await insertUnmappedPlayer(db, { displayName: 'An unmapped player' });
     await expect(previewBirthdayChange(db, unmapped.id, ON_THE_23RD)).resolves.toStrictEqual(
       ok(NO_CHANGE),
     );

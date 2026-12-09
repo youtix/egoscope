@@ -164,6 +164,7 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
       await insertEventType(db, {
         id: FORMER_TEAM,
         calendarDerivation: 'former_team',
+        knownInAdvance: true,
         status: 'proposed',
       });
 
