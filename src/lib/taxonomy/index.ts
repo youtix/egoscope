@@ -69,6 +69,8 @@ export type {
 } from './criterion-switch';
 
 // merge.ts: merge
+export { merge } from './merge';
+export type { MergeCoverage, Merged, MergedType, MergeRefusal, TypeMerge } from './merge';
 
 // split.ts: split
 

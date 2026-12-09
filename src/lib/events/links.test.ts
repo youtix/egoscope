@@ -18,6 +18,7 @@ import {
   clearTypeLink,
   markTypeLink,
   reassignType,
+  reassignTypeKeepingSheet,
   recordCaseLinks,
   restampSheetVersion,
 } from './links';
@@ -161,6 +162,64 @@ describe(
         MEDIA_STORM,
         MEDIA_STORM,
       ]);
+    });
+
+    it('[TAX-27] [CL-TAX-08] moves events to a validated type keeping their qualification and their mark, leaving their case to the recalculation', async () => {
+      await validateSecondVersion();
+      await db
+        .update(events)
+        .set({ sheetVersionNumber: SECOND_VERSION, typeLinkMark: 'to_requalify' })
+        .where(eq(events.id, first.id));
+
+      await expect(
+        inTransaction(async (tx) =>
+          reassignTypeKeepingSheet(tx, [first.id, second.id], OTHER_TYPE),
+        ),
+      ).resolves.toStrictEqual({ ok: true, value: 2 });
+
+      const moved = {
+        eventTypeId: OTHER_TYPE,
+        sheetEventTypeId: MEDIA_STORM,
+        caseId: null,
+        precedence: first.precedence,
+        rowVersion: first.rowVersion + 1,
+        updatedAt: new Date(AT),
+      };
+      expect(await stored()).toStrictEqual([
+        {
+          id: first.id,
+          ...moved,
+          sheetVersionNumber: SECOND_VERSION,
+          typeLinkMark: 'to_requalify',
+        },
+        { id: second.id, ...moved, sheetVersionNumber: 1, typeLinkMark: null },
+        {
+          id: untouched.id,
+          eventTypeId: MEDIA_STORM,
+          sheetEventTypeId: MEDIA_STORM,
+          sheetVersionNumber: 1,
+          typeLinkMark: null,
+          caseId: untouched.caseId,
+          precedence: untouched.precedence,
+          rowVersion: 1,
+          updatedAt: untouched.updatedAt,
+        },
+      ]);
+    });
+
+    it('[TAX-27] refuses to move events keeping their qualification to a type without a validated sheet version', async () => {
+      await db.insert(eventTypes).values({
+        id: 'proposed-type',
+        name: 'Proposed type',
+        status: 'proposed',
+        origin: 'scoping',
+      });
+      const before = await stored();
+
+      await expect(
+        inTransaction(async (tx) => reassignTypeKeepingSheet(tx, [first.id], 'proposed-type')),
+      ).resolves.toStrictEqual({ ok: false, error: { kind: 'type_not_validated' } });
+      expect(await stored()).toStrictEqual(before);
     });
 
     it('[TAX-25] [TAX-29] [CL-TAX-08] marks a set of events to requalify or to distribute, and clears the mark', async () => {
