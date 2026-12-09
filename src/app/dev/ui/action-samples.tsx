@@ -6,12 +6,12 @@ import {
   LinkButton,
   LongText,
   Notice,
-  ShareButton,
   StatusPill,
   TextLink,
 } from '@/lib/ui';
 
 import { PendingSample } from './form-samples';
+import { ShareOutcomeSample } from './share-samples';
 
 import type { ReactNode } from 'react';
 
@@ -69,13 +69,7 @@ export function TextSamples(): ReactNode {
           fallbackMessage="Copy refused: the text is selected, copy it with a long press."
           selectTargetId="sample-text"
         />
-        <ShareButton
-          text={SAMPLE_TEXT}
-          label="Share"
-          copiedMessage="Text copied, to paste where you want"
-          fallbackMessage="Copy refused: the text is selected, copy it with a long press."
-          selectTargetId="sample-text"
-        />
+        <ShareOutcomeSample text={SAMPLE_TEXT} selectTargetId="sample-text" />
       </div>
       <LongText label="Unfolded text" text={SAMPLE_TEXT} />
     </div>

@@ -35,6 +35,18 @@ describe('DialogSamples', () => {
 
     expect(await screen.findByText('The sample is erased.')).toBeVisible();
   });
+
+  it('[IHM-57] [IHM-58] shows a confirmation that is unavailable, with its reason, opening nothing', async () => {
+    const user = userEvent.setup();
+    render(<DialogSamples />);
+
+    const trigger = screen.getByRole('button', { name: 'Remove the sample' });
+    await user.click(trigger);
+
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAccessibleDescription('Removing the sample needs a connection.');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
 });
 
 describe('PasteSample', () => {

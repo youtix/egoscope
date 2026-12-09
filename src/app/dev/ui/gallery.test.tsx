@@ -65,6 +65,24 @@ describe('Gallery', () => {
     ).toStrictEqual(['Open Home', 'Open the outside tool', 'back to Home']);
   });
 
+  it('[IHM-57] [IHM-58] shows a confirmation that is unavailable, described by its reason', () => {
+    render(<Gallery />);
+
+    const dialogs = screen.getByRole('region', { name: 'Dialogs' });
+    const trigger = within(dialogs).getByRole('button', { name: 'Remove the sample' });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAccessibleDescription('Removing the sample needs a connection.');
+    expect(within(dialogs).getByText('Removing the sample needs a connection.')).toBeVisible();
+  });
+
+  it('[BKT-20] shows that no share has happened yet, under the share button', () => {
+    render(<Gallery />);
+
+    const texts = screen.getByRole('region', { name: 'Long texts, copy and share' });
+    expect(within(texts).getByRole('button', { name: 'Share' })).toBeEnabled();
+    expect(within(texts).getByText('Last share: none yet')).toBeVisible();
+  });
+
   it('shows each notice, status pill and badge, in every tone', () => {
     render(<Gallery />);
 
