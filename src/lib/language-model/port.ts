@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { adapterFor, readServerEnv } from '@/lib/env';
+import { err, ok } from '@/lib/result';
 
 import { createChain } from './chain';
 import { createFakeLanguageModel } from './fake';
@@ -9,6 +10,7 @@ import { createWorkersAiProvider } from './workers-ai';
 
 import type { FakeLanguageModel } from './fake';
 import type { LanguageModel, ProviderName } from './types';
+import type { Result } from '@/lib/result';
 
 /**
  * The models that the chain calls, the values of the parameters `languageModel.primaryModel`
@@ -31,6 +33,10 @@ export type LanguageModelAccess =
   | Readonly<{ ok: false; error: LanguageModelAccessError }>;
 
 const NOT_CONFIGURED: LanguageModelAccess = { ok: false, error: { kind: 'not_configured' } };
+
+// An address parser resolves these two account IDs as steps of the path, so that the token
+// would go to another path of the same host; `encodeURIComponent` leaves dots alone.
+const DOT_SEGMENTS: ReadonlySet<string> = new Set(['.', '..']);
 
 // The fake of the whole process lives on globalThis under a registered symbol, so that
 // every copy of this module (a bundle layer of the server, a reload of `next dev`)
@@ -63,7 +69,9 @@ export function fakeLanguageModel(): FakeLanguageModel {
  * GROQ_API_KEY is set (DET-08). Without CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_AI_API_TOKEN,
  * or on an invalid configuration, it is "not configured", and a primary model that the
  * adapter does not know is `unknown_model`, even with a Groq key: nothing is called
- * then. Each request carries only the public data of the classification request
+ * then. An account ID that is exactly `.` or `..` is "not configured" too, since an address
+ * would read it as a step of the path and send the token elsewhere on the same host (TRV-64).
+ * Each request carries only the public data of the classification request
  * (TRV-16), and no secret reaches the access value or a log line (TRV-64).
  */
 export function languageModel(models: ModelChoice): LanguageModelAccess {
@@ -75,7 +83,7 @@ export function languageModel(models: ModelChoice): LanguageModelAccess {
     return NOT_CONFIGURED;
   }
   const { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_AI_API_TOKEN: token } = env.env;
-  if (accountId === undefined || token === undefined) {
+  if (accountId === undefined || token === undefined || DOT_SEGMENTS.has(accountId)) {
     return NOT_CONFIGURED;
   }
   const primary = createWorkersAiProvider({ accountId, token, model: models.primaryModel, fetch });
@@ -89,4 +97,17 @@ export function languageModel(models: ModelChoice): LanguageModelAccess {
     fetch,
   });
   return { ok: true, model: createChain([primary.value, ...fallback]) };
+}
+
+/**
+ * The names of the providers of the chain that `languageModel(models)` serves, in the
+ * chain's order, or the error that it gives: from the same configuration and by the same
+ * code, so that the two never disagree, and without a call to any provider (DET-08). The
+ * result holds names and errors only, never a model, an account, a token or a key (TRV-64).
+ */
+export function providerNames(
+  models: ModelChoice,
+): Result<readonly ProviderName[], LanguageModelAccessError> {
+  const access = languageModel(models);
+  return access.ok ? ok(access.model.providers.map(({ name }) => name)) : err(access.error);
 }

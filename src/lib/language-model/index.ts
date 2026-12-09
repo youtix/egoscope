@@ -8,7 +8,7 @@ export type {
   ScriptedFact,
   ScriptedPart,
 } from './fake';
-export { fakeLanguageModel, languageModel } from './port';
+export { fakeLanguageModel, languageModel, providerNames } from './port';
 export type { LanguageModelAccess, LanguageModelAccessError, ModelChoice } from './port';
 export { messagesOf } from './types';
 export type {
