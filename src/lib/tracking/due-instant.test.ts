@@ -21,6 +21,7 @@ import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const MONTH_MS = 30 * 86_400_000;
 const P01 = leaguePlayerId('p01');
@@ -54,7 +55,7 @@ describe('when game-tracking is next due', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
     return written.case.id;
   };
-  /** A run of `taskKey` that started at `startedAt`. */
+  /** A run of `taskKey` that started at `startedAt` and succeeded a minute later. */
   const ranAt = async (startedAt: number, taskKey = 'game-tracking') =>
     db.insert(taskRuns).values({
       taskKey,
@@ -62,6 +63,8 @@ describe('when game-tracking is next due', { timeout: DATABASE_TEST_TIMEOUT_MS }
       dueAt: new Date(startedAt),
       passId: RUN_PASS_ID,
       startedAt: new Date(startedAt),
+      finishedAt: new Date(startedAt + MINUTE_MS),
+      result: 'succeeded',
     });
   const dueOf = (startAt: EpochMs) => toEpochMs(startAt + DEFAULT_DELAY_HOURS * HOUR_MS);
 
