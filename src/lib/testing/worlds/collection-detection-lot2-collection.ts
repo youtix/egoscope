@@ -199,7 +199,9 @@ async function statusSource(db: Database, status: SourceStatus): Promise<SourceR
  * working one with three days of indicators (COL-11), one never read, one down for three
  * runs that proposes a new address (COL-41, COL-43) and shows a possible gap (COL-46), one
  * silent for its period (COL-42), one deactivated and one withdrawn, the dates of each
- * agreeing with its status. Once applied, it is left as it is and gives the rows it found.
+ * agreeing with its status. It writes no incident: the incident that COL-41 opens when a
+ * source goes down and the warning of COL-42 for a silent one are left out of this world.
+ * Once applied, it is left as it is and gives the rows it found.
  */
 export async function pressSourcesInEveryStatus(db: Database): Promise<SourcesByStatus> {
   return {
