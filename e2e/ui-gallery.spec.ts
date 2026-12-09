@@ -209,6 +209,9 @@ for (const colorScheme of THEMES) {
 
       await summary.click();
       await expect(body).toBeVisible();
+      // An opened block has no native triangle beside its own chevron: the `list-none` class
+      // takes the list marker away.
+      await expect(summary).toHaveCSS('list-style-type', 'none');
       await expect.poll(angle).not.toBe(closedAngle);
       await summary.click();
       await expect(body).toBeHidden();

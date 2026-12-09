@@ -72,7 +72,7 @@ describe('Gallery', () => {
     ).toStrictEqual(['Open Home', 'Open the outside tool', 'back to Home']);
   });
 
-  it('[IHM-57] [IHM-58] shows a confirmation that is unavailable, described by its reason', () => {
+  it('[IHM-58] shows a confirmation that is unavailable, described by its reason', () => {
     render(<Gallery />);
 
     const dialogs = screen.getByRole('region', { name: 'Dialogs' });

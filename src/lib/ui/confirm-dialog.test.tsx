@@ -163,7 +163,7 @@ describe('ConfirmDialog', () => {
     ).toThrow('ConfirmDialog renders only inside a Form, whose submission it confirms.');
   });
 
-  it('[IHM-58] [IHM-57] disables its trigger and says why, opening nothing', async () => {
+  it('[IHM-58] disables its trigger and says why, opening nothing', async () => {
     const user = userEvent.setup();
     const action = vi.fn<Action>();
     renderCancellation(action, undefined, REASON);
@@ -188,7 +188,7 @@ describe('ConfirmDialog', () => {
     expect(container.outerHTML).toContain(`${trigger.outerHTML}</form>`);
   });
 
-  it('[IHM-57] closes the question when the reason appears, running nothing, and shows the reason', async () => {
+  it('[IHM-58] closes the question when the reason appears, running nothing, and shows the reason', async () => {
     const user = userEvent.setup();
     const action = vi.fn<Action>();
     const view = renderCancellation(action, LAST_QUESTION);
@@ -206,7 +206,7 @@ describe('ConfirmDialog', () => {
     expect(action).not.toHaveBeenCalled();
   });
 
-  it('[IHM-57] works again, asking the first question, once the reason goes away', async () => {
+  it('[IHM-58] works again, asking the first question, once the reason goes away', async () => {
     const user = userEvent.setup();
     const action = vi.fn<Action>();
     const view = renderCancellation(action, LAST_QUESTION);
