@@ -273,6 +273,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
     });
 
     it('[IMP-26] makes a result event the duplicate of the first saved event it corresponds to', async () => {
+      await saved('2020-03-01');
       const first = await saved('2021-01-16');
       await saved(RESULT_DAY);
 
