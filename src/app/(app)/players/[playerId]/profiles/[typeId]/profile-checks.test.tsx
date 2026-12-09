@@ -2,21 +2,24 @@ import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
+import { assertNoBettingWords } from '@/lib/wording';
+
 import { ProfileChecks } from './profile-checks';
 
 import type { CalculationValues } from '@/lib/sensitivity';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+const DEPENDS = 'Verdict depends on manual exclusions';
 
 // The control mean gap of nine cases, the seven valid ones and two excluded whose gap is
-// known: +0.52, from −0.04 to +1.08, a possible increase.
+// known: +0.52, from −0.04 to +1.08, which would give a probable increase.
 const CONTROL: CalculationValues['control'] = {
   caseCount: 9,
   meanGap: 0.52,
   rangeLow: -0.04,
   rangeHigh: 1.08,
-  verdict: { level: 'possible', direction: 'increase' },
+  verdict: { level: 'probable', direction: 'increase' },
 };
 
 /** The texts that the fact of the control mean gap shows of `texts`, in their order. */
@@ -25,43 +28,76 @@ function controlShows(texts: readonly string[]): readonly boolean[] {
   return texts.map((text) => control.queryAllByText(text, { exact: true }).length > 0);
 }
 
+/** Expects the checks as they show to break no WCAG 2.2 A or AA rule and to hold no betting word (IHM-50, SEN-42). */
+async function expectSoundChecks(): Promise<void> {
+  const results = await axe.run(document.body, WCAG_22_AA);
+  expect(results.violations).toStrictEqual([]);
+  expect(() => {
+    assertNoBettingWords(document.body.textContent);
+  }).not.toThrow();
+}
+
 describe('ProfileChecks', () => {
-  it('[SEN-27] [SEN-38] shows the control mean gap with its range, its cases and its verdict under "Including excluded cases"', async () => {
-    const { container } = render(
+  it('[SEN-27] [SEN-38] [IHM-50] shows the control mean gap with its range and its cases under "Including excluded cases"', async () => {
+    render(
       <ProfileChecks
         values={{ control: CONTROL, dependsOnManualExclusions: false }}
         isRangeShownBefore={false}
-        isVerdictShownBefore={false}
       />,
     );
-    const results = await axe.run(container, WCAG_22_AA);
 
     expect(screen.getByRole('heading', { level: 2, name: 'Checks' })).toBeVisible();
     expect(screen.getByRole('term')).toHaveTextContent('Including excluded cases');
-    expect(
-      controlShows(['+0.52', 'from −0.04 to +1.08', '9 cases with a gap', 'possible, increase']),
-    ).toStrictEqual([true, true, true, true]);
-    expect(
-      ['Range', 'Verdict'].map((name) => screen.queryAllByRole('button', { name }).length),
-    ).toStrictEqual([1, 1]);
-    expect(results.violations).toStrictEqual([]);
+    expect(controlShows(['+0.52', 'from −0.04 to +1.08', '9 cases with a gap'])).toStrictEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Range',
+    ]);
+    await expectSoundChecks();
   });
 
-  it('[SEN-27] [H-SEN-12] warns of a verdict that depends on manual exclusions, and writes the labels shown before as plain text', () => {
+  it('[SEN-38] [IHM-45] gives the control no verdict, which would show without its valid cases and its profile confidence', () => {
+    render(
+      <ProfileChecks
+        values={{ control: CONTROL, dependsOnManualExclusions: false }}
+        isRangeShownBefore
+      />,
+    );
+
+    expect(
+      screen.queryByText(/probable|possible|inconclusive|increase|verdict/iu),
+    ).not.toBeInTheDocument();
+  });
+
+  it('[SEN-27] [CA-SEN-16] [H-SEN-12] warns of a verdict that depends on manual exclusions, and writes the label of the range shown before as plain text', async () => {
     render(
       <ProfileChecks
         values={{ control: CONTROL, dependsOnManualExclusions: true }}
         isRangeShownBefore
-        isVerdictShownBefore
       />,
     );
 
-    expect(screen.getByText('Verdict depends on manual exclusions')).toBeVisible();
+    expect(screen.getByText(DEPENDS)).toBeVisible();
     expect(screen.queryAllByRole('button')).toStrictEqual([]);
-    expect(controlShows(['Range', 'Verdict'])).toStrictEqual([true, true]);
+    expect(controlShows(['Range'])).toStrictEqual([true]);
+    await expectSoundChecks();
   });
 
-  it('[SEN-27] [CL-SEN-15] gives the cases and the verdict of a control without a gap, without a mean or a range', () => {
+  it('[SEN-27] [CA-SEN-16] gives no such warning while the verdict does not depend on manual exclusions', () => {
+    render(
+      <ProfileChecks
+        values={{ control: CONTROL, dependsOnManualExclusions: false }}
+        isRangeShownBefore
+      />,
+    );
+
+    expect(screen.queryByText(DEPENDS)).not.toBeInTheDocument();
+  });
+
+  it('[SEN-27] [CL-SEN-15] gives the cases of a control without a gap, without a mean or a range', async () => {
     const control: CalculationValues['control'] = {
       caseCount: 0,
       meanGap: null,
@@ -70,17 +106,10 @@ describe('ProfileChecks', () => {
       verdict: { level: 'inconclusive', direction: null },
     };
     render(
-      <ProfileChecks
-        values={{ control, dependsOnManualExclusions: false }}
-        isRangeShownBefore
-        isVerdictShownBefore
-      />,
+      <ProfileChecks values={{ control, dependsOnManualExclusions: false }} isRangeShownBefore />,
     );
 
-    expect(controlShows(['0 cases with a gap', 'inconclusive', 'Range'])).toStrictEqual([
-      true,
-      true,
-      false,
-    ]);
+    expect(screen.getByRole('definition')).toHaveTextContent(/^0 cases with a gap$/u);
+    await expectSoundChecks();
   });
 });

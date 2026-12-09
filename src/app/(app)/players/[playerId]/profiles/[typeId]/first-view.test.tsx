@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { FirstView } from './first-view';
 import { recordFirstProfileView } from './first-view-actions';
@@ -19,13 +19,28 @@ describe('FirstView', () => {
   });
 
   it('[IHM-53] ignores a failure of the record, which the next profile shown makes good', async () => {
-    const failure = vi.mocked(recordFirstProfileView).mockRejectedValue(new Error('offline'));
-
-    render(<FirstView />);
-
-    // A rejection that the screen let through would fail the run as unhandled.
-    await vi.waitFor(() => {
-      expect(failure).toHaveBeenCalledOnce();
+    // The rejections that nothing handled, as the process reports them.
+    const escaped: unknown[] = [];
+    const onEscaped = (reason: unknown): void => {
+      escaped.push(reason);
+    };
+    process.on('unhandledRejection', onEscaped);
+    onTestFinished(() => {
+      process.off('unhandledRejection', onEscaped);
     });
+    vi.mocked(recordFirstProfileView).mockRejectedValue(new Error('offline'));
+
+    const { container } = render(<FirstView />);
+    await vi.waitFor(() => {
+      expect(recordFirstProfileView).toHaveBeenCalledOnce();
+    });
+    // The process reports a rejection left unhandled once the microtasks of its turn have
+    // run: a timer lets that turn end.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+
+    expect(escaped).toStrictEqual([]);
+    expect(container).toBeEmptyDOMElement();
   });
 });

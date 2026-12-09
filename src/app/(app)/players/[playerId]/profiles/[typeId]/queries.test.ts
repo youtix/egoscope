@@ -1,13 +1,16 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { coverage, plannedEnds } from '@/lib/backtests';
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, importEventOutcomes } from '@/lib/db';
+import { listRegistry, setParam } from '@/lib/params';
 import { get as getPlayer } from '@/lib/players';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
+  insertImport,
   insertProfile,
+  insertRequest,
   MEDIA_STORM,
   profiledPlayer,
 } from '@/lib/testing';
@@ -40,6 +43,11 @@ vi.mock(import('@/lib/players'), async (importOriginal) => {
 const UNKNOWN_PLAYER = '0b6f3c1e-2d4a-4e5f-9a8b-7c6d5e4f3a2b';
 // The import that covered a type, Wednesday 18 November 2026.
 const IMPORTED_AT = toEpochMs(Date.UTC(2026, 10, 18, 23, 30));
+// The owner's case number below which proportions are counts, other than the default 20.
+const COUNTS_BELOW_CASES = 8;
+// The lot of the parameters listed, and the version of a parameter never set.
+const LOT = 1;
+const NO_VERSION = 0;
 
 /** A database of its own with the profiled player and his media-storm profile, which the test closes. */
 async function profiledDatabase(): Promise<
@@ -50,6 +58,39 @@ async function profiledDatabase(): Promise<
   const { player } = await profiledPlayer(database.db);
   await insertProfile(database.db, { playerId: player.id });
   return { db: database.db, playerId: player.id, name: player.displayName };
+}
+
+/**
+ * Saves `value` as the owner's case number below which proportions are counts, from the
+ * version in force, as the parameters screen saves it (TRV-35).
+ */
+async function setCountsBelowCases(db: Database, value: number): Promise<void> {
+  const saved = await db.transaction(async (tx) => {
+    const rows = await listRegistry(tx, LOT);
+    const row = rows.find(({ key }) => key === 'sensitivity.countsBelowCases');
+    return setParam(tx, {
+      key: 'sensitivity.countsBelowCases',
+      value,
+      expectedVersion: row?.setting?.version ?? NO_VERSION,
+    });
+  });
+  expect(saved.ok).toBe(true);
+}
+
+/** Imports a result for a new request of the player, which refuses `refusals` of its events. */
+async function importWithRefusals(db: Database, playerId: string, refusals: number): Promise<void> {
+  const request = await insertRequest(db, { playerId });
+  const { id: importId } = await insertImport(db, { request });
+  if (refusals > 0) {
+    await db.insert(importEventOutcomes).values(
+      Array.from({ length: refusals }, (_, index) => ({
+        importId,
+        outcome: 'refused' as const,
+        position: index + 1,
+        reason: 'type_missing' as const,
+      })),
+    );
+  }
 }
 
 /** A player's coverage of a type, covered from 2019-10-23 to the end of 2024-25, then not. */
@@ -88,8 +129,32 @@ describe('profileScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     expect(screen?.profile).toMatchObject({ playerId, eventTypeId: MEDIA_STORM });
     expect(screen?.profile.values.tally.validCount).toBe(7);
-    expect(coverage).toHaveBeenCalledExactlyOnceWith(db, playerId);
-    expect(plannedEnds).toHaveBeenCalledExactlyOnceWith(db, playerId);
+    // The calls hold the database, which a failed assertion would write out whole: compare
+    // the identifiers alone.
+    expect(
+      [coverage, plannedEnds].map((read) =>
+        vi.mocked(read).mock.calls.map(([database, id]) => [database === db, id]),
+      ),
+    ).toStrictEqual([[[true, playerId]], [[true, playerId]]]);
+  });
+
+  it('[SEN-39] [CL-SEN-21] gives the case number below which proportions are counts that the owner set', async () => {
+    const { db, playerId } = await profiledDatabase();
+    await setCountsBelowCases(db, COUNTS_BELOW_CASES);
+
+    const screen = await profileScreen(db, playerId, MEDIA_STORM);
+
+    expect(screen?.countsBelowCases).toBe(COUNTS_BELOW_CASES);
+  });
+
+  it("[SEN-46] [CL-SEN-22] adds up the remaining refusals of every request of the player, an earlier one's included when a later import refused nothing", async () => {
+    const { db, playerId } = await profiledDatabase();
+    await importWithRefusals(db, playerId, 2);
+    await importWithRefusals(db, playerId, 0);
+
+    const screen = await profileScreen(db, playerId, MEDIA_STORM);
+
+    expect(screen?.remainingRefusals).toBe(2);
   });
 
   it("[SEN-46] [BKT-06] warns of the coverage of the profile's own type, up to the last day that the imports planned for it", async () => {
@@ -118,8 +183,10 @@ describe('profileScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertCalendarType(db);
 
     expect(await profileScreen(db, 'not-a-uuid', MEDIA_STORM)).toBeNull();
-    // A malformed identifier names no player, and the screen reads nothing for it.
-    expect(getPlayer).not.toHaveBeenCalled();
+    // A malformed identifier names no player, and the screen reads nothing for it. A call
+    // holds the database, which a failed assertion would write out whole: compare the
+    // identifiers alone.
+    expect(vi.mocked(getPlayer).mock.calls.map(([, id]) => id)).toStrictEqual([]);
     const refused = [
       await profileScreen(db, UNKNOWN_PLAYER, MEDIA_STORM),
       await profileScreen(db, playerId, 'no-such-type'),
