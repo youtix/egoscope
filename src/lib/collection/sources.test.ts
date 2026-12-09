@@ -509,6 +509,11 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
         error: { kind: 'no_longer_exists' },
       });
       expect(await stored()).toStrictEqual([renamed]);
+      const entries = await journaled();
+      expect(entries.map(({ messageKey }) => messageKey)).toStrictEqual([
+        'press_source_added',
+        'press_source_edited',
+      ]);
     });
   });
 });
