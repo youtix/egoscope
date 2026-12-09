@@ -38,9 +38,9 @@ import type { cases, Database } from '@/lib/db';
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 12, 0));
 const HOUR_MS = 3_600_000;
 const TRADE_REQUEST = 'trade-request';
-// Ranks of games of the season by scheduled start, days apart from the first.
-const LATER = 30;
-const LATEST = 60;
+// Ranks of games of the season by scheduled start: three games a round, a round every three days.
+const LATER = 9;
+const LATEST = 24;
 // A measured case: a final gap of 0.5 above a final baseline of 12.4 with a deviation of 3.1.
 const MEASURED = {
   status: 'measured',
@@ -182,6 +182,7 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         notMeasurableCount: 0,
         groupedEventCount: 0,
         meanGap: 0.31,
+        gapDispersion: 0.2,
         rangeLow: 0.05,
         rangeHigh: 0.57,
         verdictLevel: 'possible',
