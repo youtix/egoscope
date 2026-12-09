@@ -176,7 +176,7 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[DET-55] keeps the entry of each run apart, and writes one entry for each run', async () => {
     const db = await database();
     const first = await runStartedAt(db, STARTED);
-    const second = await runStartedAt(db, STARTED + HOUR_MS, 'classification-resume');
+    const second = await runStartedAt(db, toEpochMs(STARTED + HOUR_MS), 'classification-resume');
 
     await addRunCounters(db, first, { articlesReceived: 5 });
     await addRunCounters(db, second, { articlesClassified: 8 });
@@ -210,9 +210,13 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[DET-55] lists the entries newest first, a tie going to the entry written last, with the task of each', async () => {
     const db = await database();
     const early = await runStartedAt(db, STARTED);
-    const resume = await runStartedAt(db, STARTED + DAY_MS, 'classification-resume');
-    const tiedFirst = await runStartedAt(db, STARTED + 2 * DAY_MS);
-    const tiedSecond = await runStartedAt(db, STARTED + 2 * DAY_MS, 'classification-resume');
+    const resume = await runStartedAt(db, toEpochMs(STARTED + DAY_MS), 'classification-resume');
+    const tiedFirst = await runStartedAt(db, toEpochMs(STARTED + 2 * DAY_MS));
+    const tiedSecond = await runStartedAt(
+      db,
+      toEpochMs(STARTED + 2 * DAY_MS),
+      'classification-resume',
+    );
     for (const taskRunId of [early, tiedFirst, resume, tiedSecond]) {
       await insertDetectionRun(db, { taskRunId });
     }
