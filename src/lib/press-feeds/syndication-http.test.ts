@@ -137,7 +137,7 @@ function feedOfBytes(bytes: number): Buffer {
 
 /** An answer of the local server: RSS in `coding`, written by `encode`. */
 const coded =
-  (coding: string, encode: (bytes: Buffer) => Buffer, body = Buffer.from(RSS)) =>
+  (coding: string, encode: (bytes: Buffer) => Buffer, body: Buffer = Buffer.from(RSS)) =>
   (response: ServerResponse): void => {
     response.writeHead(OK, { 'content-encoding': coding, etag: TAG }).end(encode(body));
   };
@@ -201,10 +201,10 @@ function localServer(received: Map<string, IncomingHttpHeaders>, closed: Set<str
     const path = request.url ?? '';
     received.set(path, request.headers);
     const answer = routes.get(path);
-    if (answer === undefined) {
-      response.writeHead(404).end();
-    } else {
+    if (typeof answer === 'function') {
       answer(response);
+    } else {
+      response.writeHead(404).end();
     }
   });
 }
