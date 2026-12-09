@@ -1,8 +1,10 @@
 // The HTTP requests of the syndication adapter (module map §2.3): Node's own HTTP
 // client, one connection per request, no cookie kept or sent and no credential, the
 // headers of the read and the generic user agent it names (COL-02, TRV-66). A body in
-// gzip, deflate or br is decoded as it comes; one in any other coding keeps it, so that
-// the read answers it unreadable.
+// gzip (or x-gzip, its alias, RFC 9110 section 8.4.1.3), deflate or br is decoded as it
+// comes; one in any other coding keeps it, so that the read answers it unreadable. A
+// request that Node refuses to build, for a header value it cannot send, is a request
+// that got no answer: the send never rejects.
 //
 // It connects to public addresses only (@/lib/outbound-addresses), on the first request
 // as on each redirect, as the link check does. An address written in the feed's address
@@ -56,7 +58,10 @@ const DECODERS: ReadonlyMap<string, () => Transform> = new Map([
   ['deflate', createInflate],
   ['br', createBrotliDecompress],
 ]);
+// The codings that a request names, as it asks for them.
 const ACCEPT_ENCODING = [...DECODERS.keys()].join(', ');
+// Other names of a coding that the request does not ask for but reads (RFC 9110, section 8.4.1.3).
+const CODING_ALIASES: ReadonlyMap<string, string> = new Map([['x-gzip', 'gzip']]);
 
 /** Ends a read at an address that is not public, saying only its host and kind. */
 function refuse(address: URL, kind: RefusedKind): Sent {
@@ -107,7 +112,9 @@ function webBody(stream: Readable): ReadableStream<Uint8Array> {
  */
 function answerOf(response: IncomingMessage): FeedAnswer {
   const coding = response.headers['content-encoding'];
-  const decoder = coding === undefined ? undefined : DECODERS.get(coding.toLowerCase());
+  const coded = coding?.toLowerCase();
+  const decoder =
+    coded === undefined ? undefined : DECODERS.get(CODING_ALIASES.get(coded) ?? coded);
   // An error of either stream ends the decoded body, which the read then reports.
   const body = decoder === undefined ? response : pipeline(response, decoder(), () => undefined);
   const headers =
@@ -138,17 +145,23 @@ async function send(address: URL, request: FeedRequest, settings: Settings): Pro
   anonymous.password = '';
   const headers = { ...request.headers, 'accept-encoding': ACCEPT_ENCODING };
   return new Promise((resolve) => {
-    const outgoing = sendRequest(
-      anonymous,
-      { method: 'GET', headers, signal: request.signal, agent: false, lookup },
-      (response) => {
-        resolve(answerOf(response));
-      },
-    );
-    outgoing.on('error', () => {
-      resolve(refused === undefined ? 'unanswered' : refuse(address, refused));
-    });
-    outgoing.end();
+    try {
+      const outgoing = sendRequest(
+        anonymous,
+        { method: 'GET', headers, signal: request.signal, agent: false, lookup },
+        (response) => {
+          resolve(answerOf(response));
+        },
+      );
+      outgoing.on('error', () => {
+        resolve(refused === undefined ? 'unanswered' : refuse(address, refused));
+      });
+      outgoing.end();
+    } catch {
+      // Node throws at once, not through the request, for a header value it cannot send,
+      // such as a stored version with a control character: the request got no answer.
+      resolve('unanswered');
+    }
   });
 }
 

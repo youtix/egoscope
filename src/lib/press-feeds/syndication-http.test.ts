@@ -165,6 +165,7 @@ function answers(state: Readonly<{ closed: (path: string) => void }>) {
     ['/deflate', coded('deflate', deflateSync)],
     ['/br', coded('br', brotliCompressSync)],
     ['/GZIP', coded('GZIP', gzipSync)],
+    ['/x-gzip', coded('x-gzip', gzipSync)],
     ['/zstd', coded('zstd', (bytes) => bytes)],
     ['/past-bound', coded('gzip', gzipSync, feedOfBytes(MAX_FEED_BYTES + 1))],
     [
@@ -296,6 +297,19 @@ describe('createSyndicationPressFeeds', () => {
       expect(warn).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a control character', 'Mon\u{1}'],
+      ['a character outside Latin-1', 'Mon\u{20AC}'],
+    ])(
+      '[COL-41] answers unreachable, after one request, a stored version with %s that Node refuses to send',
+      async (_name, knownVersion) => {
+        const outcome = await local().readFeed(open(), { url: `${base}/feed`, knownVersion });
+
+        expect(outcome).toStrictEqual(unreachable(1));
+        expect(received.size).toBe(0);
+      },
+    );
+
     it('[COL-41] stops a request that the server leaves unanswered at the deadline of the call', async () => {
       const started = performance.now();
 
@@ -314,7 +328,7 @@ describe('createSyndicationPressFeeds', () => {
   });
 
   describe('the bodies it decodes', () => {
-    it.each(['gzip', 'deflate', 'br', 'GZIP'])(
+    it.each(['gzip', 'deflate', 'br', 'GZIP', 'x-gzip'])(
       '[TRV-17] reads a body in the coding %s, counting its decoded bytes',
       async (coding) => {
         const outcome = await read(local(), `${base}/${coding}`);
