@@ -85,7 +85,16 @@ export type {
   ReviewRefusal,
 } from './review-events';
 
-// lifecycle.ts: reject, reopen, withdrawType, reactivate
+// lifecycle.ts (reject, reopen) and withdrawal.ts (withdrawType, reactivate)
+export { reject, reopen } from './lifecycle';
+export type { Rejection, RejectionRefusal, Reopening, ReopeningRefusal } from './lifecycle';
+export { reactivate, withdrawType } from './withdrawal';
+export type {
+  ReactivationRefusal,
+  ReasonProblem,
+  Withdrawal,
+  WithdrawalRefusal,
+} from './withdrawal';
 
 // exploration.ts, with exploration-creation.ts beside it for the size limits
 export { generateExplorationPrompt, previewExplorationResponse } from './exploration';

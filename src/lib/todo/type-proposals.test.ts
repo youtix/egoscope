@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
-import { seedCandidateTypes } from '@/lib/taxonomy';
+import { reopen, seedCandidateTypes } from '@/lib/taxonomy';
 import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
-import { toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { todoCount, todoList } from './todo-list';
 import { typeProposalItems } from './type-proposals';
@@ -97,6 +97,60 @@ describe('the proposed types of the to-do list', { timeout: DATABASE_TEST_TIMEOU
     const items = await typeProposalItems(db);
 
     expect(items.map((item) => item.ref.id)).toStrictEqual(['trade-rumor']);
+  });
+
+  it('[IHM-20] [TAX-14] dates a reopened type from its reopening, which puts it after the proposals made meanwhile', async () => {
+    await insertEventType(db, {
+      id: 'tattoo-reveal',
+      name: 'Tattoo reveal',
+      status: 'rejected',
+      rejectionReason: 'not_datable',
+      createdAt: hourOf(1),
+    });
+    await insertEventType(db, {
+      id: 'trade-rumor',
+      name: 'Trade rumor',
+      status: 'proposed',
+      createdAt: hourOf(2),
+    });
+    const restoreClock = installFakeClock(fixedClock(instantOf(5)));
+    onTestFinished(restoreClock);
+
+    await db.transaction(async (tx) => reopen(tx, 'tattoo-reveal', { expectedVersion: 1 }));
+
+    const items = await typeProposalItems(db);
+    expect(items.map(({ ref, proposedAt }) => [ref.id, proposedAt])).toStrictEqual([
+      ['trade-rumor', instantOf(2)],
+      ['tattoo-reveal', instantOf(5)],
+    ]);
+  });
+
+  it('[IHM-20] keeps the order of the list of types for two types in their state since the same instant', async () => {
+    for (const [hour, id] of [
+      [1, 'zebra-trade'],
+      [2, 'apple-trade'],
+    ] as const) {
+      await insertEventType(db, {
+        id,
+        name: id,
+        status: 'rejected',
+        rejectionReason: 'out_of_scope',
+        createdAt: hourOf(hour),
+      });
+    }
+    const restoreClock = installFakeClock(fixedClock(instantOf(5)));
+    onTestFinished(restoreClock);
+
+    await db.transaction(async (tx) => {
+      await reopen(tx, 'apple-trade', { expectedVersion: 1 });
+      await reopen(tx, 'zebra-trade', { expectedVersion: 1 });
+    });
+
+    const items = await typeProposalItems(db);
+    expect(items.map(({ ref, proposedAt }) => [ref.id, proposedAt])).toStrictEqual([
+      ['zebra-trade', instantOf(5)],
+      ['apple-trade', instantOf(5)],
+    ]);
   });
 
   it('[IHM-20] holds nothing when no type is proposed', async () => {

@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase, eventTypes } from '@/lib/db';
+import { createTestDatabase, eventTypes, eventTypeStatusChanges } from '@/lib/db';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
@@ -122,7 +122,22 @@ const listed = (id: string, name: string, n: number) => ({
   origin: 'scoping',
   calendarDerivation: null,
   createdAt: toEpochMs(dayOf(n).getTime()),
+  statusSince: toEpochMs(dayOf(n).getTime()),
 });
+
+/**
+ * Records the statements that `db` sends from now on, as the query logger of its session
+ * receives them.
+ */
+function recordStatements(db: Database, statements: string[]): void {
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push(`${query} ${JSON.stringify(params)}`);
+      },
+    },
+  });
+}
 
 describe('the taxonomy read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -478,6 +493,42 @@ describe('the taxonomy read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { ...listed('locker-room-feud', 'Locker room feud', 3), origin: 'exploration' },
       ]);
       expect(groups[2]?.types).toStrictEqual([listed('tattoo-reveal', 'Tattoo reveal', 4)]);
+    });
+
+    it('[TAX-10] gives the instant of the latest dated transition as the instant since which a type is in its state, its creation when it has none', async () => {
+      const transition = (
+        day: number,
+        fromStatus: 'proposed' | 'rejected',
+        toStatus: 'proposed' | 'rejected',
+      ) => ({
+        eventTypeId: 'tattoo-reveal',
+        changedAt: dayOf(day),
+        fromStatus,
+        toStatus,
+      });
+      await db
+        .insert(eventTypeStatusChanges)
+        .values([
+          transition(12, 'proposed', 'rejected'),
+          transition(10, 'rejected', 'proposed'),
+          transition(11, 'proposed', 'rejected'),
+        ]);
+
+      const groups = await listByStatus(db);
+
+      const listedTypes = groups.flatMap((group) => group.types);
+      const since = listedTypes.map(({ id, statusSince }) => [id, statusSince]);
+      expect(since).toContainEqual(['tattoo-reveal', toEpochMs(dayOf(12).getTime())]);
+      expect(since).toContainEqual(['locker-room-feud', toEpochMs(dayOf(3).getTime())]);
+    });
+
+    it('[TAX-10] reads the types and the instants since which they are in their state in two statements, whatever their number', async () => {
+      const statements: string[] = [];
+      recordStatements(db, statements);
+
+      await listByStatus(db);
+
+      expect(statements).toStrictEqual([]);
     });
 
     it('[TAX-10] keeps a group for a state that no type is in', async () => {
