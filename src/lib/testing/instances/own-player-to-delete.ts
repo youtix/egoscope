@@ -1,8 +1,16 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, or } from 'drizzle-orm';
 
-import { boxScores, cases, events, followedPlayers, games } from '@/lib/db';
+import {
+  boxScores,
+  cases,
+  events,
+  followedPlayers,
+  games,
+  statsSourceMappings,
+  teamSourceRefs,
+} from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
-import { gameDay, now, toEpochMs } from '@/lib/time';
+import { gameDay, gameDayStart, now, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { insertImport, insertRequest } from '../factories/backtests';
 import { insertHistoricalEvent } from '../factories/events';
@@ -31,6 +39,18 @@ export type OwnPlayerToDelete = Readonly<{
 // season of the game that his birthday event awaits.
 const MEASURED_SEASON = '2024-25';
 const CALENDAR_SEASON = '2026-27';
+// The invented player whose lines, birthday and team he takes: born on 26 October, he
+// plays for the team that the source calls 1, whose game of 26 October 2026 is his
+// birthday game. His source reference is his own, so that no two instances map to one
+// source player.
+const SOURCE_PLAYER = 'p01';
+const BIRTHDAY_MONTH = 10;
+const BIRTHDAY_DAY = 26;
+const BIRTHDAY_TEAM = '1';
+const BIRTHDAY_GAME_DAY = toIsoDate('2026-10-26');
+// When the derivation recorded the birthday event and its case: the start of 24 October
+// 2026, US Eastern, two days before the game.
+const BIRTHDAY_RECORDED_AT = new Date(gameDayStart(toIsoDate('2026-10-24')));
 const DAY_MS = 86_400_000;
 // The pasted text that his request to do holds as a draft, and the device that typed it.
 const DRAFT_TEXT = 'A research result pasted but not imported yet.';
@@ -39,6 +59,9 @@ const DRAFT_DEVICE = 'device-of-the-instance';
 /** The name of the player of the instance `key`, an invented one. */
 const playerName = (key: InstanceKey): string => `Corwin Tallis ${key}`;
 
+/** The source reference of the player of the instance `key`. */
+const sourceRef = (key: InstanceKey): string => `own-player-${key}`;
+
 /** Whether a followed player of the instance `key` is in `db`. */
 async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
   const players = await db
@@ -46,6 +69,47 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
     .from(followedPlayers)
     .where(eq(followedPlayers.displayName, playerName(key)));
   return players.length > 0;
+}
+
+/**
+ * Establishes his mapping as a confirmation leaves it (JOU-10): his source reference, the
+ * birthday and the team that the source gives, and the instant of the read. Only then does
+ * the source give him statistics, which it writes. Gives his team.
+ */
+async function establishMapping(db: Database, playerId: string, key: InstanceKey) {
+  const team = firstRow(
+    await db
+      .select({ id: teamSourceRefs.teamId })
+      .from(teamSourceRefs)
+      .where(eq(teamSourceRefs.sourceTeamRef, BIRTHDAY_TEAM)),
+    'the team of his birthday game',
+  );
+  const establishedAt = new Date(now());
+  await db
+    .update(followedPlayers)
+    .set({
+      birthdayMonth: BIRTHDAY_MONTH,
+      birthdayDay: BIRTHDAY_DAY,
+      birthdayOrigin: 'stats_source',
+    })
+    .where(eq(followedPlayers.id, playerId));
+  await db
+    .update(statsSourceMappings)
+    .set({
+      status: 'established',
+      sourcePlayerRef: sourceRef(key),
+      establishedAt,
+      playerFileTeamId: team.id,
+      playerFileReadAt: establishedAt,
+    })
+    .where(eq(statsSourceMappings.playerId, playerId));
+  // His lines are those of the invented player, under his own source reference.
+  await insertBoxScores(db, { playerId, source: SOURCE_PLAYER, season: MEASURED_SEASON });
+  await db
+    .update(boxScores)
+    .set({ sourcePlayerRef: sourceRef(key) })
+    .where(eq(boxScores.playerId, playerId));
+  return team.id;
 }
 
 /** His valid case and its historical event, measured at the first game of his copied lines (SEN-01, SEN-07). */
@@ -77,19 +141,20 @@ async function measureFirstGame(
   return { validCase, historicalEvent };
 }
 
-/** His birthday event, derived from the calendar, and its tracked case awaiting the first game of the calendar season (ADR 0015). */
-async function deriveBirthday(db: Database, playerId: string) {
+/** The game of his team on his birthday, which his birthday event awaits. */
+async function birthdayGame(db: Database, teamId: number) {
+  const playsIn = or(eq(games.homeTeamId, teamId), eq(games.awayTeamId, teamId));
+  const rows = await db
+    .select({ id: games.id, gameDayOn: games.gameDayOn })
+    .from(games)
+    .where(and(eq(games.season, CALENDAR_SEASON), eq(games.gameDayOn, BIRTHDAY_GAME_DAY), playsIn));
+  return firstRow(rows, 'the game of his team on his birthday');
+}
+
+/** His birthday event, derived from the calendar, and its tracked case awaiting his team's game of his birthday (ADR 0015, SEN-02). */
+async function deriveBirthday(db: Database, playerId: string, teamId: number) {
   const type = await insertCalendarType(db);
-  const awaited = firstRow(
-    await db
-      .select({ id: games.id, gameDayOn: games.gameDayOn })
-      .from(games)
-      .where(eq(games.season, CALENDAR_SEASON))
-      .orderBy(asc(games.scheduledStartAt))
-      .limit(1),
-    'the first game of the calendar season',
-  );
-  const computedAt = new Date(now());
+  const awaited = await birthdayGame(db, teamId);
   const trackedCase = firstRow(
     await db
       .insert(cases)
@@ -101,7 +166,8 @@ async function deriveBirthday(db: Database, playerId: string) {
         statusReason: 'game_not_played_yet',
         referenceInstantOrigin: 'known_in_advance',
         measuredGameId: awaited.id,
-        computedAt,
+        createdAt: BIRTHDAY_RECORDED_AT,
+        computedAt: BIRTHDAY_RECORDED_AT,
       })
       .returning(),
     'the tracked case written',
@@ -119,6 +185,8 @@ async function deriveBirthday(db: Database, playerId: string) {
         description: 'The player plays on his birthday.',
         derivedGameId: awaited.id,
         caseId: trackedCase.id,
+        createdAt: BIRTHDAY_RECORDED_AT,
+        updatedAt: BIRTHDAY_RECORDED_AT,
       })
       .returning(),
     'the calendar event written',
@@ -127,17 +195,18 @@ async function deriveBirthday(db: Database, playerId: string) {
 }
 
 /**
- * Writes the instance `key`: the paused player `Corwin Tallis <key>`, his request imported
- * with one valid case and its historical event, his birthday event derived from the
- * calendar with its tracked case, and a request to do with the draft of its pasted result.
- * Answers what it wrote.
+ * Writes the instance `key`: the paused player `Corwin Tallis <key>`, mapped to a source
+ * player of his own reference, born on 26 October and playing for the team of his lines,
+ * his request imported with one valid case and its historical event, his birthday event
+ * derived from the calendar for his team's game of 26 October 2026 with its tracked case,
+ * and a request to do with the draft of its pasted result. Answers what it wrote.
  */
 async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete> {
   await insertEventType(db);
   await insertLeagueSeason(db, MEASURED_SEASON);
   await insertLeagueSeason(db, CALENDAR_SEASON);
   const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
-  await insertBoxScores(db, { playerId: player.id, source: 'p01', season: MEASURED_SEASON });
+  const teamId = await establishMapping(db, player.id, key);
   const request = await insertRequest(db, { playerId: player.id });
   const imported = await insertImport(db, { request });
   const { validCase, historicalEvent } = await measureFirstGame(db, {
@@ -145,7 +214,7 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete>
     importId: imported.id,
     key,
   });
-  const { trackedCase, calendarEvent } = await deriveBirthday(db, player.id);
+  const { trackedCase, calendarEvent } = await deriveBirthday(db, player.id, teamId);
   const requestToDo = await insertRequest(db, {
     playerId: player.id,
     overrides: { kind: 'supplement' },
@@ -177,7 +246,8 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete>
  * kind, which a journey withdraws from his page and deletes after two confirmations
  * without touching any other journey or device: a historical event and its valid case,
  * a birthday event derived from the calendar with its tracked case, a request imported
- * and a request to do with an import draft. His player is paused, so that an instance
+ * and a request to do with an import draft. His mapping is established, since only a
+ * mapped player has statistics and a birthday (JOU-10). His player is paused, so that an instance
  * takes no place under `players.maxActive`, and a journey withdraws him from his page.
  */
 export const ownPlayerToDelete: InstanceScenario<OwnPlayerToDelete> = {
