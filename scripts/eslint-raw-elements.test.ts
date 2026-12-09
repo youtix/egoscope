@@ -16,11 +16,11 @@ const UI_FIGURE = 'src/lib/ui/figures/probe-view.tsx';
 
 const ELEMENTS: readonly (readonly [element: string, components: string])[] = [
   ['button', '`Button`, `CopyButton` or `ShareButton`, or `LinkButton` for a link'],
-  ['input', '`TextInput`, `PasswordInput`, `Checkbox`, `RadioGroup` or `Switch`'],
+  ['input', '`TextInput`, `PasswordInput`, `DateInput`, `Checkbox`, `RadioGroup` or `Switch`'],
   ['select', '`Select`'],
   ['textarea', '`Textarea` or `PasteArea`'],
   ['dialog', '`Dialog` or `ConfirmDialog`'],
-  ['form', '`Form`, with its `FormField`s'],
+  ['form', '`Form`, with its `FormField`s, or `FilterForm` for a filter'],
   ['details', '`Disclosure`'],
   ['summary', '`Disclosure`'],
 ];
@@ -73,8 +73,12 @@ describe('no-raw-elements: a screen is built from @/lib/ui', { timeout: PROBE_TI
     const code = view('<form>\n    <input />\n    <button>Save</button>\n  </form>');
 
     await expect(refusals(SCREEN, code)).resolves.toStrictEqual([
-      refusal('form', '`Form`, with its `FormField`s', 3),
-      refusal('input', '`TextInput`, `PasswordInput`, `Checkbox`, `RadioGroup` or `Switch`', 4),
+      refusal('form', '`Form`, with its `FormField`s, or `FilterForm` for a filter', 3),
+      refusal(
+        'input',
+        '`TextInput`, `PasswordInput`, `DateInput`, `Checkbox`, `RadioGroup` or `Switch`',
+        4,
+      ),
       refusal('button', '`Button`, `CopyButton` or `ShareButton`, or `LinkButton` for a link', 5),
     ]);
   });

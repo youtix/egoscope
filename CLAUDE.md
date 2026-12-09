@@ -461,6 +461,10 @@ Lint, the structure check and commitlint refuse everything else:
 - React's `'use no memo'`, and tests that are skipped, focused, conditional or expected to fail;
 - commit messages and pull request titles that make GitHub skip CI (`[skip ci]` and the like).
 
+A run of the unit suite that no filter narrows to some tests of its files (a test name, a line, a
+tag) also fails when a test ends skipped or to do, however the code skipped it: the reporter
+`scripts/vitest-skip-guard.ts` names each such test with its file.
+
 Fix the code; if a rule is wrong, say so in the PR instead.
 
 ## Definition of done
@@ -471,13 +475,14 @@ heavy script, such as `e2e` or `test:mutation`, runs through `bun scripts/with-l
 
 CI checks come in two kinds:
 
-- An ordinary check is a job of `.github/workflows/ci.yml` (reuse
-  `./.github/actions/setup-project`) listed in the `needs` of `ci-ok`, or a step of such a job that
-  runs whatever the other checks of the job did, as the short checks share the `lint` and
-  `typecheck-migrations-build` jobs: its condition is
-  `${{ !cancelled() && steps.setup.outcome == 'success' }}`, where `setup` is the id of the setup
-  action, and `scripts/ci-ok.test.ts` pins it. Its local counterpart goes into the `gate:ci`
-  script, in the same order.
+- An ordinary check is a job of `.github/workflows/ci.yml` (reuse `./.github/actions/setup-project`)
+  listed in the `needs` of `ci-ok`, or a step of such a job that runs whatever the other checks of
+  the job did, as the short checks share the `lint` and `typecheck-migrations-build` jobs: a step
+  that needs the setup has the condition `${{ !cancelled() && steps.setup.outcome == 'success' }}`,
+  where `setup` is the id of the setup action, and the two actionlint steps of `lint`, which need
+  the checkout alone, wait instead for the step before them (`steps.checkout`, then
+  `steps.actionlint`); `scripts/ci-ok.test.ts` pins every condition. Its local counterpart goes into
+  the `gate:ci` script, in the same order.
 - A concern with its own triggers, permissions or runtime gets its own workflow file instead, which
   ends in one final job named after the file: these are `e2e`, `mutation`, `trace` and
   `security`. That job always starts and always reports a result: it may finish at once when

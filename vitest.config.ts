@@ -7,6 +7,7 @@ import { GENERATED_FOLDERS } from './scripts/generated-files.ts';
 import { IGNORED_FOLDERS } from './scripts/ignored-folders.ts';
 import { ROUTE_SHELLS } from './scripts/route-shells.ts';
 import { isShardOfSeveral } from './scripts/vitest-shard.ts';
+import { SkipGuard } from './scripts/vitest-skip-guard.ts';
 
 import type { ViteUserConfig } from 'vitest/config';
 
@@ -94,6 +95,10 @@ const config: ViteUserConfig = defineConfig({
   test: {
     ...(!isCi && { maxWorkers: '50%' }),
     allowOnly: false,
+    // The default reporter stays first: configured reporters replace it. The guard fails
+    // a run that no filter narrows when a test ended skipped or to do (CLAUDE.md, "Never
+    // weaken the gate"). Reporters given on the command line replace both.
+    reporters: ['default', new SkipGuard()],
     env: serverEnvironment,
     restoreMocks: true,
     unstubEnvs: true,

@@ -303,6 +303,11 @@ function skippingOptions(
   });
 }
 
+// Lint refuses the forms of a skip that it knows; a test can reach its context's
+// `skip` in endless others, such as `Reflect.get(context, 'skip')()`, a computed key
+// held in a variable, a spread copy of the context or a `skip` passed on as a value.
+// The run-time guard, scripts/vitest-skip-guard.ts, fails a run of the unit suite in
+// which any form skipped a test. This rule keeps every refusal it has.
 const noSkippedTests = createRule({
   name: 'no-skipped-tests',
   meta: {
