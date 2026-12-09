@@ -14,10 +14,6 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const CONTROL: CalculationValues['control'] = {
   caseCount: 9,
   meanGap: 0.52,
-  gapDispersion: 0.8,
-  retainedDispersion: 0.85,
-  expectedNoise: 0.28,
-  signalToNoise: 1.86,
   rangeLow: -0.04,
   rangeHigh: 1.08,
   verdict: { level: 'possible', direction: 'increase' },
@@ -69,10 +65,6 @@ describe('ProfileChecks', () => {
     const control: CalculationValues['control'] = {
       caseCount: 0,
       meanGap: null,
-      gapDispersion: null,
-      retainedDispersion: null,
-      expectedNoise: null,
-      signalToNoise: null,
       rangeLow: null,
       rangeHigh: null,
       verdict: { level: 'inconclusive', direction: null },
