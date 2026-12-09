@@ -247,12 +247,12 @@ describe('the forms in which collection compares and keeps an item', () => {
 
   it('[COL-27] reads a tag name in ASCII letters, digits and `_` alone, as HTML does', () => {
     // A long s and a Kelvin sign match `s` and `k` only by Unicode case folding.
-    expect(plainExcerpt('a <ſ b> c', EXCERPT_LENGTH)).toBe('a <ſ b> c');
-    expect(plainExcerpt('a <K> c', EXCERPT_LENGTH)).toBe('a <K> c');
-    // A tag whose name holds a Kelvin sign is no block tag, and `<ſcript>` is no tag.
-    expect(plainExcerpt('a<ſcript>b</ſcript>c<blocKquote>d', EXCERPT_LENGTH)).toBe(
-      'a<ſcript>b</ſcript>cd',
-    );
+    expect(plainExcerpt('a <\u{17F} b> c', EXCERPT_LENGTH)).toBe('a <\u{17F} b> c');
+    expect(plainExcerpt('a <\u{212A}> c', EXCERPT_LENGTH)).toBe('a <\u{212A}> c');
+    // A tag whose name holds a Kelvin sign is no block tag, and a long s starts no tag.
+    expect(
+      plainExcerpt('a<\u{17F}cript>b</\u{17F}cript>c<bloc\u{212A}quote>d', EXCERPT_LENGTH),
+    ).toBe('a<\u{17F}cript>b</\u{17F}cript>cd');
     expect(plainExcerpt('a<p_x>b<h1x>c<p-x>d', EXCERPT_LENGTH)).toBe('abc d');
     expect(plainExcerpt('either/or > neither', EXCERPT_LENGTH)).toBe('either/or > neither');
   });
