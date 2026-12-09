@@ -50,8 +50,18 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - It is computed by SUI-08 at the first moment after that start when the missing data has arrived and none of the pair's historical cases still awaits its statistics; it is frozen then and marked « tardif ».
   - If that computation gives a forecast (possible or probable), the case moves to the late-forecast part of its rows (SUI-25); if it gives none, the case stays « sans pronostic » in the testing set and is not marked late.
   - A pair whose data was available at the start and gave no forecast (inconclusive, or nothing found) stays « sans pronostic ».
+  - Readings, from stored rows:
+    - T is the start that the freeze chooses against (`forecast_frozen_at`, CL-SUI-13), and the availability is decided once, at the freeze run, never again. "At T" means recorded strictly before T, so an import, a completion or a history entry recorded at exactly T is not before T.
+    - Condition 1, a researched type: no coverage period of the player and the type was recorded before T, whatever its sheet version and origin, an empty result covering like any other (BKT-10).
+    - Condition 2, a calendar-derived type: the derivation over all the player's covered seasons had not completed before T.
+    - Condition 3, either kind: the pair has at least one historical case created before T, and each of them has no history entry before T or `awaiting_game` in its latest one. "Measured" means "has left `awaiting_game`", so a pair whose cases were all excluded or not measurable at T had its data and gets no late forecast.
+    - Readiness at a later run N: the source has arrived before N and no current historical case of the pair, whatever its creation instant, is `awaiting_game`, whatever the reason: a case that waits for the owner (`mapping_not_established`, `dating_to_verify`) holds the late forecast back like one that waits for its statistics, and no rule ends the wait.
+    - The late forecast is computed at N from the values in force at N (`forecast_frozen_at` = N) and is SUI-08 whole: it may come from the type's general trend. A start corrected after the freeze changes neither the freeze nor the flag.
+    - Accepted limits: a historical case rebuilt between T and the freeze run (CL-SUI-17) whose remaining history starts after T reads "not measured at T"; a merge or a split of the type in that window dates the survivor's coverage at the merge; both can only add a late flag, in a window of one pass.
+  - The two reads are built: `typeCoveredBefore` (`src/lib/backtests/coverage-before.ts`) for condition 1 and `historicalCaseStatusesAt` (`src/lib/sensitivity/case-statuses-at.ts`) for condition 3.
+  - Not in the code on `main`: AT-tracking-forecasts (issue #160) builds the predicates; condition 2 waits for the calendar derivation (SS-calendar-derive, issue #208) and a follow-up after it.
 - **Why:** the glossary of file 00 defines the late forecast by a missing backtest or historical cases not yet measured; waiting until all of them are measured avoids freezing a forecast on a partial import.
-- **Owner review:** yes
+- **Owner review:** yes — a late forecast waits until the pair's historical data is complete, "measured" read as "has left `awaiting_game`", a case that waits for the owner holding it back with no end, and it may come from the type's general trend.
 
 ## CL-SUI-06 — Co-occurring cases in several rows
 
@@ -207,6 +217,18 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The code is `casePlace` (`src/lib/stats-engine/tracking/case-place.ts`), `tableRows` (`table-rows.ts`), `separateCounts` and `caseSetValues` (`row-values.ts`) and `validationRows` (`validation-table.ts`).
 - **Why:** each rule gives a case the one place that keeps visible what SUI-17 must keep visible: a decision made after the result first, then the timing of the recording, then the measurement, so that only cases measured, recorded in time and untouched test the hypothesis.
 - **Owner review:** no
+
+## CL-SUI-21 — No forecast shown before the freeze
+
+- **Affects:** SUI-08, SUI-09, IHM-25, IHM-50; CL-SUI-03
+- **Problem:** `trackedCase` gives the forecast in force while a case awaits its game, and nothing says whether a screen shows it.
+- **Ruling:**
+  - Until its forecast is frozen or late, a tracked case shows nothing of a forecast on the tracking block of the case sheet and in the forecast column of the player sheet's tracking block: no level, direction, announced gap, case count, confidence, source or version.
+  - While no forecast is frozen or stored, the forecast part shows "Awaiting game", the label of the case status `awaiting_game`, only while the case has that status, and nothing in any other status.
+  - Once frozen or late: the forecast with its source and values, the late mark, and the timestamped versions it was chosen from (SUI-09).
+  - Not in the code on `main`: AT-case-tracking-block (issue #156) and AT-player-sheet-blocks (issue #159) build it.
+- **Why:** IHM-50 and glossary §8.1 allow the word "forecast" only in the terms of file 10, never to announce a coming game; the owner loses nothing, since the profile's verdict is on the alert sheet and the profile screen, as a measure of the past.
+- **Owner review:** yes — before the game, a tracked case shows no forecast.
 
 ## Passed to the glossary
 

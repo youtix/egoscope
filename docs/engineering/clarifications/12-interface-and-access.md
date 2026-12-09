@@ -200,7 +200,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 - **Affects:** IHM-19, IHM-33
 - **Problem:** open alert sheets are listed nearest tip-off first, without saying where sheets with no known expected game go.
-- **Ruling:** open sheets are sorted by their expected game's scheduled start, earliest first; those with no known expected game follow, the most recently produced first; ties go by sheet number.
+- **Ruling:** open sheets are sorted by their expected game's scheduled start, earliest first, ties by sheet number, the lowest first; those with no known expected game follow, the most recently produced first, ties by sheet number, the highest first, as CL-IHM-27 orders the closed and the canceled sheets. As built: `byTipOff` and `newestFirst` (`src/lib/alerts/queries.ts`), which `list` and `openSheets` apply.
 - **Why:** the owner sees first what comes first, and nothing open is hidden.
 - **Owner review:** no
 
@@ -242,7 +242,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** IHM-33 lists the closed sheets « la plus récente d'abord » without saying by which instant or how ties go, and gives the canceled sheets no order.
 - **Ruling:**
   - Both list the most recently produced sheet first (`produced_at`, which the index `alert_sheets_status_idx` `(status, produced_at)` serves); ties go by sheet number, the highest first.
-  - Not in the code on `main`: AT-alert-queries (issue #133) builds it.
+  - As built: `newestFirst` (`src/lib/alerts/queries.ts`), which `list` applies.
 - **Why:** the owner looks back from the latest sheet, as CL-IHM-22 orders the open sheets without a known game.
 - **Owner review:** no
 
@@ -276,6 +276,39 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - While the day's schedule is not read (`schedule_not_read`), a row shows "No game scheduled" with no reason.
 - **Why:** the list keeps one line per fact and leaves the detail to the player page; a team that the latest stored season no longer lists plays no more, and a schedule not read yet gives no reason to state.
 - **Owner review:** no
+
+## CL-IHM-31 — A proposed supplement that waits
+
+- **Affects:** IHM-20, BKT-07; CL-BKT-26
+- **Problem:** IHM-20 lists what awaits an action of the owner, and a proposed supplement can wait until the player's request to do is imported or canceled (CL-BKT-26).
+- **Ruling:**
+  - Such a proposal is neither an item of the to-do list nor counted in the Home badge: the only action it awaits is that of the request's own item; the player page shows it with its mention.
+  - Not in the code on `main`: UI-todo-requests (issue #217) builds it.
+- **Why:** an item the owner cannot act on would stand in the list for nothing.
+- **Owner review:** yes — a reading that narrows a list of IHM-20: a proposed supplement that waits for the player's request stays out of the to-do list and the Home badge.
+
+## CL-IHM-32 — The profile summary
+
+- **Affects:** IHM-24, IHM-68; CL-IHM-19
+- **Problem:** IHM-24 shows « le seuil de cas en vigueur » without saying whether it is the parameter's current value or the threshold behind the verdict, and nothing says what the summary of an existing player and type with no profile row, or of an archived profile, shows.
+- **Ruling:**
+  - "The threshold in force" that IHM-24 shows is the threshold that the calculation applied, `values.validCaseThreshold`, under the label "Case threshold".
+  - An existing player and type with no profile row answer the generic page "This item no longer exists" (`notFound()`, CL-IHM-19); an archived profile opens with its notice.
+  - Not in the code on `main`: SS-screen-profile-summary (issue #211) builds it.
+- **Why:** the threshold shown is the one behind the verdict.
+- **Owner review:** no
+
+## CL-IHM-33 — The cases of a profile
+
+- **Affects:** IHM-24, IHM-48, IHM-56, SEN-37, SEN-40, VUE-05
+- **Problem:** IHM-24 lists a profile's cases in groups, SEN-37 keeps a verdict history and SEN-40 asks for links to the sources, without saying what the history shows of each change, where the links are, or what an empty group or an empty filtered list shows.
+- **Ruling:**
+  - The verdict history shows, as text, the fields that SEN-37 stores at each change, and no count of valid cases, since none is stored then: this is no breach of VUE-05, whose verdict is the one the summary shows.
+  - The links to the sources that SEN-40 names are reached through each case's sheet, IHM-24 fixing what a row shows.
+  - The four groups of cases are always shown with their count, an empty group says so (IHM-48), and an empty filtered list offers the link that clears the filter (IHM-56).
+  - Not in the code on `main`: SS-screen-profile-cases (issue #232) builds it.
+- **Why:** the screen shows what is stored, and the case sheet already holds each case's sources.
+- **Owner review:** yes — possible change: storing the count of valid cases at each verdict change, which needs a column and a change of the writer of `@/lib/sensitivity`, so that the history can show it.
 
 ## Passed to the glossary
 

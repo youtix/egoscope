@@ -84,6 +84,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The model receives the retained publication instant in ISO 8601, with the offset of the outlet time zone when known and `+00:00` otherwise, together with its precision (« exacte », « approximative », « absente »).
   - The precedence indication is a calendar date, `YYYY-MM-DD`, or none: the day on which, according to the article, the fact happened or became public, read in the article's own frame, when the article places it before its own publication (an earlier day, or earlier the same day); none otherwise.
   - The app sets « datation à vérifier » when an official game of the player's team (STA-27) has a scheduled start at or after 00:00 of that date — in the outlet time zone when known, otherwise in US Eastern time (`America/New_York`) — and strictly before the event's reference date. It uses the earliest precedence date among the results attached to the event, and recomputes the mark when the reference date moves (DET-31); a mark the owner lifted is never set again for that event.
+  - Grouping never lifts « datation à vérifier ».
+  - Not in the code on `main`: CD-detection-grouping (issue #197) builds it.
 - **Why:** a date is all the article reliably gives; US Eastern is the frame most NBA press and the league's own dates use (TRV-72), and the precision tells the model how far it can trust the publication date when resolving « hier ».
 - **Owner review:** yes
 
@@ -177,6 +179,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A case whose last event not dismissed is dismissed at or after that start keeps being attached and measured by file 08, outside every calculation, so that SUI-17's separate count can show its gap; no tracked-game result is sent for it (TEL-23, TEL-38). If its measured game turns out to start after that dismissal, it is a dismissal before tip-off (SUI-16) and appears nowhere in the table, unless a post-tip-off decision touched it: it then stays in the table as an exit (CL-SUI-19).
   - While a case keeps an event not dismissed, dismissing another of its events does not stop its tracking: it stays tracked and measured, evaluated again from its remaining events, with their reference instant and context (CL-VUE-03, CL-SEN-28); whether that dismissal is a decision made after the result, which SUI-17 counts apart, follows CL-DET-09.
   - A decision that changes the measured game is also judged against the start of the game it replaces (CL-SUI-19).
+  - The evaluation judges the last dismissal of a case all of whose events are dismissed against STA-27's expected game, the first candidate of the attachment walk from the case's earliest event, a final game he did not play included, not against the expected game shown (CL-DET-30): a dismissal made during a game he then missed does not hold the case on that game. A game postponed after the dismissal turns the case from measured apart to kept at the next evaluation; accepted as a limit, since the game that the dismissal followed was not played then.
+  - Not in the code on `main`: F-followups-engine-9 (issue #743) builds it.
 - **Why:** a dismissal made after watching the game is exactly the sorting SUI-17 must keep visible, and without measurement its gap would be lost.
 - **Owner review:** yes
 
@@ -287,6 +291,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - When the articles of a group come from at least N distinct outlets whose retained instants lie within D days, the event is created. Its reference date is the retained instant of the article that brings the N-th outlet, which is its reference article; every fact of the group is attached to it, and the article states are recomputed (CL-DET-01). The fingerprint check (CL-DET-21) and the search for a historical event (DET-58) run at that moment, as for any new event.
   - Afterwards articles attach as to any event (DET-28). An attached article with an older retained instant moves the reference date to the earliest instant at which the threshold is met, never before it (DET-31); a detachment follows DET-31 as written.
   - Facts of a group that never reaches the threshold keep « sous le seuil de couverture » once their D days have passed; rescue (DET-49) is offered on them like on any not-relevant outcome. Events the owner creates (DET-13, DET-49) are dated by DET-30.
+  - A coverage group that meets a match follows the single-fact rule for each of its facts, and "within D days" includes D.
+  - Not in the code on `main`: CD-detection-grouping (issue #197) builds it.
 - **Why:** the annex dates a storm at « la publication de l'article qui le franchit » and measures the first game after the third article; before the threshold there is no storm to measure, and the waiting facts keep their articles under the ordinary retention (CL-COL-08).
 - **Owner review:** no
 
@@ -308,6 +314,28 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Not in the code on `main`: CD-detection-prefilter (issue #140) builds it.
 - **Why:** the location names a city, which many articles cite without the team, and the abbreviation is short enough to match unrelated words.
 - **Owner review:** yes — the owner may want the city to count.
+
+## CL-DET-30 — The expected game that is shown
+
+- **Affects:** DET-33, SUI-18, ALE-23, STA-27; CL-DET-16, CL-DET-15
+- **Problem:** STA-27's expected game keeps a final game that the player did not play, while SUI-18 and ALE-23 have the expected game shown give way to the next one when he does not play it.
+- **Ruling:**
+  - The expected game that a tracked case shows, that an alert sheet's expected-game block shows (the superseded game struck through with its reason, ALE-23) and that the late-detection mark uses before the measured game is established (CL-DET-16) is the first official game of the player's team after the reference instant that is neither postponed or canceled nor final without him: a game he did not play gives way to the next one, as a postponed one does.
+  - STA-27's expected game, from which the attachment walk starts (`firstCandidateOf`), keeps such a game: it is another notion (CL-DET-15).
+  - As built for tracking: `src/lib/tracking/expected-games.ts`.
+  - Not in the code on `main`: `games.expectedGame` keeps that game; F-followups-expected-game (issue #737) gives the rule one home in `games`, which the alert sheet and the late mark will read.
+- **Why:** the specs decide behavior, and SUI-18 and ALE-23 describe the game shown.
+- **Owner review:** no, since SUI-18 and ALE-23 already say it.
+
+## CL-DET-31 — An automatic move of the reference date
+
+- **Affects:** DET-27, DET-31, DET-52, DET-56
+- **Problem:** grouping can move a detected event's reference date by itself, and DET-52 and DET-56 trace and count the owner's corrections.
+- **Ruling:**
+  - A move of the reference date that the detection makes is not a correction: it writes no trace in the event's correction history and does not count among the corrections of DET-56.
+  - Not in the code on `main`: CD-detection-grouping (issue #197) builds it.
+- **Why:** a correction is the owner's act, and counting the detection's own moves would blur the quality measure.
+- **Owner review:** no
 
 ## Passed to the glossary
 

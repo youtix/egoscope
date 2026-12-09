@@ -158,13 +158,15 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
 
 ## CL-STA-15 — Outage, quota and normal answers
 
-- **Affects:** STA-02, STA-36, STA-37, STA-39, STA-41, service sheet ("What happens when a quota is hit")
+- **Affects:** STA-02, STA-36, STA-37, STA-39, STA-40, STA-41, service sheet ("What happens when a quota is hit")
 - **Problem:** the quota is "known or observed" without saying how it is observed, and the chosen source publishes none.
 - **Ruling:**
   - Each answer is an outage (network error, timeout, HTTP 5xx, unreadable file), a quota answer (HTTP 429, or 403 with rate-limit headers) or a normal answer (anything else, a missing resource included, since it is data). A missing current-season file or changed columns open the "Stats source format changed" incident of the service sheet and ingest nothing from that file; between seasons, a next-season file not yet published opens none until its own first publication or the date CL-STA-30 sets for it.
   - After an outage the source is failing: the next request goes 1 hour later, then every 4 hours, until one succeeds (STA-36); after 12 hours of continuous failure the incident opens (STA-37).
   - The known quota is the limit the service sheet states: the provider's, or, for the chosen source, which publishes none, the app's own ceilings (200 file requests and 2 GB a day, a file request counted once whatever its redirect, one download at a time, warning at 80 %). The app counts against it and keeps the 10 % reserve for priority levels 1 and 2 (STA-39). A quota answer stops requests until the reset the answer or the service sheet gives, otherwise until the next period of those ceilings, and opens "quota reached".
   - The end-date estimate of STA-41 uses the known quota.
+  - A unit that waits because the application's own ceiling was reached, the reserve kept (STA-39), and that is then raised to level 1 or 2 of STA-40, is due at once, since the reserve is kept for those levels; a wait after an outage (STA-36) is never brought forward by a new need; a quota answer of the source itself stops every level until its reset.
+  - Not in the code on `main`: F-followups-games (issue #615) builds it.
 - **Why:** turns "observed" into tested answer classes and gives the reserve a number to apply to.
 - **Owner review:** no
 
@@ -220,6 +222,8 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
   4. « calendrier non publié »: any other case, for example his team is still in the playoffs but its next game is not yet in the schedule.
 
   Whether a series, the Finals included, is over follows CL-STA-18: a series of the latest season whose next game the source has not listed is under way, and Finals that the schedule does not list as over are read as over once a game of the next season is stored (`nextGameOf`).
+
+  The reason of an unknown expected game is judged at the instant of the read, never at the reference instant (CL-BKT-23, STA-26); when the next game found is not one that his membership gives him, the reason is `player_without_team` (CL-STA-05). Not in the code on `main`: F-followups-expected-game (issue #737) builds it.
 
 - **Why:** gives each reason a testable condition; `CA-STA-09` and `CA-BKT-17` hold.
 - **Owner review:** no

@@ -301,6 +301,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - A case of a withdrawn, proposed or rejected type still co-occurs with the validated types' cases on its game. With `sensitivity.coOccurringCasesDoubtful` on, a withdrawn type's archived profile therefore loses that case, excluded as co-occurring.
   - Two withdrawn types on one game do not co-occur with each other, and neither marks a validated type's case.
   - The events of proposed and rejected types still form cases (SEN-05, CL-SEN-06); they mark no other case.
+  - On the case sheet, the co-occurrence criterion names the types that its snapshot recorded, a type withdrawn since included, by their sheet name, a type that no longer resolves left out; the co-occurring mark names the types whose cases share the game now (`CaseDetail.coOccurringTypeIds`). The code is `coOccurringTypesOf` and `typeNamesOf` (`src/app/(app)/cases/[caseId]/case-block.tsx`).
 - **Why:** a type that does not serve the calculation (TAX-11) must not change a validated type's profile; a withdrawn type's archived profile is still recalculated (SEN-19), and the validated types on its game are as much a confounder there as anywhere.
 - **Owner review:** yes — the case of a withdrawn, proposed or rejected type co-occurs with the validated types' cases on its game but marks none of them, so with the co-occurrence criterion on an archived profile loses its cases that share a game with a validated type, while two withdrawn types on one game do not co-occur.
 
@@ -313,6 +314,17 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - It is read from the player's requests and their types (`requestsOfPlayer` and `get` of `@/lib/backtests`): whether a type was requested, and the end of its period. The code is `src/app/(app)/players/[playerId]/planned-ends.ts` and `line-warnings.ts`.
   - One limit: no request stores the day of its last update, so a period updated after its creation and then reduced to a season end between the creation and the update counts only up to that season end.
 - **Why:** BKT-06 names the gaps, and SEN-46 gives them one mention.
+- **Owner review:** no
+
+## CL-SEN-31 — The team games missed before a case
+
+- **Affects:** SEN-18, IHM-25
+- **Problem:** a case stores the number of team games the player missed before its measured game (`teamGamesMissedBefore`), and the case sheet lists the context indications with their origin, among them "Calculated".
+- **Ruling:** as built:
+  - That count is not a context indication: the context indications are the return from injury and the game stakes (SEN-18), and a calculated condition is a case criterion (data model README).
+  - The case sheet shows the count with the criterion it triggers, the calculated return from injury, when it fires, and nowhere else; the label "Calculated" of `ContextIndicationOrigin` stays in the set, unused on the case sheet.
+  - The code: `getCase` gives `teamGamesMissedBefore` (`src/lib/sensitivity/case-detail.ts`), which the case block does not show; `injuryOf` (`src/app/(app)/cases/[caseId]/case-block-criteria.tsx`) writes the run of missed games and the games without a box score among them from the triggering values of the calculated return from injury; an event's context indications have the origins `research`, `classification` or `user` (`events.injury_return_origin` and `events.game_stakes_origin`), never `calculation`.
+- **Why:** one fact, one place.
 - **Owner review:** no
 
 ## Passed to the glossary
