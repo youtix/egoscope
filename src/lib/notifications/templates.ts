@@ -67,7 +67,9 @@ function eventMessage(data: EventMessageData, zone: string): string {
  * The text of a message in Telegram's HTML mode, from its data and the owner's zone, the
  * `display.timeZone` setting (TEL-04 to TEL-16, TEL-21, CL-TEL-02 to CL-TEL-21): the first
  * line "Egoscope · category — subject", one idea per line, its links last, every value
- * escaped; a digest kept within MESSAGE_MAX_LENGTH by whole lines (CL-TEL-14).
+ * escaped. Every message is kept within MESSAGE_MAX_LENGTH as stored, markup included, and so
+ * within Telegram's own count: the alert, the digest and the incident's affected line by whole
+ * facts, the facts dropped counted (CL-TEL-14).
  */
 export function renderMessage(data: TemplateData, zone: string): string {
   if (isDigest(data)) {

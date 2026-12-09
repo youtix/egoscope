@@ -1,6 +1,7 @@
 // The incident messages (TEL-15, CL-TEL-04, CL-TEL-08) and the export reminder (TRV-54,
 // H-TEL-07).
 
+import { MESSAGE_MAX_LENGTH } from '@/lib/telegram';
 import { formatDuration } from '@/lib/time';
 import { formatCount, sentence } from '@/lib/wording';
 
@@ -76,13 +77,41 @@ function nature(kind: NotifiedIncidentKind, subjects: readonly string[]): string
     : writtenFor(INCIDENT_NAMES, kind);
 }
 
-/** The sources or services touched, which the quota's nature already names. */
-function affectedLine(kind: NotifiedIncidentKind, subjects: readonly string[]): string | null {
+/**
+ * The sources or services touched, which the quota's nature already names: the first `kept`
+ * subjects, whole, then how many are left out (TEL-15, CL-TEL-14).
+ */
+function affectedLine(
+  kind: NotifiedIncidentKind,
+  subjects: readonly string[],
+  kept: number,
+): string | null {
   if (kind === 'quota_reached' || subjects.length === 0) {
     return null;
   }
-  const affected = subjects.join(LIST_SEPARATOR);
-  return plain(sentence('notifications.incidentAffected', { subjects: affected }));
+  const affected = subjects.slice(0, kept).join(LIST_SEPARATOR);
+  const left = subjects.length - kept;
+  return plain(
+    left === 0
+      ? sentence('notifications.incidentAffected', { subjects: affected })
+      : sentence('notifications.incidentAffectedAndMore', {
+          subjects: affected,
+          n: formatCount(left),
+        }),
+  );
+}
+
+/**
+ * A message whose affected line names the most subjects that fit MESSAGE_MAX_LENGTH as stored,
+ * down to one, so that the line is never cut (CL-TEL-14).
+ */
+function withinLimit(subjects: readonly string[], composed: (kept: number) => string): string {
+  const counts = Array.from(
+    { length: subjects.length },
+    (_value, index) => subjects.length - index,
+  );
+  const kept = counts.find((count) => composed(count).length <= MESSAGE_MAX_LENGTH) ?? 1;
+  return composed(kept);
 }
 
 /** The press sources for a source down, the journal filtered on the incident otherwise (TEL-15). */
@@ -131,14 +160,16 @@ export function incident(data: IncidentData, zone: string): string {
   const since = sentence('notifications.incidentSince', { at: clock(data.since, zone) });
   const classification =
     data.classification === null ? [] : classificationLines(data.classification, zone);
-  return message([
-    firstLine(title),
-    plain(since),
-    affectedLine(kind, data.subjects),
-    plain(writtenFor(CONSEQUENCES, kind)),
-    ...classification,
-    incidentLink(kind, data.url),
-  ]);
+  return withinLimit(data.subjects, (kept) =>
+    message([
+      firstLine(title),
+      plain(since),
+      affectedLine(kind, data.subjects, kept),
+      plain(writtenFor(CONSEQUENCES, kind)),
+      ...classification,
+      incidentLink(kind, data.url),
+    ]),
+  );
 }
 
 /**
@@ -155,12 +186,14 @@ export function incidentEnd(data: IncidentEndData, zone: string): string {
     end: clock(data.endedAt, zone),
     duration: formatDuration(data.endedAt - data.startedAt),
   });
-  return message([
-    firstLine(title),
-    plain(interruption),
-    affectedLine(kind, data.subjects),
-    incidentLink(kind, data.url),
-  ]);
+  return withinLimit(data.subjects, (kept) =>
+    message([
+      firstLine(title),
+      plain(interruption),
+      affectedLine(kind, data.subjects, kept),
+      incidentLink(kind, data.url),
+    ]),
+  );
 }
 
 /**

@@ -121,8 +121,12 @@ export type AlertData = Readonly<{
   kind: 'alert';
   sheetNumber: number;
   playerName: string;
+  // at most `notifications.maxDetailedFacts`
   events: readonly EventDesignation[];
+  // at most `notifications.maxDetailedFacts`
   sections: readonly AlertSection[];
+  // the events and sections left out, together: "and N more on the sheet" (CL-TEL-14)
+  moreCount: number;
   expectedGame: MessageGame | null;
   caveatKinds: readonly CaveatKind[];
   isLate: boolean;

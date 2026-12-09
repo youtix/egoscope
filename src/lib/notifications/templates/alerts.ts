@@ -1,6 +1,7 @@
 // The alert messages (TEL-11, TEL-12, TEL-21, CL-TEL-21): the alert of a new sheet and the
 // update of an open one.
 
+import { MESSAGE_MAX_LENGTH } from '@/lib/telegram';
 import { formatCount, formatGap, label, sentence } from '@/lib/wording';
 
 import {
@@ -32,13 +33,17 @@ import type {
 } from './data';
 import type { SentenceKey } from '@/lib/wording';
 
+// The level in mid-sentence, in lowercase (glossary section 8.4).
 const CONFIDENCES = {
-  low: 'sensitivity.lowConfidence',
-  medium: 'sensitivity.mediumConfidence',
-  high: 'sensitivity.highConfidence',
+  low: 'notifications.confidenceLow',
+  medium: 'notifications.confidenceMedium',
+  high: 'notifications.confidenceHigh',
 } as const satisfies Record<ProfileConfidence, SentenceKey>;
+// The late mark and the uncovered type have lines of their own, so the caveats line leaves
+// them out: the message says each once (TEL-08, TEL-11, ALE-14).
+type ListedCaveat = Exclude<CaveatKind, 'late_sheet' | 'type_not_covered'>;
 // The titles of the caveats (ALE-16, glossary section 4.1, CaveatKind).
-const CAVEATS: ReadonlyMap<CaveatKind, () => string> = new Map<CaveatKind, () => string>([
+const CAVEATS: ReadonlyMap<ListedCaveat, () => string> = new Map<ListedCaveat, () => string>([
   ['small_sample', () => sentence('notifications.smallSample')],
   ['effect_direction', () => sentence('notifications.effectDirection')],
   ['known_context', () => sentence('notifications.knownContext')],
@@ -46,10 +51,10 @@ const CAVEATS: ReadonlyMap<CaveatKind, () => string> = new Map<CaveatKind, () =>
   ['confidence_near_threshold', () => sentence('notifications.confidenceNearThreshold')],
   ['dating_to_verify', () => sentence('notifications.datingToVerify')],
   ['incomplete_or_earlier_version', () => sentence('notifications.incompleteOrEarlierVersion')],
-  ['late_sheet', () => sentence('notifications.lateSheet')],
-  ['type_not_covered', () => sentence('notifications.typeNotCovered')],
   ['confounder_not_separable', () => sentence('notifications.confounderNotSeparable')],
 ]);
+const isListed = (kind: CaveatKind): kind is ListedCaveat =>
+  kind !== 'late_sheet' && kind !== 'type_not_covered';
 
 /** How a superseded expected game changed (ALE-23), with the game it was. */
 function changeReason(reason: ExpectedGameChangeReason, game: string, player: string): string {
@@ -137,40 +142,91 @@ function expectedGameLine(game: MessageGame | null, zone: string): string {
   );
 }
 
-/** The titles of the sheet's caveats on one line, or no line without caveats (TEL-11). */
+/**
+ * The titles of the sheet's caveats on one line, but the late mark and the uncovered type, or
+ * no line without another caveat (TEL-08, TEL-11).
+ */
 function caveatsLine(kinds: readonly CaveatKind[]): string | null {
-  if (kinds.length === 0) {
+  const listed = kinds.filter((kind) => isListed(kind));
+  if (listed.length === 0) {
     return null;
   }
-  const caveats = kinds.map((kind) => writtenFor(CAVEATS, kind)).join(LIST_SEPARATOR);
+  const caveats = listed.map((kind) => writtenFor(CAVEATS, kind)).join(LIST_SEPARATOR);
   return plain(sentence('notifications.caveatsLine', { caveats }));
 }
 
 const sheetLink = (url: string, sheetNumber: number): string =>
   link(url, sentence('notifications.seeSheet', { n: formatCount(sheetNumber) }));
 
+/** "and N more on the sheet", plain text, when facts are left out (TEL-11, CL-TEL-14). */
+const moreOnSheetLine = (count: number): string | null =>
+  count === 0 ? null : plain(sentence('notifications.andMoreOnSheet', { n: formatCount(count) }));
+
+/** How many events and sections an alert keeps. */
+type Kept = Readonly<{ events: number; sections: number }>;
+
+/** The fewest facts an alert keeps: one event and one section, of those it was given. */
+const fewest = (data: AlertData): Kept => ({
+  events: Math.min(1, data.events.length),
+  sections: Math.min(1, data.sections.length),
+});
+
+/**
+ * What an alert may keep, from everything down: the events from the last down to one, then
+ * the sections from the last down to one (CL-TEL-14).
+ */
+function keptCandidates(data: AlertData): readonly Kept[] {
+  const least = fewest(data);
+  const { length: events } = data.events;
+  const { length: sections } = data.sections;
+  const fewerEvents = Array.from({ length: events - least.events + 1 }, (_value, index) => ({
+    events: events - index,
+    sections,
+  }));
+  const fewerSections = Array.from({ length: sections - least.sections }, (_value, index) => ({
+    events: least.events,
+    sections: sections - 1 - index,
+  }));
+  return [...fewerEvents, ...fewerSections];
+}
+
 /**
  * The alert of a new sheet: the events, each section's profile or SEN-31 label, the expected
- * game, the caveats, the link to the sheet and the closing line (TEL-11, TEL-21, VUE-02).
+ * game, the caveats, the late mark, the uncovered type and its supplementary request, the
+ * facts left out, the link to the sheet and the closing line (TEL-11, TEL-21, VUE-02, ALE-14).
+ * Within MESSAGE_MAX_LENGTH as stored, it drops whole facts from the end, events first, and
+ * counts them with those the composer left out (CL-TEL-14).
  */
 export function alertMessage(data: AlertData, zone: string): string {
   const player = data.playerName;
   const title = data.isUrgent
     ? sentence('notifications.urgentAlertTitle', { player })
     : sentence('notifications.alertTitle', { player });
-  return message([
-    firstLine(title),
-    urgentLine(data.isUrgent),
-    ...data.events.map((event) => eventLine(event, zone)),
-    ...data.sections.flatMap((section) => sectionLines(section)),
-    expectedGameLine(data.expectedGame, zone),
-    caveatsLine(data.caveatKinds),
-    data.isLate ? plain(sentence('notifications.lateSheet')) : null,
-    data.typeNotCovered ? plain(sentence('notifications.typeNotCoveredByBacktest')) : null,
-    data.complementaryRequest ? plain(sentence('notifications.supplementaryRequest')) : null,
-    sheetLink(data.sheetUrl, data.sheetNumber),
-    plain(sentence('notifications.closingLine')),
-  ]);
+  const eventLines = data.events.map((event) => eventLine(event, zone));
+  const sections = data.sections.map((section) => sectionLines(section));
+  const composed = (kept: Kept): string => {
+    const dropped = eventLines.length - kept.events + sections.length - kept.sections;
+    return message([
+      firstLine(title),
+      urgentLine(data.isUrgent),
+      ...eventLines.slice(0, kept.events),
+      ...sections.slice(0, kept.sections).flat(),
+      expectedGameLine(data.expectedGame, zone),
+      caveatsLine(data.caveatKinds),
+      data.isLate ? plain(sentence('notifications.lateSheet')) : null,
+      data.typeNotCovered ? plain(sentence('notifications.typeNotCoveredByBacktest')) : null,
+      data.complementaryRequest ? plain(sentence('notifications.supplementaryRequest')) : null,
+      moreOnSheetLine(data.moreCount + dropped),
+      sheetLink(data.sheetUrl, data.sheetNumber),
+      plain(sentence('notifications.closingLine')),
+    ]);
+  };
+  // The first that fits, or the fewest facts when none does, which is the last candidate: a line
+  // is never cut.
+  const kept =
+    keptCandidates(data).find((candidate) => composed(candidate).length <= MESSAGE_MAX_LENGTH) ??
+    fewest(data);
+  return composed(kept);
 }
 
 /** What changed on the sheet, in one or two lines (TEL-12, CL-TEL-21). */

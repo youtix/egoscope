@@ -100,7 +100,7 @@ describe('the pieces of a message', () => {
     ).toStrictEqual([
       'Public humiliation, reported by A national outlet on Monday 16 November 2026, 23:40 Paris time',
       'sensitive event, reported by A national outlet on Monday 16 November 2026, 23:40 Paris time',
-      'Public humiliation, reported by A national outlet on Monday 16 November 2026',
+      'Public humiliation, reported by A national outlet no later than Monday 16 November 2026',
       'Public humiliation, reported by A national outlet, date unknown',
       'Birthday game, from the calendar, for the game of Saturday 21 November 2026, 20:00 Paris time, against Team X',
     ]);
@@ -109,7 +109,7 @@ describe('the pieces of a message', () => {
     );
   });
 
-  it("[TEL-04] [CL-TEL-03] dates an approximately dated source by its day in the owner's zone, not its UTC day", () => {
+  it("[TEL-04] [TEL-06] [CL-TEL-03] writes an approximately dated source as a bound, no later than its day in the owner's zone, with no clock time", () => {
     // COL-21 stores a date-only publication of 16 November by a New York outlet as the end of
     // that day in New York: Tuesday 17 November 2026, 04:59 UTC.
     const approximate: EventDesignation = {
@@ -123,10 +123,10 @@ describe('the pieces of a message', () => {
     };
 
     expect(designation(approximate, LOS_ANGELES)).toBe(
-      'Public humiliation, reported by A national outlet on Monday 16 November 2026',
+      'Public humiliation, reported by A national outlet no later than Monday 16 November 2026',
     );
     expect(designation(approximate, PARIS)).toBe(
-      'Public humiliation, reported by A national outlet on Tuesday 17 November 2026',
+      'Public humiliation, reported by A national outlet no later than Tuesday 17 November 2026',
     );
   });
 
