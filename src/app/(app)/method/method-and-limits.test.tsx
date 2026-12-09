@@ -159,10 +159,15 @@ describe('MethodAndLimits', () => {
   });
 
   it('[VUE-02] [IHM-50] words the whole page without a betting term', () => {
-    const { container } = renderPage();
+    renderPage();
+    // Each text apart, as a reader sees them, since textContent glues a title to its text.
+    const text = screen
+      .getAllByText(/./u)
+      .map((element) => element.textContent)
+      .join(' ');
 
     expect(() => {
-      assertNoBettingWords(container.textContent);
+      assertNoBettingWords(text);
     }).not.toThrow();
   });
 

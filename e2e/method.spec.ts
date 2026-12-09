@@ -75,11 +75,14 @@ test.describe('Method and limits', () => {
 
   test('[VUE-02] [IHM-50] words the whole page without a betting term', async ({ page }) => {
     await page.goto('/method');
+    for (const title of PITFALL_TITLES) {
+      await page.getByText(title, { exact: true }).click();
+    }
 
-    const text = await page.getByRole('main').textContent();
+    const text = await page.getByRole('main').innerText();
 
     expect(() => {
-      assertNoBettingWords(text ?? '');
+      assertNoBettingWords(text);
     }).not.toThrow();
   });
 });
