@@ -412,7 +412,7 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
       ]);
     });
 
-    it('[CL-TRV-08] pulls the plan when game-tracking last started before that instant, and leaves it when it started at it', async () => {
+    it('[CL-TRV-08] pulls the plan when game-tracking last started before that instant, whatever the other tasks, and leaves it when it started at it', async () => {
       const run = {
         taskKey: 'game-tracking',
         trigger: 'scheduled',
@@ -420,9 +420,12 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
         passId: RUN_PASS_ID,
       } as const;
       const lastStart = new Date(STATISTICS_DUE_AT - 1);
-      await db
-        .insert(taskRuns)
-        .values({ ...run, startedAt: lastStart, finishedAt: lastStart, result: 'succeeded' });
+      const purgeStart = new Date(STATISTICS_DUE_AT + HOUR_MS);
+      const finished = { finishedAt: purgeStart, result: 'succeeded' } as const;
+      await db.insert(taskRuns).values([
+        { ...run, startedAt: lastStart, finishedAt: lastStart, result: 'succeeded' },
+        { ...run, taskKey: 'purge', startedAt: purgeStart, ...finished },
+      ]);
       await wakePlan.writePlan(PLAN);
       await track(await detectedCase(db));
       await expect(planEntries()).resolves.toContainEqual({
