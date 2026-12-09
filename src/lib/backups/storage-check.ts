@@ -5,7 +5,7 @@ import { now } from '@/lib/time';
 
 import { backupKey, decrypt, encrypt } from './encryption';
 import { compactInstant } from './prune';
-import { callStorage, causeOf, confirmGone, removeNamed } from './storage-calls';
+import { callStorage, causeOf, confirmGone, privateSpace, removeNamed } from './storage-calls';
 
 import type { BackupFailureCause, StorageAccess } from './storage-calls';
 import type { StoredFile } from '@/lib/backup-storage';
@@ -47,24 +47,6 @@ function probeOf(key: Secret): Probe {
   return { name: `egoscope-check-${instant}.bin`, plain, bytes: encrypt(plain, key), key };
 }
 
-/** The container, created the first time, found private; or the step that failed. */
-async function privateContainer(
-  db: Database,
-  access: StorageAccess,
-): Promise<StorageCheckFailure | null> {
-  const container = await callStorage(db, async () =>
-    access.storage.ensureContainer(access.context),
-  );
-  if (!container.ok) {
-    return failed('container', causeOf(container.error, 'storage_unreachable'));
-  }
-  const health = await callStorage(db, async () => access.storage.checkHealth(access.context));
-  if (!health.ok) {
-    return failed('privacy', causeOf(health.error, 'storage_unreachable'));
-  }
-  return health.value.private ? null : failed('privacy', 'storage_not_private');
-}
-
 /** Writes the test object; a failed upload removes what it left, and gives its step. */
 async function write(
   db: Database,
@@ -84,25 +66,33 @@ async function write(
   return ok(written.value.file);
 }
 
-/** The bytes of `stream`, or null once they pass `limit`, where it stops reading. */
+/**
+ * The bytes of `stream`; `verification_failed` once they pass `limit`, where it stops
+ * reading, and `storage_unreachable` when the stream breaks, as it does when the
+ * connection drops or the call's deadline or signal ends it (CL-TRV-04).
+ */
 async function readAtMost(
   stream: ReadableStream<Uint8Array>,
   limit: number,
-): Promise<Uint8Array | null> {
+): Promise<Result<Uint8Array, BackupFailureCause>> {
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  let part = await reader.read();
-  while (!part.done) {
-    size += part.value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      return null;
+  try {
+    let part = await reader.read();
+    while (!part.done) {
+      size += part.value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return err('verification_failed');
+      }
+      chunks.push(part.value);
+      part = await reader.read();
     }
-    chunks.push(part.value);
-    part = await reader.read();
+  } catch {
+    return err('storage_unreachable');
   }
-  return Buffer.concat(chunks);
+  return ok(Buffer.concat(chunks));
 }
 
 /** Reads the test object back, no more bytes than were written, and decrypts it to its text; or the step that failed. */
@@ -116,10 +106,10 @@ async function readBack(
     return failed('read', causeOf(read.error, 'storage_unreachable'));
   }
   const bytes = await readAtMost(read.value, probe.bytes.byteLength);
-  if (bytes === null) {
-    return failed('read', 'verification_failed');
+  if (!bytes.ok) {
+    return failed('read', bytes.error);
   }
-  const decrypted = decrypt(bytes, probe.key);
+  const decrypted = decrypt(bytes.value, probe.key);
   return decrypted.ok && probe.plain.equals(decrypted.value)
     ? null
     : failed('decrypt', 'verification_failed');
@@ -156,9 +146,9 @@ export async function checkStorage(db: Database, access: StorageAccess): Promise
   if (key === null) {
     return failed('key', 'missing_key');
   }
-  const unready = await privateContainer(db, access);
-  if (unready !== null) {
-    return unready;
+  const unfit = await privateSpace(db, access);
+  if (unfit !== null) {
+    return failed(unfit.step, unfit.cause);
   }
   const probe = probeOf(key);
   const written = await write(db, probe, access);

@@ -68,11 +68,45 @@ export function causeOf(
   return failure.kind === 'deferred' ? 'upload_failed' : otherwise;
 }
 
+/** Where the space is not fit for a file: the step that failed and the cause a backup fails for. */
+export type SpaceFailure = Readonly<{ step: 'container' | 'privacy'; cause: BackupFailureCause }>;
+
+/**
+ * Checks the space before anything is read or written into it (TRV-47, TRV-50,
+ * CL-TRV-04): the container, created the first time, then its privacy; null when the
+ * space is fit, or the step that failed and its cause otherwise.
+ */
+export async function privateSpace(
+  db: Database,
+  access: StorageAccess,
+): Promise<SpaceFailure | null> {
+  const container = await callStorage(db, async () =>
+    access.storage.ensureContainer(access.context),
+  );
+  if (!container.ok) {
+    return { step: 'container', cause: causeOf(container.error, 'storage_unreachable') };
+  }
+  const health = await callStorage(db, async () => access.storage.checkHealth(access.context));
+  if (!health.ok) {
+    return { step: 'privacy', cause: causeOf(health.error, 'storage_unreachable') };
+  }
+  return health.value.private ? null : { step: 'privacy', cause: 'storage_not_private' };
+}
+
+/** Closes `stream` unread. */
+async function discard(stream: ReadableStream<Uint8Array>): Promise<void> {
+  try {
+    await stream.cancel();
+  } catch {
+    // A stream that broke, as when the connection dropped, has nothing left to close.
+  }
+}
+
 /** Whether the address of `id` answers that no file is there, the stream of one found being closed. */
 async function isUnreachable(db: Database, id: string, access: StorageAccess): Promise<boolean> {
   const read = await callStorage(db, async () => access.storage.download(id, access.context));
   if (read.ok) {
-    await read.value.cancel();
+    await discard(read.value);
     return false;
   }
   return read.error.kind === 'not_found';
@@ -105,7 +139,8 @@ export async function confirmGone(
 /**
  * Deletes every file named `name`, whatever each deletion answers: what a failed attempt
  * left, a half-created file of a broken upload among them (TRV-50, CL-TRV-04). Its name
- * holds the instant of the attempt, so no other attempt wrote it.
+ * holds the instant of the attempt, so no other attempt wrote it. When it cannot list,
+ * the rotation deletes the half-created file of a failed backup later (prune.ts).
  */
 export async function removeNamed(
   db: Database,

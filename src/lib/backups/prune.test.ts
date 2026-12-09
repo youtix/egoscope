@@ -250,8 +250,19 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
       open: true,
     });
     expect(await deletions()).toStrictEqual([new Date(AT + HOUR_MS), null]);
-    expect(await fileNames()).toStrictEqual([backupName('weekly', AT)]);
-    expect(await isOpen()).toBe(false);
+    expect({ files: await fileNames(), open: await isOpen() }).toStrictEqual({
+      files: [backupName('weekly', AT)],
+      open: false,
+    });
+    expect(
+      await db
+        .select({ kind: outboxFacts.kind, passId: outboxFacts.passId })
+        .from(outboxFacts)
+        .orderBy(asc(outboxFacts.id)),
+    ).toStrictEqual([
+      { kind: 'incident_opened', passId: PASS_ID },
+      { kind: 'incident_closed', passId: PASS_ID },
+    ]);
   });
 
   it('[CL-TRV-04] confirms a deletion only when its address answers that the file is gone and the new listing succeeds; a file the listing no longer holds is gone', async () => {
@@ -305,6 +316,69 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
     expect(await doubts()).toStrictEqual([new Date(AT), null]);
     expect(await fileNames()).toHaveLength(2);
     expect(await isOpen()).toBe(true);
+  });
+
+  it('[CL-TRV-04] leaves a deletion unverified while the new listing still shows the file, though its address answers that it is not there', async () => {
+    await override('backups.kept', 1);
+    await upload('weekly', daysBefore(7));
+    await upload('weekly', AT);
+    fake.keepNextDeletion();
+    const unaddressed: BackupStorage = {
+      ...fake,
+      download: async (id, context) => {
+        await fake.download(id, context);
+        return { ok: false, error: { kind: 'not_found' }, call: NO_COST };
+      },
+    };
+
+    const rotation = await rotate(unaddressed);
+
+    expect(rotation).toStrictEqual({ aligned: 2, deleted: 0, inDoubt: true });
+    expect(await doubts()).toStrictEqual([new Date(AT), null]);
+  });
+
+  it('[CL-TRV-04] leaves a deletion unverified, without failing, when the address of the file answers with a stream that breaks', async () => {
+    await override('backups.kept', 1);
+    await upload('weekly', daysBefore(7));
+    await upload('weekly', AT);
+    fake.keepNextDeletion();
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new TypeError('terminated'));
+      },
+    });
+    const breaking: BackupStorage = {
+      ...hidingAfterFirst(fake, backupName('weekly', daysBefore(7))),
+      download: async (id, context) => {
+        await fake.download(id, context);
+        return { ok: true, value: broken, call: NO_COST };
+      },
+    };
+
+    const rotation = await rotate(breaking);
+
+    expect(rotation).toStrictEqual({ aligned: 2, deleted: 0, inDoubt: true });
+    expect(await doubts()).toStrictEqual([new Date(AT), null]);
+  });
+
+  it('[TRV-50] [CL-TRV-04] deletes the half-created file of a failed attempt, and leaves alone one whose attempt has not ended, nor counts either as a backup', async () => {
+    const failedAt = toEpochMs(daysBefore(1) + 250);
+    fake.interruptNextUpload();
+    await upload('weekly', failedAt);
+    fake.interruptNextUpload();
+    await upload('manual', AT);
+    await upload('weekly', daysBefore(2));
+    await insertFailed(failedAt, 'upload_failed');
+    // A failed attempt of another kind at the same second wrote no file of that name.
+    await insertFailed(AT, 'upload_failed');
+
+    const rotation = await rotate();
+
+    expect(rotation).toStrictEqual({ aligned: 1, deleted: 0, inDoubt: false });
+    expect(await fileNames()).toStrictEqual([
+      backupName('manual', AT),
+      backupName('weekly', daysBefore(2)),
+    ]);
   });
 
   it('[CL-TRV-04] [CL-DSN-07] marks in doubt the stored backups beyond the count when it cannot list, and opens backup_failed', async () => {

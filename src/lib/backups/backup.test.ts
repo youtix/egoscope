@@ -10,6 +10,7 @@ import {
   createTestDatabase,
   incidents,
   journalEntries,
+  outboxFacts,
   parameterOverrides,
   quotaUsage,
   taskRuns,
@@ -43,6 +44,9 @@ const PASS_ID = '9c4d2e81-3f5a-4b7c-a1d6-0e8f2b3c4d5e';
 const END_RECORD_BYTES = 22;
 const CENTRAL_HEADER_BYTES = 46;
 const LOCAL_HEADER_BYTES = 30;
+// 04:00:00 and 16 November 2026 in the DOS form of a zip header (hours << 11; years since 1980 << 9, month << 5, day).
+const DOS_TIME = 4 << 11;
+const DOS_DATE = ((2026 - 1980) << 9) | (11 << 5) | 16;
 const STORING_CAUSES = [
   'missing_key',
   'missing_token',
@@ -64,7 +68,11 @@ function keyOf(text: string): Secret {
 async function load(key: string) {
   vi.resetModules();
   vi.stubEnv('BACKUP_ENCRYPTION_KEY', key);
-  return { backup: await import('./backup'), prune: await import('./prune') };
+  return {
+    backup: await import('./backup'),
+    prune: await import('./prune'),
+    record: await import('./record'),
+  };
 }
 
 /** The text of the entry `name` of the ZIP archive `archive`, found through its central directory. */
@@ -136,22 +144,6 @@ function openedArchive(file: Uint8Array): Uint8Array {
   return opened.value;
 }
 
-/** `storage`, whose listing shows each file as `change` gives it. */
-function listingAs(
-  storage: BackupStorage,
-  change: (file: StoredFile) => readonly StoredFile[],
-): BackupStorage {
-  return {
-    ...storage,
-    list: async (context) => {
-      const listed = await storage.list(context);
-      return listed.ok
-        ? { ...listed, value: listed.value.flatMap((file) => change(file)) }
-        : listed;
-    },
-  };
-}
-
 async function registerOf(db: Database) {
   return db
     .select({
@@ -216,10 +208,10 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const outcome = await run(storage);
     return outcome.ok ? 'stored' : outcome.error.cause;
   };
-  const keep = async (count: number) => {
+  const keepOne = async () => {
     await db
       .insert(parameterOverrides)
-      .values({ parameterKey: 'backups.kept', value: count, changedAt: new Date(AT) });
+      .values({ parameterKey: 'backups.kept', value: 1, changedAt: new Date(AT) });
   };
 
   it('[TRV-50] [TRV-51] [CL-TRV-04] packs, encrypts and stores every table in one call, as one file named by its instant and kind, which only the key decrypts', async () => {
@@ -231,16 +223,20 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const sizeBytes = archive.byteLength + ENCRYPTION_BYTES;
     const [row] = await db.select({ id: backups.id }).from(backups);
     const manifest = manifestOf(archive);
+    const header = new DataView(archive.buffer, archive.byteOffset, LOCAL_HEADER_BYTES);
     expect({
       files: await filesOf(fake),
       opened: decrypt(stored, keyOf(KEY_TEXT)),
       otherKey: decrypt(stored, keyOf(OTHER_KEY_TEXT)),
       manifest: [manifest.get('exported_at'), manifest.get('backup_kind')],
+      stamp: [header.getUint16(10, true), header.getUint16(12, true)],
     }).toStrictEqual({
       files: [{ name: WEEKLY_NAME, sizeBytes, complete: true }],
       opened: { ok: true, value: archive },
       otherKey: { ok: false, error: 'not_authentic' },
       manifest: ['2026-11-16T04:00:00.250Z', 'weekly'],
+      // 04:00:00 and 16 November 2026, the instant of the attempt in the first local header.
+      stamp: [DOS_TIME, DOS_DATE],
     });
     expect(outcome).toStrictEqual({
       ok: true,
@@ -295,6 +291,7 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[TRV-50] [CL-TRV-04] fails at once with the cause missing_key when the backup key is missing, without any storage call', async () => {
     const withoutKey = await load('');
+    const transactions = vi.spyOn(db, 'transaction');
 
     const outcome = await withoutKey.backup.runBackup(db, {
       kind: 'weekly',
@@ -303,6 +300,8 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     expect(outcome).toStrictEqual({ ok: false, error: { cause: 'missing_key' } });
+    // The record of the failure alone: no snapshot of the tables was read.
+    expect(transactions).toHaveBeenCalledOnce();
     expect({
       storage: await fake.list(CONTEXT),
       quotaUsage: await db.select().from(quotaUsage),
@@ -400,37 +399,6 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await openCauses(db)).toStrictEqual([]);
   });
 
-  it('[TRV-50] [CL-TRV-04] counts a backup stored only once the listing shows it complete at its full size, and deletes a short or half-created one', async () => {
-    const store = async (name: string, change: (file: StoredFile) => readonly StoredFile[]) =>
-      modules.backup.storeBackup(db, {
-        storage: listingAs(fake, change),
-        context: CONTEXT,
-        name,
-        archive: ARCHIVE,
-        key: keyOf(KEY_TEXT),
-      });
-
-    const missing = await store('missing.bin', () => []);
-    const short = await store('short.bin', (file) => [
-      file.name === 'short.bin' ? { ...file, sizeBytes: file.sizeBytes - 1 } : file,
-    ]);
-    const half = await store('half.bin', (file) => [
-      file.name === 'half.bin' ? { ...file, complete: false } : file,
-    ]);
-    const whole = await store('whole.bin', (file) => [file]);
-
-    expect([missing, short, half]).toStrictEqual([
-      { ok: false, error: 'verification_failed' },
-      { ok: false, error: 'verification_failed' },
-      { ok: false, error: 'verification_failed' },
-    ]);
-    expect(whole).toMatchObject({
-      ok: true,
-      value: { name: 'whole.bin', sizeBytes: ARCHIVE.byteLength + ENCRYPTION_BYTES },
-    });
-    expect(await namesOf(fake)).toStrictEqual(['missing.bin', 'whole.bin']);
-  });
-
   it('[CL-TRV-04] [CL-TRV-28] goes through the quota guard: each request counted, and a call that a refusal holds back fails the backup as upload_failed', async () => {
     await run();
     const counted = await db
@@ -444,28 +412,8 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     clock.advance(HOUR_MS);
     const held = await causeOf();
 
-    expect(counted).toStrictEqual([{ used: 5 }]);
+    expect(counted).toStrictEqual([{ used: 6 }]);
     expect([refused, held]).toStrictEqual(['storage_unreachable', 'upload_failed']);
-  });
-
-  it('[TRV-50] [CL-TRV-04] records a stored backup in one transaction: its register row, the five storing causes closed and its journal entry', async () => {
-    for (const cause of STORING_CAUSES) {
-      await modules.backup.recordFailure(db, { kind: 'weekly', startedAt: AT }, cause);
-    }
-    const file = { id: '7', name: 'stored.bin', sizeBytes: 640, createdAt: AT, complete: true };
-
-    const stored = await modules.backup.recordStored(db, { kind: 'manual', startedAt: AT }, file);
-
-    const rows = await registerOf(db);
-    expect(stored).toMatchObject({
-      kind: 'manual',
-      startedAt: AT,
-      objectName: 'stored.bin',
-      sizeBytes: 640,
-    });
-    expect(rows.map((row) => [row.status, row.objectName])).toContainEqual(['done', 'stored.bin']);
-    expect(await openCauses(db)).toStrictEqual([]);
-    expect(await messagesOf(db)).toContain('backup_stored');
   });
 
   it('[CA-TRV-29] [TRV-50] with eight backups kept, makes a new weekly backup out of the database, journals it, and deletes the oldest', async () => {
@@ -496,11 +444,11 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CL-TRV-04] [CL-DSN-07] closes the five storing causes with a stored backup, and verification_failed only with a rotation that leaves no doubt', async () => {
-    await keep(1);
+    await keepOne();
     await run();
     for (const cause of [...STORING_CAUSES, 'verification_failed' as const]) {
       clock.advance(HOUR_MS);
-      await modules.backup.recordFailure(db, { kind: 'weekly', startedAt: clock.now() }, cause);
+      await modules.record.recordFailure(db, { kind: 'weekly', startedAt: clock.now() }, cause);
     }
     const allOpen = await openCauses(db);
     clock.advance(HOUR_MS);
@@ -531,5 +479,79 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       open: [],
       files: [{ name: 'egoscope-backup-20261116T120000Z-weekly.bin' }],
     });
+  });
+
+  it('[CL-TRV-04] [CL-DSN-07] never closes and reopens verification_failed in one run: a stored backup whose rotation fails leaves its open incident as it was', async () => {
+    const verificationIncidents = async () =>
+      db
+        .select({ id: incidents.id, status: incidents.status, openedAt: incidents.openedAt })
+        .from(incidents)
+        .where(eq(incidents.causeKey, 'verification_failed'));
+    await keepOne();
+    await run();
+    clock.advance(HOUR_MS);
+    await modules.record.recordFailure(
+      db,
+      { kind: 'weekly', startedAt: clock.now() },
+      'verification_failed',
+    );
+    const before = await verificationIncidents();
+    const journalBefore = await messagesOf(db);
+    clock.advance(HOUR_MS);
+    fake.keepNextDeletion();
+
+    const outcome = await run();
+
+    const journal = await messagesOf(db);
+    expect(outcome).toMatchObject({ ok: true, backup: { inDoubt: true } });
+    expect(before).toMatchObject([{ status: 'open', openedAt: new Date(AT + HOUR_MS) }]);
+    expect(await verificationIncidents()).toStrictEqual(before);
+    expect(journal.slice(journalBefore.length)).toStrictEqual(['backup_stored']);
+  });
+
+  it('[CL-TRV-04] emits the facts of its incidents in the pass it runs in, those of its rotation included', async () => {
+    const inPass = async () =>
+      modules.backup.runBackup(db, {
+        kind: 'weekly',
+        storage: fake,
+        context: CONTEXT,
+        passId: PASS_ID,
+      });
+    await keepOne();
+    await inPass();
+    clock.advance(HOUR_MS);
+    fake.failNext('upload', UNAVAILABLE);
+    await inPass();
+    clock.advance(HOUR_MS);
+    fake.keepNextDeletion();
+
+    await inPass();
+
+    const facts = await db
+      .select({ kind: outboxFacts.kind, passId: outboxFacts.passId })
+      .from(outboxFacts)
+      .orderBy(asc(outboxFacts.id));
+    // upload_failed opened, then closed by the stored backup; verification_failed opened by its rotation.
+    expect(facts).toStrictEqual([
+      { kind: 'incident_opened', passId: PASS_ID },
+      { kind: 'incident_closed', passId: PASS_ID },
+      { kind: 'incident_opened', passId: PASS_ID },
+    ]);
+    expect(await openCauses(db)).toStrictEqual(['verification_failed']);
+  });
+
+  it('[TRV-50] [CL-TRV-04] deletes at the next stored backup the half-created file of an interrupted upload that its own removal could not list', async () => {
+    fake.interruptNextUpload();
+    fake.failNext('list', UNAVAILABLE);
+
+    const failed = await run();
+    const left = await filesOf(fake);
+    clock.advance(HOUR_MS);
+    const retried = await run();
+
+    expect(failed).toStrictEqual({ ok: false, error: { cause: 'upload_failed' } });
+    expect(left).toStrictEqual([{ name: WEEKLY_NAME, sizeBytes: 0, complete: false }]);
+    expect(retried).toMatchObject({ ok: true, backup: { inDoubt: false } });
+    expect(await namesOf(fake)).toStrictEqual(['egoscope-backup-20261116T050000Z-weekly.bin']);
   });
 });

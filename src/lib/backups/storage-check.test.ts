@@ -6,7 +6,7 @@ import { parseServerEnv } from '@/lib/env';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { decrypt } from './encryption';
+import { decrypt, encrypt } from './encryption';
 
 import type { BackupStorage, FakeBackupStorage } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
@@ -21,14 +21,16 @@ const CONTEXT = { deadline: toEpochMs(AT + HOUR_MS), signal: new AbortController
 const UNAVAILABLE = { kind: 'unavailable' } as const;
 const PROBE = 'egoscope-check-20261116T040000Z.bin';
 const PROBE_TEXT = 'Egoscope storage check 20261116T040000Z';
+// Another text of the same length, which the test object never holds.
+const OTHER_TEXT = new TextEncoder().encode('Egoscope storage check 20261116T050000Z');
 const NO_COST = { httpRequests: 0, bytesSent: 0, bytesReceived: 0, rateLimitResetsAt: null };
 // A byte of the ciphertext: after the mark of 16 bytes and the nonce of 12.
 const CIPHERTEXT_BYTE = 30;
 const LAST_BYTE_VALUE = 255;
 
-/** The backup key that the configuration gives for `text`. */
-function keyOf(text: string): Secret {
-  const env = parseServerEnv({ BACKUP_ENCRYPTION_KEY: text });
+/** The backup key that the configuration gives for the test's key text. */
+function testKey(): Secret {
+  const env = parseServerEnv({ BACKUP_ENCRYPTION_KEY: KEY_TEXT });
   if (!env.ok || env.env.BACKUP_ENCRYPTION_KEY === undefined) {
     throw new Error('The test key is not a valid backup key.');
   }
@@ -136,6 +138,21 @@ function streamOf(
   });
 }
 
+/** A stream that gives `chunk`, then breaks, as one does when its connection drops. */
+function breakingAfter(chunk: Uint8Array): ReadableStream<Uint8Array> {
+  let wasSent = false;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (wasSent) {
+        controller.error(new TypeError('terminated'));
+        return;
+      }
+      wasSent = true;
+      controller.enqueue(chunk);
+    },
+  });
+}
+
 describe('the round trip of the storage check', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let check: Awaited<ReturnType<typeof load>>;
@@ -173,7 +190,7 @@ describe('the round trip of the storage check', { timeout: DATABASE_TEST_TIMEOUT
         'download 1',
       ],
     });
-    expect(sent.map((bytes) => decrypt(bytes, keyOf(KEY_TEXT)))).toStrictEqual([
+    expect(sent.map((bytes) => decrypt(bytes, testKey()))).toStrictEqual([
       { ok: true, value: new TextEncoder().encode(PROBE_TEXT) },
     ]);
     expect(await leftIn(fake)).toStrictEqual([]);
@@ -230,6 +247,8 @@ describe('the round trip of the storage check', { timeout: DATABASE_TEST_TIMEOUT
         scripted((fake) => fake.failNext('download', UNAVAILABLE)),
         (fake) => readingAs(fake, (bytes) => streamOf([bytes, new Uint8Array([0])])),
         (fake) => readingAs(fake, (bytes) => streamOf([changedAt(bytes, CIPHERTEXT_BYTE)])),
+        (fake) => readingAs(fake, (bytes) => breakingAfter(bytes.subarray(0, 1))),
+        (fake) => readingAs(fake, () => streamOf([encrypt(OTHER_TEXT, testKey())])),
         scripted((fake) => fake.failNext('delete', UNAVAILABLE)),
         scripted((fake) => fake.keepNextDeletion()),
         scripted((fake) => fake.failNext('list', UNAVAILABLE)),
@@ -254,6 +273,8 @@ describe('the round trip of the storage check', { timeout: DATABASE_TEST_TIMEOUT
       [{ ok: false, step: 'write', cause: 'storage_not_private' }, []],
       [{ ok: false, step: 'read', cause: 'storage_unreachable' }, []],
       [{ ok: false, step: 'read', cause: 'verification_failed' }, []],
+      [{ ok: false, step: 'decrypt', cause: 'verification_failed' }, []],
+      [{ ok: false, step: 'read', cause: 'storage_unreachable' }, []],
       [{ ok: false, step: 'decrypt', cause: 'verification_failed' }, []],
       [{ ok: false, step: 'delete', cause: 'storage_unreachable' }, [PROBE]],
       [{ ok: false, step: 'gone', cause: 'verification_failed' }, [PROBE]],

@@ -256,6 +256,32 @@ async function settle(
   return { inDoubt: false };
 }
 
+/**
+ * Deletes the half-created files that failed attempts left behind (TRV-50, CL-TRV-04):
+ * each incomplete file named as the backup of an attempt that the register holds as
+ * failed, whatever its deletion answers, the next rotation trying again. An attempt in
+ * progress has no row yet, so its upload is left alone.
+ */
+async function removeAbandoned(
+  db: Database,
+  files: readonly StoredFile[],
+  access: StorageAccess,
+): Promise<void> {
+  const halves = files.flatMap((file) => (file.complete ? [] : (backupOf(file) ?? [])));
+  const failed = await db
+    .select({ kind: backups.kind, startedAt: backups.startedAt })
+    .from(backups)
+    .where(eq(backups.status, 'failed'));
+  const names = new Set(
+    failed.map((row) => backupName(row.kind, toEpochMs(row.startedAt.getTime()))),
+  );
+  for (const file of halves) {
+    if (names.has(file.name)) {
+      await callStorage(db, async () => access.storage.delete(file.id, access.context));
+    }
+  }
+}
+
 /** Deletes each file of `beyond`, then confirms which are gone, by their names; none when the new listing fails. */
 async function deleteBeyond(
   db: Database,
@@ -285,7 +311,8 @@ async function deleteBeyond(
  * new listing and by its address. A failed or unverified deletion, or a listing that
  * fails, which marks the stored backups beyond the count, leaves the backup in the
  * register as stored, the register in doubt, and opens "backup failed" with the cause
- * `verification_failed`; a rotation that leaves no doubt closes it (CL-DSN-07).
+ * `verification_failed`; a rotation that leaves no doubt closes it (CL-DSN-07). It also
+ * deletes the half-created files of failed attempts that their own removal missed.
  */
 export async function pruneBackups(db: Database, request: RotationRequest): Promise<Rotation> {
   const kept = await getParam(db, 'backups.kept');
@@ -297,6 +324,7 @@ export async function pruneBackups(db: Database, request: RotationRequest): Prom
     });
     return { aligned: 0, deleted: 0, inDoubt: await isInDoubt(db) };
   }
+  await removeAbandoned(db, listing.value, request);
   const listed = listedBackups(listing.value);
   const aligned = await db.transaction(async (tx) => align(tx, listed, kept));
   const beyond = listed.slice(kept);
