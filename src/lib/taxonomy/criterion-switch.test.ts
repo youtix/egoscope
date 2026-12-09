@@ -337,8 +337,8 @@ describe('the criterion switched off for a type', { timeout: DATABASE_TEST_TIMEO
       .where(eq(eventTypes.id, MEDIA_STORM));
 
     const kept = await save('co_occurring');
-    const cleared = await save(null, { expectedVersion: SECOND_VERSION });
-    const again = await save('co_occurring', { expectedVersion: SECOND_VERSION + 1 });
+    const cleared = await save(null);
+    const again = await save('co_occurring', { expectedVersion: SECOND_VERSION });
 
     expect(kept).toMatchObject({ ok: true, value: { changed: false } });
     expect(cleared).toMatchObject({ ok: true, value: { changed: true } });
