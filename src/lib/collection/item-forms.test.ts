@@ -92,13 +92,29 @@ const FIELD_CHARS = 65_536;
 const HOSTILE_CHARS = 40_000;
 const HOSTILE_SCRIPTS = 6000;
 const HOSTILE_DEPTH = 6000;
-// Each hostile text took between half a second and three before the scan, and a scan of
-// one of the longest takes a few tens of milliseconds at most on a loaded machine.
-const REMOVAL_BUDGET_MS = 250;
+// Each hostile text took between half a second and three before the scan. A scan of one of
+// the longest takes 15 ms at most on a GitHub runner and a few tens on a loaded machine,
+// while a scan that searched again for the end of a script that it did not find took 164 ms
+// there. The fastest of a few runs is measured, so that a pause of the machine does not count.
+const REMOVAL_BUDGET_MS = 100;
+const TIMED_RUNS = 3;
 
 /** `unit` repeated as often as `chars` characters allow. */
 const filled = (unit: string, chars: number): string =>
   unit.repeat(Math.floor(chars / unit.length));
+
+/** The excerpt of `text`, and whether the fastest of `TIMED_RUNS` removals of its markup stays within the budget. */
+function timedExcerpt(text: string): { excerpt: string | null; isWithinBudget: boolean } {
+  const durations = Array.from({ length: TIMED_RUNS }, () => {
+    const started = performance.now();
+    plainExcerpt(text, EXCERPT_LENGTH);
+    return performance.now() - started;
+  });
+  return {
+    excerpt: plainExcerpt(text, EXCERPT_LENGTH),
+    isWithinBudget: Math.min(...durations) < REMOVAL_BUDGET_MS,
+  };
+}
 
 /** Tags nested `depth` deep, each joined by the removal of the one inside it. */
 const nested = (depth: number): string => `${'<'.repeat(depth)}b>${'i>'.repeat(depth)}`;
@@ -306,11 +322,7 @@ describe('the forms in which collection compares and keeps an item', () => {
       [nested(HOSTILE_DEPTH), 'i>'] as const,
       ...hostile(FIELD_CHARS),
     ];
-    const outcomes = texts.map(([text]) => {
-      const started = performance.now();
-      const excerpt = plainExcerpt(text, EXCERPT_LENGTH);
-      return { excerpt, isWithinBudget: performance.now() - started < REMOVAL_BUDGET_MS };
-    });
+    const outcomes = texts.map(([text]) => timedExcerpt(text));
 
     expect(texts.map(([text]) => text.length)).toStrictEqual([
       40_000, 40_000, 40_000, 48_000, 18_002, 65_536, 65_536, 65_536, 65_536, 65_534, 65_527,
