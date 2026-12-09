@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
-import { ok } from '@/lib/result';
+import { err, ok } from '@/lib/result';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 
 import { callHooks, casesChange, inOrder } from './fetch-changes';
@@ -166,5 +166,25 @@ describe('the hooks of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     await expect(
       called({ cases: [], teamHistory: [FIRST], historyStored: [] }),
     ).resolves.toStrictEqual({ done: ok(undefined), calls: [`team ${FIRST}`] });
+  });
+
+  it('[TRV-30] [CL-SEN-16] answers the refusal of a team hook, and calls no hook after it', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const calls: string[] = [];
+    const refusing: FetchQueueHooks<string> = {
+      ...noting(calls),
+      onTeamHistoryChanged: async (_tx, playerId) => {
+        calls.push(`team ${playerId}`);
+        await Promise.resolve();
+        return err('refused');
+      },
+    };
+    const changes = { cases: [], teamHistory: [FIRST, SECOND], historyStored: [FIRST] };
+
+    await expect(
+      database.db.transaction(async (tx) => callHooks(tx, changes, refusing)),
+    ).resolves.toStrictEqual(err('refused'));
+    expect(calls).toStrictEqual([`team ${FIRST}`]);
   });
 });

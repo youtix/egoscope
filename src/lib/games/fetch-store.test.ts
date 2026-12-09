@@ -32,6 +32,9 @@ const DAY = 24 * HOUR;
 // The default retry interval of the statistics source (STA-36).
 const RETRY_INTERVAL_MS = 4 * HOUR;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
+// Far longer than a run of these tests takes: a run that spins, a unit kept or leased again
+// and again on the fixed clock, is aborted then and fails instead of hanging.
+const RUN_LIMIT_MS = 20_000;
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
   trigger: 'scheduled',
@@ -123,7 +126,7 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
         db,
         source: options.source ?? fake,
         deadline: toEpochMs(clock.now() + DAY),
-        signal: new AbortController().signal,
+        signal: AbortSignal.timeout(RUN_LIMIT_MS),
         taskRunId,
       },
       options.hooks ?? spying(log),
