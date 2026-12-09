@@ -41,7 +41,6 @@ const probeRun = (run: Partial<ProbeRun>): ProbeRun => ({
   status: 0,
   signal: null,
   stderr: '',
-  error: undefined,
   ...run,
 });
 
