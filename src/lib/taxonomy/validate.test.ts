@@ -110,6 +110,11 @@ function written(point: ChecklistPoint): string {
   return sentence(key);
 }
 
+/** The refusal of a type that is `status`, not proposed. */
+function notProposed(status: 'validated' | 'rejected' | 'withdrawn') {
+  return { ok: false, error: { kind: 'not_proposed', status } };
+}
+
 /** The module under test, over a fresh fake of the runtime cache that the wakes write. */
 async function load() {
   vi.resetModules();
@@ -293,9 +298,9 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       mergeCoversUnion: null,
       isBroadening: false,
       reason: null,
-      content: SHEET,
       supplementaryRequestsProposedCount: 0,
     });
+    expect(version?.content).toStrictEqual(SHEET);
     expect(await writtenFor(PROPOSAL)).toStrictEqual({
       transitions: [{ changedAt: new Date(START), fromStatus: 'proposed', toStatus: 'validated' }],
       versions: [FIRST_VERSION],
@@ -432,23 +437,51 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     expect(await typeOf(BIRTHDAY)).toMatchObject({ status: 'proposed' });
   });
 
-  it('[TAX-12] [CL-IHM-18] refuses a stale row version with the type as it stands, and writes nothing', async () => {
-    const proposal = await propose();
+  /** Saves `sheet` on `PROPOSAL`, at version 1, from another screen. */
+  const editElsewhere = async (sheet: ProposalSheet) =>
+    db.transaction(async (tx) => editProposal(tx, PROPOSAL, { sheet, expectedVersion: 1 }));
 
-    expect(await validate(PROPOSAL, { expectedVersion: 7 })).toStrictEqual({
-      ok: false,
-      error: { kind: 'changed_elsewhere', current: proposal },
-    });
+  it('[TAX-12] [CL-IHM-18] refuses a stale row version with the type as it stands, before it asks for any point of the checklist, and writes nothing', async () => {
+    const proposal = await propose();
+    const stale = { ok: false, error: { kind: 'changed_elsewhere', current: proposal } };
+
+    expect(await validate(PROPOSAL, { expectedVersion: 7 })).toStrictEqual(stale);
+    expect(await validate(PROPOSAL, { expectedVersion: 7, confirmed: [] })).toStrictEqual(stale);
     expect(await typeOf(PROPOSAL)).toStrictEqual(proposal);
     expect(await writtenFor(PROPOSAL)).toStrictEqual({ ...NOTHING_WRITTEN, sources: [] });
   });
 
-  it('[TAX-10] [TAX-12] validates a proposal only, and refuses a type that is gone', async () => {
+  it('[TAX-12] [CL-IHM-18] refuses a stale row version with the type as it stands, rather than name the elements that another screen emptied meanwhile', async () => {
+    await propose();
+    const edited = await editElsewhere({ name: SHEET.name });
+    const current = await typeOf(PROPOSAL);
+
+    expect(edited.ok && current).toMatchObject({ datingRule: null, rowVersion: 2 });
+    expect(await validate(PROPOSAL, { expectedVersion: 1 })).toStrictEqual({
+      ok: false,
+      error: { kind: 'changed_elsewhere', current },
+    });
+    expect(await typeOf(PROPOSAL)).toStrictEqual(current);
+    expect(await writtenFor(PROPOSAL)).toStrictEqual({ ...NOTHING_WRITTEN, sources: [] });
+  });
+
+  it('[TAX-12] counts as missing an element that the owner saved blank, which the proposal stores empty', async () => {
+    await propose();
+    await editElsewhere({ name: SHEET.name, definition: ' \t\n ' });
+
+    expect(await validate(PROPOSAL, { expectedVersion: 2 })).toStrictEqual({
+      ok: false,
+      error: { kind: 'incomplete_sheet', missing: ELEMENTS },
+    });
+  });
+
+  it('[TAX-10] [TAX-12] validates a proposal only, refused before its version, its sheet and its checklist are checked, and refuses a type that is gone', async () => {
     await insertEventType(db, { id: 'record-approach', status: 'validated' });
     await insertEventType(db, {
       id: 'player-conflict',
       status: 'rejected',
       rejectionReason: 'other',
+      datingRule: null,
     });
     await insertEventType(db, {
       id: 'negative-record',
@@ -456,23 +489,30 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       withdrawalReasonKind: 'entered',
       withdrawalReason: 'No longer followed.',
     });
+    const tried = [
+      ['record-approach', {}],
+      ['record-approach', { expectedVersion: 7 }],
+      ['player-conflict', {}],
+      ['player-conflict', { confirmed: [] }],
+      ['negative-record', {}],
+      ['negative-record', { confirmed: [] }],
+      ['unknown-type', {}],
+    ] as const;
+    const refusals: unknown[] = [];
 
-    expect(await validate('record-approach')).toStrictEqual({
-      ok: false,
-      error: { kind: 'not_proposed', status: 'validated' },
-    });
-    expect(await validate('player-conflict')).toStrictEqual({
-      ok: false,
-      error: { kind: 'not_proposed', status: 'rejected' },
-    });
-    expect(await validate('negative-record')).toStrictEqual({
-      ok: false,
-      error: { kind: 'not_proposed', status: 'withdrawn' },
-    });
-    expect(await validate('unknown-type')).toStrictEqual({
-      ok: false,
-      error: { kind: 'no_longer_exists' },
-    });
+    for (const [typeId, validation] of tried) {
+      refusals.push(await validate(typeId, validation));
+    }
+
+    expect(refusals).toStrictEqual([
+      notProposed('validated'),
+      notProposed('validated'),
+      notProposed('rejected'),
+      notProposed('rejected'),
+      notProposed('withdrawn'),
+      notProposed('withdrawn'),
+      { ok: false, error: { kind: 'no_longer_exists' } },
+    ]);
     expect(await writtenFor('player-conflict')).toStrictEqual({ ...NOTHING_WRITTEN, sources: [] });
   });
 
