@@ -1,16 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { redirect } from 'next/navigation';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
 import { guardScreen } from '@/lib/navigation';
-import {
-  DATABASE_TEST_TIMEOUT_MS,
-  insertEventType,
-  insertPlayer,
-  insertRequest,
-} from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { toEpochMs } from '@/lib/time';
 
 import RequestPage from './page';
 
@@ -22,7 +15,11 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 }));
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
-vi.mock(import('./prompt-block-actions'), () => ({ recordPromptCopiedAction: vi.fn() }));
+// The block reads the request on its own database, which prompt-block.test.tsx proves: the
+// page owns that it shows the block for the request that its address names.
+vi.mock(import('./prompt-block'), () => ({
+  PromptBlock: ({ requestId }) => <p>Prompt block of request {String(requestId)}</p>,
+}));
 
 const AT = toEpochMs(Date.UTC(2026, 10, 23, 9));
 const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
@@ -40,22 +37,15 @@ function signedIn(): void {
   });
 }
 
-describe('RequestPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+describe('RequestPage', () => {
   it('[IHM-27] checks the session with the path of the request, then shows its prompt block', async () => {
-    onTestFinished(installFakeClock(fixedClock(AT)));
     signedIn();
-    const database = await createTestDatabase();
-    onTestFinished(database.close);
-    getDb.mockResolvedValue({ ok: true, db: database.db });
-    const player = await insertPlayer(database.db);
-    await insertEventType(database.db);
-    const request = await insertRequest(database.db, { playerId: player.id });
 
-    render(await pageOf(String(request.id)));
+    render(await pageOf('12'));
 
-    expect(guardScreen).toHaveBeenCalledExactlyOnceWith(`/backtests/${String(request.id)}`);
+    expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/backtests/12');
     expect(screen.getByRole('heading', { level: 1, name: 'Request' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+    expect(screen.getByText('Prompt block of request 12')).toBeVisible();
   });
 
   it('[CL-IHM-19] is a missing page for an address that names no request, before any guard or read', async () => {

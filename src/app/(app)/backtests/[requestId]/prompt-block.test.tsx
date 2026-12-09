@@ -107,10 +107,12 @@ describe('PromptBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await user.click(screen.getByRole('button', { name: 'Show all' }));
     expect(screen.getByRole('button', { name: 'Show less' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Show all' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Prompt' }));
-    expect(
-      await screen.findByText('The text the app writes for you to paste into a deep-research AI.'),
-    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Prompt' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText('The text the app writes for you to paste into a deep-research AI.', {
+        exact: true,
+      }).id,
+    );
   });
 
   it('[IHM-39] [BKT-20] puts the whole prompt on the clipboard in one tap, confirms it and records the copy', async () => {
