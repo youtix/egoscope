@@ -71,6 +71,8 @@ export type {
 // merge.ts: merge
 
 // split.ts: split
+export { split } from './split';
+export type { Split, SplitMade, SplitRefusal, SplitSheet, SplitSheetRefusal } from './split';
 
 // review-events.ts (eventsToReview sits in type-detail.ts)
 export { distributeEvent, requalifyEvent } from './review-events';
