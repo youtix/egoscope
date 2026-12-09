@@ -6,7 +6,7 @@ import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '@/lib/db';
 import { fakePressFeeds } from '@/lib/press-feeds';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { previewTrial, sourceRefusalMessage, trialRead } from './source-trial';
+import { previewTrial, sourceRefusalMessage } from './source-trial';
 
 import type { Trial } from './source-trial';
 import type { Database } from '@/lib/db';
@@ -84,6 +84,14 @@ const LATE_AT = toEpochMs(Date.UTC(2026, 10, 25, 8));
 async function loadWithFakes() {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'press-feeds');
+  return import('./source-trial');
+}
+
+/** The trial-read module of a fresh process whose configuration is invalid, without fakes. */
+async function loadMisconfigured() {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_FAKES', '');
+  vi.stubEnv('LOG_LEVEL', 'INFO');
   return import('./source-trial');
 }
 
@@ -362,14 +370,15 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(valueOf(result).trial.feedUrl).toBe(longest);
   });
 
-  it('[COL-02] refuses every trial while this installation reads no press feed', async () => {
+  it('[COL-02] refuses every trial while this installation reads no press feed, its configuration invalid', async () => {
     const reads = publish([TIMED]);
+    const misconfigured = await loadMisconfigured();
 
-    expect(await trialRead(db, FEED)).toStrictEqual({
+    expect(await misconfigured.trialRead(db, FEED)).toStrictEqual({
       ok: false,
       error: { kind: 'not_configured' },
     });
-    expect(reads).not.toHaveBeenCalled();
+    expect([reads.mock.calls, guard.requests]).toStrictEqual([[], []]);
     expect(sourceRefusalMessage({ kind: 'not_configured' })).toBe(
       'Feeds cannot be read on this installation, so no source can be tried.',
     );
