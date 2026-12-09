@@ -374,17 +374,19 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[TRV-28] [TRV-31] [CL-TRV-07] [CL-TRV-08] journals for a catch-up run only an occurrence that came, or was missed, before the run it waited for ended', async () => {
+  it('[TRV-28] [TRV-31] [CL-TRV-07] [CL-TRV-08] journals for a catch-up run only the latest occurrence that came, or was missed, before the run it waited for ended', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
     const { db } = database;
     const { execute } = await load();
     const clock = fixedClock(nov(25, 5, 25));
     onTestFinished(installFakeClock(clock));
-    // Three tasks at 04:00 and 06:20 in Paris, 03:00 and 05:20 UTC, whose occurrence of 03:00
+    // Five tasks at 04:00 and 06:20 in Paris, 03:00 and 05:20 UTC, whose occurrence of 03:00
     // is missed at 05:00 and whose catch-up run, at the pass of 05:25, stands for 05:20 too.
     // The purge's run of 03:00 failed at 05:10, ten minutes before 05:20 came; the backup's
-    // at 05:22; the link check's at 03:01, and the owner's run, from 04:00, at 05:10.
+    // at 05:22; the link check's at 03:01, and the owner's run, from 04:00, at 05:10; the news
+    // collection's at 05:20, the very millisecond 05:20 came; the recalculation's at 03:01, and
+    // the owner's run, from 04:00, at 05:22, after 03:00 was missed and after 05:20 came.
     const ended = (taskKey: TaskKey, trigger: 'scheduled' | 'on_demand', at: number) => {
       const startedAt = new Date(nov(25, trigger === 'scheduled' ? 3 : 4));
       return {
@@ -404,8 +406,11 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ended('backup', 'scheduled', nov(25, 5, 22)),
         ended('link-check', 'scheduled', nov(25, 3, 1)),
         ended('link-check', 'on_demand', nov(25, 5, 10)),
+        ended('news-collection', 'scheduled', nov(25, 5, 20)),
+        ended('recalculation', 'scheduled', nov(25, 3, 1)),
+        ended('recalculation', 'on_demand', nov(25, 5, 22)),
       ]);
-    const keys: readonly TaskKey[] = ['purge', 'backup', 'link-check'];
+    const keys = ['purge', 'backup', 'link-check', 'news-collection', 'recalculation'] as const;
     await execute(
       db,
       keys.map((key): ScheduledTask => ({
@@ -420,72 +425,84 @@ describe("a task's turn", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
     const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
     expect({
-      catchUps: runs.slice(4).map(({ taskKey, dueAt, startedAt }) => [taskKey, dueAt, startedAt]),
+      catchUps: runs.slice(7).map(({ taskKey, dueAt, startedAt }) => [taskKey, dueAt, startedAt]),
       missed: entries.filter((entry) => entry.messageKey === 'task_run_missed').length,
       postponed: entries.flatMap(({ messageKey, messageParams, occurredAt, taskRunId }) =>
         messageKey === 'task_run_postponed' ? [[messageParams, occurredAt, taskRunId]] : [],
       ),
     }).toStrictEqual({
       catchUps: keys.map((key) => [key, new Date(nov(25, 5, 20)), new Date(nov(25, 5, 25))]),
-      missed: 3,
+      missed: 5,
       // The backup's 05:20 came while its run ran; the link check's catch-up run waited for
-      // the owner's run from 05:00; the purge's own run of 03:00 stood for that occurrence.
+      // the owner's run from 05:00; the purge's own run of 03:00 stood for that occurrence, as
+      // the news collection's did, and 05:20 came once each had ended, the news collection's in
+      // that very millisecond; the recalculation's catch-up run waited for the owner's run from
+      // 05:00, and 05:20 came during that run: only 05:20, the later, is journaled.
       postponed: [
         [{ task: 'backup' }, new Date(nov(25, 5, 20)), runs[1]?.id],
         [{ task: 'link-check' }, new Date(nov(25, 3)), runs[3]?.id],
+        [{ task: 'recalculation' }, new Date(nov(25, 5, 20)), runs[6]?.id],
       ],
     });
   });
 
-  it('[TRV-28] [CL-TRV-07] [CL-TRV-08] journals the occurrence that came while the last chunk of the run before ran, though the scheduled run starts only after a later occurrence', async () => {
-    const database = await createTestDatabase();
-    onTestFinished(database.close);
-    const { db } = database;
-    const { execute } = await load();
-    const clock = fixedClock(utc(3, 17));
-    onTestFinished(installFakeClock(clock));
-    // The purge at 04:00, 04:20 and 04:40 in Paris, 03:00, 03:20 and 03:40 UTC. Its run of
-    // 03:00 wrote its cursor at 03:16; the pass of 03:17 gives it its last chunk, which ends
-    // it at 03:21 with the pass's budget, a minute after 03:20 came. The next pass comes at
-    // 03:45 and starts the run due at 03:40, which stands for 03:20 too.
-    let chunkMs = PASS_BUDGET_MS;
-    const purge: ScheduledTask = {
-      key: 'purge',
-      schedules: [{ kind: 'daily', times: () => ['04:00', '04:20', '04:40'] }],
-      run: async () => {
-        await Promise.resolve();
-        clock.advance(chunkMs);
-        return { kind: 'done', result: 'succeeded' };
-      },
-    };
-    await db.insert(taskRuns).values({
-      taskKey: 'purge',
-      trigger: 'scheduled',
-      dueAt: new Date(utc(3)),
-      startedAt: new Date(utc(3)),
-      progressAt: new Date(utc(3, 16)),
-      cursor: 'a',
-      passId: PASS,
-    });
-    await execute(db, [purge]);
-    chunkMs = MINUTE;
-    clock.advance(utc(3, 45) - clock.now());
-    await execute(db, [purge]);
-    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
-    const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
-    expect({
-      runs: runs.map((run) => [run.dueAt, run.startedAt, run.finishedAt, run.result]),
-      postponed: entries.flatMap(({ messageKey, occurredAt, taskRunId }) =>
-        messageKey === 'task_run_postponed' ? [[occurredAt, taskRunId]] : [],
-      ),
-    }).toStrictEqual({
-      runs: [
-        [new Date(utc(3)), new Date(utc(3)), new Date(utc(3, 21)), 'succeeded'],
-        [new Date(utc(3, 40)), new Date(utc(3, 45)), new Date(utc(3, 46)), 'succeeded'],
-      ],
-      postponed: [[new Date(utc(3, 20)), runs[0]?.id]],
-    });
-  });
+  it.each([
+    { run: 'its scheduled run of 03:00', trigger: 'scheduled', heldFirst: [] },
+    { run: "its owner's run, before any scheduled one", trigger: 'on_demand', heldFirst: [utc(3)] },
+  ] as const)(
+    '[TRV-28] [CL-TRV-07] [CL-TRV-08] journals the occurrence that came while the last chunk of the run before ran, though the scheduled run starts only after a later occurrence: $run',
+    async ({ trigger, heldFirst }) => {
+      const database = await createTestDatabase();
+      onTestFinished(database.close);
+      const { db } = database;
+      const { execute } = await load();
+      const clock = fixedClock(utc(3, 17));
+      onTestFinished(installFakeClock(clock));
+      // The purge at 04:00, 04:20 and 04:40 in Paris, 03:00, 03:20 and 03:40 UTC. Its run due at
+      // 03:00, the scheduled one or one that its owner asked then, wrote its cursor at 03:16; the
+      // pass of 03:17 gives it its last chunk, which ends it at 03:21 with the pass's budget, a
+      // minute after 03:20 came. The next pass comes at 03:45 and starts the run due at 03:40,
+      // which stands for 03:20 too. A task that never ran on schedule is due at its latest
+      // occurrence (CL-TRV-08), which the owner's run holds back from the pass of 03:17: 03:00.
+      let chunkMs = PASS_BUDGET_MS;
+      const purge: ScheduledTask = {
+        key: 'purge',
+        schedules: [{ kind: 'daily', times: () => ['04:00', '04:20', '04:40'] }],
+        run: async () => {
+          await Promise.resolve();
+          clock.advance(chunkMs);
+          return { kind: 'done', result: 'succeeded' };
+        },
+      };
+      await db.insert(taskRuns).values({
+        taskKey: 'purge',
+        trigger,
+        dueAt: new Date(utc(3)),
+        startedAt: new Date(utc(3)),
+        progressAt: new Date(utc(3, 16)),
+        cursor: 'a',
+        passId: PASS,
+      });
+      await execute(db, [purge]);
+      chunkMs = MINUTE;
+      clock.advance(utc(3, 45) - clock.now());
+      await execute(db, [purge]);
+      const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+      const entries = await db.select().from(journalEntries).orderBy(asc(journalEntries.id));
+      expect({
+        runs: runs.map((run) => [run.dueAt, run.startedAt, run.finishedAt, run.result]),
+        postponed: entries.flatMap(({ messageKey, occurredAt, taskRunId }) =>
+          messageKey === 'task_run_postponed' ? [[occurredAt, taskRunId]] : [],
+        ),
+      }).toStrictEqual({
+        runs: [
+          [new Date(utc(3)), new Date(utc(3)), new Date(utc(3, 21)), 'succeeded'],
+          [new Date(utc(3, 40)), new Date(utc(3, 45)), new Date(utc(3, 46)), 'succeeded'],
+        ],
+        postponed: [...heldFirst, utc(3, 20)].map((at) => [new Date(at), runs[0]?.id]),
+      });
+    },
+  );
 
   it('[TRV-26] [CL-TRV-08] runs a task once when its chained and its computed occurrences have both come, due at the later one, which stands for the earlier', async () => {
     const database = await createTestDatabase();
