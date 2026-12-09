@@ -97,6 +97,8 @@ describe('the purge of the value versions', { timeout: DATABASE_TEST_TIMEOUT_MS 
     const ofPair = await versions(db, { profileId: ofFirst.id }, [-2, -1, 0, 1]);
     const ofOtherPair = await versions(db, { profileId: ofSecond.id }, [-1, 0]);
     const ofTrend = await versions(db, { trendId: trend.id }, [-1, 1]);
+    // A later case of the pair, read first, leaves the cutoff at the earliest one's creation.
+    await waiting(db, { playerId: first.id, createdAt: createdAt(5) });
     await waiting(db, { playerId: first.id, createdAt: createdAt(0) });
     // An earlier case of another type holds nothing of the media storm.
     await waiting(db, { playerId: first.id, createdAt: createdAt(-10), eventTypeId: BIRTHDAY });

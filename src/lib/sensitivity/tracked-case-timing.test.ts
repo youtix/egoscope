@@ -54,7 +54,8 @@ async function playedBy(db: Database, playerId: string) {
 /**
  * Two followed players, the first with his lines of the season, and their cases: three
  * waiting tracked ones of the first, by a measured game, by an expected game and with none
- * known; one of the second, of the birthday; and two of the first that do not wait: a
+ * known; one of the second, of the birthday, whose reference instant meets no game of his,
+ * since he has no line; and two of the first that do not wait: a
  * historical one and a tracked one not measurable.
  */
 async function world() {
@@ -69,16 +70,18 @@ async function world() {
   await insertBoxScores(db, { playerId: first.id, source: 'p01', season: SEASON });
   const [opening, next] = await playedBy(db, first.id);
   const referenceInstantAt = new Date((opening?.tipOff.getTime() ?? 0) - MINUTE_MS);
-  await db
-    .insert(cases)
-    .values([
-      waiting(first.id, 0, { measuredGameId: next?.id ?? 0 }),
-      waiting(first.id, 1, { referenceInstantOrigin: 'known_instant', referenceInstantAt }),
-      waiting(first.id, 2, {}),
-      waiting(second.id, 3, { eventTypeId: BIRTHDAY }),
-      waiting(first.id, 4, { origin: 'historical' }),
-      waiting(first.id, 5, { status: 'not_measurable', statusReason: 'no_game_within_window' }),
-    ]);
+  await db.insert(cases).values([
+    waiting(first.id, 0, { measuredGameId: next?.id ?? 0 }),
+    waiting(first.id, 1, { referenceInstantOrigin: 'known_instant', referenceInstantAt }),
+    waiting(first.id, 2, {}),
+    waiting(second.id, 3, {
+      eventTypeId: BIRTHDAY,
+      referenceInstantOrigin: 'known_instant',
+      referenceInstantAt,
+    }),
+    waiting(first.id, 4, { origin: 'historical' }),
+    waiting(first.id, 5, { status: 'not_measurable', statusReason: 'no_game_within_window' }),
+  ]);
   return { db, first, second, opening, next };
 }
 
