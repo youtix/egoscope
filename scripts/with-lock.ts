@@ -395,9 +395,9 @@ async function waitAndRun(
   relay: Relay,
   line: Delays & Readonly<{ folder: string }>,
 ): Promise<number> {
-  const waitStart = monotonicNow();
   const cwd = process.cwd();
   const { slots, limit } = planOf(argv, cwd);
+  const waitStart = monotonicNow();
   const own = { pid: process.pid, arrivedAt: waitStart, slots, command: argv.join(' '), cwd };
   const place = joinQueue(line.folder, own, line);
   const lockPaths = slots.map((slot) => path.join(line.folder, slot));
