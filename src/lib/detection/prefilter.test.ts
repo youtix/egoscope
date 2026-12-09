@@ -25,14 +25,13 @@ import {
   insertUnmappedPlayer,
   leaguePlayerId,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { prefilterNew, reprefilterForPlayer, reprefilterForVariant } from './prefilter';
 
 import type * as PrefilterModule from './prefilter';
 import type { Database } from '@/lib/db';
 import type { OverridableKey, ParamChange } from '@/lib/params';
-import type { IsoDate } from '@/lib/time';
 import type * as WakePlanModule from '@/lib/wake-plan';
 
 const HOUR_MS = 3_600_000;
@@ -40,8 +39,8 @@ const DAY_MS = 24 * HOUR_MS;
 // 9 December 2026 at 03:00 UTC: still 8 December in New York, the owner's zone.
 const NOW = toEpochMs(Date.UTC(2026, 11, 9, 3));
 const ZONE = 'America/New_York';
-const TODAY: IsoDate = '2026-12-08';
-const YESTERDAY: IsoDate = '2026-12-07';
+const TODAY = toIsoDate('2026-12-08');
+const YESTERDAY = toIsoDate('2026-12-07');
 const ago = (ms: number): Date => new Date(NOW - ms);
 // The invented players: Ansel Varga, Dario Castell, Corwin Ashgrove, and p03, a second
 // Dario Castell; Ilias Brenner and Teodor Quill, paused and withdrawn.
@@ -58,7 +57,11 @@ const CLOSED = {
   notRelevantReason: 'no_followed_player',
 } as const;
 const SEASON = { season: '2025-26', statsSource: 'sportsdataverse_espn' } as const;
-const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: NOW + HOUR_MS }], probes: [] };
+const PLAN = {
+  computedAt: NOW,
+  entries: [{ task: 'purge', dueAt: toEpochMs(NOW + HOUR_MS) }],
+  probes: [],
+} as const;
 const RUNTIME_CACHE_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const QUEUED_NONE = { ok: true, value: { articlesQueued: 0 } };
 

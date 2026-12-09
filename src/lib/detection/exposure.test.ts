@@ -11,7 +11,7 @@ import {
   insertPressSource,
   leaguePlayerId,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { countExposure, exposure, purgeExpiredExposure } from './exposure';
 
@@ -25,17 +25,17 @@ const ZONE = 'America/New_York';
 const FIRST = leaguePlayerId('p01');
 const SECOND = leaguePlayerId('p02');
 // The owner's days around the default window of 30 days ending on his today, 8 December.
-const TODAY: IsoDate = '2026-12-08';
-const TOMORROW: IsoDate = '2026-12-09';
-const FIRST_DAY_COUNTED: IsoDate = '2026-11-09';
-const DAY_BEFORE_WINDOW: IsoDate = '2026-11-08';
+const TODAY = toIsoDate('2026-12-08');
+const TOMORROW = toIsoDate('2026-12-09');
+const FIRST_DAY_COUNTED = toIsoDate('2026-11-09');
+const DAY_BEFORE_WINDOW = toIsoDate('2026-11-08');
 // The example of CA-DET-36: 12 articles citing the player, collected 20 days ago.
 const CITING_ARTICLES = 12;
 const TWENTY_DAYS_MS = 20 * 86_400_000;
-const TWENTY_DAYS_AGO: IsoDate = '2026-11-18';
+const TWENTY_DAYS_AGO = toIsoDate('2026-11-18');
 // The purge's boundary: 90 days before the owner's today is kept, 91 days is not.
-const NINETY_DAYS_AGO: IsoDate = '2026-09-09';
-const NINETY_ONE_DAYS_AGO: IsoDate = '2026-09-08';
+const NINETY_DAYS_AGO = toIsoDate('2026-09-09');
+const NINETY_ONE_DAYS_AGO = toIsoDate('2026-09-08');
 
 /** Saves the owner's value of a parameter over its version, in a transaction of its own. */
 async function save<K extends OverridableKey>(db: Database, change: ParamChange<K>) {
@@ -73,7 +73,7 @@ describe('exposure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[DET-57] [CL-JOU-19] sums the counts of the period ending on the owner’s today, its first day included and the day before it not', async () => {
     await count(FIRST, DAY_BEFORE_WINDOW, 100);
     await count(FIRST, FIRST_DAY_COUNTED, 3);
-    await count(FIRST, '2026-11-25', 5);
+    await count(FIRST, toIsoDate('2026-11-25'), 5);
     await count(FIRST, TODAY, 7);
     await count(FIRST, TOMORROW, 1000);
     await count(SECOND, TODAY, 11);
@@ -83,8 +83,8 @@ describe('exposure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[DET-57] [CL-JOU-19] reads the period of players.exposureWindowDays, and gives 0 for a player with no count in it', async () => {
-    await count(FIRST, '2026-12-02', 4);
-    await count(FIRST, '2026-12-01', 6);
+    await count(FIRST, toIsoDate('2026-12-02'), 4);
+    await count(FIRST, toIsoDate('2026-12-01'), 6);
     await save(db, { key: 'players.exposureWindowDays', value: 7, expectedVersion: 0 });
 
     await expect(exposure(db, FIRST)).resolves.toBe(4);
@@ -140,7 +140,7 @@ describe('exposure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       value: 91,
       expectedVersion: 1,
     });
-    await count(FIRST, '2026-09-10', 5);
+    await count(FIRST, toIsoDate('2026-09-10'), 5);
     await purgeExpiredExposure(db);
 
     expect([largest.ok, beyond.ok ? null : beyond.error.kind]).toStrictEqual([
