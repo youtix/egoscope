@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import {
   backtestRequests,
@@ -11,7 +11,9 @@ import {
   followedPlayers,
   imports,
 } from '@/lib/db';
+import { saveDraft } from '@/lib/drafts';
 import { withdraw } from '@/lib/players';
+import { err } from '@/lib/result';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { insertPlayer } from '../factories/players';
@@ -21,6 +23,13 @@ import { ownPlayerToDelete } from './own-player-to-delete';
 import type { JsonValue } from '../instance-scenario';
 import type { OwnPlayerToDelete } from './own-player-to-delete';
 import type { Database } from '@/lib/db';
+
+// The server's copy of a draft is written by the drafts module, whose refusal no value of
+// the database can cause: the one test of that refusal gives it.
+vi.mock(import('@/lib/drafts'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, saveDraft: vi.fn(original.saveDraft) };
+});
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 // The keys of two instances, as two tests would have them.
@@ -134,6 +143,17 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         originDevice: 'device-of-the-instance',
       },
     ]);
+  });
+
+  it('throws, naming the refusal, when the server refuses the draft of his request, and writes nothing that lasts', async () => {
+    vi.mocked(saveDraft).mockResolvedValueOnce(err({ kind: 'target_gone' }));
+
+    await expect(db.transaction(async (tx) => ownPlayerToDelete.write(tx, A))).rejects.toThrow(
+      'The draft of his request was refused: {"kind":"target_gone"}',
+    );
+
+    await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
+    await expect(db.select().from(drafts)).resolves.toStrictEqual([]);
   });
 
   it('[JOU-15] gives a player whom the withdrawal accepts, and who is no active one', async () => {
