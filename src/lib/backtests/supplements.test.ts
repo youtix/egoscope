@@ -1,4 +1,4 @@
-import { and, asc, count, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNotNull, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -37,7 +37,7 @@ import type {
   SupplementRefusal,
   UncoveredType,
 } from './supplements';
-import type { Database, Transaction } from '@/lib/db';
+import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { EventTypeRow, LeaguePlayer, PlayerRow, RequestRow, TypePeriod } from '@/lib/testing';
 
@@ -59,17 +59,12 @@ const NOV_5 = new Date(Date.UTC(2026, 10, 5));
 const NOV_8 = new Date(Date.UTC(2026, 10, 8));
 const CREATE: SupplementOffer = { action: 'create' };
 
-type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
-
-/** Records every statement that `session` sends from now on, as its query logger receives them. */
-function recordStatements(session: Database | Transaction, statements: Statement[]): void {
-  Object.assign(session._.session, {
-    logger: {
-      logQuery: (query: string, params: readonly unknown[]) => {
-        statements.push({ query, params });
-      },
-    },
-  });
+/** Records every statement that `db` sends from now on, as its query logger receives them. */
+function recordStatements(db: Database, statements: string[]): void {
+  const logQuery = (query: string) => {
+    statements.push(query);
+  };
+  Object.assign(db._.session, { logger: { logQuery } });
 }
 
 function covers(eventTypeId: string, startOn: string, endOn: string): TypePeriod {
@@ -79,19 +74,11 @@ const ref = ({ id, name }: EventTypeRow) => ({ id, name });
 const named = ({ id, displayName }: PlayerRow) => ({ id, displayName });
 const open = ({ id, reference }: RequestRow) => ({ id, reference, created: false });
 
-function typeProposal(
-  player: PlayerRow,
-  type: EventTypeRow,
-  offer: SupplementOffer = CREATE,
-): SupplementProposal {
+function typeProposal(player: PlayerRow, type: EventTypeRow, offer = CREATE): SupplementProposal {
   return { player: named(player), offer, proposal: 'type', eventType: ref(type) };
 }
 
-function importProposal(
-  player: PlayerRow,
-  importId: number,
-  types: readonly UncoveredType[],
-): SupplementProposal {
+function importProposal(player: PlayerRow, importId: number, types: readonly UncoveredType[]) {
   return { player: named(player), offer: CREATE, proposal: 'incomplete_import', importId, types };
 }
 
@@ -120,7 +107,7 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     planned?: readonly TypePeriod[];
     covered?: readonly TypePeriod[];
     createdOn?: string;
-    importedAt?: Date;
+    createdAt?: Date;
   }>;
 
   /**
@@ -128,15 +115,15 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
    * what its import covers, the media storm from his first NBA game to that day.
    */
   async function profile(source: LeaguePlayer, displayName: string, given: Profile = {}) {
-    const covered = given.covered ?? [covers(MEDIA_STORM, FIRST_GAME_ON, '2026-11-02')];
+    const { createdOn = '2026-11-02', createdAt = SEP_1 } = given;
+    const covered = given.covered ?? [covers(MEDIA_STORM, FIRST_GAME_ON, createdOn)];
     const player = await insertPlayer(db, { source, overrides: { displayName } });
     const request = await insertRequestRow(db, {
       playerId: player.id,
       types: given.planned ?? covered,
-      overrides: { createdOn: given.createdOn ?? '2026-11-02', createdAt: SEP_1 },
+      overrides: { createdOn, createdAt },
     });
-    const importedAt = given.importedAt ?? new Date(NOW);
-    const imported = await insertImport(db, { request, covered, importedAt });
+    const imported = await insertImport(db, { request, covered, importedAt: new Date(NOW) });
     return { player, request, imported };
   }
 
@@ -213,6 +200,14 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       .orderBy(asc(backtestRequestTypes.eventTypeId));
   }
 
+  /** The journal's entries about a request, the others aside. */
+  async function requestJournal() {
+    return db
+      .select({ key: journalEntries.messageKey, request: journalEntries.backtestRequestId })
+      .from(journalEntries)
+      .where(isNotNull(journalEntries.backtestRequestId));
+  }
+
   async function requestsToDoCount() {
     const [row] = await db
       .select({ value: count() })
@@ -222,15 +217,11 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
   }
 
   it('[BKT-05] [CA-BKT-06] [CL-BKT-26] proposes a validated type to the profiled players only, by name, whatever the order of import and validation, and creates nothing', async () => {
-    const { player: a } = await profile('p01', 'Zeke Marlow');
+    // A's request, created after the type was validated, did not hold it.
+    const { player: a } = await profile('p01', 'Zeke Marlow', { createdAt: NOV_5 });
     const { player: b } = await profile('p02', 'Abel Quinto');
     await insertPlayer(db, { source: 'p03' });
     await addType(RECORD);
-    // A's request, created after the type was validated, did not hold it.
-    await db
-      .update(backtestRequests)
-      .set({ createdAt: NOV_5 })
-      .where(eq(backtestRequests.playerId, a.id));
     expect(await proposedSupplements(db, { eventTypeId: FEUD })).toStrictEqual([]);
 
     const feud = await addType(FEUD);
@@ -268,11 +259,7 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     expect(await typesOf(id)).toStrictEqual([
       { eventTypeId: FEUD, startOn: FIRST_GAME_ON, endOn: TODAY },
     ]);
-    const journal = await db
-      .select({ key: journalEntries.messageKey, request: journalEntries.backtestRequestId })
-      .from(journalEntries)
-      .where(isNotNull(journalEntries.backtestRequestId));
-    expect([journal, await db.select().from(outboxFacts)]).toStrictEqual([
+    expect([await requestJournal(), await db.select().from(outboxFacts)]).toStrictEqual([
       [{ key: 'supplement_accepted', request: id }],
       [],
     ]);
@@ -522,21 +509,38 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await expect(rolledBack).rejects.toThrow('Rollback');
     expect(await requestsToDoCount()).toBe(1);
 
-    const accepted = await accept(all);
+    const done = await accept(all);
 
-    const outcomes = accepted.ok ? accepted.value.map((one) => [one.playerId, one.action]) : [];
-    expect(outcomes).toStrictEqual([
-      [b.id, 'created'],
-      [c.id, 'wait'],
-      [a.id, 'created'],
-    ]);
-    const [journal] = await db
-      .select({ value: count() })
-      .from(journalEntries)
-      .where(isNotNull(journalEntries.backtestRequestId));
-    expect([await requestsToDoCount(), journal?.value]).toStrictEqual([3, 2]);
+    const outcomes = done.ok ? done.value.map((one) => `${one.playerId} ${one.action}`) : [];
+    expect(outcomes).toStrictEqual([`${b.id} created`, `${c.id} wait`, `${a.id} created`]);
+    const journal = await requestJournal();
+    expect([await requestsToDoCount(), journal.length]).toStrictEqual([3, 2]);
     const none = await accept({ proposal: 'type_for_all', eventTypeId: MEDIA_STORM });
     expect(none).toStrictEqual({ ok: false, error: 'not_proposed' });
+  });
+
+  it('[BKT-07] [CL-BKT-26] gives back, to wait for, the request to do that another transaction wrote meanwhile, and journals nothing', async () => {
+    const { player: a } = await profile('p01', 'Zeke Marlow');
+    await addType(FEUD);
+    // The other creation commits after this acceptance found no request to do.
+    await db.execute(
+      sql.raw(`create function create_elsewhere() returns trigger language plpgsql as $$
+        begin
+          insert into backtest_requests (reference, player_id, kind, trigger, created_on, prompt_text, prompt_produced_at)
+            values ('REQ-2026-0900', '${a.id}', 'initial', 'manual_action', '${TODAY}', 'Another prompt.', now());
+          return new;
+        end $$`),
+    );
+    await db.execute(sql`create trigger create_elsewhere after insert or update on sequence_counters
+      for each row execute function create_elsewhere()`);
+
+    const accepted = await accept({ proposal: 'type', eventTypeId: FEUD, playerId: a.id });
+
+    const elsewhere = { id: firstId(accepted), reference: 'REQ-2026-0900', created: false };
+    const waited = { playerId: a.id, action: 'wait', request: elsewhere };
+    expect(accepted).toStrictEqual({ ok: true, value: [waited] });
+    expect(await requestOf(elsewhere.id)).toMatchObject({ playerId: a.id, kind: 'initial' });
+    expect([await requestsToDoCount(), await requestJournal()]).toStrictEqual([1, []]);
   });
 
   it("[BKT-05] [BKT-09] refuses a supplement whose player's first NBA game comes after the acceptance day, and leaves him out of an acceptance for all", async () => {
@@ -570,19 +574,19 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
   it('[BKT-05] [BKT-06] reads every proposal in seven queries, writing nothing, whatever the number of players', async () => {
     await profile('p01', 'Zeke Marlow');
     await addType(FEUD);
-    const forOne: Statement[] = [];
+    const forOne: string[] = [];
     recordStatements(db, forOne);
     await proposedSupplements(db);
     recordStatements(db, []);
     await profile('p02', 'Abel Quinto');
     await profile('p03', 'Milo Danvers');
-    const forThree: Statement[] = [];
+    const forThree: string[] = [];
     recordStatements(db, forThree);
 
     const proposals = await proposedSupplements(db);
 
     expect(proposals).toHaveLength(3);
     expect([forOne.length, forThree.length]).toStrictEqual([7, 7]);
-    expect(forThree.filter(({ query }) => !query.startsWith('select'))).toStrictEqual([]);
+    expect(forThree.filter((query) => !query.startsWith('select'))).toStrictEqual([]);
   });
 });

@@ -309,9 +309,11 @@ async function acceptOne(
     return planned;
   }
   const request = await insertRequest(tx, planned.value);
-  if (request.created) {
-    await record(tx, { messageKey: 'supplement_accepted', backtestRequestId: request.id });
+  if (!request.created) {
+    // Another transaction has just created his request to do, which is waited for.
+    return ok({ playerId, action: 'wait', request });
   }
+  await record(tx, { messageKey: 'supplement_accepted', backtestRequestId: request.id });
   return ok({ playerId, action: 'created', request });
 }
 
