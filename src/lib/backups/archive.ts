@@ -24,6 +24,16 @@ type ArchiveTable = Readonly<{
 /** What the manifest says of one exported table, once its file is written. */
 type TableEntry = Readonly<{ table: ArchiveTable; rows: number; sha256: string }>;
 
+/** The kind of a backup, a stored value of the register: `weekly`, `manual` or `before_update` (operations.md §1.6). */
+export type BackupKind = typeof database.backups.$inferSelect.kind;
+
+/** What the manifest is read from: the tables' entries, how many there must be, and the kind of a backup. */
+type ManifestSource = Readonly<{
+  entries: readonly TableEntry[];
+  expected: number;
+  backupKind: BackupKind | undefined;
+}>;
+
 const FORMAT = 'egoscope-export';
 const FORMAT_VERSION = '1.0';
 const README_FILE = 'readme.txt';
@@ -42,8 +52,8 @@ anyone who reads it reads everything you recorded. An event that you withdraw af
 stays in it; deleting your earlier exports is then up to you.
 
 It never holds the deployment configuration, the secrets, the account's password data, the
-sessions, the login failures, the drafts or the withdrawal ledger. The number of withdrawn events
-is in the manifest.
+sessions, the login failures, the drafts, the Telegram link codes or the withdrawal ledger. The
+number of withdrawn events is in the manifest.
 
 Files
 - readme.txt: this text.
@@ -54,8 +64,8 @@ Files
 - manifest.json, the last file: the format and its version, the export instant, the number of
   withdrawn events, then every table in loading order with its file, its number of rows, the
   SHA-256 of its file and its columns (name, type, whether it may be empty, the column it
-  references), and the last value each identity sequence has issued. An archive without it was
-  cut short.
+  references), the kind of a backup (weekly, manual or before_update) when the archive is one,
+  and the last value each identity sequence has issued. An archive without it was cut short.
 
 Loading order
 Each table comes after every table it references. The columns listed as second_pass_columns are
@@ -224,7 +234,7 @@ function manifestTable(entry: TableEntry) {
 async function manifest(
   tx: Transaction,
   exportedAt: EpochMs,
-  { entries, expected }: Readonly<{ entries: readonly TableEntry[]; expected: number }>,
+  { entries, expected, backupKind }: ManifestSource,
 ): Promise<ZipEntry> {
   if (entries.length !== expected) {
     throw new Error(
@@ -237,6 +247,7 @@ async function manifest(
     ['exported_at', new Date(exportedAt).toISOString()],
     ['withdrawn_event_count', await withdrawnEventCount(tx)],
     ['tables', entries.map((entry) => manifestTable(entry))],
+    ...(backupKind === undefined ? [] : [['backup_kind', backupKind] as const]),
     [
       'identity_sequences',
       await identitySequences(
@@ -273,12 +284,14 @@ function tableEntry(tx: Transaction, table: ArchiveTable, entries: TableEntry[])
  * table of the schema, those kept out of the archive excepted (CL-TRV-05, CL-DSN-08); and
  * last the manifest, which documents every table and column in loading order with the
  * second-pass columns, the withdrawn-events counter's value and, read after the tables,
- * the last value of each identity sequence (operations.md §5.1, CL-TRV-06).
+ * the last value of each identity sequence (operations.md §5.1, CL-TRV-06). The archive of
+ * a backup gives its `backupKind` in the manifest, before those sequences (§5.2, CL-TRV-04).
  * @yields {ZipEntry} The readme, each table's file, then the manifest.
  */
 export async function* archiveEntries(
   tx: Transaction,
   exportedAt: EpochMs,
+  backupKind?: BackupKind,
 ): AsyncGenerator<ZipEntry, void, undefined> {
   const entries: TableEntry[] = [];
   const tables = archivedTables();
@@ -286,5 +299,5 @@ export async function* archiveEntries(
   for (const table of tables) {
     yield tableEntry(tx, table, entries);
   }
-  yield await manifest(tx, exportedAt, { entries, expected: tables.length });
+  yield await manifest(tx, exportedAt, { entries, expected: tables.length, backupKind });
 }

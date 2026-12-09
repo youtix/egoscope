@@ -20,6 +20,7 @@ import { toEpochMs } from '@/lib/time';
 
 import { archiveEntries } from './archive';
 
+import type { BackupKind } from './archive';
 import type { ZipEntry } from './zip';
 import type { Database } from '@/lib/db';
 
@@ -36,6 +37,7 @@ const EXCLUDED = new Set([
   'withdrawal_fingerprints',
   'deleted_player_entries',
   'withdrawn_event_counter',
+  'telegram_link_codes',
 ]);
 
 // The manifest, its keys read in camel case (`camelCased`).
@@ -102,11 +104,14 @@ async function textOf(entry: ZipEntry): Promise<string> {
   return text + decoder.decode();
 }
 
-/** The entries of the archive of `db`, in order, each read to its end as text. */
-async function entriesOf(db: Database): Promise<readonly (readonly [string, string])[]> {
+/** The entries of the archive of `db`, a backup's of `backupKind` when given, in order, each read to its end as text. */
+async function entriesOf(
+  db: Database,
+  backupKind?: BackupKind,
+): Promise<readonly (readonly [string, string])[]> {
   return db.transaction(async (tx) => {
     const entries: (readonly [string, string])[] = [];
-    for await (const entry of archiveEntries(tx, EXPORTED_AT)) {
+    for await (const entry of archiveEntries(tx, EXPORTED_AT, backupKind)) {
       entries.push([entry.name, await textOf(entry)]);
     }
     return entries;
@@ -254,6 +259,17 @@ describe('the archive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(manifestSchema.parse(camelCased(raw)).withdrawnEventCount).toBe(0);
   });
 
+  it('[TRV-51] [CL-TRV-04] gives the kind of a backup in its manifest, the last key but one, as operations.md §5.2 says', async () => {
+    const raw = rawManifest(new Map(await entriesOf(db, 'before_update')));
+
+    expect(Object.keys(raw).slice(-3)).toStrictEqual([
+      'tables',
+      'backup_kind',
+      'identity_sequences',
+    ]);
+    expect(raw['backup_kind']).toBe('before_update');
+  });
+
   it('[TRV-52] lists every table in loading order, each after those it references, with its rows and the hash of its file', async () => {
     await profiledPlayer(db);
     const files = await filesOf(db);
@@ -322,5 +338,13 @@ describe('the archive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'An event that you withdraw after this export\nstays in it; deleting your earlier exports is then up to you.',
     );
     expect(readme).toContain('second_pass_columns');
+  });
+
+  it('[TRV-51] [TRV-56] names in its readme what it never holds, the Telegram link codes included', async () => {
+    const files = await filesOf(db);
+
+    expect(files.get('readme.txt')).toContain(
+      "It never holds the deployment configuration, the secrets, the account's password data, the\nsessions, the login failures, the drafts, the Telegram link codes or the withdrawal ledger.",
+    );
   });
 });
