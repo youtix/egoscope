@@ -18,6 +18,7 @@ import {
   followedPlayers,
   teams,
 } from '@/lib/db';
+import { paths } from '@/lib/navigation';
 import { err, ok } from '@/lib/result';
 
 import { hasProfileChanged, relatedSheetsOf, subjectNoticesOf } from './sheet-context';
@@ -31,6 +32,7 @@ import type { AlertSheetCaveatRow, AlertSheetSectionRow, AlertSheetUpdateRow } f
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
+import type { Route } from 'next';
 
 /** A connection or the caller's transaction, to read through. */
 type Reader = Database | Transaction;
@@ -38,8 +40,8 @@ type Reader = Database | Transaction;
 /**
  * A section of a sheet (ALE-05, ALE-19, ALE-20, ALE-31): its kind, type and date, its
  * profile state with the frozen profile and trend, its notices, whether its profile has
- * changed since issue — the link then goes to the player's profile of its type —, and
- * its events in the order they joined it.
+ * changed since issue with the link to the player's current profile of its type, and its
+ * events in the order they joined it.
  */
 export type SheetSection = Readonly<{
   id: number;
@@ -54,6 +56,7 @@ export type SheetSection = Readonly<{
   profile: SheetSnapshot | null;
   trend: SheetSnapshot | null;
   profileChangedSinceIssue: boolean;
+  currentProfileLink: Route<`/players/${string}/profiles/${string}`>;
   events: readonly SheetEventBlock[];
 }>;
 
@@ -172,6 +175,7 @@ async function sectionsOf(
         markedAt: section.profileChangedSinceIssueAt,
         profile,
       }),
+      currentProfileLink: paths.profile(sheet.playerId, section.eventTypeId),
       events: sheetEvents.filter((event) => event.sectionId === section.id),
     })),
   );

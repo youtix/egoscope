@@ -276,14 +276,10 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
     const section = await insertSheetSection(db, { alertSheetId: number });
     const first = await insertDetectedEvent(db, { playerId, overrides: { caseId } });
     const second = await insertDetectedEvent(db, { playerId, overrides: { caseId } });
+    // Two events without a case: each shows its own outcome.
     const alone = await insertDetectedEvent(db, { playerId });
-    const outcomes: Awaited<ReturnType<typeof insertSheetOutcome>>[] = [];
-    for (const event of [second, first, alone]) {
-      const placed = await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
-      outcomes.push(
-        await insertSheetOutcome(db, { sheetEventId: placed.id, overrides: { recordedAt: at(5) } }),
-      );
-    }
+    const alsoAlone = await insertDetectedEvent(db, { playerId });
+    // Another sheet's event, written first, so that no outcome shares its sheet event's id.
     const { id: otherSheet } = await insertAlertSheet(db, { playerId });
     const otherSection = await insertSheetSection(db, { alertSheetId: otherSheet });
     const elsewhere = await insertDetectedEvent(db, { playerId });
@@ -291,6 +287,16 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
       sectionId: otherSection.id,
       playerEventId: elsewhere.id,
     });
+    const outcomes: Awaited<ReturnType<typeof insertSheetOutcome>>[] = [];
+    for (const event of [second, first, alone, alsoAlone]) {
+      const placed = await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
+      const outcome = await insertSheetOutcome(db, {
+        sheetEventId: placed.id,
+        overrides: { recordedAt: at(5) },
+      });
+      expect(outcome.id).not.toBe(placed.id);
+      outcomes.push(outcome);
+    }
     await insertSheetOutcome(db, { sheetEventId: placedElsewhere.id });
     const after = await insertSheetSnapshot(db, {
       owner: { outcomeId: outcomes[1]?.id ?? 0 },
@@ -334,12 +340,19 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
           gapStatus: 'final',
         },
       },
-      { eventId: alone.id, caseId: null, recordedAt: ms(5), profileAfter: null, currentCase: null },
+      ...[alone, alsoAlone].map((event) => ({
+        eventId: event.id,
+        caseId: null,
+        recordedAt: ms(5),
+        profileAfter: null,
+        currentCase: null,
+      })),
     ]);
     expect(detail?.updates.map((update) => [update.kind, update.playerEventId])).toStrictEqual([
       ['outcome_recorded', second.id],
       ['outcome_recorded', first.id],
       ['outcome_recorded', alone.id],
+      ['outcome_recorded', alsoAlone.id],
     ]);
   });
 });

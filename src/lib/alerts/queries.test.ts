@@ -1,5 +1,8 @@
+import assert from 'node:assert/strict';
+
+import { PGlite } from '@electric-sql/pglite';
 import { asc, eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import * as alerts from '@/lib/alerts';
 import { cases, createTestDatabase, games, teams, trackedCases } from '@/lib/db';
@@ -33,6 +36,9 @@ const BASELINE_MEAN = 12.4;
 const BASELINE_DEVIATION = 4.125;
 const BASELINE_GAMES = 9;
 const CASE_LEAD_HOURS = 48;
+// A few sheets of each state, then ten times as many, read with as many statements.
+const FEW_SHEETS = 3;
+const MANY_SHEETS = 30;
 
 /** An instant `hours` after AT, as a column takes it. */
 const at = (hours: number): Date => new Date(AT + hours * HOUR_MS);
@@ -43,6 +49,17 @@ const instantAt = (hours: number) => toEpochMs(AT + hours * HOUR_MS);
 /** The numbers of the lines, in their order. */
 const numbers = (lines: readonly Readonly<{ number: number }>[]) =>
   lines.map((line) => line.number);
+
+/** Counts the statements that `db` sends from now on. */
+function statementCounter(db: Database): () => number {
+  const client: unknown = Reflect.get(db, '$client');
+  assert.ok(client instanceof PGlite);
+  const query = vi.spyOn(client, 'query');
+  onTestFinished(() => {
+    query.mockRestore();
+  });
+  return () => query.mock.calls.length;
+}
 
 /** The games of `rows` that start after the one before them, so that no two share a tip-off. */
 const distinctStarts = (rows: readonly Readonly<{ id: number; start: Date }>[]) =>
@@ -241,12 +258,15 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const onCase = await insertDetectedEvent(db, { playerId: p01, overrides: { caseId } });
     const sameCase = await insertDetectedEvent(db, { playerId: p01, overrides: { caseId } });
     const withoutCase = await insertDetectedEvent(db, { playerId: p01 });
+    const alsoWithoutCase = await insertDetectedEvent(db, { playerId: p01 });
     const onOpen = await insertDetectedEvent(db, { playerId: p02 });
-    // The later event of the case is placed and its outcome recorded first: the earliest event wins.
+    // The later event of the case is placed and its outcome recorded first: the earliest event
+    // wins. Each of the two events without a case keeps its own outcome.
     const placements = [
       [sameCase.id, closedSection.id],
       [onCase.id, closedSection.id],
       [withoutCase.id, closedSection.id],
+      [alsoWithoutCase.id, closedSection.id],
       [onOpen.id, openSection.id],
     ] as const;
     for (const [playerEventId, sectionId] of placements) {
@@ -271,7 +291,13 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
               gapStatus: 'final',
               category: 'refuted',
             },
-            { eventId: withoutCase.id, caseId: null, gap: null, gapStatus: null, category: null },
+            ...[withoutCase, alsoWithoutCase].map((event) => ({
+              eventId: event.id,
+              caseId: null,
+              gap: null,
+              gapStatus: null,
+              category: null,
+            })),
           ],
         ],
       ],
@@ -378,6 +404,33 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expectedGame: null,
       eventTypes: [{ id: 'media-storm' }],
     });
+  });
+
+  it('sends as many statements for thirty open and thirty closed sheets as for three of each, in the history and the open sheets', async () => {
+    const [gameId = 0] = gameIds;
+    const addSheets = async (count: number) => {
+      for (let index = 0; index < count; index += 1) {
+        await sheet({ playerId: p01, gameId });
+        await sheet({ playerId: p02, status: 'closed' });
+      }
+    };
+    await addSheets(FEW_SHEETS);
+    const statements = statementCounter(db);
+    const countOf = async (read: () => Promise<unknown>) => {
+      const before = statements();
+      await read();
+      return statements() - before;
+    };
+    const forFew = [await countOf(async () => list(db)), await countOf(async () => openSheets(db))];
+    await addSheets(MANY_SHEETS - FEW_SHEETS);
+
+    const forMany = [
+      await countOf(async () => list(db)),
+      await countOf(async () => openSheets(db)),
+    ];
+
+    expect(forFew.every((count) => count > 0)).toBe(true);
+    expect(forMany).toStrictEqual(forFew);
   });
 
   it('[ALE-24] [ALE-28] lists the late sheets whatever their state, the most recently produced first', async () => {

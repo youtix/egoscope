@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  alertSheets,
   alertSheetSnapshots,
   createTestDatabase,
   followedPlayers,
@@ -31,6 +32,14 @@ const AT = toEpochMs(Date.UTC(2026, 10, 20, 12, 0));
 const TRADE_REQUEST = 'trade-request';
 const WITHDRAWN_TYPE = 'withdrawn-rumor';
 const UNCOMPARED_THRESHOLD = 99;
+// The worked example of CA-ALE-14: a sheet produced with +0.62 on 7 cases, then an import
+// that brings the profile to +0.40 on 9 cases.
+const ISSUED_MEAN_GAP = 0.62;
+const ISSUED_VALID_CASES = 7;
+const IMPORTED_MEAN_GAP = 0.4;
+const IMPORTED_VALID_CASES = 9;
+// A dispersion of the gaps, which the example leaves out, for the range around the mean.
+const GAP_DISPERSION = 0.2;
 
 describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -58,17 +67,8 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     return found.value;
   }
 
-  /**
-   * The first player's current default-view media storm, with no case and a possible
-   * increase, as a frozen snapshot would copy it: the threshold, which the sheet does not
-   * compare, set apart.
-   */
-  async function currentFigures() {
-    await insertProfile(db, { playerId: p01 });
-    await db
-      .update(sensitivityProfiles)
-      .set({ verdictLevel: 'possible', verdictDirection: 'increase' })
-      .where(eq(sensitivityProfiles.playerId, p01));
+  /** The figures of the first player's current default-view media storm, as a frozen snapshot would copy them. */
+  async function figuresOfCurrentProfile() {
     const current = await getProfile(db, { playerId: p01, eventTypeId: 'media-storm' });
     if (current === null) {
       throw new Error('the profile written is not found');
@@ -88,6 +88,45 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       fragile: isFragile,
       validCaseThreshold: UNCOMPARED_THRESHOLD,
     } satisfies Partial<AlertSheetSnapshotRow>;
+  }
+
+  /**
+   * The first player's current default-view media storm, with no case and a possible
+   * increase, as a frozen snapshot would copy it: the threshold, which the sheet does not
+   * compare, set apart.
+   */
+  async function currentFigures() {
+    await insertProfile(db, { playerId: p01 });
+    await db
+      .update(sensitivityProfiles)
+      .set({ verdictLevel: 'possible', verdictDirection: 'increase' })
+      .where(eq(sensitivityProfiles.playerId, p01));
+    return figuresOfCurrentProfile();
+  }
+
+  /**
+   * Brings the first player's current media storm to `validCount` valid historical cases
+   * of mean gap `meanGap`, as an import does: no other case, no grouped event.
+   */
+  async function importBringsProfileTo(validCount: number, meanGap: number) {
+    await db
+      .update(sensitivityProfiles)
+      .set({
+        eventCount: validCount,
+        caseCount: validCount,
+        groupedEventCount: 0,
+        awaitingCount: 0,
+        validCount,
+        excludedCount: 0,
+        notMeasurableCount: 0,
+        historicalValidCount: validCount,
+        trackedValidCount: 0,
+        meanGap,
+        gapDispersion: GAP_DISPERSION,
+        rangeLow: meanGap - GAP_DISPERSION,
+        rangeHigh: meanGap + GAP_DISPERSION,
+      })
+      .where(eq(sensitivityProfiles.playerId, p01));
   }
 
   /** The sheets related to the sheet. */
@@ -139,6 +178,12 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await sheetOn(p02, shared);
     const unknown = await sheetOn(p01, null);
     await sheetOn(p01, null);
+    // The lower-numbered sheet moved to the other player and back: each move changes an
+    // indexed column, so its row goes to the end of the table and of its index, and only the
+    // order by number keeps it first.
+    for (const playerId of [p02, p01]) {
+      await db.update(alertSheets).set({ playerId }).where(eq(alertSheets.id, canceled));
+    }
 
     await expect(relatedOf(own)).resolves.toStrictEqual([
       { number: canceled, status: 'canceled', cancellationReason: 'all_events_dismissed' },
@@ -230,5 +275,46 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     expect(unchanged).toStrictEqual([false, true]);
     expect(changes).toStrictEqual(patches.map(() => [true, true]));
     await expect(changedOf({ meanGap: 0.9 })).resolves.toStrictEqual([false, true]);
+  });
+
+  it('[CA-ALE-14] [ALE-19] still shows +0.62 on 7 cases after an import brings the profile to +0.40 on 9, signals the change and links to the current profile', async () => {
+    const number = await sheetOn(p01, null);
+    const initial = await insertSheetSection(db, { alertSheetId: number });
+    await currentFigures();
+    await importBringsProfileTo(ISSUED_VALID_CASES, ISSUED_MEAN_GAP);
+    await insertSheetSnapshot(db, {
+      owner: { sectionId: initial.id },
+      overrides: await figuresOfCurrentProfile(),
+    });
+    const sectionOf = async () => {
+      const detail = await detailOf(number);
+      const [section] = detail.sections;
+      return {
+        meanGap: section?.profile?.meanGap,
+        validCount: section?.profile?.validCount,
+        profileChangedSinceIssue: section?.profileChangedSinceIssue,
+        currentProfileLink: section?.currentProfileLink,
+      };
+    };
+    const atIssue = await sectionOf();
+    await importBringsProfileTo(IMPORTED_VALID_CASES, IMPORTED_MEAN_GAP);
+    const current = await getProfile(db, { playerId: p01, eventTypeId: 'media-storm' });
+
+    expect([current?.values.gaps.meanGap, current?.values.tally.validCount]).toStrictEqual([
+      IMPORTED_MEAN_GAP,
+      IMPORTED_VALID_CASES,
+    ]);
+    expect(atIssue).toStrictEqual({
+      meanGap: ISSUED_MEAN_GAP,
+      validCount: ISSUED_VALID_CASES,
+      profileChangedSinceIssue: false,
+      currentProfileLink: `/players/${p01}/profiles/media-storm`,
+    });
+    await expect(sectionOf()).resolves.toStrictEqual({
+      meanGap: ISSUED_MEAN_GAP,
+      validCount: ISSUED_VALID_CASES,
+      profileChangedSinceIssue: true,
+      currentProfileLink: `/players/${p01}/profiles/media-storm`,
+    });
   });
 });

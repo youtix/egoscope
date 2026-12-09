@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { alertSheets, createTestDatabase, games, teams } from '@/lib/db';
+import { alertSheetCaveats, alertSheets, createTestDatabase, games, teams } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
@@ -193,6 +193,7 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
           detail: { spread: 'wide' },
         },
         profileChangedSinceIssue: false,
+        currentProfileLink: `/players/${playerId}/profiles/media-storm`,
         events: [],
       },
       {
@@ -208,6 +209,7 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         profile: null,
         trend: null,
         profileChangedSinceIssue: false,
+        currentProfileLink: `/players/${playerId}/profiles/${TRADE_REQUEST}`,
         events: [],
       },
     ]);
@@ -259,6 +261,16 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     await insertExpectedGame(db, { alertSheetId: otherSheet, gameId: current });
     await insertSheetCaveat(db, { alertSheetId: otherSheet });
     await insertSheetUpdate(db, { alertSheetId: otherSheet });
+    // The first caveat moved to a spare sheet and back: each move changes an indexed column,
+    // so its row goes to the end of the table and of its index, and only the order by id
+    // keeps it first.
+    const { id: spare } = await insertAlertSheet(db, { playerId });
+    for (const alertSheetId of [spare, number]) {
+      await db
+        .update(alertSheetCaveats)
+        .set({ alertSheetId })
+        .where(eq(alertSheetCaveats.id, small.id));
+    }
 
     const found = await get(db, number);
 
