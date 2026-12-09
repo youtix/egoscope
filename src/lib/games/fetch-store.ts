@@ -5,21 +5,19 @@
 import { and, eq, lte, TransactionRollbackError } from 'drizzle-orm';
 
 import { fetchQueueItems } from '@/lib/db';
-import { getParams } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
-import { consolidate, markUnavailable } from './completeness';
 import { callHooks } from './fetch-changes';
+import { derive } from './fetch-derive';
 import { ingestAnswer } from './fetch-ingest';
 import { isMappedSince } from './fetch-read';
-import { refreshIndicators } from './indicators';
 import { recordRecovery } from './outage';
 
 import type { StoreRefusal } from './fetch-ingest';
 import type { FetchQueueContext, LeasedUnit } from './fetch-lease';
 import type { UnitAnswer } from './fetch-read';
-import type { CasesChange, FetchQueueHooks } from './types';
+import type { FetchQueueHooks } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { Err, Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
@@ -94,25 +92,6 @@ export async function finishUnit(tx: Transaction, { unit, readAt }: Finishing): 
     })
     .where(eq(fetchQueueItems.id, unit.id));
   return { kind: 'kept', nextAttemptAt };
-}
-
-/**
- * The derivations that every stored answer calls for, games, lines, a directory or the
- * player file (STA-33, STA-35, STA-46, STA-47, CL-STA-12): the games past the correction
- * window consolidated, the sheets still missing marked unavailable, and every followed
- * player's indicators refreshed, his first NBA game and his stints included; gives the
- * cases they changed (CL-SEN-17).
- */
-async function derive(tx: Transaction, ctx: FetchQueueContext): Promise<readonly CasesChange[]> {
-  const params = await getParams(tx);
-  const context = { now: now(), timeZone: params.get('display.timeZone') };
-  const consolidated = await consolidate(tx, context);
-  const unavailable = await markUnavailable(tx, context);
-  await refreshIndicators(tx, {
-    now: context.now,
-    firstCoveredSeason: ctx.source.firstCoveredSeason(),
-  });
-  return [...(consolidated ?? []), ...(unavailable === null ? [] : [unavailable])];
 }
 
 /**

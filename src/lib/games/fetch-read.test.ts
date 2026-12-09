@@ -9,6 +9,8 @@ import {
   statsSourceVersions,
   taskRuns,
 } from '@/lib/db';
+import { setParam } from '@/lib/params';
+import { withQuota } from '@/lib/quotas';
 import { ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/testing';
@@ -40,6 +42,10 @@ const RUNNING = {
   startedAt: new Date(NOW),
   passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
 } as const;
+const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 26));
+const FAR = toEpochMs(NOW + 3 * DAY);
+// The wake plan a pass left: only the purge is due, three days later.
+const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: FAR }], probes: [] } as const;
 const SOURCE = 'sportsdataverse_espn';
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
@@ -91,12 +97,12 @@ function recorded(fake: StatsSource, calls: Call[]): StatsSource {
 /** What a call asked, without its context. */
 const asked = ({ operation, request }: Call) => ({ operation, ...request });
 
-/** The fetch queue, over a fresh fake of the runtime cache. */
+/** The fetch queue and the wake plan, over a fresh fake of the runtime cache. */
 async function load() {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_fetch_read');
-  return import('./fetch-queue');
+  return { queue: await import('./fetch-queue'), wakePlan: await import('@/lib/wake-plan') };
 }
 
 describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -104,14 +110,15 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   let clock: ReturnType<typeof fixedClock>;
   let fake: FakeStatsSource;
   let calls: Call[];
-  let queue: Awaited<ReturnType<typeof load>>;
+  let queue: Awaited<ReturnType<typeof load>>['queue'];
+  let wakePlan: Awaited<ReturnType<typeof load>>['wakePlan'];
   let taskRunId: number;
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
     clock = fixedClock(NOW);
     onTestFinished(installFakeClock(clock));
-    queue = await load();
+    ({ queue, wakePlan } = await load());
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
@@ -124,17 +131,18 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     taskRunId = runs[0]?.id ?? 0;
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  const run = async (source: StatsSource = recorded(fake, calls)) =>
+  const run = async (
+    source: StatsSource = recorded(fake, calls),
+    deadline = toEpochMs(clock.now() + DAY),
+  ) =>
     queue.processFetchQueue(
-      {
-        db,
-        source,
-        deadline: toEpochMs(clock.now() + DAY),
-        signal: new AbortController().signal,
-        taskRunId,
-      },
+      { db, source, deadline, signal: new AbortController().signal, taskRunId },
       QUIET,
     );
+  const planEntries = async () => {
+    const reading = await wakePlan.readPlan(clock.now());
+    return reading.ok ? reading.plan.entries : reading.error;
+  };
   const games = async (season: string, isManualRefetch = false) =>
     queue.enqueue(db, { kind: 'season_games', season, isManualRefetch, priority: 2 });
   const lastSeasonBoxScores = async () =>
@@ -201,7 +209,7 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await expect(units()).resolves.toStrictEqual([]);
   });
 
-  it('[STA-42] reads the box scores and the player file in full once a player is confirmed again after their versions were read, the files unchanged', async () => {
+  it('[STA-42] reads the box scores and the player file in full once a player is confirmed again after their versions were read, the files unchanged, and the schedule and the directory with their versions', async () => {
     await insertPlayer(db, { source: 'p01' });
     await insertPlayer(db, { source: 'p02' });
     await games('2025-26');
@@ -214,7 +222,15 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       return confirmMapping(tx, { playerId: P02, sourcePlayerRef: 'p02' });
     });
     calls.length = 0;
+    await games('2025-26');
     await lastSeasonBoxScores();
+    // Read before the box scores, which would read the directory again first.
+    await queue.enqueue(db, {
+      kind: 'season_players',
+      season: '2025-26',
+      isManualRefetch: false,
+      priority: 2,
+    });
     await records();
     await run();
     const again = calls
@@ -227,6 +243,8 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
     expect(confirmed.ok).toBe(true);
     expect(again).toStrictEqual([
+      ['games', 'season_games 2025-26 r1'],
+      ['directory', 'season_players 2025-26 r1'],
       ['box_scores', null],
       ['directory', null],
       ['records', null],
@@ -415,6 +433,95 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       ok({ processed: 2, drained: true }),
     );
     expect(asks).toBe(2);
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-30] [CL-STA-27] pulls the wake plan to a player-file unit left with no player to ask, kept for a player mapped while it was read', async () => {
+    await followUnlisted();
+    await records();
+    await wakePlan.writePlan(PLAN);
+    const mappedMeanwhile: StatsSource = {
+      ...fake,
+      getPlayerRecords: async (ctx, request) => {
+        clock.advance(MINUTE);
+        await insertPlayer(db, { source: 'p01' });
+        return fake.getPlayerRecords(ctx, request);
+      },
+    };
+
+    await expect(run(mappedMeanwhile, toEpochMs(NOW + MINUTE))).resolves.toStrictEqual(
+      ok({ processed: 1, drained: false }),
+    );
+    await expect(units()).resolves.toMatchObject([
+      { kind: 'player_records', nextAttemptAt: new Date(NOW + MINUTE), leaseExpiresAt: null },
+    ]);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NOW + MINUTE },
+    ]);
+  });
+
+  /**
+   * Sets the day's quota of the source at 20 requests, then uses 18, all but the reserve of two
+   * (STA-39): a level-2 unit takes one, and a level-3 unit that took the other would be read.
+   */
+  const hasUsedAllButTheReserve = async () => {
+    const entered = await db.transaction(async (tx) =>
+      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 20, expectedVersion: 0 }),
+    );
+    const call = { deadline: FAR, signal: new AbortController().signal };
+    for (let used = 0; used < 18; used += 1) {
+      await withQuota(
+        db,
+        { service: 'statsSource', estimate: { requests: 1 }, priority: false },
+        async () => fake.getSeasonGames(call, { season: '2024-25', knownVersion: null }),
+      );
+    }
+    // Level 3, the first one past the reserve.
+    await queue.enqueue(db, {
+      kind: 'season_players',
+      season: '2024-25',
+      isManualRefetch: false,
+      priority: 3,
+    });
+    await games('2026-27');
+    await wakePlan.writePlan(PLAN);
+    return entered.ok;
+  };
+
+  it('[STA-39] [CA-STA-13] keeps the reserve of the quota for levels 1 and 2, a unit of another level deferred to its renewal', async () => {
+    const isEntered = await hasUsedAllButTheReserve();
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect([
+      isEntered,
+      ...calls.map(({ operation, request }) => `${operation} ${request.season}`),
+    ]).toStrictEqual([true, 'games 2026-27']);
+    await expect(units()).resolves.toMatchObject([
+      {
+        kind: 'season_players',
+        waitReason: 'quota',
+        nextAttemptAt: new Date(NEXT_UTC_DAY),
+        leaseExpiresAt: null,
+      },
+    ]);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NEXT_UTC_DAY },
+    ]);
+  });
+
+  it('[STA-39] [CA-STA-13] reads a unit deferred for quota once the quota renews, never losing it', async () => {
+    await hasUsedAllButTheReserve();
+    await run();
+    clock.advance(NEXT_UTC_DAY - NOW + MINUTE);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect(calls.map((call) => asked(call)).at(-1)).toStrictEqual({
+      operation: 'directory',
+      season: '2024-25',
+      knownVersion: null,
+    });
     await expect(units()).resolves.toStrictEqual([]);
   });
 });

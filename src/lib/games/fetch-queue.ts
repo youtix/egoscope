@@ -3,7 +3,8 @@
 // every read conditional on the stored version (STA-42), and each unit resumable by the
 // next run once its lease lapses (TRV-30). Its parts sit beside it: fetch-lease.ts leases
 // the units, fetch-read.ts reads one, and fetch-store.ts stores its answer in one
-// transaction with the hooks its changes call for (fetch-ingest.ts, fetch-changes.ts);
+// transaction with the derivations and hooks its changes call for (fetch-ingest.ts,
+// fetch-derive.ts, fetch-changes.ts);
 // outage.ts settles the setbacks.
 import { asc, inArray, sql } from 'drizzle-orm';
 

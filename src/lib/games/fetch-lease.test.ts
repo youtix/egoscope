@@ -5,7 +5,7 @@ import { createTestDatabase, fetchQueueItems } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { leaseNext } from './fetch-lease';
+import { deleteUnit, leaseNext } from './fetch-lease';
 
 import type { Database } from '@/lib/db';
 
@@ -90,6 +90,45 @@ describe('the leases of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS },
     await expect(
       firstOf([{ ...due('season_box_scores', CURRENT, 5), ...notDue }, records]),
     ).resolves.toBe('player_records -');
+  });
+
+  it('[TRV-30] leases no unit before its next attempt', async () => {
+    const notDue = { nextAttemptAt: new Date(NOW + MINUTE) };
+
+    await expect(
+      leased([{ ...due('season_games', CURRENT, 1), ...notDue }]),
+    ).resolves.toBeUndefined();
+    await expect(leased([], toEpochMs(NOW + MINUTE))).resolves.toBe(`season_games ${CURRENT}`);
+  });
+
+  it('[STA-40] leases, of two units alike in level, season and kind, the one enqueued first', async () => {
+    const refetch = { ...due('season_box_scores', CURRENT, 3), isManualRefetch: true };
+    const regular = due('season_box_scores', CURRENT, 3);
+    const leasedRefetch = async (units: readonly Unit[]) => {
+      await db.delete(fetchQueueItems).where(isNotNull(fetchQueueItems.id));
+      await db.insert(fetchQueueItems).values([...units]);
+      const unit = await leaseNext(db, NOW, CURRENT);
+      return unit?.isManualRefetch;
+    };
+
+    await expect(leasedRefetch([refetch, regular])).resolves.toBe(true);
+    await expect(leasedRefetch([regular, refetch])).resolves.toBe(false);
+  });
+
+  it('[CL-STA-22] [TRV-29] deletes the unit it is given, and no other', async () => {
+    const rows = await db
+      .insert(fetchQueueItems)
+      .values([due('season_games', '2023-24', 5), due('season_games', '2025-26', 4)])
+      .returning();
+
+    await db.transaction(async (tx) => {
+      for (const unit of rows.slice(0, 1)) {
+        await deleteUnit(tx, { ...unit, kind: 'season_games' });
+      }
+    });
+    await expect(
+      db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id)),
+    ).resolves.toStrictEqual(rows.slice(1));
   });
 
   it('[STA-40] leaves the publication probe unleased, whatever its level, and leases the unit after it', async () => {

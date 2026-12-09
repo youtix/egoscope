@@ -8,8 +8,6 @@ import {
   statsSourceVersions,
   taskRuns,
 } from '@/lib/db';
-import { setParam } from '@/lib/params';
-import { withQuota } from '@/lib/quotas';
 import { err, ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer } from '@/lib/testing';
@@ -38,7 +36,8 @@ const RUNNING = {
   startedAt: new Date(NOW),
   passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
 } as const;
-const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 26));
+// Between the seasons, before the first games of 2026-27 on 20 October.
+const BETWEEN_SEASONS = toEpochMs(Date.UTC(2026, 9, 1, 9));
 const FAR = toEpochMs(NOW + 3 * DAY);
 // The wake plan a pass left: only the purge is due, three days later.
 const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: FAR }], probes: [] } as const;
@@ -336,65 +335,6 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(units()).resolves.toMatchObject([{ kind: 'publication_probe' }]);
   });
 
-  /**
-   * Sets the day's quota of the source at 20 requests, then uses 18, all but the reserve of two
-   * (STA-39): a level-2 unit takes one, and a level-3 unit that took the other would be read.
-   */
-  const hasUsedAllButTheReserve = async () => {
-    const entered = await db.transaction(async (tx) =>
-      setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 20, expectedVersion: 0 }),
-    );
-    const call = { deadline: FAR, signal: new AbortController().signal };
-    for (let used = 0; used < 18; used += 1) {
-      await withQuota(
-        db,
-        { service: 'statsSource', estimate: { requests: 1 }, priority: false },
-        async () => fake.getSeasonGames(call, { season: '2024-25', knownVersion: null }),
-      );
-    }
-    // Level 3, the first one past the reserve.
-    await directory('2024-25', 3);
-    await games('2026-27', 2);
-    await loaded.wakePlan.writePlan(PLAN);
-    return entered.ok;
-  };
-
-  it('[STA-39] [CA-STA-13] keeps the reserve of the quota for levels 1 and 2, a unit of another level deferred to its renewal', async () => {
-    const isEntered = await hasUsedAllButTheReserve();
-
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
-    expect([
-      isEntered,
-      ...calls.map(({ operation, season }) => `${operation} ${season}`),
-    ]).toStrictEqual([true, 'games 2026-27']);
-    await expect(rows()).resolves.toMatchObject([
-      {
-        kind: 'season_players',
-        waitReason: 'quota',
-        nextAttemptAt: new Date(NEXT_UTC_DAY),
-        leaseExpiresAt: null,
-      },
-    ]);
-    await expect(planEntries()).resolves.toStrictEqual([
-      { task: 'purge', dueAt: FAR },
-      { task: 'statistics-fetch', dueAt: NEXT_UTC_DAY },
-    ]);
-  });
-
-  it('[STA-39] [CA-STA-13] reads a unit deferred for quota once the quota renews, never losing it', async () => {
-    await hasUsedAllButTheReserve();
-    await run();
-    clock.advance(NEXT_UTC_DAY - NOW + MINUTE);
-
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
-    expect(calls.at(-1)).toStrictEqual({
-      operation: 'directory',
-      season: '2024-25',
-      knownVersion: null,
-    });
-    await expect(units()).resolves.toStrictEqual([]);
-  });
-
   it('[STA-36] [CL-STA-15] makes a unit that met an outage wait an hour, pulls the wake plan to it, then reads it', async () => {
     fake.inject({ kind: 'outage', times: 1 });
     await games('2026-27', 2);
@@ -444,33 +384,95 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await games('2025-26', 3);
     const stopped = new AbortController();
     stopped.abort();
+    // A run that read in spite of its signal would end at once, past its deadline.
+    const source = recorded(fake, calls);
+    const pastTheDeadline: StatsSource = {
+      ...source,
+      getSeasonGames: async (ctx, request) => {
+        clock.advance(2 * DAY);
+        return source.getSeasonGames(ctx, request);
+      },
+    };
 
     await expect(run({ deadline: NOW })).resolves.toStrictEqual(
       ok({ processed: 0, drained: false }),
     );
-    await expect(run({ signal: stopped.signal })).resolves.toStrictEqual(
-      ok({ processed: 0, drained: false }),
-    );
+    await expect(
+      loaded.queue.processFetchQueue(
+        { ...context({ signal: stopped.signal }), source: pastTheDeadline },
+        QUIET,
+      ),
+    ).resolves.toStrictEqual(ok({ processed: 0, drained: false }));
     expect(calls).toStrictEqual([]);
     await expect(rows()).resolves.toMatchObject([
       { season: '2025-26', leaseExpiresAt: null, nextAttemptAt: new Date(NOW) },
     ]);
   });
 
-  it('[CL-STA-15] [CL-STA-30] stops a current-season file that the source published once and no longer answers, before any due date', async () => {
-    fake.inject({ kind: 'not_published', resource: 'season_players', season: '2026-27' });
-    await db.insert(statsSourceVersions).values({
+  it("[CL-STA-15] [CL-STA-30] stops a current-season file that the source published once and no longer answers, before any due date, and takes a past season's as data", async () => {
+    const publishedOnce = (season: Season) => ({
       statsSource: SOURCE,
-      resource: 'season_players',
-      season: '2026-27',
-      version: 'season_players 2026-27 r1',
+      resource: 'season_players' as const,
+      season,
+      version: `season_players ${season} r1`,
       fetchedAt: new Date(NOW - DAY),
     });
+    fake.inject({ kind: 'not_published', resource: 'season_players', season: '2026-27' });
+    fake.inject({ kind: 'not_published', resource: 'season_players', season: '2024-25' });
+    await db
+      .insert(statsSourceVersions)
+      .values([publishedOnce('2026-27'), publishedOnce('2024-25')]);
     await directory('2026-27', 3);
+    await directory('2024-25', 3);
 
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
     await expect(rows()).resolves.toMatchObject([
       { kind: 'season_players', season: '2026-27', schemaChangedAt: new Date(NOW) },
+    ]);
+  });
+
+  it('[CL-STA-30] judges a missing file of the coming season by the first game day of that season, not of an earlier one', async () => {
+    // Between seasons: the coming season, whose first games are on 20 October, is the current one.
+    clock.advance(BETWEEN_SEASONS - NOW);
+    fake.inject({ kind: 'not_published', resource: 'season_box_scores', season: '2026-27' });
+    await games('2025-26', 2);
+    await games('2026-27', 2);
+    await boxScores('2026-27', 3);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 3, drained: true }));
+    expect(calls.at(-1)).toStrictEqual({
+      operation: 'box_scores',
+      season: '2026-27',
+      knownVersion: null,
+    });
+    await expect(rows()).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-30] [STA-42] pulls the wake plan to a unit kept for a player mapped while it was read, the run over right after', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games('2025-26', 2);
+    await run();
+    await boxScores('2025-26', 3);
+    await loaded.wakePlan.writePlan(PLAN);
+    const mappedMeanwhile: StatsSource = {
+      ...fake,
+      getSeasonBoxScores: async (ctx, request) => {
+        clock.advance(MINUTE);
+        await insertPlayer(db, { source: 'p02' });
+        return fake.getSeasonBoxScores(ctx, request);
+      },
+    };
+    const budget = { ...context({ deadline: toEpochMs(NOW + MINUTE) }), source: mappedMeanwhile };
+
+    await expect(loaded.queue.processFetchQueue(budget, QUIET)).resolves.toStrictEqual(
+      ok({ processed: 1, drained: false }),
+    );
+    await expect(rows()).resolves.toMatchObject([
+      { kind: 'season_box_scores', nextAttemptAt: new Date(NOW + MINUTE), leaseExpiresAt: null },
+    ]);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NOW + MINUTE },
     ]);
   });
 

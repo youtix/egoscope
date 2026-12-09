@@ -43,7 +43,6 @@ const SOURCE = 'sportsdataverse_espn';
 const LAST_SEASON = '2025-26';
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
-const P03 = leaguePlayerId('p03');
 const HOOK_REFUSAL = 'the hook refused the unit';
 
 /** One call of a hook, with what it was given. */
@@ -138,8 +137,6 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
       isManualRefetch: false,
       priority: 3,
     });
-  const records = async () =>
-    queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 3 });
   const units = async () => db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id));
   const gameIdsOf = async (season: Season) => {
     const rows = await db
@@ -158,16 +155,6 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     hooksCalled('cases').flatMap((call) =>
       call.hook === 'cases' ? call.changes.filter((change) => change.cause === 'new_cases') : [],
     );
-  /** p01's first NBA game as his indicators give it, and when they were computed. */
-  const indicatorsOfP01 = async () =>
-    db
-      .select({
-        id: playerIndicators.firstNbaGameId,
-        on: playerIndicators.firstNbaGameOn,
-        computedAt: playerIndicators.computedAt,
-      })
-      .from(playerIndicators)
-      .where(eq(playerIndicators.playerId, P01));
   /** The first line of p01 that holds data, in the order of the games. */
   const firstLineOfP01 = async () => {
     const [line] = await db
@@ -445,33 +432,6 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
-  it("[STA-35] [CL-SEN-17] marks unavailable a followed player's missing sheet and hands its new case with the unit's own", async () => {
-    await insertPlayer(db, { source: 'p03' });
-    await games(LAST_SEASON);
-    await lastSeasonBoxScores();
-    await run();
-    const rowsOfP03 = await db
-      .select({ gameId: boxScores.gameId, ref: gameRows.sourceGameRef, status: boxScores.status })
-      .from(boxScores)
-      .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
-      .where(eq(boxScores.playerId, P03))
-      .orderBy(asc(boxScores.gameId));
-
-    expect(
-      rowsOfP03.filter(({ status }) => status === 'unavailable').map(({ ref }) => ref),
-    ).toStrictEqual(['2025-26:r04:h4']);
-    expect(newCases()).toStrictEqual([
-      {
-        cause: 'new_cases',
-        scope: {
-          kind: 'statistics_update',
-          playerIds: [P03],
-          gameIds: rowsOfP03.map(({ gameId }) => gameId),
-        },
-      },
-    ]);
-  });
-
   it('[STA-36] [CL-STA-15] makes due at once, on a normal answer, a unit that waited after an outage', async () => {
     await db.insert(fetchQueueItems).values({
       statsSource: SOURCE,
@@ -490,45 +450,65 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(units()).resolves.toStrictEqual([]);
   });
 
-  it("[CL-STA-12] [STA-47] refreshes the first NBA game once a past season's directory lists the player", async () => {
+  it('[CL-STA-25] derives the history of a season stored for the first time for a player with lines of another season', async () => {
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);
+    await games('2026-27');
     await lastSeasonBoxScores();
     await run();
-    const before = await indicatorsOfP01();
-    const { gameId } = await firstLineOfP01();
-    clock.advance(MINUTE);
+    log.length = 0;
     await queue.enqueue(db, {
-      kind: 'season_players',
-      season: '2024-25',
+      kind: 'season_box_scores',
+      season: '2026-27',
       isManualRefetch: false,
-      priority: 5,
+      priority: 3,
     });
-    await run();
 
-    expect(before).toStrictEqual([{ id: gameId, on: '2025-10-21', computedAt: new Date(NOW) }]);
-    // His earliest listed season is now the source's first covered one: "date unknown".
-    await expect(indicatorsOfP01()).resolves.toStrictEqual([
-      { id: null, on: null, computedAt: new Date(NOW + MINUTE) },
-    ]);
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect(hooksCalled('history')).toStrictEqual([{ hook: 'history', playerId: P01 }]);
   });
 
-  it('[STA-46] [STA-47] refreshes the indicators after a stored player file, and runs no derivation for a file not modified', async () => {
+  it('[STA-42] [TRV-30] keeps a player-file unit when a player is mapped while it is read, and changes no other unit', async () => {
+    const inserted = await db
+      .insert(fetchQueueItems)
+      .values([
+        {
+          statsSource: SOURCE,
+          kind: 'player_records',
+          priority: 3,
+          leaseExpiresAt: new Date(NOW + MINUTE),
+          nextAttemptAt: new Date(NOW - HOUR),
+          requestedAt: new Date(NOW - HOUR),
+        },
+        {
+          statsSource: SOURCE,
+          kind: 'season_games',
+          season: LAST_SEASON,
+          priority: 4,
+          attempts: 2,
+          waitReason: 'outage',
+          failingSince: new Date(NOW - HOUR),
+          leaseExpiresAt: new Date(NOW + MINUTE),
+          nextAttemptAt: new Date(NOW + HOUR),
+          requestedAt: new Date(NOW - HOUR),
+        },
+      ])
+      .returning();
+    const [fileUnit, waiting] = inserted;
+    const leased = inserted.slice(0, 1).map((row) => ({ ...row, kind: 'player_records' as const }));
+    // Mapped now, after the unit's read took its players.
     await insertPlayer(db, { source: 'p01' });
-    await games(LAST_SEASON);
-    await lastSeasonBoxScores();
-    await run();
-    clock.advance(MINUTE);
-    await records();
-    await run();
-    const stored = await indicatorsOfP01();
-    clock.advance(MINUTE);
-    await records();
-    await run();
 
-    expect(stored).toMatchObject([{ computedAt: new Date(NOW + MINUTE) }]);
-    await expect(indicatorsOfP01()).resolves.toMatchObject([
-      { computedAt: new Date(NOW + MINUTE) },
+    await expect(
+      db.transaction(async (tx) =>
+        Promise.all(
+          leased.map(async (unit) => finishUnit(tx, { unit, readAt: toEpochMs(NOW - MINUTE) })),
+        ),
+      ),
+    ).resolves.toStrictEqual([{ kind: 'kept', nextAttemptAt: NOW }]);
+    await expect(units()).resolves.toStrictEqual([
+      { ...fileUnit, leaseExpiresAt: null, nextAttemptAt: new Date(NOW) },
+      waiting,
     ]);
   });
 });

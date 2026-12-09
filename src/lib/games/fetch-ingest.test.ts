@@ -1,4 +1,4 @@
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -155,7 +155,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
       .where(eq(teamSourceRefs.sourceTeamRef, ref));
     return team?.teamId ?? 0;
   };
-  const birthdayOfP02 = async () =>
+  const birthdayOf = async (playerId: string) =>
     db
       .select({
         birthdayMonth: followedPlayers.birthdayMonth,
@@ -163,7 +163,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
         birthdayOrigin: followedPlayers.birthdayOrigin,
       })
       .from(followedPlayers)
-      .where(eq(followedPlayers.id, P02));
+      .where(eq(followedPlayers.id, playerId));
   /** A player's lines that hold data, in the order of the games. */
   const linesOf = async (playerId: string) =>
     db
@@ -172,14 +172,14 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
       .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
       .where(and(eq(boxScores.playerId, playerId), ne(boxScores.status, 'unavailable')))
       .orderBy(asc(gameRows.id));
-  /** The games of a player's lines in the source's file of the last season, read whole. */
-  const sourceGamesOf = async (ref: string) => {
+  /** The games of p02's lines in the source's file of the last season, read whole. */
+  const sourceGamesOfP02 = async () => {
     const call = { deadline: toEpochMs(clock.now() + HOUR), signal: new AbortController().signal };
-    const read = { season: LAST_SEASON, players: [ref], knownVersion: null };
+    const read = { season: LAST_SEASON, players: ['p02'], knownVersion: null };
     const outcome = await fake.getSeasonBoxScores(call, read);
     const lines = outcome.ok && outcome.value.kind === 'read' ? outcome.value.data : [];
     return lines
-      .filter((line) => line.player === ref)
+      .filter((line) => line.player === 'p02')
       .map((line) => line.game)
       .toSorted(byCodeUnits);
   };
@@ -231,6 +231,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
   });
 
   it("[CL-JOU-11] [CL-JOU-25] gives a player's first record of an identity, and only it, the birthday the source gives", async () => {
+    await insertPlayer(db, { source: 'p01' });
     await insertPlayer(db, { source: 'p02', overrides: ODD_BIRTHDAY });
     // The current season's games give the teams that the player file names, its directory the identities.
     await games('2026-27');
@@ -243,11 +244,15 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     await run();
     await records();
     await run();
-    const first = await birthdayOfP02();
-    await db.update(followedPlayers).set(ODD_BIRTHDAY).where(eq(followedPlayers.id, P02));
+    const first = await birthdayOf(P02);
+    // The owner's corrections, of both players, read long ago.
+    await db
+      .update(followedPlayers)
+      .set(ODD_BIRTHDAY)
+      .where(inArray(followedPlayers.id, [P01, P02]));
     await records(true);
     await run();
-    const kept = await birthdayOfP02();
+    const kept = await birthdayOf(P02);
     clock.advance(MINUTE);
     const confirmed = await db.transaction(async (tx) => {
       await changeMapping(tx, { playerId: P02 });
@@ -260,7 +265,11 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(first).not.toStrictEqual([ODD_BIRTHDAY]);
     expect(kept).toStrictEqual([ODD_BIRTHDAY]);
     expect(confirmed.ok).toBe(true);
-    await expect(birthdayOfP02()).resolves.toStrictEqual(first);
+    // The first record of p02's new identity, and none of p01's, read long ago.
+    await expect(Promise.all([birthdayOf(P02), birthdayOf(P01)])).resolves.toStrictEqual([
+      first,
+      [ODD_BIRTHDAY],
+    ]);
   });
 
   it('[STA-33] [STA-44] [CL-SEN-17] corrects a consolidated game on a manual refetch of that game only, the correction listed first', async () => {
@@ -324,7 +333,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     clock.advance(MINUTE);
     await insertPlayer(db, { source: 'p02' });
     clock.advance(MINUTE);
-    const [firstOfP02 = ''] = await sourceGamesOf('p02');
+    const [firstOfP02 = ''] = await sourceGamesOfP02();
     const [game] = await db
       .select({ id: gameRows.id })
       .from(gameRows)
@@ -340,36 +349,41 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     ]);
     const stored = await linesOf(P02);
     expect(stored.map(({ ref }) => ref).toSorted(byCodeUnits)).toStrictEqual(
-      await sourceGamesOf('p02'),
+      await sourceGamesOfP02(),
     );
     expect(stored.length).toBeGreaterThan(1);
   });
 
-  it('[STA-44] [CL-STA-30] writes the row of a season with no version when a manual refetch of one game is its first answer, and reads the whole file next', async () => {
+  it('[STA-44] [STA-34] stores on a manual refetch of one game the line of a player whom the read of his season gave none', async () => {
     await insertPlayer(db, { source: 'p01' });
+    await insertPlayer(db, { source: 'p02' });
     await games(LAST_SEASON);
     await run();
+    clock.advance(MINUTE);
+    const withoutP02: StatsSource = {
+      ...fake,
+      getSeasonBoxScores: async (ctx, request) => {
+        const outcome = await fake.getSeasonBoxScores(ctx, request);
+        if (!outcome.ok || outcome.value.kind === 'not_modified') {
+          return outcome;
+        }
+        const data = outcome.value.data.filter(({ player }) => player !== 'p02');
+        return { ...outcome, value: { ...outcome.value, data } };
+      },
+    };
+    await lastSeasonBoxScores();
+    await run(withoutP02);
+    const before = await linesOf(P02);
+    const [firstOfP02 = ''] = await sourceGamesOfP02();
     const [game] = await db
       .select({ id: gameRows.id })
       .from(gameRows)
-      .where(eq(gameRows.season, LAST_SEASON))
-      .orderBy(asc(gameRows.id))
-      .limit(1);
+      .where(eq(gameRows.sourceGameRef, firstOfP02));
     await refetch(game?.id ?? 0);
-    await run();
-    const first = await boxScoreVersion();
-    clock.advance(MINUTE);
-    await lastSeasonBoxScores();
-    await run();
 
-    expect(first).toStrictEqual([{ version: null, fetchedAt: new Date(NOW) }]);
-    await expect(boxScoreVersion()).resolves.toStrictEqual([
-      { version: 'season_box_scores 2025-26 r1', fetchedAt: new Date(NOW + MINUTE) },
-    ]);
-    const stored = await linesOf(P01);
-    expect(stored.map(({ ref }) => ref).toSorted(byCodeUnits)).toStrictEqual(
-      await sourceGamesOf('p01'),
-    );
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect(before).toStrictEqual([]);
+    await expect(linesOf(P02)).resolves.toMatchObject([{ ref: firstOfP02 }]);
   });
 
   it('[STA-32] changes the baseline of the games that a read of the schedule modified', async () => {
