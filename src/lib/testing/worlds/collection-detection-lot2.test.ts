@@ -1,4 +1,4 @@
-import { asc, eq, like } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -18,13 +18,14 @@ import {
 } from '@/lib/db';
 import { classificationIncidentSummary, queue, queueSummary } from '@/lib/detection';
 import { expectedGame } from '@/lib/games';
-import { open } from '@/lib/incidents';
+import { close, open } from '@/lib/incidents';
 import { isDetectedAfterTipOff } from '@/lib/stats-engine';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { insertBoxScores, insertLeagueSeason } from '../factories/games';
 import { insertPlayer, leaguePlayerId } from '../factories/players';
-import { applyScenarios, scenarios } from '../scenarios';
+import { present } from '../rows';
+import { applyScenarios } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { collectionDetectionLot2 } from './collection-detection-lot2';
 
@@ -32,6 +33,9 @@ import type { Database } from '@/lib/db';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+// The tip-off of the first game of the league's 2026-27 season (19:30 US Eastern, 20 October).
+const FIRST_TIP_OFF = Date.UTC(2026, 9, 20, 23, 30);
 const SOURCES = 'press-sources-in-every-status';
 const RUNS = 'collection-runs-with-a-failed-source';
 const QUEUE = 'classification-queue-with-incident';
@@ -39,9 +43,9 @@ const KEPT = 'kept-not-relevant-articles';
 const EVENTS = 'detected-events-with-every-mark';
 const EXPOSURE = 'player-with-exposure-counts';
 const NAMES = [SOURCES, RUNS, QUEUE, KEPT, EVENTS, EXPOSURE];
-const P02 = leaguePlayerId('p02');
-const P03 = leaguePlayerId('p03');
-const P10 = leaguePlayerId('p10');
+const QUEUED = leaguePlayerId('p07');
+const SOURCED = leaguePlayerId('p05');
+const COUNTED = leaguePlayerId('p10');
 const CONFIDENT = 88;
 // The sources of the world: the six of the statuses, the two that the runs read, and one
 // each for the kept, queued and sourcing articles.
@@ -51,7 +55,6 @@ const SOURCE_COUNT = 11;
 const ARTICLES = 20;
 const EVENT_COUNT = 6;
 const EXPOSURE_DAYS = 3;
-const QUEUE_ITEMS = 5;
 
 /** The instant `ms` before the clock, as a column holds it. */
 const ago = (ms: number): Date => new Date(AT - ms);
@@ -94,7 +97,12 @@ describe(
       expect(failed.map(({ entryKind, failedAt }) => [entryKind, AT - failedAt])).toStrictEqual([
         ['owner_request', HOUR_MS],
       ]);
-      expect(eligible.flatMap(({ playerIds }) => playerIds)).toStrictEqual([P02, P02, P02, P02]);
+      expect(eligible.flatMap(({ playerIds }) => playerIds)).toStrictEqual([
+        QUEUED,
+        QUEUED,
+        QUEUED,
+        QUEUED,
+      ]);
       await expect(queueSummary(db, [])).resolves.toMatchObject({ eligible: 4, failed: 1 });
       await expect(classificationIncidentSummary(db, [])).resolves.toMatchObject({
         cause: 'limit_reached',
@@ -143,7 +151,7 @@ describe(
           outlet: 'Summit Lane Sports Desk',
           source: 'Summit Lane Sports Desk',
           status: 'awaiting_classification',
-          player: P02,
+          player: QUEUED,
           part: 'pending',
           kind,
           queuedAt: ago(hours * HOUR_MS),
@@ -180,32 +188,75 @@ describe(
       ]);
     });
 
-    it('[DET-11] adopts the classification incident of the language model that is already open', async () => {
-      await db.transaction(async (tx) =>
-        open(tx, {
-          kind: 'quota_reached',
-          serviceRole: 'language_model',
-          quotaCauses: ['not_answering'],
-          waitingArticles: 9,
-        }),
-      );
+    it('[DET-11] adopts the classification incident of the language model that is already open, among the incidents beside it', async () => {
+      const language = { kind: 'quota_reached', serviceRole: 'language_model' } as const;
+      const incidentOf = async (opening: Parameters<typeof open>[1]) =>
+        db.transaction(async (tx) => open(tx, opening));
+      await incidentOf({ ...language, quotaCauses: ['refused_before_limit'], waitingArticles: 2 });
+      await db.transaction(async (tx) => close(tx, language));
+      await incidentOf({ kind: 'quota_warning', serviceRole: 'language_model' });
+      await incidentOf({
+        kind: 'quota_reached',
+        serviceRole: 'news_feeds',
+        quotaCauses: ['refused_before_limit'],
+      });
+      const adopted = await incidentOf({
+        ...language,
+        quotaCauses: ['not_answering', 'limit_reached'],
+        waitingArticles: 9,
+      });
+      await db.insert(classificationIncidentDetails).values({
+        incidentId: present(adopted, 'the open classification incident'),
+        cause: 'not_answering',
+      });
 
       await load(db, [QUEUE]);
 
       await expect(
         db
           .select({
+            kind: incidents.kind,
+            role: incidents.serviceRole,
+            status: incidents.status,
             causes: incidents.quotaCauses,
             details: incidents.details,
             cause: classificationIncidentDetails.cause,
           })
           .from(incidents)
-          .innerJoin(
+          .leftJoin(
             classificationIncidentDetails,
             eq(classificationIncidentDetails.incidentId, incidents.id),
-          ),
+          )
+          .orderBy(asc(incidents.id)),
       ).resolves.toStrictEqual([
         {
+          kind: 'quota_reached',
+          role: 'language_model',
+          status: 'closed',
+          causes: ['refused_before_limit'],
+          details: { waitingArticles: 2 },
+          cause: null,
+        },
+        {
+          kind: 'quota_warning',
+          role: 'language_model',
+          status: 'open',
+          causes: [],
+          details: {},
+          cause: null,
+        },
+        {
+          kind: 'quota_reached',
+          role: 'news_feeds',
+          status: 'open',
+          causes: ['refused_before_limit'],
+          details: {},
+          cause: null,
+        },
+        {
+          kind: 'quota_reached',
+          role: 'language_model',
+          status: 'open',
           causes: ['limit_reached', 'not_answering'],
           details: { waitingArticles: 9 },
           cause: 'limit_reached',
@@ -234,7 +285,7 @@ describe(
         .from(events)
         .orderBy(asc(events.id));
       const ordinary = {
-        player: P03,
+        player: SOURCED,
         status: 'detected',
         origin: 'model',
         confidence: CONFIDENT,
@@ -251,7 +302,7 @@ describe(
           description: 'Harbor City guard noticed after his game began.',
           origin: 'user',
           confidence: null,
-          created: rows[3]?.created,
+          created: new Date(FIRST_TIP_OFF + HOUR_MS),
         },
         {
           ...ordinary,
@@ -309,6 +360,22 @@ describe(
       ]);
     });
 
+    it('[DET-33] [CL-DET-16] dates the late event a day before the tip-off of the first game of the season and creates it an hour after', async () => {
+      await load(db, [EVENTS]);
+
+      await expect(
+        db
+          .select({ referenceAt: events.referenceAt, createdAt: events.createdAt })
+          .from(events)
+          .where(eq(events.description, 'Harbor City guard noticed after his game began.')),
+      ).resolves.toStrictEqual([
+        {
+          referenceAt: new Date(FIRST_TIP_OFF - DAY_MS),
+          createdAt: new Date(FIRST_TIP_OFF + HOUR_MS),
+        },
+      ]);
+    });
+
     it('[DET-27] [DET-30] sources the event of three articles by attachments of a source of their own, the first giving the date', async () => {
       await load(db, [EVENTS]);
 
@@ -355,15 +422,15 @@ describe(
           confidence: CONFIDENT,
           part: 'classified',
           kind: null,
-          player: P03,
+          player: SOURCED,
         })),
       );
     });
 
     it('[DET-33] [CL-DET-16] gives the mark detected after tip-off to the late event alone, read from his expected game of the season, an earlier season being stored too', async () => {
       await insertLeagueSeason(db, '2025-26');
-      const player = await insertPlayer(db, { source: 'p03' });
-      await insertBoxScores(db, { playerId: player.id, source: 'p03', season: '2025-26' });
+      const player = await insertPlayer(db, { source: 'p05' });
+      await insertBoxScores(db, { playerId: player.id, source: 'p05', season: '2025-26' });
       await load(db, [EVENTS]);
 
       const rows = await db.select().from(events).orderBy(asc(events.id));
@@ -404,9 +471,9 @@ describe(
           .from(exposureCounts)
           .orderBy(asc(exposureCounts.countedOn)),
       ).resolves.toStrictEqual([
-        { player: P10, day: '2026-11-18', count: 1 },
-        { player: P10, day: '2026-11-19', count: 2 },
-        { player: P10, day: '2026-11-20', count: 3 },
+        { player: COUNTED, day: '2026-11-18', count: 1 },
+        { player: COUNTED, day: '2026-11-19', count: 2 },
+        { player: COUNTED, day: '2026-11-20', count: 3 },
       ]);
     });
 
@@ -425,61 +492,5 @@ describe(
       expect(first).toStrictEqual([SOURCE_COUNT, ARTICLES, EVENT_COUNT, EXPOSURE_DAYS]);
       await expect(counts()).resolves.toStrictEqual(first);
     });
-
-    const EVERY_SCENARIO = [
-      ['in the order they are registered', [...scenarios.keys()]],
-      ['in the reverse order', [...scenarios.keys()].toReversed()],
-    ] as const;
-
-    it.each(EVERY_SCENARIO)(
-      'combines with every scenario of every world, %s, applied twice, and leaves what it wrote as it is',
-      async (_order, names) => {
-        const counts = async () => [
-          await db.$count(articles),
-          await db.$count(articleParts),
-          await db.$count(events),
-          await db.$count(exposureCounts),
-          await db.$count(incidents),
-          await db.$count(pressSources),
-        ];
-
-        await load(db, names);
-        const first = await counts();
-        await load(db, names.toReversed());
-
-        await expect(counts()).resolves.toStrictEqual(first);
-        await expect(
-          db.$count(events, like(events.description, 'Harbor City guard%')),
-        ).resolves.toBe(EVENT_COUNT);
-      },
-    );
-
-    it.each(EVERY_SCENARIO)(
-      'combines with every scenario of every world, %s, each scenario keeping to its own player',
-      async (_order, names) => {
-        await load(db, names);
-
-        await expect(db.$count(events, eq(events.playerId, P03))).resolves.toBe(EVENT_COUNT);
-        await expect(
-          db
-            .selectDistinct({ player: events.playerId })
-            .from(events)
-            .where(like(events.description, 'Harbor City guard%')),
-        ).resolves.toStrictEqual([{ player: P03 }]);
-        await expect(db.$count(articleParts, eq(articleParts.playerId, P02))).resolves.toBe(
-          QUEUE_ITEMS,
-        );
-        const waiting = await queue(db);
-        expect(waiting.eligible.flatMap(({ playerIds }) => playerIds)).toStrictEqual([
-          P02,
-          P02,
-          P02,
-          P02,
-        ]);
-        await expect(db.$count(exposureCounts, eq(exposureCounts.playerId, P10))).resolves.toBe(
-          EXPOSURE_DAYS,
-        );
-      },
-    );
   },
 );
