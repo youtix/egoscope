@@ -18,7 +18,13 @@ export type FullScope = Readonly<{ kind: 'full' }>;
 
 /**
  * A recalculation of the cases of some players: an import (SEN-34, item a) or a change of an
- * event or a case (item c). With no `eventTypeIds`, it concerns every type of those players.
+ * event or a case (item c). With no `eventTypeIds`, it concerns every type of those players,
+ * the trends of every type of their profiles, cases and events when the job starts. A caller
+ * that names its types names the type a case leaves beside the one it joins, as a
+ * requalification or a reassignment does, so that the trend of the type it leaves is
+ * recalculated too. The change of a player's mapping is a change of his cases of every
+ * type: `event_or_case_change`, without `eventTypeIds`, with the cause `stats_correction`
+ * (CL-SEN-17, CL-JOU-11).
  */
 export type PlayersScope = Readonly<{
   kind: 'import' | 'event_or_case_change';

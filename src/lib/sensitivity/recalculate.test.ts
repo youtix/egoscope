@@ -161,6 +161,12 @@ describe('the recalculation jobs', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     });
     await expect(rolledBack).rejects.toThrow(TransactionRollbackError);
     await expect(jobs()).resolves.toStrictEqual([]);
+    // The wake, a write to the cache outside the transaction, outlives the rollback: a tick then finds no job due.
+    const reading = await wakePlan.readPlan(NOW);
+    expect(reading.ok ? reading.plan.entries : reading.error).toStrictEqual([
+      { task: 'purge', dueAt: LATER },
+      { task: 'recalculation', dueAt: NOW },
+    ]);
 
     await request({ kind: 'import', playerIds: [FIRST] }, 'new_cases');
     await expect(jobs()).resolves.toHaveLength(1);
