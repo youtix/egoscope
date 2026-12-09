@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   createTestDatabase,
   fetchQueueItems,
+  parameterOverrides,
   seasons,
   statsSourceVersions,
   taskRuns,
@@ -438,7 +439,7 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[CL-STA-30] judges a missing file of the coming season by the first game day of that season, not of an earlier one', async () => {
+  it("[CL-STA-30] judges a missing file of the coming season by the first game day of that season, not of an earlier one, and the daily update's cut-off in the owner's zone", async () => {
     // Between seasons: the coming season, whose first games are on 20 October, is the current one.
     clock.advance(BETWEEN_SEASONS - NOW);
     fake.inject({ kind: 'not_published', resource: 'season_box_scores', season: '2026-27' });
@@ -453,6 +454,22 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       knownVersion: null,
     });
     await expect(rows()).resolves.toStrictEqual([]);
+    // The cut-off, 20:00 on 21 October, the day after the first games, in Los Angeles: 03:00 UTC on the 22nd.
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: 'America/Los_Angeles' });
+    clock.advance(Date.UTC(2026, 9, 22, 2) - clock.now());
+    await boxScores('2026-27', 3);
+    await run();
+    const beforeTheCutoff = await rows();
+    clock.advance(2 * HOUR);
+    await boxScores('2026-27', 3);
+    await run();
+
+    expect(beforeTheCutoff).toStrictEqual([]);
+    await expect(rows()).resolves.toMatchObject([
+      { season: '2026-27', schemaChangedAt: new Date(Date.UTC(2026, 9, 22, 4)) },
+    ]);
   });
 
   it('[TRV-30] [STA-42] pulls the wake plan to a unit kept for a player mapped while it was read, the run over right after', async () => {
