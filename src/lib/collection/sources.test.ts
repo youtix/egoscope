@@ -471,7 +471,7 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
 
       const result = await withdraw(off);
 
-      const withdrawn = {
+      const withdrawn: PressSourceRow = {
         ...off,
         activationStatus: 'withdrawn',
         withdrawnAt: new Date(AT + HOUR_MS),

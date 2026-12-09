@@ -343,7 +343,10 @@ describe('the preview of a trial passed back', () => {
     ['an instant between two milliseconds', { ...TRIAL, readAt: AT + 0.5 }],
     ['an instant past the last a date holds', { ...TRIAL, readAt: 8.64e15 + 1 }],
     ['a language tag too long', { ...TRIAL, declaredLanguage: 'x'.repeat(36) }],
-    ['201 items', withItems(Array.from({ length: 201 }, () => TRIAL.items[0] ?? null))],
+    [
+      '201 items',
+      withItems(Array.from({ length: 201 }, () => ({ title: 'Item', date: '2026-11-22' }))),
+    ],
     ['a title too long', withItems([{ title: 'a'.repeat(501), date: '2026-11-22' }])],
     ['a date that is none', withItems([{ title: 'Item', date: 'yesterday' }])],
     ['a date too long', withItems([{ title: 'Item', date: '2026-11-22'.padEnd(41) }])],
