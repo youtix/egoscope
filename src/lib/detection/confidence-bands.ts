@@ -66,7 +66,9 @@ export async function dismissalRateByBand(
       ),
     )
     .groupBy(events.detectionConfidence, events.detectedStatus);
-  const bands = new Map<number | null, { events: number; dismissed: number }>();
+  type Tally = { events: number; dismissed: number };
+  type BandedTally = readonly [from: number, tally: Tally];
+  const bands = new Map<number | null, Tally>();
   for (const { confidence, status, total } of rows) {
     const key = confidence === null ? null : bandStart(confidence, width);
     const sofar = bands.get(key) ?? { events: 0, dismissed: 0 };
@@ -75,11 +77,14 @@ export async function dismissalRateByBand(
       dismissed: sofar.dismissed + (status === 'dismissed' ? total : 0),
     });
   }
-  return [...bands]
-    .toSorted(([first], [second]) => (first ?? Infinity) - (second ?? Infinity))
-    .map(([from, tally]) => ({
-      band: from === null ? null : bandFrom(from, width),
-      ...tally,
-      dismissalRate: tally.dismissed / tally.events,
-    }));
+  const entries = [...bands];
+  const banded = entries
+    .filter((entry): entry is BandedTally => entry[0] !== null)
+    .toSorted(([first], [second]) => first - second);
+  const userOrigin = entries.filter(([from]) => from === null);
+  return [...banded, ...userOrigin].map(([from, tally]) => ({
+    band: from === null ? null : bandFrom(from, width),
+    ...tally,
+    dismissalRate: tally.dismissed / tally.events,
+  }));
 }
