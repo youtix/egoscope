@@ -50,8 +50,8 @@ export type CategoryChange = Readonly<{
 }>;
 
 /**
- * A result transmitted about a tracked case (SUI-19, SUI-20): its content is the immutable
- * snapshot of tracking-and-validation.md §5.1, read back whole as its writer stored it.
+ * A result transmitted about a tracked case (SUI-19, SUI-20): its content, read back whole, is
+ * the snapshot of tracking-and-validation.md §5.1, typed `TrackedGameResult` once defined.
  */
 export type TransmittedResult = Readonly<{
   id: number;

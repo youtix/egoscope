@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
   caseCategoryChanges,
+  cases,
   createTestDatabase,
   trackedCaseDecisions,
   trackedCases,
@@ -81,6 +82,30 @@ function freezeColumns(state: 'frozen' | 'late', forecast: Forecast, frozenAt: E
     forecastProfileConfidence: forecast.profileConfidence,
     forecastFrozenAt: new Date(frozenAt),
   };
+}
+
+/**
+ * Stores the freeze `columns` on the tracked case, after a version in force an hour before
+ * `start` with `before`, a forecast that the freeze would choose at the tip-off but did not.
+ */
+async function freeze(
+  db: Database,
+  trackedCaseId: number,
+  {
+    columns,
+    start,
+    before,
+  }: Readonly<{
+    columns: Partial<typeof trackedCases.$inferInsert>;
+    start: EpochMs;
+    before: Forecast;
+  }>,
+) {
+  await insertForecastVersion(db, {
+    trackedCaseId,
+    overrides: { effectiveAt: new Date(start - HOUR), ...versionColumns(before) },
+  });
+  await db.update(trackedCases).set(columns).where(eq(trackedCases.id, trackedCaseId));
 }
 
 type CaseOptions = Readonly<{
@@ -167,6 +192,23 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     });
   });
 
+  it('[SUI-06] judges a case created a millisecond before the tip-off in time, and one created at or after it after the tip-off', async () => {
+    const { scheduledStartAt: start } = await teamOneGameOn(db, '2026-11-10');
+    const timingAt = async (createdAt: number) => {
+      const tracked = await detected(db, { createdAt: toEpochMs(createdAt) });
+      const read = await trackedCase(db, tracked.caseId);
+      return [read?.expectedGame?.scheduledStartAt, read?.recordingTiming];
+    };
+    const before = await timingAt(start - 1);
+    const at = await timingAt(start);
+    const after = await timingAt(start + 1);
+    expect([before, at, after]).toStrictEqual([
+      [start, 'recorded_in_time'],
+      [start, 'recorded_after_tip_off'],
+      [start, 'recorded_after_tip_off'],
+    ]);
+  });
+
   it('[SUI-06] leaves the recording timing undetermined, and no forecast at tip-off, for a case without an event or a game', async () => {
     const row = await insertAwaitingCase(db, { playerId: P01 });
     const tracked = await insertTrackedCase(db, { caseId: row.id });
@@ -208,20 +250,24 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
   });
 
   it('[SUI-09] [SUI-10] gives a frozen or late forecast with its source and freeze instant, and no forecast at tip-off', async () => {
-    const { scheduledStartAt: start } = await teamOneGameOn(db, '2026-11-10');
-    const frozenRow = await insertAwaitingCase(db, { playerId: P01 });
-    await insertTrackedCase(db, {
-      caseId: frozenRow.id,
-      overrides: freezeColumns('frozen', PROFILE_FORECAST, start),
+    // A player's cases of one type each measure another game.
+    const { scheduledStartAt: start, gameId } = await teamOneGameOn(db, '2026-11-10');
+    const frozen = await detected(db, { measuredGameId: gameId });
+    await freeze(db, frozen.id, {
+      columns: freezeColumns('frozen', PROFILE_FORECAST, start),
+      start,
+      before: TREND_FORECAST,
     });
-    const lateRow = await insertAwaitingCase(db, { playerId: P01 });
-    const lateAt = toEpochMs(start + HOUR);
-    await insertTrackedCase(db, {
-      caseId: lateRow.id,
-      overrides: freezeColumns('late', TREND_FORECAST, lateAt),
+    const lateGame = await teamOneGameOn(db, '2026-11-13');
+    const late = await detected(db, { measuredGameId: lateGame.gameId });
+    const lateAt = toEpochMs(lateGame.scheduledStartAt + HOUR);
+    await freeze(db, late.id, {
+      columns: freezeColumns('late', TREND_FORECAST, lateAt),
+      start: lateGame.scheduledStartAt,
+      before: PROFILE_FORECAST,
     });
-    const frozenRead = await trackedCase(db, frozenRow.id);
-    const lateRead = await trackedCase(db, lateRow.id);
+    const frozenRead = await trackedCase(db, frozen.caseId);
+    const lateRead = await trackedCase(db, late.caseId);
     expect(frozenRead?.forecast).toStrictEqual({
       state: 'frozen',
       forecast: PROFILE_FORECAST,
@@ -233,21 +279,26 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       forecast: TREND_FORECAST,
       frozenAt: lateAt,
     });
+    expect(lateRead?.forecastAtTipOff).toBeNull();
   });
 
   it('[SUI-08] [CL-SUI-05] gives a forecast frozen without a forecast, with whether a late one is awaited', async () => {
-    const { scheduledStartAt: start } = await teamOneGameOn(db, '2026-11-10');
-    const row = await insertAwaitingCase(db, { playerId: P01 });
-    await insertTrackedCase(db, {
-      caseId: row.id,
-      overrides: {
+    const { scheduledStartAt: start, gameId: measuredGameId } = await teamOneGameOn(
+      db,
+      '2026-11-10',
+    );
+    const tracked = await detected(db, { measuredGameId });
+    await freeze(db, tracked.id, {
+      columns: {
         forecastState: 'none',
         forecastSource: 'none',
         forecastFrozenAt: new Date(start),
         awaitingLateForecast: true,
       },
+      start,
+      before: PROFILE_FORECAST,
     });
-    const read = await trackedCase(db, row.id);
+    const read = await trackedCase(db, tracked.caseId);
     expect(read?.forecast).toStrictEqual({
       state: 'none',
       frozenAt: start,
@@ -387,7 +438,7 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       await expect(trackedCase(db, historical.id)).resolves.toBeNull();
     });
 
-    it('[SUI-03] [SUI-05] lists the tracked cases of a player in their order of creation, each with the first game strictly after its reference, his historical ones left out', async () => {
+    it('[SUI-03] [SUI-05] lists the tracked cases of a player in their order of creation, those of one instant in their recording order, each with the first game strictly after its reference, his historical ones left out', async () => {
       await insertPlayer(db, { source: 'p02' });
       const next = await teamOneGameOn(db, '2026-11-10');
       const atStart = next.scheduledStartAt;
@@ -397,11 +448,20 @@ describe('the tracking read model', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       });
       await detected(db, { playerId: P02 });
       const earlier = await detected(db);
+      // Created at the same instant, as the cases that one detection pass routes.
+      const sameInstant = await detected(db);
       await insertAwaitingCase(db, { playerId: P01, overrides: HISTORICAL });
+      // Rewriting the first case of the instant stores it last: only its id puts it first.
+      await db
+        .update(cases)
+        .set({ createdAt: new Date(CREATED) })
+        .where(eq(cases.id, earlier.caseId));
+      await db.update(trackedCases).set({ category: null }).where(eq(trackedCases.id, earlier.id));
       const read = await readInStorageOrder(db, async (tx) => trackedCasesOfPlayer(tx, P01));
       const following = await teamOneGameOn(db, '2026-11-13');
       expect(read.map(({ id, expectedGame }) => [id, expectedGame])).toStrictEqual([
         [earlier.id, next],
+        [sameInstant.id, next],
         [later.id, following],
       ]);
       await expect(trackedCasesOfPlayer(db, leaguePlayerId('p03'))).resolves.toStrictEqual([]);
