@@ -291,7 +291,7 @@ and AA rules:
   `src/lib/stats-engine/` and `src/lib/ai-exchange/`, that the change reaches, and of no other
   (Stryker's `--mutate`): a file of one half, or a fixture that only that half imports, reaches
   that half; every other path of the list, or a fixture that both halves import, reaches both.
-  Neither half imports the other, which `scripts/mutation-halves.test.ts` guards. The
+  Neither half imports the other, which `scripts/mutation-scope.test.ts` guards. The
   `mutation` workflow does the same in CI, where no result of an earlier run is kept: a pull
   request compares with its base branch, and a push to `main` with the last commit of `main` on
   which the workflow succeeded, or tests every mutant of both halves when that commit cannot be

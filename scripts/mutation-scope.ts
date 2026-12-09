@@ -11,7 +11,7 @@
  * only then, which keeps the common gate fast (scripts/mutation-gate.ts).
  *
  * Each module is a half that is tested alone when a change reaches only that half:
- * neither half imports the other (scripts/mutation-halves.test.ts), and Stryker runs a
+ * neither half imports the other (scripts/mutation-scope.test.ts), and Stryker runs a
  * mutant against the tests that import its file, directly or not, and no other, so
  * leaving out the mutants of a half that the change does not reach changes no result.
  *

@@ -251,7 +251,7 @@ export function pureCoreFiles(root: string): readonly string[] {
  * The files outside `half`, a folder of PURE_CORE_MODULES, that a file of `half` under
  * `root` imports, directly or not: the fixtures of data/ that its tests read,
  * repository-relative. A file of the other half that it imports counts too, which the
- * premise of the halves refuses (mutation-halves.test.ts).
+ * premise of the halves refuses (mutation-scope.test.ts).
  */
 export function pureCoreImports(root: string, half: string): readonly string[] {
   const files = pureCoreFiles(root).filter((file) => file.startsWith(half));
