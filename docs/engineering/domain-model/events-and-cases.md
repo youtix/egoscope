@@ -280,6 +280,7 @@ origin and creation instant is a stored result of the last recalculation (CL-SEN
 | `stakes_not_evaluable`            | boolean          | no   | `false`  | the calculated stakes condition could not be evaluated                                                                                                                                                                                                                                                                                                                     | EV    | CL-SEN-10, CL-STA-18                 |
 | `computed_at`                     | timestamptz      | no   | `now()`  | the recalculation that last wrote the row                                                                                                                                                                                                                                                                                                                                  | EV    | SEN-20, SEN-36                       |
 | `row_version`                     | integer          | no   | `1`      | incremented by every save of a manual decision                                                                                                                                                                                                                                                                                                                             | —     | CL-IHM-18                            |
+| `status_without_decision`         | text             | yes  | —        | the status that the automatic rules give the case while a manual decision rules it, `measured` or `excluded` (`DECIDED_STATUSES` of `src/lib/db/schema/sensitivity.ts`); null while no decision rules the case; `cases_status_without_decision_check` `CHECK (status_without_decision IN ('measured','excluded'))`                                                         | EV    | SEN-17, SEN-27, CL-SEN-12            |
 
 Row checks:
 
@@ -293,6 +294,7 @@ Row checks:
   implies `measured_game_id IS NULL`; `status_reason IN ('box_score_incomplete','box_score_suspect','box_score_unavailable','insufficient_baseline','derived_game_missed','baseline_building')`
   implies `measured_game_id IS NOT NULL`.
 - `(reference_instant_origin = 'known_in_advance') = (reference_instant_at IS NULL)`.
+- `cases_decided_status_check`: `status_without_decision IS NULL OR status IN ('measured','excluded')`: only a case whose status is `measured` or `excluded` holds a value in `status_without_decision`. Both checks come from the migration `0014_cases_status_without_decision`.
 
 Unique: `cases_player_type_game_key (player_id, event_type_id, measured_game_id) WHERE measured_game_id IS NOT NULL`
 — same-type events on one game form one case (SEN-05, CL-VUE-03, SUI-04); an event whose walk
@@ -383,6 +385,8 @@ Row checks: `kind = 'exclude'` iff (`exclusion_reason IS NOT NULL AND reinstatem
 `comment IS NOT NULL` when the reason is `other_confounding_factor` or `criterion_unsuited_to_case`.
 
 Index: `case_manual_decisions_case_idx (case_id, decided_at)`.
+
+A case ruled by a manual decision keeps, in `cases.status_without_decision` (section 1.7), the status it would have without the decision: the general trend's loader (`decidedCaseOf` of `src/lib/sensitivity/trend-inputs.ts`) reads that stored value, and no decision, to give the engine the cases that a decision rules, from which the check "verdict depends on manual exclusions" compares the verdict with and without them (SEN-17, SEN-27, CL-SEN-12).
 
 ```ts
 // derived: the effective decision is the latest one whose measuredGameId equals the case's;
@@ -682,6 +686,7 @@ run, for each player and type:
 | item                                                                        | stored or derived | recalculated when                                                                                                                                                            | spec IDs                             |
 | --------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | Every case column but identity, origin and `created_at`                     | stored            | each recalculation job covering the case (SEN-34)                                                                                                                            | SEN-07 to SEN-17, CL-SEN-16          |
+| Status of a decided case without its decision (`status_without_decision`)   | stored            | same: written by the recalculation with the rest of the case's row, from the engine's `EvaluatedCase.statusWithoutDecision`; null while no decision rules the case           | SEN-17, SEN-27, CL-SEN-12            |
 | Triggered criteria, review flags                                            | stored            | same; acknowledgments kept while the flag's game is unchanged                                                                                                                | SEN-11, SEN-16                       |
 | Reference instant of a case and its origin                                  | stored            | same, from its events (CL-SEN-02)                                                                                                                                            | SEN-01, SEN-05                       |
 | Valid case                                                                  | derived           | `status = 'measured'`                                                                                                                                                        | SEN-07, CL-SEN-27                    |

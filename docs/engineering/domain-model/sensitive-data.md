@@ -98,6 +98,10 @@ The step never completes with part of the event left. Its variants:
 | derivation drop of an upcoming calendar-derived event                                                                                              | none        | none          | none                              | no                             | messages, sheets and tracked case (CL-SUI-14)                                                                                                                                                                                                        | CL-TAX-19, CL-SEN-25                  |
 | merge of detected events (Lot 2)                                                                                                                   | none        | none          | `merged`                          | no                             | none: called last by `detection.correct`, after the Lot 2 operations moved or deleted every row that points at the absorbed event and its case; deletes that event and, when it was its case's only event, the case, whose tracked-case rows cascade | DET-47, CL-SUI-16                     |
 
+A manual deletion of a historical event (IMP-33) deletes the case it empties and rebuilds no case that
+keeps other events, since only a variant with a withdrawal's scope rebuilds one (CL-SUI-17, CL-VUE-03);
+its erasure cause is `manual_deletion`.
+
 No Lot 1 operation is ever blocked by a Lot 2 row (CL-TRV-24): the two variants with
 no Lot 2 sub-step, the manual deletion and the replacement at import, delete historical events,
 which no Lot 2 `RESTRICT` reference names, and every Lot 2 reference to a case cascades.
