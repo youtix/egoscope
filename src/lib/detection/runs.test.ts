@@ -97,6 +97,14 @@ async function runStartedAt(
   return run.id;
 }
 
+/** A resumption of the run `parentRunId`: a new task run chained to it, started at `startedAt`. */
+async function chainedTo(db: Database, parentRunId: number, startedAt: EpochMs): Promise<number> {
+  const run = await insertCollectionRun(db, {
+    overrides: { taskKey: 'classification-resume', startedAt: new Date(startedAt), parentRunId },
+  });
+  return run.id;
+}
+
 /** The entries of the journal of every period, as the screen lists them. */
 async function journal(db: Database) {
   const entries = await runs(db);
@@ -127,7 +135,7 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[DET-55] [CL-DET-25] adds the chunks of a resumed run to the same entry, counter by counter', async () => {
+  it('[DET-55] [CL-DET-25] adds the chunks of a run to its entry, counter by counter, the articles still waiting and the calls left being the last chunk’s', async () => {
     const db = await database();
     const taskRunId = await runStartedAt(db, STARTED);
 
@@ -144,7 +152,7 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           articlesClassified: 303,
           articlesClassifiedWithoutFact: 404,
           articlesFailed: 505,
-          articlesStillQueued: 606,
+          articlesStillQueued: 600,
           factsAttachedToExistingEvent: 707,
           factsBelowThreshold: 808,
           factsBelowCoverageThreshold: 909,
@@ -157,6 +165,60 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           quotaCallsUsed: 1616,
           quotaCallsLeft: 380,
         },
+      },
+    ]);
+  });
+
+  it('[DET-55] [CL-DET-25] adds the chunks of runs chained by their parent to the entry of the first run of the chain', async () => {
+    const db = await database();
+    const first = await runStartedAt(db, STARTED);
+    const second = await chainedTo(db, first, toEpochMs(STARTED + HOUR_MS));
+    const third = await chainedTo(db, second, toEpochMs(STARTED + 2 * HOUR_MS));
+    const other = await runStartedAt(db, toEpochMs(STARTED + DAY_MS));
+
+    await addRunCounters(db, first, { articlesReceived: 1, articlesStillQueued: 40 });
+    await addRunCounters(db, second, { articlesReceived: 10, articlesStillQueued: 25 });
+    await addRunCounters(db, third, { articlesReceived: 100 });
+    await addRunCounters(db, other, { articlesReceived: 7, articlesStillQueued: 3 });
+
+    const entries = await runs(db);
+    expect(
+      entries.map(({ taskRunId, startedAt, counters }) => [
+        taskRunId,
+        startedAt,
+        counters.articlesReceived,
+        counters.articlesStillQueued,
+      ]),
+    ).toStrictEqual([
+      [other, toEpochMs(STARTED + DAY_MS), 7, 3],
+      [first, STARTED, 111, 25],
+    ]);
+  });
+
+  it('[DET-55] [CL-DET-25] keeps the articles still waiting of an earlier chunk when a later one reports none', async () => {
+    const db = await database();
+    const taskRunId = await runStartedAt(db, STARTED);
+
+    await addRunCounters(db, taskRunId, { articlesStillQueued: 40 });
+    await addRunCounters(db, taskRunId, { articlesReceived: 5 });
+
+    const [entry] = await runs(db);
+    expect(entry?.counters.articlesStillQueued).toBe(40);
+  });
+
+  it('[DET-55] [CL-DET-25] makes a run whose parent was deleted the first of its chain', async () => {
+    const db = await database();
+    const parent = await runStartedAt(db, STARTED);
+    const child = await chainedTo(db, parent, toEpochMs(STARTED + HOUR_MS));
+    await db.delete(taskRuns).where(eq(taskRuns.id, parent));
+
+    await addRunCounters(db, child, { articlesReceived: 4 });
+
+    expect(await journal(db)).toStrictEqual([
+      {
+        taskRunId: child,
+        startedAt: toEpochMs(STARTED + HOUR_MS),
+        counters: { ...NO_COUNT, articlesReceived: 4 },
       },
     ]);
   });
