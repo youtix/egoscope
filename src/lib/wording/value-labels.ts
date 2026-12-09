@@ -134,6 +134,14 @@ export const VALUE_LABELS = {
     ['incorrect_context_indication', 'Incorrect context indication'],
     ['criterion_unsuited_to_case', 'Criterion unsuited to this case'],
   ],
+  TallyExitReason: [
+    ['dismissed', 'Dismissed'],
+    ['merged', 'Merged with another event'],
+    ['deleted', 'Deleted'],
+    ['replaced_at_import', 'Replaced at import'],
+    ['erased', 'Erased by requalification'],
+    ['no_longer_derived', 'No longer derived from the calendar'],
+  ],
 
   // --- Games and statistics ----------------------------------------------------------
   NoNextGameReason: [
@@ -174,6 +182,10 @@ export const VALUE_LABELS = {
     ['high_doubtful_share', 'Many doubtful cases'],
     ['fragile_verdict', 'Fragile verdict'],
     ['dominant_player', 'One player brings most cases'],
+  ],
+  CoverageWarningKind: [
+    ['type_not_covered', 'Type not covered by the backtest'],
+    ['incomplete_profile', 'Incomplete profile'],
   ],
 
   // --- Automatic tracking and validation ------------------------------------------
