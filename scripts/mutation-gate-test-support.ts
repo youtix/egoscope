@@ -13,10 +13,10 @@ import { expect, onTestFinished } from 'vitest';
 
 const GATE = path.join(import.meta.dirname, 'mutation-gate.ts');
 /** The package.json of a throwaway repository, whose `test:mutation` prints its arguments. */
-export const PACKAGE = JSON.stringify({ scripts: { 'test:mutation': 'echo test:mutation' } });
+const PACKAGE = JSON.stringify({ scripts: { 'test:mutation': 'echo test:mutation' } });
 
 /** What a run of the gate gives: its exit status, the lines it prints, and its errors. */
-export type GateRun = Readonly<{ status: number | null; lines: readonly string[]; errors: string }>;
+type GateRun = Readonly<{ status: number | null; lines: readonly string[]; errors: string }>;
 
 /** Runs git in `root` and returns what it prints; a failure fails the test. */
 export const gitIn = (root: string, ...args: readonly string[]): string =>
