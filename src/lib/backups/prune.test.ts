@@ -45,6 +45,21 @@ function failingListing(storage: BackupStorage, call: number): BackupStorage {
   };
 }
 
+/** `storage`, whose listings after the first leave out the file named `name`. */
+function hidingAfterFirst(storage: BackupStorage, name: string): BackupStorage {
+  let calls = 0;
+  return {
+    ...storage,
+    list: async (context) => {
+      calls += 1;
+      const listed = await storage.list(context);
+      return calls > 1 && listed.ok
+        ? { ...listed, value: listed.value.filter((file) => file.name !== name) }
+        : listed;
+    },
+  };
+}
+
 describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let clock: FixedClock;
@@ -274,6 +289,21 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
         deletionFailedAt: null,
       },
     ]);
+    expect(await isOpen()).toBe(true);
+  });
+
+  it('[CL-TRV-04] leaves a deletion unverified while the address of the file still returns it, though the new listing no longer shows it', async () => {
+    await override('backups.kept', 1);
+    await upload('weekly', daysBefore(7));
+    await upload('weekly', AT);
+    fake.keepNextDeletion();
+    const hidden = hidingAfterFirst(fake, backupName('weekly', daysBefore(7)));
+
+    const rotation = await rotate(hidden);
+
+    expect(rotation).toStrictEqual({ aligned: 2, deleted: 0, inDoubt: true });
+    expect(await doubts()).toStrictEqual([new Date(AT), null]);
+    expect(await fileNames()).toHaveLength(2);
     expect(await isOpen()).toBe(true);
   });
 

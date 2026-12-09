@@ -90,13 +90,16 @@ describe('the encryption of a backup file', () => {
     expect(decrypt(nothing, key)).toStrictEqual({ ok: true, value: new Uint8Array() });
   });
 
-  it('[CL-TRV-04] reads the backup key from the configuration, and none when it is missing', async () => {
+  it('[CL-TRV-04] reads the backup key from the configuration, and none when it is missing or the configuration is invalid', async () => {
     const configured = await loadWith(KEY_TEXT);
     const key = configured.backupKey();
     const missing = await loadWith('');
+    vi.stubEnv('LOG_LEVEL', 'INFO');
+    const invalid = await loadWith(KEY_TEXT);
 
     expect(key?.reveal()).toBe(KEY_TEXT);
     expect(String(key)).toBe('[secret]');
     expect(missing.backupKey()).toBeNull();
+    expect(invalid.backupKey()).toBeNull();
   });
 });
