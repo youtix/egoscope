@@ -14,12 +14,6 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: vi.fn(),
 }));
-// The filter reads its address, which the router gives a page; these tests render
-// the page outside the router, on an address without parameters.
-vi.mock(import('next/navigation'), async (importOriginal) => {
-  const navigation = await importOriginal();
-  return { ...navigation, useSearchParams: () => new navigation.ReadonlyURLSearchParams() };
-});
 
 // Monday 23 November 2026, in the morning in Paris.
 const NOW = toEpochMs(Date.UTC(2026, 10, 23, 9));
