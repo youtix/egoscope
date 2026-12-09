@@ -96,9 +96,12 @@ function withReasons<K extends string>(
   labels: Labeled<K>,
   counts: Counts<K>,
 ): ReactNode {
+  const list = reasonList(labels, counts);
   return (
     <>
-      <span>{formatCount(count)}</span> {reasonList(labels, counts)}
+      <span>{formatCount(count)}</span>
+      {list !== null && ' '}
+      {list}
     </>
   );
 }
