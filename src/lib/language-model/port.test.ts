@@ -271,11 +271,174 @@ describe('languageModel', () => {
     ]);
   });
 
+  it.each([['.'], ['..']])(
+    '[DET-08] [TRV-64] answers "not configured" for the account ID "%s", which an address would read as a step of the path, every other value set, and calls nothing',
+    async (account) => {
+      const sent = stubFetch();
+      const { languageModel, providerNames } = await portWith({
+        ...EVERY_VALUE,
+        CLOUDFLARE_ACCOUNT_ID: account,
+      });
+
+      expect([
+        languageModel(MODELS),
+        providerNames(MODELS),
+        providerNames({ ...MODELS, primaryModel: UNKNOWN_MODEL }),
+      ]).toStrictEqual([NOT_CONFIGURED, NOT_CONFIGURED, NOT_CONFIGURED]);
+      expect(sent).toStrictEqual([]);
+    },
+  );
+
   it('gives one fake to every copy of the module', async () => {
     const first = await portWith({ EGOSCOPE_FAKES: 'all' });
     const second = await portWith({ EGOSCOPE_FAKES: 'all' });
 
     expect(second).not.toBe(first);
     expect(second.fakeLanguageModel()).toBe(first.fakeLanguageModel());
+  });
+});
+
+describe('providerNames', () => {
+  const OTHER_FALLBACK = { ...MODELS, fallbackModel: 'openai/gpt-oss-20b' };
+  const UNKNOWN_PRIMARY = { ...MODELS, primaryModel: UNKNOWN_MODEL };
+  const UNKNOWN_MODEL_ERROR = {
+    ok: false,
+    error: { kind: 'unknown_model', provider: 'workersAi', model: UNKNOWN_MODEL },
+  };
+  const NAMES_ALONE = { ok: true, value: ['workersAi'] };
+  const NAMES_CHAINED = { ok: true, value: ['workersAi', 'groq'] };
+  // Every configuration of the brief that a real or a fake chain can start from.
+  const CONFIGURATIONS: readonly (readonly [string, Readonly<Record<string, string>>])[] = [
+    ['no variable', {}],
+    ['the Groq key alone', { GROQ_API_KEY: GROQ_KEY }],
+    ['no account ID', { CLOUDFLARE_AI_API_TOKEN: TOKEN, GROQ_API_KEY: GROQ_KEY }],
+    ['no token', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, GROQ_API_KEY: GROQ_KEY }],
+    ['an invalid configuration', { ...EVERY_VALUE, LOG_LEVEL: 'INFO' }],
+    ['fakes beside a real credential', { CLOUDFLARE_AI_API_TOKEN: TOKEN, EGOSCOPE_FAKES: 'all' }],
+    ['both Cloudflare values', CLOUDFLARE],
+    ['every value', EVERY_VALUE],
+    ['the fakes of the port', { EGOSCOPE_FAKES: 'language-model' }],
+    ['every fake', { EGOSCOPE_FAKES: 'all' }],
+  ];
+
+  beforeEach(() => {
+    // Each test is a fresh process, which holds no fake yet.
+    vi.stubGlobal(SHARED_FAKE, undefined);
+  });
+
+  it.each([
+    ['without the account ID', { CLOUDFLARE_AI_API_TOKEN: TOKEN, GROQ_API_KEY: GROQ_KEY }],
+    ['without the token', { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, GROQ_API_KEY: GROQ_KEY }],
+    ['with the Groq key alone', { GROQ_API_KEY: GROQ_KEY }],
+    ['with no variable at all', {}],
+  ])('[DET-08] answers "not configured" %s', async (_case, variables) => {
+    const { providerNames } = await portWith(variables);
+
+    expect([providerNames(MODELS), providerNames(UNKNOWN_PRIMARY)]).toStrictEqual([
+      NOT_CONFIGURED,
+      NOT_CONFIGURED,
+    ]);
+  });
+
+  it.each([
+    ['an invalid configuration', { ...EVERY_VALUE, LOG_LEVEL: 'INFO' }],
+    ['fakes beside a real credential', { ...CLOUDFLARE, EGOSCOPE_FAKES: 'all' }],
+  ])('[DET-08] answers "not configured" on %s', async (_case, variables) => {
+    const { providerNames } = await portWith(variables);
+
+    expect([providerNames(MODELS), providerNames(UNKNOWN_PRIMARY)]).toStrictEqual([
+      NOT_CONFIGURED,
+      NOT_CONFIGURED,
+    ]);
+  });
+
+  it('[DET-08] gives Workers AI alone with both Cloudflare values, and Groq after it once the Groq key is set, whatever the fallback model', async () => {
+    const alone = await portWith(CLOUDFLARE);
+    const aloneNames = alone.providerNames(MODELS);
+    const chained = await portWith(EVERY_VALUE);
+
+    expect([
+      aloneNames,
+      chained.providerNames(MODELS),
+      chained.providerNames(OTHER_FALLBACK),
+    ]).toStrictEqual([NAMES_ALONE, NAMES_CHAINED, NAMES_CHAINED]);
+  });
+
+  it.each([
+    ['without a Groq key', CLOUDFLARE],
+    ['with a Groq key', EVERY_VALUE],
+  ])(
+    '[DET-08] answers unknown_model, as the caller passed the model, for a primary model that Workers AI does not know, %s',
+    async (_case, variables) => {
+      const { providerNames } = await portWith(variables);
+
+      expect(providerNames(UNKNOWN_PRIMARY)).toStrictEqual(UNKNOWN_MODEL_ERROR);
+    },
+  );
+
+  it.each([['all'], ['language-model']])(
+    '[DET-08] gives the names of the fake providers under EGOSCOPE_FAKES=%s, the fallback only while it is set, whatever the models',
+    async (fakes) => {
+      const { fakeLanguageModel, providerNames } = await portWith({ EGOSCOPE_FAKES: fakes });
+      const first = providerNames(MODELS);
+      fakeLanguageModel().setFallback(true);
+      const chained = [providerNames(MODELS), providerNames(UNKNOWN_PRIMARY)];
+      fakeLanguageModel().setFallback(false);
+      const last = [providerNames(MODELS), providerNames(UNKNOWN_PRIMARY)];
+
+      expect([first, chained, last]).toStrictEqual([
+        NAMES_ALONE,
+        [NAMES_CHAINED, NAMES_CHAINED],
+        [NAMES_ALONE, NAMES_ALONE],
+      ]);
+    },
+  );
+
+  it('[DET-08] agrees with the chain that languageModel serves, for every configuration, both primary models, and the fake with its fallback off and on', async () => {
+    const read: unknown[] = [];
+    const served: unknown[] = [];
+    for (const [, variables] of CONFIGURATIONS) {
+      const { fakeLanguageModel, languageModel, providerNames } = await portWith(variables);
+      for (const hasFallback of [false, true]) {
+        fakeLanguageModel().setFallback(hasFallback);
+        for (const models of [MODELS, UNKNOWN_PRIMARY]) {
+          const access = languageModel(models);
+          read.push(providerNames(models));
+          served.push(
+            access.ok
+              ? { ok: true, value: access.model.providers.map(({ name }) => name) }
+              : access,
+          );
+        }
+      }
+    }
+
+    expect(read).toHaveLength(CONFIGURATIONS.length * 4);
+    expect(read).toStrictEqual(served);
+  });
+
+  it('[DET-08] calls no provider for any configuration', async () => {
+    const sent = stubFetch();
+    for (const [, variables] of CONFIGURATIONS) {
+      const { providerNames } = await portWith(variables);
+      providerNames(MODELS);
+      providerNames(UNKNOWN_PRIMARY);
+    }
+
+    expect(sent).toStrictEqual([]);
+  });
+
+  it('[TRV-64] puts neither the token, the Groq key nor the account ID into any result', async () => {
+    const results: unknown[] = [];
+    for (const [, variables] of CONFIGURATIONS) {
+      const { providerNames } = await portWith(variables);
+      results.push(providerNames(MODELS), providerNames(UNKNOWN_PRIMARY));
+    }
+    const written = JSON.stringify(results);
+
+    expect(results).toContainEqual(NAMES_CHAINED);
+    expect([TOKEN, GROQ_KEY, ACCOUNT].filter((secret) => written.includes(secret))).toStrictEqual(
+      [],
+    );
   });
 });
