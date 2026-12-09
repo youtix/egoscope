@@ -419,7 +419,10 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
         dueAt: new Date(DETECTED_AT),
         passId: RUN_PASS_ID,
       } as const;
-      await db.insert(taskRuns).values({ ...run, startedAt: new Date(STATISTICS_DUE_AT - 1) });
+      const lastStart = new Date(STATISTICS_DUE_AT - 1);
+      await db
+        .insert(taskRuns)
+        .values({ ...run, startedAt: lastStart, finishedAt: lastStart, result: 'succeeded' });
       await wakePlan.writePlan(PLAN);
       await track(await detectedCase(db));
       await expect(planEntries()).resolves.toContainEqual({
@@ -514,7 +517,8 @@ describe('the creation of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS },
         await versionsOf(db, missing),
         await versionsOf(db, calendar),
       ];
-      expect(versions).toStrictEqual([first, first, first]);
+      const noBirthdayTrend = [{ effectiveAt: DETECTED_AT, ...NO_FORECAST }];
+      expect(versions).toStrictEqual([first, first, noBirthdayTrend]);
       await expect(extensionsOf(db, historical)).resolves.toStrictEqual([]);
     });
 
