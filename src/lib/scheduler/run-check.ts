@@ -49,6 +49,8 @@ type Check = Judgement &
  */
 async function floorsOf(db: Database): Promise<ReadonlyMap<TaskKey, EpochMs>> {
   const succeededScheduled = sql`${taskRuns.result} = 'succeeded' and ${taskRuns.trigger} = 'scheduled'`;
+  // No run starts before it is due, so the first occurrence is never after the first start,
+  // which `greatest` then takes either way: no test can tell the fallback from a null.
   const lastOccurrence = sql`coalesce(max(${taskRuns.dueAt}) filter (where ${succeededScheduled}), min(${taskRuns.dueAt}))`;
   const rows = await db
     .select({
@@ -68,6 +70,10 @@ function runsToRead(task: ScheduledTask, since: Date) {
   const parents = task.schedules.flatMap((schedule) =>
     schedule.kind === 'chained' ? schedule.after : [],
   );
+  // The task, the result and the end filter rows only: a check uses a parent's spans that
+  // succeeded and ended after the floor alone (`occurrencesOf`), and every other run they
+  // would add started before the latest success that its own task reads, which no last
+  // start then passes, so no test can tell any of the three from no filter.
   const parentSuccess = (parent: TaskKey) =>
     and(
       eq(taskRuns.taskKey, parent),
@@ -75,6 +81,10 @@ function runsToRead(task: ScheduledTask, since: Date) {
       gt(taskRuns.finishedAt, since),
     );
   return [
+    // Without the task filter, this also reads the runs of other tasks that their own floor
+    // leaves out; such a run, like one that starts at this floor, a millisecond before an
+    // occurrence, starts before every occurrence judged and the latest success of its task:
+    // no test can tell the task filter, nor `gt` from `gte`, from their breaks.
     and(eq(taskRuns.taskKey, task.key), gt(taskRuns.startedAt, since)),
     ...parents.map((parent) => parentSuccess(parent)),
   ];
@@ -118,6 +128,8 @@ const missKey = (task: string, dueAt: number | string) => `${task}@${String(dueA
 /** The occurrences already journaled as missed since `since`. */
 async function journaledMisses(db: Database, since: EpochMs): Promise<ReadonlySet<string>> {
   const params = journalEntries.messageParams;
+  // Only a missed run's entry holds a `dueAt`, and an entry comes after its occurrence, so an
+  // older one is of an occurrence before every floor: both filters only save rows.
   const missEntries = eq(journalEntries.messageKey, 'task_run_missed');
   const recentEntries = gt(journalEntries.occurredAt, new Date(since));
   const rows = await db

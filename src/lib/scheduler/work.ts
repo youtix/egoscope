@@ -85,6 +85,8 @@ async function runTask(pass: Pass, task: ScheduledTask, states: States): Promise
       return stateOf;
     }
     stateOf = await loadStates(pass.db);
+    // `work` stops with 'more' only once the pass's budget is spent, which ends this loop
+    // too: no test can tell this return from going on.
     if (stop === 'more') {
       return stateOf;
     }

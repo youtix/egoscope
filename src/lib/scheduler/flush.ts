@@ -70,6 +70,8 @@ async function journaledAt(db: Database, instants: readonly EpochMs[]): Promise<
       conversation: sql<string | null>`${journalEntries.messageParams}->>'conversation'`,
     })
     .from(journalEntries)
+    // An entry's key holds its message and its instant, so a row of another message or
+    // instant never matches: both filters only save rows, and no test can tell them from none.
     .where(
       and(
         inArray(journalEntries.messageKey, ATTEMPT_MESSAGES),

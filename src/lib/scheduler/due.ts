@@ -52,6 +52,7 @@ function timedDue(schedule: TimedSchedule, since: Since, context: DueContext): D
     since.lastScheduledDueAt === null
       ? null
       : firstOccurrenceAfter(since.lastScheduledDueAt, local, timeZone);
+  // A next occurrence at `at` is also the latest one at or before it: `>=` gives the same.
   return due(next !== null && next > at ? next : latestOccurrenceAtOrBefore(at, local, timeZone));
 }
 

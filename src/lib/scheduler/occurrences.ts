@@ -61,6 +61,7 @@ export function firstOccurrenceAfter(
   zone: string,
 ): EpochMs | null {
   const start = userDay(after, zone);
+  // A ninth day holds no weekly occurrence that these eight lack: `<=` finds the same.
   for (let scanned = 0; scanned < DAYS_SCANNED; scanned += 1) {
     const found = instantsOn(shift(start, scanned), local, zone).find((instant) => instant > after);
     if (found !== undefined) {
@@ -77,6 +78,7 @@ export function latestOccurrenceAtOrBefore(
   zone: string,
 ): EpochMs | null {
   const start = userDay(at, zone);
+  // A ninth day holds no weekly occurrence that these eight lack: `<=` finds the same.
   for (let scanned = 0; scanned < DAYS_SCANNED; scanned += 1) {
     const found = instantsOn(shift(start, -scanned), local, zone).findLast(
       (instant) => instant <= at,

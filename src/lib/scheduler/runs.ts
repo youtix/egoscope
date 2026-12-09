@@ -181,6 +181,8 @@ export async function startRun(
       dueAt: new Date(start.dueAt),
       startedAt: new Date(at),
       progressAt: progressAt === null ? null : new Date(progressAt),
+      // Drizzle writes an undefined value as the column's default, null for this one, the
+      // competition day and the cursor: no test can tell their `?? null` from none.
       parentRunId: start.parentRunId ?? null,
       passId: start.passId,
       competitionDayOn: start.competitionDayOn ?? null,
