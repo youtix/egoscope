@@ -319,7 +319,7 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     ]);
   });
 
-  it('[ALE-28] [ALE-30] finds no sheet under a number never given or erased', async () => {
+  it('[ALE-28] finds no sheet under a number never given or erased', async () => {
     const { id: number } = await insertAlertSheet(db, { playerId });
     await db.delete(alertSheets).where(eq(alertSheets.id, number));
 

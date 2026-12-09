@@ -146,7 +146,7 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await expect(relatedOf(unknown)).resolves.toStrictEqual([]);
   });
 
-  it('[ALE-01] [JOU-15] notices a paused or withdrawn player and each withdrawn type, and nothing of an active player', async () => {
+  it('[ALE-28] notices a paused or withdrawn player and each withdrawn type, and nothing of an active player', async () => {
     await insertEventType(db, {
       id: WITHDRAWN_TYPE,
       name: 'Withdrawn rumor',
