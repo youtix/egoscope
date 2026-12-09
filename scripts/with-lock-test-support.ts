@@ -32,16 +32,26 @@ const STATE_OFFSET = 2;
 // The state letters of a process stopped by a signal, and of one that ended unreaped.
 const STOPPED = 'T';
 const ENDED = 'Z';
+// How long the slow fake `systemd-run` stays silent: one second past the probe's limit
+// of 5 seconds (PROBE_TIMEOUT_MS of memory-ceiling.ts), so that without that limit the
+// probe is granted and the test of the limit fails instead of waiting.
+const SLOW_SCOPE_SECONDS = 6;
 /**
  * The fake `systemd-run` of every run, in a folder of its own whose `calls` file it
  * writes to. It records its arguments as one line, then, as the real one does, looks the
  * program up and starts the command in place, or refuses as a machine without a user
- * manager does when the run's environment has EGOSCOPE_TEST_SCOPE=refused.
+ * manager does when the run's environment has EGOSCOPE_TEST_SCOPE=refused. With
+ * EGOSCOPE_TEST_SCOPE=slow it answers nothing for SLOW_SCOPE_SECONDS, then grants: it
+ * becomes `sleep` in place, so that the probe's time limit ends it and no orphan keeps
+ * its error output open.
  */
 const fakeScope = (calls: string): string =>
   [
     '#!/bin/sh',
     String.raw`printf '%s\n' "$*" >> '${calls}'`,
+    'if [ "$EGOSCOPE_TEST_SCOPE" = slow ]; then',
+    `  exec sleep ${String(SLOW_SCOPE_SECONDS)}`,
+    'fi',
     'if [ "$EGOSCOPE_TEST_SCOPE" = refused ]; then',
     '  echo "Failed to connect to bus: No medium found" >&2',
     '  exit 1',
