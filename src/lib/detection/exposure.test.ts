@@ -29,6 +29,10 @@ const TODAY: IsoDate = '2026-12-08';
 const TOMORROW: IsoDate = '2026-12-09';
 const FIRST_DAY_COUNTED: IsoDate = '2026-11-09';
 const DAY_BEFORE_WINDOW: IsoDate = '2026-11-08';
+// The example of CA-DET-36: 12 articles citing the player, collected 20 days ago.
+const CITING_ARTICLES = 12;
+const TWENTY_DAYS_MS = 20 * 86_400_000;
+const TWENTY_DAYS_AGO: IsoDate = '2026-11-18';
 // The purge's boundary: 90 days before the owner's today is kept, 91 days is not.
 const NINETY_DAYS_AGO: IsoDate = '2026-09-09';
 const NINETY_ONE_DAYS_AGO: IsoDate = '2026-09-08';
@@ -96,13 +100,19 @@ describe('exposure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(daysOf(SECOND)).resolves.toStrictEqual([{ day: TODAY, articles: 2 }]);
   });
 
-  it('[DET-57] [CA-DET-36] still counts the articles that the purge deleted', async () => {
+  it('[DET-57] [CA-DET-36] still counts in its 30 days the 12 articles collected 20 days ago that the purge deleted', async () => {
     const { id: pressSourceId } = await insertPressSource(db);
-    const { id } = await insertArticle(db, { pressSourceId });
-    await db.transaction(async (tx) => countExposure(tx, [FIRST], '2026-11-18'));
-    await db.delete(articles).where(eq(articles.id, id));
+    const collectedAt = new Date(NOW - TWENTY_DAYS_MS);
+    for (let article = 0; article < CITING_ARTICLES; article += 1) {
+      const { id } = await insertArticle(db, {
+        pressSourceId,
+        overrides: { retainedPublishedAt: collectedAt, firstCollectedAt: collectedAt },
+      });
+      await db.transaction(async (tx) => countExposure(tx, [FIRST], TWENTY_DAYS_AGO));
+      await db.delete(articles).where(eq(articles.id, id));
+    }
 
-    await expect(exposure(db, FIRST)).resolves.toBe(1);
+    await expect(exposure(db, FIRST)).resolves.toBe(CITING_ARTICLES);
   });
 
   it('[DET-57] [CL-JOU-19] [CL-TRV-16] purges the counts more than 90 days old in the owner’s zone, and keeps the others', async () => {
