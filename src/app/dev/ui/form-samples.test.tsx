@@ -2,6 +2,8 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
+import { sentence } from '@/lib/wording';
+
 import { ChangedElsewhereSample, FieldsSample, PendingSample } from './form-samples';
 
 describe('FieldsSample', () => {
@@ -92,5 +94,27 @@ describe('ChangedElsewhereSample', () => {
       within(notice).getByText('Read every morning, before the first game of the day.'),
     ).toBeVisible();
     expect(note).toHaveValue('Read every evening. And at noon.');
+  });
+
+  it('[CL-IHM-18] writes the notice with the three sentences that every editing screen shares', async () => {
+    const user = userEvent.setup();
+    render(<ChangedElsewhereSample />);
+
+    await user.click(screen.getByRole('button', { name: 'Save the note' }));
+
+    const notice = await screen.findByRole('alert');
+    expect(
+      within(notice).getByRole('heading', {
+        level: 2,
+        name: sentence('interface.changedElsewhereTitle'),
+      }),
+    ).toBeVisible();
+    expect(within(notice).getByText(sentence('interface.changedElsewhereMessage'))).toBeVisible();
+    expect(
+      within(notice).getByRole('heading', {
+        level: 3,
+        name: sentence('interface.currentVersionTitle'),
+      }),
+    ).toBeVisible();
   });
 });
