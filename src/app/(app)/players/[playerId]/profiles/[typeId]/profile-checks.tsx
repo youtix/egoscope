@@ -1,7 +1,5 @@
-import { Card, GlossaryTerm } from '@/lib/ui';
+import { Card, DefinitionList, GlossaryTerm } from '@/lib/ui';
 import { formatCount, formatGap, sentence } from '@/lib/wording';
-
-import { Facts } from './facts';
 
 import type { CalculationValues } from '@/lib/sensitivity';
 import type { SentenceKey } from '@/lib/wording';
@@ -50,7 +48,7 @@ function controlOf(
 ): ReactNode {
   const { meanGap, rangeLow, rangeHigh, caseCount, verdict } = control;
   return (
-    <>
+    <div className="flex flex-col gap-1">
       {meanGap !== null && rangeLow !== null && rangeHigh !== null && (
         <>
           <span className="text-lg font-semibold tabular-nums">{formatGap(meanGap)}</span>
@@ -72,7 +70,7 @@ function controlOf(
         <GlossaryTerm term="verdict" plain={plain.isVerdictShownBefore} />
         <span>{verdictWords(verdict)}</span>
       </span>
-    </>
+    </div>
   );
 }
 
@@ -87,8 +85,8 @@ export function ProfileChecks(props: ProfileChecksProps): ReactNode {
   const { values } = props;
   return (
     <Card title={sentence('sensitivity.checks')}>
-      <Facts
-        facts={[
+      <DefinitionList
+        items={[
           {
             key: 'control',
             term: sentence('sensitivity.includingExcludedCases'),
