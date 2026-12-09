@@ -357,7 +357,7 @@ describe('ProfileSummaryView', () => {
     expect(factsOf(['Above zero'])).toStrictEqual([null]);
   });
 
-  it('[SEN-20] [IHM-24] [IHM-51] gives the threshold in force, the date of the last calculation and that of the last parameter change, linked to its journal entry', () => {
+  it('[SEN-20] [IHM-24] [IHM-51] [CA-IHM-17] gives the threshold in force, the date of the last calculation and that of the last parameter change, linked to its journal entry', () => {
     const change = { changedAt: CHANGED_AT, journalEntryId: 12 };
     renderProfile(
       profileOf({ lastCalculationChange: change }, valuesOf({ validCaseThreshold: 8 })),
