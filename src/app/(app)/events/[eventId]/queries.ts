@@ -189,6 +189,8 @@ export async function derivedGame(
   const teamId = his?.game.id === game.id ? his.teamId : null;
   const venue = teamId === game.homeTeamId ? 'home' : 'away';
   const opponentId = venue === 'home' ? game.awayTeamId : game.homeTeamId;
+  // His team games never hold a game whose other team is not named yet (CL-STA-17), so the
+  // second test only narrows the type: such a game is one that they do not place him in.
   if (teamId === null || opponentId === null) {
     return { tipOff, opponent: null, teams: await teamsOf(db, game), lastGameForOpponentOn: null };
   }
