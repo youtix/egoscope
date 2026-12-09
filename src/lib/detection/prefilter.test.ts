@@ -275,6 +275,23 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(requests).toStrictEqual([]);
   });
 
+  it('[CL-DET-01] gives the refusal of an article’s state as a value, the articles before it staying prefiltered', async () => {
+    const first = await article('Ansel Varga scores', {
+      retainedPublishedAt: ago(2 * HOUR_MS),
+      firstCollectedAt: ago(2 * HOUR_MS),
+    });
+    // A part left classified with neither a reason nor a fact: a state with no reason to show.
+    const broken = await article('Nothing to report');
+    await insertArticlePart(db, { articleId: broken, playerId: CASTELL, overrides: CLASSIFIED });
+
+    await expect(prefilterNew(db)).resolves.toStrictEqual({ ok: false, error: 'reason_missing' });
+    const brokenState = await stateOf(broken);
+    expect([await partsOf(first), brokenState?.status]).toStrictEqual([
+      [firstClassification(VARGA)],
+      'to_analyze',
+    ]);
+  });
+
   it('[DET-02] [CA-DET-04] [JOU-18] [CA-JOU-11] never recognizes a paused or withdrawn player, at the prefilter or at a re-prefilter', async () => {
     await insertPlayer(db, { source: 'p05', overrides: { status: 'paused' } });
     await insertPlayer(db, { source: 'p06', overrides: { status: 'withdrawn' } });
@@ -417,6 +434,14 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       playerId: VARGA,
       overrides: { ...CLOSED, cycleAttempts: 1, recognizedAt: ago(30 * HOUR_MS) },
     });
+    await insertArticlePart(db, { articleId: closed, playerId: CASTELL, overrides: CLOSED });
+    // Kept by no prefilter: the owner gave it to another player.
+    const rescued = await leftYesterday('Ansel Varga, rescued for another player');
+    await insertArticlePart(db, {
+      articleId: rescued,
+      playerId: ASHGROVE,
+      overrides: { ...CLASSIFIED, recognizedBy: 'owner' },
+    });
     const keptForOther = await leftYesterday('Ansel Varga and Dario Castell');
     await insertArticlePart(db, {
       articleId: keptForOther,
@@ -428,24 +453,24 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(forPlayer(VARGA)).resolves.toStrictEqual({
       ok: true,
-      value: { articlesQueued: 2 },
+      value: { articlesQueued: 3 },
     });
     expect([
       await partsOf(closed),
       await partsOf(keptForOther),
       await partsOf(counted),
     ]).toMatchObject([
-      [VARGA_RECLASSIFIED],
+      [VARGA_RECLASSIFIED, { playerId: CASTELL, status: 'closed' }],
       [VARGA_RECLASSIFIED, { playerId: CASTELL, status: 'classified' }],
       [firstClassification(VARGA)],
     ]);
     await expect(stateOf(closed)).resolves.toMatchObject({ status: 'awaiting_classification' });
     await expect(counts()).resolves.toStrictEqual({
       exposure: [
-        { playerId: VARGA, day: YESTERDAY, articles: 1 },
+        { playerId: VARGA, day: YESTERDAY, articles: 2 },
         { playerId: VARGA, day: TODAY, articles: 1 },
       ],
-      kept: keptOn(0, 1),
+      kept: keptOn(1, 1),
     });
   });
 });
