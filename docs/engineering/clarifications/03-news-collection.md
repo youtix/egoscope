@@ -250,7 +250,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** a title made only of punctuation gives the title key `''` (`titleKey` of `src/lib/collection/item-forms.ts`), so read to the letter COL-30 takes two different items of one outlet published within `collection.titleDedupWindowHours` for one article.
 - **Ruling:**
   - An item whose title key is empty is never a duplicate by its title; the link and the other clues of COL-30 still apply.
-  - Not in the code on `main`: F-followups-collection-2 builds it.
+  - The code is `articleWithTitle` (`src/lib/collection/dedup.ts`), which makes no query for an empty key.
 - **Why:** an empty key says nothing about the article.
 - **Owner review:** no
 
