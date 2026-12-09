@@ -26,8 +26,9 @@ export type { OpenRequest } from './request-write';
 export { hideInProgressBanner, recordPromptCopied } from './prompt';
 export type { CopyRefusal, PromptCopyOutcome } from './prompt';
 
-// coverage.ts, with coverage-inheritance.ts beside it for the size limits
+// coverage.ts, with coverage-inheritance.ts and coverage-before.ts beside it for the size limits
 export { coverage, isProfiled, recordImport } from './coverage';
+export { typeCoveredBefore } from './coverage-before';
 export type {
   CoverageOrigin,
   CoveragePeriod,
