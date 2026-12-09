@@ -189,7 +189,7 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
-  it('[CL-SEN-17] [STA-33] hands the cases that consolidating a game past its correction window changes', async () => {
+  it('[CL-SEN-17] [STA-33] hands the cases that consolidating a game past its correction window changes, consolidated at the run instant', async () => {
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);
     await boxScoresOf(LAST_SEASON);
@@ -216,6 +216,10 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
         ],
       },
     ]);
+    // Consolidated at the instant of the run that read it.
+    await expect(
+      db.select({ at: gameRows.consolidatedAt }).from(gameRows).where(eq(gameRows.id, gameId)),
+    ).resolves.toStrictEqual([{ at: new Date(NOW) }]);
   });
 
   it("[CL-STA-12] [STA-47] refreshes the first NBA game once a past season's directory lists the player", async () => {

@@ -391,7 +391,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     ]);
   });
 
-  it('[STA-44] [STA-34] stores on a manual refetch of one game the line of a player whom the read of his season gave none', async () => {
+  it('[STA-44] [STA-34] [CL-SEN-17] stores on a manual refetch of one game the line of a player whom the read of his season gave none, a new line and no correction', async () => {
     await insertPlayer(db, { source: 'p01' });
     await insertPlayer(db, { source: 'p02' });
     await games(LAST_SEASON);
@@ -421,6 +421,7 @@ describe('the rows that a fetch unit stores', { timeout: DATABASE_TEST_TIMEOUT_M
     await expect(run()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
     expect(before).toStrictEqual([]);
     await expect(linesOf(P02)).resolves.toMatchObject([{ ref: firstOfP02 }]);
+    expect(casesOf('stats_correction')).toStrictEqual([]);
   });
 
   it('[STA-32] changes the baseline of the games that a read of the schedule modified', async () => {
