@@ -99,6 +99,10 @@ export type ResultsFilter =
   | Readonly<{ caseId: number }>
   | Readonly<{ playerId: PlayerId }>;
 
+/** The scheduled starts of a case's measured and expected games, each null while unknown. */
+type TipOffStarts = TipOffGames &
+  Readonly<{ measuredGameStartAt: EpochMs | null; expectedGameStartAt: EpochMs | null }>;
+
 type BaseRow = Readonly<{
   tracked: TrackedCaseRow;
   playerId: PlayerId;
@@ -206,7 +210,7 @@ function decisionOf(row: TrackedCaseDecisionRow, tipOff: TipOffGames): TrackedDe
 }
 
 /** The scheduled starts that a case's tip-off is judged against (CL-SUI-13). */
-function tipOffOf({ expectedGame, measuredGame }: CaseGames): TipOffGames {
+function tipOffOf({ expectedGame, measuredGame }: CaseGames): TipOffStarts {
   return {
     measuredGameStartAt: measuredGame?.scheduledStartAt ?? null,
     expectedGameStartAt: expectedGame?.scheduledStartAt ?? null,
