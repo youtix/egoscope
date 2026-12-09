@@ -298,6 +298,12 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(numbers(history.open)).toStrictEqual(expected);
     expect(numbers(history.closed)).toStrictEqual([closed]);
     expect(numbers(await openSheets(db))).toStrictEqual(expected);
+    expect(history.open.at(-1)?.expectedGame).toMatchObject({
+      state: 'unknown',
+      gameId: null,
+      scheduledStartAt: null,
+      unknownReason: 'schedule_not_published',
+    });
   });
 
   it('[ALE-28] [IHM-33] lists the closed and the canceled sheets the most recently produced first, ties by number, the highest first', async () => {
