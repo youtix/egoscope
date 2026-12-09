@@ -37,6 +37,9 @@ const CASE_LEAD_HOURS = 48;
 /** An instant `hours` after AT, as a column takes it. */
 const at = (hours: number): Date => new Date(AT + hours * HOUR_MS);
 
+/** The same instant, as the reads give it and the filters take it. */
+const instantAt = (hours: number) => toEpochMs(AT + hours * HOUR_MS);
+
 /** The numbers of the lines, in their order. */
 const numbers = (lines: readonly Readonly<{ number: number }>[]) =>
   lines.map((line) => line.number);
@@ -354,7 +357,7 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       type: await kept({ eventTypeId: TRADE_REQUEST }),
       probable: await kept({ verdict: 'probable' }),
       possible: await kept({ verdict: 'possible' }),
-      period: await kept({ period: { from: AT + 2 * HOUR_MS, to: AT + 6 * HOUR_MS } }),
+      period: await kept({ period: { from: instantAt(2), to: instantAt(6) } }),
       late: await kept({ lateOnly: true }),
       notOnlyLate: await kept({ lateOnly: false }),
       together: await kept({ playerId: p02, lateOnly: true, verdict: 'possible' }),

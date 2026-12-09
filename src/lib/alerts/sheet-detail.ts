@@ -58,7 +58,7 @@ export type SheetSection = Readonly<{
 }>;
 
 /** A caveat the sheet shows (ALE-16). */
-export type SheetCaveat = Readonly<{
+type SheetCaveat = Readonly<{
   id: number;
   kind: AlertSheetCaveatRow['kind'];
   eventTypeId: string | null;
@@ -68,7 +68,7 @@ export type SheetCaveat = Readonly<{
 }>;
 
 /** One dated entry of the update journal (ALE-20 to ALE-31, CL-ALE-12). */
-export type SheetUpdate = Readonly<{
+type SheetUpdate = Readonly<{
   id: number;
   occurredAt: EpochMs;
   kind: AlertSheetUpdateRow['kind'];
@@ -82,7 +82,7 @@ export type SheetUpdate = Readonly<{
  * type, its frozen profile, null while it is being computed, and the sheet's first
  * expected-game entry.
  */
-export type SheetSummary = Readonly<{
+type SheetSummary = Readonly<{
   eventTypeId: string;
   eventTypeName: string;
   profile: SheetSnapshot | null;

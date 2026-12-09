@@ -40,7 +40,7 @@ type CaseColumns = typeof cases.$inferSelect;
  * publication instant with its precision, and its link; an article that detection
  * attached, or a source the owner gave.
  */
-export type EventSource = Readonly<{
+type EventSource = Readonly<{
   outlet: string | null;
   title: string | null;
   publishedAt: EpochMs | null;
@@ -49,7 +49,7 @@ export type EventSource = Readonly<{
 }>;
 
 /** The game a calendar-derived event is derived from (CL-ALE-13): its start and its two teams. */
-export type DerivedGame = Readonly<{
+type DerivedGame = Readonly<{
   id: number;
   scheduledStartAt: EpochMs;
   homeTeam: TeamRef | null;
