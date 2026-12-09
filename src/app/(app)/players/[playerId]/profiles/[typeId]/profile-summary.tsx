@@ -5,6 +5,7 @@ import { formatInstant } from '@/lib/time';
 import {
   Card,
   CountOrShare,
+  DefinitionList,
   GlossaryTerm,
   MeanGap,
   MethodNotice,
@@ -14,17 +15,16 @@ import {
 } from '@/lib/ui';
 import { formatCount, formatGap, sentence, valueLabel } from '@/lib/wording';
 
-import { Facts } from './facts';
 import { FirstView } from './first-view';
 import { ProfileChecks } from './profile-checks';
 import { ProfileTally } from './profile-tally';
 import { ProfileWarnings } from './profile-warnings';
 import { profileScreen, screenContext } from './queries';
 
-import type { Fact } from './facts';
 import type { ProfileScreen } from './queries';
 import type { CalculationChange } from '@/lib/params';
 import type { CalculationValues, ProfileDetail } from '@/lib/sensitivity';
+import type { DefinitionItem } from '@/lib/ui';
 import type { GapStatistic } from '@/lib/wording';
 import type { ReactNode } from 'react';
 
@@ -102,8 +102,8 @@ function fragilityOf({
 /** The reason of each step down of the profile confidence, while it stepped down (SEN-25). */
 function stepDownsOf({ confidenceStepDownReasons: reasons }: CalculationValues): ReactNode {
   return reasons.length === 0 ? null : (
-    <Facts
-      facts={[
+    <DefinitionList
+      items={[
         {
           key: 'why-lower',
           term: sentence('sensitivity.whyLower'),
@@ -137,7 +137,7 @@ function figuresOf({ tally, gaps }: CalculationValues, countsBelowCases: number)
   const share = (part: number): ReactNode => (
     <CountOrShare part={part} whole={tally.validCount} countsBelowCases={countsBelowCases} />
   );
-  const facts: readonly Fact[] = [
+  const facts: readonly DefinitionItem[] = [
     { key: 'above', term: sentence('sensitivity.aboveZero'), details: share(tally.aboveZeroCount) },
     { key: 'below', term: sentence('sensitivity.belowZero'), details: share(tally.belowZeroCount) },
     {
@@ -161,7 +161,7 @@ function figuresOf({ tally, gaps }: CalculationValues, countsBelowCases: number)
       details: statisticOf(gaps.signalToNoise, 'signalToNoise'),
     },
   ];
-  return <Facts facts={facts} />;
+  return <DefinitionList items={facts} />;
 }
 
 /**
@@ -231,7 +231,7 @@ function parameterChangeOf(change: CalculationChange, zone: string): ReactNode {
 }
 
 /** The case threshold that the calculation applied, the date of the calculation and that of the last parameter change (SEN-20, IHM-24, IHM-51). */
-function calculationFacts(profile: ProfileDetail, zone: string): readonly Fact[] {
+function calculationFacts(profile: ProfileDetail, zone: string): readonly DefinitionItem[] {
   const { values, lastCalculationChange: change } = profile;
   return [
     {
@@ -274,14 +274,14 @@ export function ProfileSummaryView({
   // In the order of the screen, so that the first label of a term opens its definition.
   const player = playerPart(screen, isShownBefore);
   const trend = trendPart(profile, isShownBefore);
-  const identity: readonly Fact[] = [
+  const identity: readonly DefinitionItem[] = [
     { key: 'player', term: <GlossaryTerm term="followedPlayer" />, details: screen.playerName },
     { key: 'type', term: <GlossaryTerm term="eventType" />, details: screen.typeName },
   ];
   return (
     <div className="flex flex-col gap-6">
       <Card>
-        <Facts facts={identity} />
+        <DefinitionList items={identity} />
         <ProfileWarnings
           profile={profile}
           coverageWarning={screen.coverageWarning}
@@ -298,7 +298,7 @@ export function ProfileSummaryView({
         isVerdictShownBefore={isShownBefore('verdict')}
       />
       <Card>
-        <Facts facts={calculationFacts(profile, zone)} />
+        <DefinitionList items={calculationFacts(profile, zone)} />
         <MethodNotice href={paths.method()} />
       </Card>
     </div>
