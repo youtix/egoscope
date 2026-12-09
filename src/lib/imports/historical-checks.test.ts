@@ -192,16 +192,7 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     };
     await expect(check(ancient)).resolves.toMatchObject({ ok: true });
 
-    const games = await insertLeagueSeason(db, '2024-25');
-    const [gameId] = games.values();
-    await db.insert(playerIndicators).values({
-      playerId,
-      indicatorSeason: '2024-25',
-      gamesPlayedThisSeason: 0,
-      firstNbaGameId: gameId,
-      firstNbaGameOn: '2024-10-22',
-      computedAt: new Date(AT),
-    });
+    await recordFirstGame('2024-10-22');
     await expect(problemsOf(ancient)).resolves.toStrictEqual([
       { kind: 'ignored', reason: 'before_first_nba_game' },
     ]);
@@ -476,6 +467,12 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).resolves.toStrictEqual([{ kind: 'source_dropped', position: 1, cause: 'disallowed_domain' }]);
   });
 
+  it('[IMP-32] [IMP-14] knows a stored source on a domain disallowed since at another position', async () => {
+    await setParam('imports.disallowedSourceDomains', ['news.example.com']);
+    const sources = [typedSource(KEPT_LINK, '2024-11-20'), STORED_SOURCE];
+    await expect(check({ sources })).resolves.toMatchObject({ ok: true });
+  });
+
   it('[IMP-32] [IMP-12] corrects an event dated before a first NBA game recorded since, but refuses a new problem and a new date still before that game', async () => {
     await recordFirstGame('2024-11-21');
 
@@ -545,9 +542,14 @@ describe('checkedCorrection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[CL-IMP-16] orders the timed sources of one day by their instants', async () => {
     const outcome = await check({
-      sources: [timedSource(NEW_LINK, '20:00'), timedSource(KEPT_LINK, '08:00')],
+      sources: [
+        { ...timedSource(NEW_LINK, '20:00'), outlet: null },
+        timedSource(KEPT_LINK, '08:00'),
+      ],
     });
 
-    expect(outcome).toMatchObject({ value: { sources: [{ url: KEPT_LINK }, { url: NEW_LINK }] } });
+    expect(outcome).toMatchObject({
+      value: { sources: [{ url: KEPT_LINK }, { url: NEW_LINK, outlet: null }] },
+    });
   });
 });
