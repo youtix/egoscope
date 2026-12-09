@@ -80,5 +80,21 @@ export const taxonomySentences = {
   valueYes: 'Yes',
   valueNo: 'No',
 
+  // The eight points of the clean-and-datable checklist that the validation screen asks the
+  // owner to confirm one by one, in the order of the spec, the dating point in its press
+  // form or, for a calendar-derived type, its schedule form (TAX-04 to TAX-07, TAX-12,
+  // CL-TAX-20); `checklistFor` of the taxonomy gives the points of a type
+  checklistPublicFact: 'The type is recognized by a public, observable fact.',
+  checklistYesOrNo: 'The criteria allow a yes-or-no decision.',
+  checklistSingleType: 'No fact belongs both to this type and to another validated type.',
+  checklistPlayerByName: 'The fact targets a player by name.',
+  checklistIndependentOfGame: 'No criterion depends on the measured game.',
+  checklistDatingPress:
+    'The dating rule gives a single reference date, established by a dated press source.',
+  checklistDatingSchedule:
+    'The dating rule gives a single reference date, established by the schedule.',
+  checklistDifficultyGiven: 'The documentation difficulty is given.',
+  checklistNoRealPerson: 'The example names no real person.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
