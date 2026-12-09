@@ -1,8 +1,9 @@
 // What the proposed supplements of supplements.ts are derived from, beside it for the size
 // limits (BKT-05, BKT-06, CL-BKT-26): the profiled players that are not withdrawn, each
-// with his coverage, his request to do and his last import's plan, and the research
-// types with their broadening versions and last validation, read in a fixed number of
-// queries whatever the number of players. Dates are calendar dates written YYYY-MM-DD.
+// with his coverage, his request to do and the plan of each of his imports' requests,
+// and the research types with their broadening versions and last validation, read in a
+// fixed number of queries whatever the number of players. Dates are calendar dates
+// written YYYY-MM-DD.
 import 'server-only';
 
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
@@ -37,13 +38,20 @@ type RequestToDo = Readonly<{
 type PlayerPeriod = CoveredResearchType['coveredPeriods'][number] &
   Readonly<{ eventTypeId: string }>;
 
+/** An import of the player: the last day its request planned and the types it planned. */
+export type ImportPlan = Readonly<{
+  importId: number;
+  planEnd: IsoDate;
+  planned: ReadonlySet<string>;
+}>;
+
 /** A profiled player with everything his proposals are derived from. */
 export type PlayerState = Readonly<{
   player: NewRequest['player'];
   periods: readonly PlayerPeriod[];
   toDo: RequestToDo | undefined;
-  /** His last import, the last day its request planned and the types it planned. */
-  lastImport: Readonly<{ importId: number; planEnd: IsoDate; planned: ReadonlySet<string> }>;
+  /** Every import of his, the latest first. */
+  imports: readonly ImportPlan[];
 }>;
 
 /** A type's last move to validated: its instant, and the status it came from. */
@@ -57,39 +65,52 @@ export type ProposalContext = Readonly<{
 }>;
 
 /**
- * The profiled players that are not withdrawn (BKT-10, C-8), by name, each with his last
- * import and the creation day of its request.
+ * The imports of the profiled players that are not withdrawn (BKT-10, C-8), by player
+ * name, each player's latest first, with the creation day of their requests.
  */
-async function profiledPlayers(db: Reader, playerId: string | undefined) {
-  const latest = db
-    .selectDistinctOn([imports.playerId], {
-      playerId: imports.playerId,
-      importId: imports.id,
-      requestId: imports.backtestRequestId,
-    })
-    .from(imports)
-    .orderBy(asc(imports.playerId), desc(imports.importedAt), desc(imports.id))
-    .as('latest_import');
+async function profiledImports(db: Reader, playerId: string | undefined) {
   const rows = await db
     .select({
       id: followedPlayers.id,
       displayName: followedPlayers.displayName,
       status: followedPlayers.status,
       firstNbaGameOn: playerIndicators.firstNbaGameOn,
-      importId: latest.importId,
-      requestId: latest.requestId,
+      importId: imports.id,
+      requestId: imports.backtestRequestId,
       createdOn: backtestRequests.createdOn,
     })
     .from(followedPlayers)
-    .innerJoin(latest, eq(latest.playerId, followedPlayers.id))
-    .innerJoin(backtestRequests, eq(backtestRequests.id, latest.requestId))
+    .innerJoin(imports, eq(imports.playerId, followedPlayers.id))
+    .innerJoin(backtestRequests, eq(backtestRequests.id, imports.backtestRequestId))
     .leftJoin(playerIndicators, eq(playerIndicators.playerId, followedPlayers.id))
     .where(playerId === undefined ? undefined : eq(followedPlayers.id, playerId))
-    .orderBy(asc(followedPlayers.displayNameNormalized), asc(followedPlayers.id));
+    .orderBy(
+      asc(followedPlayers.displayNameNormalized),
+      asc(followedPlayers.id),
+      desc(imports.importedAt),
+      desc(imports.id),
+    );
   return rows.filter((row) => statusGates(row.status).manualBacktestRequests);
 }
 
-type ProfiledRow = Awaited<ReturnType<typeof profiledPlayers>>[number];
+type ImportRow = Awaited<ReturnType<typeof profiledImports>>[number];
+
+/** A profiled player, as his first import row gives him, with every import row of his. */
+type Profiled = Readonly<{ player: ImportRow; imports: readonly ImportRow[] }>;
+
+/** The import rows grouped by player, in the order of each player's first row. */
+function byPlayer(rows: readonly ImportRow[]): readonly Profiled[] {
+  const players = new Map<string, { player: ImportRow; imports: ImportRow[] }>();
+  for (const row of rows) {
+    const known = players.get(row.id);
+    if (known === undefined) {
+      players.set(row.id, { player: row, imports: [row] });
+    } else {
+      known.imports.push(row);
+    }
+  }
+  return [...players.values()];
+}
 
 async function coveredPeriods(db: Reader, playerIds: readonly string[]) {
   return db
@@ -184,17 +205,22 @@ function planEndOf(createdOn: IsoDate, planned: StateRows['planned']): IsoDate {
   return end;
 }
 
-function stateOf(row: ProfiledRow, rows: StateRows): PlayerState {
+function planOf(row: ImportRow, rows: StateRows): ImportPlan {
   const planned = rows.planned.filter((type) => type.requestId === row.requestId);
   return {
-    player: { id: row.id, displayName: row.displayName, firstNbaGameOn: row.firstNbaGameOn },
-    periods: rows.periods.filter((period) => period.playerId === row.id),
-    toDo: toDoOf(row.id, rows),
-    lastImport: {
-      importId: row.importId,
-      planEnd: planEndOf(row.createdOn, planned),
-      planned: new Set(planned.map((type) => type.eventTypeId)),
-    },
+    importId: row.importId,
+    planEnd: planEndOf(row.createdOn, planned),
+    planned: new Set(planned.map((type) => type.eventTypeId)),
+  };
+}
+
+function stateOf({ player, imports: imported }: Profiled, rows: StateRows): PlayerState {
+  const { id, displayName, firstNbaGameOn } = player;
+  return {
+    player: { id, displayName, firstNbaGameOn },
+    periods: rows.periods.filter((period) => period.playerId === id),
+    toDo: toDoOf(id, rows),
+    imports: imported.map((row) => planOf(row, rows)),
   };
 }
 
@@ -208,13 +234,11 @@ export async function readStates(
 ): Promise<Readonly<{ context: ProposalContext; states: readonly PlayerState[] }>> {
   const sheets = await validatedSheets(db, 'research_prompt');
   const typeIds = sheets.map((sheet) => sheet.id);
-  const players = await profiledPlayers(db, playerId);
-  const playerIds = players.map((player) => player.id);
+  const importRows = await profiledImports(db, playerId);
+  const players = byPlayer(importRows);
+  const playerIds = players.map(({ player }) => player.id);
   const toDos = await requestsToDo(db, playerIds);
-  const requestIds = [
-    ...players.map((player) => player.requestId),
-    ...toDos.map((request) => request.id),
-  ];
+  const requestIds = [...importRows.map((row) => row.requestId), ...toDos.map((one) => one.id)];
   const rows = {
     periods: await coveredPeriods(db, playerIds),
     toDos,
