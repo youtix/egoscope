@@ -528,7 +528,10 @@ describe('the taxonomy read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       await listByStatus(db);
 
-      expect(statements).toStrictEqual([]);
+      expect(statements).toStrictEqual([
+        'select "id", "status", "origin", "created_at", "name", "definition", "inclusion_criteria", "exclusion_criteria", "dating_rule", "known_in_advance", "calendar_derivation", "generic_example", "documentation_difficulty", "caution_notes", "is_intimate_subject", "coverage_threshold_outlets", "coverage_threshold_days", "switched_off_criterion", "current_version_number", "rejection_reason", "rejection_comment", "withdrawal_reason_kind", "withdrawal_reason", "merged_into_type_id", "split_from_type_id", "no_fit_reason", "row_version" from "event_types" order by "event_types"."created_at" asc, "event_types"."id" asc []',
+        'select "event_type_id", max("changed_at") from "event_type_status_changes" group by "event_type_status_changes"."event_type_id" []',
+      ]);
     });
 
     it('[TAX-10] keeps a group for a state that no type is in', async () => {

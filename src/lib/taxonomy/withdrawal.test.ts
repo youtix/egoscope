@@ -214,7 +214,7 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
       expect(await effects()).toMatchObject({
         transitions: [
           {
-            typeId: TYPE,
+            eventTypeId: TYPE,
             changedAt: new Date(START),
             fromStatus: 'validated',
             toStatus: 'withdrawn',
@@ -350,13 +350,13 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
       expect(await effects()).toMatchObject({
         transitions: [
           {
-            typeId: TYPE,
+            eventTypeId: TYPE,
             changedAt: new Date(START),
             fromStatus: 'validated',
             toStatus: 'withdrawn',
           },
           {
-            typeId: TYPE,
+            eventTypeId: TYPE,
             changedAt: new Date(START),
             fromStatus: 'withdrawn',
             toStatus: 'validated',

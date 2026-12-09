@@ -192,7 +192,7 @@ describe('the rejection of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       expect(await effects()).toMatchObject({
         transitions: [
           {
-            typeId: TYPE,
+            eventTypeId: TYPE,
             changedAt: new Date(START),
             fromStatus: 'proposed',
             toStatus: 'rejected',
@@ -304,13 +304,13 @@ describe('the rejection of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       expect(await effects()).toMatchObject({
         transitions: [
           {
-            typeId: TYPE,
+            eventTypeId: TYPE,
             changedAt: new Date(START),
             fromStatus: 'proposed',
             toStatus: 'rejected',
           },
           {
-            typeId: TYPE,
+            eventTypeId: TYPE,
             changedAt: new Date(START),
             fromStatus: 'rejected',
             toStatus: 'proposed',
