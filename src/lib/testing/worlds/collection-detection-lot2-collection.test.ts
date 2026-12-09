@@ -286,6 +286,7 @@ describe(
             source: pressSources.outletName,
             run: taskRuns.finishedAt,
             collectedAt: articles.firstCollectedAt,
+            publishedAt: articles.retainedPublishedAt,
           })
           .from(articles)
           .innerJoin(pressSources, eq(pressSources.id, articles.firstPressSourceId))
@@ -304,6 +305,7 @@ describe(
           source: 'Tidewater Tribune Sports',
           run: ago(ms),
           collectedAt: ago(ms),
+          publishedAt: ago(ms),
         })),
       );
     });
