@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { sheetOfEvent } from '@/lib/alerts';
 import {
   articleAttachments,
+  articles,
   backtestRequestEvents,
+  backtestRequests,
+  classificationFacts,
+  classificationResults,
   createTestDatabase,
   eventMarks,
   events,
@@ -138,7 +142,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
       classificationFactId: fact.id,
       overrides: { isReference: options.isReference ?? false, attachedAt: at(CREATED) },
     });
-    return { article, attachment };
+    return { article, result, fact, attachment };
   };
 
   const marksOf = async (eventId: number) => {
@@ -284,6 +288,11 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
       { backtestRequestId: first.id, playerEventId: event },
       { backtestRequestId: first.id, playerEventId: other },
     ]);
+    // Written again, the first request is stored last.
+    await db
+      .update(backtestRequests)
+      .set({ reference: first.reference })
+      .where(eq(backtestRequests.id, first.id));
 
     const page = await readInStorageOrder(db, async (tx) => detectedEvents(tx));
 
@@ -469,7 +478,20 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
     const elsewhere = await detected();
     await attach(elsewhere, { publishedAt: REFERENCE });
-    // Written again, the second article's attachment is stored last.
+    // Written again, the second article, its result, its fact and its attachment are stored
+    // last, whichever of their tables a join reads first.
+    await db
+      .update(articles)
+      .set({ title: second.article.title })
+      .where(eq(articles.id, second.article.id));
+    await db
+      .update(classificationResults)
+      .set({ classifiedAt: sql`${classificationResults.classifiedAt}` })
+      .where(eq(classificationResults.id, second.result.id));
+    await db
+      .update(classificationFacts)
+      .set({ justification: sql`${classificationFacts.justification}` })
+      .where(eq(classificationFacts.id, second.fact.id));
     await db
       .update(articleAttachments)
       .set({ attachedAt: sql`${articleAttachments.attachedAt}` })
