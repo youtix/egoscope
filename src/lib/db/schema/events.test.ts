@@ -418,8 +418,12 @@ describe('the events table', { timeout: 60_000 }, () => {
     const insert = db.insert(events).values({ ...byOwner, detectionConfidence: 80 });
 
     await expect(insert).rejects.toMatchObject(violationOf('events_user_classification_check'));
-    await db.insert(events).values([byOwner, { ...DETECTED, detectionConfidence: 80 }]);
-    await expect(db.select({ id: events.id }).from(events)).resolves.toHaveLength(2);
+    const accepted = db
+      .insert(events)
+      .values([byOwner, { ...DETECTED, detectionConfidence: 80 }])
+      .returning({ id: events.id });
+
+    await expect(accepted).resolves.toHaveLength(2);
   });
 
   it('[VUE-04] [TAX-23] [CL-TAX-08] refuses an event of no followed player, or under no version of its sheet', async () => {
