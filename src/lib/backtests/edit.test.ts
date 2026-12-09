@@ -73,11 +73,9 @@ function recordStatements(session: Transaction, statements: Statement[]): void {
 }
 
 /** A period that a request asks for or an import covers, to the creation day by default. */
-const period = (eventTypeId: string, startOn: string, endOn = CREATED_ON): TypePeriod => ({
-  eventTypeId,
-  startOn,
-  endOn,
-});
+function period(eventTypeId: string, startOn: string, endOn = CREATED_ON): TypePeriod {
+  return { eventTypeId, startOn, endOn };
+}
 const STORM = period(MEDIA_STORM, FIRST_GAME_ON);
 
 /** A requested type at version 1 as `typesOf` reads it. */
@@ -170,8 +168,14 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
   }
 
   async function setStatus(id: string, status: 'validated' | 'withdrawn') {
-    const withdrawalReasonKind = status === 'withdrawn' ? 'entered' : null;
-    await db.update(eventTypes).set({ status, withdrawalReasonKind }).where(eq(eventTypes.id, id));
+    await db
+      .update(eventTypes)
+      .set({
+        status,
+        withdrawalReasonKind: status === 'withdrawn' ? 'entered' : null,
+        withdrawalReason: status === 'withdrawn' ? 'Too rare to research.' : null,
+      })
+      .where(eq(eventTypes.id, id));
   }
 
   /** Writes version 2 of a type's sheet, a substantive change, in force (TAX-20). */
@@ -190,11 +194,8 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
   /** A request to do written by the factory on 2 November, its prompt copied then. */
   async function requestOf(types: readonly TypePeriod[] = [STORM], playerId = player.id) {
     const at = new Date(CREATED_AT);
-    return insertRequestRow(db, {
-      playerId,
-      types,
-      overrides: { lastCopiedAt: at, createdAt: at },
-    });
+    const overrides = { lastCopiedAt: at, createdAt: at };
+    return insertRequestRow(db, { playerId, types, overrides });
   }
 
   async function created(kind?: 'supplement') {
