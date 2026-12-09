@@ -197,6 +197,27 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(evaluated).toStrictEqual([{ playerId: named }]);
   });
 
+  it('[SEN-34] writes in a job naming its types the profiles of those types alone', async () => {
+    const { db, ids } = await world();
+    const [playerId = ''] = ids;
+    const imported = await insertImport(db, { request: await insertRequest(db, { playerId }) });
+    await insertHistoricalEvent(db, { playerId, originImportId: imported.id });
+    await insertDetectedEvent(db, { playerId, overrides: { eventTypeId: TRADE_RUMOR } });
+    const scope = {
+      kind: 'event_or_case_change',
+      playerIds: [playerId],
+      eventTypeIds: [TRADE_RUMOR],
+    } as const;
+    await db.transaction(async (tx) => requestRecalculation(tx, scope, 'new_cases'));
+
+    await processRecalculationJobs({ db, budget: { endsAt: toEpochMs(T + 1) } }, []);
+
+    const typed = await db
+      .selectDistinct({ eventTypeId: sensitivityProfiles.eventTypeId })
+      .from(sensitivityProfiles);
+    expect(typed).toStrictEqual([{ eventTypeId: TRADE_RUMOR }]);
+  });
+
   it('[SEN-34] [JOU-24] completes a job whose player is no longer followed and whose type is unknown', async () => {
     const { db } = await world();
     const scope = {
