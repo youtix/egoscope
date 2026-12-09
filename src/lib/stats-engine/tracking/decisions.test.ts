@@ -52,6 +52,9 @@ const effect = fc.constantFrom<PostTipOffDecisionEffect>('exit', 'entry', 'measu
 // Instants around the measured game's start, so that decisions often share one.
 const instant = fc.integer({ min: MEASURED_START - 4, max: MEASURED_START + 4 });
 const maybeInstant = fc.option(instant, { nil: null });
+// One run in twenty-one draws an untouched case whose replaced starts touch it and whose first
+// and last decisions differ: 300 runs all miss it with a chance below 1e-6.
+const REPLACED_START_RUNS = 300;
 
 /** Some items in their recording order, with the last one drawn apart, null for an empty list. */
 type Drawn<T> = Readonly<{ list: readonly T[]; last: T | null }>;
@@ -363,15 +366,21 @@ describe('decisionStanding of a case whose measured game was changed', () => {
   });
 
   it('[SUI-17] [CL-SUI-03] [CL-SUI-19] changes, by replaced starts, only an untouched standing into the latest effect and a removed one into an exit, and nothing by those of exits and entries', () => {
-    const plain = fc.record({ effect, decidedAt: instant, replacedGameStartAt: fc.constant(null) });
-    const pairsArbitrary = drawnList(fc.tuple(plain, maybeInstant));
+    // Decisions at tip-off or before it, so that most cases are untouched until their changes
+    // get replaced starts, each start within 4 ms of its decision's instant, so that about half
+    // of the changes then touch; every other dismissal is null.
+    const decidedAt = fc.integer({ min: MEASURED_START - 4, max: MEASURED_START });
+    const plain = fc.record({ effect, decidedAt, replacedGameStartAt: fc.constant(null) });
+    const startOffset = fc.option(fc.integer({ min: -4, max: 4 }), { nil: null });
+    const pairsArbitrary = drawnList(fc.tuple(plain, startOffset));
+    const dismissal = fc.option(instant, { nil: null, freq: 2 });
     fc.assert(
-      fc.property(pairsArbitrary, maybeInstant, ({ list: pairs, last }, allEventsDismissedAt) => {
+      fc.property(pairsArbitrary, dismissal, ({ list: pairs, last }, allEventsDismissedAt) => {
         const decisions = pairs.map(([item]) => item);
         const before = standingOf({ decisions, allEventsDismissedAt });
-        const withStarts = pairs.map(([item, start]) => ({
+        const withStarts = pairs.map(([item, offset]) => ({
           ...item,
-          replacedGameStartAt: start,
+          replacedGameStartAt: offset === null ? null : item.decidedAt + offset,
         }));
         const onExitsAndEntries = withStarts.map((item) =>
           item.effect === 'measured_game_change' ? { ...item, replacedGameStartAt: null } : item,
@@ -381,6 +390,7 @@ describe('decisionStanding of a case whose measured game was changed', () => {
         );
         expect(standingOf({ decisions: onExitsAndEntries, allEventsDismissedAt })).toBe(before);
       }),
+      { numRuns: REPLACED_START_RUNS },
     );
   });
 });
