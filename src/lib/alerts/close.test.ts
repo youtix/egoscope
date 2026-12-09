@@ -405,8 +405,10 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
   it('[CL-ALE-04] [ALE-24] lifts the mark of a sheet produced before its measured game, read from the first event whose case has one, and removes the late caveat', async () => {
     const gameless = await eventOn(await caseAt(null, NOT_MEASURABLE));
     const measured = await eventOn(await caseAt(LATER));
+    // A later event's case, measured at a game that started before the sheet, never counts.
+    const later = await eventOn(await caseAt(0));
     // Produced after its expected game started, the sheet was late until its measured game is known.
-    const sheetId = await sheetOf([gameless, measured], {
+    const sheetId = await sheetOf([later, gameless, measured], {
       producedAt: after(game(0).start, 1),
       isLate: true,
     });

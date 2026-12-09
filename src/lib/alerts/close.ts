@@ -157,7 +157,8 @@ async function recordOutcomes(
 
 /**
  * The late mark recomputed against the measured game, that of the first case the sheet
- * shows with one, or the expected game while none has (ALE-24, CL-ALE-04); when it
+ * shows with one, by the order of their events' identifiers, or the expected game while
+ * none has (ALE-24, CL-ALE-04); when it
  * changes, its entry, and the `late_sheet` caveat written or removed with its own entry,
  * after the freeze of the other caveats too (§2.4 of the alert sheets' data model).
  */
@@ -226,14 +227,20 @@ async function writeClosure(closure: Closure, live: readonly ClosingEvent[]): Pr
  * a caller closes a sheet only after the recalculation that counted the case. A sheet
  * with a case still awaiting its game, an event without a case included, stays open, and
  * a closed or canceled sheet is left as it is (CL-ALE-06), so a second call changes
- * nothing. Emits no outbox fact. Gives the sheet's status after the call.
+ * nothing. The sheet's row is locked first, so that a concurrent closure or another writer
+ * of the sheet waits for this one, then finds it closed. Emits no outbox fact. Gives the
+ * sheet's status after the call.
  */
 export async function close(
   db: Writer,
   sheetId: number,
 ): Promise<Result<AlertSheetRow['status'], 'sheet_not_found'>> {
   return db.transaction(async (tx) => {
-    const [sheet] = await tx.select().from(alertSheets).where(eq(alertSheets.id, sheetId));
+    const [sheet] = await tx
+      .select()
+      .from(alertSheets)
+      .where(eq(alertSheets.id, sheetId))
+      .for('update');
     if (sheet === undefined) {
       return err('sheet_not_found');
     }

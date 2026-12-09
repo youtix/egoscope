@@ -51,6 +51,9 @@ const MEASURED = {
   normalizedGap: 0.5,
   gapStatus: 'final',
 } as const;
+// The doubles next above 12.4 and 3.1, which differ from them in their last bit alone.
+const MEAN_PLUS_LAST_BIT = 12.4 + 2 ** -49;
+const DEVIATION_PLUS_LAST_BIT = 3.1 + 2 ** -51;
 const UNCATEGORIZED = { shownCategory: null } as const;
 const GAP_WAS = { field: 'gap', previous: { value: 0.5, status: 'final' } };
 const BASELINE_WAS = {
@@ -221,6 +224,24 @@ describe('the later changes of the outcomes', { timeout: DATABASE_TEST_TIMEOUT_M
       stored: {},
       live: { normalizedGap: 0.500001 },
       detail: GAP_WAS,
+    },
+    {
+      change: 'a gap of 0.1 + 0.2 against a stored 0.3, which differ in their last bit',
+      stored: { shownGap: 0.3 },
+      live: { normalizedGap: 0.1 + 0.2 },
+      detail: { field: 'gap', previous: { value: 0.3, status: 'final' } },
+    },
+    {
+      change: "a baseline's mean that differs in its last bit",
+      stored: {},
+      live: { baselineMean: MEAN_PLUS_LAST_BIT },
+      detail: BASELINE_WAS,
+    },
+    {
+      change: "a baseline's deviation that differs in its last bit",
+      stored: {},
+      live: { baselineStandardDeviation: DEVIATION_PLUS_LAST_BIT },
+      detail: BASELINE_WAS,
     },
     {
       change: 'a gap that appears',
