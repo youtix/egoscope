@@ -35,6 +35,8 @@ const VALIDITY_MS = 15 * MINUTE_MS;
 const CALL_BUDGET_MS = 86_400_000;
 const SECRET_KEY = randomBytes(32);
 const APP_BASE_URL = 'https://egoscope.example.test';
+// The delay that Telegram asks for after getMe: half a minute.
+const GET_ME_RETRY_AFTER_MS = 30_000;
 const OWNER: Chat = { id: 700_000_101, type: 'private' };
 const NEW_PHONE: Chat = { id: 700_000_202, type: 'private' };
 const CONFIRMATION = [
@@ -42,10 +44,6 @@ const CONFIRMATION = [
   'Egoscope is linked to this chat.',
   'You will receive here the notifications turned on in settings. Nothing is done from Telegram: each message links to the app.',
   `<a href="${APP_BASE_URL}/settings/notifications">Open the notification settings</a>`,
-];
-const NOTICE = [
-  '<b>Egoscope · Telegram not linked</b>',
-  'This chat is no longer linked to Egoscope',
 ];
 // A wake plan that a pass left: only the purge is due.
 const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: NOW }], probes: [] } as const;
@@ -63,11 +61,27 @@ const linesOf = (text = '') => text.split('\n');
 const ALONE = { ok: true, value: { replacedChat: null } };
 const ABSENT = { status: 'not_linked', chatId: null, linkedAt: null } as const;
 const refusal = (kind: string) => ({ ok: false, error: { kind } });
+// Every kind of message that has a category, with it (notifications domain model §4).
+const CATEGORIZED = [
+  ['backtest_request_to_do', 'backtest_requests'],
+  ['deadline_changed', 'backtest_requests'],
+  ['deadline_reminder', 'backtest_requests'],
+  ['alert', 'alerts'],
+  ['alert_update', 'alerts'],
+  ['tracked_game_result', 'tracked_results'],
+  ['new_type_proposal', 'type_proposals'],
+  ['incident_start', 'incidents'],
+  ['incident_reminder', 'incidents'],
+  ['incident_end', 'incidents'],
+  ['export_reminder', 'incidents'],
+] as const;
 const discardedEntry = (category: string, objectId: number) => ({
   key: 'telegram_message_discarded',
   params: { category },
   objectId,
 });
+type Entry = Readonly<{ objectId: number | null }>;
+const byObject = (left: Entry, right: Entry) => (left.objectId ?? 0) - (right.objectId ?? 0);
 /** The inbound filter of the linked chat `chat` and the pending `code`. */
 const filterOf = (chat: Chat | null, code: string | null) => ({
   ok: true,
@@ -78,11 +92,11 @@ const filterOf = (chat: Chat | null, code: string | null) => ({
 });
 
 /** The module and the wake plan, over a fresh fake of the runtime cache. */
-async function load({ secret = true, appAddress = true } = {}) {
+async function load({ secret = true } = {}) {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_telegram_linking');
-  vi.stubEnv('APP_BASE_URL', appAddress ? APP_BASE_URL : '');
+  vi.stubEnv('APP_BASE_URL', APP_BASE_URL);
   vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', secret ? SECRET_KEY.toString('base64url') : '');
   const runtimeCache = await import('@/lib/runtime-cache');
   return {
@@ -108,10 +122,6 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   const codes = async () => db.select().from(telegramLinkCodes).orderBy(asc(telegramLinkCodes.id));
   const messageRows = async () =>
     db.select().from(notificationMessages).orderBy(asc(notificationMessages.id));
-  const notices = async () => {
-    const rows = await messageRows();
-    return rows.filter((row) => row.kind === 'chat_unlinked_notice');
-  };
   const journal = async (keys: readonly string[]) => {
     const entries = await db
       .select({
@@ -133,11 +143,11 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     }
     return started.value;
   };
-  /** Links `chat`, which first writes to the bot, through a code of its own. */
-  const linkChat = async (chat: Chat) => {
-    fake.deliver(chat, '/start');
+  /** Links the owner's chat, which first writes to the bot, through a code of its own. */
+  const linkOwner = async () => {
+    fake.deliver(OWNER, '/start');
     const { code } = await start();
-    return confirm(chat, code);
+    return confirm(OWNER, code);
   };
 
   beforeEach(async () => {
@@ -281,6 +291,34 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const { ok: isReadable } = await loaded.wakePlan.readPlan(NOW);
       expect(isReadable).toBe(isKept);
     });
+
+    it('[TEL-29] keeps the wake plan at the first link, which listens through the webhook', async () => {
+      await loaded.wakePlan.writePlan(PLAN);
+
+      await start();
+
+      expect(await loaded.wakePlan.readPlan(NOW)).toMatchObject({ ok: true });
+      expect(await link()).toMatchObject([{ inboundMode: 'webhook' }]);
+    });
+
+    it('[TEL-29] [TRV-04] asks getMe within the quota of Telegram, and gives no code while it is held back, with the instant it frees, changing nothing', async () => {
+      fake.failNext('getMe', [{ kind: 'rate_limited', retryAfterMs: GET_ME_RETRY_AFTER_MS }]);
+      const refused = await loaded.notifications.startLinking(db, bot);
+
+      const deferred = await loaded.notifications.startLinking(db, bot);
+
+      expect([refused, deferred]).toStrictEqual([
+        {
+          ok: false,
+          error: {
+            kind: 'failed',
+            error: { kind: 'rate_limited', retryAfterMs: GET_ME_RETRY_AFTER_MS },
+          },
+        },
+        { ok: false, error: { kind: 'deferred', availableAt: NOW + GET_ME_RETRY_AFTER_MS } },
+      ]);
+      expect([await codes(), await link()]).toStrictEqual([[], []]);
+    });
   });
 
   describe('confirmChatLink', () => {
@@ -317,35 +355,12 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await filter()).toStrictEqual(filterOf(OWNER, null));
     });
 
-    it('[TEL-29] [CL-TEL-07] leaves a confirmation that fails to send for the delivery, the chat linked all the same', async () => {
-      fake.deliver(OWNER, '/start');
-      const { code } = await start();
-      fake.failNext('sendMessage', [{ kind: 'unreachable' }]);
-
-      expect(await confirm(OWNER, code)).toStrictEqual(ALONE);
-      expect(await link()).toMatchObject([
-        { status: 'linked', chatId: OWNER.id, lastSuccessfulSendAt: null },
-      ]);
-      expect(await messageRows()).toMatchObject([
-        { kind: 'link_confirmation', status: 'to_send', sentAt: null, text: null, chatId: null },
-      ]);
-    });
-
-    it('[TEL-29] leaves the confirmation for the delivery while the app has no address to link to', async () => {
-      loaded = await load({ appAddress: false });
-
-      await linkChat(OWNER);
-
-      expect(fake.inbox(OWNER.id)).toStrictEqual([]);
-      expect(await messageRows()).toMatchObject([{ kind: 'link_confirmation', status: 'to_send' }]);
-    });
-
     it.each([
       ['group', 'group'],
       ['supergroup', 'group'],
       ['channel', 'channel'],
     ] as const)(
-      '[TEL-29] [TEL-31] refuses a valid code sent from a %s, journaled as from a %s, with no reply',
+      '[TEL-29] [TEL-31] [CA-TEL-20] refuses a valid code sent from a %s, journaled as from a %s, with no reply',
       async (type, conversation) => {
         const chat: Chat = { id: -100_700_000_303, type };
         fake.deliver(chat, '/start');
@@ -373,7 +388,7 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     it('[TEL-31] refuses a code already used, even by the chat it linked', async () => {
-      await linkChat(OWNER);
+      await linkOwner();
       const { code } = await start();
       await confirm(NEW_PHONE, code);
 
@@ -412,7 +427,7 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   describe('replacing the chat', () => {
     it('[TEL-30] keeps the old chat linked, and in the inbound filter, until the new one confirms', async () => {
-      await linkChat(OWNER);
+      await linkOwner();
 
       const { code } = await start();
 
@@ -423,84 +438,11 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
       expect(await filter()).toStrictEqual(filterOf(OWNER, code));
     });
-
-    it('[TEL-30] [CL-TEL-20] links the new chat, tells the old one it is no longer linked, and keeps the pending messages for the new one', async () => {
-      await linkChat(OWNER);
-      const pending = await insertNotificationMessage(db, { overrides: { kind: 'alert' } });
-      const confirmed = await linkChat(NEW_PHONE);
-
-      expect(confirmed).toStrictEqual({ ok: true, value: { replacedChat: OWNER.id } });
-
-      const [, notice] = fake.inbox(OWNER.id);
-      const [confirmation] = fake.inbox(NEW_PHONE.id);
-      expect([linesOf(notice?.text), linesOf(confirmation?.text)]).toStrictEqual([
-        NOTICE,
-        CONFIRMATION,
-      ]);
-      const sentNotice = { status: 'sent', chatId: OWNER.id, text: notice?.text };
-      const rows = await messageRows();
-      expect({
-        link: await link(),
-        pending: rows.filter((row) => row.id === pending.id),
-        notices: await notices(),
-      }).toMatchObject({
-        link: [{ status: 'linked', chatId: NEW_PHONE.id }],
-        pending: [{ status: 'to_send' }],
-        notices: [{ ...sentNotice, telegramMessageId: notice?.messageId }],
-      });
-      expect(await filter()).toStrictEqual(filterOf(NEW_PHONE, null));
-    });
-
-    it('[TEL-30] sends no notice when the linked chat confirms again', async () => {
-      await linkChat(OWNER);
-
-      expect(await linkChat(OWNER)).toStrictEqual(ALONE);
-      expect(fake.inbox(OWNER.id).map((message) => linesOf(message.text)[0])).toStrictEqual([
-        CONFIRMATION[0],
-        CONFIRMATION[0],
-      ]);
-    });
-
-    it('[TEL-30] [TEL-37] sends no notice to a chat whose link broke while a code was pending', async () => {
-      await insertTelegramLink(db, { overrides: { status: 'broken', chatId: OWNER.id } });
-      await insertLinkCode(db, { code: 'pending-code' });
-      fake.deliver(OWNER, '/start');
-      fake.deliver(NEW_PHONE, '/start');
-
-      expect(await confirm(NEW_PHONE, 'pending-code')).toStrictEqual(ALONE);
-      expect(await link()).toMatchObject([{ status: 'linked', chatId: NEW_PHONE.id }]);
-      expect(fake.inbox(OWNER.id)).toStrictEqual([]);
-    });
-
-    it('[TEL-30] discards the notice that Telegram refuses, never leaving it for the new chat', async () => {
-      await linkChat(OWNER);
-      fake.block(OWNER);
-
-      await linkChat(NEW_PHONE);
-
-      expect(await notices()).toMatchObject([
-        { status: 'discarded', discardReason: 'unlinked', chatId: null, text: null },
-      ]);
-      expect(fake.inbox(NEW_PHONE.id)).toHaveLength(1);
-    });
-
-    it('[TEL-30] discards the notice that the quota of Telegram holds back', async () => {
-      await db
-        .insert(parameterOverrides)
-        .values({ parameterKey: 'quotas.telegram.messagesPerSecond', value: 1 });
-      await linkChat(OWNER);
-      setClock(NOW + MINUTE_MS);
-
-      await linkChat(NEW_PHONE);
-
-      expect(fake.inbox(OWNER.id)).toHaveLength(1);
-      expect(await notices()).toMatchObject([{ status: 'discarded', discardReason: 'unlinked' }]);
-    });
   });
 
   describe('unlink', () => {
     it('[TEL-30] [CL-TEL-20] stops all sending: discards every unsent message, expires the codes and sends nothing', async () => {
-      await linkChat(OWNER);
+      await linkOwner();
       const updates = { lastUpdateId: 42, lastUpdateAt: new Date(NOW) };
       await db.update(telegramLinks).set(updates).where(eq(telegramLinks.id, 1));
       const alert = await insertNotificationMessage(db, { overrides: { kind: 'alert' } });
@@ -553,6 +495,31 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ],
         filter: filterOf(null, null),
       });
+    });
+
+    it('[TEL-30] [CL-TEL-20] journals each discarded message under the category of its kind', async () => {
+      await linkOwner();
+      const inserted = await Promise.all(
+        CATEGORIZED.map(async ([kind]) => insertNotificationMessage(db, { overrides: { kind } })),
+      );
+
+      await loaded.notifications.unlink(db);
+
+      const expected = CATEGORIZED.map(([, category], index) =>
+        discardedEntry(category, inserted[index]?.id ?? 0),
+      );
+      const entries = await journal(['telegram_message_discarded']);
+      expect(entries.toSorted(byObject)).toStrictEqual(expected.toSorted(byObject));
+    });
+
+    it('[TEL-30] [TEL-37] closes the broken-link incident when the owner unlinks a broken link', async () => {
+      await insertTelegramLink(db, { overrides: { status: 'broken', chatId: OWNER.id } });
+      await db.transaction(async (tx) => open(tx, { kind: 'telegram_link_broken' }));
+
+      expect(await loaded.notifications.unlink(db)).toStrictEqual({ ok: true, value: undefined });
+      expect(await db.select({ status: incidents.status }).from(incidents)).toStrictEqual([
+        { status: 'closed' },
+      ]);
     });
 
     it('[TEL-30] unlinks a chat still awaited', async () => {

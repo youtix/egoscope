@@ -12,15 +12,14 @@ import { readServerEnv } from '@/lib/env';
 import { close } from '@/lib/incidents';
 import { record } from '@/lib/journal';
 import { logger } from '@/lib/log';
-import { absoluteUrl, paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { deepLink } from '@/lib/telegram';
 import { now, toEpochMs } from '@/lib/time';
 import { invalidate, writeInboundFilter } from '@/lib/wake-plan';
 
-import { botUsername, callBot } from './queries';
-import { renderMessage } from './templates';
+import { sendConfirmation, sendUnlinkedNotice } from './link-messages';
+import { botUsername } from './queries';
 
 import type { BotCall, BotUnavailable } from './queries';
 import type { NotificationMessageRow, TelegramLinkRow } from './types';
@@ -64,12 +63,9 @@ const LINK_ID = 1;
 const CODE_BYTES = 32;
 const BASE64URL = 'base64url';
 const MS_PER_MINUTE = 60_000;
-// The messages one send counts toward the quota of Telegram (TRV-03).
-const ONE_MESSAGE = 1;
 const NOT_LINKED: UnlinkRefusal = { kind: 'not_linked' };
 const BROKEN_LINK = { kind: 'telegram_link_broken' } as const;
 const DISCARDED = { status: 'discarded', discardReason: 'unlinked' } as const;
-const LEFT_TO_DELIVERY = 'The Telegram link confirmation is left to the delivery.';
 
 // The category of the message kinds that have one (notifications domain model §4).
 const CATEGORIES = [
@@ -138,9 +134,11 @@ async function writeFilter(linkedChat: number | null, pendingCode: string | null
 /**
  * Stores the SHA-256 of a new code valid `notifications.linkCodeValidityMinutes` from `at`,
  * expires the earlier unused ones, and awaits a chat unless one is linked, which stays
- * linked until another confirms (TEL-29, TEL-30).
+ * linked until another confirms (TEL-29, TEL-30). The link row is locked first, as every
+ * change of the link or of its codes does, so that two of them wait for each other.
  */
 async function issueCode(tx: Transaction, code: string, at: EpochMs) {
+  const current = await lockLink(tx);
   const minutes = await getParam(tx, 'notifications.linkCodeValidityMinutes');
   const expiresAt = toEpochMs(at + minutes * MS_PER_MINUTE);
   await expireCodes(tx, at);
@@ -149,7 +147,6 @@ async function issueCode(tx: Transaction, code: string, at: EpochMs) {
     createdAt: new Date(at),
     expiresAt: new Date(expiresAt),
   });
-  const current = await lockLink(tx);
   const inboundMode = current?.inboundMode ?? 'webhook';
   if (current?.status === 'linked') {
     return { expiresAt, inboundMode, linkedChat: current.chatId };
@@ -199,14 +196,17 @@ export async function startLinking(
  */
 async function linkChat(
   tx: Transaction,
-  { chatId, codeId }: Record<'chatId' | 'codeId', number>,
+  {
+    chatId,
+    codeId,
+    previous,
+  }: Readonly<{ chatId: number; codeId: number; previous: TelegramLinkRow | undefined }>,
   at: EpochMs,
 ) {
   await tx
     .update(telegramLinkCodes)
     .set({ usedAt: new Date(at) })
     .where(eq(telegramLinkCodes.id, codeId));
-  const previous = await lockLink(tx);
   const replacedChat =
     previous?.status === 'linked' && previous.chatId !== chatId ? previous.chatId : null;
   await saveLink(tx, { status: 'linked', chatId, linkedAt: new Date(at) }, at);
@@ -232,12 +232,14 @@ async function refuse(tx: Transaction, chatType: ChatType, refusal: LinkRefusal)
 
 /**
  * Checks the code of `request` at `at` and links its chat (TEL-29): a group or a channel is
- * refused whatever its code, then an unknown, a used and an expired code (TEL-31).
+ * refused whatever its code, then an unknown, a used and an expired code (TEL-31). The link
+ * row is locked before the code's, in the order of every change of the link.
  */
 async function checkAndLink(tx: Transaction, { chat, code }: LinkRequest, at: EpochMs) {
   if (chat.type !== 'private') {
     return refuse(tx, chat.type, { kind: 'not_private_chat' });
   }
+  const previous = await lockLink(tx);
   const sameCode = eq(telegramLinkCodes.codeSha256, digestOf(code));
   const [row] = await tx.select().from(telegramLinkCodes).where(sameCode).for('update');
   if (row === undefined) {
@@ -249,89 +251,16 @@ async function checkAndLink(tx: Transaction, { chat, code }: LinkRequest, at: Ep
   if (row.expiresAt.getTime() <= at) {
     return refuse(tx, chat.type, { kind: 'expired_code' });
   }
-  return ok(await linkChat(tx, { chatId: chat.id, codeId: row.id }, at));
-}
-
-/** Sends `text` to `chat` within the quota of Telegram (TRV-03). */
-async function sendTo(
-  db: Database,
-  { bot, ctx }: BotCall,
-  { chat, text }: Readonly<{ chat: number; text: string }>,
-) {
-  return callBot(db, ONE_MESSAGE, async () => bot.sendMessage(ctx, { chat, text }));
-}
-
-/**
- * Sends the link confirmation `id` to `chat` at once (TEL-29), always and never counted
- * toward the daily cap (CL-TEL-07); Telegram's confirmation makes it sent and moves the
- * link's last successful send. A send that fails or waits for the quota, or a text that
- * cannot be written without the app's address, leaves it to send, for the delivery (C-13).
- */
-async function sendConfirmation(
-  db: Database,
-  bot: BotCall,
-  { id, chat }: Record<'id' | 'chat', number>,
-) {
-  const settingsUrl = absoluteUrl(paths.notifications());
-  if (!settingsUrl.ok) {
-    logger.warn(LEFT_TO_DELIVERY, { reason: 'no_app_address' });
-    return;
-  }
-  const zone = await getParam(db, 'display.timeZone');
-  const text = renderMessage({ kind: 'link_confirmation', settingsUrl: settingsUrl.value }, zone);
-  const sent = await sendTo(db, bot, { chat, text });
-  if (!sent.ok) {
-    logger.warn(LEFT_TO_DELIVERY, { reason: sent.error.kind });
-    return;
-  }
-  const sentAt = new Date(now());
-  const delivery = {
-    status: 'sent',
-    sentAt,
-    text,
-    chatId: chat,
-    telegramMessageId: sent.value.messageId,
-  } as const;
-  await db.transaction(async (tx) => {
-    await tx.update(notificationMessages).set(delivery).where(eq(notificationMessages.id, id));
-    await tx
-      .update(telegramLinks)
-      .set({ lastSuccessfulSendAt: sentAt })
-      .where(eq(telegramLinks.id, LINK_ID));
-  });
-}
-
-/**
- * Sends the replaced `chat` its last message, "This chat is no longer linked to Egoscope"
- * (TEL-30), once: the message is written after the attempt, sent, or discarded as unlinked
- * when Telegram or the quota refused it, never left to the delivery, which sends to the
- * linked chat only.
- */
-async function sendUnlinkedNotice(db: Database, bot: BotCall, chat: number): Promise<void> {
-  const zone = await getParam(db, 'display.timeZone');
-  const text = renderMessage({ kind: 'chat_unlinked_notice' }, zone);
-  const sent = await sendTo(db, bot, { chat, text });
-  const createdAt = new Date(now());
-  const delivery = sent.ok
-    ? {
-        status: 'sent' as const,
-        sentAt: createdAt,
-        text,
-        chatId: chat,
-        telegramMessageId: sent.value.messageId,
-      }
-    : DISCARDED;
-  await db
-    .insert(notificationMessages)
-    .values({ kind: 'chat_unlinked_notice', createdAt, ...delivery });
+  return ok(await linkChat(tx, { chatId: chat.id, codeId: row.id, previous }, at));
 }
 
 /**
  * Links the private chat that sent the one-time code (TEL-29, TEL-30): only on a code that
  * exists, unexpired and unused; the chat linked since now, the code used, the 'Telegram
  * link broken' incident closed, the link confirmation sent at once. A linked chat stays
- * linked until another confirms, then gets "This chat is no longer linked to Egoscope",
- * while the pending messages go to the new one (CL-TEL-20). A group or a channel, or an
+ * linked until another confirms, then gets "This chat is no longer linked to Egoscope"
+ * within the master switch, the daily cap and the quota (TEL-16, CL-TEL-07), while the
+ * pending messages go to the new one (CL-TEL-20). A group or a channel, or an
  * unknown, used or expired code, is refused with its reason and journaled without the
  * code, and nobody gets a reply (TEL-31, CL-TEL-06, CL-TEL-23).
  */
@@ -380,7 +309,8 @@ async function discardUnsent(tx: Transaction): Promise<void> {
 /**
  * Unlinks the chat (TEL-30, CL-TEL-20): stops all sending, discards every message not yet
  * sent as 'unlinked' and expires the pending codes, sending nothing; the link is emptied
- * but for the updates it follows. Refused while nothing is linked or awaited.
+ * but for the updates it follows, and a broken link's incident is closed, since no chat is
+ * to be linked again (TEL-37). Refused while nothing is linked or awaited.
  */
 export async function unlink(db: Database): Promise<Result<undefined, UnlinkRefusal>> {
   const at = now();
@@ -398,6 +328,7 @@ export async function unlink(db: Database): Promise<Result<undefined, UnlinkRefu
     await saveLink(tx, emptied, at);
     await expireCodes(tx, at);
     await discardUnsent(tx);
+    await close(tx, BROKEN_LINK);
     await record(tx, { messageKey: 'telegram_unlinked' });
     return true;
   });
