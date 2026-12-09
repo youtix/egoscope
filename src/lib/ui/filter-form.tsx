@@ -1,6 +1,7 @@
 'use client';
 
 import NextForm from 'next/form';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useId, useMemo, useRef } from 'react';
 
 import { Button } from './button';
@@ -82,15 +83,22 @@ function fieldEntries(field: FilterField): [string, string][] {
   }
 }
 
-/** Shows in each control of `form` the value that `applied`, a query string, gives it. */
+/**
+ * Shows in each control of `form` the value that `applied`, a query string, gives
+ * it. A choice whose value is none of its options shows its first, as the browser
+ * shows it on the first render.
+ */
 function showApplied(form: HTMLFormElement, applied: string): void {
   const entries = new URLSearchParams(applied);
   for (const [name, value] of entries) {
     const control = form.elements.namedItem(name);
     if (control instanceof HTMLInputElement && control.type === 'checkbox') {
       control.checked = value === TICKED;
-    } else if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+    } else if (control instanceof HTMLInputElement) {
       control.value = value;
+    } else if (control instanceof HTMLSelectElement) {
+      control.value = value;
+      control.selectedIndex = Math.max(control.selectedIndex, 0);
     }
   }
 }
@@ -168,9 +176,11 @@ function FilterControl({ field }: FilterControlProps): ReactNode {
  * their own while the owner is still choosing. It is a form of the screen's own
  * address, so that a filtered view can be reloaded, shared and reached with the
  * back button, and works before the page's code has loaded; every field is sent,
- * an empty one included. Its fields show what the address applies, again when
- * the address changes, so that the screen beside them shows the active filter
- * (IHM-49). A refused value heads the form in a summary that takes the focus and
+ * an empty one included. Its fields show what the address applies, again each
+ * time the address changes (Apply, the way back, the back button, a page link),
+ * so that the screen beside them shows the active filter (IHM-49); while the
+ * address stays the same, and when the page's code loads, they keep what the
+ * owner typed. A refused value heads the form in a summary that takes the focus and
  * shows beside its field; the browser's own checks are off, since the server
  * checks in the app's words. The link back to the unfiltered view shows when the
  * screen passes its label. Each field is labeled (IHM-62), on a target a thumb
@@ -190,11 +200,17 @@ export function FilterForm<T extends string>({
   const errors = refusal?.errors ?? NO_ERRORS;
   const state = useMemo(() => ({ formId, errors }), [formId, errors]);
   const applied = new URLSearchParams(fields.flatMap((field) => fieldEntries(field))).toString();
+  // The query string of the address whose values the fields last showed: the
+  // fields follow a new address, never a render of the same one.
+  const address = useSearchParams().toString();
+  const shownAddressRef = useRef(address);
   useEffect(() => {
-    if (formRef.current !== null) {
-      showApplied(formRef.current, applied);
+    if (formRef.current === null || shownAddressRef.current === address) {
+      return;
     }
-  }, [applied]);
+    shownAddressRef.current = address;
+    showApplied(formRef.current, applied);
+  }, [address, applied]);
   return (
     <FormContext value={state}>
       <NextForm

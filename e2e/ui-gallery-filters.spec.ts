@@ -39,6 +39,7 @@ for (const colorScheme of THEMES) {
 
       await expect(page).toHaveURL(APPLIED);
       await expect(filter.getByRole('combobox', { name: 'Source' })).toHaveValue('north-coast');
+      await expect(filter.getByRole('searchbox', { name: 'Title contains' })).toHaveValue('');
       await expect(filter.getByLabel('Start date')).toHaveValue('2026-11-18');
       await expect(filter.getByLabel('End date')).toHaveValue('2026-11-20');
       await expect(filter.getByRole('checkbox', { name: 'Late runs only' })).toBeChecked();
@@ -69,10 +70,15 @@ for (const colorScheme of THEMES) {
     }) => {
       await page.goto('/dev/ui?source=north-coast&title=&from=2026-11-18&to=2026-11-20&late=on');
       const filter = sampleRuns(page);
+      // What the owner typed and did not apply gives way to each address in turn.
+      await filter.getByRole('searchbox', { name: 'Title contains' }).fill('rookie');
+      await filter.getByLabel('Start date').fill('2026-11-19');
+      await filter.getByRole('checkbox', { name: 'Late runs only' }).uncheck();
       await filter.getByRole('link', { name: 'Clear the filters' }).click();
 
       await expect(page).toHaveURL(/\/dev\/ui$/u);
       await expect(filter.getByRole('combobox', { name: 'Source' })).toHaveValue('');
+      await expect(filter.getByRole('searchbox', { name: 'Title contains' })).toHaveValue('');
       await expect(filter.getByLabel('Start date')).toHaveValue('');
       await expect(filter.getByLabel('End date')).toHaveValue('');
       await expect(filter.getByRole('checkbox', { name: 'Late runs only' })).not.toBeChecked();
@@ -82,6 +88,7 @@ for (const colorScheme of THEMES) {
 
       await expect(page).toHaveURL(APPLIED);
       await expect(filter.getByRole('combobox', { name: 'Source' })).toHaveValue('north-coast');
+      await expect(filter.getByRole('searchbox', { name: 'Title contains' })).toHaveValue('');
       await expect(filter.getByLabel('Start date')).toHaveValue('2026-11-18');
       await expect(filter.getByLabel('End date')).toHaveValue('2026-11-20');
       await expect(filter.getByRole('checkbox', { name: 'Late runs only' })).toBeChecked();

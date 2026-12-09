@@ -127,7 +127,7 @@ describe('periodInstants', () => {
     expect(periodInstants(open, PARIS)).toStrictEqual(expected);
   });
 
-  // Days from 2020 to 2035, and the days on which the zones below change their clocks.
+  // Days from the start of 2020 to the start of 2036, and the days on which the zones below change their clocks.
   const FIRST_DAY = 18_262;
   const LAST_DAY = 24_106;
   const CLOCK_CHANGE_DAYS = ['2026-03-08', '2026-03-29', '2026-10-04', '2026-10-25', '2026-11-01'];

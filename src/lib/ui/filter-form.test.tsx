@@ -1,13 +1,26 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { FilterForm } from './filter-form';
 
 import type { FilterField } from './filter-form';
 import type { FieldErrors } from './form-context';
 import type { ReactNode } from 'react';
+
+// The query string of the address that the filter is on.
+const address = vi.hoisted(() => ({ query: '' }));
+
+vi.mock(import('next/navigation'), async (importOriginal) => {
+  const navigation = await importOriginal();
+  return {
+    ...navigation,
+    useSearchParams: () => new navigation.ReadonlyURLSearchParams(address.query),
+  };
+});
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -78,6 +91,12 @@ function RunFilter({
   );
 }
 
+/** Puts the filter on the address that applies `applied`, followed by `rest`, such as a page. */
+function openAddress(applied: Applied, rest = ''): void {
+  const { late, ...values } = applied;
+  address.query = new URLSearchParams({ ...values, ...(late && { late: 'on' }) }).toString() + rest;
+}
+
 /** The form element of the filter of runs. */
 function filterForm(): HTMLFormElement {
   const form = screen.getByRole('search', { name: 'Runs' });
@@ -88,6 +107,10 @@ function filterForm(): HTMLFormElement {
 }
 
 describe('FilterForm', () => {
+  beforeEach(() => {
+    address.query = '';
+  });
+
   it('[IHM-18] [IHM-62] shows each field with the value that the address applies, named by its label', () => {
     render(<RunFilter applied={FILTERED} />);
 
@@ -226,13 +249,91 @@ describe('FilterForm', () => {
     await user.type(screen.getByLabelText('End date'), '2026-12-24');
     await user.click(screen.getByRole('checkbox', { name: 'Late runs only' }));
 
+    openAddress(UNFILTERED);
     rerender(<RunFilter />);
 
     expect(filterForm()).toHaveFormValues(UNFILTERED);
 
+    openAddress(FILTERED);
     rerender(<RunFilter applied={FILTERED} />);
 
     expect(filterForm()).toHaveFormValues(FILTERED);
+  });
+
+  it('[IHM-18] shows what the address applies over what the owner typed on a new address with the same values, as a page link gives', async () => {
+    const user = userEvent.setup();
+    openAddress(FILTERED);
+    const { rerender } = render(<RunFilter applied={FILTERED} />);
+    await user.type(screen.getByRole('searchbox', { name: 'Title contains' }), ' draft');
+    await user.click(screen.getByRole('checkbox', { name: 'Late runs only' }));
+
+    openAddress(FILTERED, '&page=2');
+    rerender(<RunFilter applied={FILTERED} />);
+
+    expect(filterForm()).toHaveFormValues(FILTERED);
+  });
+
+  it('[IHM-18] keeps what the owner typed while the address stays the same', async () => {
+    const user = userEvent.setup();
+    openAddress(FILTERED);
+    const { rerender } = render(<RunFilter applied={FILTERED} />);
+    await user.type(screen.getByRole('searchbox', { name: 'Title contains' }), ' draft');
+    await user.click(screen.getByRole('checkbox', { name: 'Late runs only' }));
+
+    rerender(<RunFilter applied={FILTERED} />);
+
+    expect(filterForm()).toHaveFormValues({ ...FILTERED, title: 'rookie draft', late: false });
+  });
+
+  it("[IHM-18] keeps what the owner typed before the page's code loaded", async () => {
+    const user = userEvent.setup();
+    openAddress(UNFILTERED);
+    const container = document.createElement('div');
+    container.innerHTML = renderToString(<RunFilter />);
+    document.body.append(container);
+    onTestFinished(() => {
+      container.remove();
+    });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Source' }), 'Harbor Gazette');
+    await user.type(screen.getByRole('searchbox', { name: 'Title contains' }), 'rookie');
+    await user.type(screen.getByLabelText('Start date'), '2026-11-18');
+    await user.click(screen.getByRole('checkbox', { name: 'Late runs only' }));
+
+    const hydrationErrors: unknown[] = [];
+    const root = await act(() =>
+      hydrateRoot(container, <RunFilter />, {
+        onRecoverableError: (error) => {
+          hydrationErrors.push(error);
+        },
+      }),
+    );
+    onTestFinished(() => {
+      act(() => {
+        root.unmount();
+      });
+    });
+
+    expect(filterForm()).toHaveFormValues({
+      source: 'harbor',
+      title: 'rookie',
+      from: '2026-11-18',
+      to: '',
+      late: true,
+    });
+    expect(hydrationErrors).toStrictEqual([]);
+  });
+
+  it('[IHM-18] shows the first option of a choice whose applied value is none of its options', async () => {
+    const user = userEvent.setup();
+    const bogus = { ...UNFILTERED, source: 'bogus' };
+    openAddress(bogus);
+    const { rerender } = render(<RunFilter applied={bogus} />);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Source' }), 'Harbor Gazette');
+
+    openAddress(bogus, '&page=2');
+    rerender(<RunFilter applied={bogus} />);
+
+    expect([...new FormData(filterForm())][0]).toStrictEqual(['source', '']);
   });
 
   it.each([

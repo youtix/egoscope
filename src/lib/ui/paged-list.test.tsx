@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { EmptyState } from './empty-state';
 import { PagedList } from './paged-list';
@@ -8,6 +8,13 @@ import { Pagination } from './pagination';
 
 import type { FilterField } from './filter-form';
 import type { ListItem } from './paged-list';
+
+// The filter reads its address, which the router gives a page; these tests render
+// the filter outside the router, on an address without parameters.
+vi.mock(import('next/navigation'), async (importOriginal) => {
+  const navigation = await importOriginal();
+  return { ...navigation, useSearchParams: () => new navigation.ReadonlyURLSearchParams() };
+});
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
