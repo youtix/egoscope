@@ -4,15 +4,15 @@ import { eq } from 'drizzle-orm';
 
 import { eventTypes, typeSheetChanges, updateVersioned } from '@/lib/db';
 import { record } from '@/lib/journal';
-import { noteCalculationChange } from '@/lib/params';
+import { getParam, noteCalculationChange } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { requestRecalculation } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
 
-import { changeContent } from './modify';
-import { isNotOffered } from './proposals';
+import { sheetContent } from './queries';
 
 import type { SwitchedOffCriterion } from './proposals';
+import type { SheetChangeContent } from './type-detail';
 import type { EventTypeRow } from './types';
 import type { NoLongerExists, Transaction } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
@@ -40,6 +40,12 @@ const NO_LONGER_EXISTS: NoLongerExists = { kind: 'no_longer_exists' };
 const NOT_OFFERED = { kind: 'not_offered' } as const;
 // A full recalculation, which the cause of a change of parameter gives (SEN-37, CL-SEN-17).
 const FULL = { kind: 'full' } as const;
+
+/** A history entry's content: the sheet's, with the switched-off criterion (TAX-21, CL-TAX-17). */
+const changeContent = (type: EventTypeRow): SheetChangeContent => ({
+  ...sheetContent(type),
+  switchedOffCriterion: type.switchedOffCriterion,
+});
 
 /**
  * The effects of a saved change of the switch, all in `tx` (CL-TAX-17): the history entry
@@ -76,12 +82,14 @@ async function applyChange(tx: Transaction, before: EventTypeRow, after: EventTy
  * (ADR 0016, CL-TAX-17, CL-IHM-18). The criterion is playing time too low (SEN-12), return
  * from injury (SEN-13), unusual stakes (SEN-14), opponent strength (SEN-15) or co-occurring
  * cases (SEN-06), offered only while `sensitivity.coOccurringCasesDoubtful` is on, unless the
- * type holds it already. A change writes a `criterion_switch` history entry with the content
+ * type holds it already (the rule of a proposal). A change writes a `criterion_switch` history entry with the content
  * before and after, creates no version, writes a journal entry, moves the date of the last
  * change that affects calculations (CL-TRV-17, IHM-51) and records a full recalculation with
  * the cause `parameter_change` (SEN-37). Saving the value that the type holds changes nothing
- * and writes nothing, whatever the version shown. Refused when the type is not validated or is gone, when co-occurring
- * cases are not offered, and when its version moved on, with the type as it now stands.
+ * and writes nothing, whatever the version shown: the answer holds the type as it stands, so a
+ * screen that needs CL-IHM-18 compares its `rowVersion` with the one it showed. Refused when the
+ * type is not validated or is gone, when co-occurring cases are not offered, and when its version
+ * moved on, with the type as it now stands.
  */
 export async function setSwitchedOffCriterion(
   tx: Transaction,
@@ -98,7 +106,11 @@ export async function setSwitchedOffCriterion(
   if (before.switchedOffCriterion === change.criterion) {
     return ok({ type: before, changed: false });
   }
-  if (await isNotOffered(tx, change.criterion ?? undefined, before.switchedOffCriterion)) {
+  // The same-value return above lets a type that holds co-occurring cases keep them.
+  if (
+    change.criterion === 'co_occurring' &&
+    !(await getParam(tx, 'sensitivity.coOccurringCasesDoubtful'))
+  ) {
     return err(NOT_OFFERED);
   }
   const saved = await updateVersioned(tx, eventTypes, {

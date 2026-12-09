@@ -167,7 +167,7 @@ function isValidThreshold(threshold: CoverageThreshold | undefined): boolean {
  * Whether the sheet asks for co-occurring cases to be switched off while their
  * parameter is off, which only a criterion that the sheet already holds may do (CL-TAX-17).
  */
-export async function isNotOffered(
+async function isNotOffered(
   tx: Transaction,
   asked: SwitchedOffCriterion | undefined,
   held: SwitchedOffCriterion | null,
