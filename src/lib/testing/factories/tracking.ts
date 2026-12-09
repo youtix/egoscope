@@ -3,6 +3,7 @@ import { and, eq, or, sql } from 'drizzle-orm';
 import {
   caseCategoryChanges,
   cases,
+  events,
   forecastVersions,
   games,
   regroupingExits,
@@ -15,8 +16,9 @@ import { now, toEpochMs } from '@/lib/time';
 
 import { firstRow } from '../rows';
 import { insertDetectedEvent } from './events';
-import { MEDIA_STORM } from './taxonomy';
+import { BIRTHDAY, insertCalendarType, insertEventType, MEDIA_STORM } from './taxonomy';
 
+import type { EventRow } from './events';
 import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 import type { InferInsertModel, InferSelectModel, Table } from 'drizzle-orm';
@@ -29,8 +31,40 @@ export type TrackingFactoryOptions<T extends Table> = Readonly<{
   overrides?: Partial<InferInsertModel<T>>;
 }>;
 
+/** A case written with its one event. */
+export type CaseWithEvent = Readonly<{ case: TrackingRow<typeof cases>; event: EventRow }>;
+
+/** What `insertAwaitingCaseWithEvent` takes: the player, the case's creation instant, the instant its event became public, and the case's columns to write otherwise. */
+export type AwaitingCaseWithEventOptions = Readonly<{
+  playerId: string;
+  createdAt: EpochMs;
+  publishedAt: EpochMs;
+  overrides?: Partial<typeof cases.$inferInsert>;
+}>;
+
+/** What `insertCalendarCase` takes: the player, the game his birthday derives, and the case's creation instant. */
+export type CalendarCaseOptions = Readonly<{
+  playerId: string;
+  derivedGameId: number;
+  createdAt: EpochMs;
+}>;
+
 /** The parent tracked case of a forecast version, a category change, a result or a decision. */
 type OfTrackedCase = Readonly<{ trackedCaseId: number }>;
+
+// A case of origin tracked that waits for its game, not played yet (SUI-01, CL-SEN-05).
+const AWAITING = {
+  origin: 'tracked',
+  status: 'awaiting_game',
+  statusReason: 'game_not_played_yet',
+} as const;
+// The calendar event of a birthday, under the first version of the type's sheet (TAX-20).
+const OF_BIRTHDAY = {
+  eventTypeId: BIRTHDAY,
+  sheetEventTypeId: BIRTHDAY,
+  sheetVersionNumber: 1,
+  description: 'The player plays on his birthday.',
+} as const;
 
 /** The instant of the clock, as a column takes it. */
 const nowDate = (): Date => new Date(now());
@@ -107,6 +141,74 @@ export async function insertDetectedTrackedCase(
     },
   });
   return insertTrackedCase(db, { caseId: row.id });
+}
+
+/**
+ * Writes a media-storm case of origin tracked of the player, created at `createdAt` and
+ * awaiting its game, with the detected event that it holds, public at `publishedAt`, its
+ * reference instant (SUI-01, SEN-01, TRV-76); the media storm is written first unless it
+ * exists. The case is `insertAwaitingCase`'s, with its instants given; `overrides` replaces
+ * any column of the case but its type, its origin included.
+ */
+export async function insertAwaitingCaseWithEvent(
+  db: Database,
+  { playerId, createdAt, publishedAt, overrides = {} }: AwaitingCaseWithEventOptions,
+): Promise<CaseWithEvent> {
+  await insertEventType(db, { id: MEDIA_STORM });
+  const written = await insertAwaitingCase(db, {
+    playerId,
+    overrides: {
+      createdAt: new Date(createdAt),
+      referenceInstantAt: new Date(publishedAt),
+      ...overrides,
+      eventTypeId: MEDIA_STORM,
+    },
+  });
+  const event = await insertDetectedEvent(db, {
+    playerId,
+    overrides: { caseId: written.id, referenceAt: new Date(publishedAt) },
+  });
+  return { case: written, event };
+}
+
+/**
+ * Writes the player's upcoming birthday at the game `derivedGameId`: a case of origin
+ * tracked, known in advance, created at `createdAt` and awaiting that game, with the
+ * calendar event that the derivation gives, dated to the game's US day (CL-SUI-14, ADR
+ * 0015, TRV-76); the birthday type is written first unless it exists.
+ */
+export async function insertCalendarCase(
+  db: Database,
+  { playerId, derivedGameId, createdAt }: CalendarCaseOptions,
+): Promise<CaseWithEvent> {
+  await insertCalendarType(db);
+  const game = firstRow(
+    await db.select({ day: games.gameDayOn }).from(games).where(eq(games.id, derivedGameId)),
+    'the derived game',
+  );
+  const rows = await db
+    .insert(cases)
+    .values({
+      ...AWAITING,
+      playerId,
+      eventTypeId: BIRTHDAY,
+      createdAt: new Date(createdAt),
+      referenceInstantOrigin: 'known_in_advance',
+    })
+    .returning();
+  const written = firstRow(rows, 'the case written');
+  const eventRows = await db
+    .insert(events)
+    .values({
+      ...OF_BIRTHDAY,
+      playerId,
+      origin: 'calendar',
+      referenceDateOn: game.day,
+      derivedGameId,
+      caseId: written.id,
+    })
+    .returning();
+  return { case: written, event: firstRow(eventRows, 'the calendar event written') };
 }
 
 /**

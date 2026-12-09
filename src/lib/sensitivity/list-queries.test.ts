@@ -6,12 +6,14 @@ import {
   eventTypes,
   followedPlayers,
   parameterChanges,
+  profileValueVersions,
   sensitivityProfiles,
 } from '@/lib/db';
 import { setParam } from '@/lib/params';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  DEFAULT_PARAMS,
   insertEventType,
   insertPlayer,
   insertProfile,
@@ -54,6 +56,15 @@ const LEAGUE_PLAYERS: readonly LeaguePlayer[] = [
 const OTHER_TYPES = ['type-a', 'type-b', 'type-c', 'type-d'];
 // The counts of a profile of seven valid cases, each with one event.
 const SEVEN_VALID_CASES = { eventCount: 7, caseCount: 7, validCount: 7, historicalValidCount: 7 };
+// A probable decrease of twelve valid cases, computed under a case threshold of ten.
+const PROBABLE_VERSION = {
+  validCount: 12,
+  meanGap: 0.4,
+  verdictLevel: 'probable',
+  verdictDirection: 'decrease',
+  profileConfidence: 'medium',
+  validCaseThreshold: 10,
+} as const;
 // The world's one change of a calculation parameter: the league's minimum baseline, which
 // the league factory saves through the parameter registry, as the owner would, at `AT`.
 const LEAGUE_BASELINE_KEY = 'games.minBaselineGames';
@@ -204,19 +215,67 @@ describe(
           effectiveAt: IMPORTED_AT,
           validCount: 4,
           meanGap: ANY_NUMBER,
-          verdict: { level: 'inconclusive' },
+          verdictLevel: 'inconclusive',
+          verdictDirection: null,
+          validCaseThreshold: DEFAULT_PARAMS.sensitivity.minValidCases,
         },
       ]);
-      await expect(profileValueVersionsUntil(db, subject, AT)).resolves.toMatchObject([
-        { effectiveAt: IMPORTED_AT, validCount: 4 },
-        { effectiveAt: COMPLETED_AT, validCount: 7 },
+      const [imported, completed] = world.player.versions;
+      const pair = await profileValueVersionsUntil(db, subject, AT);
+      expect(
+        pair.map(({ id, effectiveAt, validCount }) => ({ id, effectiveAt, validCount })),
+      ).toStrictEqual([
+        { id: imported?.id, effectiveAt: IMPORTED_AT, validCount: 4 },
+        { id: completed?.id, effectiveAt: COMPLETED_AT, validCount: 7 },
       ]);
-      await expect(
-        profileValueVersionsUntil(db, { eventTypeId: MEDIA_STORM }, AT),
-      ).resolves.toMatchObject([{ effectiveAt: COMPLETED_AT, validCount: 7 }]);
+      const trend = await profileValueVersionsUntil(db, { eventTypeId: MEDIA_STORM }, AT);
+      expect(
+        trend.map((version) => ({
+          id: version.id,
+          effectiveAt: version.effectiveAt,
+          validCount: version.validCount,
+          hasThreshold: 'validCaseThreshold' in version,
+        })),
+      ).toStrictEqual([
+        {
+          id: world.trend.version.id,
+          effectiveAt: COMPLETED_AT,
+          validCount: 7,
+          hasThreshold: false,
+        },
+      ]);
       await expect(
         profileValueVersionsUntil(db, { eventTypeId: BIRTHDAY }, AT),
       ).resolves.toStrictEqual([]);
+    });
+
+    it('[SUI-08] [CL-SEN-16] gives a possible or probable version with its direction and mean gap, and refuses one stored without a mean gap', async () => {
+      const { db, player } = world;
+      const subject = { playerId: leaguePlayerId('p01'), eventTypeId: MEDIA_STORM };
+      const sensitivityProfileId = player.profiles.historicalOnly.id;
+      const [probable] = await db
+        .insert(profileValueVersions)
+        .values({ ...PROBABLE_VERSION, sensitivityProfileId, effectiveAt: new Date(AT) })
+        .returning();
+
+      await expect(profileValueVersionsUntil(db, subject, AT)).resolves.toContainEqual({
+        id: probable?.id,
+        effectiveAt: AT,
+        validCount: 12,
+        meanGap: 0.4,
+        verdictLevel: 'probable',
+        verdictDirection: 'decrease',
+        profileConfidence: 'medium',
+        validCaseThreshold: 10,
+      });
+      await db
+        .update(profileValueVersions)
+        .set({ meanGap: null })
+        .where(eq(profileValueVersions.id, probable?.id ?? 0));
+      await expect(profileValueVersionsUntil(db, subject, AT)).rejects.toThrow(
+        `the value version ${String(probable?.id)} has a probable verdict and no mean gap`,
+      );
+      await db.delete(profileValueVersions).where(eq(profileValueVersions.id, probable?.id ?? 0));
     });
 
     it('[SEN-34] [SEN-36] lists the cases and the profiles computed after an instant', async () => {

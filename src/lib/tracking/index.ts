@@ -18,7 +18,11 @@ export type {
   TrackedGameResultRow,
 } from './types';
 
-// create.ts: createTrackedCase, ensureTrackedCases, recordDecision
+// create.ts
+export { createTrackedCase, ensureTrackedCases } from './create';
+export type { ExpectedGameStart, TrackedCaseCreated, TrackedCaseRefusal } from './create';
+export { recordDecision } from './decisions';
+export type { DecisionInput, DecisionRecordRefusal, PostTipOffDecisionKind } from './decisions';
 // forecasts.ts: refreshForecasts, nextDueAt
 // results.ts: runAfterStatsUpdate
 // validation-table.ts: validationTable
