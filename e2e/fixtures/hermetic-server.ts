@@ -26,6 +26,13 @@ const listening = (variable: string): RegExp =>
  */
 export const TEST_ACCOUNT_INITIAL = 'hermetic-initial-of-the-test-account';
 
+// The key of the withdrawal ledger, which every deployment holds: a dummy of 32 equal
+// bytes in base64url, which no deployment holds, computed so that no key is written as
+// a literal.
+const KEY_BYTES = 32;
+const DUMMY_KEY_BYTE = 1;
+const DUMMY_FINGERPRINT_KEY = Buffer.alloc(KEY_BYTES, DUMMY_KEY_BYTE).toString('base64url');
+
 // Every variable of the schema of src/lib/env/server-env.ts, in its order, which an e2e
 // helper cannot import: the schema is server-only. playwright.config.test.ts fails when
 // the schema declares a variable that this list lacks.
@@ -82,6 +89,8 @@ export function hermeticEnvironment(lot: Lot): Readonly<Record<string, string>> 
     EGOSCOPE_E2E_LOT2_BUILD: String(lot === 2),
     // The account starts from it, as a deployment's does from its own (TRV-57).
     INITIAL_PASSWORD: TEST_ACCOUNT_INITIAL,
+    // The withdrawal ledger hashes under it, as a deployment's does under its own.
+    FINGERPRINT_KEY: DUMMY_FINGERPRINT_KEY,
     NODE_ENV: 'production',
     // Next.js reports its use to an outside service too, unless told not to.
     NEXT_TELEMETRY_DISABLED: '1',

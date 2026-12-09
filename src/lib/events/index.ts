@@ -86,7 +86,20 @@ export type { DeletionReason, DeletionRefusal, HistoricalDeletion } from './dele
 
 // ledger.ts: incrementWithdrawnEventCount, withdrawnEventCount, keepWithdrawnCountAtLeast,
 //   recordFingerprint, matchesWithdrawalFingerprint, eraseMatchingFingerprints,
-//   recordDeletedPlayer, isDeletedPlayer, purgeExpiredFingerprints
+//   recordDeletedPlayer, isDeletedPlayer; ledger-purge.ts: purgeExpiredFingerprints
+export {
+  eraseMatchingFingerprints,
+  incrementWithdrawnEventCount,
+  isDeletedPlayer,
+  keepWithdrawnCountAtLeast,
+  matchesWithdrawalFingerprint,
+  recordDeletedPlayer,
+  recordFingerprint,
+  withdrawnEventCount,
+} from './ledger';
+export type { FingerprintMatch, FingerprintSubject } from './ledger';
+export { BACKUP_HOLD_MARGIN_MS, purgeExpiredFingerprints } from './ledger-purge';
+export type { FingerprintPurge } from './ledger-purge';
 
 // erase.ts
 export { eraseEvent, scrubPlayerFromCorrections } from './erase';
