@@ -19,6 +19,14 @@ export type {
 } from './types';
 
 // linking.ts: startLinking, confirmChatLink, unlink
+export { confirmChatLink, startLinking, unlink } from './linking';
+export type {
+  LinkConfirmed,
+  LinkingStart,
+  LinkRefusal,
+  LinkRequest,
+  UnlinkRefusal,
+} from './linking';
 // inbound.ts: handleInbound, registerWebhook
 // polling.ts: pollUpdates, checkLinkNow
 // compose.ts: the composition of each message kind (no operation of its own exposed)
@@ -27,5 +35,7 @@ export type {
 // delivery.ts: sendTest, deliver, nextDueAt, purgeExpired
 // event-messages.ts: discardPendingFor, addEventToPendingMessages, onCalendarEventDropped, deleteMessagesAbout, moveCaseReferences, moveEventReferences
 // queries.ts: linkStatus, botUsername, webhookStatus, messages, failedCount, countSentAbout
+export { botUsername, failedCount, linkStatus, messages } from './queries';
+export type { BotCall, BotUnavailable, LinkStatus, MessageFilter, MessageView } from './queries';
 // erase.ts: eraseEventData, erasePlayerData
 // templates.ts and reminders.ts are internal to the module: nothing of them is exported here.

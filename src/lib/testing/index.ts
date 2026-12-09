@@ -181,6 +181,17 @@ export type {
   TrackingFactoryOptions,
 } from './factories/tracking';
 
+// factories/notifications.ts
+export {
+  insertLinkCode,
+  insertMessageEvent,
+  insertMessageFact,
+  insertNotificationDailyCount,
+  insertNotificationMessage,
+  insertTelegramLink,
+} from './factories/notifications';
+export type { NotificationsFactoryOptions } from './factories/notifications';
+
 // --- interface -------------------------------------------------------------------
 
 // --- sensitive-crosscutting ------------------------------------------------------
