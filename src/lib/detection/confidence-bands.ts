@@ -67,7 +67,7 @@ export async function dismissalRateByBand(
     )
     .groupBy(events.detectionConfidence, events.detectedStatus);
   type Tally = { events: number; dismissed: number };
-  type BandedTally = readonly [from: number, tally: Tally];
+  type BandedTally = [from: number, tally: Tally];
   const bands = new Map<number | null, Tally>();
   for (const { confidence, status, total } of rows) {
     const key = confidence === null ? null : bandStart(confidence, width);
