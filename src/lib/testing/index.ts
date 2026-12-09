@@ -149,6 +149,8 @@ export type { DetectionFactoryOptions } from './factories/detection';
 // factories/tracking.ts
 export {
   insertAwaitingCase,
+  insertAwaitingCaseWithEvent,
+  insertCalendarCase,
   insertCategoryChange,
   insertDetectedTrackedCase,
   insertForecastVersion,
@@ -159,7 +161,12 @@ export {
   readInStorageOrder,
   teamOneGameOn,
 } from './factories/tracking';
-export type { TrackingFactoryOptions } from './factories/tracking';
+export type {
+  AwaitingCaseWithEventOptions,
+  CalendarCaseOptions,
+  CaseWithEvent,
+  TrackingFactoryOptions,
+} from './factories/tracking';
 
 // --- interface -------------------------------------------------------------------
 

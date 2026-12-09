@@ -1,15 +1,18 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, events } from '@/lib/db';
+import { createTestDatabase, events, games } from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { insertDetectedEvent } from './events';
+import { insertLeagueSeason } from './games';
 import { insertPlayer } from './players';
 import { insertEventType, MEDIA_STORM } from './taxonomy';
 import {
   insertAwaitingCase,
+  insertAwaitingCaseWithEvent,
+  insertCalendarCase,
   insertCategoryChange,
   insertDetectedTrackedCase,
   insertForecastVersion,
@@ -24,6 +27,8 @@ import type { Database } from '@/lib/db';
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const at = new Date(AT);
 const EARLIER = new Date(AT - 3_600_000);
+const CREATED_AT = toEpochMs(Date.UTC(2026, 10, 10, 22, 0));
+const PUBLISHED_AT = toEpochMs(Date.UTC(2026, 10, 10, 16, 0));
 
 describe('the tracking factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -163,5 +168,65 @@ describe('the tracking factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         overrides: { overallSubrow: 'possible_profile', gapInForecastDirection: 0.7 },
       }),
     ).resolves.toMatchObject({ overallSubrow: 'possible_profile', gapInForecastDirection: 0.7 });
+  });
+
+  it('writes a media-storm case of origin tracked awaiting its game, with its detected event, and the columns it is given', async () => {
+    const written = await insertAwaitingCaseWithEvent(db, {
+      playerId,
+      createdAt: CREATED_AT,
+      publishedAt: PUBLISHED_AT,
+    });
+    const historical = await insertAwaitingCaseWithEvent(db, {
+      playerId,
+      createdAt: CREATED_AT,
+      publishedAt: PUBLISHED_AT,
+      overrides: { origin: 'historical', eventTypeId: 'birthday' },
+    });
+
+    expect(written.case).toMatchObject({
+      playerId,
+      eventTypeId: 'media-storm',
+      origin: 'tracked',
+      status: 'awaiting_game',
+      statusReason: 'game_not_played_yet',
+      createdAt: new Date(CREATED_AT),
+      referenceInstantAt: new Date(PUBLISHED_AT),
+      referenceInstantOrigin: 'known_instant',
+    });
+    expect(written.event).toMatchObject({
+      caseId: written.case.id,
+      origin: 'detected',
+      eventTypeId: 'media-storm',
+      referenceAt: new Date(PUBLISHED_AT),
+    });
+    expect(historical.case).toMatchObject({ origin: 'historical', eventTypeId: 'media-storm' });
+  });
+
+  it("writes an upcoming birthday case of origin tracked, known in advance, with its calendar event on the game's day", async () => {
+    const season = await insertLeagueSeason(db, '2026-27');
+    const [derivedGameId = 0] = season.values();
+    const written = await insertCalendarCase(db, {
+      playerId,
+      derivedGameId,
+      createdAt: CREATED_AT,
+    });
+    const [derived] = await db.select().from(games).where(eq(games.id, derivedGameId));
+
+    expect(written.case).toMatchObject({
+      playerId,
+      eventTypeId: 'birthday',
+      origin: 'tracked',
+      status: 'awaiting_game',
+      createdAt: new Date(CREATED_AT),
+      referenceInstantAt: null,
+      referenceInstantOrigin: 'known_in_advance',
+    });
+    expect(written.event).toMatchObject({
+      caseId: written.case.id,
+      origin: 'calendar',
+      eventTypeId: 'birthday',
+      derivedGameId,
+      referenceDateOn: derived?.gameDayOn,
+    });
   });
 });

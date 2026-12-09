@@ -19,13 +19,15 @@ import { calculationValues, verdictOf } from './calculation-values';
 import { paramsInForce } from './engine-params';
 
 import type { CalculationValues } from './calculation-values';
-import type { VerdictHistoryEntryRow } from './types';
+import type { ProfileValueVersionRow, VerdictHistoryEntryRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { CalculationChange } from '@/lib/params';
 import type {
   ExpectedFalseSignals,
+  PairValueVersion,
   ProfileConfidence,
   ProfileView,
+  TrendValueVersion,
   Verdict,
   VerdictLevel,
 } from '@/lib/stats-engine';
@@ -170,24 +172,70 @@ export async function verdictHistory(
   }));
 }
 
-/** The values of a historical-only profile or trend from an instant on (SUI-08, SUI-09). */
-export type ProfileValueVersion = Readonly<{
-  effectiveAt: EpochMs;
-  validCount: number;
-  meanGap: number | null;
-  verdict: Verdict;
-  profileConfidence: ProfileConfidence;
-}>;
+/**
+ * The values of a historical-only profile or trend from an instant on (SUI-08, SUI-09,
+ * CL-SUI-03), as the engine's forecast reads them: a pair's version with the case threshold
+ * of its calculation, a trend's without one.
+ */
+export type ProfileValueVersion = PairValueVersion | TrendValueVersion;
+
+/** A player's profile of a type, whose versions carry their case threshold. */
+type PairSubject = Readonly<{ playerId: string; eventTypeId: string }>;
+/** A type's general trend, whose versions carry none. */
+type TrendSubject = Readonly<{ playerId?: undefined; eventTypeId: string }>;
+
+/** The verdict and mean gap of a stored version, a mean gap required by a possible or probable verdict. */
+function verdictValues(version: ProfileValueVersionRow) {
+  const verdict = verdictOf(version.verdictLevel, version.verdictDirection);
+  if (verdict.level === 'inconclusive') {
+    return { verdictLevel: verdict.level, verdictDirection: null, meanGap: version.meanGap };
+  }
+  if (version.meanGap === null) {
+    throw new Error(
+      `the value version ${String(version.id)} has a ${verdict.level} verdict and no mean gap`,
+    );
+  }
+  return {
+    verdictLevel: verdict.level,
+    verdictDirection: verdict.direction,
+    meanGap: version.meanGap,
+  };
+}
+
+/** A stored version as the engine reads it, with its case threshold when it has one. */
+function valueVersionOf(version: ProfileValueVersionRow): ProfileValueVersion {
+  const values = {
+    id: version.id,
+    effectiveAt: toEpochMs(version.effectiveAt.getTime()),
+    validCount: version.validCount,
+    profileConfidence: version.profileConfidence,
+    ...verdictValues(version),
+  };
+  return version.validCaseThreshold === null
+    ? values
+    : { ...values, validCaseThreshold: version.validCaseThreshold };
+}
 
 /**
  * The versions of the historical-only values of a player's profile of a type, or of the
  * type's trend when no player is named, effective at `instant` or before, oldest first:
  * the last is the one in force at that instant, none before the first (SUI-08, SUI-09,
- * CL-SEN-19, CL-SUI-03), which Lot 2 tracking reads to build its forecasts.
+ * CL-SEN-19, CL-SUI-03), which Lot 2 tracking reads to build its forecasts. Each carries
+ * its identifier, and a profile's its case threshold (CL-SEN-16).
  */
 export async function profileValueVersionsUntil(
   db: Reader,
-  subject: Readonly<{ playerId?: string; eventTypeId: string }>,
+  subject: PairSubject,
+  instant: EpochMs,
+): Promise<readonly PairValueVersion[]>;
+export async function profileValueVersionsUntil(
+  db: Reader,
+  subject: TrendSubject,
+  instant: EpochMs,
+): Promise<readonly TrendValueVersion[]>;
+export async function profileValueVersionsUntil(
+  db: Reader,
+  subject: PairSubject | TrendSubject,
   instant: EpochMs,
 ): Promise<readonly ProfileValueVersion[]> {
   const historical = 'historical_only' satisfies ProfileView;
@@ -210,13 +258,7 @@ export async function profileValueVersionsUntil(
     .leftJoin(generalTrends, eq(generalTrends.id, profileValueVersions.generalTrendId))
     .where(and(until, ofSubject))
     .orderBy(asc(profileValueVersions.effectiveAt), asc(profileValueVersions.id));
-  return rows.map(({ version }) => ({
-    effectiveAt: toEpochMs(version.effectiveAt.getTime()),
-    validCount: version.validCount,
-    meanGap: version.meanGap,
-    verdict: verdictOf(version.verdictLevel, version.verdictDirection),
-    profileConfidence: version.profileConfidence,
-  }));
+  return rows.map(({ version }) => valueVersionOf(version));
 }
 
 /** A case or a profile that a recalculation wrote, by identifier, with its player and type. */
