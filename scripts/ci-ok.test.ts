@@ -148,7 +148,7 @@ const STEP = z.object({
   if: z.string().optional(),
   run: z.string().optional(),
 });
-const JOB = z.object({ needs: z.unknown(), steps: z.array(STEP) });
+const JOB = z.object({ needs: z.unknown().optional(), steps: z.array(STEP) });
 const CI_JOBS = z.object({ jobs: z.record(z.string(), JOB) });
 
 /** The jobs of ci.yml, in their order, with the keys of their steps that STEP reads. */

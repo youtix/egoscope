@@ -179,7 +179,7 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       ['vitest.config.ts', BOTH, BOTH_RUN],
       ['tsconfig.json', BOTH, BOTH_RUN],
     ])(
-      'runs the mutation tests from scratch after a change to %s, which an earlier result may not account for, on the mutants of %s alone',
+      'runs the mutation tests from scratch after a change to %s, which an earlier result may not account for, on the mutants of %s and no other',
       (file, halves, run) => {
         const root = repositoryWith();
         write(root, { [file]: 'changed\n' });
