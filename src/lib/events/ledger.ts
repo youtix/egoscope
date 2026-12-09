@@ -7,13 +7,17 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import { deletedPlayerEntries, withdrawalFingerprints, withdrawnEventCounter } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
 import { getParam, getParams } from '@/lib/params';
-import { addDays, now, userDay } from '@/lib/time';
+import { addDays, now, toEpochMs, toIsoDate, userDay } from '@/lib/time';
 
+import type { EventRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { ParamReader } from '@/lib/params';
 import type { EpochMs, IsoDate } from '@/lib/time';
 
 type Reader = Database | Transaction;
+
+// The length of every hash of the ledger, an HMAC-SHA-256 (ADR 0017).
+const HASH_BYTES = 32;
 
 /**
  * An event as the withdrawal ledger sees it: its player's identifier, its type's
@@ -25,6 +29,30 @@ export type FingerprintSubject = Readonly<{
   eventTypeId: string;
   reference: IsoDate | EpochMs;
 }>;
+
+/** What `fingerprintSubjectOf` reads of an event. */
+type ReferencedEvent = Pick<
+  EventRow,
+  'playerId' | 'eventTypeId' | 'referenceAt' | 'referenceDateOn'
+>;
+
+/**
+ * The subject of a stored event: its instant when it has one, a historical event's
+ * written date being only its label then, otherwise its date without time, a
+ * calendar-derived event's being its game's day; so one function gives the day of every
+ * event compared with a fingerprint (CL-DSN-06, CL-TRV-06). An event with neither is a
+ * bug, which the checks of `events` refuse.
+ */
+export function fingerprintSubjectOf(event: ReferencedEvent): FingerprintSubject {
+  const { playerId, eventTypeId, referenceAt, referenceDateOn } = event;
+  if (referenceAt !== null) {
+    return { playerId, eventTypeId, reference: toEpochMs(referenceAt.getTime()) };
+  }
+  if (referenceDateOn === null) {
+    throw new Error('An event has neither a reference instant nor a reference date.');
+  }
+  return { playerId, eventTypeId, reference: toIsoDate(referenceDateOn) };
+}
 
 /**
  * How an event stands against the live fingerprints: one lies on its own day (`exact`),
@@ -94,21 +122,18 @@ function candidatesOf(params: ParamReader, subject: FingerprintSubject): Candida
 }
 
 /**
- * Which of `texts` have a live fingerprint, in one query: the hashes are compared as
- * bytes in SQL, and the query gives back only their places in the list.
+ * Which of `texts` have a live fingerprint, in one query whose size does not depend on
+ * the list: the hashes, end to end, are one `bytea` parameter that SQL cuts at each
+ * place and compares as bytes, and the query gives back only the places that match.
  */
 async function liveTexts(db: Reader, texts: readonly string[]): Promise<ReadonlySet<string>> {
   const key = ledgerKey();
-  const hashes = texts.map((text) => keyedHash(key, text));
-  const { fingerprint } = withdrawalFingerprints;
-  const places = hashes.map(
-    (hash, index) => sql`when ${eq(fingerprint, hash)} then ${index}::integer`,
-  );
-  const cases = sql.join(places, sql.raw(' '));
+  const packed = Buffer.concat(texts.map((text) => keyedHash(key, text)));
+  const candidate = sql`substring(${packed}::bytea from candidate.place * ${HASH_BYTES}::integer + 1 for ${HASH_BYTES}::integer)`;
   const rows = await db
-    .select({ place: sql<number>`case ${cases} end`.mapWith(Number) })
-    .from(withdrawalFingerprints)
-    .where(inArray(fingerprint, hashes));
+    .select({ place: sql<number>`candidate.place`.mapWith(Number) })
+    .from(sql`generate_series(0, ${texts.length - 1}::integer) as candidate(place)`)
+    .innerJoin(withdrawalFingerprints, eq(withdrawalFingerprints.fingerprint, candidate));
   const matched = new Set(rows.map(({ place }) => place));
   return new Set(texts.filter((_, index) => matched.has(index)));
 }

@@ -16,6 +16,7 @@ import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import {
   eraseMatchingFingerprints,
+  fingerprintSubjectOf,
   incrementWithdrawnEventCount,
   isDeletedPlayer,
   keepWithdrawnCountAtLeast,
@@ -412,15 +413,17 @@ describe('the withdrawal ledger', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const logged = (['debug', 'info', 'warn', 'error', 'log'] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation(() => undefined),
     );
+    // The most talkative level, so that even a debug line would be seen.
+    const ledger = await ledgerOf({ LOG_LEVEL: 'debug' });
     const operations: readonly (() => Promise<unknown>)[] = [
-      async () => db.transaction(async (tx) => recordFingerprint(tx, subject(DAY))),
-      async () => db.transaction(async (tx) => recordDeletedPlayer(tx, PLAYER)),
-      async () => db.transaction(async (tx) => incrementWithdrawnEventCount(tx, 1)),
-      async () => db.transaction(async (tx) => keepWithdrawnCountAtLeast(tx, 1)),
-      async () => match(subject(DAY)),
-      async () => isDeletedPlayer(db, PLAYER),
-      async () => withdrawnEventCount(db),
-      async () => db.transaction(async (tx) => eraseMatchingFingerprints(tx, subject(DAY))),
+      async () => db.transaction(async (tx) => ledger.recordFingerprint(tx, subject(DAY))),
+      async () => db.transaction(async (tx) => ledger.recordDeletedPlayer(tx, PLAYER)),
+      async () => db.transaction(async (tx) => ledger.incrementWithdrawnEventCount(tx, 1)),
+      async () => db.transaction(async (tx) => ledger.keepWithdrawnCountAtLeast(tx, 1)),
+      async () => ledger.matchesWithdrawalFingerprint(db, [subject(DAY)]),
+      async () => ledger.isDeletedPlayer(db, PLAYER),
+      async () => ledger.withdrawnEventCount(db),
+      async () => db.transaction(async (tx) => ledger.eraseMatchingFingerprints(tx, subject(DAY))),
     ];
 
     const given: unknown[] = [];
@@ -476,5 +479,30 @@ describe('the withdrawal ledger', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       await expect(ledger.withdrawnEventCount(db)).resolves.toBe(3);
     });
+  });
+});
+
+describe('fingerprintSubjectOf', () => {
+  it('[CL-DSN-06] takes an event’s instant when it has one, its written date otherwise, and throws on an event with neither', () => {
+    const event = {
+      playerId: PLAYER,
+      eventTypeId: TYPE,
+      referenceAt: new Date(LATE_EVENING_IN_NEW_YORK),
+      referenceDateOn: '2026-03-10',
+    };
+
+    expect(fingerprintSubjectOf(event)).toStrictEqual({
+      playerId: PLAYER,
+      eventTypeId: TYPE,
+      reference: LATE_EVENING_IN_NEW_YORK,
+    });
+    expect(fingerprintSubjectOf({ ...event, referenceAt: null })).toStrictEqual({
+      playerId: PLAYER,
+      eventTypeId: TYPE,
+      reference: '2026-03-10',
+    });
+    expect(() =>
+      fingerprintSubjectOf({ ...event, referenceAt: null, referenceDateOn: null }),
+    ).toThrow(new Error('An event has neither a reference instant nor a reference date.'));
   });
 });

@@ -86,9 +86,11 @@ export type { DeletionReason, DeletionRefusal, HistoricalDeletion } from './dele
 
 // ledger.ts: incrementWithdrawnEventCount, withdrawnEventCount, keepWithdrawnCountAtLeast,
 //   recordFingerprint, matchesWithdrawalFingerprint, eraseMatchingFingerprints,
-//   recordDeletedPlayer, isDeletedPlayer; ledger-purge.ts: purgeExpiredFingerprints
+//   fingerprintSubjectOf, recordDeletedPlayer, isDeletedPlayer;
+//   ledger-purge.ts: purgeExpiredFingerprints
 export {
   eraseMatchingFingerprints,
+  fingerprintSubjectOf,
   incrementWithdrawnEventCount,
   isDeletedPlayer,
   keepWithdrawnCountAtLeast,
