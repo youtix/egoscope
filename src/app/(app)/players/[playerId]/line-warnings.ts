@@ -1,3 +1,4 @@
+import { coverageWarning } from '@/lib/backtests';
 import { sentence } from '@/lib/wording';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
@@ -24,36 +25,22 @@ function criterionLabel(criterion: SwitchableCriterion): string {
   }
 }
 
-/**
- * Whether the coverage of an included type is incomplete (SEN-46, BKT-06, TAX-24,
- * CL-BKT-05, CL-BKT-07): covered only under sheet versions older than its latest
- * broadening; or the first day of his career that no counting period holds lies before a
- * covered period, a hole, or within what an imported request planned: a cut answer, a
- * type that the import left out or a part that a reduction took out. The days gone by
- * since the end of the last planned period are no gap (BKT-09).
- */
-function isIncomplete(entry: TypeCoverageEntry, plannedEndOn: string | undefined): boolean {
-  const { firstUncoveredOn } = entry;
-  return (
-    entry.isCoveredUnderEarlierVersion ||
-    (firstUncoveredOn !== null &&
-      (entry.coveredPeriods.some((period) => period.endOn >= firstUncoveredOn) ||
-        (plannedEndOn !== undefined && plannedEndOn >= firstUncoveredOn)))
-  );
-}
-
-/** The coverage warnings of a research type (SEN-46), none for a type that the coverage never lists (CL-JOU-23, CL-SEN-03). */
+/** The coverage warning of a research type in the words of the line (SEN-46), none for a type that the coverage never lists (CL-JOU-23, CL-SEN-03). */
 function coverageWarnings(
   entry: TypeCoverageEntry | undefined,
   plannedEndOn: string | undefined,
 ): readonly string[] {
-  if (entry === undefined) {
-    return [];
+  switch (coverageWarning(entry, plannedEndOn)) {
+    case 'type_not_covered': {
+      return [sentence('sensitivity.typeNotCovered')];
+    }
+    case 'incomplete_profile': {
+      return [sentence('sensitivity.incompleteProfile')];
+    }
+    case null: {
+      return [];
+    }
   }
-  if (!entry.isIncluded) {
-    return [sentence('sensitivity.typeNotCovered')];
-  }
-  return isIncomplete(entry, plannedEndOn) ? [sentence('sensitivity.incompleteProfile')] : [];
 }
 
 /**

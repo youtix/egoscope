@@ -39,6 +39,11 @@ export type {
 export { inheritCoverage } from './coverage-inheritance';
 export type { CoverageInheritance } from './coverage-inheritance';
 
+// coverage-warnings.ts, the coverage warnings of a profile that every screen showing one
+// writes (SEN-46): coverageWarning, plannedEnds
+export { coverageWarning, plannedEnds } from './coverage-warnings';
+export type { CoverageWarningKind } from './coverage-warnings';
+
 // supplements.ts, with supplement-states.ts and supplement-acceptance.ts beside it for the
 // size limits: acceptSupplement, proposedSupplements
 export { proposedSupplements } from './supplements';
