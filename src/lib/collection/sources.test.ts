@@ -437,25 +437,24 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
 
       const on = await must(activate(off, true));
       const offAgain = await must(activate(on, false));
-      clock.advance(-HOUR_MS);
       const onAgain = await must(activate(offAgain, true));
+      const offThird = await must(activate(onAgain, false));
+      clock.advance(-HOUR_MS);
+      const onThird = await must(activate(offThird, true));
 
-      expect([on, onAgain].map((row) => row.activationStatus)).toStrictEqual(['active', 'active']);
-      expect(await periods()).toStrictEqual([
-        { pressSourceId: source.id, deactivatedAt: new Date(AT), reactivatedAt: new Date(AT + 1) },
-        {
-          pressSourceId: source.id,
-          deactivatedAt: new Date(AT + 1),
-          reactivatedAt: new Date(AT + 2),
-        },
+      const statuses = [on, onAgain, onThird].map((row) => row.activationStatus);
+      expect(statuses).toStrictEqual(['active', 'active', 'active']);
+      const spans = await periods();
+      expect(spans.map((span) => [span.deactivatedAt, span.reactivatedAt])).toStrictEqual([
+        [new Date(AT), new Date(AT + 1)],
+        [new Date(AT + 1), new Date(AT + 2)],
+        [new Date(AT + 2), new Date(AT + 3)],
       ]);
+      const toggle = ['press_source_deactivated', 'press_source_activated'];
       const entries = await journaled();
-      expect(entries.slice(1)).toStrictEqual([
-        entry('press_source_deactivated', source.id),
-        entry('press_source_activated', source.id),
-        entry('press_source_deactivated', source.id),
-        entry('press_source_activated', source.id),
-      ]);
+      expect(entries.slice(1)).toStrictEqual(
+        [...toggle, ...toggle, ...toggle].map((key) => entry(key, source.id)),
+      );
       const other = await must(add(entered(BASELINE, 'Baseline')));
       await must(activate(other, false));
       expect(await periods()).toContainEqual({
