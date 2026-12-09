@@ -36,20 +36,36 @@ export type SubjectStates = Readonly<{
   types: readonly Readonly<{ id: string; status: string }>[];
 }>;
 
+/** A sheet as the engine groups it, its grouping game and events, which play no part in a relation, left out. */
+function groupingOf(
+  sheet: RelatedSheet & Readonly<{ playerId: string; currentExpectedGameId: number | null }>,
+): GroupingSheet & RelatedSheet {
+  return {
+    number: sheet.number,
+    status: sheet.status,
+    cancellationReason: sheet.cancellationReason,
+    playerId: sheet.playerId,
+    currentExpectedGameId: sheet.currentExpectedGameId,
+    expectedGameIdAtDetection: null,
+    eventIds: [],
+  };
+}
+
 /**
  * The related sheets (ALE-03, H-ALE-02): the other sheets of the player whose current
- * expected game is the sheet's own, by sheet number, none while its game is unknown.
+ * expected game is the sheet's own, `currentExpectedGameId`, by sheet number, none while
+ * its game is unknown.
  */
 export async function relatedSheetsOf(
   db: Reader,
-  sheet: Readonly<{ number: number; playerId: string }>,
+  sheet: RelatedSheet & Readonly<{ playerId: string; currentExpectedGameId: number | null }>,
 ): Promise<readonly RelatedSheet[]> {
   const rows = await db
     .select({
       number: alertSheets.id,
       status: alertSheets.status,
       cancellationReason: alertSheets.cancellationReason,
-      gameId: alertSheetExpectedGames.gameId,
+      currentExpectedGameId: alertSheetExpectedGames.gameId,
     })
     .from(alertSheets)
     .leftJoin(
@@ -61,25 +77,12 @@ export async function relatedSheetsOf(
     )
     .where(eq(alertSheets.playerId, sheet.playerId))
     .orderBy(asc(alertSheets.id));
-  // The grouping game and the events of a sheet play no part in its relations, so the
-  // read leaves them out.
-  const grouping = rows.map((row): GroupingSheet & RelatedSheet => ({
-    number: row.number,
-    status: row.status,
-    cancellationReason: row.cancellationReason,
-    playerId: sheet.playerId,
-    currentExpectedGameId: row.gameId,
-    expectedGameIdAtDetection: null,
-    eventIds: [],
+  const others = rows.map((row) => groupingOf({ ...row, playerId: sheet.playerId }));
+  return relatedSheets(groupingOf(sheet), others).map(({ number, status, cancellationReason }) => ({
+    number,
+    status,
+    cancellationReason,
   }));
-  const own = grouping.find((candidate) => candidate.number === sheet.number);
-  return own === undefined
-    ? []
-    : relatedSheets(own, grouping).map(({ number, status, cancellationReason }) => ({
-        number,
-        status,
-        cancellationReason,
-      }));
 }
 
 // The notice each state of the player gives, none while he is active (JOU-15).

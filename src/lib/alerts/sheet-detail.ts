@@ -111,6 +111,11 @@ export type AlertSheetDetail = SheetState &
 
 const opponent = alias(teams, 'opponent');
 
+/** The game of the current expected-game entry, null while the game is unknown (ALE-03). */
+function currentGameOf(entries: readonly ExpectedGameEntry[]): number | null {
+  return entries.find((entry) => entry.state === 'current')?.gameId ?? null;
+}
+
 /** The sections of a sheet with their types and frozen snapshots, in the order they were added. */
 async function sectionRowsOf(db: Reader, sheetId: number) {
   const rows = await db
@@ -274,7 +279,13 @@ export async function get(
     caveats: await caveatsOf(db, sheet.id),
     updates: await updatesOf(db, sheet.id),
     outcomes: await sheetOutcomesOf(db, sheet.id),
-    relatedSheets: await relatedSheetsOf(db, { number: sheet.id, playerId: sheet.playerId }),
+    relatedSheets: await relatedSheetsOf(db, {
+      number: sheet.id,
+      status: sheet.status,
+      cancellationReason: sheet.cancellationReason,
+      playerId: sheet.playerId,
+      currentExpectedGameId: currentGameOf(expectedGames),
+    }),
     subjectNotices: subjectNoticesOf({ playerStatus: player.status, types }),
   });
 }

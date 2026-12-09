@@ -124,7 +124,8 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       cancellationReason: 'all_events_dismissed',
     });
     const closed = await sheetOn(p01, shared, { status: 'closed' });
-    const moved = await sheetOn(p01, other);
+    // A sheet moved off the shared game: its superseded entry, written first, is no longer its game.
+    const { id: moved } = await insertAlertSheet(db, { playerId: p01 });
     await insertExpectedGame(db, {
       alertSheetId: moved,
       gameId: shared,
@@ -134,6 +135,7 @@ describe('what a sheet derives on read', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
         supersessionReason: 'postponed',
       },
     });
+    await insertExpectedGame(db, { alertSheetId: moved, gameId: other });
     await sheetOn(p02, shared);
     const unknown = await sheetOn(p01, null);
     await sheetOn(p01, null);
