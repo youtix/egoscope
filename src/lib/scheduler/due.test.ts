@@ -135,6 +135,44 @@ async function seen(db: Database) {
 }
 
 /**
+ * The two statistics tasks at 05:00 in Paris, 04:00 UTC, which never ran, then the calendar
+ * derivation, chained after `parents` of them and due at the instant that its owner computes,
+ * `computedIn` after its turn, or never (module map §4), each chunk a minute, on a database of
+ * their own: passes at 03:00 and 03:10 UTC on Wednesday 25 November. Gives the derivation's
+ * runs, as `seen` does, and whether the last of them shares its parent's pass.
+ */
+async function deriveAfter(parents: readonly TaskKey[], computedIn: number | null = null) {
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  const { execute } = await load();
+  const clock = fixedClock(nov(25, 3));
+  onTestFinished(installFakeClock(clock));
+  const run: ScheduledTask['run'] = async () => {
+    await Promise.resolve();
+    clock.advance(MINUTE);
+    return { kind: 'done', result: 'succeeded' };
+  };
+  const computed: ScheduledTask['schedules'][number] = {
+    kind: 'computed',
+    nextDueAt: async () => {
+      await Promise.resolve();
+      return computedIn === null ? null : toEpochMs(clock.now() + computedIn);
+    },
+  };
+  const daily: ScheduledTask['schedules'] = [{ kind: 'daily', times: () => ['05:00'] }];
+  const registry: ScheduledTask[] = [
+    { key: 'statistics-update', schedules: daily, run },
+    { key: 'statistics-fetch', schedules: daily, run },
+    { key: 'calendar-derivation', schedules: [{ kind: 'chained', after: parents }, computed], run },
+  ];
+  await execute(database.db, registry);
+  clock.advance(nov(25, 3, 10) - clock.now());
+  await execute(database.db, registry);
+  const { runs, sharesItsParentsPass } = await seen(database.db);
+  return { runs: runs.filter(([key]) => key === 'calendar-derivation'), sharesItsParentsPass };
+}
+
+/**
  * A pass of the chained property: the minutes before it, whether the owner asks for a
  * collection just before it, and what the chunks of each task do in it: last a millisecond and
  * succeed or fail, or stop the function at once; for detection, also write a cursor and spend
@@ -521,6 +559,23 @@ describe('when a task comes due', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { run: 4, cursor: 'd' },
       { run: 5, cursor: null },
     ]);
+  });
+
+  it('[TRV-26] [CL-TRV-08] runs a task chained after two parents once when both succeed in one pass, due at the later success, which stands for the earlier', async () => {
+    // The statistics update runs from 03:00 to 03:01 and the statistics fetch from 03:01 to
+    // 03:02; the derivation then stands for both successes, and the pass of 03:10 finds none new.
+    expect(await deriveAfter(['statistics-update', 'statistics-fetch'])).toStrictEqual({
+      runs: [['calendar-derivation', 'scheduled', '03:02', '03:02', '03:03', 'succeeded', 2, null]],
+      sharesItsParentsPass: true,
+    });
+  });
+
+  it("[TRV-26] [CL-TRV-08] runs a task chained after a parent in its parent's pass, due at that parent's success, though the instant that its owner computes is still to come", async () => {
+    // The owner of the derivation computes an instant half an hour after each of its turns.
+    expect(await deriveAfter(['statistics-update'], 30 * MINUTE)).toStrictEqual({
+      runs: [['calendar-derivation', 'scheduled', '03:01', '03:02', '03:03', 'succeeded', 1, null]],
+      sharesItsParentsPass: true,
+    });
   });
 
   it('[TRV-26] [TRV-28] [TRV-30] [CL-TRV-07] [CL-TRV-08] runs a chained task once for the latest success of its parent by the end of every pass whose chunks all end, and journals as postponed only an occurrence that waited for another of its runs, through random passes, requests, failures, long chunks, cuts, functions that stop and resumptions', async () => {
