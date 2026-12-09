@@ -75,24 +75,33 @@ async function load(key: string) {
   };
 }
 
-/** The text of the entry `name` of the ZIP archive `archive`, found through its central directory. */
-function entryText(archive: Uint8Array, name: string): string {
+/** The entries of the ZIP archive `archive`, in the order of its central directory, each with the offset of its central header. */
+function centralEntries(archive: Uint8Array): ReadonlyMap<string, number> {
   const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
   const decoder = new TextDecoder();
   const end = archive.byteLength - END_RECORD_BYTES;
+  const entries = new Map<string, number>();
   let at = view.getUint32(end + 16, true);
   for (let index = 0; index < view.getUint16(end + 10, true); index += 1) {
     const nameAt = at + CENTRAL_HEADER_BYTES;
     const nameEnd = nameAt + view.getUint16(at + 28, true);
-    if (decoder.decode(archive.subarray(nameAt, nameEnd)) === name) {
-      const local = view.getUint32(at + 42, true);
-      const start = local + LOCAL_HEADER_BYTES + view.getUint16(local + 26, true);
-      const deflated = archive.subarray(start, start + view.getUint32(at + 20, true));
-      return decoder.decode(inflateRawSync(deflated));
-    }
+    entries.set(decoder.decode(archive.subarray(nameAt, nameEnd)), at);
     at = nameEnd;
   }
-  return '';
+  return entries;
+}
+
+/** The text of the entry `name` of the ZIP archive `archive`, found through its central directory. */
+function entryText(archive: Uint8Array, name: string): string {
+  const at = centralEntries(archive).get(name);
+  if (at === undefined) {
+    return '';
+  }
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  const local = view.getUint32(at + 42, true);
+  const start = local + LOCAL_HEADER_BYTES + view.getUint16(local + 26, true);
+  const deflated = archive.subarray(start, start + view.getUint32(at + 20, true));
+  return new TextDecoder().decode(inflateRawSync(deflated));
 }
 
 /** The keys and values of the manifest of the ZIP archive `archive`. */
@@ -215,24 +224,27 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   };
 
   it('[TRV-50] [TRV-51] [CL-TRV-04] packs, encrypts and stores every table in one call, as one file named by its instant and kind, which only the key decrypts', async () => {
-    const archive = new Uint8Array(await modules.backup.packArchive(db, 'weekly', AT));
+    const packed = new Uint8Array(await modules.backup.packArchive(db, 'weekly', AT));
 
     const outcome = await run();
 
     const stored = await contentOf(fake, WEEKLY_NAME);
+    const archive = openedArchive(stored);
     const sizeBytes = archive.byteLength + ENCRYPTION_BYTES;
     const [row] = await db.select({ id: backups.id }).from(backups);
     const manifest = manifestOf(archive);
     const header = new DataView(archive.buffer, archive.byteOffset, LOCAL_HEADER_BYTES);
+    // The tables are read after the storage checks, whose use of the quota the archive
+    // holds, so the archive packed before the call gives its entries, not its bytes.
     expect({
       files: await filesOf(fake),
-      opened: decrypt(stored, keyOf(KEY_TEXT)),
+      entries: [...centralEntries(archive).keys()],
       otherKey: decrypt(stored, keyOf(OTHER_KEY_TEXT)),
       manifest: [manifest.get('exported_at'), manifest.get('backup_kind')],
       stamp: [header.getUint16(10, true), header.getUint16(12, true)],
     }).toStrictEqual({
       files: [{ name: WEEKLY_NAME, sizeBytes, complete: true }],
-      opened: { ok: true, value: archive },
+      entries: [...centralEntries(packed).keys()],
       otherKey: { ok: false, error: 'not_authentic' },
       manifest: ['2026-11-16T04:00:00.250Z', 'weekly'],
       // 04:00:00 and 16 November 2026, the instant of the attempt in the first local header.
