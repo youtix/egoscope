@@ -38,6 +38,7 @@ const CONTEXT = { deadline: toEpochMs(AT + 30 * WEEK_MS), signal: new AbortContr
 const UNAVAILABLE = { kind: 'unavailable' } as const;
 const WEEKLY_NAME = 'egoscope-backup-20261116T040000Z-weekly.bin';
 const ARCHIVE = new TextEncoder().encode('PK the archive of a test');
+const PASS_ID = '9c4d2e81-3f5a-4b7c-a1d6-0e8f2b3c4d5e';
 // The zip layout that the archive writes (zip.ts): no extra field, no comment.
 const END_RECORD_BYTES = 22;
 const CENTRAL_HEADER_BYTES = 46;
@@ -280,7 +281,7 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       storage: fake,
       context: CONTEXT,
       taskRunId: taskRun?.id ?? 0,
-      passId: 'pass-1',
+      passId: PASS_ID,
     });
 
     const stored = await contentOf(fake, name);

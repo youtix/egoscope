@@ -2,7 +2,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createFakeBackupStorage } from '@/lib/backup-storage';
-import { backups, createTestDatabase, incidents, parameterOverrides } from '@/lib/db';
+import { backups, createTestDatabase, incidents, outboxFacts, parameterOverrides } from '@/lib/db';
 import { open } from '@/lib/incidents';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -26,6 +26,7 @@ const UNAVAILABLE = { kind: 'unavailable' } as const;
 const NO_COST = { httpRequests: 0, bytesSent: 0, bytesReceived: 0, rateLimitResetsAt: null };
 const VERIFICATION_FAILED = { kind: 'backup_failed', cause: 'verification_failed' } as const;
 const BYTES = new Uint8Array([1, 2, 3]);
+const PASS_ID = '4b1e7c2a-9d3f-4a68-8c05-6e2f1d9b7a43';
 
 /** The instant `days` days before the test's instant. */
 const daysBefore = (days: number): EpochMs => toEpochMs(AT - days * DAY_MS);
@@ -60,7 +61,7 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
   }, DATABASE_TEST_TIMEOUT_MS);
 
   const rotate = async (storage: BackupStorage = fake) =>
-    pruneBackups(db, { storage, context: CONTEXT, passId: 'pass-1' });
+    pruneBackups(db, { storage, context: CONTEXT, passId: PASS_ID });
   const upload = async (kind: BackupKind, at: EpochMs) => {
     await fake.upload(backupName(kind, at), BYTES, CONTEXT);
   };
@@ -290,6 +291,9 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
     expect(rotation).toStrictEqual({ aligned: 0, deleted: 0, inDoubt: true });
     expect(await doubts()).toStrictEqual([null, null, new Date(AT), null, null]);
     expect(await isOpen()).toBe(true);
+    expect(
+      await db.select({ kind: outboxFacts.kind, passId: outboxFacts.passId }).from(outboxFacts),
+    ).toStrictEqual([{ kind: 'incident_opened', passId: PASS_ID }]);
   });
 
   it('[CL-DSN-07] lifts the doubt on a backup that a raised backups.kept keeps within the count, and closes backup_failed', async () => {

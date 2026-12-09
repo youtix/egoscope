@@ -269,9 +269,12 @@ describe('the round trip of the storage check', { timeout: DATABASE_TEST_TIMEOUT
     const fake = createFakeBackupStorage({ maxFileBytes: MAX_FILE_BYTES });
     let wasCancelled = false;
     const longer = readingAs(fake, (bytes) =>
-      streamOf([bytes.subarray(0, 1), bytes.subarray(1), new Uint8Array([0])], () => {
-        wasCancelled = true;
-      }),
+      streamOf(
+        [bytes.subarray(0, 1), bytes.subarray(1), new Uint8Array([0]), new Uint8Array([0])],
+        () => {
+          wasCancelled = true;
+        },
+      ),
     );
     const exact = readingAs(fake, (bytes) => streamOf([bytes.subarray(0, 1), bytes.subarray(1)]));
 
