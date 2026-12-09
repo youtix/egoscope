@@ -4,13 +4,14 @@
 // its unverified note. Each event gets exactly one outcome, and only the defects of
 // IMP-11 to IMP-14 refuse it (H-IMP-01); the import adds duplicates and the events
 // declined for sensitive data (IMP-25, IMP-37). Everything that the checks need from
-// outside, the taxonomy, the request, the parameters and the instant, is an input.
+// outside, the taxonomy, the request, the parameters and the instant, is an input. The
+// checks of IMP-11 to IMP-14 themselves are in check-event-parts.ts.
 import { checkText, textLength } from '../text-rules';
-import { checkScope } from './check-scope';
-import { checkSources, isTooEarly, oldestFirst } from './check-sources';
-import { hasPossibleCitationMarker, hasPossibleStatistics } from './text-signals';
+import { checkEventParts, markerWarning, statisticsWarning, when } from './check-event-parts';
+import { hasPossibleCitationMarker } from './text-signals';
 
 import type { ExchangeDate } from '../conventions';
+import type { EventPartChecks, EventTextField } from './check-event-parts';
 import type {
   CheckedEventType,
   ImportIgnoreReason,
@@ -47,9 +48,6 @@ export type ImportRefusal =
   | Readonly<{ reason: 'description_too_long'; length: number; maxLength: number }>
   | Readonly<{ reason: 'description_quotation_mark'; character: string }>
   | Readonly<{ reason: 'source_before_public_date'; sourcePosition: number }>;
-
-/** The format 1.0 key of a text of the event itself that a warning names (CL-IMP-02, CL-IMP-07). */
-type EventTextField = 'description' | 'unverified_note' | 'detail';
 
 /**
  * A warning on an event (IMP-11 to IMP-17), an event-scope code of the glossary's
@@ -129,26 +127,6 @@ type LinkPair = Readonly<{ position: number; other: number }>;
 // What the check of a part of an event keeps of it, and its warnings.
 type PartCheck<T> = Readonly<{ value: T; warnings: readonly ImportWarning[] }>;
 
-// The description kept, or the defects that refuse the event, with the warnings.
-type DescriptionCheck =
-  | Readonly<{ ok: true; value: string; warnings: readonly ImportWarning[] }>
-  | Readonly<{ ok: false; refusals: readonly ImportRefusal[]; warnings: readonly ImportWarning[] }>;
-
-// The sources kept and their warnings, with the defects that refuse the event.
-type SourcesCheck = PartCheck<readonly CheckedSource[]> &
-  Readonly<{ refusals: readonly ImportRefusal[] }>;
-
-/** The one item when it is given, none otherwise. */
-const when = <T>(isGiven: boolean, item: T): readonly T[] => (isGiven ? [item] : []);
-
-function statisticsWarning(text: string, field: EventTextField): readonly ImportWarning[] {
-  return when(hasPossibleStatistics(text), { kind: 'possible_statistics', field });
-}
-
-function markerWarning(text: string, field: EventTextField): readonly ImportWarning[] {
-  return when(hasPossibleCitationMarker(text), { kind: 'possible_citation_marker', field });
-}
-
 /**
  * The warnings on a kept source, each with its position (CL-IMP-02, CL-IMP-07, CL-IMP-08):
  * of its publication date written in a non-standard form or whose time is ignored, then
@@ -167,29 +145,6 @@ function sourceWarnings(source: CheckedSource): readonly ImportWarning[] {
     ...marked('outlet'),
     ...marked('title'),
   ];
-}
-
-/**
- * The description (IMP-13, DSN-24, CL-IMP-05): missing, longer than the maximum in code
- * points once trimmed, or holding a quotation mark of CL-DSN-03, it refuses the event; a
- * possible statistic or citation marker only warns (CL-IMP-03, CL-IMP-07).
- */
-function checkDescription(text: string | undefined, maxLength: number): DescriptionCheck {
-  if (text === undefined) {
-    return { ok: false, refusals: [{ reason: 'description_missing' }], warnings: [] };
-  }
-  const refusals = checkText(text, maxLength).map((breach): ImportRefusal =>
-    breach.kind === 'too_long'
-      ? { reason: 'description_too_long', length: breach.length, maxLength }
-      : { reason: 'description_quotation_mark', character: breach.character },
-  );
-  const warnings = [
-    ...statisticsWarning(text, 'description'),
-    ...markerWarning(text, 'description'),
-  ];
-  return refusals.length === 0
-    ? { ok: true, value: text.trim(), warnings }
-    : { ok: false, refusals, warnings };
 }
 
 /**
@@ -246,50 +201,42 @@ function checkContext(
 }
 
 /**
- * The sources of an event (IMP-14, CL-IMP-11, CL-IMP-16): checked one by one, the event
- * refused when none is kept or when one is published too far before its public date, if
- * that date is valid; the oldest kept up to the maximum, which alone warn of their
- * outlet, title or date.
+ * The sources that the import keeps of an event (IMP-14, CL-IMP-16): the oldest kept up
+ * to the maximum, which alone warn of their outlet, title or date, with the warnings of
+ * every source dropped.
  */
-function checkEventSources(event: ResearchEvent, context: EventCheckContext): SourcesCheck {
-  const { kept, warnings } = checkSources(event.sources, context.sourceRules);
-  const reading = event.publicDate;
-  const tooEarly = reading.ok
-    ? kept.filter(({ publicationDate }) =>
-        isTooEarly(publicationDate, reading.date, context.maxSourceLeadDays),
-      )
-    : [];
-  const refusals: readonly ImportRefusal[] = [
-    ...when(kept.length === 0, { reason: 'no_valid_source' } satisfies ImportRefusal),
-    ...tooEarly.map(({ position }): ImportRefusal => ({
-      reason: 'source_before_public_date',
-      sourcePosition: position,
-    })),
-  ];
-  const sources = oldestFirst(kept).slice(0, context.maxSourcesPerEvent);
+function keptSources(
+  parts: EventPartChecks,
+  maxSources: number,
+): PartCheck<readonly CheckedSource[]> {
+  const sources = parts.keptSources.slice(0, maxSources);
   const positions = new Set(sources.map(({ position }) => position));
-  const allWarnings = [
-    ...warnings.filter(
+  const warnings = [
+    ...parts.sourceWarnings.filter(
       (warning) => warning.kind === 'source_dropped' || positions.has(warning.position),
     ),
     ...sources.flatMap((source) => sourceWarnings(source)),
   ];
-  return { value: sources, refusals, warnings: allWarnings };
+  return { value: sources, warnings };
 }
 
-/** The checks of one event (IMP-11 to IMP-15, IMP-19), before the links of the others are compared. */
+/**
+ * The checks of one event (IMP-11 to IMP-15, IMP-19), before the links of the others are
+ * compared: the first reason to ignore it of `checkEventParts`, or its refusals.
+ */
 function checkEvent(
   event: ResearchEvent,
   position: number,
   context: EventCheckContext,
 ): EventCheck | Accepted {
-  const scope = checkScope(event, position, context);
-  if (scope.kind === 'ignored') {
-    return { position, outcome: 'ignored', reason: scope.reason };
+  const parts = checkEventParts(event, position, context);
+  const [reason] = parts.ignoreReasons;
+  if (reason !== undefined) {
+    return { position, outcome: 'ignored', reason };
   }
+  const { type, publicDate, description } = parts;
   const maxLength = context.maxDescriptionLength;
-  const description = checkDescription(event.description, maxLength);
-  const sources = checkEventSources(event, context);
+  const sources = keptSources(parts, context.maxSourcesPerEvent);
   const eventContext = checkContext(event.context, maxLength);
   const note = checkNote(event.unverifiedNote, maxLength);
   const isConfidenceMissing = event.researchConfidence === undefined;
@@ -297,17 +244,23 @@ function checkEvent(
   // (CL-IMP-02): each check raises a kind once on a field, and a source's warnings carry
   // its position, so that none repeats another.
   const warnings = [
-    ...scope.warnings,
+    ...(type.kind === 'taken' ? type.warnings : []),
+    ...(publicDate.kind === 'dated' ? publicDate.warnings : []),
     ...description.warnings,
     ...sources.warnings,
     ...eventContext.warnings,
     ...when(isConfidenceMissing, { kind: 'confidence_defaulted' } satisfies ImportWarning),
     ...note.warnings,
   ];
-  if (scope.kind === 'valid' && description.ok && sources.refusals.length === 0) {
+  if (
+    type.kind === 'taken' &&
+    publicDate.kind === 'dated' &&
+    description.ok &&
+    parts.sourceRefusals.length === 0
+  ) {
     const accepted: AcceptedEvent = {
-      type: scope.type,
-      publicDate: scope.publicDate,
+      type: type.type,
+      publicDate: publicDate.date,
       description: description.value,
       sources: sources.value,
       context: eventContext.value,
@@ -316,12 +269,7 @@ function checkEvent(
     };
     return { position, outcome: 'accepted', event: accepted, warnings };
   }
-  const refusals = [
-    ...(scope.kind === 'refused' ? scope.refusals : []),
-    ...(description.ok ? [] : description.refusals),
-    ...sources.refusals,
-  ];
-  return { position, outcome: 'refused', refusals, warnings };
+  return { position, outcome: 'refused', refusals: parts.refusals, warnings };
 }
 
 /**
@@ -366,7 +314,8 @@ function settle(check: Accepted, sharing: ReadonlyMap<number, readonly LinkPair[
 /**
  * Checks each event of a research result and gives it exactly one outcome (IMP-11 to
  * IMP-15, IMP-17, IMP-19, DSN-01, DSN-03, DSN-24), in the order of `events`, its 1-based
- * position its place there (CL-IMP-02). Ignored, it gives the one reason of `checkScope`.
+ * position its place there (CL-IMP-02). Ignored, it gives one reason, its type's before its
+ * date's, as `checkScope` does: the first that `checkEventParts` finds.
  * Refused, it lists every defect of IMP-11 to IMP-14 that it has, and nothing else
  * refuses (H-IMP-01): a missing or unknown type; a missing, malformed or nonexistent
  * public date; a description missing, too long or holding a quotation mark; no source

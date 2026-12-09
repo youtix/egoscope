@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { checkEvents } from './check-events';
-import { checkScope } from './check-scope';
+import { checkScope, checkScopeParts } from './check-scope';
 import { readDate } from './dates';
 
-import type { Scope, ScopeFacts, SplitChoice } from './check-scope';
+import type { Scope, ScopeFacts, ScopeParts, SplitChoice } from './check-scope';
 import type { ResearchEvent } from './format';
 
 const WHOLE_REQUEST = { startOn: '2019-10-01', endOn: '2026-11-11' };
@@ -354,6 +354,41 @@ describe('checkScope', () => {
     expect(scopeOf('public-humiliation', '2021-01-14T23:10')).toStrictEqual({
       ...validType('public-humiliation', 3),
       warnings: [{ kind: 'time_ignored' }],
+    });
+  });
+});
+
+/** The verdicts on the type and the date of the event at position 1, the facts changed as given. */
+const partsOf = (
+  eventType: string,
+  publicDate: string,
+  facts: Partial<ScopeFacts> = {},
+): ScopeParts => checkScopeParts(event(eventType, publicDate), 1, { ...FACTS, ...facts });
+
+describe('checkScopeParts', () => {
+  it('[IMP-11] [IMP-12] [CL-IMP-09] judges the date of a type ignored as not validated or as a split type to ignore against the requested period of its type, giving both reasons', () => {
+    // After the end of the whole request, 2026-11-11, and long after the first NBA game.
+    const outside: ScopeParts['publicDate'] = {
+      kind: 'ignored',
+      reason: 'outside_requested_period',
+    };
+
+    expect(partsOf('record-approach', '2026-11-20')).toStrictEqual({
+      type: { kind: 'ignored', reason: 'type_not_validated' },
+      publicDate: outside,
+    });
+    expect(partsOf('t3', '2026-11-20', answer('ignore'))).toStrictEqual({
+      type: { kind: 'ignored', reason: 'split_type_ignored' },
+      publicDate: outside,
+    });
+    expect(partsOf('record-approach', '2021-01-14')).toStrictEqual({
+      type: { kind: 'ignored', reason: 'type_not_validated' },
+      publicDate: { kind: 'dated', date: ON_14_JANUARY, warnings: [] },
+    });
+    // The scope of the import keeps the type's reason alone.
+    expect(scopeOf('record-approach', '2026-11-20')).toStrictEqual({
+      kind: 'ignored',
+      reason: 'type_not_validated',
     });
   });
 });
