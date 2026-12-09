@@ -250,6 +250,7 @@ describe(
           ...ordinary,
           description: 'Harbor City guard noticed after his game began.',
           origin: 'user',
+          confidence: null,
           created: rows[3]?.created,
         },
         {

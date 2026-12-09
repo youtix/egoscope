@@ -254,7 +254,8 @@ async function eventOfThreeArticles(
 /**
  * The event dated a day before the tip-off of the first game of the player in the season,
  * so that this game is its expected game, created an hour after that tip-off and classified
- * by the owner, and the dismissed one, whose dismissal is recorded when it was made.
+ * by the owner, who gives no confidence (CL-DET-07); and the dismissed one, whose dismissal
+ * is recorded when it was made.
  */
 async function lateAndDismissed(
   db: Database,
@@ -269,6 +270,7 @@ async function lateAndDismissed(
       referenceAt: new Date(tipOff - DAY_MS),
       createdAt: new Date(tipOff + HOUR_MS),
       classificationOrigin: 'user',
+      detectionConfidence: null,
     },
   );
   const dismissedAt = ago(HOUR_MS);
