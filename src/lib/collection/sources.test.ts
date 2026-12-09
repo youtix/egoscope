@@ -8,7 +8,12 @@ import {
   pressSourceDeactivations,
   pressSources,
 } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS, insertArticle, insertDeactivation } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertArticle,
+  insertDeactivation,
+  insertPressSource,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { addSource, editSource, setSourceActivation, withdrawSource } from './sources';
@@ -159,6 +164,7 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
       ['a language in capitals', { language: 'EN' }, ['language']],
       ['a blank outlet name', { outletName: ' \t ' }, ['outletName']],
       ['an outlet name of a next-line character', { outletName: '\u{85}' }, ['outletName']],
+      ['an outlet name holding a null character', { outletName: 'Court\u{0}side' }, ['outletName']],
       ['an unknown outlet zone', { outletTimeZone: 'Mars/Olympus' }, ['outletTimeZone']],
       [
         'every field wrong',
@@ -423,6 +429,38 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
         entry('press_source_deactivated', source.id),
         entry('press_source_activated', source.id),
       ]);
+    });
+
+    it('[COL-09] reactivates a source at the instant of its deactivation, or after the clock stepped back, closing the period after it opened', async () => {
+      const source = await must(add(entered(COURTSIDE)));
+      const off = await must(activate(source, false));
+
+      const on = await must(activate(off, true));
+      const offAgain = await must(activate(on, false));
+      clock.advance(-HOUR_MS);
+      const onAgain = await must(activate(offAgain, true));
+
+      expect([on, onAgain].map((row) => row.activationStatus)).toStrictEqual(['active', 'active']);
+      expect(await periods()).toStrictEqual([
+        { pressSourceId: source.id, deactivatedAt: new Date(AT), reactivatedAt: new Date(AT + 1) },
+        { pressSourceId: source.id, deactivatedAt: new Date(AT), reactivatedAt: new Date(AT + 1) },
+      ]);
+      const entries = await journaled();
+      expect(entries.slice(1)).toStrictEqual([
+        entry('press_source_deactivated', source.id),
+        entry('press_source_activated', source.id),
+        entry('press_source_deactivated', source.id),
+        entry('press_source_activated', source.id),
+      ]);
+    });
+
+    it('[COL-09] reactivates a deactivated source that holds no open period', async () => {
+      const off = await insertPressSource(db, { overrides: { activationStatus: 'deactivated' } });
+
+      const on = await must(activate(off, true));
+
+      expect([on.activationStatus, on.rowVersion]).toStrictEqual(['active', off.rowVersion + 1]);
+      expect(await periods()).toStrictEqual([]);
     });
 
     it('[COL-10] leaves a source already in the state asked as it is', async () => {

@@ -1,6 +1,8 @@
+import { sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { z } from 'zod';
 
-import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS, pressSources } from '@/lib/db';
+import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from '@/lib/db';
 import { fakePressFeeds } from '@/lib/press-feeds';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -11,6 +13,44 @@ import type { Database } from '@/lib/db';
 import type { FakeItem, PressFeedsError } from '@/lib/press-feeds';
 import type { Result } from '@/lib/result';
 
+// The quota guard as the trial read meets it: the real guard, which keeps each request it
+// is given and says whether a call of the press feeds runs inside it (TRV-03, C-10).
+const guard = vi.hoisted(() => ({ requests: new Array<unknown>(), isOpen: false }));
+
+vi.mock(import('@/lib/quotas'), async (importOriginal) => {
+  const actual = await importOriginal();
+  const withQuota: typeof actual.withQuota = async (db, request, call) => {
+    guard.requests.push(request);
+    return actual.withQuota(db, request, async () => {
+      guard.isOpen = true;
+      try {
+        return await call();
+      } finally {
+        guard.isOpen = false;
+      }
+    });
+  };
+  return { ...actual, withQuota };
+});
+
+const tableName = z.object({ name: z.string() });
+const tableCount = z.object({ name: z.string(), count: z.number() });
+const tableNames = z.object({ rows: z.array(tableName) });
+const tableCounts = z.object({ rows: z.array(tableCount) });
+// The tables a read of a source would write to, were it stored: the source and its
+// periods, its articles and their traces, its reads, counts, gaps and incidents, the journal.
+const COLLECTION_TABLES = [
+  'press_sources',
+  'press_source_deactivations',
+  'articles',
+  'article_sightings',
+  'dedup_traces',
+  'collection_source_reads',
+  'press_source_daily_counts',
+  'collection_gaps',
+  'press_source_incidents',
+  'journal_entries',
+];
 const PROCESS_FAKE = Symbol.for('egoscope.press-feeds.fake');
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
 const FEED = 'https://hoops.example.test/feed.xml';
@@ -71,12 +111,32 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
+    guard.requests = [];
     onTestFinished(installFakeClock(fixedClock(AT)));
     loaded = await loadWithFakes();
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
   });
+
+  /** The number of rows of every table of the application, by table. */
+  async function rowCounts(): Promise<ReadonlyMap<string, number>> {
+    const listed = await db.execute(
+      sql`select table_name as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`,
+    );
+    const counted = await db.execute(
+      sql.join(
+        tableNames
+          .parse(listed)
+          .rows.map(
+            ({ name }) =>
+              sql`select ${name}::text as name, count(*)::int as count from ${sql.identifier(name)}`,
+          ),
+        sql` union all `,
+      ),
+    );
+    return new Map(tableCounts.parse(counted).rows.map(({ name, count }) => [name, count]));
+  }
 
   it('[COL-02] [COL-04] [CL-COL-10] reads the feed once and previews each item as a run would retain it, without an outlet zone', async () => {
     const reads = publish([TIMED, UNZONED, DAY_ONLY, UNDATED], ' en-US ');
@@ -115,7 +175,55 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
       AT + 20_000,
       { url: FEED, knownVersion: null },
     ]);
-    expect(await db.select().from(pressSources)).toStrictEqual([]);
+  });
+
+  it('[TRV-03] [COL-02] reads the feed inside the quota guard of the press feeds, counted and never deferred', async () => {
+    const fake = fakePressFeeds();
+    fake.publish(FEED, { items: [TIMED] });
+    const read = fake.readFeed;
+    const guarded: boolean[] = [];
+    vi.spyOn(fake, 'readFeed').mockImplementation(async (context, request) => {
+      guarded.push(guard.isOpen);
+      return read(context, request);
+    });
+
+    valueOf(await loaded.trialRead(db, FEED));
+
+    expect(guard.requests).toStrictEqual([
+      { service: 'pressFeeds', estimate: { requests: 1 }, priority: true },
+    ]);
+    expect(guarded).toStrictEqual([true]);
+  });
+
+  it('[CL-COL-10] [COL-02] stores nothing in any table, after a read or after a refused one', async () => {
+    const before = await rowCounts();
+    expect(COLLECTION_TABLES.filter((table) => !before.has(table))).toStrictEqual([]);
+    publish([TIMED, UNZONED, DAY_ONLY, UNDATED]);
+
+    const read = await loaded.trialRead(db, FEED);
+    const afterRead = await rowCounts();
+    fakePressFeeds().failNext(FEED, [{ kind: 'unreachable' }]);
+    const failed = await loaded.trialRead(db, FEED);
+    const afterFailure = await rowCounts();
+    publish([UNDATED]);
+    const undated = await loaded.trialRead(db, FEED);
+    const afterUndated = await rowCounts();
+
+    expect([read.ok, failed, undated]).toStrictEqual([
+      true,
+      { ok: false, error: { kind: 'unreachable' } },
+      { ok: false, error: { kind: 'undated' } },
+    ]);
+    expect([afterRead, afterFailure, afterUndated]).toStrictEqual([before, before, before]);
+  });
+
+  it('[COL-02] reads an address whose scheme is written in capitals, at its scheme in lower case', async () => {
+    const reads = publish([TIMED]);
+
+    const { trial } = valueOf(await loaded.trialRead(db, 'HTTPS://hoops.example.test/feed.xml'));
+
+    expect(trial.feedUrl).toBe(FEED);
+    expect(reads.mock.calls[0]?.[1]).toStrictEqual({ url: FEED, knownVersion: null });
   });
 
   it('[COL-04] gives no warning for a feed whose items all carry an offset, and keeps a feed without language or an item without title', async () => {
@@ -223,6 +331,7 @@ describe('the trial read of a press source', { timeout: DATABASE_TEST_TIMEOUT_MS
         error: { kind: 'requires_identification' },
       });
       expect(reads).not.toHaveBeenCalled();
+      expect(guard.requests).toStrictEqual([]);
     },
   );
 
