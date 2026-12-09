@@ -149,7 +149,7 @@ export const caseManualDecisions = pgTable(
       'case_manual_decisions_comment_check',
       sql`${table.comment} IS NOT NULL OR (${table.exclusionReason} IS DISTINCT FROM 'other_confounding_factor' AND ${table.reinstatementReason} IS DISTINCT FROM 'criterion_unsuited_to_case')`,
     ),
-    index('case_manual_decisions_case_idx').on(table.caseId, table.decidedAt),
+    index('case_manual_decisions_case_idx').on(table.caseId, table.id),
   ],
 );
 

@@ -3,7 +3,7 @@
 // rule 7). They sit apart from corrections.ts only to keep each file within the size limits.
 import 'server-only';
 
-import { and, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { events, eventTypes } from '@/lib/db';
 import { err, ok } from '@/lib/result';
@@ -69,17 +69,29 @@ export async function reassignType(
   );
 }
 
+/** The events a mark goes on: those of a list, or every event of a type that has no mark yet. */
+type MarkTarget = readonly number[] | Readonly<{ unmarkedOfType: string }>;
+
+/** The condition that selects the events of `target`. */
+function markedBy(target: MarkTarget): SQL | undefined {
+  return 'unmarkedOfType' in target
+    ? and(eq(events.eventTypeId, target.unmarkedOfType), isNull(events.typeLinkMark))
+    : inArray(events.id, [...target]);
+}
+
 /**
- * Sets the mark `to_requalify` or `to_distribute` on the events `eventIds`, which the
- * to-do list shows until the owner settles each (TAX-25, TAX-29, CL-TAX-08). Gives the
- * number marked.
+ * Sets the mark `to_requalify` or `to_distribute`, which the to-do list shows until the
+ * owner settles each event, on the events of `target`: the events of a list, or, in one
+ * statement, every event of a type that carries no mark yet, the dismissed ones included,
+ * since a reinstated event comes back with its mark (TAX-25, TAX-29, CL-TAX-08). Gives
+ * the number marked.
  */
 export async function markTypeLink(
   tx: Transaction,
-  eventIds: readonly number[],
+  target: MarkTarget,
   mark: NonNullable<EventRow['typeLinkMark']>,
 ): Promise<number> {
-  return updateEvents(tx, inArray(events.id, [...eventIds]), { typeLinkMark: mark });
+  return updateEvents(tx, markedBy(target), { typeLinkMark: mark });
 }
 
 /** Clears the requalification or distribution mark of the events `eventIds` (TAX-25, TAX-29): the number changed. */

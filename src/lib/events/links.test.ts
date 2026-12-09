@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { cases, createTestDatabase, events, eventTypes, typeSheetVersions } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -181,6 +182,37 @@ describe(
         null,
         'to_distribute',
       ]);
+    });
+
+    it('[TAX-25] [TAX-29] [CL-TAX-08] marks every event of a type that has no mark yet, a dismissed one included, and no other', async () => {
+      await db
+        .update(events)
+        .set({ typeLinkMark: 'to_distribute' })
+        .where(eq(events.id, untouched.id));
+      const dismissal = { dismissalReason: 'old_fact', dismissedAt: new Date(AT) } as const;
+      await insertDetectedEvent(db, {
+        playerId,
+        overrides: { detectedStatus: 'dismissed', ...dismissal },
+      });
+      const ofOtherType = { eventTypeId: OTHER_TYPE, sheetEventTypeId: OTHER_TYPE };
+      await insertDetectedEvent(db, { playerId, overrides: ofOtherType });
+      const unmarked = { unmarkedOfType: MEDIA_STORM };
+
+      await expect(
+        inTransaction(async (tx) => markTypeLink(tx, unmarked, 'to_requalify')),
+      ).resolves.toBe(3);
+      const marked = await stored();
+      expect(marked.map((event) => [event.typeLinkMark, event.rowVersion])).toStrictEqual([
+        ['to_requalify', 2],
+        ['to_requalify', 2],
+        ['to_distribute', 1],
+        ['to_requalify', 2],
+        [null, 1],
+      ]);
+      await expect(
+        inTransaction(async (tx) => markTypeLink(tx, unmarked, 'to_requalify')),
+      ).resolves.toBe(0);
+      expect(await stored()).toStrictEqual(marked);
     });
 
     it('[TAX-25] [CL-TAX-22] moves events to the sheet version in force of their own type', async () => {

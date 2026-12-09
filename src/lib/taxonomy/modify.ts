@@ -1,10 +1,10 @@
 import 'server-only';
 
-import { and, eq, isNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { requestDerivation } from '@/lib/calendar-events';
-import { events, eventTypes, typeSheetChanges, typeSheetVersions, updateVersioned } from '@/lib/db';
+import { eventTypes, typeSheetChanges, typeSheetVersions, updateVersioned } from '@/lib/db';
 import { markTypeLink } from '@/lib/events';
 import { record } from '@/lib/journal';
 import { err, ok } from '@/lib/result';
@@ -227,18 +227,7 @@ async function applyToEvents(
     }
     return 0;
   }
-  if (!NARROWING.has(scope)) {
-    return 0;
-  }
-  const marked = await tx
-    .select({ id: events.id })
-    .from(events)
-    .where(and(eq(events.eventTypeId, type.id), isNull(events.typeLinkMark)));
-  return markTypeLink(
-    tx,
-    marked.map((event) => event.id),
-    'to_requalify',
-  );
+  return NARROWING.has(scope) ? markTypeLink(tx, { unmarkedOfType: type.id }, 'to_requalify') : 0;
 }
 
 /** The version and the marks of a substantive change of `type`; none for a formal one. */
