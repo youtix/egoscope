@@ -210,6 +210,16 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[CL-VUE-15] [CL-JOU-16] gives a birthday no basis once the birthday is no longer recorded', async () => {
     const { player } = birthday;
+    onTestFinished(async () => {
+      await db
+        .update(followedPlayers)
+        .set({
+          birthdayMonth: player.birthdayMonth,
+          birthdayDay: player.birthdayDay,
+          birthdayOrigin: player.birthdayOrigin,
+        })
+        .where(eq(followedPlayers.id, player.id));
+    });
     await db
       .update(followedPlayers)
       .set({ birthdayMonth: null, birthdayDay: null, birthdayOrigin: null })
@@ -221,14 +231,6 @@ describe('a derived game', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     expect(derived?.basis).toBeNull();
-    await db
-      .update(followedPlayers)
-      .set({
-        birthdayMonth: player.birthdayMonth,
-        birthdayDay: player.birthdayDay,
-        birthdayOrigin: player.birthdayOrigin,
-      })
-      .where(eq(followedPlayers.id, player.id));
   });
 
   it('[CL-VUE-15] [CL-TAX-18] [CL-JOU-18] gives his first meeting with a former team the team and the day of his last game for it', async () => {

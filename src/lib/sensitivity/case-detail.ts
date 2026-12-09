@@ -13,6 +13,7 @@ import {
   events,
   eventSources,
   eventTypes,
+  games,
 } from '@/lib/db';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
@@ -29,7 +30,7 @@ import type {
   CaseTriggeredCriterionRow,
 } from './types';
 import type { Database, Transaction } from '@/lib/db';
-import type { EpochMs, IsoDate } from '@/lib/time';
+import type { EpochMs, IsoDate, TipOff } from '@/lib/time';
 
 type Reader = Database | Transaction;
 type EventRow = typeof events.$inferSelect;
@@ -84,12 +85,12 @@ export type CaseDecisionItem = Readonly<{
   measuredGameId: number;
 }>;
 
-/** A change of a case's status, measured game or gap, with its cause (SEN-07, SEN-08, SEN-37). */
+/** A change of a case's status, measured game or gap, with its cause and the game it was measured on (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
 export type CaseHistoryItem = Readonly<{
   recordedAt: EpochMs;
   status: CaseHistoryEntryRow['status'];
   statusReason: CaseHistoryEntryRow['statusReason'];
-  measuredGameId: number | null;
+  measuredGame: (TipOff & Readonly<{ id: number }>) | null;
   normalizedGap: number | null;
   gapStatus: CaseHistoryEntryRow['gapStatus'];
   cause: CaseHistoryEntryRow['cause'];
@@ -193,6 +194,32 @@ async function coOccurringTypeIdsOf(db: Reader, stored: CaseRow): Promise<readon
   return others.map(({ id }) => id);
 }
 
+/** The history of a case, oldest first, each entry with the game it was measured on (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
+async function caseHistoryOf(db: Reader, caseId: number): Promise<CaseHistoryItem[]> {
+  const history = await db
+    .select({ entry: caseHistoryEntries, game: games })
+    .from(caseHistoryEntries)
+    .leftJoin(games, eq(games.id, caseHistoryEntries.measuredGameId))
+    .where(eq(caseHistoryEntries.caseId, caseId))
+    .orderBy(asc(caseHistoryEntries.recordedAt), asc(caseHistoryEntries.id));
+  return history.map(({ entry, game }) => ({
+    recordedAt: at(entry.recordedAt),
+    status: entry.status,
+    statusReason: entry.statusReason,
+    measuredGame:
+      game === null
+        ? null
+        : {
+            id: game.id,
+            scheduledStartAt: at(game.scheduledStartAt),
+            isStartTimeTbd: game.isStartTimeTbd,
+          },
+    normalizedGap: entry.normalizedGap,
+    gapStatus: entry.gapStatus,
+    cause: entry.cause,
+  }));
+}
+
 /**
  * The criteria of a case with their values, its flags and history, each oldest first, and
  * its decisions in the order they were recorded, by id, whatever their instants (CL-SEN-12).
@@ -213,11 +240,6 @@ async function caseRecords(db: Reader, caseId: number) {
     .from(caseManualDecisions)
     .where(eq(caseManualDecisions.caseId, caseId))
     .orderBy(asc(caseManualDecisions.id));
-  const history = await db
-    .select()
-    .from(caseHistoryEntries)
-    .where(eq(caseHistoryEntries.caseId, caseId))
-    .orderBy(asc(caseHistoryEntries.recordedAt), asc(caseHistoryEntries.id));
   return {
     criteria: criteria.map(({ criterion, condition, triggeringValues }) => ({
       criterion,
@@ -239,15 +261,7 @@ async function caseRecords(db: Reader, caseId: number) {
       previousStatus: decision.previousStatus,
       measuredGameId: decision.measuredGameId,
     })),
-    history: history.map((entry) => ({
-      recordedAt: at(entry.recordedAt),
-      status: entry.status,
-      statusReason: entry.statusReason,
-      measuredGameId: entry.measuredGameId,
-      normalizedGap: entry.normalizedGap,
-      gapStatus: entry.gapStatus,
-      cause: entry.cause,
-    })),
+    history: await caseHistoryOf(db, caseId),
   };
 }
 

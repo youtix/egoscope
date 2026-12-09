@@ -1,5 +1,5 @@
-import { formatInstant } from '@/lib/time';
-import { formatGap, label, sentence, valueLabel } from '@/lib/wording';
+import { formatGameTime, formatInstant } from '@/lib/time';
+import { definition, formatGap, label, sentence, valueLabel } from '@/lib/wording';
 
 import { Facts, NamedCard } from './case-block-facts';
 
@@ -53,10 +53,35 @@ function decisionFact(decision: CaseDecisionItem, zone: string): Fact {
   };
 }
 
-/** A change of the case: when, its status with its reason, its gap with its status, and its cause (SEN-07, SEN-08, SEN-37). */
-function historyFact(entry: CaseHistoryItem, zone: string): Fact {
+/**
+ * The measured game of a history entry when it is news: the first entry's, and a later
+ * one's when it differs from the entry before it, or its loss, "No measured game"
+ * (CL-SEN-12).
+ */
+function gameFact(
+  entry: CaseHistoryItem,
+  before: CaseHistoryItem | undefined,
+  zone: string,
+): ReactNode {
+  const { measuredGame: game } = entry;
+  if (game === null) {
+    return (before?.measuredGame ?? null) === null ? null : (
+      <span>{sentence('sensitivity.noMeasuredGame')}</span>
+    );
+  }
+  return before?.measuredGame?.id === game.id ? null : (
+    <Labeled name={definition('measuredGame').label} text={formatGameTime(game, zone, 'full')} />
+  );
+}
+
+/** A change of the case: when, its status with its reason, its gap with its status, its game when it changed, and its cause (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
+function historyFact(
+  entry: CaseHistoryItem,
+  before: CaseHistoryItem | undefined,
+  zone: string,
+): Fact {
   return {
-    key: `${String(entry.recordedAt)}-${entry.status}-${entry.cause}`,
+    key: `${String(entry.recordedAt)}-${entry.status}-${entry.cause}-${String(entry.measuredGame?.id ?? 'none')}`,
     term: formatInstant(entry.recordedAt, zone, 'short'),
     details: (
       <>
@@ -70,6 +95,7 @@ function historyFact(entry: CaseHistoryItem, zone: string): Fact {
             {entry.gapStatus !== null && <> {label('GapStatus', entry.gapStatus)}</>}
           </span>
         )}
+        {gameFact(entry, before, zone)}
         <Labeled
           name={sentence('sensitivity.changeCause')}
           text={valueLabel('VerdictChangeCause', entry.cause)}
@@ -91,14 +117,14 @@ export function CaseDecisions({
   );
 }
 
-/** The history of a case, oldest first: each change of its status, game or gap, with its cause (SEN-07, SEN-08, SEN-37). */
+/** The history of a case, oldest first: each change of its status, game or gap, with its cause, and the game where it changed (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
 export function CaseHistory({
   history,
   zone,
 }: Readonly<{ history: readonly CaseHistoryItem[]; zone: string }>): ReactNode {
   return history.length === 0 ? null : (
     <NamedCard title={sentence('sensitivity.caseHistory')}>
-      <Facts facts={history.map((entry) => historyFact(entry, zone))} />
+      <Facts facts={history.map((entry, index) => historyFact(entry, history[index - 1], zone))} />
     </NamedCard>
   );
 }
