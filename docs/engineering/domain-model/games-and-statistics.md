@@ -492,7 +492,9 @@ Unique: `stats_source_mappings_player_source_key (player_id, stats_source)` (CL-
 linked to one followed player only, whatever his status (JOU-10, CL-JOU-04, CA-JOU-08); nulls do
 not collide.
 
-Row checks: `(status = 'established') = (source_player_ref IS NOT NULL AND established_at IS NOT NULL)`;
+Row checks: `stats_source_mappings_established_check`
+`(status = 'established') = (source_player_ref IS NOT NULL) AND (status = 'established') = (established_at IS NOT NULL)`:
+the source identity and the confirmation date each follow the status, so a mapping to establish keeps neither;
 `stats_source_mappings_player_file_check` `player_file_read_at IS NOT NULL OR player_file_team_id IS NULL`
 (CL-JOU-25).
 

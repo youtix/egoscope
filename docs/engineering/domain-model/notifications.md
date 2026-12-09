@@ -102,7 +102,7 @@ The fact a message notifies (TEL-02, TEL-34), one row per fact; an incident mess
 | `incident_id`           | integer          | yes  | null    | → core `incidents.id` `ON DELETE CASCADE`; for a start or a reminder, the first incident of the cycle; for an end, the incident whose closing it follows (§1.7)                                                                                                                                                                                                                                                                                                                          | —     | TEL-15, CL-TEL-08 |
 | `reminder_number`       | smallint         | yes  | null    | `incident_reminder` only: 1, 2, …; `CHECK ((message_kind = 'incident_reminder') = (reminder_number IS NOT NULL))`                                                                                                                                                                                                                                                                                                                                                                        | —     | TEL-15            |
 
-- **Check:** `CHECK (num_nonnulls(backtest_request_id, alert_sheet_id, alert_sheet_update_id, case_id, event_type_id, incident_id) = 1)`; `notification_message_facts_deadline_check` `CHECK (deadline_game_id IS NULL OR backtest_request_id IS NOT NULL)`, a deadline game only with a request; `notification_message_facts_deadline_game_check` `CHECK ((message_kind IN ('deadline_changed','deadline_reminder')) = (deadline_game_id IS NOT NULL))`, a deadline game for every `deadline_changed` and `deadline_reminder` fact and for no other (migration `0011_deadline_fact_names_its_game`).
+- **Check:** `CHECK (num_nonnulls(backtest_request_id, alert_sheet_id, alert_sheet_update_id, case_id, event_type_id, incident_id) = 1)`; `notification_message_facts_deadline_check` `CHECK (deadline_game_id IS NULL OR backtest_request_id IS NOT NULL)`, a deadline game only with a request (migration `0008_lot2_collection_detection_alerts_tracking_notifications`); `notification_message_facts_deadline_game_check` `CHECK ((message_kind IN ('deadline_changed','deadline_reminder')) = (deadline_game_id IS NOT NULL))`, a deadline game for every `deadline_changed` and `deadline_reminder` fact and for no other, the only check that migration `0011_deadline_fact_names_its_game` adds.
 - **Unique and indexes (one fact, one message):**
 
   | Index                                     | Columns                                   | Where                                     |
@@ -308,7 +308,7 @@ type BacktestRequestToDoData = {
   teamName: string | null; // null: player without a team (STA-26)
   event: EventDesignation;
   deadline: MessageGame | null; // null: expected game unknown
-  timeRemainingMs: number | null; // at send time
+  timeRemainingMs: number | null; // null once tip-off has passed
   tipOffPassed: boolean; // adds the TEL-09 sentence
   isUrgent: boolean;
   requestUrl: string;
@@ -380,6 +380,28 @@ type AlertUpdateData = {
   sheetUrl: string;
 };
 
+// What a message reads of a tracked game result: the part of the result row of
+// tracking-and-validation.md §5.1 that the TEL-13 text needs.
+type TrackedResultContent = {
+  kind: 'indicative' | 'final';
+  normalizedGap: number | null;
+  gapStatus: 'provisional' | 'final' | null;
+  indicativeComparison: number | null;
+  category: CaseCategory | null;
+  recordedAfterTipOff: boolean;
+  lateForecast: boolean;
+  profile: {
+    validCount: number;
+    meanGap: number;
+    rangeLow: number;
+    rangeHigh: number;
+    verdictLevel: 'possible' | 'probable' | 'inconclusive';
+    direction: 'increase' | 'decrease' | null;
+    verdictChanged: boolean;
+  };
+  noBacktestYet: boolean;
+};
+
 type TrackedGameResultData = {
   kind: 'tracked_game_result';
   playerName: string;
@@ -399,6 +421,20 @@ type NewTypeProposalData = {
   proposedAt: EpochMs; // start of the detection pass
   typeUrl: string;
 };
+
+// The incident kinds that CL-TEL-17 notifies: every `IncidentKind` except `feed_too_short`,
+// `quota_warning`, `database_volume_warning` and `telegram_link_broken`, which it leaves out, and
+// `export_reminder`, which has a message of its own. That leaves `press_source_down`,
+// `collection_impossible`, `press_source_silent`, `quota_reached`, `stats_source_unavailable`,
+// `stats_source_schema_changed`, `task_not_run`, `backup_failed` and `logins_refused`.
+type NotifiedIncidentKind = Exclude<
+  IncidentKind,
+  | 'feed_too_short'
+  | 'quota_warning'
+  | 'database_volume_warning'
+  | 'telegram_link_broken'
+  | 'export_reminder'
+>;
 
 type IncidentData = {
   kind: 'incident_start' | 'incident_reminder';

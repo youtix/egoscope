@@ -121,7 +121,7 @@ Ties go to the older retained instant, then the older first collection, then the
 
 **When the queue resumes** (DET-10, `CL-DET-04`). The `classification-resume` task is due `detection.queueResumeIntervalHours` (6 hours by default) after the end of the last run that processed the queue, or at the provider's quota reset instant (the core's `quota_usage.resets_at`, from its declared boundary or the rate-limit headers of its refusal) when that comes first; an owner's retry or reclassification request that makes an item eligible makes it due at once, within the quota. Nothing is stored here for it: the scheduler computes the due instant from `task_runs` and `quota_usage`.
 
-- **TypeScript**, in `src/lib/detection/queue.ts`: `QueueItem { articleId: number; partIds: readonly number[] /* the article's eligible pending parts */; playerIds: readonly string[]; entryKind: QueueEntryKind; queuedAt: EpochMs; retainedPublishedAt: EpochMs; firstCollectedAt: EpochMs }`; `FailedQueueItem = QueueItem & { failedAt: EpochMs }`, with `failedAt` the latest mark of its parts; `ClassificationQueue { eligible: readonly QueueItem[]; failed: readonly FailedQueueItem[] }`.
+- **TypeScript**, in `src/lib/detection/queue.ts`: `QueueItem { articleId: number; partIds: readonly number[] /* pending parts of one list, eligible or failed */; playerIds: readonly string[]; entryKind: QueueEntryKind; queuedAt: EpochMs; retainedPublishedAt: EpochMs; firstCollectedAt: EpochMs }`; `FailedQueueItem = QueueItem & { failedAt: EpochMs }`, with `failedAt` the latest mark of its parts; `ClassificationQueue { eligible: readonly QueueItem[]; failed: readonly FailedQueueItem[] }`.
 
 ### 1.6 Exposure count — `exposure_counts`
 
