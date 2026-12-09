@@ -291,52 +291,73 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     ).resolves.toStrictEqual([]);
   });
 
-  it('[DET-24] [CL-DET-01] lists the kept articles with a not-relevant outcome, newest collected first, with the model answers', async () => {
+  it('[DET-24] [CL-DET-01] lists the kept articles with a not-relevant outcome, newest collected first', async () => {
     const attachedOnly = await article(1);
     const older = await article(4, ['no_followed_player']);
     const newer = await article(2, ['below_threshold']);
     const tied = await article(4, ['no_fact']);
-    const mixed = await answered(newer, P01);
-    await insertClassificationFact(db, { classificationResultId: mixed.result.id });
-    await insertClassificationFact(db, {
-      classificationResultId: mixed.result.id,
-      overrides: ATTACHED,
-    });
-    const second = await answered(newer, P02, hoursAgo(1));
-    await insertClassificationFact(db, {
-      classificationResultId: second.result.id,
-      overrides: { detectionConfidence: 30, justification: 'The coverage stayed local.' },
-    });
+    // Written again, the later article of the same instant is stored last.
     await db.update(articles).set({ title: 'Rewritten' }).where(eq(articles.id, tied));
 
     const page = await readInStorageOrder(db, async (tx) => notRelevant(tx));
 
     expect(idsOf(page.items)).toStrictEqual([newer, tied, older]);
-    expect(page.items).not.toContainEqual(expect.objectContaining({ articleId: attachedOnly }));
-    expect(page.items[0]).toMatchObject({
-      processingStatus: 'not_relevant',
-      reasons: ['below_threshold'],
-      retainedPublishedAt: hoursAgo(2),
-      answers: [
-        {
-          playerId: P01,
-          displayName: 'Ansel Varga',
-          reason: 'below_threshold',
-          eventTypeId: MEDIA_STORM,
-          detectionConfidence: 40,
-          justification: BELOW,
-        },
-        {
-          playerId: P02,
-          displayName: 'Dario Castell',
-          reason: 'below_threshold',
-          eventTypeId: MEDIA_STORM,
-          detectionConfidence: 30,
-          justification: 'The coverage stayed local.',
-        },
-      ],
+    expect(idsOf(page.items)).not.toContain(attachedOnly);
+  });
+
+  it('[DET-24] [IHM-71] gives the model not-relevant answers of each article, its type, confidence and justification', async () => {
+    const articleId = await article(2, ['below_threshold']);
+    const silent = await article(3, ['no_followed_player']);
+    const mixed = await answered(articleId, P01);
+    const below = await insertClassificationFact(db, { classificationResultId: mixed.result.id });
+    await insertClassificationFact(db, {
+      classificationResultId: mixed.result.id,
+      overrides: ATTACHED,
     });
-    expect(page.items[2]?.answers).toStrictEqual([]);
+    const second = await answered(articleId, P02, hoursAgo(1));
+    await insertClassificationFact(db, {
+      classificationResultId: second.result.id,
+      overrides: { detectionConfidence: 30, justification: 'The coverage stayed local.' },
+    });
+    // Written again, the first answer is stored last.
+    await db
+      .update(classificationFacts)
+      .set({ detectionConfidence: 40 })
+      .where(eq(classificationFacts.id, below.id));
+
+    const page = await readInStorageOrder(db, async (tx) => notRelevant(tx));
+
+    const [stored] = await db.select().from(articles).where(eq(articles.id, articleId));
+    expect(page.items).toStrictEqual([
+      {
+        articleId,
+        title: stored?.title,
+        outletName: stored?.outletName,
+        link: stored?.link,
+        retainedPublishedAt: hoursAgo(2),
+        processingStatus: 'not_relevant',
+        reasons: ['below_threshold'],
+        answers: [
+          {
+            playerId: P01,
+            displayName: 'Ansel Varga',
+            reason: 'below_threshold',
+            eventTypeId: MEDIA_STORM,
+            detectionConfidence: 40,
+            justification: BELOW,
+          },
+          {
+            playerId: P02,
+            displayName: 'Dario Castell',
+            reason: 'below_threshold',
+            eventTypeId: MEDIA_STORM,
+            detectionConfidence: 30,
+            justification: 'The coverage stayed local.',
+          },
+        ],
+      },
+      expect.objectContaining({ articleId: silent, answers: [] }),
+    ]);
   });
 
   it('[CL-DET-01] filters by a reason, any of an article reasons matching it', async () => {
