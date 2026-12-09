@@ -10,9 +10,12 @@ import {
   insertCalendarType,
   insertDetectedEvent,
   insertEventType,
+  insertHistoricalEvent,
+  insertImport,
   insertLeagueSeason,
   insertPlayer,
   insertProfile,
+  insertRequest,
   MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -174,19 +177,24 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
 
   it('[SEN-34] [STA-43] evaluates in a statistics update the players it names and no other', async () => {
     const { db, ids } = await world();
-    const [named] = ids;
-    const scope = { kind: 'statistics_update', playerIds: [named ?? ''], gameIds: [1] } as const;
+    for (const playerId of ids) {
+      const request = await insertRequest(db, { playerId });
+      const imported = await insertImport(db, { request });
+      await insertHistoricalEvent(db, { playerId, originImportId: imported.id });
+    }
+    const [named = ''] = ids;
+    const scope = { kind: 'statistics_update', playerIds: [named], gameIds: [1] } as const;
     await db.transaction(async (tx) => requestRecalculation(tx, scope, 'stats_correction'));
 
     const answer = await processRecalculationJobs({ db, budget: { endsAt: T } }, []);
     const rest = await processRecalculationJobs({ db, budget: { endsAt: toEpochMs(T + 1) } }, []);
 
     expect([answer, rest]).toStrictEqual([ok({ kind: 'more', cursor: '1' }), ok({ kind: 'done' })]);
-    const profiled = await db
-      .selectDistinct({ playerId: sensitivityProfiles.playerId })
-      .from(sensitivityProfiles)
-      .orderBy(asc(sensitivityProfiles.playerId));
-    expect(profiled).toStrictEqual([{ playerId: named }]);
+    const evaluated = await db
+      .selectDistinct({ playerId: cases.playerId })
+      .from(cases)
+      .orderBy(asc(cases.playerId));
+    expect(evaluated).toStrictEqual([{ playerId: named }]);
   });
 
   it('[SEN-34] [JOU-24] completes a job whose player is no longer followed and whose type is unknown', async () => {

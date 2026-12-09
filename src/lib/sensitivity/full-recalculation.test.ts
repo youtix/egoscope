@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -108,7 +108,8 @@ async function followWithStorms(db: Database, source: LeaguePlayer, count: numbe
     const event = await insertHistoricalEvent(db, {
       playerId: player.id,
       originImportId: imported.id,
-      overrides: { referenceDateOn },
+      // Recorded at the clock, so that two databases seeded alike hold the same rows.
+      overrides: { referenceDateOn, createdAt: new Date(T) },
     });
     await insertEventSource(db, {
       playerEventId: event.id,
@@ -348,25 +349,28 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     expect(vi.mocked(statsSource)).toHaveBeenCalled();
   });
 
-  it('[CA-JOU-10] [CL-JOU-05] measures the pending case of a paused player once the box score of his game is stored', async () => {
+  it('[CA-JOU-10] [CL-JOU-05] measures the waiting case of a paused player once the box score of the game he played is stored', async () => {
     const db = await database();
-    const { player } = await followWithStorms(db, 'p02', 1);
+    const { player } = await followWithStorms(db, 'p02', 2);
+    const ofPlayer = eq(followedPlayers.id, player.id);
+    await db.update(followedPlayers).set({ status: 'paused' }).where(ofPlayer);
+    // His lines from his second game on are not stored yet: its statistics are pending.
+    const played = await gamesOf(db, player.id);
+    const pending = played.slice(1).map(({ id }) => id);
     await db
-      .update(followedPlayers)
-      .set({ status: 'paused' })
-      .where(eq(followedPlayers.id, player.id));
-    const [measuredOn] = await gamesOf(db, player.id);
-    await db.delete(boxScores).where(eq(boxScores.playerId, player.id));
+      .delete(boxScores)
+      .where(and(eq(boxScores.playerId, player.id), inArray(boxScores.gameId, pending)));
     await request(db, FULL, 'parameter_change');
     await run(db, LATER);
-    await expect(statusesOf(db, player)).resolves.toStrictEqual(['awaiting_game']);
+    const waited = await statusesOf(db, player);
 
     await insertBoxScores(db, { playerId: player.id, source: 'p02', season: SEASON });
-    const gameIds = measuredOn === undefined ? [] : [measuredOn.id];
-    await request(db, { kind: 'statistics_update', playerIds: [player.id], gameIds }, 'new_cases');
+    const scope = { kind: 'statistics_update', playerIds: [player.id], gameIds: pending } as const;
+    await request(db, scope, 'new_cases');
     await run(db, LATER);
 
-    await expect(statusesOf(db, player)).resolves.toStrictEqual(['measured']);
+    expect(waited).toStrictEqual(['measured', 'awaiting_game']);
+    await expect(statusesOf(db, player)).resolves.toStrictEqual(['measured', 'measured']);
   });
 });
 
