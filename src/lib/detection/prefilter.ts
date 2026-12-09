@@ -4,7 +4,7 @@
 // name-matcher.ts.
 import 'server-only';
 
-import { and, asc, eq, gte, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { articlesToAnalyze, countPrefilterKept } from '@/lib/collection';
 import { articleParts, articles } from '@/lib/db';
@@ -181,8 +181,7 @@ type Candidate = ArticleText & Readonly<{ hasClosedPart: boolean; wasKeptBefore:
 /**
  * The kept articles already prefiltered whose retained instant is no older than
  * `collection.maxArticleAgeDays` (DET-07), on which the player `playerId` has no part or a
- * closed one, oldest first collection first; each says whether the prefilter kept it
- * before, for any player.
+ * closed one; each says whether the prefilter kept it before, for any player.
  */
 async function candidatesFor(
   tx: Transaction,
@@ -211,8 +210,7 @@ async function candidatesFor(
       articleParts,
       and(eq(articleParts.articleId, articles.id), eq(articleParts.playerId, playerId)),
     )
-    .where(recentAndPrefiltered)
-    .orderBy(asc(articles.firstCollectedAt), asc(articles.id));
+    .where(recentAndPrefiltered);
 }
 
 /**
