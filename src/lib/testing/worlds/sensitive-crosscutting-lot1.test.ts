@@ -160,7 +160,7 @@ describe(
       await expect(db.$count(typeSheetVersions)).resolves.toBe(1);
     });
 
-    it('[TRV-32] writes one successful statistics update, the last, which stands exactly three days before a clock set three days later', async () => {
+    it('writes one successful statistics update, the last, which stands exactly three days before a clock set three days later', async () => {
       restoreClock();
       restoreClock = installFakeClock(fixedClock(toEpochMs(STATISTICS_UPDATED_AT + THREE_DAYS_MS)));
 
