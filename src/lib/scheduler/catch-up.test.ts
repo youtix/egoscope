@@ -1,7 +1,7 @@
 import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, journalEntries, schedulerLease, taskRuns } from '@/lib/db';
+import { createTestDatabase, incidents, journalEntries, schedulerLease, taskRuns } from '@/lib/db';
 import { getParams } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -489,6 +489,54 @@ describe('the catch-up run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           taskRunId: heldBy?.id,
         },
       ],
+    });
+  });
+
+  it('[TRV-31] [TRV-33] [CL-TRV-08] stays to start, due at its missed occurrence, after an on-demand run that starts once the occurrence is missed and fails, and starts at the next pass', async () => {
+    const { checkMissedRuns, computeWakePlan, execute } = await load();
+    // The purge succeeded on the 24th at 03:00 UTC; its scheduled run of the 25th failed.
+    const ran = (dueAt: EpochMs, result: 'succeeded' | 'failed') => ({
+      taskKey: 'purge',
+      trigger: 'scheduled' as const,
+      dueAt: new Date(dueAt),
+      startedAt: new Date(dueAt),
+      finishedAt: new Date(dueAt + MINUTE),
+      result,
+      passId: PASS,
+    });
+    await db.insert(taskRuns).values([ran(nov(24, 3), 'succeeded'), ran(nov(25, 3), 'failed')]);
+    const check = await checkMissedRuns(db, [purge], nov(25, 5, 10));
+    // The owner's run of 05:20, after the miss, fails too: it stands for no occurrence (TRV-33).
+    const asked = ran(nov(25, 5, 20), 'failed');
+    await db.insert(taskRuns).values({ ...asked, trigger: 'on_demand' });
+    const plan = await computeWakePlan(db, [purge], nov(25, 5, 22));
+    const passAt = nov(25, 5, 25);
+    onTestFinished(installFakeClock(fixedClock(passAt)));
+    await execute(db, [purge]);
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const opened = await db.select().from(incidents);
+    expect({
+      check,
+      plan: plan.entries,
+      catchUp: runs.slice(3).map(({ trigger, dueAt, startedAt, result }) => ({
+        trigger,
+        dueAt,
+        startedAt,
+        result,
+      })),
+      isClosed: opened.map(({ closedAt }) => closedAt !== null),
+    }).toStrictEqual({
+      check: { ok: true, caughtUp: ['purge'] },
+      plan: [{ task: 'purge', dueAt: nov(25, 3) }],
+      catchUp: [
+        {
+          trigger: 'scheduled',
+          dueAt: new Date(nov(25, 3)),
+          startedAt: new Date(passAt),
+          result: 'succeeded',
+        },
+      ],
+      isClosed: [true],
     });
   });
 });

@@ -269,6 +269,27 @@ describe('the wake plan', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('[TRV-27] [CL-TRV-08] makes a task whose two schedules are both still to come due at the earlier one, whichever comes first in the list', async () => {
+    const { computeWakePlan } = await load();
+    await reset('Europe/Paris');
+    // Mondays at 05:00 in Paris, 04:00 UTC: both tasks ran on Monday 23 November.
+    const weekly: TaskSchedule = {
+      kind: 'weekly',
+      occurrence: () => ({ weekday: 'monday', time: '05:00' }),
+    };
+    await insertSuccess('purge', utc(11, 23, 4));
+    await insertSuccess('backup', utc(11, 23, 4));
+    const registry = [
+      task('purge', [weekly, { kind: 'computed', nextDueAt: answer(utc(11, 26, 12)) }]),
+      task('backup', [{ kind: 'computed', nextDueAt: answer(utc(12, 1, 12)) }, weekly]),
+    ];
+    const plan = await computeWakePlan(db, registry, utc(11, 25, 10));
+    expect(plan.entries).toStrictEqual([
+      { task: 'purge', dueAt: utc(11, 26, 12) },
+      { task: 'backup', dueAt: utc(11, 30, 4) },
+    ]);
+  });
+
   it('[TRV-30] [CL-TRV-23] makes a run to resume or a requested run due at once, and a run waiting for the source due at its cut-off with its probe', async () => {
     const { computeWakePlan } = await load();
     await reset('Europe/Paris');

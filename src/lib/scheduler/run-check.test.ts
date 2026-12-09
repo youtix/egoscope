@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, incidents, journalEntries, schedulerLease, taskRuns } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
@@ -23,7 +23,7 @@ async function load() {
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
   vi.stubGlobal(PROCESS_FAKE, undefined);
-  return import('.');
+  return { wakePlan: await import('@/lib/wake-plan'), ...(await import('.')) };
 }
 
 /** A call that answers `value` on a later turn, as a real one does. */
@@ -112,9 +112,13 @@ describe('the run check', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   ];
 
   it('[TRV-31] [CL-TRV-08] journals each missed occurrence once, opens "task not run" and makes the one catch-up run due at once, in a pass of its own that starts no run', async () => {
-    const { checkMissedRuns, computeWakePlan } = await load();
+    const { checkMissedRuns, computeWakePlan, decide, wakePlan } = await load();
     await insertRuns(purgeRuns);
     const at = nov(25, 10);
+    onTestFinished(installFakeClock(fixedClock(at)));
+    // The plan of the last pass, ten minutes ago, holds the purge's next day, which the check pulls to now.
+    const nextDay = { task: 'purge', dueAt: nov(26, 3) } as const;
+    await wakePlan.writePlan({ computedAt: nov(25, 9, 50), entries: [nextDay], probes: [] });
     const caughtUp = [
       await checkMissedRuns(db, [], at),
       await checkMissedRuns(db, [purge], at),
@@ -133,16 +137,17 @@ describe('the run check', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { kind: 'task_not_run', causeKey: 'purge', isClosed: false },
     ]);
     // The check ran as a pass of its own, whose lease it released; it started no run, and
-    // left the catch-up run, due at once, to the next pass.
-    const runs = await db.select().from(taskRuns);
+    // left the catch-up run, due at once, to the next pass, which the next tick opens.
     expect({
-      runs: runs.length,
+      runs: await db.$count(taskRuns),
       lease: await db.select().from(schedulerLease),
       plan: await computeWakePlan(db, [purge], at),
+      tick: await decide([purge], toEpochMs(at + 2 * MINUTE)),
     }).toStrictEqual({
       runs: 2,
       lease: [{ id: 1, passId: null, expiresAt: null }],
       plan: { computedAt: at, entries: [{ task: 'purge', dueAt: nov(25, 3) }], probes: [] },
+      tick: { kind: 'database', reason: 'due' },
     });
   });
 
