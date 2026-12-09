@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 
-import { calendarDerivationRequests, eventTypes } from '@/lib/db';
+import { calendarDerivationRequests, eventTypes, OWNER_DERIVATION_CAUSES } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
 import { wakeAt } from '@/lib/wake-plan';
@@ -19,14 +19,7 @@ export type RegularCause = Extract<Cause, 'statistics_update' | 'collection_pass
 export type FullCause = Exclude<Cause, RegularCause>;
 
 // The causes that only an action of the owner records (CL-TEL-21).
-const OWNER_CAUSES: readonly Cause[] = [
-  'type_validated',
-  'type_reactivated',
-  'type_changed',
-  'birthday_changed',
-  'mapping_changed',
-  'team_change_entered',
-] satisfies readonly FullCause[];
+const OWNER_CAUSES: readonly Cause[] = OWNER_DERIVATION_CAUSES satisfies readonly FullCause[];
 
 /**
  * A need for a calendar derivation run: the kind of run, tied to its cause (only the
@@ -46,6 +39,9 @@ export type DerivationRequest = Readonly<{
 /** Why a request is refused: the type it names is not a calendar-derived one (CL-TAX-18). */
 export type DerivationRefusal = 'not_calendar_derived';
 
+// The cause that replaces a pending request's own when it joins it (CL-TAX-19).
+const MAPPING_CHANGED: Cause = 'mapping_changed';
+
 // The task that runs the requests (module map section 1.9).
 const DERIVATION_TASK = 'calendar-derivation';
 
@@ -61,14 +57,18 @@ async function isCalendarDerived(tx: Transaction, eventTypeId: string): Promise<
 /**
  * Records a pending calendar derivation run in the caller's transaction `tx`, the one of
  * the change that calls for it (CL-TAX-19, ADR 0015). A need for a scope (kind, player,
- * type) that no run holds joins the pending request of that scope, which keeps its cause
- * and its instant and stays owner-driven only when the joining need is the owner's too
- * (CL-TEL-21, TEL-18); one that arrives while a run holds the request adds a row, run
- * after. `follows_owner_change` is true at insert when the cause is one only an owner
- * action records. A type that is not calendar-derived is refused, which no check of the
- * database can say. A rollback of `tx` leaves no request; the wake of the
- * `calendar-derivation` task, a write to the wake plan outside the transaction that
- * `wakeAt` gives no way to join, may outlive it, and then a tick finds no request due.
+ * type) that no run holds joins the pending request of that scope, which keeps its
+ * instant, keeps its cause unless the joining need's is `mapping_changed`, which replaces
+ * it so that the run's drops carry that reason (events-and-cases.md section 1.13), and
+ * stays owner-driven only when the joining need is the owner's too (CL-TEL-21, TEL-18);
+ * one that arrives while a run holds the request adds a row, run after.
+ * `follows_owner_change` is true at insert when the cause is one only an owner action
+ * records. A type that is not calendar-derived is refused, which no check of the database
+ * can say. A rollback of `tx` leaves no request; the wake of the `calendar-derivation`
+ * task, a write to the wake plan outside the transaction that `wakeAt` gives no way to
+ * join, may outlive it, and then a tick finds no request due. A wake that the cache loses
+ * delays the run until the hourly check at most (TRV-31), so its outcome is ignored on
+ * purpose: the pass rebuilds the plan from `nextDueAt`, and it is no failure of the request.
  */
 export async function requestDerivation(
   tx: Transaction,
@@ -87,8 +87,11 @@ export async function requestDerivation(
     VALUES (${kind}, ${player}, ${eventType}, ${cause}, ${isOwnerChange}, ${requestedAt}::timestamptz)
     ON CONFLICT (kind, coalesce(player_id::text, ''), coalesce(event_type_id, ''))
       WHERE lease_expires_at IS NULL
-    DO UPDATE SET follows_owner_change =
-      calendar_derivation_requests.follows_owner_change AND excluded.follows_owner_change`);
+    DO UPDATE SET
+      cause = CASE WHEN excluded.cause = ${MAPPING_CHANGED}
+        THEN excluded.cause ELSE calendar_derivation_requests.cause END,
+      follows_owner_change =
+        calendar_derivation_requests.follows_owner_change AND excluded.follows_owner_change`);
   await wakeAt(now(), DERIVATION_TASK);
   return ok(undefined);
 }
