@@ -24,7 +24,6 @@ import type { DetectionPeriod } from './runs';
 import type { Database, Transaction } from '@/lib/db';
 import type { DismissalReason } from '@/lib/events';
 import type { TipOffGames } from '@/lib/stats-engine';
-import type { EpochMs } from '@/lib/time';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 
 type Executor = Database | Transaction;
@@ -224,8 +223,8 @@ async function placeDismissals(
   db: Executor,
   dismissed: readonly Dismissal[],
 ): Promise<readonly PlacedDismissal[]> {
-  const expectedStarts = new Map<string, EpochMs | null>();
-  const expectedStartOf = async ({ playerId, referenceAt }: Dismissal): Promise<EpochMs | null> => {
+  const expectedStarts = new Map<string, number | null>();
+  const expectedStartOf = async ({ playerId, referenceAt }: Dismissal): Promise<number | null> => {
     const reference = toEpochMs(referenceAt.getTime());
     const key = `${playerId}@${String(reference)}`;
     if (!expectedStarts.has(key)) {
