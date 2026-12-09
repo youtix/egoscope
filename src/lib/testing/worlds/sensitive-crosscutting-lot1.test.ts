@@ -6,6 +6,7 @@ import {
   createTestDatabase,
   eventTypes,
   exportDownloads,
+  games,
   taskRuns,
   typeSheetVersions,
 } from '@/lib/db';
@@ -15,6 +16,7 @@ import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 import quotaLimits from '@data/fixtures/testing/quota-limits.json';
 import candidateTypeSheets from '@data/seeds/event-types.json';
 
+import { insertLeagueSeason } from '../factories/games';
 import { setOwnerParam } from '../factories/params';
 import { applyScenarios, scenarios } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
@@ -161,7 +163,7 @@ describe(
       await expect(db.$count(typeSheetVersions)).resolves.toBe(1);
     });
 
-    it('[TRV-26] [TRV-32] writes the last successful statistics update three days before a clock set three days later, then a failed run and a late one, so that the last run is none of the last success', async () => {
+    it('[TRV-26] [TRV-32] writes the last successful statistics update three days before a clock set three days later, then a late run and a failed one, so that the last run is none of the last success', async () => {
       restoreClock();
       restoreClock = installFakeClock(fixedClock(toEpochMs(STATISTICS_UPDATED_AT + THREE_DAYS_MS)));
 
@@ -186,29 +188,29 @@ describe(
           lastRefreshSeenAt,
         },
         {
-          taskKey: 'statistics-update',
-          trigger: 'scheduled',
-          result: 'failed',
-          competitionDayOn: '2026-11-16',
-          probeCount: 1,
-          dueAt: new Date(Date.UTC(2026, 10, 17, 14, 0)),
-          startedAt: new Date(Date.UTC(2026, 10, 17, 14, 0)),
-          progressAt: new Date(Date.UTC(2026, 10, 17, 14, 2)),
-          finishedAt: new Date(Date.UTC(2026, 10, 17, 14, 2)),
-          lastRefreshSeenAt,
-        },
-        {
           // The source stayed late until the cut-off, 20:00 Paris (19:00 UTC): five hourly probes
           // from the start, the run then fetching what is published in two minutes.
           taskKey: 'statistics-update',
           trigger: 'scheduled',
           result: 'source_late',
-          competitionDayOn: '2026-11-17',
+          competitionDayOn: '2026-11-16',
           probeCount: 5,
+          dueAt: new Date(Date.UTC(2026, 10, 17, 14, 0)),
+          startedAt: new Date(Date.UTC(2026, 10, 17, 14, 0)),
+          progressAt: new Date(Date.UTC(2026, 10, 17, 19, 2)),
+          finishedAt: new Date(Date.UTC(2026, 10, 17, 19, 2)),
+          lastRefreshSeenAt,
+        },
+        {
+          taskKey: 'statistics-update',
+          trigger: 'scheduled',
+          result: 'failed',
+          competitionDayOn: '2026-11-17',
+          probeCount: 1,
           dueAt: new Date(Date.UTC(2026, 10, 18, 14, 0)),
           startedAt: new Date(Date.UTC(2026, 10, 18, 14, 0)),
-          progressAt: new Date(Date.UTC(2026, 10, 18, 19, 2)),
-          finishedAt: new Date(Date.UTC(2026, 10, 18, 19, 2)),
+          progressAt: new Date(Date.UTC(2026, 10, 18, 14, 2)),
+          finishedAt: new Date(Date.UTC(2026, 10, 18, 14, 2)),
           lastRefreshSeenAt,
         },
       ]);
@@ -217,6 +219,26 @@ describe(
       expect(succeeded).toHaveLength(1);
       expect(succeeded[0]?.finishedAt?.getTime()).toBe(STATISTICS_UPDATED_AT);
       expect(now() - STATISTICS_UPDATED_AT).toBe(THREE_DAYS_MS);
+    });
+
+    it('[TRV-26] [CL-TRV-23] gives the late run a competition day on which the league plays, and the other runs the days the scenario names', async () => {
+      await insertLeagueSeason(db, '2026-27');
+      await applyScenarios(db, [NO_UPDATE]);
+
+      const played = await db.select({ day: games.gameDayOn }).from(games);
+      const gamesOn = (day: string): number => played.filter((game) => game.day === day).length;
+      const runs = await db
+        .select({ result: taskRuns.result, day: taskRuns.competitionDayOn })
+        .from(taskRuns)
+        .orderBy(asc(taskRuns.dueAt));
+      // After a competition day without games a run does not wait, so that only the day of the
+      // late run, which waits for the source until the cut-off, must hold games.
+      expect(runs.map(({ result, day }) => [result, day, gamesOn(day ?? '')])).toStrictEqual([
+        ['succeeded', '2026-11-15', 0],
+        ['source_late', '2026-11-16', gamesOn('2026-11-16')],
+        ['failed', '2026-11-17', 0],
+      ]);
+      expect(gamesOn('2026-11-16')).toBeGreaterThan(0);
     });
 
     it('[CA-TRV-18] [TRV-54] gives the one full export of 10 November 2026, from which the reminder falls due 31 days later and not before, and leaves it once when applied again', async () => {
