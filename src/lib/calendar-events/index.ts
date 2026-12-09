@@ -12,6 +12,10 @@ export type {
 } from './types';
 
 // derive.ts: processDerivations, previewBirthdayChange
+export { processDerivations } from './derive';
+export type { DerivationContext, DerivationProgress } from './derive';
+export { previewBirthdayChange } from './birthday-preview';
+export type { BirthdayChangePreview } from './birthday-preview';
 
 // requests.ts: requestDerivation, nextDueAt
 export { nextDueAt, requestDerivation } from './requests';

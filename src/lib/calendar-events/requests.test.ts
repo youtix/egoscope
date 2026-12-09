@@ -216,6 +216,23 @@ describe('the calendar derivation requests', { timeout: DATABASE_TEST_TIMEOUT_MS
     },
   );
 
+  it.each([
+    ['birthday_changed', true],
+    ['history_stored', false],
+  ] as const)(
+    '[CL-TAX-19] a mapping_changed need that joins a pending %s request replaces its cause, which a later need then keeps (owner-driven: %s)',
+    async (first, followsOwnerChange) => {
+      await request({ kind: 'full', cause: first, player: FIRST });
+      onTestFinished(installFakeClock(fixedClock(LATER)));
+      await request({ kind: 'full', cause: 'mapping_changed', player: FIRST });
+      await request({ kind: 'full', cause: 'birthday_changed', player: FIRST });
+
+      await expect(rows()).resolves.toStrictEqual([
+        row({ cause: 'mapping_changed', playerId: FIRST, followsOwnerChange }),
+      ]);
+    },
+  );
+
   it('[CL-TEL-21] stays not owner-driven once a need that no owner action made has joined, whatever joins after', async () => {
     await request({ kind: 'full', cause: 'type_changed' });
     await request({ kind: 'full', cause: 'team_history_changed' });

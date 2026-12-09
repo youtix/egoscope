@@ -29,8 +29,11 @@ const REGULAR_CAUSES = [
   'statistics_update',
   'collection_pass',
 ] as const satisfies readonly DerivationCause[];
-// The causes that only an action of the owner records.
-const OWNER_CAUSES = [
+/**
+ * The causes of a calendar derivation request that only an action of the owner records,
+ * which alone set its `follows_owner_change` (CL-TEL-21, TEL-18).
+ */
+export const OWNER_DERIVATION_CAUSES = [
   'type_validated',
   'type_reactivated',
   'type_changed',
@@ -68,7 +71,7 @@ export const calendarDerivationRequests = pgTable(
     ),
     check(
       'calendar_derivation_requests_follows_owner_change_check',
-      sql`NOT ${table.followsOwnerChange} OR ${oneOf(table.cause, OWNER_CAUSES)}`,
+      sql`NOT ${table.followsOwnerChange} OR ${oneOf(table.cause, OWNER_DERIVATION_CAUSES)}`,
     ),
     // NULLS NOT DISTINCT, which Drizzle cannot write on a partial index: a request for
     // every player, or for both types, is keyed by the empty string, which neither a

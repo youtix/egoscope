@@ -89,7 +89,7 @@ export {
 } from './sensitivity-case-children';
 export { generalTrends, recalculationJobs, sensitivityProfiles } from './sensitivity-profiles';
 export { profileValueVersions, verdictHistoryEntries } from './sensitivity-history';
-export { calendarDerivationRequests } from './calendar-events';
+export { calendarDerivationRequests, OWNER_DERIVATION_CAUSES } from './calendar-events';
 
 // The Lot 2 tables (collection.md, detection.md, alert-sheets.md,
 // tracking-and-validation.md, notifications.md).
