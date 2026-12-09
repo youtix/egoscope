@@ -303,39 +303,45 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     ]);
   });
 
-  it('[CL-SEN-16] runs the jobs one at a time, the oldest first, and answers done once none is left', async () => {
+  it('[CL-SEN-16] runs the jobs one at a time, the running one, then the oldest, and answers done once none is left', async () => {
     const db = await database();
     const [lower] = await twoPlayers(db);
-    await request(db, { kind: 'import', playerIds: [lower.id] }, 'new_cases');
+    const playerIds = [lower.id];
+    await request(db, { kind: 'import', playerIds }, 'new_cases');
     await request(db, FULL, 'parameter_change');
-    const [older, newer] = await jobsOf(db);
+    await request(db, { kind: 'event_or_case_change', playerIds }, 'event_corrected_or_removed');
+    const jobs = await jobsOf(db);
+    const [oldest, full, newest] = jobs;
+    // The oldest shows once the full job runs, as when the transaction of its id commits last.
+    await db.delete(recalculationJobs).where(eq(recalculationJobs.id, oldest?.id ?? 0));
+    await run(db, CUT);
+    await db.insert(recalculationJobs).overridingSystemValue().values(jobs.slice(0, 1));
 
     const states = async () => {
       const rows = await jobsOf(db);
       return rows.map(({ id, status }) => [id, status]);
     };
     const answers: unknown[] = [];
-    for (const step of [CUT, null, CUT, CUT, null, LATER, LATER]) {
+    for (const step of [null, CUT, CUT, CUT, CUT, LATER, null]) {
       answers.push(step === null ? await states() : await run(db, step));
     }
 
-    const more = ok({ kind: 'more', cursor: String(older?.id) });
+    const byFull = ok({ kind: 'more', cursor: String(full?.id) });
+    const byOldest = ok({ kind: 'more', cursor: String(oldest?.id) });
+    const running = [oldest, full, newest].map((job) => [
+      job?.id,
+      job === full ? 'running' : 'pending',
+    ]);
     const done = ok({ kind: 'done' });
-    const newerLeft = [newer?.id, 'pending'];
-    const bothJobs = [[older?.id, 'running'], newerLeft];
-    expect(answers).toStrictEqual([more, bothJobs, more, more, [newerLeft], done, done]);
+    expect(answers).toStrictEqual([running, byFull, byFull, byFull, byOldest, done, []]);
   });
 
   it('[STA-43] [SEN-36] asks the statistics source nothing during a full job', async () => {
     const db = await database();
     await twoPlayers(db);
+    // The configuration's restoreMocks puts the shared fake's reads back after the test.
     const source = fakeStatsSource();
     const spies = SOURCE_READS.map((read) => vi.spyOn(source, read));
-    onTestFinished(() => {
-      for (const spy of spies) {
-        spy.mockRestore();
-      }
-    });
     await request(db, FULL, 'parameter_change');
 
     await run(db, LATER);
@@ -349,24 +355,25 @@ describe('the recalculation runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     const { player } = await followWithStorms(db, 'p02', 2);
     const ofPlayer = eq(followedPlayers.id, player.id);
     await db.update(followedPlayers).set({ status: 'paused' }).where(ofPlayer);
+    // A baseline short of the pending game's index still reaches its minimum.
+    const baseline = { parameterKey: 'games.minBaselineGames', value: 2 } as const;
+    await db.insert(parameterOverrides).values(baseline);
     // His team's lines of his second game are not published yet: its statistics are pending.
     const played = await gamesOf(db, player.id);
     const pending = played.slice(1, 2).map(({ id }) => id);
-    const published = async (isPublished: boolean) =>
-      db
-        .update(games)
-        .set({ homeLinesPublished: isPublished, awayLinesPublished: isPublished })
-        .where(inArray(games.id, pending));
+    const ofPending = inArray(games.id, pending);
+    const unpublished = { homeLinesPublished: false, awayLinesPublished: false };
+    const published = { homeLinesPublished: true, awayLinesPublished: true };
     await db
       .delete(boxScores)
       .where(and(eq(boxScores.playerId, player.id), inArray(boxScores.gameId, pending)));
-    await published(false);
+    await db.update(games).set(unpublished).where(ofPending);
     await request(db, FULL, 'parameter_change');
     await run(db, LATER);
     const waited = await statusesOf(db, player);
 
     await insertBoxScores(db, { playerId: player.id, source: 'p02', season: SEASON });
-    await published(true);
+    await db.update(games).set(published).where(ofPending);
     const scope = { kind: 'statistics_update', playerIds: [player.id], gameIds: pending } as const;
     await request(db, scope, 'new_cases');
     await run(db, LATER);

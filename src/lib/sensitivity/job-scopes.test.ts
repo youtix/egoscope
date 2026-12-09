@@ -201,8 +201,10 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
     const { db, ids } = await world();
     const [playerId = ''] = ids;
     const imported = await insertImport(db, { request: await insertRequest(db, { playerId }) });
-    await insertHistoricalEvent(db, { playerId, originImportId: imported.id });
-    await insertDetectedEvent(db, { playerId, overrides: { eventTypeId: TRADE_RUMOR } });
+    for (const eventTypeId of [MEDIA_STORM, TRADE_RUMOR]) {
+      const type = { eventTypeId, sheetEventTypeId: eventTypeId };
+      await insertHistoricalEvent(db, { playerId, originImportId: imported.id, overrides: type });
+    }
     const scope = {
       kind: 'event_or_case_change',
       playerIds: [playerId],
@@ -210,12 +212,15 @@ describe('the scope of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
     } as const;
     await db.transaction(async (tx) => requestRecalculation(tx, scope, 'new_cases'));
 
-    await processRecalculationJobs({ db, budget: { endsAt: toEpochMs(T + 1) } }, []);
+    const answer = await processRecalculationJobs({ db, budget: { endsAt: toEpochMs(T + 1) } }, []);
 
     const typed = await db
       .selectDistinct({ eventTypeId: sensitivityProfiles.eventTypeId })
       .from(sensitivityProfiles);
-    expect(typed).toStrictEqual([{ eventTypeId: TRADE_RUMOR }]);
+    expect({ answer, typed }).toStrictEqual({
+      answer: ok({ kind: 'done' }),
+      typed: [{ eventTypeId: TRADE_RUMOR }],
+    });
   });
 
   it('[SEN-34] [JOU-24] completes a job whose player is no longer followed and whose type is unknown', async () => {
