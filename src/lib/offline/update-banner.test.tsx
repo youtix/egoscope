@@ -273,6 +273,42 @@ describe('UpdateBanner', () => {
     expect(waiting.posted).toStrictEqual(['apply-new-version']);
   });
 
+  it('[IHM-03] [CL-IHM-10] looks on the device once a second whether the draft it waits for is saved', async () => {
+    const user = userEvent.setup();
+    const waiting = new FakeWorker('installed');
+    browserWorkers(new FakeRegistration(waiting));
+    const drafts = draftServer();
+    await pasteDraftBeingSent(drafts.server);
+    render(<UpdateBanner />);
+    const reload = await screen.findByRole('button', { name: RELOAD });
+    pacedDraftChecks();
+    await user.click(reload);
+    expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
+
+    // The draft is saved before the first check, without moving the checks on.
+    drafts.accept();
+    await act(async () => {
+      while (await hasUnsentDeviceDrafts()) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      }
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DRAFT_CHECK_INTERVAL_MS - 1);
+    });
+    await checkEnded();
+
+    expect(waiting.posted).toStrictEqual([]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await checkEnded();
+
+    expect(waiting.posted).toStrictEqual(['apply-new-version']);
+  });
+
   it('[IHM-03] [IHM-04] looks on the device no more once the page stops showing a banner that waits for a draft', async () => {
     const user = userEvent.setup();
     const waiting = new FakeWorker('installed');

@@ -106,6 +106,8 @@ function deviceCaches(network: Network) {
   return { caches, keysOf, storeNamed };
 }
 
+type Device = ReturnType<typeof deviceCaches>;
+
 /** Dispatches an event that the worker may extend, and waits until the worker is done. */
 async function extendable(dispatch: (event: WorkerEvents['install']) => void): Promise<void> {
   const pending: Promise<unknown>[] = [];
@@ -164,9 +166,9 @@ function startWorker(network: Network, caches: WorkerScope['caches']) {
   };
 }
 
-/** The request of a screen that the owner opens. */
-function navigation(path: string): Request {
-  const request = new Request(new URL(path, ORIGIN));
+/** The request of a screen that the owner opens, or of a form that a screen submits. */
+function navigation(path: string, init?: RequestInit): Request {
+  const request = new Request(new URL(path, ORIGIN), init);
   Object.defineProperty(request, 'mode', { value: 'navigate' });
   return request;
 }
@@ -175,6 +177,10 @@ const OFFLINE_PAGE_MESSAGE =
   'This screen has not been loaded on this device yet: connect to the internet to open it.';
 const NOT_KEPT_MESSAGE =
   'This screen is not available offline: connect to the internet to open it.';
+
+/** The answer of a server to a device whose session ended. */
+const toLogIn = (): Response =>
+  new Response(null, { status: TEMPORARY_REDIRECT, headers: { Location: '/log-in' } });
 
 /** The answer of a server that answers each screen with its own URL. */
 const echo = (url: string): Response => new Response(url);
@@ -202,7 +208,7 @@ function scriptedServer() {
 const STREAMED_GONE = '<script>$RX("B:0","NEXT_HTTP_ERROR_FALLBACK;404")</script>';
 
 /** The device's copy of the screen at `path`, with its date and its build, or `undefined`. */
-async function copyOf(device: ReturnType<typeof deviceCaches>, path: string) {
+async function copyOf(device: Device, path: string) {
   const copy = device.storeNamed(SCREENS).get(`${ORIGIN}${path}`);
   return copy === undefined
     ? undefined
@@ -211,6 +217,24 @@ async function copyOf(device: ReturnType<typeof deviceCaches>, path: string) {
         copiedAt: copy.headers.get('x-egoscope-copied-at'),
         build: copy.headers.get('x-egoscope-build'),
       };
+}
+
+/** The copy of `text` that the worker keeps at `COPIED_AT`, marked with its build. */
+const copyNow = (text: string) => ({ text, copiedAt: String(COPIED_AT), build: SHELL.version });
+
+/** A device whose worker reaches a scripted server. */
+function scriptedDevice() {
+  const online = scriptedServer();
+  const device = deviceCaches(online.network);
+  return { online, device, worker: startWorker(online.network, device.caches) };
+}
+
+type StoredCopy = Readonly<{ text: string; build?: string }>;
+
+/** A copy of the screen at `path` that the device already holds, of `build` when one is given. */
+function storeCopy(device: Device, path: string, { text, build }: StoredCopy) {
+  const headers = build === undefined ? {} : { 'x-egoscope-build': build };
+  device.storeNamed(SCREENS).set(`${ORIGIN}${path}`, new Response(text, { headers }));
 }
 
 describe('the service worker', () => {
@@ -349,6 +373,37 @@ describe('the service worker', () => {
     expect(device.keysOf(SHELL_CACHE)).toHaveLength(SHELL.files.length + 1);
   });
 
+  it('[IHM-57] [IHM-04] leaves to the network every request to a kept screen that does not open it, its data, a Server Action or a form, and keeps the copies as they were', async () => {
+    const { online, device, worker } = scriptedDevice();
+    storeCopy(device, '/', { text: 'Home', build: SHELL.version });
+    storeCopy(device, '/players/7', { text: 'Player 7' });
+    const action = { method: 'POST', headers: { 'Next-Action': 'a1' }, body: '[]' };
+    // A form submitted before the page runs its script, as a navigation.
+    const form = { method: 'POST', body: 'note=1' };
+
+    const answers = await Promise.all([
+      worker.fetch(new Request(`${ORIGIN}/`, { headers: { RSC: '1' } })),
+      worker.fetch(new Request(`${ORIGIN}/players/7`, { headers: { RSC: '1' } })),
+      worker.fetch(new Request(`${ORIGIN}/`, action)),
+      worker.fetch(new Request(`${ORIGIN}/players/7`, action)),
+      worker.fetch(navigation('/', form)),
+      worker.fetch(navigation('/players/7', form)),
+    ]);
+
+    expect(answers.slice(0, 4)).toStrictEqual([undefined, undefined, undefined, undefined]);
+    expect(await Promise.all(answers.slice(4).map(async (answer) => answer?.text()))).toStrictEqual(
+      [`${ORIGIN}/`, `${ORIGIN}/players/7`],
+    );
+    expect(online.asked.map(({ method, url }) => `${method} ${url}`)).toStrictEqual([
+      `POST ${ORIGIN}/`,
+      `POST ${ORIGIN}/players/7`,
+    ]);
+    expect(await Promise.all([copyOf(device, '/'), copyOf(device, '/players/7')])).toMatchObject([
+      { text: 'Home' },
+      { text: 'Player 7' },
+    ]);
+  });
+
   it('drops the caches of earlier builds as it takes over, and keeps every other cache', async () => {
     const device = deviceCaches(offline);
     device.storeNamed(EARLIER_SHELL_CACHE);
@@ -375,24 +430,18 @@ describe('the service worker', () => {
 
   it('[IHM-57] [CL-TRV-13] keeps a kept screen as the network answered it to the owner, dated and marked with its build, for any request', async () => {
     onTestFinished(installFakeClock(fixedClock(COPIED_AT)));
-    const online = scriptedServer();
+    const { online, device, worker } = scriptedDevice();
     online.answers(
       (url) =>
         new Response(`players of ${url}`, { headers: { Vary: 'RSC, Next-Router-State-Tree' } }),
     );
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
 
     const shown = await worker.fetch(navigation('/players'));
 
     // The browser keeps the worker alive until the copy is written, which the answer extends.
     expect(device.keysOf(SCREENS)).toStrictEqual([`${ORIGIN}/players`]);
     expect(await shown?.text()).toBe(`players of ${ORIGIN}/players`);
-    expect(await copyOf(device, '/players')).toStrictEqual({
-      text: `players of ${ORIGIN}/players`,
-      copiedAt: String(COPIED_AT),
-      build: SHELL.version,
-    });
+    expect(await copyOf(device, '/players')).toStrictEqual(copyNow(`players of ${ORIGIN}/players`));
     expect(device.storeNamed(SCREENS).get(`${ORIGIN}/players`)?.headers.has('Vary')).toBe(false);
   });
 
@@ -413,10 +462,8 @@ describe('the service worker', () => {
   it('[IHM-59] [DSN-33] [CL-IHM-15] replaces a copy whole with each new answer, never merging the two', async () => {
     const clock = fixedClock(COPIED_AT);
     onTestFinished(installFakeClock(clock));
-    const online = scriptedServer();
+    const { online, device, worker } = scriptedDevice();
     online.answers(() => new Response('first', { headers: { 'X-Withdrawn-Player': '7' } }));
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
     await worker.fetch(navigation('/players'));
     clock.advance(HOUR_MS);
     online.answers(() => new Response('second'));
@@ -435,14 +482,10 @@ describe('the service worker', () => {
   });
 
   it('[CL-IHM-15] [CL-DSN-18] deletes the copy of a screen whose object no longer exists, and keeps it through a redirect to the login page or a server error', async () => {
-    const online = scriptedServer();
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
+    const { online, device, worker } = scriptedDevice();
     await worker.fetch(navigation('/cases/3'));
     await worker.fetch(navigation('/cases/4'));
-    online.answers(
-      () => new Response(null, { status: TEMPORARY_REDIRECT, headers: { Location: '/log-in' } }),
-    );
+    online.answers(toLogIn);
     await worker.fetch(navigation('/cases/3'));
     online.answers(() => new Response('down', { status: SERVER_ERROR }));
     await worker.fetch(navigation('/cases/3'));
@@ -455,12 +498,8 @@ describe('the service worker', () => {
   });
 
   it('[CL-TRV-13] keeps no copy of a screen that the network did not answer to a signed-in owner', async () => {
-    const online = scriptedServer();
-    online.answers(
-      () => new Response(null, { status: TEMPORARY_REDIRECT, headers: { Location: '/log-in' } }),
-    );
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
+    const { online, device, worker } = scriptedDevice();
+    online.answers(toLogIn);
 
     const shown = await worker.fetch(navigation('/more'));
 
@@ -469,42 +508,23 @@ describe('the service worker', () => {
   });
 
   it('[IHM-04] [CL-IHM-06] answers Home from its copy of the running build first, which the page then refreshes, and from the network after another build', async () => {
-    const online = scriptedServer();
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
-    device
-      .storeNamed(SCREENS)
-      .set(
-        `${ORIGIN}/`,
-        new Response('Home of build-2', { headers: { 'x-egoscope-build': 'build-2' } }),
-      );
+    const { online, device, worker } = scriptedDevice();
+    storeCopy(device, '/', { text: 'Home of build-2', build: 'build-2' });
 
     const first = await worker.fetch(navigation('/'));
 
     expect(await first?.text()).toBe('Home of build-2');
     expect(online.asked).toStrictEqual([]);
 
-    device
-      .storeNamed(SCREENS)
-      .set(
-        `${ORIGIN}/`,
-        new Response('Home of build-1', { headers: { 'x-egoscope-build': 'build-1' } }),
-      );
+    storeCopy(device, '/', { text: 'Home of build-1', build: 'build-1' });
     const afterUpdate = await worker.fetch(navigation('/'));
 
     expect(await afterUpdate?.text()).toBe(`${ORIGIN}/`);
   });
 
   it('[IHM-04] answers every kept screen other than Home from the network first', async () => {
-    const online = scriptedServer();
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
-    device
-      .storeNamed(SCREENS)
-      .set(
-        `${ORIGIN}/more`,
-        new Response('More of build-2', { headers: { 'x-egoscope-build': 'build-2' } }),
-      );
+    const { device, worker } = scriptedDevice();
+    storeCopy(device, '/more', { text: 'More of build-2', build: 'build-2' });
 
     const shown = await worker.fetch(navigation('/more'));
 
@@ -523,21 +543,15 @@ describe('the service worker', () => {
 
   it('[CL-IHM-15] [IHM-59] reloads every copy when the page asks, replaces each whole without following a redirect, and drops the copies of screens no longer kept', async () => {
     onTestFinished(installFakeClock(fixedClock(COPIED_AT)));
-    const online = scriptedServer();
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
-    device.storeNamed(SCREENS).set(`${ORIGIN}/players`, new Response('old players'));
-    device.storeNamed(SCREENS).set(`${ORIGIN}/cases/3`, new Response('old case'));
-    device.storeNamed(SCREENS).set(`${ORIGIN}/settings`, new Response('an earlier build kept it'));
+    const { online, device, worker } = scriptedDevice();
+    storeCopy(device, '/players', { text: 'old players' });
+    storeCopy(device, '/cases/3', { text: 'old case' });
+    storeCopy(device, '/settings', { text: 'an earlier build kept it' });
     online.answers((url) => new Response(`new ${url}`));
 
     await worker.message('refresh-copies');
 
-    expect(await copyOf(device, '/players')).toStrictEqual({
-      text: `new ${ORIGIN}/players`,
-      copiedAt: String(COPIED_AT),
-      build: SHELL.version,
-    });
+    expect(await copyOf(device, '/players')).toStrictEqual(copyNow(`new ${ORIGIN}/players`));
     expect(await copyOf(device, '/cases/3')).toMatchObject({ text: `new ${ORIGIN}/cases/3` });
     expect(device.keysOf(SCREENS)).toStrictEqual([`${ORIGIN}/players`, `${ORIGIN}/cases/3`]);
     expect(online.asked.map((request) => [request.url, request.redirect])).toStrictEqual([
@@ -566,10 +580,8 @@ describe('the service worker', () => {
   });
 
   it('[CL-IHM-15] reads the whole streamed screen, and deletes the copy once the stream says that its object is gone', async () => {
-    const online = scriptedServer();
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
-    device.storeNamed(SCREENS).set(`${ORIGIN}/cases/4`, new Response('old'));
+    const { online, device, worker } = scriptedDevice();
+    storeCopy(device, '/cases/4', { text: 'old' });
     online.answers(() => new Response(`<main>${STREAMED_GONE}</main>`));
 
     await worker.fetch(navigation('/cases/4'));
@@ -579,18 +591,15 @@ describe('the service worker', () => {
 
   it('[IHM-57] [CA-TRV-38] [CL-TRV-13] keeps a copy of a kept screen that the page moved to by its links, loaded as a document without following a redirect, and of no other', async () => {
     onTestFinished(installFakeClock(fixedClock(COPIED_AT)));
-    const online = scriptedServer();
-    const device = deviceCaches(online.network);
-    const worker = startWorker(online.network, device.caches);
+    const { online, device, worker } = scriptedDevice();
 
     await worker.message({ kind: 'keep-copy', path: '/settings' });
+
+    expect(await device.caches.keys()).toStrictEqual([]);
+
     await worker.message({ kind: 'keep-copy', path: '/players' });
 
-    expect(await copyOf(device, '/players')).toStrictEqual({
-      text: `${ORIGIN}/players`,
-      copiedAt: String(COPIED_AT),
-      build: SHELL.version,
-    });
+    expect(await copyOf(device, '/players')).toStrictEqual(copyNow(`${ORIGIN}/players`));
     expect(online.asked.map((request) => [request.url, request.redirect])).toStrictEqual([
       [`${ORIGIN}/players`, 'manual'],
     ]);
@@ -601,7 +610,7 @@ describe('the service worker', () => {
     let network: Network = online.network;
     const device = deviceCaches(online.network);
     const worker = startWorker(async (request) => network(request), device.caches);
-    device.storeNamed(SCREENS).set(`${ORIGIN}/players?page=3`, new Response('an earlier build'));
+    storeCopy(device, '/players?page=3', { text: 'an earlier build' });
 
     await worker.fetch(navigation('/players'));
     await worker.fetch(navigation('/players?search=storm'));

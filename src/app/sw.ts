@@ -256,7 +256,8 @@ export function startServiceWorker(scope: WorkerScope, shell: Shell): void {
   scope.addEventListener('activate', (event) => event.waitUntil(activate(scope, shell)));
   scope.addEventListener('fetch', (event) => {
     const { request } = event;
-    if (request.mode === 'navigate' && isKeptScreen(request.url)) {
+    // Only the opening of a kept screen: a form that it submits goes to the network untouched.
+    if (request.mode === 'navigate' && request.method === 'GET' && isKeptScreen(request.url)) {
       event.respondWith(keptScreen(scope, shell, event));
       return;
     }

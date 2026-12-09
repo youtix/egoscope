@@ -139,6 +139,8 @@ describe('the copy rules of the service worker', () => {
       { kind: 'keep-copy', path: '//elsewhere.test/players' },
       { kind: 'keep-copy', path: String.raw`/\elsewhere.test/players` },
       { kind: 'keep-copy', path: 7 },
+      // A path that is not text, even one that would read as a kept screen once written out.
+      { kind: 'keep-copy', path: ['/players'] },
       { kind: 'keep-copy' },
       { kind: 'keep-it', path: '/players' },
       { path: '/players' },

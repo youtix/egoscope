@@ -198,6 +198,7 @@ describe('useLastScreen', () => {
       'an address that a browser reads as another site',
       JSON.stringify({ path: '/\\elsewhere.example/', scrollY: 0 }),
     ],
+    ['an address relative to the screen shown', JSON.stringify({ path: 'players/7', scrollY: 0 })],
     ['a position that is no number', JSON.stringify({ path: PLAYER, scrollY: '640' })],
     ['a path that is no text', JSON.stringify({ path: 7, scrollY: 0 })],
     ['a record without a position', JSON.stringify({ path: PLAYER })],
