@@ -194,24 +194,32 @@ const factsOf = (labels: readonly string[]): readonly (string | null)[] =>
 const missing = (texts: readonly string[]): readonly string[] =>
   texts.filter((text) => screen.queryAllByText(text).length === 0);
 
+/**
+ * Expects the screen as it shows to break no WCAG 2.2 A or AA rule and to hold no betting
+ * word (IHM-50, SEN-42), as the summary must in each of its states.
+ */
+async function expectSoundScreen(): Promise<void> {
+  const results = await axe.run(document.body, WCAG_22_AA);
+  expect(results.violations).toStrictEqual([]);
+  expect(() => {
+    assertNoBettingWords(document.body.textContent);
+  }).not.toThrow();
+}
+
 describe('ProfileSummaryView', () => {
   it('[SEN-38] [IHM-45] [IHM-24] [IHM-50] shows the player, the type, the verdict with its confidence, and the mean gap with its range and valid cases', async () => {
-    const { container } = renderProfile();
-    const results = await axe.run(container, WCAG_22_AA);
+    renderProfile();
 
     expect(factsOf(['Player', 'Type'])).toStrictEqual(['Darnell Quayle', 'Media storm']);
     expect(
       missing(['probable, increase', 'High', '+0.80', 'from +0.12 to +1.48', '7 valid cases']),
     ).toStrictEqual([]);
     expect(missing(['Fragile', 'Why lower', TREND_TITLE])).toHaveLength(3);
-    expect(() => {
-      assertNoBettingWords(container.textContent);
-    }).not.toThrow();
-    expect(results.violations).toStrictEqual([]);
+    await expectSoundScreen();
   });
 
-  it('[SEN-20] [SEN-39] [CA-SEN-20] [CL-SEN-21] writes the proportions as counts below the parameter in force, and the figures of the gaps', () => {
-    renderProfile();
+  it('[SEN-20] [SEN-39] [CA-SEN-20] [CL-SEN-21] writes the proportions as counts while the valid cases stay one below the parameter in force, and the figures of the gaps', async () => {
+    renderProfile(profileOf(), { countsBelowCases: 8 });
 
     expect(
       factsOf([
@@ -223,9 +231,10 @@ describe('ProfileSummaryView', () => {
         'Signal-to-noise',
       ]),
     ).toStrictEqual(['5 of 7', '2 of 7', '1 of 7', '0.90', '0.378', '2.12']);
+    await expectSoundScreen();
   });
 
-  it('[CA-SEN-20] [SEN-39] [CL-SEN-21] writes the proportions as percentages once the valid cases reach the parameter in force', () => {
+  it('[CA-SEN-20] [SEN-39] [CL-SEN-21] writes the proportions as percentages once the valid cases reach the parameter in force', async () => {
     renderProfile(profileOf(), { countsBelowCases: 7 });
 
     expect(factsOf(['Above zero', 'Below zero', 'Cases on low-confidence events'])).toStrictEqual([
@@ -233,16 +242,61 @@ describe('ProfileSummaryView', () => {
       '29%',
       '14%',
     ]);
+    await expectSoundScreen();
   });
 
-  it('[CA-IHM-09] [IHM-46] splits the valid cases by origin, 5 historical and 2 tracked, and still splits those of one origin', () => {
+  it('[CA-IHM-09] [IHM-46] splits the valid cases by origin, 5 historical and 2 tracked, and still splits those of one origin', async () => {
     const tracked = valuesOf({}, { historicalValidCount: 5, trackedValidCount: 2 });
     const { unmount } = renderProfile(profileOf({}, tracked));
 
     expect(screen.getByText('7 valid cases: 5 historical, 2 tracked')).toBeVisible();
+    await expectSoundScreen();
     unmount();
     renderProfile();
     expect(screen.getByText('7 valid cases: 7 historical')).toBeVisible();
+  });
+
+  it('[SEN-31] [IHM-24] writes below the threshold the case threshold that the calculation of the profile applied', async () => {
+    const values = valuesOf(
+      { verdict: { level: 'inconclusive', direction: null }, validCaseThreshold: 6 },
+      { caseCount: 6, validCount: 4, historicalValidCount: 4, excludedCount: 2 },
+    );
+    renderProfile(profileOf({ notices: ['below_threshold'] }, values));
+
+    expect(
+      screen.getByText('inconclusive for this player (4 valid cases of the 6 needed)'),
+    ).toBeVisible();
+    expect(factsOf(['Case threshold'])).toStrictEqual(['6']);
+    await expectSoundScreen();
+  });
+
+  it('[SEN-31] [SEN-38] [IHM-45] puts no verdict on a profile below the threshold, not even the one its checks would give with the excluded cases', async () => {
+    // Four valid cases and three excluded ones: the control counts seven, past the threshold.
+    const values = valuesOf(
+      {
+        verdict: { level: 'inconclusive', direction: null },
+        profileConfidence: 'low',
+        control: {
+          caseCount: 7,
+          ...NO_GAPS,
+          verdict: { level: 'probable', direction: 'increase' },
+        },
+      },
+      { validCount: 4, historicalValidCount: 4, excludedCount: 3 },
+    );
+    renderProfile(profileOf({ notices: ['below_threshold'] }, values));
+
+    expect(
+      screen.getByText('inconclusive for this player (4 valid cases of the 5 needed)'),
+    ).toBeVisible();
+    // The closed definitions of the glossary terms are no text that the screen shows, and
+    // the direction of the mean gap is no verdict.
+    const shown = screen.queryAllByText(/probable|possible/u, {
+      ignore: 'script, style, [popover], [popover] *',
+    });
+    expect(shown).toStrictEqual([]);
+    expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument();
+    await expectSoundScreen();
   });
 
   it('[CA-SEN-13] [SEN-31] [IHM-24] shows a profile below the threshold as inconclusive for the player, with his mean gap and the trend under its own title', async () => {
@@ -255,8 +309,7 @@ describe('ProfileSummaryView', () => {
       { validCount: 4, historicalValidCount: 4, aboveZeroCount: 3, belowZeroCount: 1 },
     );
     const below = profileOf({ notices: ['below_threshold'], trend: trendOf() }, values);
-    const { container } = renderProfile(below);
-    const results = await axe.run(container, WCAG_22_AA);
+    renderProfile(below);
     const trend = within(screen.getByRole('region', { name: TREND_TITLE }));
 
     expect(
@@ -276,10 +329,10 @@ describe('ProfileSummaryView', () => {
         'The general trend describes all observed players, not any one of them.',
       ].filter((text) => trend.queryAllByText(text).length === 0),
     ).toStrictEqual([]);
-    expect(results.violations).toStrictEqual([]);
+    await expectSoundScreen();
   });
 
-  it("[IHM-15] [CL-IHM-26] [SEN-31] opens the definition of the verdict from its first label only, the trend's when the player has none", () => {
+  it("[IHM-15] [CL-IHM-26] [SEN-31] opens the definition of the verdict from its first label only, the trend's when the player has none", async () => {
     const below = profileOf(
       { notices: ['below_threshold'], trend: trendOf() },
       valuesOf({}, { validCount: 4, historicalValidCount: 4 }),
@@ -296,9 +349,10 @@ describe('ProfileSummaryView', () => {
       ['Verdict', 'Range'].map((name) => screen.getAllByRole('button', { name }).length),
     ).toStrictEqual([1, 1]);
     expect(screen.queryByText(/inconclusive for this player/u)).not.toBeInTheDocument();
+    await expectSoundScreen();
   });
 
-  it('[SEN-25] [SEN-26] [CL-SEN-14] gives the reasons the confidence stepped down and the cases without which the fragile verdict changes, each linked to its sheet', () => {
+  it('[SEN-25] [SEN-26] [CL-SEN-14] gives the reasons the confidence stepped down and the cases without which the fragile verdict changes, each linked to its sheet', async () => {
     const values = valuesOf({
       isFragile: true,
       profileConfidence: 'low',
@@ -318,16 +372,18 @@ describe('ProfileSummaryView', () => {
       ['The verdict no longer holds without case 41.', '/cases/41'],
       ['The verdict no longer holds without case 57.', '/cases/57'],
     ]);
+    await expectSoundScreen();
   });
 
-  it('[SEN-26] [CL-SEN-14] writes a fragile verdict alone when no case is named', () => {
+  it('[SEN-26] [CL-SEN-14] writes a fragile verdict alone when no case is named', async () => {
     renderProfile(profileOf({}, valuesOf({ isFragile: true })));
 
     expect(screen.getByRole('button', { name: 'Fragile' })).toBeVisible();
     expect(screen.queryByRole('link', { name: /no longer holds/u })).not.toBeInTheDocument();
+    await expectSoundScreen();
   });
 
-  it('[SEN-20] [CL-SEN-15] writes a dash for the figures that one case does not define', () => {
+  it('[SEN-20] [CL-SEN-15] writes a dash for the figures that one case does not define', async () => {
     const values = valuesOf(
       { gaps: { ...NO_GAPS, meanGap: 0.4, rangeLow: 0.4, rangeHigh: 0.4 } },
       { validCount: 1, historicalValidCount: 1, aboveZeroCount: 1, belowZeroCount: 0 },
@@ -337,9 +393,10 @@ describe('ProfileSummaryView', () => {
     expect(
       factsOf(['Above zero', 'Dispersion', 'Expected noise', 'Signal-to-noise']),
     ).toStrictEqual(['1 of 1', '—', '—', '—']);
+    await expectSoundScreen();
   });
 
-  it('[SEN-20] [CL-SEN-15] shows neither a mean gap nor figures without a valid case', () => {
+  it('[SEN-20] [CL-SEN-15] shows neither a mean gap nor figures without a valid case', async () => {
     const values = valuesOf(
       {
         gaps: NO_GAPS,
@@ -355,9 +412,10 @@ describe('ProfileSummaryView', () => {
     ).toStrictEqual([]);
     expect(screen.queryByText('Mean gap')).not.toBeInTheDocument();
     expect(factsOf(['Above zero'])).toStrictEqual([null]);
+    await expectSoundScreen();
   });
 
-  it('[SEN-20] [IHM-24] [IHM-51] [CA-IHM-17] gives the threshold in force, the date of the last calculation and that of the last parameter change, linked to its journal entry', () => {
+  it('[SEN-20] [IHM-24] [IHM-51] [CA-IHM-17] gives the threshold in force, the date of the last calculation and that of the last parameter change, linked to its journal entry', async () => {
     const change = { changedAt: CHANGED_AT, journalEntryId: 12 };
     renderProfile(
       profileOf({ lastCalculationChange: change }, valuesOf({ validCaseThreshold: 8 })),
@@ -371,14 +429,16 @@ describe('ProfileSummaryView', () => {
       'href',
       '/journal?entry=12',
     );
+    await expectSoundScreen();
   });
 
-  it('[IHM-51] [CL-IHM-12] writes the date of a parameter change without a journal entry alone, and none before any change', () => {
+  it('[IHM-51] [CL-IHM-12] writes the date of a parameter change without a journal entry alone, and none before any change', async () => {
     const change = { changedAt: CHANGED_AT, journalEntryId: null };
     const { unmount } = renderProfile(profileOf({ lastCalculationChange: change }));
 
     expect(factsOf(['Last parameter change'])).toStrictEqual([CHANGED_ON]);
     expect(screen.queryByRole('link', { name: CHANGED_ON })).not.toBeInTheDocument();
+    await expectSoundScreen();
     unmount();
     renderProfile();
     expect(factsOf(['Last parameter change'])).toStrictEqual([null]);
@@ -396,7 +456,7 @@ describe('ProfileSummaryView', () => {
     );
   });
 
-  it('[SEN-46] [IHM-48] [CL-SEN-13] shows the warnings and the recalculation in progress beside the last dated values', () => {
+  it('[SEN-46] [IHM-48] [CL-SEN-13] shows the warnings and the recalculation in progress beside the last dated values', async () => {
     const warned = profileOf({
       notices: ['recalculating'],
       warnings: [{ kind: 'all_excluded_for_unusual_stakes' }],
@@ -412,6 +472,7 @@ describe('ProfileSummaryView', () => {
       ]),
     ).toStrictEqual([]);
     expect(screen.getByRole('button', { name: 'Remaining refusals' })).toBeVisible();
+    await expectSoundScreen();
   });
 });
 

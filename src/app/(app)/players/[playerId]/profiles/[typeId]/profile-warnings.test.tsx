@@ -3,6 +3,7 @@ import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
+import { assertNoBettingWords } from '@/lib/wording';
 
 import { ProfileWarnings } from './profile-warnings';
 
@@ -58,9 +59,18 @@ function shownText(element: HTMLElement): string {
 const warningTexts = (): readonly string[] =>
   screen.queryAllByRole('listitem').map((item) => shownText(item));
 
+/** Expects the warnings as they show to break no WCAG 2.2 A or AA rule and to hold no betting word (IHM-50, SEN-42). */
+async function expectSoundWarnings(): Promise<void> {
+  const results = await axe.run(document.body, WCAG_22_AA);
+  expect(results.violations).toStrictEqual([]);
+  expect(() => {
+    assertNoBettingWords(document.body.textContent);
+  }).not.toThrow();
+}
+
 describe('ProfileWarnings', () => {
   it('[SEN-46] [CL-SEN-22] [TAX-25] lists the coverage warning, the warnings of the profile, its cases on an earlier version and the remaining refusals, in that order', async () => {
-    const { container } = renderWarnings({
+    renderWarnings({
       coverageWarning: 'type_not_covered',
       warnings: [
         { kind: 'confounder_not_separable', criterion: 'injury_return' },
@@ -78,11 +88,10 @@ describe('ProfileWarnings', () => {
       'Remaining refusals 4',
     ]);
     expect(screen.getByRole('button', { name: 'Remaining refusals' })).toBeVisible();
-    const results = await axe.run(container, WCAG_22_AA);
-    expect(results.violations).toStrictEqual([]);
+    await expectSoundWarnings();
   });
 
-  it('[SEN-46] [BKT-06] [CL-SEN-03] warns of an incomplete profile and writes the mentions of a calendar-derived profile', () => {
+  it('[SEN-46] [BKT-06] [CL-SEN-03] warns of an incomplete profile and writes the mentions of a calendar-derived profile', async () => {
     renderWarnings({
       coverageWarning: 'incomplete_profile',
       warnings: [
@@ -98,6 +107,7 @@ describe('ProfileWarnings', () => {
       'Birthday games are counted from the 2019-20 season on.',
       'Team history starts with the 2021-22 season.',
     ]);
+    await expectSoundWarnings();
   });
 
   it('[SEN-46] [CL-SEN-22] shows no list while nothing is to be said, no refusal and no case on an earlier version included', () => {
@@ -113,21 +123,21 @@ describe('ProfileWarnings', () => {
   ] as const)(
     '[IHM-48] [SEN-36] [CL-SEN-16] shows the notice %s beside the date of the last complete values',
     async (notice, text) => {
-      const { container } = renderWarnings({ notices: [notice] });
+      renderWarnings({ notices: [notice] });
 
       expect(screen.getByText(text)).toBeVisible();
       expect(
         screen.getByText('Last complete values of Friday 20 November 2026, 09:15 Paris time'),
       ).toBeVisible();
-      const results = await axe.run(container, WCAG_22_AA);
-      expect(results.violations).toStrictEqual([]);
+      await expectSoundWarnings();
     },
   );
 
-  it('[SEN-19] marks an archived profile, whose values are complete', () => {
+  it('[SEN-19] marks an archived profile, whose values are complete', async () => {
     renderWarnings({ notices: ['archived', 'below_threshold'] });
 
     expect(screen.getByText('Archived')).toBeVisible();
     expect(screen.queryByText('Last complete values', { exact: false })).not.toBeInTheDocument();
+    await expectSoundWarnings();
   });
 });
