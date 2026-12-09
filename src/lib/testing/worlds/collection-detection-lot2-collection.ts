@@ -16,7 +16,7 @@ import {
   insertPressSource,
   insertSourceRead,
 } from '../factories/collection';
-import { firstRow, present } from '../rows';
+import { firstRow } from '../rows';
 
 import type { Database } from '@/lib/db';
 import type { IsoDate } from '@/lib/time';
@@ -27,7 +27,7 @@ type ArticleColumns = Partial<typeof articles.$inferInsert>;
 type ReadColumns = Partial<typeof collectionSourceReads.$inferInsert>;
 
 export const HOUR_MS = 3_600_000;
-export const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000;
 const WEEK_MS = 604_800_000;
 const MONTH_MS = 2_592_000_000;
 // The counters of each of the last days of the working source, and how many days it keeps.
@@ -49,17 +49,19 @@ export const story = (title: string): string =>
 export const dayAgo = (zone: string, days: number): IsoDate =>
   userDay(toEpochMs(now() - days * DAY_MS), zone);
 
-// The invented sources: the status that each is in, its outlet and its feed.
-const SOURCES = [
-  { status: 'working', outlet: 'Harbor City Hoops Daily', name: 'harbor-city-hoops' },
-  { status: 'neverRead', outlet: 'Lakefront Ledger Sports', name: 'lakefront-ledger' },
-  { status: 'down', outlet: 'Bayview Herald Sports', name: 'bayview-herald' },
-  { status: 'silent', outlet: 'Quarry Hill Courier', name: 'quarry-hill' },
-  { status: 'deactivated', outlet: 'Pinecrest Press Box', name: 'pinecrest' },
-  { status: 'withdrawn', outlet: 'Old Mill Gazette', name: 'old-mill' },
-] as const;
+// The invented sources: the statuses, in the order they are written, and the outlet and the
+// feed of each.
+const STATUSES = ['working', 'neverRead', 'down', 'silent', 'deactivated', 'withdrawn'] as const;
 /** The status of a source of `pressSourcesInEveryStatus`. */
-export type SourceStatus = (typeof SOURCES)[number]['status'];
+export type SourceStatus = (typeof STATUSES)[number];
+const SOURCES: Readonly<Record<SourceStatus, Readonly<{ outlet: string; name: string }>>> = {
+  working: { outlet: 'Harbor City Hoops Daily', name: 'harbor-city-hoops' },
+  neverRead: { outlet: 'Lakefront Ledger Sports', name: 'lakefront-ledger' },
+  down: { outlet: 'Bayview Herald Sports', name: 'bayview-herald' },
+  silent: { outlet: 'Quarry Hill Courier', name: 'quarry-hill' },
+  deactivated: { outlet: 'Pinecrest Press Box', name: 'pinecrest' },
+  withdrawn: { outlet: 'Old Mill Gazette', name: 'old-mill' },
+};
 /** What `pressSourcesInEveryStatus` gives: one source per status. */
 export type SourcesByStatus = Readonly<Record<SourceStatus, SourceRow>>;
 
@@ -95,36 +97,45 @@ function statusColumns(status: SourceStatus): Partial<SourceRow> {
   }
 }
 
-/** Writes the sources, the indicators of the working one, the gap of the down one and the deactivation. */
-async function writeSources(db: Database): Promise<void> {
-  const written = new Map<SourceStatus, SourceRow>();
-  for (const { status, outlet, name } of SOURCES) {
-    const own = { outletName: outlet, feedUrl: feed(name), feedUrlKey: feed(name) };
-    const overrides = { ...own, ...statusColumns(status) };
-    written.set(status, await insertPressSource(db, { overrides }));
-  }
-  const idOf = (status: SourceStatus): number => present(written.get(status) ?? null, status).id;
+/** The counters of the last days of the working source (COL-11). */
+async function writeCounters(db: Database, pressSourceId: number): Promise<void> {
   const zone = await getParam(db, 'display.timeZone');
-  const counters = {
+  const overrides = {
     newArticles: NEW_PER_DAY,
     prefilterKept: KEPT_PER_DAY,
     exactlyDated: DATED_PER_DAY,
   };
   for (let days = 0; days < COUNTED_DAYS; days += 1) {
     const collectedOn = dayAgo(zone, days);
-    await insertDailyCount(db, {
-      pressSourceId: idOf('working'),
-      collectedOn,
-      overrides: counters,
-    });
+    await insertDailyCount(db, { pressSourceId, collectedOn, overrides });
   }
-  await insertGap(db, { pressSourceId: idOf('down') });
-  await insertDeactivation(db, { pressSourceId: idOf('deactivated') });
+}
+
+// What a source of a status carries beside its columns: counters, a gap or a deactivation
+// (COL-11, COL-46).
+const COMPANIONS: Partial<
+  Record<SourceStatus, (db: Database, pressSourceId: number) => Promise<unknown>>
+> = {
+  working: writeCounters,
+  down: async (db, pressSourceId) => insertGap(db, { pressSourceId }),
+  deactivated: async (db, pressSourceId) => insertDeactivation(db, { pressSourceId }),
+};
+
+/** Writes the six sources, each with what its status carries. */
+async function writeSources(db: Database): Promise<void> {
+  for (const status of STATUSES) {
+    const { outlet, name } = SOURCES[status];
+    const own = { outletName: outlet, feedUrl: feed(name), feedUrlKey: feed(name) };
+    const written = await insertPressSource(db, {
+      overrides: { ...own, ...statusColumns(status) },
+    });
+    await COMPANIONS[status]?.(db, written.id);
+  }
 }
 
 /** The six sources of the world, by status, written first when none is there. */
 export async function sourcesOf(db: Database): Promise<SourcesByStatus> {
-  const addresses = SOURCES.map(({ name }) => feed(name));
+  const addresses = STATUSES.map((status) => feed(SOURCES[status].name));
   const held = async () =>
     db.select().from(pressSources).where(inArray(pressSources.feedUrl, addresses));
   const before = await held();
@@ -132,13 +143,11 @@ export async function sourcesOf(db: Database): Promise<SourcesByStatus> {
     await writeSources(db);
   }
   const rows = await held();
-  const pick = (status: SourceStatus): SourceRow => {
-    const name = SOURCES.find((source) => source.status === status)?.name ?? status;
-    return firstRow(
-      rows.filter(({ feedUrl }) => feedUrl === feed(name)),
+  const pick = (status: SourceStatus): SourceRow =>
+    firstRow(
+      rows.filter(({ feedUrl }) => feedUrl === feed(SOURCES[status].name)),
       `the ${status} source`,
     );
-  };
   return {
     working: pick('working'),
     neverRead: pick('neverRead'),
