@@ -424,10 +424,7 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       ok: false,
       error: { kind: 'incomplete_sheet', missing: ['name', 'definition'] },
     });
-    expect(await writtenFor(PROPOSAL)).toStrictEqual({
-      ...NOTHING_WRITTEN,
-      sources: [{ url: `https://press.example/${PROPOSAL}` }],
-    });
+    expect(await writtenFor(PROPOSAL)).toStrictEqual({ ...NOTHING_WRITTEN, sources: [] });
   });
 
   it('[TAX-12] [CA-TAX-02] refuses while any point of the checklist is unconfirmed, naming each one, and writes nothing', async () => {
