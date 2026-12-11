@@ -446,7 +446,7 @@ describe('the writer of a player’s evaluated cases', { timeout: DATABASE_TEST_
     expect(calls).toStrictEqual(
       ['notifications', 'tracking'].map((name) => ({
         name,
-        regrouping,
+        regrouping: { ...regrouping, emptiedEventIds: [emptied.event.id] },
         emptied: emptied.row,
         joined,
       })),

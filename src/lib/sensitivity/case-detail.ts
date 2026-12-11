@@ -1,7 +1,7 @@
 // The read of one case's detail (module map, section 2.4; IHM-25): its events with their
 // sources or derived game and their context indications, the calculation of its gap, its
 // criteria with their values, its review flags, manual decisions and history.
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
@@ -12,12 +12,12 @@ import {
   caseTriggeredCriteria,
   events,
   eventSources,
-  eventTypes,
   games,
 } from '@/lib/db';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import { caseEventOf, casesWhere } from './case-queries';
+import { coOccurringTypeIds } from './co-occurrence';
 import { derivedGamesOf } from './derived-game';
 
 import type { CaseEvent, CaseLine } from './case-queries';
@@ -26,7 +26,6 @@ import type {
   CaseHistoryEntryRow,
   CaseManualDecisionRow,
   CaseReviewFlagRow,
-  CaseRow,
   CaseTriggeredCriterionRow,
 } from './types';
 import type { Database, Transaction } from '@/lib/db';
@@ -169,31 +168,6 @@ async function eventDetails(db: Reader, caseId: number): Promise<CaseEventDetail
   }));
 }
 
-/**
- * The types of the other cases of his on the case's measured game, whatever their state,
- * each once in id order: a case shares its game only with the cases of a validated type,
- * and a case without a game shares none (SEN-06, CL-SEN-06, CL-SEN-29).
- */
-async function coOccurringTypeIdsOf(db: Reader, stored: CaseRow): Promise<readonly string[]> {
-  if (stored.measuredGameId === null) {
-    return [];
-  }
-  const others = await db
-    .selectDistinct({ id: cases.eventTypeId })
-    .from(cases)
-    .innerJoin(eventTypes, eq(eventTypes.id, cases.eventTypeId))
-    .where(
-      and(
-        eq(cases.playerId, stored.playerId),
-        eq(cases.measuredGameId, stored.measuredGameId),
-        ne(cases.eventTypeId, stored.eventTypeId),
-        eq(eventTypes.status, 'validated'),
-      ),
-    )
-    .orderBy(asc(cases.eventTypeId));
-  return others.map(({ id }) => id);
-}
-
 /** The history of a case, oldest first, each entry with the game it was measured on (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
 async function caseHistoryOf(db: Reader, caseId: number): Promise<CaseHistoryItem[]> {
   const history = await db
@@ -282,7 +256,11 @@ export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | 
     return null;
   }
   const { stored, line } = found;
-  const coOccurringTypeIds = await coOccurringTypeIdsOf(db, stored);
+  // A case without a game shares none, which the stored row says without a read; the map of
+  // the one case holds one list.
+  const typeIds =
+    stored.measuredGameId === null ? new Map() : await coOccurringTypeIds(db, [caseId]);
+  const sharing: readonly string[] = [...typeIds.values()].flat();
   return {
     ...line,
     events: await eventDetails(db, caseId),
@@ -292,8 +270,8 @@ export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | 
     teamGamesMissedBefore: stored.teamGamesMissedBefore,
     opponentStrengthNotEvaluable: stored.opponentStrengthNotEvaluable,
     stakesNotEvaluable: stored.stakesNotEvaluable,
-    isCoOccurring: coOccurringTypeIds.length > 0,
-    coOccurringTypeIds,
+    isCoOccurring: sharing.length > 0,
+    coOccurringTypeIds: sharing,
     ...(await caseRecords(db, caseId)),
   };
 }

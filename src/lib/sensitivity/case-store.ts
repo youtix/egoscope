@@ -12,6 +12,7 @@ import { recordCaseLinks } from '@/lib/events';
 import { ok } from '@/lib/result';
 
 import { present, writeCase } from './case-rows';
+import { regroupingsOf } from './case-store-regrouping';
 
 import type { RecalculationCause } from './recalculate';
 import type { CaseRow, RegroupingReactions } from './types';
@@ -130,10 +131,10 @@ function linksOf(written: readonly Written[], results: PlayerCaseResults): reado
 /**
  * Deletes the player's cases left without an event, each with its child rows (CL-VUE-03):
  * before a case that the write emptied goes, the reactions run, in list order, with the
- * case that its earliest-recorded event joined, while its row is as it was; the first
- * failure stops the write (module map, section 1.10, CL-SUI-16). The emptied cases are
- * visited in ascending id, so that the result does not depend on the physical order of
- * their rows (SEN-36).
+ * events it held and the case that its earliest-recorded event joined, while its row is as
+ * it was; the first failure stops the write (module map, section 1.10, CL-SUI-16). The
+ * emptied cases are visited in ascending id, so that the result does not depend on the
+ * physical order of their rows (SEN-36).
  */
 async function deleteEmptied<E>(
   tx: Transaction,
@@ -153,13 +154,11 @@ async function deleteEmptied<E>(
     .from(cases)
     .where(eventless)
     .orderBy(asc(cases.id));
-  const regroupings = emptied.flatMap(({ id: emptiedCaseId }) => {
-    const moved = context.state.events.find(({ caseId }) => caseId === emptiedCaseId);
-    const into = context.written.find(
-      ({ target }) => moved !== undefined && target.evaluated.eventIds.includes(moved.id),
-    );
-    return into === undefined ? [] : { emptiedCaseId, survivingCaseId: into.caseId };
-  });
+  const regroupings = regroupingsOf(
+    emptied.map(({ id }) => id),
+    context.state.events,
+    context.written.map(({ target, caseId }) => ({ caseId, eventIds: target.evaluated.eventIds })),
+  );
   for (const regrouping of regroupings) {
     for (const reaction of reactions) {
       const reacted = await reaction(tx, regrouping);
