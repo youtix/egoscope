@@ -265,6 +265,20 @@ describe(
       await expect(lastRunOf(OTHER)).resolves.toBeNull();
     });
 
+    it('[CL-JOU-05] notes no run instant for a regular request of one type, which covers only part of his run', async () => {
+      await request({
+        kind: 'regular',
+        cause: 'statistics_update',
+        playerId: FIRST,
+        eventTypeId: 'birthday',
+      });
+
+      await expect(processDerivations(ctx, none())).resolves.toStrictEqual(
+        ok({ kind: 'done', waits: 0, refusedTexts: 0 }),
+      );
+      await expect(lastRunOf(FIRST)).resolves.toBeNull();
+    });
+
     it('[CL-TAX-19] [CL-JOU-05] derives nothing for a withdrawn player, whose run is not noted, and still deletes the request', async () => {
       await db
         .update(followedPlayers)
