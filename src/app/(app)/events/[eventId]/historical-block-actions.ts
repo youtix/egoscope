@@ -22,6 +22,7 @@ import type {
   FailureMessage,
   Result,
 } from '@/lib/result';
+import type { Route } from 'next';
 
 /** The event that the form deletes, and the version of it that the page showed (CL-IHM-18). */
 export type DeletionTarget = Readonly<{ eventId: number; expectedVersion: number }>;
@@ -172,7 +173,8 @@ export async function deleteHistoricalEvent(
   const session = await requireSession(paths.event(parsed.data.eventId));
   if (!session.ok) {
     return 'redirect' in session.error
-      ? redirect(session.error.redirect)
+      ? // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- auth writes the target, a login or choose-password address, as a string, as screen-guard.ts reads it, so typed routes cannot check it
+        redirect(session.error.redirect as Route)
       : toActionState(err(UNAVAILABLE), MESSAGES);
   }
   const database = await getDb();
