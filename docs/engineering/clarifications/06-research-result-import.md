@@ -159,6 +159,8 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - Otherwise the comparison is in calendar days. A date-only value is its date. A timed value — a historical date-time, or a detected event's reference date, which is always an instant (DET-30) — stands for every calendar date it has in some zone from UTC−12 to UTC+14: two or three consecutive dates. The distance is 0 when the sets share a date, else the number of days between their nearest dates; within the window when at most 2.
   - Hence two date-only public dates are within the window when at most 2 calendar days apart (`CA-IMP-13`: 14 and 15 January), and `CA-IMP-26` holds (a reference date on 1 March and a public date of 2 March).
   - The 2 days are the correspondence window of CL-IMP-34.
+  - When an event has several correspondences, the one with the lowest identifier is taken.
+  - Not in the code on `main`: BI-imports-duplicates (issue #193) builds it.
 - **Why:** where a time is missing, every zone is allowed for the timed side, so no correspondence is missed. Spreading a date-only day over 50 hours of absolute time on both sides would stretch the 2-day window to 4 calendar days and, since a duplicate is not added by default (IMP-26), silently drop distinct facts (H-01).
 - **Owner review:** yes — this fixes how wide "2 days apart" is in practice; a wider reading would merge more distinct facts by default.
 
@@ -207,6 +209,8 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - Classification uses every source, in this order: « établie » if at least one source precedes G; otherwise « incertaine » if at least one is same-day undated; otherwise « non établie ».
   - The result is computable as soon as a source precedes the first official game of the player's teams after the reference instant (it then precedes G, whatever G turns out to be), or once G is known. Until then the event is « à vérifier ».
   - It is recomputed whenever the sources, the public date, the schedule or the player's participation in a game changes.
+  - The first official game of the player's teams after an instant, which keeps a game he did not play, is the first entry of `gameLog`; it is not the expected game shown (CL-DET-30), and gets no export of its own.
+  - As built: `gameLog` of `games` (`src/lib/games/queries.ts`) gives that game as its first entry, which the event page reads for a calendar-derived event's game (`derivedGame`, `src/app/(app)/events/[eventId]/queries.ts`); the attachment walk passes its first candidate, the same game, to `classifyPrecedence` (`src/lib/stats-engine/measured-game/attachment.ts`).
 - **Why:** follows IMP-18's three rules with one test per source; comparing a date-only source with the game's US date is how IMP-18's "game day" reads under TRV-72, and the shortcut only spares the owner a « à vérifier » that can only end « établie ».
 - **Owner review:** no
 
@@ -239,7 +243,10 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 
 - **Affects:** IMP-29, BKT-09, CA-IMP-16
 - **Problem:** IMP-29 deletes events "whose public date falls within its period" — each type's retained period or the result's declared period — and does not say what happens to the coverage of the replaced imports.
-- **Ruling:** For each type T of the new import's retained coverage, with its retained period P, replacement deletes the player's historical events of type T brought by any earlier import, whatever its request, whose calendar date lies in P. Events of other types, events outside P and detected events are untouched. Coverage periods brought by earlier imports are kept, since coverage is a union; the new import's periods are added. The preview counts the deletions and, among them, the manually corrected events (IMP-29).
+- **Ruling:**
+  - For each type T of the new import's retained coverage, with its retained period P, replacement deletes the player's historical events of type T brought by any earlier import, whatever its request, whose calendar date lies in P. Events of other types, events outside P and detected events are untouched. Coverage periods brought by earlier imports are kept, since coverage is a union; the new import's periods are added. The preview counts the deletions and, among them, the manually corrected events (IMP-29).
+  - In a replacement, the saved events of the replaced scope are not candidates for a correspondence.
+  - Not in the code on `main`: BI-imports-duplicates (issue #193) builds it.
 - **Why:** coverage is per type, so the deletion follows each type's retained period.
 - **Owner review:** no
 
@@ -310,6 +317,8 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - Every accepted event of the result is checked against the live fingerprints as CL-DSN-06 rules: its player, its type after any merge or split attachment, and its day d — the date as recorded for a date without time, the calendar date of the instant in the owner's time zone (TRV-72) otherwise. It matches when a fingerprint equals the hash for one of the days from d − g to d + g, g being the window of CL-IMP-34 (2 days by default).
   - A matching event is a flagged event: it shows, beside it, the flag "matches an event you withdrew", with no other detail, and the choice "don't record — sensitive data". Nothing is preselected and nothing is declined automatically (ADR 0017). Declining increases the withdrawn-events counter (IMP-37, CL-DSN-04).
   - The save confirmation says how many flagged events will be recorded. Recording a flagged event erases the fingerprints it matches (CL-DSN-06).
+  - The withdrawal fingerprints are checked only for the events that the save would record and that have their type.
+  - Not in the code on `main`: BI-imports-duplicates (issue #193) builds it.
 - **Why:** follows ADR 0017 and file 13's ruling; the confirmation keeps a withdrawn sensitive fact from coming back unseen without asking a separate answer per event.
 - **Owner review:** yes — the save confirmation counts the recorded events that match a withdrawal, and recording one of them takes that withdrawal back.
 
@@ -387,9 +396,11 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Ruling:**
   - The checks of IMP-11 to IMP-14 run on the stored event and on the corrected event, against the player's career (CL-IMP-31). The correction is refused for a refusal or ignore reason of the corrected event that the stored event does not already have, by the same check on the same subject (the same field, the same source), with the import's message.
   - A value that the correction changes is checked like a new value: every problem of a changed type, which must be a validated type (IMP-32), of a changed public date, its time included, of a changed description, or of a source added or changed, is new.
-  - A relational or count check judges what the correction changed: a source published before the public date (`source_before_public_date`) is not new on a source left as it is when the stored event already has that problem for that source, and too many sources (`too_many_sources`) is not new when the correction adds no source.
+  - A relational or count check judges what the correction changed. A lead's refusal belongs to its source's position: a source published before the public date (`source_before_public_date`) is not new on a source left as it is when the stored event already has that problem for that source. `no_valid_source` and `too_many_sources` concern the sources as a whole: `no_valid_source` is not new when the stored event already has it and the correction leaves one source at least, and too many sources (`too_many_sources`) is not new when the correction holds no more sources than the stored event, so a swap at the same count passes.
+  - A correction that leaves no source is refused with `no_valid_source` whatever the stored event has (IMP-32).
+  - A stored source is recognized by its link, outlet, title and date, not by its position, and each stored source matches once, a copy being an added source.
   - Examples: a correction of the research confidence alone on an event of a withdrawn type passes; one that keeps a stored source of a domain disallowed since and changes the description passes; one that adds a source of a disallowed domain is refused with the import's message; one that changes the type to a withdrawn one is refused; one that changes the public date to another day still before the player's first NBA game is refused.
-  - Not in the code on `main`: `correctHistorical` (`src/lib/imports/historical-edit.ts`) judges the whole corrected event; F-followups-imports-2 builds this reading.
+  - The code is `checkEventParts` (`src/lib/ai-exchange/research-result/check-event-parts.ts`), which gives the problems of each part of an event, and `correctionCauses` (`src/lib/imports/correction-causes.ts`), which keeps those that the correction brings.
 - **Why:** IMP-32 judges the modification, not the event, and says that the date checks apply when the owner changes the public date; judged on the whole event, a correction of one field would be refused for a problem it did not make, and the owner could only delete the event.
 - **Owner review:** no
 
