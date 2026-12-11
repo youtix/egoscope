@@ -101,9 +101,13 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
       .returning({ id: backups.id });
     return row?.id;
   };
-  const insertFailed = async (at: EpochMs, cause: 'upload_failed' | 'verification_failed') => {
+  const insertFailed = async (
+    at: EpochMs,
+    cause: 'storage_unreachable' | 'upload_failed' | 'verification_failed',
+    kind: BackupKind = 'weekly',
+  ) => {
     await db.insert(backups).values({
-      kind: 'weekly',
+      kind,
       status: 'failed',
       startedAt: new Date(at),
       finishedAt: new Date(at),
@@ -379,6 +383,37 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
       backupName('manual', AT),
       backupName('weekly', daysBefore(2)),
     ]);
+  });
+
+  it('[TRV-50] [CL-TRV-04] keeps and counts a complete file that a failed attempt names, unless that attempt uploaded it and failed its verification', async () => {
+    // The verification listing failed after a stored upload: the file is complete.
+    const unlisted = daysBefore(3);
+    // A second manual run of the same second found the name taken by a stored backup.
+    const taken = daysBefore(2);
+    // The listing showed the attempt's own upload short, and its removal could not list.
+    const unverified = daysBefore(1);
+    await upload('weekly', unlisted);
+    await upload('manual', taken);
+    await upload('weekly', unverified);
+    await insertFailed(unlisted, 'storage_unreachable');
+    await insertDone(taken, { kind: 'manual', objectName: backupName('manual', taken) });
+    await insertFailed(taken, 'upload_failed', 'manual');
+    await insertFailed(unverified, 'verification_failed');
+
+    const rotation = await rotate();
+
+    expect(rotation).toStrictEqual({ aligned: 1, deleted: 0, inDoubt: false });
+    expect(await fileNames()).toStrictEqual([
+      backupName('weekly', unlisted),
+      backupName('manual', taken),
+    ]);
+    expect(await storedBackups(db)).toMatchObject({
+      inDoubt: false,
+      backups: [
+        { kind: 'manual', startedAt: taken },
+        { kind: 'weekly', startedAt: unlisted },
+      ],
+    });
   });
 
   it('[CL-TRV-04] [CL-DSN-07] marks in doubt the stored backups beyond the count when it cannot list, and opens backup_failed', async () => {

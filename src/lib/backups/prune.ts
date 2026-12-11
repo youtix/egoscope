@@ -257,29 +257,41 @@ async function settle(
 }
 
 /**
- * Deletes the half-created files that failed attempts left behind (TRV-50, CL-TRV-04):
- * each incomplete file named as the backup of an attempt that the register holds as
- * failed, whatever its deletion answers, the next rotation trying again. An attempt in
- * progress has no row yet, so its upload is left alone.
+ * Deletes what failed attempts left behind (TRV-50, CL-TRV-04), whatever each deletion
+ * answers, the next rotation trying again: each incomplete file named as the backup of
+ * a failed attempt, and each file, complete or not, of an attempt that failed its
+ * verification, which uploaded that file itself. A complete file that another failed
+ * attempt names is kept: a listing that failed after a stored upload, or a name taken by
+ * a stored backup of the same second. An attempt in progress has no row yet, so its
+ * upload is left alone. Returns the listing without the files it meant to delete, so
+ * that none of them counts as a backup.
  */
 async function removeAbandoned(
   db: Database,
   files: readonly StoredFile[],
   access: StorageAccess,
-): Promise<void> {
-  const halves = files.flatMap((file) => (file.complete ? [] : (backupOf(file) ?? [])));
+): Promise<readonly StoredFile[]> {
   const failed = await db
-    .select({ kind: backups.kind, startedAt: backups.startedAt })
+    .select({ kind: backups.kind, startedAt: backups.startedAt, cause: backups.failureCause })
     .from(backups)
     .where(eq(backups.status, 'failed'));
-  const names = new Set(
-    failed.map((row) => backupName(row.kind, toEpochMs(row.startedAt.getTime()))),
+  const attempts = failed.map((row) => ({
+    name: backupName(row.kind, toEpochMs(row.startedAt.getTime())),
+    cause: row.cause,
+  }));
+  const named = new Set(attempts.map((attempt) => attempt.name));
+  const unverified = new Set(
+    attempts
+      .filter((attempt) => attempt.cause === 'verification_failed')
+      .map((attempt) => attempt.name),
   );
-  for (const file of halves) {
-    if (names.has(file.name)) {
-      await callStorage(db, async () => access.storage.delete(file.id, access.context));
-    }
+  const abandoned = files.filter((file) =>
+    file.complete ? unverified.has(file.name) : named.has(file.name),
+  );
+  for (const file of abandoned) {
+    await callStorage(db, async () => access.storage.delete(file.id, access.context));
   }
+  return files.filter((file) => !abandoned.includes(file));
 }
 
 /** Deletes each file of `beyond`, then confirms which are gone, by their names; none when the new listing fails. */
@@ -311,8 +323,8 @@ async function deleteBeyond(
  * new listing and by its address. A failed or unverified deletion, or a listing that
  * fails, which marks the stored backups beyond the count, leaves the backup in the
  * register as stored, the register in doubt, and opens "backup failed" with the cause
- * `verification_failed`; a rotation that leaves no doubt closes it (CL-DSN-07). It also
- * deletes the half-created files of failed attempts that their own removal missed.
+ * `verification_failed`; a rotation that leaves no doubt closes it (CL-DSN-07). It first
+ * deletes what failed attempts left behind and their own removal missed, none of it counted.
  */
 export async function pruneBackups(db: Database, request: RotationRequest): Promise<Rotation> {
   const kept = await getParam(db, 'backups.kept');
@@ -324,8 +336,7 @@ export async function pruneBackups(db: Database, request: RotationRequest): Prom
     });
     return { aligned: 0, deleted: 0, inDoubt: await isInDoubt(db) };
   }
-  await removeAbandoned(db, listing.value, request);
-  const listed = listedBackups(listing.value);
+  const listed = listedBackups(await removeAbandoned(db, listing.value, request));
   const aligned = await db.transaction(async (tx) => align(tx, listed, kept));
   const beyond = listed.slice(kept);
   const gone = await deleteBeyond(db, beyond, request);
