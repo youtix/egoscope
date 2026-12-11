@@ -35,6 +35,8 @@ import { get } from './sheet-detail';
 import type { Database } from '@/lib/db';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 12, 0));
+// The game-tracking run that logs a change, an hour after the closure that recorded the outcome.
+const RUN_AT = toEpochMs(Date.UTC(2026, 10, 20, 13, 0));
 // A measured case showing a final gap of 0.5 above a final baseline of 12.4 with a
 // deviation of 3.1, as `insertSheetOutcome` stores it, with the category confirmed.
 const MEASURED = {
@@ -193,14 +195,16 @@ describe('the later changes of the outcomes', { timeout: DATABASE_TEST_TIMEOUT_M
       await changesOf(sheetId),
     ]).toMatchObject([{ normalizedGap: 0.75 }, []]);
 
+    const restoreClock = installFakeClock(fixedClock(RUN_AT));
     await recordOutcomeChange(db);
+    restoreClock();
 
     const [entry] = await db
       .select()
       .from(alertSheetUpdates)
       .where(eq(alertSheetUpdates.kind, 'outcome_value_changed'))
       .orderBy(asc(alertSheetUpdates.id));
-    expect([entry?.playerEventId, entry?.occurredAt]).toStrictEqual([eventId, new Date(AT)]);
+    expect([entry?.playerEventId, entry?.occurredAt]).toStrictEqual([eventId, new Date(RUN_AT)]);
     expect(await changesOf(sheetId)).toStrictEqual([
       [eventId, GAP_WAS],
       [eventId, BASELINE_WAS],

@@ -27,6 +27,7 @@ import {
   insertProfile,
   insertSheetCaveat,
   insertSheetEvent,
+  insertSheetOutcome,
   insertSheetSection,
   insertTrackedCase,
 } from '@/lib/testing';
@@ -364,6 +365,70 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(await everything()).toStrictEqual(before);
   });
 
+  it('[ALE-26] [ALE-27] closes a reopened sheet whose events already have outcomes, recording only those it lacks, with no second snapshot or entry', async () => {
+    await insertProfile(db, { playerId });
+    // Two cases of two events each; the first event of the first case and the second of the
+    // second kept the outcomes of an earlier closure, before a cancellation and a reopening.
+    const [first, second] = [await caseAt(0), await caseAt(1)];
+    const eventIds = [
+      await eventOn(first),
+      await eventOn(first),
+      await eventOn(second),
+      await eventOn(second),
+    ];
+    const sheetId = await sheetOf(eventIds);
+    const sheetEvents = await db
+      .select({ id: alertSheetEvents.id })
+      .from(alertSheetEvents)
+      .orderBy(asc(alertSheetEvents.playerEventId));
+    const earlier = { recordedAt: after(game(1).start, 2), shownGap: 0.25 };
+    for (const index of [0, 3]) {
+      const sheetEventId = sheetEvents[index]?.id ?? 0;
+      await insertSheetOutcome(db, { sheetEventId, overrides: earlier });
+    }
+    const before = await everything();
+
+    const result = await close(db, sheetId);
+
+    const closed = await everything();
+    const entries = await entriesOf(sheetId);
+    const sheetEventIds = sheetEvents.map(({ id }) => id);
+    // The event of each outcome, by its identifier.
+    const eventOf = new Map(
+      closed.outcomes.map((row) => [
+        row.id,
+        eventIds[sheetEventIds.indexOf(row.alertSheetEventId)],
+      ]),
+    );
+    expect({
+      result,
+      kept: closed.outcomes.slice(0, 2),
+      outcomes: closed.outcomes.map((row) => [eventOf.get(row.id), row.recordedAt, row.shownGap]),
+      snapshotOwners: closed.snapshots.map((row) => eventOf.get(row.alertSheetOutcomeId ?? 0)),
+      entries: entries.map(({ kind, playerEventId, occurredAt }) => [
+        kind,
+        playerEventId,
+        occurredAt,
+      ]),
+    }).toStrictEqual({
+      result: { ok: true, value: 'closed' },
+      kept: before.outcomes,
+      outcomes: [
+        [eventIds[0], earlier.recordedAt, 0.25],
+        [eventIds[3], earlier.recordedAt, 0.25],
+        [eventIds[1], new Date(AT), 0.5],
+        [eventIds[2], new Date(AT), 0.5],
+      ],
+      snapshotOwners: [eventIds[2]],
+      entries: [
+        ['outcome_recorded', eventIds[0], earlier.recordedAt.getTime()],
+        ['outcome_recorded', eventIds[3], earlier.recordedAt.getTime()],
+        ['outcome_recorded', eventIds[2], AT],
+        ['status_changed', null, AT],
+      ],
+    });
+  });
+
   it('[CL-ALE-04] [ALE-24] marks late, against its measured game, a sheet whose profile values entered after that game started, and writes the late caveat after the freeze', async () => {
     const eventId = await eventOn(await caseAt(0));
     const sheetId = await sheetOf([eventId], {
@@ -402,16 +467,25 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(lateCaveat?.computedAt).toStrictEqual(new Date(AT));
   });
 
-  it('[CL-ALE-04] [ALE-24] lifts the mark of a sheet produced before its measured game, read from the first event whose case has one, and removes the late caveat', async () => {
+  it('[CL-ALE-04] [ALE-24] lifts the mark of a sheet produced before its measured game, read from the first event of the initial section whose case has one, and removes the late caveat after the freeze', async () => {
+    // The earliest event, in a later section, measured at a game that started before the sheet, never counts.
+    const ofLaterSection = await eventOn(await caseAt(0));
     const gameless = await eventOn(await caseAt(null, NOT_MEASURABLE));
     const measured = await eventOn(await caseAt(LATER));
     // A later event's case, measured at a game that started before the sheet, never counts.
     const later = await eventOn(await caseAt(0));
-    // Produced after its expected game started, the sheet was late until its measured game is known.
+    // Produced after its expected game started, the sheet was late until its measured game
+    // is known; its other caveats froze at that start.
     const sheetId = await sheetOf([later, gameless, measured], {
       producedAt: after(game(0).start, 1),
       isLate: true,
+      caveatsFrozenAt: after(game(0).start, 0),
     });
+    const section = await insertSheetSection(db, {
+      alertSheetId: sheetId,
+      overrides: { kind: 'later_event' },
+    });
+    await insertSheetEvent(db, { sectionId: section.id, playerEventId: ofLaterSection });
     await insertExpectedGame(db, { alertSheetId: sheetId, gameId: game(0).id });
     await insertSheetCaveat(db, { alertSheetId: sheetId, overrides: { kind: 'late_sheet' } });
     await insertSheetCaveat(db, { alertSheetId: sheetId });

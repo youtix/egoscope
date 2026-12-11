@@ -43,13 +43,16 @@ type Closure = Readonly<{ tx: Transaction; sheet: AlertSheetRow; at: Date }>;
 
 /**
  * The events of a sheet as its closure reads them (ALE-26, ALE-27): each sheet event with
- * its event, whether it is dismissed, its current case's status and the scheduled start of
- * that case's measured game, and the live values its outcome would show.
+ * the kind of its section, its event, whether it is dismissed, its current case's status
+ * and the scheduled start of that case's measured game, the live values its outcome would
+ * show, and the outcome it already has, null without one.
  */
 async function closingEventsOf(tx: Transaction, sheetId: number) {
   const rows = await tx
     .select({
       sheetEventId: alertSheetEvents.id,
+      sectionKind: alertSheetSections.kind,
+      outcomeId: alertSheetOutcomes.id,
       eventId: events.id,
       caseId: events.caseId,
       playerId: events.playerId,
@@ -62,6 +65,7 @@ async function closingEventsOf(tx: Transaction, sheetId: number) {
     .from(alertSheetEvents)
     .innerJoin(alertSheetSections, eq(alertSheetSections.id, alertSheetEvents.alertSheetSectionId))
     .innerJoin(events, eq(events.id, alertSheetEvents.playerEventId))
+    .leftJoin(alertSheetOutcomes, eq(alertSheetOutcomes.alertSheetEventId, alertSheetEvents.id))
     .leftJoin(cases, eq(cases.id, events.caseId))
     .leftJoin(trackedCases, eq(trackedCases.caseId, events.caseId))
     .leftJoin(games, eq(games.id, cases.measuredGameId))
@@ -115,9 +119,12 @@ function profileSnapshotOf(outcomeId: number, profile: ProfileDetail) {
 }
 
 /**
- * Records the outcome of each non-dismissed event (ALE-27, CL-ALE-12): the values it shows
- * of its current case, then, for the outcome the sheet shows for each case, the profile
- * after that case and the entry that records it, naming its event.
+ * Records the outcome of each non-dismissed event that has none yet (ALE-27, CL-ALE-12):
+ * the values it shows of its current case, then, for the outcome the sheet shows for each
+ * case, the profile after that case and the entry that records it, naming its event. An
+ * outcome recorded at an earlier closure, which a sheet canceled then reopened keeps
+ * (CL-ALE-06, CL-ALE-14), stays as it is, its profile after the case frozen: it gets no
+ * second row, snapshot or entry.
  */
 async function recordOutcomes(
   { tx, sheet, at }: Closure,
@@ -128,8 +135,9 @@ async function recordOutcomes(
     recordedAt: at,
     ...shownValuesOf(row),
   });
-  const shown = oncePerCase(live);
-  const others = live.filter((row) => !shown.includes(row));
+  const missing = live.filter((row) => row.outcomeId === null);
+  const shown = oncePerCase(live).filter((row) => missing.includes(row));
+  const others = missing.filter((row) => !shown.includes(row));
   if (others.length > 0) {
     await tx.insert(alertSheetOutcomes).values(others.map((row) => outcomeOf(row)));
   }
@@ -156,10 +164,10 @@ async function recordOutcomes(
 }
 
 /**
- * The late mark recomputed against the measured game, that of the first case the sheet
- * shows with one, by the order of their events' identifiers, or the expected game while
- * none has (ALE-24, CL-ALE-04); when it
- * changes, its entry, and the `late_sheet` caveat written or removed with its own entry,
+ * The late mark recomputed against the measured game, that of the first case of the
+ * initial section with one, by the order of their events' identifiers, since the mark
+ * follows the initial section alone (§2.2 and §2.4 of the alert sheets' data model), or
+ * the expected game while none has (ALE-24, CL-ALE-04); when it changes, its entry, and the `late_sheet` caveat written or removed with its own entry,
  * after the freeze of the other caveats too (§2.4 of the alert sheets' data model).
  */
 async function recomputeLateMark(
@@ -167,7 +175,9 @@ async function recomputeLateMark(
   live: readonly ClosingEvent[],
 ): Promise<Readonly<{ isLate: boolean; entries: readonly NewAlertSheetUpdateRow[] }>> {
   const measuredStartAt =
-    oncePerCase(live).find((row) => row.measuredGameStartAt !== null)?.measuredGameStartAt ?? null;
+    oncePerCase(live.filter((row) => row.sectionKind === 'initial')).find(
+      (row) => row.measuredGameStartAt !== null,
+    )?.measuredGameStartAt ?? null;
   const isLate = isLateSheet({
     producedAt: instant(sheet.producedAt),
     profileValuesEnteredAt: instantOrNull(sheet.profileValuesEnteredAt),
@@ -217,12 +227,13 @@ async function writeClosure(closure: Closure, live: readonly ClosingEvent[]): Pr
 /**
  * Closes the open sheet `sheetId` once every non-dismissed event's case is measured,
  * excluded or not measurable (ALE-26, ALE-27, CL-ALE-04, CL-ALE-12), in one transaction:
- * the outcome of each non-dismissed event, storing the gap, the baseline and the category
- * its event's current case shows; for the outcome the sheet shows for each case, that of
- * the earliest-recorded of the events sharing it, the profile after the case in its
- * default view, frozen, and the `outcome_recorded` entry naming its event; the
+ * the outcome of each non-dismissed event that has none yet, storing the gap, the baseline
+ * and the category its event's current case shows; for the outcome the sheet shows for
+ * each case, that of the earliest-recorded of the events sharing it, the profile after the
+ * case in its default view, frozen, and the `outcome_recorded` entry naming its event; the
  * `status_changed` entry; and the late mark recomputed against the measured game, with
- * the `late_sheet` caveat that follows it. The profile after the case (ALE-27, "after
+ * the `late_sheet` caveat that follows it. An outcome recorded at an earlier closure of a
+ * sheet canceled then reopened stays as it is. The profile after the case (ALE-27, "after
  * the case is integrated") is the profile as stored at the call, never recalculated here:
  * a caller closes a sheet only after the recalculation that counted the case. A sheet
  * with a case still awaiting its game, an event without a case included, stays open, and
