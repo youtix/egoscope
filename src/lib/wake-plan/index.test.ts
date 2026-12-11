@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { PLAN_KEY } from './plan';
+
 import type { WakeProbe } from './plan';
 import type { EpochMs } from '@/lib/time';
 
@@ -149,9 +151,17 @@ type Units = Readonly<{ reads: Entries; writes: Entries }>;
 /** The units that `units` gives, by entry and in all. */
 const byEntry = (units: (key?: string) => number): Entries => ({
   ticks: units('tick:last'),
-  plan: units('wake:plan'),
+  plan: units(PLAN_KEY),
   counters: units('wake:counters'),
   total: units(),
+});
+
+/** Applies a function to each entry's count and to the total. */
+const mapEntries = (entries: Entries, operation: (count: number) => number): Entries => ({
+  ticks: operation(entries.ticks),
+  plan: operation(entries.plan),
+  counters: operation(entries.counters),
+  total: operation(entries.total),
 });
 
 /** Combines two sets of units entry by entry, as `total` is the sum of the three entries. */
@@ -168,8 +178,8 @@ const combine = (
 
 /** A set of units, `times` over. */
 const scaled = (units: Units, times: number): Units => ({
-  reads: combine(units.reads, units.reads, (first) => first * times),
-  writes: combine(units.writes, units.writes, (first) => first * times),
+  reads: mapEntries(units.reads, (count) => count * times),
+  writes: mapEntries(units.writes, (count) => count * times),
 });
 
 const sum = (left: Units, right: Units): Units => ({

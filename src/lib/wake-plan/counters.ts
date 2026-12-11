@@ -8,8 +8,24 @@ import { LONG_TTL_SECONDS, MINUTE_MS, storedInstant } from './stored-values';
 import type { CacheFailure, CacheWrite } from '@/lib/runtime-cache';
 import type { EpochMs } from '@/lib/time';
 
-const ATTEMPT_KINDS = ['refused_trigger', 'private', 'group', 'channel'] as const;
-const PROBE_SERVICES = ['statsSource', 'telegram'] as const;
+// `encodeSeries` stores each tag as the one digit of its index in its list: an eleventh entry
+// would write two digits, the stored entry would fail its length check when read, and the
+// counts of a whole stream of refused calls would be lost with no error. The type check
+// refuses a list longer than this.
+type MaxTagsPerList = 10;
+
+type TupleOf<Length extends number, Built extends unknown[] = []> = Built['length'] extends Length
+  ? Built
+  : TupleOf<Length, [...Built, unknown]>;
+type TupleOfAtMost<Length extends number> = Readonly<Partial<TupleOf<Length>>>;
+
+const ATTEMPT_KINDS = [
+  'refused_trigger',
+  'private',
+  'group',
+  'channel',
+] as const satisfies TupleOfAtMost<MaxTagsPerList>;
+const PROBE_SERVICES = ['statsSource', 'telegram'] as const satisfies TupleOfAtMost<MaxTagsPerList>;
 
 /**
  * An attempt counted without the database: a refused tick, or a stranger's Telegram
