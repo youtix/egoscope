@@ -22,9 +22,10 @@ export type {
 export { seedCandidateTypes } from './seed';
 
 // proposals.ts
-export { createProposal, editProposal } from './proposals';
+export { coverageThresholdBounds, createProposal, editProposal } from './proposals';
 export type {
   CoverageThreshold,
+  CoverageThresholdBounds,
   DocumentationDifficulty,
   InvalidProposalFields,
   ProposalEdit,
@@ -36,7 +37,12 @@ export type {
 } from './proposals';
 
 // validate.ts
-export { checklistFor, recordProposedSupplements, validate } from './validate';
+export {
+  checklistFor,
+  missingSheetElements,
+  recordProposedSupplements,
+  validate,
+} from './validate';
 export type {
   ChecklistPoint,
   SheetElement,
@@ -162,6 +168,7 @@ export {
 } from './type-detail';
 export type {
   EventToReview,
+  IllustrationSource,
   SheetChangeContent,
   SheetHistoryEntry,
   StatusTransition,

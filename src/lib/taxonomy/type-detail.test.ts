@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   createTestDatabase,
   eventTypeStatusChanges,
+  typeIllustrationSources,
   typeOccurrences,
   typeSheetChanges,
   typeSheetVersions,
@@ -17,9 +18,10 @@ import {
   insertRequest,
   MEDIA_STORM,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { sheetContent } from './queries';
+import { requalifyEvent } from './review-events';
 import {
   broadeningVersions,
   eventsToReview,
@@ -29,12 +31,57 @@ import {
 } from './type-detail';
 
 import type { Database } from '@/lib/db';
+import type { DateOrInstant } from '@/lib/events';
 import type { EventTypeRow } from '@/lib/testing';
 
 const START = toEpochMs(Date.UTC(2026, 10, 25, 9, 0));
 const HOUR = 3_600_000;
 const hourOf = (n: number) => new Date(START + n * HOUR);
 const NARROWED = 'Three outlets or more write about the player within one day.';
+const HISTORICAL_DESCRIPTION = 'Fined after a public argument with the referee.';
+const DISTRIBUTED_DESCRIPTION = 'Left the bench after a dispute with the coach.';
+// The version of an event that a save moved twice.
+const MOVED_ROW_VERSION = 3;
+
+/** The proposal that the illustration sources belong to. */
+const proposeTattooReveal = async (db: Database) =>
+  insertEventType(db, { id: 'tattoo-reveal', name: 'Tattoo reveal', status: 'proposed' });
+
+/** The row of the source at `position` of the proposal, with its outlet and title. */
+const storedSource = (position: number, url: string) => ({
+  eventTypeId: 'tattoo-reveal',
+  position,
+  url,
+  outlet: 'Courtside Daily',
+  title: `Article ${String(position)}`,
+  publicationDateOn: '2026-11-20',
+});
+
+/** The source as the page shows it, with its `publicationDate`. */
+const shownSource = (position: number, url: string, publicationDate: DateOrInstant) => ({
+  url,
+  outlet: 'Courtside Daily',
+  title: `Article ${String(position)}`,
+  publicationDate,
+});
+
+// A publication date without a time, and one with it.
+const PUBLISHED_ON = toIsoDate('2026-11-20');
+const DATED: DateOrInstant = { on: PUBLISHED_ON, at: null };
+
+/**
+ * Records every statement that `db` sends from now on, as the query logger of its session
+ * receives them.
+ */
+function recordStatements(db: Database, statements: string[]): void {
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string) => {
+        statements.push(query);
+      },
+    },
+  });
+}
 
 /** A later version of the sheet of `typeId`, broadening or narrowing it (TAX-24). */
 const changed = (typeId: string, versionNumber: number, isBroadening: boolean) => ({
@@ -111,7 +158,61 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           { at: toEpochMs(hourOf(3).getTime()), from: 'proposed', to: 'rejected' },
         ],
         occurrenceCount: 0,
+        illustrationSources: [],
       });
+    });
+
+    it('[TAX-03] [CL-TAX-16] gives a proposal its sources by position then identity, a time with its offset, an absent outlet and title as null', async () => {
+      await proposeTattooReveal(db);
+      await db.insert(typeIllustrationSources).values([
+        {
+          ...storedSource(2, 'https://press.example/second'),
+          publicationAt: hourOf(5),
+          publicationOffsetMinutes: -300,
+        },
+        storedSource(1, 'https://press.example/first-b'),
+        { ...storedSource(3, 'https://press.example/third'), outlet: null, title: null },
+        storedSource(1, 'https://press.example/first-a'),
+      ]);
+      const timed: DateOrInstant = {
+        on: PUBLISHED_ON,
+        at: toEpochMs(hourOf(5).getTime()),
+        offsetMinutes: -300,
+      };
+
+      const detail = await getType(db, 'tattoo-reveal');
+
+      expect(detail?.illustrationSources).toStrictEqual([
+        shownSource(1, 'https://press.example/first-b', DATED),
+        shownSource(1, 'https://press.example/first-a', DATED),
+        shownSource(2, 'https://press.example/second', timed),
+        { ...shownSource(3, 'https://press.example/third', DATED), outlet: null, title: null },
+      ]);
+    });
+
+    it('[TAX-03] [CL-TAX-16] gives no source to a type that is not a proposal, whatever rows it holds', async () => {
+      await db
+        .insert(typeIllustrationSources)
+        .values({ ...storedSource(1, 'https://press.example/stale'), eventTypeId: MEDIA_STORM });
+
+      expect(await getType(db, MEDIA_STORM)).toMatchObject({
+        status: 'validated',
+        illustrationSources: [],
+      });
+    });
+
+    it('[TAX-03] reads the sources of a proposal in one more statement than the page of a validated type', async () => {
+      await proposeTattooReveal(db);
+      const proposal: string[] = [];
+      const validated: string[] = [];
+
+      recordStatements(db, proposal);
+      await getType(db, 'tattoo-reveal');
+      recordStatements(db, validated);
+      await getType(db, MEDIA_STORM);
+
+      expect(proposal).toHaveLength(validated.length + 1);
+      expect(proposal.at(-1)).toMatch(/from "type_illustration_sources"/);
     });
 
     it('[TAX-18] counts the occurrences of the type, its originating one and those of other types not counted', async () => {
@@ -307,7 +408,7 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   describe('eventsToReview', () => {
-    it('[TAX-25] [TAX-29] lists the events to requalify or distribute with their player, reference date and version', async () => {
+    it('[TAX-25] [TAX-29] lists the events to requalify or distribute with their player, reference date, description, row version and sheet version', async () => {
       const player = await insertPlayer(db);
       await insertEventType(db, {
         id: 'coaching-change',
@@ -320,7 +421,11 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const historical = await insertHistoricalEvent(db, {
         playerId: player.id,
         originImportId: imported.id,
-        overrides: { typeLinkMark: 'to_requalify' },
+        overrides: {
+          typeLinkMark: 'to_requalify',
+          description: HISTORICAL_DESCRIPTION,
+          rowVersion: MOVED_ROW_VERSION,
+        },
       });
       const toDistribute = await insertDetectedEvent(db, {
         playerId: player.id,
@@ -328,6 +433,7 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           eventTypeId: 'coaching-change',
           sheetEventTypeId: 'coaching-change',
           typeLinkMark: 'to_distribute',
+          description: DISTRIBUTED_DESCRIPTION,
         },
       });
       await insertDetectedEvent(db, { playerId: player.id });
@@ -339,6 +445,8 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         player: playerRef,
         referenceDateOn: null,
         referenceAt: START,
+        description: DISTRIBUTED_DESCRIPTION,
+        rowVersion: 1,
         version: { typeId: 'coaching-change', versionNumber: 1 },
       };
 
@@ -351,11 +459,33 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           player: playerRef,
           referenceDateOn: '2024-11-20',
           referenceAt: null,
+          description: HISTORICAL_DESCRIPTION,
+          rowVersion: MOVED_ROW_VERSION,
           version: { typeId: MEDIA_STORM, versionNumber: 1 },
         },
       ]);
       expect(await eventsToReview(db, 'coaching-change')).toStrictEqual([distributed]);
       expect(await eventsToReview(db, 'birthday')).toStrictEqual([]);
+    });
+
+    it('[TAX-25] [CL-IHM-18] gives the row version that the requalification takes as the version shown', async () => {
+      const { id: playerId } = await insertPlayer(db);
+      const event = await insertDetectedEvent(db, {
+        playerId,
+        overrides: { typeLinkMark: 'to_requalify', rowVersion: MOVED_ROW_VERSION },
+      });
+      const [shown] = await eventsToReview(db);
+      const settle = async (expectedVersion: number) =>
+        db.transaction(async (tx) =>
+          requalifyEvent(tx, event.id, { expectedVersion, choice: { kind: 'conforms' } }),
+        );
+
+      expect(shown?.rowVersion).toBe(MOVED_ROW_VERSION);
+      expect(await settle(MOVED_ROW_VERSION - 1)).toMatchObject({
+        ok: false,
+        error: { kind: 'changed_elsewhere' },
+      });
+      expect(await settle(shown?.rowVersion ?? 0)).toMatchObject({ ok: true });
     });
   });
 });

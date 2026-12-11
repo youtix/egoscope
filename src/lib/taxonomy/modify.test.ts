@@ -8,6 +8,7 @@ import {
   events,
   eventTypes,
   journalEntries,
+  parameterOverrides,
   typeSheetChanges,
   typeSheetVersions,
 } from '@/lib/db';
@@ -35,6 +36,9 @@ const PLAYER = leaguePlayerId('p01');
 const OTHER_TYPE = 'locker-room-feud';
 const FIRST_VERSION = 1;
 const PROPERTY_RUNS = 25;
+// The default of `events.maxDescriptionLength`, and the shorter maximum that a test sets.
+const MAX_LENGTH = 200;
+const SHORT_MAX = 80;
 
 // The media storm as the factory validates it, in version 1.
 const STORM_SHEET = {
@@ -51,6 +55,17 @@ const STORM_SHEET = {
   coverageThresholdOutlets: null,
   coverageThresholdDays: null,
 } as const satisfies SheetContent;
+
+// The media storm as its edit screen shows it, whole.
+const STORED_SHEET: ModifiedSheet = {
+  name: STORM_SHEET.name,
+  definition: STORM_SHEET.definition,
+  inclusionCriteria: STORM_SHEET.inclusionCriteria,
+  exclusionCriteria: STORM_SHEET.exclusionCriteria,
+  datingRule: STORM_SHEET.datingRule,
+  genericExample: STORM_SHEET.genericExample,
+  documentationDifficulty: STORM_SHEET.documentationDifficulty,
+};
 
 // The media storm edited: its name and example reworded, its criterion narrowed.
 const EDITED = {
@@ -89,6 +104,12 @@ const FORMAL_FIELDS = fc.record({
 
 // An event's links as a save that marks nothing leaves them.
 const UNMARKED = { typeLinkMark: null, sheetVersionNumber: FIRST_VERSION, rowVersion: 1 } as const;
+
+/** A modification refused for its reason alone, with the breaches it names. */
+const reasonRefused = (breaches: readonly object[]) => ({
+  ok: false,
+  error: { kind: 'invalid_fields', fields: { reason: breaches } },
+});
 
 const NARROWS: Qualification = { kind: 'substantive', scope: 'narrows' };
 
@@ -372,16 +393,22 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     expect(await typeOf(BIRTHDAY)).toMatchObject({ calendarDerivation: 'birthday' });
   });
 
-  it('[TAX-21] [CL-IHM-18] refuses a stale row version with the type as it stands, and writes nothing', async () => {
+  it('[TAX-21] [CL-IHM-18] refuses a stale row version with the type as it stands, before it judges any field, and writes nothing', async () => {
     const event = await eventOf(MEDIA_STORM);
     const current = await typeOf(MEDIA_STORM);
+    // A substantive change, a blank reason with an emptied definition, and the sheet as stored.
+    const changes = [
+      { qualification: NARROWS },
+      { sheet: { ...EDITED, definition: ' ' }, reason: ' ' },
+      { sheet: STORED_SHEET, reason: 'A clearer sheet.' },
+    ];
 
-    const saved = await save(MEDIA_STORM, { qualification: NARROWS, expectedVersion: 7 });
-
-    expect(saved).toStrictEqual({
-      ok: false,
-      error: { kind: 'changed_elsewhere', current },
-    });
+    for (const change of changes) {
+      expect(await save(MEDIA_STORM, { ...change, expectedVersion: 7 })).toStrictEqual({
+        ok: false,
+        error: { kind: 'changed_elsewhere', current },
+      });
+    }
     expect(await typeOf(MEDIA_STORM)).toStrictEqual(current);
     expect(await writtenFor(MEDIA_STORM, [event.id])).toStrictEqual({
       versions: [FIRST_VERSION],
@@ -437,10 +464,51 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     expect(await historyOf(MEDIA_STORM)).toStrictEqual([]);
   });
 
-  it('[TAX-21] refuses a sheet that empties its criteria or its dating rule, field by field', async () => {
+  it('[TAX-21] [DSN-10] [DSN-20] saves a reason at the limit, counted in code points and trimmed, and one with an apostrophe', async () => {
+    // Two code points that take four UTF-16 units: the reason is counted by code points.
+    const longest = '🏀👟'.repeat(MAX_LENGTH / 2);
+    const apostrophe = "The owner's clearer sheet.";
+
+    await save(MEDIA_STORM, { reason: `  ${longest}\n` });
+    await save(MEDIA_STORM, { reason: apostrophe, expectedVersion: 2 });
+
+    expect(await historyOf(MEDIA_STORM)).toMatchObject([
+      { reason: longest },
+      { reason: apostrophe },
+    ]);
+  });
+
+  it('[TAX-21] [DSN-10] [DSN-20] [DSN-21] refuses a reason past the limit that events.maxDescriptionLength sets or with a quotation mark, with its breaches, and writes nothing', async () => {
+    const tooLong = [{ kind: 'too_long', length: MAX_LENGTH + 1, maxLength: MAX_LENGTH }];
+
+    expect(await save(MEDIA_STORM, { reason: 'r'.repeat(MAX_LENGTH + 1) })).toStrictEqual(
+      reasonRefused(tooLong),
+    );
+    for (const mark of ['"', '“']) {
+      const breaches = [{ kind: 'quotation_mark', character: mark }];
+      expect(await save(MEDIA_STORM, { reason: `A ${mark}clearer sheet.` })).toStrictEqual(
+        reasonRefused(breaches),
+      );
+    }
+    expect(await historyOf(MEDIA_STORM)).toStrictEqual([]);
+
+    // The limit is the parameter, not a constant of the module.
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'events.maxDescriptionLength', value: SHORT_MAX });
+    const shortTooLong = { kind: 'too_long', length: SHORT_MAX + 1, maxLength: SHORT_MAX };
+    expect(await save(MEDIA_STORM, { reason: 'r'.repeat(SHORT_MAX + 1) })).toStrictEqual(
+      reasonRefused([shortTooLong]),
+    );
+  });
+
+  it('[TAX-21] [CL-DET-18] refuses a sheet that empties its criteria or its dating rule, or keeps the mention "text not kept" as its name or definition, field by field', async () => {
     const before = await typeOf(MEDIA_STORM);
     const emptiedRest: ModifiedSheet = {
       ...EDITED,
+      // The mention that detection stores for a text it did not keep is no name nor definition.
+      name: '  text not kept ',
+      definition: 'text not kept',
       inclusionCriteria: ' ',
       exclusionCriteria: '',
       datingRule: '  ',
@@ -453,6 +521,8 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
       error: {
         kind: 'invalid_fields',
         fields: {
+          name: 'required',
+          definition: 'required',
           inclusionCriteria: 'required',
           exclusionCriteria: 'required',
           datingRule: 'required',
@@ -465,16 +535,6 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
 });
 
 describe('defaultQualification', () => {
-  const unchanged: ModifiedSheet = {
-    name: STORM_SHEET.name,
-    definition: STORM_SHEET.definition,
-    inclusionCriteria: STORM_SHEET.inclusionCriteria,
-    exclusionCriteria: STORM_SHEET.exclusionCriteria,
-    datingRule: STORM_SHEET.datingRule,
-    genericExample: STORM_SHEET.genericExample,
-    documentationDifficulty: STORM_SHEET.documentationDifficulty,
-  };
-
   it.each([
     { field: 'definition', after: { definition: 'Coverage of one player by every outlet.' } },
     { field: 'an inclusion criterion', after: { inclusionCriteria: 'Two outlets or more.' } },
@@ -482,16 +542,16 @@ describe('defaultQualification', () => {
     { field: 'dating rule', after: { datingRule: 'The day of the second article.' } },
     { field: 'coverage threshold', after: { coverageThreshold: { outlets: 3, days: 2 } } },
   ] as const)('[TAX-22] [H-TAX-08] proposes substantive when the $field changes', ({ after }) => {
-    expect(defaultQualification({ before: STORM_SHEET, after: { ...unchanged, ...after } })).toBe(
-      'substantive',
-    );
+    expect(
+      defaultQualification({ before: STORM_SHEET, after: { ...STORED_SHEET, ...after } }),
+    ).toBe('substantive');
   });
 
   it('[TAX-22] [H-TAX-08] proposes substantive when a coverage threshold changes its outlets or its window alone', () => {
     const before = { ...STORM_SHEET, coverageThresholdOutlets: 3, coverageThresholdDays: 2 };
     const withThreshold = (outlets: number, days: number) => ({
       before,
-      after: { ...unchanged, coverageThreshold: { outlets, days } },
+      after: { ...STORED_SHEET, coverageThreshold: { outlets, days } },
     });
 
     expect(defaultQualification(withThreshold(4, 2))).toBe('substantive');
@@ -503,7 +563,7 @@ describe('defaultQualification', () => {
     fc.assert(
       fc.property(FORMAL_FIELDS, (formalFields) => {
         const after = {
-          ...unchanged,
+          ...STORED_SHEET,
           ...formalFields,
           definition: `  ${STORM_SHEET.definition}\n`,
         };

@@ -50,6 +50,7 @@ const SHEET = {
 
 // The elements of TAX-01, in the order of the sheet.
 const ELEMENTS: readonly SheetElement[] = [
+  'name',
   'definition',
   'inclusionCriteria',
   'exclusionCriteria',
@@ -57,6 +58,9 @@ const ELEMENTS: readonly SheetElement[] = [
   'genericExample',
   'documentationDifficulty',
 ];
+
+// What detection stores as the name and the definition of a proposal whose text it did not keep.
+const TEXT_NOT_KEPT = 'text not kept';
 
 // The checklist of a research type and of a calendar-derived one, in the order of TAX-12.
 const RESEARCH_CHECKLIST: readonly ChecklistPoint[] = [
@@ -144,21 +148,22 @@ describe('checklistFor', () => {
 });
 
 describe('missingSheetElements', () => {
-  const complete = {
-    definition: SHEET.definition,
-    inclusionCriteria: SHEET.inclusionCriteria,
-    exclusionCriteria: SHEET.exclusionCriteria,
-    datingRule: SHEET.datingRule,
-    genericExample: SHEET.genericExample,
-    documentationDifficulty: SHEET.documentationDifficulty,
-  };
-
-  it('[TAX-12] finds nothing missing in a complete sheet', () => {
-    expect(missingSheetElements(complete)).toStrictEqual([]);
+  it('[TAX-12] [CL-DET-18] finds nothing missing in a complete sheet, whatever its other texts say', () => {
+    expect(missingSheetElements(SHEET)).toStrictEqual([]);
+    expect(missingSheetElements({ ...SHEET, datingRule: TEXT_NOT_KEPT })).toStrictEqual([]);
   });
 
   it.each(ELEMENTS)('[TAX-12] names %s when it alone is empty', (element) => {
-    expect(missingSheetElements({ ...complete, [element]: null })).toStrictEqual([element]);
+    const empty = element === 'name' ? TEXT_NOT_KEPT : null;
+    expect(missingSheetElements({ ...SHEET, [element]: empty })).toStrictEqual([element]);
+  });
+
+  // The mention is missing only as the whole text of the name or the definition.
+  it.each(['name', 'definition'] as const)('[CL-DET-18] names %s as the mention', (element) => {
+    expect(missingSheetElements({ ...SHEET, [element]: TEXT_NOT_KEPT })).toStrictEqual([element]);
+    for (const other of ['Text not kept', 'text not kept for long']) {
+      expect(missingSheetElements({ ...SHEET, [element]: other })).toStrictEqual([]);
+    }
   });
 });
 
@@ -402,13 +407,24 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
   });
 
   it('[TAX-12] names every missing element of the sheet, before it asks for any point of the checklist', async () => {
-    const empty = Object.fromEntries(ELEMENTS.map((element) => [element, null]));
+    // Every element but the name, which a sheet always has.
+    const empty = Object.fromEntries(ELEMENTS.slice(1).map((element) => [element, null]));
     await propose(empty);
 
     expect(await validate(PROPOSAL, { confirmed: [] })).toStrictEqual({
       ok: false,
-      error: { kind: 'incomplete_sheet', missing: ELEMENTS },
+      error: { kind: 'incomplete_sheet', missing: ELEMENTS.slice(1) },
     });
+  });
+
+  it('[TAX-12] [CL-DET-18] refuses a detection proposal still named and defined "text not kept", naming both, and writes nothing', async () => {
+    await propose({ name: TEXT_NOT_KEPT, definition: TEXT_NOT_KEPT });
+
+    expect(await validate(PROPOSAL)).toStrictEqual({
+      ok: false,
+      error: { kind: 'incomplete_sheet', missing: ['name', 'definition'] },
+    });
+    expect(await writtenFor(PROPOSAL)).toStrictEqual({ ...NOTHING_WRITTEN, sources: [] });
   });
 
   it('[TAX-12] [CA-TAX-02] refuses while any point of the checklist is unconfirmed, naming each one, and writes nothing', async () => {
@@ -475,7 +491,7 @@ describe('the validation of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
 
     expect(await validate(PROPOSAL, { expectedVersion: 2 })).toStrictEqual({
       ok: false,
-      error: { kind: 'incomplete_sheet', missing: ELEMENTS },
+      error: { kind: 'incomplete_sheet', missing: ELEMENTS.slice(1) },
     });
   });
 

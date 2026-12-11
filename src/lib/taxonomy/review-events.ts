@@ -194,13 +194,13 @@ async function toErase(
  * type's current version, and record the recalculation of the player's types touched,
  * cause "event corrected or removed" (CL-SEN-16, CL-SEN-17); a reassignment is journaled
  * by the event's reference alone (CL-TRV-10). The target is never a calendar-derived
- * type, validated or not: the derivation decides which games are its events, so an
- * event put there by hand would mix two kinds of evidence (CL-TAX-20). Does not conform: the mark is cleared, one is
- * added to the erased count of that version, and the event comes back as the erasure that
- * the caller performs with a withdrawal's scope, which records its own recalculation
- * (CL-TAX-09). Until its choice the event keeps its type, version and case, and so keeps
- * counting. Every choice moves `row_version`, so a second one is refused (CL-IHM-18), as
- * is an event without the mark.
+ * type, validated or not: the derivation decides which games are its events, so an event
+ * put there by hand would mix two kinds of evidence (CL-TAX-20). Does not conform: the mark
+ * is cleared, one is added to the erased count of that version, and the event comes back as
+ * the erasure that the caller performs with a withdrawal's scope, which records its own
+ * recalculation (CL-TAX-09). Until its choice the event keeps its type, version and case, and
+ * so keeps counting. Every choice moves `row_version`, so a second one is refused
+ * (CL-IHM-18), as is an event without the mark.
  */
 export async function requalifyEvent(
   tx: Transaction,
