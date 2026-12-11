@@ -51,7 +51,7 @@ export async function RunCheckAtOpening(): Promise<ReactNode> {
   try {
     await registerCheck();
   } catch (error) {
-    unstable_rethrow(error);
+    unstable_rethrow(new Error('Not a control error.'));
     logger.error('The run check at app opening was not started: the session check failed.', {
       error,
     });

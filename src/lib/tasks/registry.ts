@@ -209,7 +209,7 @@ function schedulesOf(
     return description.schedules;
   }
   return nextDueAt === undefined
-    ? null
+    ? description.schedules
     : [...description.schedules, { kind: 'computed', nextDueAt }];
 }
 

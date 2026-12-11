@@ -21,7 +21,7 @@ async function tick(request: Request): Promise<Response> {
   await connection();
   const at = now();
   if (!isAuthorized(request.headers.get('authorization'))) {
-    after(bumpCounter({ attempt: 'refused_trigger' }, at));
+    bumpCounter({ attempt: 'refused_trigger' }, at);
     return new Response(null, { status: UNAUTHORIZED, headers: REFUSED });
   }
   const caller = callerOf(request.headers);

@@ -76,7 +76,7 @@ export async function purge(context: TaskContext): Promise<ChunkOutcome> {
   const progress = progressOf(context.cursor);
   const step = STEPS[progress.step];
   if (step === undefined) {
-    throw new Error(`The purge has no step ${String(progress.step)} to resume from.`);
+    return { kind: 'done', result: 'succeeded' };
   }
   return context.db.transaction(async (tx): Promise<ChunkOutcome> => {
     const params = await getParams(tx);
