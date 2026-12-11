@@ -3,7 +3,6 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 
-import { requireSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { correctHistorical } from '@/lib/imports';
 import { logger } from '@/lib/log';
@@ -26,7 +25,6 @@ import { currentVersion } from './historical-edit-queries';
 
 import type { EditState } from './historical-edit-fields';
 import type { Refusal } from './historical-edit-messages';
-import type { ReadyError, SessionRefusal } from '@/lib/auth';
 import type { Database } from '@/lib/db';
 import type { Corrected, EventRow } from '@/lib/events';
 import type {
@@ -138,18 +136,6 @@ function postedCorrection(
   };
 }
 
-/**
- * A device without an open session goes to the login page, or to the "Choose your
- * password" screen (TRV-58, TRV-57); a server that cannot check sessions is a deployment
- * fault, which the error screen shows.
- */
-function refusedSession(refusal: ReadyError | SessionRefusal): never {
-  if (refusal.kind === 'log-in' || refusal.kind === 'choose-password') {
-    redirect(refusal.redirect);
-  }
-  throw new Error(`The server cannot check sessions: ${refusal.kind}.`);
-}
-
 /** A correction that the form cannot send now, with the version it showed. */
 function failed(message: string, version: number): EditState {
   return { status: 'failed', message, fieldErrors: {}, version };
@@ -219,10 +205,6 @@ export async function correctEventAction(
   previous: EditState,
   formData: FormData,
 ): Promise<EditState> {
-  const session = await requireSession(paths.correctEvent(eventId));
-  if (!session.ok) {
-    refusedSession(session.error);
-  }
   const id = eventIdOf(String(eventId));
   if (id === null) {
     return failed(sentence('interface.itemNoLongerExists'), previous.version);
