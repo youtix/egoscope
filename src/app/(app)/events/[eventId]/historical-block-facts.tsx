@@ -5,7 +5,6 @@ import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 import type { HistoricalEvent, ImportWarning } from '@/lib/events';
 import type { EventTrace, TracedSource } from '@/lib/imports';
 import type { DefinitionItem } from '@/lib/ui';
-import type { SentenceKey } from '@/lib/wording';
 import type { ReactNode } from 'react';
 
 /** What the facts of the historical block are written from. */
@@ -33,16 +32,16 @@ type WarningTextField = (typeof WARNING_TEXT_FIELDS)[number];
  * messages write (glossary section 7.3, coordinator decision of 9 December): one case per
  * key, which the exhaustive switch keeps from being forgotten.
  */
-function fieldSentence(field: WarningTextField): SentenceKey {
+function writtenField(field: WarningTextField): string {
   switch (field) {
     case 'description': {
-      return 'imports.warningFieldDescription';
+      return sentence('imports.warningFieldDescription');
     }
     case 'unverified_note': {
-      return 'imports.warningFieldUnverifiedNote';
+      return sentence('imports.warningFieldUnverifiedNote');
     }
     case 'detail': {
-      return 'imports.warningFieldContextDetail';
+      return sentence('imports.warningFieldContextDetail');
     }
   }
 }
@@ -68,7 +67,7 @@ function fieldWords(field: string | null): string {
   if (!isWarningTextField(key)) {
     throw new Error(`A text warning names the unknown text ${key}.`);
   }
-  return sentence(fieldSentence(key));
+  return writtenField(key);
 }
 
 /** A label that a placeholder starts, begun with a capital: "Description too long, ignored". */
