@@ -53,12 +53,27 @@ const BIRTHDAY_GAME_DAY = toIsoDate('2026-10-26');
 // 2026, US Eastern, two days before the game.
 const BIRTHDAY_RECORDED_AT = new Date(gameDayStart(toIsoDate('2026-10-24')));
 const DAY_MS = 86_400_000;
+// The period that his request asks and its import covers, those of the factories' default.
+const REQUEST_START_ON = '2023-10-24';
+const REQUEST_END_ON = '2026-11-08';
 // The pasted text that his request to do holds as a draft, and the device that typed it.
 const DRAFT_TEXT = 'A research result pasted but not imported yet.';
 const DRAFT_DEVICE = 'device-of-the-instance';
 
 /** The name of the player of the instance `key`, an invented one. */
 const playerName = (key: InstanceKey): string => `Corwin Tallis ${key}`;
+
+/**
+ * The identifier of the research type of his request, import, valid case and historical
+ * event: a validated type of the instance's own, so that no trend that a shared scenario
+ * computes across every player's cases of a type, the media storm's, ever reads his case.
+ */
+const typeId = (key: InstanceKey): string => `own-type-${key}`;
+
+/** The research types that his request asks and its import covers. */
+const periodsOf = (key: InstanceKey) => [
+  { eventTypeId: typeId(key), startOn: REQUEST_START_ON, endOn: REQUEST_END_ON },
+];
 
 /** The source reference of the player of the instance `key`. */
 const sourceRef = (key: InstanceKey): string => `own-player-${key}`;
@@ -145,11 +160,18 @@ async function measureFirstGame(
     'his first game',
   );
   const eventOn = gameDay(toEpochMs(measured.tipOff.getTime() - DAY_MS));
-  const validCase = await insertValidCase(db, { playerId, measuredGameId: measured.id, eventOn });
+  const validCase = await insertValidCase(db, {
+    playerId,
+    measuredGameId: measured.id,
+    eventOn,
+    overrides: { eventTypeId: typeId(key) },
+  });
   const historicalEvent = await insertHistoricalEvent(db, {
     playerId,
     originImportId: importId,
     overrides: {
+      eventTypeId: typeId(key),
+      sheetEventTypeId: typeId(key),
       referenceDateOn: eventOn,
       caseId: validCase.id,
       description: `Every outlet covered the player on the same day, instance ${key}.`,
@@ -212,20 +234,22 @@ async function deriveBirthday(db: Database, playerId: string, teamId: number) {
 }
 
 /**
- * Writes the instance `key`: the paused player `Corwin Tallis <key>`, mapped to a source
+ * Writes the instance `key`: a validated research type of its own, `own-type-<key>`, which
+ * every research row below names and which no shared scenario computes across players (the
+ * media storm's trend does), the paused player `Corwin Tallis <key>`, mapped to a source
  * player of his own reference, born on 26 October and following the team of his lines,
  * his request imported with one valid case and its historical event, his birthday event
  * derived from the calendar for his team's game of 26 October 2026 with its tracked case,
  * and a request to do with the draft of its pasted result. Answers what it wrote.
  */
 async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete> {
-  await insertEventType(db);
+  await insertEventType(db, { id: typeId(key), name: `Type of the deletion player ${key}` });
   await insertLeagueSeason(db, MEASURED_SEASON);
   await insertLeagueSeason(db, CALENDAR_SEASON);
   const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
   const teamId = await establishMapping(db, player, key);
-  const request = await insertRequest(db, { playerId: player.id });
-  const imported = await insertImport(db, { request });
+  const request = await insertRequest(db, { playerId: player.id, types: periodsOf(key) });
+  const imported = await insertImport(db, { request, covered: periodsOf(key) });
   const { validCase, historicalEvent } = await measureFirstGame(db, {
     playerId: player.id,
     importId: imported.id,
@@ -234,6 +258,7 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete>
   const { trackedCase, calendarEvent } = await deriveBirthday(db, player.id, teamId);
   const requestToDo = await insertRequest(db, {
     playerId: player.id,
+    types: periodsOf(key),
     overrides: { kind: 'supplement' },
   });
   const saved = await saveDraft(db, {
