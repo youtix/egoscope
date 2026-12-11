@@ -250,8 +250,26 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
+  it.each([
+    ['before', (own: string[], shared: string[]) => [...own, ...shared]],
+    ['after', (own: string[], shared: string[]) => [...shared, ...own]],
+  ])(
+    'seeds every per-caller scenario together with every shared one, whichever comes first (the per-caller ones %s): none of them disturbs what another computes across players',
+    async (_order, arrange) => {
+      const names = arrange([...instanceScenarios.keys()], [...scenarios.keys()]);
+
+      const seeded = await applySeed(db, { scenarios: names, instance: A });
+
+      expect(seeded).toMatchObject({ ok: true, value: { applied: names } });
+    },
+  );
+
   it('registers the per-caller scenarios under names that start with own-, and no shared one under such a name', () => {
-    expect([...instanceScenarios.keys()]).toStrictEqual([OWN_PROFILED_PLAYER]);
+    expect([...instanceScenarios.keys()]).toStrictEqual([
+      'own-bereavement-request-to-do',
+      'own-player-to-delete',
+      OWN_PROFILED_PLAYER,
+    ]);
     expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);
   });
 });
