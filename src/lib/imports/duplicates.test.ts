@@ -49,6 +49,11 @@ const RESULT_DAY = '2021-01-15';
 const LINK = 'https://news.example.com/locker-room';
 const OTHER_LINK = 'https://daily.example.org/practice';
 const THIRD_LINK = 'https://daily.example.org/gym';
+const FOURTH_LINK = 'https://radio.example.net/show';
+// A day far from every other, where a saved event's date is written and then put back.
+const FAR_DAY = '1999-01-01';
+// A result long enough to show that the correspondences send no statement per event.
+const LONG_RESULT = 30;
 // 03:30 UTC on 15 January 2021: still the 14th in New York (UTC−5), the 15th in Paris (UTC+1).
 const NIGHT_OF_THE_14TH = toEpochMs(Date.UTC(2021, 0, 15, 3, 30));
 const NEW_YORK_OFFSET_MINUTES = -300;
@@ -113,6 +118,22 @@ function added({
 /** The duplicate of the saved event `playerEventId`. */
 function savedDuplicate(playerEventId: number): ResultMatch {
   return { kind: 'saved_duplicate', playerEventId };
+}
+
+/** The duplicate of the earlier result event `index`. */
+function resultDuplicate(index: number): ResultMatch {
+  return { kind: 'result_duplicate', index };
+}
+
+/** Notes in `statements` every statement that `db` sends from now on. */
+function recordStatements(db: Database, statements: string[]): void {
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string) => {
+        statements.push(query);
+      },
+    },
+  });
 }
 
 /** A fingerprint subject of the player, a media storm by default. */
@@ -203,6 +224,16 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
     return id;
   }
 
+  /**
+   * Writes the date of the saved event `playerEventId` away and back to `on`, which moves
+   * its row after the others in its table and its indexes: read without an order, it
+   * would come last.
+   */
+  async function moveLast(playerEventId: number, on: string): Promise<void> {
+    await db.update(events).set({ referenceDateOn: FAR_DAY }).where(eq(events.id, playerEventId));
+    await db.update(events).set({ referenceDateOn: on }).where(eq(events.id, playerEventId));
+  }
+
   /** Records a calendar-derived birthday event of the player and gives its day (CL-IMP-29). */
   async function calendarDay(): Promise<IsoDate> {
     await insertCalendarType(db);
@@ -253,30 +284,39 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       expect(await find(results)).toStrictEqual([savedDuplicate(original), added()]);
     });
 
-    it('[IMP-25] [CL-IMP-34] adds an event of the same type outside the window, which the window sets', async () => {
+    it('[IMP-25] [IMP-26] [CL-IMP-34] sets every correspondence by the window, at 2, 0 then 7 days', async () => {
       const original = await saved(SAVED_DAY);
+      const dispute = await saved('2021-06-01', { eventTypeId: DISPUTE });
+      // 3 days after the saved storm; 2 days after the saved dispute; 6 days after the second.
+      const results = [result('2021-01-17'), result('2021-06-03'), result('2021-06-09')];
 
-      expect(await find([result('2021-01-17')])).toStrictEqual([added()]);
+      expect(await find(results)).toStrictEqual([added(), added({ possible: [dispute] }), added()]);
       await setParameter('imports.duplicateMaxDateGapDays', 0);
-      expect(await find([result(RESULT_DAY)])).toStrictEqual([added()]);
+      expect(await find(results)).toStrictEqual([added(), added(), added()]);
       await setParameter('imports.duplicateMaxDateGapDays', 7);
-      expect(await find([result('2021-01-21')])).toStrictEqual([savedDuplicate(original)]);
+      expect(await find(results)).toStrictEqual([
+        savedDuplicate(original),
+        added({ possible: [dispute] }),
+        resultDuplicate(1),
+      ]);
     });
 
-    it('[IMP-25] [CL-IMP-13] makes an event of another type close in date or link a possible duplicate, in the order recorded', async () => {
+    it('[IMP-25] [CL-IMP-13] makes an event of another type close in date or link a possible duplicate, in the order recorded, a row moved last', async () => {
       const byLink = await saved('2020-03-01', { links: [LINK], eventTypeId: DISPUTE });
       const byDate = await saved(SAVED_DAY, { eventTypeId: DISPUTE });
       await saved('2021-01-10', { eventTypeId: DISPUTE });
+      await moveLast(byLink, '2020-03-01');
 
       expect(await find([result(RESULT_DAY, { links: [LINK] })])).toStrictEqual([
         added({ possible: [byLink, byDate] }),
       ]);
     });
 
-    it('[IMP-26] makes a result event the duplicate of the first saved event it corresponds to', async () => {
+    it('[IMP-26] makes a result event the duplicate of the first recorded saved event it corresponds to, its row moved last', async () => {
       await saved('2020-03-01');
       const first = await saved('2021-01-16');
       await saved(RESULT_DAY);
+      await moveLast(first, '2021-01-16');
 
       expect(await find([result(RESULT_DAY)])).toStrictEqual([savedDuplicate(first)]);
     });
@@ -300,19 +340,24 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
         result(RESULT_DAY),
       ];
 
-      expect(await find(results)).toStrictEqual([
-        added(),
-        added(),
-        { kind: 'result_duplicate', index: 0 },
-      ]);
+      expect(await find(results)).toStrictEqual([added(), added(), resultDuplicate(0)]);
     });
 
-    it('[IMP-26] compares a result event that duplicates a saved one with no later event of the result', async () => {
-      const original = await saved('2021-01-10');
+    it('[IMP-28] [CA-IMP-15] [IMP-26] adds nothing when the same result is pasted again in complement mode', async () => {
+      const results = [
+        result(SAVED_DAY, { links: [LINK, OTHER_LINK, THIRD_LINK] }),
+        result(RESULT_DAY, { links: [FOURTH_LINK] }),
+        result('2021-06-01', { links: [FOURTH_LINK] }),
+      ];
+      // The second by its date, the third by the link that it shares with the second.
+      expect(await find(results)).toStrictEqual([added(), resultDuplicate(0), resultDuplicate(0)]);
+      // The save keeps the first event's 3 sources, the maximum, and not the later link.
+      const first = await saved(SAVED_DAY, { links: [LINK, OTHER_LINK, THIRD_LINK] });
 
-      expect(await find([result('2021-01-12'), result(SAVED_DAY)])).toStrictEqual([
-        savedDuplicate(original),
-        added(),
+      expect(await find(results)).toStrictEqual([
+        savedDuplicate(first),
+        resultDuplicate(0),
+        resultDuplicate(0),
       ]);
     });
 
@@ -323,10 +368,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
 
       expect(
         await find([result('2021-01-12'), result(SAVED_DAY)], { keptAsDistinct }),
-      ).toStrictEqual([
-        added({ possible: [other], keptFrom: original }),
-        { kind: 'result_duplicate', index: 0 },
-      ]);
+      ).toStrictEqual([added({ possible: [other], keptFrom: original }), resultDuplicate(0)]);
     });
 
     it("[CL-IMP-29] never takes another player's event, a detected event or a calendar-derived event as a candidate", async () => {
@@ -345,12 +387,30 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       const results = [
         result(SAVED_DAY, { eventTypeId: null }),
         result(SAVED_DAY, { eventTypeId: DISPUTE }),
+        result(RESULT_DAY, { eventTypeId: DISPUTE }),
       ];
 
       expect(await find(results)).toStrictEqual([
         { kind: 'awaiting_type' },
         added({ possible: [storm], isFlagged: true }),
+        resultDuplicate(1),
       ]);
+    });
+
+    it('[IMP-25] sends as many statements for thirty result events as for one', async () => {
+      await saved(SAVED_DAY, { links: [LINK] });
+      const days = Array.from({ length: LONG_RESULT }, (_, at) =>
+        addDays(toIsoDate('2022-01-01'), at * 10),
+      );
+      const one: string[] = [];
+      recordStatements(db, one);
+      await find([result(SAVED_DAY, { eventTypeId: DISPUTE })]);
+      const thirty: string[] = [];
+      recordStatements(db, thirty);
+
+      expect(await find(days.map((day) => result(day)))).toStrictEqual(days.map(() => added()));
+      expect(one.length).toBeGreaterThan(0);
+      expect(thirty).toHaveLength(one.length);
     });
   });
 
@@ -407,7 +467,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
 
       expect(await find([merged, result(SAVED_DAY)], { keptAsDistinct })).toStrictEqual([
         added({ isFlagged: true, keptFrom: original }),
-        savedDuplicate(original),
+        resultDuplicate(0),
       ]);
       expect(await find([merged])).toStrictEqual([savedDuplicate(original)]);
     });
@@ -458,20 +518,20 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       // A row updated is read last without an order: the scope still lists by identifier.
       await db.update(events).set({ description: 'Corrected.' }).where(eq(events.id, first));
       const periods = [
+        { eventTypeId: RUMOR, startOn: '2021-01-01', endOn: '2021-12-31' },
         { eventTypeId: MEDIA_STORM, startOn: '2021-01-01', endOn: '2021-01-31' },
         { eventTypeId: DISPUTE, startOn: '2021-06-01', endOn: '2021-06-30' },
-        { eventTypeId: RUMOR, startOn: '2021-01-01', endOn: '2021-12-31' },
       ];
 
       expect(await replacementScope(db, PLAYER, periods)).toStrictEqual({
         types: [
+          { eventTypeId: RUMOR, playerEventIds: [], correctedCount: 0 },
           {
             eventTypeId: MEDIA_STORM,
             playerEventIds: [first, timed, fromLater],
             correctedCount: 0,
           },
           { eventTypeId: DISPUTE, playerEventIds: [dispute], correctedCount: 1 },
-          { eventTypeId: RUMOR, playerEventIds: [], correctedCount: 0 },
         ],
         deletedCount: 4,
         correctedCount: 1,

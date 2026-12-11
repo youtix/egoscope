@@ -40,7 +40,8 @@ type ScopedType = Readonly<{
 
 /**
  * What a replacement deletes (IMP-29, CL-IMP-20): for each type of the new import's
- * retained coverage, in the order of its retained periods; and the counts that the preview
+ * retained coverage, which gives one period per type, in the order of its retained periods;
+ * and the counts that the preview
  * announces and the import stores, `deleted_by_replacement_count` and
  * `deleted_corrected_count`.
  */
@@ -69,11 +70,12 @@ export type DuplicateSearch = Readonly<{
 
 /**
  * What a result event is (IMP-19, IMP-25, IMP-26): awaiting the owner's split choice; the
- * duplicate of a saved event, the first recorded that it corresponds to, or of an earlier
- * event of the result, by its index, and then not added; or added, with the saved event it
- * corresponds to when the owner kept it as distinct, the saved events it is a possible
- * duplicate of, in the order recorded, on which saving waits, and whether it matches a live
- * withdrawal fingerprint, a flag with no other detail (CL-IMP-28, ADR 0017).
+ * duplicate of an earlier event of the result, by its index, that event being added or the
+ * duplicate of a saved event, whose sources the duplicate's join; the duplicate of a saved
+ * event, the first recorded that it corresponds to; in both cases not added; or added, with
+ * the saved event it corresponds to when the owner kept it as distinct, the saved events it
+ * is a possible duplicate of, in the order recorded, on which saving waits, and whether it
+ * matches a live withdrawal fingerprint, a flag with no other detail (CL-IMP-28, ADR 0017).
  */
 export type ResultMatch =
   | Readonly<{ kind: 'awaiting_type' }>
@@ -136,9 +138,8 @@ export async function replacementScope(
     .from(events)
     .where(and(eq(events.playerId, playerId), eq(events.origin, 'historical'), or(...inPeriods)))
     .orderBy(asc(events.id));
-  const types = [...new Set(retainedPeriods.map((period) => period.eventTypeId))];
   return {
-    types: types.map((eventTypeId) => {
+    types: retainedPeriods.map(({ eventTypeId }) => {
       const ofType = rows.filter((row) => row.eventTypeId === eventTypeId);
       return {
         eventTypeId,
@@ -227,21 +228,23 @@ function savedDuplicatesOf(
 }
 
 /**
- * For each event of `compared` that duplicates an earlier one of them (IMP-26, CL-IMP-13),
- * by its index in the result, the index of the event it duplicates, the first being kept.
+ * For each event of `typed` that duplicates an earlier one of them (IMP-26, CL-IMP-13), by
+ * its index in the result, the index of the event kept, the first of the list, which is
+ * never itself such a duplicate. Every typed event takes part, the duplicates of a saved
+ * event included, so that a result pasted again finds the same chains (IMP-28).
  */
 function resultDuplicatesOf(
-  compared: readonly TypedResult[],
+  typed: readonly TypedResult[],
   windowDays: number,
 ): ReadonlyMap<number, number> {
   const originals = duplicatesInResult(
-    compared.map((event) => event.compared),
+    typed.map((event) => event.compared),
     windowDays,
   );
   return new Map(
-    compared.flatMap(({ index }, position): [number, number][] => {
+    typed.flatMap(({ index }, position): [number, number][] => {
       const original = originals[position];
-      const kept = original === undefined ? undefined : compared[original];
+      const kept = original === undefined ? undefined : typed[original];
       return kept === undefined ? [] : [[index, kept.index]];
     }),
   );
@@ -249,10 +252,12 @@ function resultDuplicatesOf(
 
 /**
  * The correspondences of the result `search.results` for its player (IMP-25, IMP-26,
- * CL-IMP-13, CL-IMP-28): each event against his saved historical events, those that a
- * replacement deletes left out, and against the earlier events of the result, under the
- * correspondence window `imports.duplicateMaxDateGapDays` (CL-IMP-34), read once here, the
- * withdrawal ledger reading the same key for the fingerprints. A calendar-derived event and
+ * CL-IMP-13, CL-IMP-28): each event against the earlier events of the result first, the
+ * first of two corresponding events being kept, whatever is saved, so that the same result
+ * pasted again adds nothing (IMP-28); then each kept event against his saved historical
+ * events, those that a replacement deletes left out; both under the correspondence window
+ * `imports.duplicateMaxDateGapDays` (CL-IMP-34), read once here, the withdrawal ledger
+ * reading the same key for the fingerprints. A calendar-derived event and
  * another player's event are never candidates (CL-IMP-29). A possible duplicate exists only
  * against a saved event: two close events of the result of different types are both added.
  * Every event that the save would record is checked against the live fingerprints, the
@@ -266,12 +271,13 @@ export async function findDuplicates(
   const windowDays = await getParam(db, 'imports.duplicateMaxDateGapDays');
   const saved = await candidates(db, search);
   const typed = typedResults(search);
+  const resultOriginals = resultDuplicatesOf(typed, windowDays);
   const savedOriginals = savedDuplicatesOf(typed, saved, windowDays);
-  const compared = typed.filter(
-    ({ index }) => !savedOriginals.has(index) || search.keptAsDistinct.has(index),
+  const kept = typed.filter(
+    ({ index }) =>
+      !resultOriginals.has(index) &&
+      (!savedOriginals.has(index) || search.keptAsDistinct.has(index)),
   );
-  const resultOriginals = resultDuplicatesOf(compared, windowDays);
-  const kept = compared.filter(({ index }) => !resultOriginals.has(index));
   const fingerprints = await matchesWithdrawalFingerprint(
     db,
     kept.map((event) => event.subject),
