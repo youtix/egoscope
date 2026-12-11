@@ -23,6 +23,7 @@ export type { OpenRequest } from './request-write';
 export { cancel, cancelRequestToDo, reduce, reductionOptions, update } from './edit';
 export type {
   EditRefusal,
+  ReasonRefusal,
   ReductionOption,
   RequestCancel,
   RequestEdit,

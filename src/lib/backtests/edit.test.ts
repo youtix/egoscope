@@ -10,6 +10,7 @@ import {
   games,
   journalEntries,
   outboxFacts,
+  parameterOverrides,
   playerIndicators,
   seasons,
   typeSheetVersions,
@@ -31,6 +32,7 @@ import { createRequest } from './request';
 import { get } from './request-detail';
 
 import type { RequestCancel, RequestReduction } from './edit';
+import type { TextRuleBreach } from '@/lib/ai-exchange';
 import type { Database, Transaction } from '@/lib/db';
 import type { PlayerRow, TypePeriod } from '@/lib/testing';
 
@@ -49,6 +51,13 @@ const COMPLETE = 'trade-rumor';
 const OLD = 'old-type';
 const REFERENCE = 'REQ-2026-0001';
 const TO_2022_23 = { removedTypeIds: [], season: '2022-23' } as const;
+// A value of `events.maxDescriptionLength` below its default of 200, which bounds a
+// cancellation's reason, and the longest reason, in code points: a ball is one, two
+// UTF-16 units (DSN-20).
+const MAX_REASON_LENGTH = 80;
+const LONGEST_REASON = '🏀'.repeat(MAX_REASON_LENGTH);
+/** A cancellation refused for the one breach of its reason (DSN-20, DSN-21). */
+const invalid = (breach: TextRuleBreach) => err({ kind: 'invalid_reason', breaches: [breach] });
 // Each stored season with its first and last game days; 2026-27 is in progress.
 const SEASONS = [
   ['2021-22', '2021-10-19', '2022-06-16'],
@@ -297,11 +306,8 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     for (const { eventTypeId } of types) {
       await insertEventType(db, { id: eventTypeId, name: eventTypeId });
     }
-    const profile = await insertRequestRow(db, {
-      playerId: player.id,
-      types,
-      overrides: { createdOn: '2025-06-30' },
-    });
+    const overrides = { createdOn: '2025-06-30' };
+    const profile = await insertRequestRow(db, { playerId: player.id, types, overrides });
     await insertImport(db, { request: profile, covered: types });
     for (const typeId of [FEUD, RECORD, COMPLETE]) {
       await setStatus(typeId, 'withdrawn');
@@ -338,22 +344,18 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
       out(planned(FEUD, '2024-07-01', CREATED_ON)),
     ]);
     const { prompt, ...screen } = await screenOf(request.id);
-    expect({
-      ...screen,
-      journal: await journalOf(request.id),
-      asksStorm: prompt.includes(asked(MEDIA_STORM, 'Media storm', '2023-06-12')),
-      asksFeud: prompt.includes('Public feud'),
-      referenced: prompt.includes(`Request reference: ${request.reference}`),
-    }).toStrictEqual({
+    expect({ ...screen, journal: await journalOf(request.id) }).toStrictEqual({
       outdated: [],
       isCopiedTextStale: true,
       reference: request.reference,
-      referenced: true,
       producedAt: EDITED_AT,
       journal: ['backtest_request_reduced'],
-      asksStorm: true,
-      asksFeud: false,
     });
+    expect([
+      prompt.includes(`Request reference: ${request.reference}`),
+      prompt.includes(asked(MEDIA_STORM, 'Media storm', '2023-06-12')),
+      prompt.includes('Public feud'),
+    ]).toStrictEqual([true, true, false]);
   });
 
   it('[BKT-15] [CL-BKT-09] [CL-BKT-07] takes types out, one no longer validated with them, refuses a reduction that leaves none or a season not offered, and an update leaves a type taken out of the prompt', async () => {
@@ -374,12 +376,8 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
       await reduceBy({ season: '2021-22' }),
       await reduceBy({ season: '2026-27' }),
     ];
-    expect(refusals).toStrictEqual([
-      err('no_type_left'),
-      err('no_type_left'),
-      err('season_not_offered'),
-      err('season_not_offered'),
-    ]);
+    const [noneLeft, notOffered] = [err('no_type_left'), err('season_not_offered')];
+    expect(refusals).toStrictEqual([noneLeft, noneLeft, notOffered, notOffered]);
     expect({ row: await row(request.id), types: await typesOf(request.id) }).toStrictEqual(before);
     await setStatus(RECORD, 'withdrawn');
 
@@ -446,33 +444,44 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(await seasonsOf(request.id + other.id)).toStrictEqual([]);
   });
 
-  it('[BKT-14] [TEL-18] [CL-IHM-18] cancels a request to do with an optional reason, after which a new request can be created; a canceled or imported request is neither updated, reduced nor canceled, and an update sent at the version before its cancellation gives it canceled', async () => {
+  it('[BKT-14] [TEL-18] [CL-IHM-18] [DSN-10] [DSN-20] [DSN-21] cancels a request to do with an optional reason, trimmed, refused beyond events.maxDescriptionLength code points or with a quotation mark; then a new request can be created; a canceled or imported request is neither updated, reduced nor canceled, an edit sent at the version before its cancellation being refused for its status before its version', async () => {
     await insertEventType(db);
     const first = await created();
     const p02 = await insertPlayer(db, { source: 'p02' });
     const blank = await requestOf([STORM], p02.id);
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'events.maxDescriptionLength', value: MAX_REASON_LENGTH });
     editDay();
 
-    const canceled = [
-      await edit.cancel({ requestId: first, reason: '  Asked twice by mistake. ' }),
+    // Refused one code point over the parameter or with a quotation mark, then saved.
+    const cancellations = [
+      await edit.cancel({ requestId: first, reason: `${LONGEST_REASON}x` }),
+      await edit.cancel({ requestId: first, reason: 'Said "no".' }),
+      await edit.cancel({ requestId: first, reason: ` ${LONGEST_REASON}\n` }),
       await edit.cancel({ requestId: blank.id, reason: ' \t ' }),
     ];
 
-    expect(canceled).toStrictEqual([ok({ rowVersion: 2 }), ok({ rowVersion: 2 })]);
-    expect({ first: await row(first), blank: await row(blank.id) }).toMatchObject({
-      first: cancellation('Asked twice by mistake.'),
-      blank: cancellation(null),
-    });
+    expect(cancellations).toStrictEqual([
+      invalid({ kind: 'too_long', length: MAX_REASON_LENGTH + 1, maxLength: MAX_REASON_LENGTH }),
+      invalid({ kind: 'quotation_mark', character: '"' }),
+      ok({ rowVersion: 2 }),
+      ok({ rowVersion: 2 }),
+    ]);
+    expect(await row(blank.id)).toMatchObject(cancellation(null));
     const next = await db.transaction(async (tx) => createRequest(tx, player.id));
     const p03 = await insertPlayer(db, { source: 'p03' });
     const imported = await requestOf([STORM], p03.id);
     await insertImport(db, { request: imported });
-    const allEdits = async (requestId: number, version: number) => [
-      await edit.update(requestId, version),
-      await edit.reduce({ requestId, removedTypeIds: [] }, version),
-      await edit.cancel({ requestId }, version),
+    // Each at version 1. The status is judged before the version: the screen of the
+    // canceled request still showing version 1, the owner learns that it is no longer to
+    // do (issue #779).
+    const allEdits = async (requestId: number) => [
+      await edit.update(requestId),
+      await edit.reduce({ requestId, removedTypeIds: [] }),
+      await edit.cancel({ requestId }),
     ];
-    const refusals = [...(await allEdits(first, 2)), ...(await allEdits(imported.id, 1))];
+    const refusals = [...(await allEdits(first)), ...(await allEdits(imported.id))];
     expect({
       next,
       journal: await journalOf(first),
@@ -484,11 +493,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
       refusals: Array.from({ length: 6 }, () => err('request_not_to_do')),
       outbox: [],
     });
-    const stored = await row(first);
-    expect(stored).toMatchObject(cancellation('Asked twice by mistake.'));
-    // The version is checked before the status: the screen still showing version 1, the
-    // owner sees the request canceled elsewhere (CL-IHM-18).
-    expect(await edit.update(first, 1)).toStrictEqual(err(changedElsewhere(stored)));
+    expect(await row(first)).toMatchObject(cancellation(LONGEST_REASON));
   });
 
   it('[BKT-14] [CA-BKT-09] cancels the request to do of a player withdrawn with the reason "player withdrawn", leaves it to do when he is paused, and does nothing without one', async () => {
@@ -519,24 +524,25 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
       rowVersion: 2,
     });
     await db.transaction(async (tx) => cancelRequestToDo(tx, player.id, 'player_withdrawn'));
-    const after = await row(id);
-    expect({ version: after?.rowVersion, journal: await journalOf(id) }).toStrictEqual({
-      version: 2,
-      journal: ['backtest_request_created', 'backtest_request_canceled'],
-    });
+    expect([await row(id), await journalOf(id)]).toMatchObject([
+      { rowVersion: 2 },
+      ['backtest_request_created', 'backtest_request_canceled'],
+    ]);
   });
 
-  it('[CL-IHM-18] refuses an update, a reduction or a cancellation sent with an older row version and gives the request as it stands; an unknown request is not found', async () => {
+  it('[CL-IHM-18] refuses an update, a reduction or a cancellation sent with an older row version and gives the request as it stands, before it judges a content that is wrong too; an unknown request is not found', async () => {
     await insertEventType(db);
     const request = await requestOf();
     editDay();
     expect(await edit.update(request.id)).toStrictEqual(ok({ rowVersion: 2 }));
     const stored = await row(request.id);
+    // Each content is wrong too: no type left to research, and a reason with a quotation.
+    await setStatus(MEDIA_STORM, 'withdrawn');
 
     const stale = [
       await edit.update(request.id),
       await edit.reduce({ requestId: request.id, ...TO_2022_23 }),
-      await edit.cancel({ requestId: request.id }),
+      await edit.cancel({ requestId: request.id, reason: 'Said "no".' }),
     ];
 
     expect(stored).toMatchObject({ rowVersion: 2, status: 'to_do' });

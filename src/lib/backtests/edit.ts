@@ -7,6 +7,7 @@ import 'server-only';
 
 import { and, eq } from 'drizzle-orm';
 
+import { checkText } from '@/lib/ai-exchange';
 import { backtestRequests } from '@/lib/db';
 import { firstNbaGame, seasonSpans } from '@/lib/games';
 import { record } from '@/lib/journal';
@@ -27,6 +28,7 @@ import { regeneratePrompt } from './prompt';
 
 import type { Reader } from './request-reads';
 import type { BacktestRequestRow } from './types';
+import type { TextRuleBreach } from '@/lib/ai-exchange';
 import type { Transaction } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
 
@@ -55,11 +57,21 @@ export type ReductionOption = Readonly<{ season: string; endOn: string }>;
 export type EditRefusal =
   'request_not_found' | 'request_not_to_do' | 'no_type_left' | 'season_not_offered';
 
+/**
+ * Why a cancellation's reason is refused, after it is trimmed: it breaks the wording rules
+ * of the app's free texts, longer than `events.maxDescriptionLength` or holding a quotation
+ * mark (DSN-10, DSN-20, DSN-21).
+ */
+export type ReasonRefusal = Readonly<{
+  kind: 'invalid_reason';
+  breaches: readonly TextRuleBreach[];
+}>;
+
 /** An edit saved, with the row version the request now has (CL-IHM-18). */
 export type SavedEdit = Readonly<{ rowVersion: number }>;
 
 /** What an edit gives: the request saved, a refusal, or the request as it now stands. */
-type EditResult<E extends EditRefusal> = Result<
+type EditResult<E extends EditRefusal | ReasonRefusal> = Result<
   SavedEdit,
   E | ChangedElsewhere<BacktestRequestRow>
 >;
@@ -70,8 +82,9 @@ type EditKey = `backtest_request_${'updated' | 'reduced' | 'canceled'}`;
 
 /**
  * The request, locked until the transaction ends so that no import, other edit or
- * cancellation slips in: refused when its version is no longer the one the screen
- * showed (CL-IHM-18), then when it is no longer to do (BKT-13).
+ * cancellation slips in, and judged in the order of every versioned save: refused when it
+ * is gone, then when it is no longer to do (BKT-13), then when its version is no longer
+ * the one the screen showed (CL-IHM-18); its caller checks the content after these.
  */
 async function lockedRequest(
   tx: Transaction,
@@ -85,10 +98,10 @@ async function lockedRequest(
   if (request === undefined) {
     return err('request_not_found');
   }
-  if (request.rowVersion !== expectedVersion) {
-    return err(changedElsewhere(request));
+  if (request.status !== 'to_do') {
+    return err('request_not_to_do');
   }
-  return request.status === 'to_do' ? ok(request) : err('request_not_to_do');
+  return request.rowVersion === expectedVersion ? ok(request) : err(changedElsewhere(request));
 }
 
 /** Moves the request's version on, with `set`, and journals the edit as the owner's (CL-TRV-10). */
@@ -236,18 +249,25 @@ export async function reduce(
 
 /**
  * The owner cancels a request to do inside the caller's transaction (BKT-14): canceled
- * now with his reason, trimmed, or none when he gives none; a new request can then be
- * created. Refused as every edit is (CL-IHM-18); journaled, never notified (TEL-18).
+ * now with his reason as he entered it, trimmed, or none when he gives none; a new
+ * request can then be created. Refused as every edit is (CL-IHM-18), then, the content
+ * coming last, with `invalid_reason` for a reason longer than `events.maxDescriptionLength`,
+ * read at this call, or holding a quotation mark (DSN-10, DSN-20, DSN-21); journaled,
+ * never notified (TEL-18).
  */
 export async function cancel(
   tx: Transaction,
   { reason, ...edit }: RequestCancel,
-): Promise<EditResult<LockRefusal>> {
+): Promise<EditResult<LockRefusal | ReasonRefusal>> {
   const request = await lockedRequest(tx, edit);
   if (!request.ok) {
     return request;
   }
   const text = reason?.trim() ?? '';
+  const breaches = checkText(text, await getParam(tx, 'events.maxDescriptionLength'));
+  if (breaches.length > 0) {
+    return err({ kind: 'invalid_reason', breaches });
+  }
   const saved = await save(tx, request.value, {
     messageKey: 'backtest_request_canceled',
     set: {
