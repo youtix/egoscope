@@ -9,11 +9,13 @@ export type CalendarDerivationRequestRow = typeof calendarDerivationRequests.$in
 export type NewCalendarDerivationRequestRow = typeof calendarDerivationRequests.$inferInsert;
 
 /**
- * Why the game of a calendar-derived event no longer qualifies: its date or its opponent
- * changed, it was canceled, the player is no longer with that team, or his birthday or
- * his team history was corrected (CL-TAX-19, CL-SUI-14).
+ * Why the game of a calendar-derived event no longer qualifies: his statistics mapping
+ * changed, which comes before the six others whenever the run's request holds that cause;
+ * its date or its opponent changed, it was canceled, the player is no longer with that
+ * team, or his birthday or his team history was corrected (CL-TAX-19, CL-SUI-14).
  */
 export type DerivationDropReason =
+  | 'mapping_changed'
   | 'date_changed'
   | 'opponent_changed'
   | 'game_canceled'
@@ -21,10 +23,14 @@ export type DerivationDropReason =
   | 'birthday_corrected'
   | 'team_history_corrected';
 
-/** A calendar-derived event that the derivation is about to delete with its case. */
+/**
+ * A calendar-derived event that the derivation is about to delete with its case, null
+ * while the recalculation has not written it yet: for the reactions, a drop without a case
+ * is one with no tracked case and no sheet.
+ */
 export type DerivationDrop = Readonly<{
   eventId: PlayerEventId;
-  caseId: CaseId;
+  caseId: CaseId | null;
   reason: DerivationDropReason;
   /**
    * The `follows_owner_change` flag of the run's request: true when every need it holds

@@ -119,6 +119,9 @@ export type {
 export type { CoverageQuery, SeasonCoverage, StoredGame } from './stored-schedule';
 // expected-games.ts, split from queries.ts: expectedGame, expectedGames, expectedGameUnknown
 export { expectedGame, expectedGames, expectedGameUnknown } from './expected-games';
+// calendar-inputs.ts, for the calendar derivation: calendarInputs
+export { calendarInputs } from './calendar-inputs';
+export type { CalendarInputs } from './calendar-inputs';
 // next-games.ts, for the list of followed players: withNextGame
 export { withNextGame } from './next-games';
 export type { ScheduleNotRead } from './next-games';
