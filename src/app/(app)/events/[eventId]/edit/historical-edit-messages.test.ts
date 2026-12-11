@@ -69,7 +69,7 @@ describe('refusalMessage', () => {
           'This change is refused: the source is dated 2024-11-18T08:00, more than 3 days before the public date. Correct or remove source 1, then save again.',
         ],
         'sources.7.url': [
-          'This change is refused: https://daily.example.org/ is the address of a home page. Correct or remove source 2, then save again.',
+          'This change is refused: "https://daily.example.org/" is the address of a home page. Correct or remove source 2, then save again.',
         ],
       },
     });
