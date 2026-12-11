@@ -10,6 +10,7 @@ import {
   insertLeagueSeason,
   insertPlayer,
 } from '@/lib/testing';
+import { toEpochMs } from '@/lib/time';
 
 import { derivedGame } from './queries';
 
@@ -136,6 +137,21 @@ async function missedBy(db: Database, event: CalendarDerivedEvent): Promise<void
     .where(and(eq(boxScores.playerId, event.playerId), eq(boxScores.gameId, event.derivedGameId)));
 }
 
+/** A game of the Comets against the sixth team, which the first player's Herons do not play. */
+async function gameOfOthers(db: Database, season = TRADE_SEASON) {
+  await insertLeagueSeason(db, season);
+  const [other] = await db
+    .select()
+    .from(games)
+    .where(
+      and(eq(games.season, season), eq(games.homeTeamId, COMETS), eq(games.awayTeamId, SIXTH_TEAM)),
+    );
+  if (other === undefined) {
+    throw new Error('The fixture holds no game of the Comets against the sixth team.');
+  }
+  return other;
+}
+
 describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-IHM-21] [CL-VUE-15] names the opponent of a birthday game he did not play', async () => {
     const db = await testDatabase();
@@ -146,6 +162,7 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(game).toMatchObject({
       opponent: { venue: 'home', team: { location: 'Redstone', name: 'Comets' } },
+      teams: null,
       lastGameForOpponentOn: null,
     });
   });
@@ -159,6 +176,7 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(game).toMatchObject({
       opponent: { venue: 'home', team: { location: 'Pine Valley', name: 'Lynx' } },
+      teams: null,
       lastGameForOpponentOn: '2025-11-02',
     });
   });
@@ -265,19 +283,58 @@ describe('derivedGame', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[CL-VUE-15] gives no opponent for a game that his team games do not place him in', async () => {
+  it('[CL-VUE-15] gives the two teams, and no opponent, for a game that his team games do not place him in', async () => {
     const db = await testDatabase();
     const event = await birthdayEvent(db);
-    await insertLeagueSeason(db, TRADE_SEASON);
-    // A game of the Comets against the sixth team, which his Herons do not play.
-    const [other] = await db
-      .select({ id: games.id })
-      .from(games)
-      .where(and(eq(games.homeTeamId, COMETS), eq(games.awayTeamId, SIXTH_TEAM)));
+    const other = await gameOfOthers(db);
 
-    const game = await derivedGame(db, { ...event, derivedGameId: other?.id ?? 0 }, 'birthday');
+    const game = await derivedGame(db, { ...event, derivedGameId: other.id }, 'birthday');
 
-    expect(game).toMatchObject({ opponent: null, lastGameForOpponentOn: null });
+    expect(game).toStrictEqual({
+      tipOff: {
+        scheduledStartAt: toEpochMs(other.scheduledStartAt.getTime()),
+        isStartTimeTbd: false,
+      },
+      opponent: null,
+      teams: {
+        home: { location: 'Redstone', name: 'Comets' },
+        away: { location: 'Ridgeview', name: 'Gulls' },
+      },
+      lastGameForOpponentOn: null,
+    });
+  });
+
+  it.each([{ unnamed: 'away' }, { unnamed: 'home' }] as const)(
+    '[CL-VUE-15] gives neither opponent nor teams for a game that his team games do not place him in while the schedule names no $unnamed team yet',
+    async ({ unnamed }) => {
+      const db = await testDatabase();
+      const event = await birthdayEvent(db);
+      const other = await gameOfOthers(db);
+      // Only a scheduled game may lack a team (games_placeholder_check).
+      await db
+        .update(games)
+        .set({
+          status: 'scheduled',
+          ...(unnamed === 'away' ? { awayTeamId: null } : { homeTeamId: null }),
+        })
+        .where(eq(games.id, other.id));
+
+      const game = await derivedGame(db, { ...event, derivedGameId: other.id }, 'birthday');
+
+      expect(game).toMatchObject({ opponent: null, teams: null, lastGameForOpponentOn: null });
+    },
+  );
+
+  it('[CL-VUE-15] names the two teams as the season of the game named them, never as another stored season', async () => {
+    const db = await testDatabase();
+    const event = await birthdayEvent(db);
+    // The sixth team was the Seaport Gulls before 2025-26, and the Ridgeview Gulls from then on,
+    // in the 2026-27 season that the birthday event stores first.
+    const other = await gameOfOthers(db, EARLIER_SEASON);
+
+    const game = await derivedGame(db, { ...event, derivedGameId: other.id }, 'birthday');
+
+    expect(game.teams?.away).toStrictEqual({ location: 'Seaport', name: 'Gulls' });
   });
 
   it('refuses an event whose game the database does not hold, a bug', async () => {

@@ -103,9 +103,34 @@ export function Sources({
 export type DerivationBasis = string | null;
 
 /**
+ * The game as one value: its tip-off and, when his team games no longer place him in it,
+ * its two teams without a side, written as the case sheet writes them (CL-VUE-15).
+ */
+function gameValue(game: DerivedGame, zone: string): ReactNode {
+  const tipOff = formatGameTime(game.tipOff, zone, 'full');
+  if (game.teams === null) {
+    return tipOff;
+  }
+  const { home, away } = game.teams;
+  const teams = sentence('sensitivity.gameTeams', {
+    awayLocation: away.location,
+    awayName: away.name,
+    homeLocation: home.location,
+    homeName: home.name,
+  });
+  // The space separates the two lines for a reader of the text; the flex column drops it.
+  return (
+    <span className="flex flex-col gap-1">
+      <span>{tipOff}</span> <span>{teams}</span>
+    </span>
+  );
+}
+
+/**
  * The derived game that stands for a calendar-derived event's sources (CL-IHM-21,
- * CL-VUE-15): its day and tip-off, with its US day when that differs (CL-TRV-02), its
- * opponent and side, and the basis of the derivation.
+ * CL-VUE-15): its day and tip-off, with its US day when that differs (CL-TRV-02), then
+ * either its opponent and side, or, when his team games no longer place him in it, its
+ * two teams in the same fact, and the basis of the derivation.
  */
 export function derivedGameFacts(
   game: DerivedGame,
@@ -113,7 +138,7 @@ export function derivedGameFacts(
   zone: string,
 ): readonly DefinitionItem[] {
   const items: DefinitionItem[] = [
-    { term: sentence('interface.derivedGame'), details: formatGameTime(game.tipOff, zone, 'full') },
+    { term: sentence('interface.derivedGame'), details: gameValue(game, zone) },
   ];
   if (game.opponent !== null) {
     const { venue, team } = game.opponent;

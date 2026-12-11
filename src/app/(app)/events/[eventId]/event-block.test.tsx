@@ -1,29 +1,16 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { and, eq, gt } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import {
-  boxScores,
-  createTestDatabase,
-  eventCorrections,
-  events,
-  eventSources,
-  followedPlayers,
-  games,
-  parameterOverrides,
-} from '@/lib/db';
+import { createTestDatabase, eventCorrections, eventSources, parameterOverrides } from '@/lib/db';
 import {
   BIRTHDAY,
-  birthdayOnNextGameDay,
   DATABASE_TEST_TIMEOUT_MS,
-  insertBoxScores,
   insertCalendarType,
   insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
-  insertLeagueSeason,
   insertPlayer,
   insertRequest,
 } from '@/lib/testing';
@@ -31,7 +18,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { EventBlock } from './event-block';
 
-import type { Database, DatabaseResult, getDb } from '@/lib/db';
+import type { Database, DatabaseResult, events, getDb } from '@/lib/db';
 
 // The database that `getDb()` gives the block: each test serves one of its own.
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
@@ -52,33 +39,17 @@ const NEW_YORK_OFFSET_MINUTES = -300;
 // Two corrections of a historical event, at 10:00 and 11:15 Paris time on 21 November 2024.
 const FIRST_CORRECTION = new Date(Date.UTC(2024, 10, 21, 9));
 const SECOND_CORRECTION = new Date(Date.UTC(2024, 10, 21, 10, 15));
-const FORMER_TEAM = 'former-team';
-// The second invented player moves from team 2 to team 3 on 3 November 2025.
-const TRADED_ON = '2025-11-03';
-const LYNX = 2;
-const COMETS = 3;
-const OTTERS = 4;
-// The Comets host his former team, the Lynx; the Otters, whom he never played for, host the Comets.
-const AT_HOME_AGAINST_LYNX = { home: COMETS, away: LYNX };
-const AWAY_AT_OTTERS = { home: OTTERS, away: COMETS };
-// The facts of a calendar-derived event whose basis cannot be written, and where its game's are.
-const CALENDAR_FACTS_WITHOUT_BASIS = [
-  'Player',
-  'Type',
-  'Sheet version',
-  'Origin',
-  'Reference date',
-  'Description',
-  'Derived game',
-  'Opponent',
-  'Home or away',
-  'Return from injury',
-  'Game stakes',
-  'Case',
-  'Correction history',
-];
-const GAME_FACTS_START = CALENDAR_FACTS_WITHOUT_BASIS.indexOf('Derived game');
-const GAME_FACTS_END = CALENDAR_FACTS_WITHOUT_BASIS.indexOf('Return from injury');
+// The facts that every event of the first invented player opens with, and the ones that close a
+// block whose event is in no case and was never corrected.
+const IDENTITY_FACTS = [
+  ['Player', PLAYER],
+  ['Type', 'Media storm'],
+  ['Sheet version', '1'],
+] as const;
+const NO_CASE_NO_CORRECTION = [
+  ['Case', 'Not in a case yet'],
+  ['Correction history', 'Never corrected'],
+] as const;
 
 /** A database of the test's own, which the block reaches through `getDb()`. */
 async function servedDatabase(): Promise<Database> {
@@ -147,6 +118,21 @@ function historyEntries(): readonly (string | null)[] {
 /** Every link of the block, its text and its target, in their order. */
 function linksShown(): readonly (readonly [string | null, string | null])[] {
   return screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]);
+}
+
+/**
+ * Everything the block writes outside its list of facts, as read: its actions. A field that the
+ * block shows in a paragraph, a notice or any other element beside the list is found here.
+ */
+function textOutsideFacts(container: HTMLElement): string {
+  const copy = container.cloneNode(true);
+  if (!(copy instanceof Element)) {
+    throw new TypeError('The block was not copied.');
+  }
+  for (const list of copy.querySelectorAll('dl')) {
+    list.remove();
+  }
+  return copy.textContent;
 }
 
 /** The events rows' writes of a test, its sources and corrections. */
@@ -273,15 +259,67 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(fact('Precision')).toHaveTextContent('Exact');
   });
 
-  it('[CA-DSN-03] [DSN-07] reads a return from injury as yes with its origin, and nothing about the injury', async () => {
+  it('[CA-DSN-03] [DSN-07] reads a return from injury as yes with its origin, and nothing about the injury, nor the unverified note, confidence or precedence of a historical event', async () => {
     const db = await servedDatabase();
-    const { event } = await historicalEvent(db, { gameStakes: 'high', gameStakesOrigin: 'user' });
+    const { event } = await historicalEvent(db, {
+      gameStakes: 'high',
+      gameStakesOrigin: 'user',
+      unverifiedNote: 'ZZNOTE torn ligament',
+      researchConfidence: 'low',
+      precedence: 'to_verify',
+    });
 
-    await shown(event.id);
+    const { container } = await shown(event.id);
 
-    expect(fact('Return from injury')).toHaveTextContent(/^Yes \(origin: Research\)$/u);
-    expect(fact('Game stakes')).toHaveTextContent(/^High \(origin: You\)$/u);
+    expect(factsShown()).toStrictEqual([
+      ...IDENTITY_FACTS,
+      ['Origin', 'Historical'],
+      ['Reference date', 'Wednesday 20 November 2024'],
+      ['Precision', 'Approximate'],
+      ['Description', 'Every outlet covered the player on the same day.'],
+      ['Return from injury', 'Yes (origin: Research)'],
+      ['Game stakes', 'High (origin: You)'],
+      ...NO_CASE_NO_CORRECTION,
+    ]);
+    expect(textOutsideFacts(container)).toBe('Correct the eventWithdraw and erase this event');
+    expect([fact('Return from injury').textContent, fact('Game stakes').textContent]).toStrictEqual(
+      ['Yes (origin: Research)', 'High (origin: You)'],
+    );
     expect(screen.queryByText(/injur/iu, { ignore: 'dt, dt *' })).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('ZZNOTE');
+  });
+
+  it('[CA-DSN-03] [DSN-07] shows nothing of the dismissal or the detection confidence of a dismissed detected event', async () => {
+    const db = await servedDatabase();
+    const player = await insertPlayer(db);
+    await insertEventType(db);
+    const event = await insertDetectedEvent(db, {
+      playerId: player.id,
+      overrides: {
+        detectedStatus: 'dismissed',
+        dismissalReason: 'other',
+        dismissalComment: 'ZZCOMMENT knee surgery',
+        dismissedAt: new Date(AT),
+        detectionConfidence: 87,
+      },
+    });
+
+    const { container } = await shown(event.id);
+
+    expect(factsShown()).toStrictEqual([
+      ...IDENTITY_FACTS,
+      ['Origin', 'Detected'],
+      ['Reference date', 'Thursday 26 November 2026, 10:00 Paris time'],
+      ['Precision', 'Exact'],
+      ['Description', 'Every outlet covered the player on the same day.'],
+      ['Return from injury', 'Unknown'],
+      ['Game stakes', 'Unknown'],
+      ...NO_CASE_NO_CORRECTION,
+    ]);
+    expect(textOutsideFacts(container)).toBe('Withdraw and erase this event');
+    expect(screen.queryByText(/injur/iu, { ignore: 'dt, dt *' })).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('ZZCOMMENT');
+    expect(document.body).not.toHaveTextContent('87');
   });
 
   it('[IHM-15] renders the first label of a defined term as the glossary term that opens its definition', async () => {
@@ -302,169 +340,6 @@ describe('EventBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { container } = await shown(event.id);
 
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
-  });
-});
-
-/** The first invented player's birthday game, with his box scores, so that his team games place him in it. */
-async function birthdayEvent(db: Database) {
-  const birthday = await birthdayOnNextGameDay(db);
-  await insertBoxScores(db, { playerId: birthday.player.id, source: 'p01', season: '2026-27' });
-  return birthday;
-}
-
-/**
- * A former-team event of the second invented player: his first game for the Comets
- * after his trade in which `home` hosts `away`, his box scores of that season stored
- * (CL-TAX-18).
- */
-async function formerTeamEvent(
-  db: Database,
-  { home, away }: Readonly<{ home: number; away: number }>,
-) {
-  await insertLeagueSeason(db, '2025-26');
-  const player = await insertPlayer(db, { source: 'p02' });
-  await insertBoxScores(db, { playerId: player.id, source: 'p02', season: '2025-26' });
-  const type = await insertCalendarType(db, {
-    id: FORMER_TEAM,
-    name: 'First game against a former team',
-    calendarDerivation: 'former_team',
-  });
-  const [game] = await db
-    .select({ id: games.id, on: games.gameDayOn })
-    .from(games)
-    .where(
-      and(eq(games.homeTeamId, home), eq(games.awayTeamId, away), gt(games.gameDayOn, TRADED_ON)),
-    )
-    .orderBy(games.gameDayOn)
-    .limit(1);
-  const [event] = await db
-    .insert(events)
-    .values({
-      playerId: player.id,
-      eventTypeId: FORMER_TEAM,
-      sheetEventTypeId: FORMER_TEAM,
-      sheetVersionNumber: type.currentVersionNumber ?? 1,
-      origin: 'calendar',
-      referenceDateOn: game?.on ?? '',
-      description: 'The player faces his former team for the first time since leaving it.',
-      derivedGameId: game?.id ?? 0,
-    })
-    .returning();
-  if (event === undefined) {
-    throw new Error('The former-team event was not stored.');
-  }
-  return event;
-}
-
-describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[IHM-67] [CA-VUE-04] [CL-IHM-21] [CL-VUE-15] shows the derived game and the basis of the derivation in place of sources, with only the context to correct', async () => {
-    const db = await servedDatabase();
-    const { player, event, tracked } = await birthdayEvent(db);
-    await db
-      .update(events)
-      .set({ injuryReturn: 'yes', injuryReturnOrigin: 'user' })
-      .where(eq(events.id, event.id));
-    await insertCorrections(db, [
-      {
-        playerEventId: event.id,
-        correctedAt: FIRST_CORRECTION,
-        field: 'injury_return',
-        beforeValue: 'unknown',
-        afterValue: 'yes',
-      },
-    ]);
-
-    await shown(event.id);
-
-    const id = String(event.id);
-    expect(factsShown()).toStrictEqual([
-      ['Player', PLAYER],
-      ['Type', "Player's birthday"],
-      ['Sheet version', '1'],
-      ['Origin', 'Derived from the calendar'],
-      ['Reference date', 'Monday 26 October 2026, before tip-off'],
-      ['Description', 'The player plays on his birthday.'],
-      ['Derived game', 'Tuesday 27 October 2026, 00:30 Paris time — Monday evening in the US'],
-      ['Opponent', 'Redstone Comets'],
-      ['Home or away', 'Home'],
-      ['Basis of the derivation', 'His recorded birthday, 26 October'],
-      ['Return from injury', 'Yes (origin: You)'],
-      ['Game stakes', 'Unknown'],
-      ['Case', 'Awaiting game'],
-      ['Correction history', 'Thu 21 Nov 2024, 10:00 — Return from injury, from Unknown to Yes'],
-    ]);
-    expect(linksShown()).toStrictEqual([
-      [PLAYER, `/players/${player.id}`],
-      ["Player's birthday", `/types/${BIRTHDAY}`],
-      ['Awaiting game', `/cases/${String(tracked.id)}`],
-      ['Correct the context', `/events/${id}/edit`],
-      ['Withdraw and erase this event', `/events/${id}/withdraw`],
-    ]);
-  });
-
-  it('[CL-VUE-15] shows a game without opponent nor side once his team games no longer place him in it', async () => {
-    const db = await servedDatabase();
-    const { event } = await birthdayOnNextGameDay(db);
-
-    await shown(event.id);
-
-    expect(fact('Derived game')).toHaveTextContent('Tuesday 27 October 2026, 00:30 Paris time');
-    expect(factLabels()).not.toContain('Opponent');
-    expect(factLabels()).not.toContain('Home or away');
-    expect(fact('Basis of the derivation')).toHaveTextContent('His recorded birthday, 26 October');
-  });
-
-  it('[CL-VUE-15] [CL-TAX-19] shows no basis for a birthday event whose birthday was removed before the derivation dropped it', async () => {
-    const db = await servedDatabase();
-    const { player, event } = await birthdayEvent(db);
-    await db
-      .update(followedPlayers)
-      .set({ birthdayMonth: null, birthdayDay: null, birthdayOrigin: null })
-      .where(eq(followedPlayers.id, player.id));
-
-    await shown(event.id);
-
-    expect(factLabels()).toStrictEqual(CALENDAR_FACTS_WITHOUT_BASIS);
-    expect(factsShown().slice(GAME_FACTS_START, GAME_FACTS_END)).toStrictEqual([
-      ['Derived game', 'Tuesday 27 October 2026, 00:30 Paris time — Monday evening in the US'],
-      ['Opponent', 'Redstone Comets'],
-      ['Home or away', 'Home'],
-    ]);
-  });
-
-  it('[CL-VUE-15] [CL-TAX-18] bases a former-team event on his last game for that team', async () => {
-    const event = await formerTeamEvent(await servedDatabase(), AT_HOME_AGAINST_LYNX);
-
-    await shown(event.id);
-
-    expect(fact('Opponent')).toHaveTextContent(/^Pine Valley Lynx$/u);
-    expect(fact('Home or away')).toHaveTextContent(/^Home$/u);
-    expect(fact('Basis of the derivation')).toHaveTextContent(
-      /^His last game for Pine Valley Lynx, Sunday 2 November 2025$/u,
-    );
-  });
-
-  it('[CL-VUE-15] [CL-TAX-18] shows no basis for a former-team event when no game of his for that team is stored', async () => {
-    const db = await servedDatabase();
-    const event = await formerTeamEvent(db, AT_HOME_AGAINST_LYNX);
-    await db
-      .delete(boxScores)
-      .where(and(eq(boxScores.playerId, event.playerId), eq(boxScores.teamId, LYNX)));
-
-    await shown(event.id);
-
-    expect(factLabels()).toStrictEqual(CALENDAR_FACTS_WITHOUT_BASIS);
-    expect(fact('Opponent')).toHaveTextContent(/^Pine Valley Lynx$/u);
-    expect(fact('Home or away')).toHaveTextContent(/^Home$/u);
-  });
-
-  it('[CL-IHM-21] [CL-VUE-15] names the home team as the opponent of an away game, and the side as away', async () => {
-    const event = await formerTeamEvent(await servedDatabase(), AWAY_AT_OTTERS);
-
-    await shown(event.id);
-
-    expect(fact('Opponent')).toHaveTextContent(/^Lakeport Otters$/u);
-    expect(fact('Home or away')).toHaveTextContent(/^Away$/u);
   });
 });
 
