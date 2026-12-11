@@ -224,7 +224,14 @@ describe('the closed list of journal messages', () => {
       'The journal holds an entry of no known message: unknown_message.',
     );
     expect(() =>
-      messageText(broken, { ...ERASED, messageKey: 'data_purged', messageParams: {} }, PARIS),
+      messageText(
+        broken,
+        { ...ERASED, messageKey: 'data_purged', messageParams: {} },
+        {
+          timeZone: PARIS,
+          names: new Map(),
+        },
+      ),
     ).toThrow('A message names {count}, which is not one of its parameters.');
   });
 });

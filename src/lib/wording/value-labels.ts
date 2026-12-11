@@ -192,6 +192,26 @@ export const VALUE_LABELS = {
     ['entry', 'Entered the counts'],
     ['measured_game_change', 'Measured game changed'],
   ],
+
+  // --- Operations ------------------------------------------------------------------
+  JournalLevel: [
+    ['info', 'Info'],
+    ['warning', 'Warning'],
+    ['incident', 'Incident'],
+  ],
+  JournalEntryCategory: [
+    ['task_pass', 'Task'],
+    ['profile_recalculation', 'Recalculation'],
+    ['service_failure', 'Service failure'],
+    ['incident', 'Incident'],
+    ['user_action', 'Your action'],
+    ['import_refused', 'Import refused'],
+    ['parameter_change', 'Parameter change'],
+    ['login_refused', 'Login refused'],
+    ['login_lockout', 'Login locked'],
+    ['telegram_message', 'Telegram message'],
+    ['trigger_refused', 'Refused trigger'],
+  ],
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */
