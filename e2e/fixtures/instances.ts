@@ -65,11 +65,6 @@ const SEEDED = z.strictObject({
   written: z.record(z.string(), z.unknown()),
 });
 
-/** `value` as `schema` reads it, which throws when it does not hold. */
-function parseAnswer<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> {
-  return schema.parse(value);
-}
-
 /**
  * Seeds the instance `key` of the per-caller scenario `name` through `request`, on the
  * server of its project, and gives what the scenario wrote. The server refuses an instance
@@ -88,5 +83,7 @@ export async function seedInstance<Name extends InstanceName>(
   const seeded = SEEDED.parse(await response.json());
   expect(seeded.instance).toBe(key);
   expect(seeded.applied).toStrictEqual([name]);
-  return parseAnswer<(typeof INSTANCE_ANSWERS)[Name]>(INSTANCE_ANSWERS[name], seeded.written[name]);
+  const answer: unknown = INSTANCE_ANSWERS[name].parse(seeded.written[name]);
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the schema of `name` has just read the answer, which throws when it does not hold, so the answer is that schema's output; TypeScript cannot follow a generic key through the strict optional properties of zod's types
+  return answer as InstanceAnswer<Name>;
 }
