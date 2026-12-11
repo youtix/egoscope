@@ -152,11 +152,40 @@ export const VALUE_LABELS = {
   ],
 
   // --- Automatic tracking and validation ------------------------------------------
+  RecordingTiming: [
+    ['recorded_in_time', 'Recorded in time'],
+    ['recorded_after_tip_off', 'Recorded after tip-off'],
+  ],
+  ForecastState: [
+    ['frozen', 'Frozen forecast'],
+    ['late', 'Late forecast'],
+    ['none', 'No forecast'],
+  ],
+  ForecastSource: [
+    ['player_profile', 'Player profile'],
+    ['general_trend', 'General trend'],
+    ['none', 'None'],
+  ],
   CaseCategory: [
     ['confirmed', 'Confirmed'],
     ['refuted', 'Refuted'],
     ['neutral', 'Neutral'],
     ['no_forecast', 'No forecast'],
+  ],
+  TrackedGameResultKind: [
+    ['indicative', 'Indicative'],
+    ['final', 'Final'],
+  ],
+  PostTipOffDecisionKind: [
+    ['event_dismissed', 'Event dismissed'],
+    ['event_reinstated', 'Event reinstated'],
+    ['case_excluded', 'Case excluded'],
+    ['case_reinstated', 'Case reinstated'],
+    ['context_corrected', 'Context corrected'],
+    ['reference_date_corrected', 'Reference date corrected'],
+    ['player_corrected', 'Player corrected'],
+    ['type_corrected', 'Type corrected'],
+    ['dating_mark_lifted', 'Dating mark lifted'],
   ],
   PostTipOffDecisionEffect: [
     ['exit', 'Left the counts'],
