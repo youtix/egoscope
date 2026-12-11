@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import engineParams from '@data/fixtures/stats-engine/engine-params.json';
 
-import { attachToMeasuredGame } from './attachment';
+import { attachToMeasuredGame, firstCandidateOf } from './attachment';
 
 import type { Participation } from '../performance/participation';
 import type { EngineParams } from '../types';
@@ -425,6 +425,49 @@ describe('attachToMeasuredGame of a historical event, with the precedence of its
       referenceInstantOrigin: 'uncertain_precedence_shift',
       precedence: 'uncertain',
     });
+  });
+});
+
+/** The expected game of an event among these games, read later than all of them. */
+function expectedOf(
+  event: AttachmentEvent,
+  games: readonly AttachmentGame[],
+): AttachmentGame | null {
+  return firstCandidateOf(event, { games, ...LATER }, DEFAULTS);
+}
+
+describe('firstCandidateOf, the expected game that a dismissal is judged against', () => {
+  const tipOff = easternAt('2020-01-15', '19:30');
+  const first = gameOn(1, '2020-01-15');
+  const second = gameOn(2, '2020-01-17');
+
+  it('[STA-27] [CL-SEN-05] gives the first game that starts strictly after the reference instant, whatever the order of his team games', () => {
+    expect(expectedOf(fromInstant(tipOff), [second, first])).toBe(second);
+    expect(expectedOf(fromInstant(tipOff - 1), [second, first])).toBe(first);
+  });
+
+  it('[STA-27] [SUI-18] gives a final game he did not play, which the walk skips as his first absence', () => {
+    const missed = gameOn(1, '2020-01-15', { participation: 'not_played' });
+    const games = [second, missed];
+
+    expect(expectedOf(fromInstant(tipOff - 1), games)).toBe(missed);
+    expect(attach(fromInstant(tipOff - 1), games).absences[0]).toBe(missed.game.id);
+  });
+
+  it('[CL-SEN-04] gives, known in advance, the first game whose US date is the event date or later, never a game the day before', () => {
+    const dayBefore = gameOn(3, '2020-01-14');
+
+    expect(expectedOf(knownOn('2020-01-15'), [second, first, dayBefore])).toBe(first);
+    expect(expectedOf(knownOn('2020-01-16'), [second, first, dayBefore])).toBe(second);
+  });
+
+  it('[CL-SEN-03] gives the derived game of a calendar-derived event, not the walk', () => {
+    expect(expectedOf(derived(second), [first])).toBe(second);
+  });
+
+  it('[STA-27] gives null when no team game starts after the reference instant', () => {
+    expect(expectedOf(fromInstant(tipOff), [first])).toBeNull();
+    expect(expectedOf(fromInstant(tipOff), [])).toBeNull();
   });
 });
 

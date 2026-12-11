@@ -124,9 +124,17 @@ function knownContext(expected: ExpectedGameFacts): readonly Caveat[] {
   return sheetCaveats(input, THRESHOLDS).filter(({ kind }) => kind === 'known_context');
 }
 
-/** Whether, in a regular-season game, his opponent makes a case doubtful by the default bounds. */
-function isOpponentDoubtful(overrides: FactsOverrides): boolean {
-  return expectedGameContext(facts('regular_season', null, overrides), DEFAULTS).isOpponentDoubtful;
+/** Whether, in a regular-season game, his opponent makes a case doubtful by `params`. */
+function isOpponentDoubtful(overrides: FactsOverrides, params = DEFAULTS): boolean {
+  return expectedGameContext(facts('regular_season', null, overrides), params).isOpponentDoubtful;
+}
+
+/** Whether his opponent is doubtful with the default parameters, then with `change` applied. */
+function opponentDoubtOf(
+  overrides: FactsOverrides,
+  change: Partial<GameCriteriaParams>,
+): readonly boolean[] {
+  return [isOpponentDoubtful(overrides), isOpponentDoubtful(overrides, { ...DEFAULTS, ...change })];
 }
 
 /** Whether the expected game has high stakes by the statistics. */
@@ -211,6 +219,21 @@ describe('expectedGameContext', () => {
         previousSeason: [[OTHER_TEAM, record(18, 64)]],
       }),
     ).toBe(false);
+  });
+
+  it('[SEN-15] [CL-SEN-10] judges his opponent by the least games, the low share and the high share it is given, each one apart', () => {
+    const fewGames: FactsOverrides = { season: [[AWAY, record(4, 1)]] };
+    const withSeasonBefore: FactsOverrides = {
+      season: [[AWAY, record(8, 1)]],
+      previousSeason: [[AWAY, record(41, 41)]],
+    };
+    const strong: FactsOverrides = { season: [[AWAY, record(60, 22)]] };
+    const weak: FactsOverrides = { season: [[AWAY, record(22, 60)]] };
+
+    expect(opponentDoubtOf(fewGames, { opponentMinGames: 5 })).toStrictEqual([false, true]);
+    expect(opponentDoubtOf(withSeasonBefore, { opponentMinGames: 9 })).toStrictEqual([false, true]);
+    expect(opponentDoubtOf(strong, { opponentWinShareHigh: 70 })).toStrictEqual([false, true]);
+    expect(opponentDoubtOf(weak, { opponentWinShareLow: 30 })).toStrictEqual([false, true]);
   });
 
   it('[ALE-16] [ALE-15] gives neither high stakes nor a doubtful opponent while no expected game is known', () => {
