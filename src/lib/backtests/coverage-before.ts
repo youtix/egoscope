@@ -19,8 +19,7 @@ type Reader = Database | Transaction;
  * reads covered. Lot 2 tracking reads it to decide whether a tracked case awaits a late
  * forecast, the type not being covered yet (SUI-10, CL-SUI-05).
  */
-// eslint-disable-next-line unicorn/consistent-boolean-name -- the name is the contract that the tracking task builds on (ruling C-37 of 9 December); a name with `is` would break its calls.
-export async function typeCoveredBefore(
+export async function isTypeCoveredBefore(
   db: Reader,
   pair: Readonly<{ playerId: string; eventTypeId: string }>,
   instant: EpochMs,

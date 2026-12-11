@@ -14,7 +14,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { typeCoveredBefore } from './coverage-before';
+import { isTypeCoveredBefore } from './coverage-before';
 
 import type { Database } from '@/lib/db';
 
@@ -63,48 +63,48 @@ describe(
     }, DATABASE_TEST_TIMEOUT_MS);
 
     it('[CL-SUI-05] is false when no period was ever recorded', async () => {
-      expect(await typeCoveredBefore(db, PAIR, AT)).toBe(false);
+      expect(await isTypeCoveredBefore(db, PAIR, AT)).toBe(false);
     });
 
     it('[CL-SUI-05] reads a period recorded a millisecond before the instant, not one recorded at it', async () => {
       await addPeriod(AT - 1);
 
-      expect(await typeCoveredBefore(db, PAIR, AT)).toBe(true);
-      expect(await typeCoveredBefore(db, PAIR, toEpochMs(AT - 1))).toBe(false);
-      expect(await typeCoveredBefore(db, PAIR, toEpochMs(AT - HOUR_MS))).toBe(false);
+      expect(await isTypeCoveredBefore(db, PAIR, AT)).toBe(true);
+      expect(await isTypeCoveredBefore(db, PAIR, toEpochMs(AT - 1))).toBe(false);
+      expect(await isTypeCoveredBefore(db, PAIR, toEpochMs(AT - HOUR_MS))).toBe(false);
     });
 
     it('[CL-SUI-05] ignores the periods of another player and of another type', async () => {
       await addPeriod(AT - HOUR_MS, { playerId: OTHER_PLAYER_ID });
       await addPeriod(AT - HOUR_MS, { eventTypeId: BIRTHDAY });
 
-      expect(await typeCoveredBefore(db, PAIR, AT)).toBe(false);
+      expect(await isTypeCoveredBefore(db, PAIR, AT)).toBe(false);
       expect(
-        await typeCoveredBefore(db, { playerId: OTHER_PLAYER_ID, eventTypeId: MEDIA_STORM }, AT),
+        await isTypeCoveredBefore(db, { playerId: OTHER_PLAYER_ID, eventTypeId: MEDIA_STORM }, AT),
       ).toBe(true);
-      expect(await typeCoveredBefore(db, BIRTHDAY_PAIR, AT)).toBe(true);
+      expect(await isTypeCoveredBefore(db, BIRTHDAY_PAIR, AT)).toBe(true);
     });
 
     it('[BKT-10] [CL-SUI-05] counts the period of an import that recorded no event', async () => {
       const request = await insertRequest(db, { playerId: PLAYER_ID });
       await insertImport(db, { request, importedAt: new Date(AT - HOUR_MS) });
 
-      expect(await typeCoveredBefore(db, PAIR, AT)).toBe(true);
+      expect(await isTypeCoveredBefore(db, PAIR, AT)).toBe(true);
     });
 
     it('[BKT-10] [CL-SUI-05] counts a period under another sheet version than the request’s', async () => {
       await insertRequest(db, { playerId: PLAYER_ID });
       await addPeriod(AT - HOUR_MS, { sheetVersionNumber: 2 });
 
-      expect(await typeCoveredBefore(db, PAIR, AT)).toBe(true);
+      expect(await isTypeCoveredBefore(db, PAIR, AT)).toBe(true);
     });
 
     it('[CL-SUI-05] counts a period that a merge or a split recorded, not only an import’s', async () => {
       await addPeriod(AT - HOUR_MS, { origin: 'merge' });
       await addPeriod(AT - HOUR_MS, { eventTypeId: BIRTHDAY, origin: 'split' });
 
-      expect(await typeCoveredBefore(db, PAIR, AT)).toBe(true);
-      expect(await typeCoveredBefore(db, BIRTHDAY_PAIR, AT)).toBe(true);
+      expect(await isTypeCoveredBefore(db, PAIR, AT)).toBe(true);
+      expect(await isTypeCoveredBefore(db, BIRTHDAY_PAIR, AT)).toBe(true);
     });
 
     it('[CL-SUI-05] counts the period of a type withdrawn since', async () => {
@@ -118,7 +118,7 @@ describe(
       await addPeriod(AT - HOUR_MS, { eventTypeId: 'old-storm' });
 
       expect(
-        await typeCoveredBefore(db, { playerId: PLAYER_ID, eventTypeId: 'old-storm' }, AT),
+        await isTypeCoveredBefore(db, { playerId: PLAYER_ID, eventTypeId: 'old-storm' }, AT),
       ).toBe(true);
     });
   },
