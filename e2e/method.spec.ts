@@ -29,7 +29,10 @@ test.describe('Method and limits', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Method and limits' })).toBeVisible();
     await expect(
       page.getByRole('region', { name: 'Conditional hypothesis' }).getByRole('paragraph'),
-    ).toHaveCount(3);
+    ).toHaveCount(4);
+    await expect(
+      page.getByText(/^Until a player has enough cases for a verdict of his own/u),
+    ).toBeVisible();
     await expect(
       page.getByRole('region', { name: 'Known limits' }).getByRole('listitem'),
     ).toHaveCount(5);
