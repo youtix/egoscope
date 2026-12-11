@@ -122,7 +122,12 @@ export function birthdayOf(
 
 /**
  * The validated calendar-derived types, or only `typeId` when it is one (CL-TAX-19,
- * CL-TAX-20): a proposed or withdrawn type derives nothing and drops nothing.
+ * CL-TAX-20): a proposed or withdrawn type derives nothing and drops nothing. Their rows
+ * are locked for share, so that in a transaction a withdrawal or a change of the type
+ * waits for it, and it reads the type as a change committed meanwhile leaves it. The lock
+ * order of a derivation: the player's row, then the types' rows in ascending id, then the
+ * events' rows, then the cases' rows; a write of a type locks its own row first and no
+ * player's row, so the two cannot wait for each other.
  */
 export async function derivedTypes(
   db: Reader,
@@ -143,7 +148,8 @@ export async function derivedTypes(
         typeId === null ? undefined : eq(eventTypes.id, typeId),
       ),
     )
-    .orderBy(eventTypes.id);
+    .orderBy(eventTypes.id)
+    .for('share');
 }
 
 /**

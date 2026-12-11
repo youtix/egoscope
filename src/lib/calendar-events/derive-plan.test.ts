@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { and, eq, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDatabase, games, teamSeasons, teamSourceRefs } from '@/lib/db';
+import { createTestDatabase, events, games, teamSeasons, teamSourceRefs } from '@/lib/db';
 import { createCalendarDerived } from '@/lib/events';
 import { calendarInputs } from '@/lib/games';
 import { err } from '@/lib/result';
@@ -139,6 +139,11 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
       previousRunAt: previousRunAt === null ? null : toEpochMs(previousRunAt),
       nextGameId,
     });
+    /** A full or a regular run at `at`, the regular one after a run the day before now. */
+    const runAt = (at: number, kind: 'full' | 'regular'): PlanRun =>
+      kind === 'full'
+        ? { ...full, at: toEpochMs(at) }
+        : { ...regular(NOW - DAY_MS, null), at: toEpochMs(at) };
 
     beforeEach(async () => {
       await insertCalendarType(db);
@@ -167,6 +172,9 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
         knownInAdvance: true,
         status: 'proposed',
       });
+      // A validated research type, which no calendar derives.
+      const research = await insertEventType(db);
+      await expect(derivedTypes(db, research.id)).resolves.toStrictEqual([]);
 
       await expect(derivedTypes(db, null)).resolves.toStrictEqual([
         { id: 'birthday', mark: 'birthday', versionNumber: 1 },
@@ -262,10 +270,15 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
 
     it.each([
       ['canceled', { status: 'canceled' }, 'game_canceled'],
+      [
+        'canceled and moved to the next day',
+        { status: 'canceled', gameDayOn: '2026-10-27' },
+        'game_canceled',
+      ],
       ['postponed', { status: 'postponed' }, 'date_changed'],
       ['moved to the next day', { gameDayOn: '2026-10-27' }, 'date_changed'],
     ] as const)(
-      '[CL-TAX-19] [CL-SUI-14] drops the event of a game %s with its reason',
+      '[CL-TAX-19] [CL-SUI-14] drops the event of a game %s with its reason, and with a changed mapping whenever the request holds that cause',
       async (_, change, reason) => {
         const eventId = await derive(player.id, 'birthday', birthdayGame);
         await db.update(games).set(change).where(eq(games.id, birthdayGame));
@@ -273,16 +286,22 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
         await expect(plan(full)).resolves.toMatchObject({
           drops: [{ eventId, caseId: null, reason, hasStarted: true }],
         });
+        await expect(plan({ ...full, hasMappingChanged: true })).resolves.toMatchObject({
+          drops: [{ eventId, reason: 'mapping_changed' }],
+        });
       },
     );
 
-    it('[CL-TAX-19] drops the event of a game that his team no longer plays as his leaving the team', async () => {
+    it('[CL-TAX-19] drops the event of a game that his team no longer plays as his leaving the team, and with a changed mapping whenever the request holds that cause', async () => {
       const eventId = await derive(player.id, 'birthday', birthdayGame);
       const teams = { homeTeamId: await teamOf('5'), awayTeamId: await teamOf('6') };
       await db.update(games).set(teams).where(eq(games.id, birthdayGame));
 
       await expect(plan(full)).resolves.toMatchObject({
         drops: [{ eventId, reason: 'player_left_team' }],
+      });
+      await expect(plan({ ...full, hasMappingChanged: true })).resolves.toMatchObject({
+        drops: [{ eventId, reason: 'mapping_changed' }],
       });
     });
 
@@ -311,6 +330,26 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
           { eventId: started, hasStarted: true },
           { eventId: upcoming, hasStarted: false },
         ],
+      });
+    });
+
+    it('[CL-TAX-19] [CL-SEN-25] counts a game as started from its scheduled tip-off: a full run drops its event as started, and a regular run keeps it', async () => {
+      const eventId = await derive(player.id, 'birthday', nextGame);
+      const [game] = await db.select().from(games).where(eq(games.id, nextGame));
+      assert.ok(game);
+      const tipOff = game.scheduledStartAt.getTime();
+
+      await expect(plan(runAt(tipOff, 'full'), NO_GAME_DAY)).resolves.toMatchObject({
+        drops: [{ eventId, hasStarted: true }],
+      });
+      await expect(plan(runAt(tipOff - 1, 'full'), NO_GAME_DAY)).resolves.toMatchObject({
+        drops: [{ eventId, hasStarted: false }],
+      });
+      await expect(plan(runAt(tipOff, 'regular'), NO_GAME_DAY)).resolves.toMatchObject({
+        drops: [],
+      });
+      await expect(plan(runAt(tipOff - 1, 'regular'), NO_GAME_DAY)).resolves.toMatchObject({
+        drops: [{ eventId, hasStarted: false }],
       });
     });
 
@@ -396,6 +435,16 @@ describe('the plan of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT_M
         lines: inputs.lines.filter(({ teamId }) => teamId !== lynx),
       };
 
+      await expect(plan(corrected)).resolves.toMatchObject({
+        drops: [{ eventId, reason: 'team_history_corrected' }],
+      });
+      // A schedule changed at the very instant the event was derived, not after it.
+      const [event] = await db.select().from(events).where(eq(events.id, eventId));
+      assert.ok(event);
+      await db
+        .update(games)
+        .set({ scheduleChangedAt: event.createdAt })
+        .where(eq(games.id, reunion.gameId));
       await expect(plan(corrected)).resolves.toMatchObject({
         drops: [{ eventId, reason: 'team_history_corrected' }],
       });
