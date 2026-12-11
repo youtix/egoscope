@@ -60,6 +60,37 @@ const CONSEQUENCES: ReadonlyMap<NotifiedIncidentKind, () => string> = new Map<
   ['backup_failed', () => sentence('interface.incidentConsequenceBackupFailed')],
   ['logins_refused', () => sentence('interface.incidentConsequenceLoginsRefused')],
 ]);
+// What the app does while each incident lasts (TEL-15, glossary section 7.6).
+const MEANWHILE: ReadonlyMap<NotifiedIncidentKind, () => string> = new Map<
+  NotifiedIncidentKind,
+  () => string
+>([
+  ['press_source_down', () => sentence('notifications.incidentMeanwhilePressSourceDown')],
+  ['collection_impossible', () => sentence('notifications.incidentMeanwhileCollectionImpossible')],
+  ['press_source_silent', () => sentence('notifications.incidentMeanwhilePressSourceSilent')],
+  ['quota_reached', () => sentence('notifications.incidentMeanwhileQuotaReached')],
+  [
+    'stats_source_unavailable',
+    () => sentence('notifications.incidentMeanwhileStatsSourceUnavailable'),
+  ],
+  [
+    'stats_source_schema_changed',
+    () => sentence('notifications.incidentMeanwhileStatsSourceSchemaChanged'),
+  ],
+  ['task_not_run', () => sentence('notifications.incidentMeanwhileTaskNotRun')],
+  ['backup_failed', () => sentence('notifications.incidentMeanwhileBackupFailed')],
+  ['logins_refused', () => sentence('notifications.incidentMeanwhileLoginsRefused')],
+]);
+// What the owner can do, for the incidents where he can act (TEL-15, glossary section 7.6).
+const OWNER_ACTIONS: ReadonlyMap<NotifiedIncidentKind, () => string> = new Map<
+  NotifiedIncidentKind,
+  () => string
+>([
+  ['press_source_down', () => sentence('notifications.incidentOwnerPressSourceDown')],
+  ['press_source_silent', () => sentence('notifications.incidentOwnerPressSourceSilent')],
+  ['backup_failed', () => sentence('notifications.incidentOwnerBackupFailed')],
+  ['logins_refused', () => sentence('notifications.incidentOwnerLoginsRefused')],
+]);
 // The cause of a classification quota incident (DET-11, CL-DET-05).
 const CAUSES: ReadonlyMap<QuotaIncidentCause, () => string> = new Map<
   QuotaIncidentCause,
@@ -150,9 +181,16 @@ function classificationLines(
   ];
 }
 
+/** What the owner can do about an incident of `kind`, where he can act (TEL-15). */
+function ownerActionLine(kind: NotifiedIncidentKind): string | null {
+  const write = OWNER_ACTIONS.get(kind);
+  return write === undefined ? null : plain(write());
+}
+
 /**
  * The start of an incident, or its reminder: its nature, since when, what it touches and
- * what it means, the items of a classification quota, and the link (TEL-15, CL-TEL-04).
+ * what it means, what the app does meanwhile and what the owner can do, the items of a
+ * classification quota, and the link (TEL-15, CL-TEL-04).
  */
 export function incident(data: IncidentData, zone: string): string {
   const kind = data.incidentKind;
@@ -166,6 +204,8 @@ export function incident(data: IncidentData, zone: string): string {
       plain(since),
       affectedLine(kind, data.subjects, kept),
       plain(writtenFor(CONSEQUENCES, kind)),
+      plain(writtenFor(MEANWHILE, kind)),
+      ownerActionLine(kind),
       ...classification,
       incidentLink(kind, data.url),
     ]),
