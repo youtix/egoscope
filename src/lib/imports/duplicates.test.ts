@@ -327,10 +327,8 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       // 04:00 UTC on 18 January, written on the 17th at UTC−5: 3 days and 5 hours later.
       const late = atInstant('2021-01-17', Date.UTC(2021, 0, 18, 4), NEW_YORK_OFFSET_MINUTES);
 
-      expect(await find([result('2021-01-17'), result(late)])).toStrictEqual([
-        savedDuplicate(original),
-        added(),
-      ]);
+      expect(await find([result('2021-01-17')])).toStrictEqual([savedDuplicate(original)]);
+      expect(await find([result(late)])).toStrictEqual([added()]);
     });
 
     it('[IMP-26] [CL-IMP-13] keeps the first of two corresponding result events, and adds close events of other types', async () => {
