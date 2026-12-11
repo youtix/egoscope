@@ -431,6 +431,22 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
       },
     );
 
+    it('[TAX-32] [CL-TAX-11] gives back the latest version of a type that has several, the one in force', async () => {
+      await put('withdrawn');
+      await db.insert(typeSheetVersions).values({
+        eventTypeId: TYPE,
+        versionNumber: 2,
+        kind: 'substantive_change',
+        substantiveScope: 'broadens',
+        content: { name: 'Contract dispute', definition: null },
+      });
+      await db.update(eventTypes).set({ currentVersionNumber: 2 }).where(eq(eventTypes.id, TYPE));
+
+      const reactivated = await reactivate();
+
+      expect(reactivated).toMatchObject({ ok: true, value: { version: { versionNumber: 2 } } });
+    });
+
     it('[TAX-32] treats a withdrawn type without a version as a bug, never as a refusal', async () => {
       await put('withdrawn');
       await db.delete(typeSheetVersions).where(eq(typeSheetVersions.eventTypeId, TYPE));
