@@ -108,8 +108,8 @@ export type MeasuredCasePlan = Readonly<{
   game: LeagueGame;
   /** The creation of the case, the instant its detected event became public. */
   createdAt: EpochMs;
-  /** The forecast versions in force from the case's creation, an hour apart. */
-  versions: readonly ForecastColumns[];
+  /** The forecast version in force from the case's creation, none when the case has none. */
+  version: ForecastColumns | null;
   state: 'frozen' | 'late' | 'none';
   forecast: ForecastColumns;
   frozenAt: EpochMs;
@@ -162,7 +162,7 @@ function frozenColumns(plan: MeasuredCasePlan) {
 /**
  * Writes a media storm of the player detected at `createdAt` with its tracked case, measured
  * at `game` the day after it (SUI-01, SUI-06, SUI-08, SUI-21): a final gap of 0.5, the
- * forecast versions given from its creation, the forecast frozen in `state` at `frozenAt`,
+ * forecast version given from its creation, the forecast frozen in `state` at `frozenAt`,
  * and its category, changed when it was measured.
  */
 export async function insertMeasuredTrackedCase(
@@ -184,11 +184,10 @@ export async function insertMeasuredTrackedCase(
     caseId: measured.id,
     overrides: frozenColumns(plan),
   });
-  for (const [rank, version] of plan.versions.entries()) {
-    const effectiveAt = new Date(createdAt + rank * HOUR_MS);
+  if (plan.version !== null) {
     await insertForecastVersion(db, {
       trackedCaseId: tracked.id,
-      overrides: { effectiveAt, ...version },
+      overrides: { effectiveAt: created, ...plan.version },
     });
   }
   await insertCategoryChange(db, {
@@ -209,7 +208,7 @@ export function testingSetPlan(playerId: string, game: LeagueGame): MeasuredCase
     playerId,
     game,
     createdAt: toEpochMs(game.startAt - DAY_MS),
-    versions: [PROFILE_FORECAST],
+    version: PROFILE_FORECAST,
     state: 'frozen',
     forecast: PROFILE_FORECAST,
     frozenAt: game.startAt,
@@ -237,7 +236,7 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
     testingSet: of('testingSet'),
     lateForecast: {
       ...of('lateForecast'),
-      versions: [NO_FORECAST],
+      version: NO_FORECAST,
       state: 'late',
       forecast: TREND_FORECAST,
       frozenAt: toEpochMs(game('lateForecast').startAt + DAY_MS),
@@ -246,7 +245,7 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
     recordedAfterTipOff: {
       ...of('recordedAfterTipOff'),
       createdAt: toEpochMs(game('recordedAfterTipOff').startAt + 2 * HOUR_MS),
-      versions: [],
+      version: null,
       state: 'none',
       forecast: NO_FORECAST,
       category: 'no_forecast',

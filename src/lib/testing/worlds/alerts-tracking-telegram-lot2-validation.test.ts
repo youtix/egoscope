@@ -196,13 +196,21 @@ describe(
       const caseIds = db.select({ id: cases.id }).from(cases).where(eq(cases.playerId, P06));
       await expect(
         db
-          .select({ origin: events.origin, referenceAt: events.referenceAt })
+          .select({
+            origin: events.origin,
+            referenceAt: events.referenceAt,
+            createdAt: events.createdAt,
+          })
           .from(events)
           .where(inArray(events.caseId, caseIds))
           .orderBy(asc(events.id))
           .limit(1),
       ).resolves.toStrictEqual([
-        { origin: 'detected', referenceAt: new Date(game.scheduledStartAt - DAY_MS) },
+        {
+          origin: 'detected',
+          referenceAt: new Date(game.scheduledStartAt - DAY_MS),
+          createdAt: new Date(game.scheduledStartAt - DAY_MS),
+        },
       ]);
       await expect(db.$count(events, inArray(events.caseId, caseIds))).resolves.toBe(5);
       await expect(

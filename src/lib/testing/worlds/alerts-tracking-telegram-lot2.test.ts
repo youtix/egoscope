@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { get, lateSheets, list } from '@/lib/alerts';
 import {
   alertSheets,
   createTestDatabase,
+  events,
   eventTypes,
   games,
   notificationMessageEvents,
@@ -46,6 +47,8 @@ const P01 = leaguePlayerId('p01');
 const LINKED_CHAT_ID = 700_000_101;
 const LINK_CODE = 'World-Awaiting-Link-Code-000000000000000000';
 const CODE_VALIDITY_MS = 900_000;
+const LATE_EVENT = 'Every outlet covered the player on the morning of the game.';
+const CANCELED_EVENT = 'One outlet reported a rumor about the player that nobody confirmed.';
 // The frozen profile of the factories, seven historical media storms, a possible increase.
 const ISSUED_PROFILE = {
   validCount: 7,
@@ -370,10 +373,35 @@ describe(
       ]);
       expect(lateSheet.sections[0]?.events).toMatchObject([
         {
-          description: 'Every outlet covered the player on the morning of the game.',
+          description: LATE_EVENT,
           referenceAt: game.scheduledStartAt - 2 * HOUR_MS,
           detectedStatus: 'detected',
         },
+      ]);
+    });
+
+    it('[ALE-24] writes every part of the late sheet at its production, after the tip-off, and each event at the instant it was recorded', async () => {
+      await seed('late-and-canceled-sheets');
+
+      const game = await gameOn('2026-10-23');
+      const lateAt = game.scheduledStartAt + HOUR_MS;
+      const { open } = await list(db);
+      const lateSheet = await sheet(open[0]?.number ?? 0);
+      expect(lateSheet.sections).toMatchObject([
+        { addedAt: lateAt, frozenAt: lateAt, profile: { computedAt: lateAt } },
+      ]);
+      expect(lateSheet.sections[0]?.events).toMatchObject([{ addedAt: lateAt }]);
+      expect(lateSheet.expectedGames.map(({ recordedAt }) => recordedAt)).toStrictEqual([lateAt]);
+      expect(lateSheet.caveats.map(({ computedAt }) => computedAt)).toStrictEqual([lateAt, lateAt]);
+      await expect(
+        db
+          .select({ createdAt: events.createdAt })
+          .from(events)
+          .where(inArray(events.description, [LATE_EVENT, CANCELED_EVENT]))
+          .orderBy(asc(events.id)),
+      ).resolves.toStrictEqual([
+        { createdAt: new Date(lateAt) },
+        { createdAt: new Date(game.scheduledStartAt - DAY_MS) },
       ]);
     });
 
@@ -387,7 +415,7 @@ describe(
       expect(canceledSheet.caveats.map(({ kind }) => kind)).toStrictEqual(['effect_direction']);
       expect(canceledSheet.sections[0]?.events).toMatchObject([
         {
-          description: 'One outlet reported a rumor about the player that nobody confirmed.',
+          description: CANCELED_EVENT,
           referenceAt: game.scheduledStartAt - DAY_MS,
           detectedStatus: 'dismissed',
           dismissalReason: 'not_an_event',
