@@ -41,6 +41,7 @@ const CLASSIFICATION: NonNullable<IncidentData['classification']> = {
     game: {
       gameId: 7,
       scheduledStartAt: utc(19, 1),
+      isStartTimeTbd: false,
       usDate: toIsoDate('2026-11-18'),
       opponentName: 'Team X',
       isHome: null,

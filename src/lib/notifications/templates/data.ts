@@ -28,10 +28,11 @@ export type NotifiedIncidentKind = Exclude<
   | 'export_reminder'
 >;
 
-/** A game that a message names (CL-SUI-13, CL-IHM-07). */
+/** A game that a message names, its start time to be determined or set (CL-SUI-13, CL-IHM-07, CL-STA-14). */
 export type MessageGame = Readonly<{
   gameId: number;
   scheduledStartAt: EpochMs;
+  isStartTimeTbd: boolean;
   usDate: IsoDate;
   opponentName: string;
   isHome: boolean | null;
@@ -71,8 +72,8 @@ export type BacktestRequestToDoData = Readonly<{
   teamName: string | null;
   event: EventDesignation;
   deadline: MessageGame | null;
-  // null once tip-off has passed
-  timeRemainingMs: number | null;
+  // the instant of the composition, from which the time remaining is counted (CL-BKT-24)
+  composedAt: EpochMs;
   tipOffPassed: boolean;
   isUrgent: boolean;
   requestUrl: string;
@@ -84,9 +85,9 @@ export type DeadlineChangedData = Readonly<{
   playerName: string;
   event: EventDesignation;
   deadline: MessageGame;
-  // null once tip-off has passed
-  timeRemainingMs: number | null;
-  previousDeadlineStartAt: EpochMs | null;
+  // the instant of the composition, from which the time remaining is counted (CL-BKT-24)
+  composedAt: EpochMs;
+  previousDeadline: Readonly<{ scheduledStartAt: EpochMs; isStartTimeTbd: boolean }> | null;
   typeNotInRequest: boolean;
   tipOffPassed: boolean;
   isUrgent: boolean;
@@ -185,7 +186,12 @@ export type TrackedResultContent = Readonly<{
 export type TrackedGameResultData = Readonly<{
   kind: 'tracked_game_result';
   playerName: string;
-  game: Readonly<{ scheduledStartAt: EpochMs; usDate: IsoDate; opponentName: string }> | null;
+  game: Readonly<{
+    scheduledStartAt: EpochMs;
+    isStartTimeTbd: boolean;
+    usDate: IsoDate;
+    opponentName: string;
+  }> | null;
   result: TrackedResultContent;
   // the reason that replaces the measurement
   statusReasonLabel: string | null;

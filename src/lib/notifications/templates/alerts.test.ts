@@ -30,6 +30,7 @@ const linesOf = (text: string): readonly string[] => text.split('\n');
 const game = (scheduledStartAt: EpochMs, opponentName: string, usDate: string): MessageGame => ({
   gameId: 7,
   scheduledStartAt,
+  isStartTimeTbd: false,
   usDate: toIsoDate(usDate),
   opponentName,
   isHome: null,

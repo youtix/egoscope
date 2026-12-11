@@ -43,7 +43,7 @@ export const notificationsSentences = {
   playerWithoutBacktest: '{player} ({team}) has no backtest yet.',
   noBacktestYetFor: '{player} has no backtest yet.',
   withoutTeam: 'without team',
-  deadline: 'Deadline: expected game {game}, in {remaining}.',
+  deadline: 'Deadline: expected game {game}, {remaining}.',
   deadlineGame: 'Deadline: expected game {game}.',
   deadlineUnknown: 'Deadline: expected game unknown.',
   previousDeadline: 'Previous deadline: {at}.',
