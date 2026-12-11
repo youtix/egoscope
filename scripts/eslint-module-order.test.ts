@@ -55,6 +55,7 @@ const IMPORTERS = [
   'withdrawal',
   'todo',
   'tasks',
+  'screen-parts',
 ];
 // Written before the first lint, so that the TypeScript project service sees them.
 const TEST_PROBES = [TEST_PROBE, MACHINERY_TEST_PROBE, PORT_TEST_PROBE];
@@ -116,6 +117,7 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       ['stats-source', 'telegram'],
       ['events', 'withdrawal'],
       ['todo', 'tasks'],
+      ['tasks', 'screen-parts'],
     ])('rejects %s importing %s, which comes after it', async (importer, imported) => {
       expect(await ruleIds(probe(importer), reExportOf(imported))).toContain(ORDER);
     });
@@ -141,6 +143,9 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       ['db', 'time'],
       ['events', 'stats-engine'],
       ['tasks', 'notifications'],
+      ['screen-parts', 'tasks'],
+      ['screen-parts', 'events'],
+      ['screen-parts', 'notifications'],
       ['events', 'events'],
     ])('lets %s import %s', async (importer, imported) => {
       expect(await ruleIds(probe(importer), reExportOf(imported))).not.toContain(ORDER);
@@ -209,6 +214,10 @@ describe('the module order of the lint', { timeout: PROBE_TIMEOUT_MS }, () => {
       [probe('withdrawal'), 'notifications'],
       [probe('todo'), 'detection'],
       [probe('tasks'), 'telegram'],
+      [probe('screen-parts'), 'tasks'],
+      [probe('screen-parts'), 'events'],
+      [probe('screen-parts'), 'telegram'],
+      [probe('screen-parts'), 'notifications'],
       [probe('collection'), 'press-feeds'],
       [probe('events'), 'stats-source'],
       [ROUTE_PROBE, 'detection'],
