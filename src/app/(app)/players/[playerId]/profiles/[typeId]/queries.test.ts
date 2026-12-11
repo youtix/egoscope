@@ -1,7 +1,8 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { coverage, plannedEnds } from '@/lib/backtests';
-import { createTestDatabase, importEventOutcomes } from '@/lib/db';
+import { createTestDatabase, eventTypes, followedPlayers, importEventOutcomes } from '@/lib/db';
 import { listRegistry, setParam } from '@/lib/params';
 import { get as getPlayer } from '@/lib/players';
 import {
@@ -175,6 +176,27 @@ describe('profileScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const screen = await profileScreen(db, playerId, MEDIA_STORM);
 
     expect(screen?.coverageWarning).toBe('incomplete_profile');
+  });
+
+  it('[SEN-36] [CL-IHM-19] opens the archived profile of a withdrawn type and a withdrawn player, with their names', async () => {
+    const { db, playerId, name } = await profiledDatabase();
+    await db
+      .update(eventTypes)
+      .set({
+        status: 'withdrawn',
+        withdrawalReasonKind: 'entered',
+        withdrawalReason: 'Not followed any more.',
+      })
+      .where(eq(eventTypes.id, MEDIA_STORM));
+    await db
+      .update(followedPlayers)
+      .set({ status: 'withdrawn' })
+      .where(eq(followedPlayers.id, playerId));
+
+    const screen = await profileScreen(db, playerId, MEDIA_STORM);
+
+    expect(screen).toMatchObject({ playerName: name, typeName: 'Media storm' });
+    expect(screen?.profile.notices).toStrictEqual(['archived']);
   });
 
   it('[CL-IHM-19] names no profile for a player identifier that is no uuid, an unknown player, an unknown type, or a pair without a profile', async () => {
