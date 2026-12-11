@@ -37,7 +37,8 @@ import {
 
 import type { Database } from '@/lib/db';
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 // Friday 20 November 2026: the clock, and the would-be event's instant at 14:00 UTC.
 const NOW = toEpochMs(Date.UTC(2026, 10, 20, 18, 0));
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 14, 0));
@@ -122,6 +123,32 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
       sameFactAs: null,
       possibleDuplicate: false,
     });
+  });
+
+  it('[DET-58] [CL-IMP-12] compares a historical event dated to the minute by its instant, 24 hours a day of the window', async () => {
+    // 49 hours before: two days apart by their dates, but more than 48 hours by their instants.
+    await insertHistoricalEvent(db, {
+      playerId,
+      originImportId,
+      overrides: {
+        referenceAt: new Date(AT - (WINDOW_DAYS * 24 + 1) * HOUR_MS),
+        referenceOffsetMinutes: 0,
+        referenceDatePrecision: 'exact',
+        referenceDateOn: '2026-11-18',
+      },
+    });
+    expect(await check([])).toStrictEqual({ sameFactAs: null, possibleDuplicate: false });
+    const { id: within } = await insertHistoricalEvent(db, {
+      playerId,
+      originImportId,
+      overrides: {
+        referenceAt: new Date(AT - WINDOW_DAYS * 24 * HOUR_MS),
+        referenceOffsetMinutes: 0,
+        referenceDatePrecision: 'exact',
+        referenceDateOn: '2026-11-18',
+      },
+    });
+    expect(await check([])).toStrictEqual({ sameFactAs: within, possibleDuplicate: false });
   });
 
   it('[DET-58] takes the first recorded of two matches, and ignores other players and other origins', async () => {

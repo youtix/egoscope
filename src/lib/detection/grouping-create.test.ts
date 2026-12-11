@@ -361,4 +361,12 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
       },
     ]);
   });
+
+  it('[DET-17] refuses, as a bug, a fact of a type whose sheet is not validated', async () => {
+    const source = await sourceAt(TUESDAY);
+    await expect(create(source, modelFact({ eventTypeId: 'unknown-type' }))).rejects.toThrow(
+      'Grouping creates an event of a type whose sheet is not validated.',
+    );
+    expect(await factsOf(source.resultId)).toStrictEqual([]);
+  });
 });
