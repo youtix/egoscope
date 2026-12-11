@@ -1,7 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { articleAttachments, createTestDatabase, eventMarks, events, games } from '@/lib/db';
+import {
+  articleAttachments,
+  createTestDatabase,
+  eventMarks,
+  events,
+  games,
+  recalculationJobs,
+} from '@/lib/db';
 import { gameLog } from '@/lib/games';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -171,6 +178,16 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .from(eventMarks)
       .where(eq(eventMarks.playerEventId, event.id))
       .orderBy(eventMarks.mark);
+  const recalculations = async () =>
+    db
+      .select({
+        scope: recalculationJobs.scope,
+        cause: recalculationJobs.cause,
+        playerIds: recalculationJobs.playerIds,
+        eventTypeIds: recalculationJobs.eventTypeIds,
+      })
+      .from(recalculationJobs)
+      .orderBy(recalculationJobs.id);
 
   /** The first game of the player's team on `day`, US Eastern, or after it. */
   const gameFrom = async (day: string, player = playerId) => {
@@ -203,6 +220,28 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await refresh(event);
     expect(await stored(event)).toMatchObject({ referenceAt: new Date(AT_14), rowVersion: 1 });
     expect(await referenceArticles(event)).toStrictEqual([]);
+  });
+
+  it('[DET-31] [SEN-34] records one recalculation of the player’s type when the reference moves, none when it stays', async () => {
+    const steady = await eventAt(AT_14, { confidence: 60 });
+    await attach(steady, { at: AT_14, confidence: 90, isReference: true });
+    await attach(steady, { at: toEpochMs(AT_14 + HOUR_MS) });
+    await refresh(steady);
+    // The confidence moved, the reference did not: no recalculation.
+    expect(await stored(steady)).toMatchObject({ detectionConfidence: 90, rowVersion: 2 });
+    expect(await recalculations()).toStrictEqual([]);
+    const moved = await eventAt(AT_14);
+    await attach(moved, { at: AT_14, isReference: true });
+    await attach(moved, { at: AT_11 });
+    await refresh(moved);
+    expect(await recalculations()).toStrictEqual([
+      {
+        scope: 'event_or_case_change',
+        cause: 'event_corrected_or_removed',
+        playerIds: [playerId],
+        eventTypeIds: [MEDIA_STORM],
+      },
+    ]);
   });
 
   it('[CL-DET-27] dates an event of a coverage threshold at the article that now meets it', async () => {

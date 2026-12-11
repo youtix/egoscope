@@ -14,6 +14,7 @@ import {
 } from '@/lib/db';
 import { recomputeDetected, setDetectedStatus } from '@/lib/events';
 import { gameLog } from '@/lib/games';
+import { requestRecalculation } from '@/lib/sensitivity';
 import { gameDayStart, startOfLocalDay, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { thresholdArticle } from './grouping-coverage';
@@ -38,6 +39,10 @@ export type RefreshedEvent = Pick<DetectedEvent, 'playerEventId' | 'eventTypeId'
 
 // One outlet suffices: the article that meets it first is the earliest (DET-30).
 const EARLIEST: CoverageThreshold = { outlets: 1, days: 0 };
+
+// The cause of the recalculation that a moved reference date calls for (DET-31,
+// coordinator decision C-49).
+const REFERENCE_MOVED = 'event_corrected_or_removed';
 
 /** An article attached to the event, with what its fact and result give the event. */
 type Attached = DatedArticle &
@@ -178,7 +183,10 @@ async function markDatingToVerify(
  * reference date moves to the article that would date it only when that one is earlier,
  * never later by itself, and that article becomes the reference article; the detection
  * confidence is the highest of the model's facts and the origin `model` when one fact is
- * the model's; then « datation à vérifier » is set when its condition holds.
+ * the model's; then « datation à vérifier » is set when its condition holds. When the
+ * reference date moved, one recalculation job of the event's player and type is recorded
+ * in the same transaction, since its case takes its reference instant from the event
+ * (SEN-34, coordinator decision C-49); none otherwise.
  */
 export async function refreshEvent(
   tx: Transaction,
@@ -203,5 +211,13 @@ export async function refreshEvent(
     }),
   );
   const { id, playerId, rowVersion } = recomputed.event;
+  if (isEarlier) {
+    const scope = {
+      kind: 'event_or_case_change',
+      playerIds: [playerId],
+      eventTypeIds: [event.eventTypeId],
+    } as const;
+    await requestRecalculation(tx, scope, REFERENCE_MOVED);
+  }
   await markDatingToVerify(tx, { id, playerId, rowVersion, reference: reference.at }, attached);
 }

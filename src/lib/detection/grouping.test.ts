@@ -11,6 +11,7 @@ import {
   createTestDatabase,
   eventMarks,
   events,
+  recalculationJobs,
   trackedCases,
 } from '@/lib/db';
 import {
@@ -296,6 +297,11 @@ describe(
       expect(await eventRow(eventId)).toMatchObject({ referenceAt: new Date(TUESDAY_11) });
       expect(await referenceOf(eventId)).toStrictEqual([at11.articleId]);
       expect(await statesOf([at11, at16])).toMatchObject([ATTACHED, ATTACHED]);
+      // One recalculation, for the move to 11:00 alone (coordinator decision C-49).
+      const jobs = await db
+        .select({ cause: recalculationJobs.cause, playerIds: recalculationJobs.playerIds })
+        .from(recalculationJobs);
+      expect(jobs).toStrictEqual([{ cause: 'event_corrected_or_removed', playerIds: [playerId] }]);
     });
 
     it('[CL-DET-03] supersedes into the event a fact of an article that already sources it', async () => {
