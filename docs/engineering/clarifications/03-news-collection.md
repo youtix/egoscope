@@ -168,6 +168,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - If the article has no other role — no other attachment, no pending proposal, no other pending part — it is erased at once like an article of a withdrawn event (COL-37, DSN-34); otherwise it keeps its other roles.
   - An erased article still offered by a feed within the admitted age is collected again as new at a later run and classified again; the app accepts that quota cost.
   - Once the fingerprint has expired (at the end of its horizon, eight weeks by default, CL-DSN-07), the edge case applies as written: the event can come back and must be withdrawn again.
+  - A result that matches a withdrawal fingerprint is dropped whole, inside the caller's transaction.
+  - Not in the code on `main`: CD-detection-grouping (issue #197) builds it.
 - **Why:** keeping the article or its link would designate the withdrawn event beyond the keyed fingerprint, the only exception DSN-29 now allows; this is the handling ADR 0017 recommends.
 - **Owner review:** yes
 
@@ -249,7 +251,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** COL-30; CL-COL-01
 - **Problem:** a title made only of punctuation gives the title key `''` (`titleKey` of `src/lib/collection/item-forms.ts`), so read to the letter COL-30 takes two different items of one outlet published within `collection.titleDedupWindowHours` for one article.
 - **Ruling:**
-  - An item whose title key is empty is never a duplicate by its title; the link and the other clues of COL-30 still apply.
+  - An item whose title key is empty is never a duplicate by its title; the link and the other clues of COL-30 still apply. Such an article is still stored, with the title key `''`.
   - The code is `articleWithTitle` (`src/lib/collection/dedup.ts`), which makes no query for an empty key.
 - **Why:** an empty key says nothing about the article.
 - **Owner review:** no

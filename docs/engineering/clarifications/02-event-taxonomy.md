@@ -95,9 +95,14 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 
 - **Affects:** TAX-27, TAX-23, IMP-30
 - **Problem:** in the "no" case, attached events keep a version of the absorbed type's sheet, and the surviving type's own events are not addressed.
-- **Ruling:** an event's qualification is a pair (sheet type, version number), which may name a version of another type's sheet, such as an absorbed one. After a merge, every event of the surviving type — its own and the attached ones — is treated alike: if the merged sheet covers at least the union, all take the merged version, and TAX-24 also applies when it covers more; if not, all are marked "to requalify" against the merged version (TAX-25).
+- **Ruling:**
+  - An event's qualification is a pair (sheet type, version number), which may name a version of another type's sheet, such as an absorbed one. After a merge, every event of the surviving type — its own and the attached ones — is treated alike: if the merged sheet covers at least the union, all take the merged version, and TAX-24 also applies when it covers more; if not, all are marked "to requalify" against the merged version (TAX-25).
+  - The owner's two answers are independent, whether the merged sheet covers the union and whether it covers more, and `is_broadening` is the second whatever the first: a merged sheet that leaves out part of the union and adds facts of its own is the "both" of CL-TAX-07.
+  - Marks set by an earlier narrowing are kept through both kinds of merge, and, covering the union, a marked event still takes the merge version.
+  - The merge writes one `types_merged` journal entry per absorbed type, the survivor as subject, and no `type_withdrawn`.
+  - Not in the code on `main`: PT-taxonomy-merge (issue #206) builds it.
 - **Why:** a merged sheet that is not a superset may exclude facts of either side.
-- **Owner review:** no
+- **Owner review:** yes — the two answers are asked always and independently, so a merge can both narrow and broaden the type.
 
 ## CL-TAX-09 — Erasures by requalification or split
 
@@ -105,8 +110,10 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Problem:** TAX-29 lets the owner erase events that fit no new type, without saying where that erasure is counted or what it erases.
 - **Ruling:** an event found "does not conform" (TAX-25) or fitting none of the types of a split (TAX-29) is erased with the scope of a withdrawal (DSN-27), with no fingerprint and no change of the global counter. The erasure is counted on the sheet: a requalification erasure in the new version's "erased" count, a split erasure in the last version of the split type, shown on that type's sheet (TAX-26). Journal references to the event then read "an item that no longer exists" (CL-TRV-10).
   - A narrowing (TAX-25) or a split (TAX-29) marks every event of the type, the dismissed detected events included, since a dismissal can be undone (DET-45) and a reinstated event must come back with its mark. While an event is dismissed, the to-do count, the review list and the count of cases that rest on an earlier version (H-TAX-09, CL-TAX-07) leave it out, and the review refuses a choice on it (Lot 2, not built).
+  - A split marks every event of the original `to_distribute`, one already marked `to_requalify` included, whose mark it replaces; the owner gives one answer on the broadening for the act, on version 1 of every new type (CL-BKT-06), and the split writes one `type_split` journal entry, none for the birth of a new type.
+  - Not in the code on `main`: PT-taxonomy-split (issue #207) builds it.
 - **Why:** TAX-25 gives the model; a fingerprint exists only for sensitivity withdrawals (record 0017).
-- **Owner review:** no
+- **Owner review:** yes — possible change: one answer per new type would spare supplement requests for the new types that do not cover more.
 
 ## CL-TAX-10 — Content of the do-not-repropose list
 
