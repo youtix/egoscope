@@ -56,7 +56,10 @@ describe('when game-tracking is next due', { timeout: DATABASE_TEST_TIMEOUT_MS }
     return written.case.id;
   };
   /** A run of `taskKey` that started at `startedAt` and succeeded a minute later. */
-  const ranAt = async (startedAt: number, taskKey = 'game-tracking') =>
+  const ranAt = async (
+    startedAt: number,
+    taskKey: (typeof taskRuns.$inferInsert)['taskKey'] = 'game-tracking',
+  ) =>
     db.insert(taskRuns).values({
       taskKey,
       trigger: 'scheduled',

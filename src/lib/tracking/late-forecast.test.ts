@@ -114,7 +114,10 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
   /** A version of the pair's profile, or of the type's trend, effective at `at`. */
   const addValues = async (
     subject: 'pair' | 'trend',
-    values: typeof INCONCLUSIVE | typeof POSSIBLE,
+    values: Pick<
+      typeof profileValueVersions.$inferInsert,
+      'validCount' | 'meanGap' | 'verdictLevel' | 'verdictDirection' | 'profileConfidence'
+    >,
     { at, eventTypeId = MEDIA_STORM }: Readonly<{ at: number; eventTypeId?: string }>,
   ) =>
     db.insert(profileValueVersions).values({
@@ -175,9 +178,9 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
         others.map(({ id }) => ({
           playerId: P01,
           eventTypeId,
-          origin: 'historical',
+          origin: 'historical' as const,
           createdAt: new Date(at),
-          referenceInstantOrigin: 'known_in_advance',
+          referenceInstantOrigin: 'known_in_advance' as const,
           ...MEASURED,
           measuredGameId: id,
         })),
@@ -192,7 +195,7 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
         caseId,
         recordedAt: new Date(at),
         ...state,
-        cause: 'new_cases',
+        cause: 'new_cases' as const,
       })),
     );
   /** The current state of the cases. */
