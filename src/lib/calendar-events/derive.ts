@@ -3,7 +3,7 @@
 // cursor that a resumed run starts after, and the request deleted once all are done.
 import 'server-only';
 
-import { asc, eq, isNull, lte, or, TransactionRollbackError } from 'drizzle-orm';
+import { asc, eq, inArray, isNull, lte, or, TransactionRollbackError } from 'drizzle-orm';
 
 import { calendarDerivationRequests, followedPlayers } from '@/lib/db';
 import { calendarInputs, establishedMappings, nextGame } from '@/lib/games';
@@ -85,27 +85,22 @@ function dueAt(at: EpochMs) {
 
 /**
  * Takes the earliest request due at `at`, skipping one that a concurrent take has locked,
- * and leases it until `at` plus the lease.
+ * and leases it until `at` plus the lease, in one statement; null when none is due.
  */
 async function take(db: Database, at: EpochMs): Promise<CalendarDerivationRequestRow | null> {
-  return db.transaction(async (tx) => {
-    const [request] = await tx
-      .select({ id: calendarDerivationRequests.id })
-      .from(calendarDerivationRequests)
-      .where(dueAt(at))
-      .orderBy(asc(calendarDerivationRequests.id))
-      .limit(1)
-      .for('update', { skipLocked: true });
-    if (request === undefined) {
-      return null;
-    }
-    const [leased] = await tx
-      .update(calendarDerivationRequests)
-      .set({ leaseExpiresAt: new Date(at + DERIVATION_LEASE_MS) })
-      .where(eq(calendarDerivationRequests.id, request.id))
-      .returning();
-    return leased ?? null;
-  });
+  const earliestDue = db
+    .select({ id: calendarDerivationRequests.id })
+    .from(calendarDerivationRequests)
+    .where(dueAt(at))
+    .orderBy(asc(calendarDerivationRequests.id))
+    .limit(1)
+    .for('update', { skipLocked: true });
+  const [leased] = await db
+    .update(calendarDerivationRequests)
+    .set({ leaseExpiresAt: new Date(at + DERIVATION_LEASE_MS) })
+    .where(inArray(calendarDerivationRequests.id, earliestDue))
+    .returning();
+  return leased ?? null;
 }
 
 /** Whether a request is due at `at`. */
@@ -118,21 +113,15 @@ async function isAnyDue(db: Database, at: EpochMs): Promise<boolean> {
   return request !== undefined;
 }
 
-/**
- * The players of `request` left to derive, in ascending id after its cursor: the one it
- * names or every player, each with an established statistics mapping (CL-TAX-19, STA-43).
- */
 /** Orders two player ids by their code units, the order in which the cursor compares them. */
 function byCodeUnits(left: string, right: string): number {
-  if (left === right) {
-    return 0;
-  }
-  return left < right ? -1 : 1;
+  return Number(left > right) - Number(left < right);
 }
 
 /**
- * The established players of `request` left after its cursor, in the ascending order of
- * their ids, which the cursor follows.
+ * The players of `request` left to derive, in the ascending order of their ids, which the
+ * cursor follows, after its cursor: the one it names or every player, each with an
+ * established statistics mapping (CL-TAX-19, STA-43).
  */
 async function playersOf(db: Database, request: CalendarDerivationRequestRow) {
   const mappings = await establishedMappings(db);

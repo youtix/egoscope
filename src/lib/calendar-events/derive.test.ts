@@ -36,9 +36,26 @@ import type { DerivationReactions, NewCalendarDerivationRequestRow } from './typ
 import type { Database } from '@/lib/db';
 import type { FixedClock } from '@/lib/time';
 
+// What the statistics source and the schedule give, which a test takes away.
+const reads = vi.hoisted(() => ({ isConfigured: true, isNextGameRead: true }));
+
+vi.mock(import('@/lib/games'), async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...original,
+    firstCoveredSeason: () =>
+      reads.isConfigured ? original.firstCoveredSeason() : err({ kind: 'not_configured' } as const),
+    nextGame: async (db, playerId, at) =>
+      reads.isNextGameRead
+        ? original.nextGame(db, playerId, at)
+        : err({ kind: 'player_not_found' } as const),
+  };
+});
+
 // 9 November 2026, noon UTC: the league's 2026-27 has played its games before the 8th.
 const NOW = toEpochMs(Date.UTC(2026, 10, 9, 12));
 const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
 const LEASE_MS = 300_000;
 const DEADLINE = toEpochMs(NOW + MINUTE_MS);
 const FORMER_TEAM = 'former-team';
@@ -150,7 +167,22 @@ describe(
           inArray(journalEntries.messageKey, ['calendar_event_derived', 'calendar_event_dropped']),
         );
 
+    /** Reactions that take two minutes each, the event they receive still there. */
+    function slowReactions() {
+      return vi.fn<DerivationReactions>(async (tx, drop) => {
+        const before = await tx
+          .select({ id: events.id })
+          .from(events)
+          .where(eq(events.id, drop.eventId));
+        assert.equal(before.length, 1);
+        clock.advance(2 * MINUTE_MS);
+        return ok(undefined);
+      });
+    }
+
     beforeEach(async () => {
+      reads.isConfigured = true;
+      reads.isNextGameRead = true;
       clock = fixedClock(NOW);
       const restoreClock = installFakeClock(clock);
       const database = await createTestDatabase();
@@ -217,6 +249,10 @@ describe(
 
     it('[CL-TAX-19] [CL-JOU-05] [CL-SUI-14] derives by a regular run his next game when it qualifies and notes the run’s instant', async () => {
       await bornOn(FIRST, 11, 10);
+      await db
+        .update(followedPlayers)
+        .set({ lastCalendarDerivationAt: new Date(NOW - DAY_MS) })
+        .where(eq(followedPlayers.id, FIRST));
       await request({ kind: 'regular', cause: 'statistics_update', playerId: FIRST });
 
       await processDerivations(ctx, none());
@@ -244,6 +280,57 @@ describe(
       await expect(requests()).resolves.toStrictEqual([]);
     });
 
+    it('[CL-TAX-19] [CL-JOU-05] lets every type wait while his next game cannot be read, notes no run and deletes the request', async () => {
+      reads.isNextGameRead = false;
+      await bornOn(FIRST, 11, 10);
+      await request({ kind: 'regular', cause: 'statistics_update', playerId: FIRST });
+
+      await expect(processDerivations(ctx, none())).resolves.toStrictEqual(
+        ok({ kind: 'done', waits: 2, refusedTexts: 0 }),
+      );
+      const found = {
+        events: await eventsOf(FIRST),
+        lastRun: await lastRunOf(FIRST),
+        requests: await requests(),
+      };
+      expect(found).toStrictEqual({ events: [], lastRun: null, requests: [] });
+    });
+
+    it('[CL-STA-22] [CL-TAX-19] lets every type of every player wait while the statistics source is not configured, and deletes the request', async () => {
+      reads.isConfigured = false;
+      await request({ cause: 'type_validated' });
+
+      await expect(processDerivations(ctx, none())).resolves.toStrictEqual(
+        ok({ kind: 'done', waits: 4, refusedTexts: 0 }),
+      );
+      const found = {
+        first: await eventsOf(FIRST),
+        other: await eventsOf(OTHER),
+        requests: await requests(),
+      };
+      expect(found).toStrictEqual({ first: [], other: [], requests: [] });
+    });
+
+    it('[CL-TAX-19] [TRV-30] answers more when its deadline comes between two requests, leaving the next one untouched, and done when it comes after the last', async () => {
+      await derived(FIRST, 'birthday', await gameOn(BIRTHDAY_GAME_DAY, '1'));
+      await derived(OTHER, 'birthday', await gameOn(BIRTHDAY_GAME_DAY, '3'));
+      await bornOn(FIRST, 1, 1);
+      await request({ cause: 'birthday_changed', playerId: FIRST });
+      const next = await request({ cause: 'birthday_changed', playerId: OTHER });
+      const reactions = slowReactions();
+
+      await expect(processDerivations(ctx, reactions)).resolves.toStrictEqual(
+        ok({ kind: 'more', waits: 0, refusedTexts: 0 }),
+      );
+      await expect(requests()).resolves.toStrictEqual([next]);
+
+      const later = { ...ctx, deadline: toEpochMs(NOW + 3 * MINUTE_MS) };
+      await expect(processDerivations(later, reactions)).resolves.toStrictEqual(
+        ok({ kind: 'done', waits: 0, refusedTexts: 0 }),
+      );
+      await expect(requests()).resolves.toStrictEqual([]);
+    });
+
     it('[CL-TAX-19] [TRV-30] stops at the deadline with the request leased and its cursor, and a later run resumes after its lease with the next player', async () => {
       // The run derives the players in the ascending order of their ids.
       const [first, second] = FIRST < OTHER ? [FIRST, OTHER] : [OTHER, FIRST];
@@ -255,15 +342,7 @@ describe(
       await bornOn(FIRST, 1, 1);
       const { id } = await request({ cause: 'birthday_changed' });
       // Each drop takes two minutes, past the deadline of the run.
-      const reactions = vi.fn<DerivationReactions>(async (tx, drop) => {
-        const before = await tx
-          .select({ id: events.id })
-          .from(events)
-          .where(eq(events.id, drop.eventId));
-        expect(before).toHaveLength(1);
-        clock.advance(2 * MINUTE_MS);
-        return ok(undefined);
-      });
+      const reactions = slowReactions();
 
       await expect(processDerivations(ctx, reactions)).resolves.toStrictEqual(
         ok({ kind: 'more', waits: 0, refusedTexts: 0 }),
