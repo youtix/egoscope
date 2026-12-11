@@ -24,7 +24,10 @@ const TYPE_WRAPPERS: ReadonlySet<AST_NODE_TYPES> = new Set([
   AST_NODE_TYPES.TSTypeAssertion,
 ]);
 
-/** A value that a pattern destructures, and whether a property is a key of that value. */
+/**
+ * A value that a pattern destructures, as written, type wrappers included, and whether a
+ * property is a key of that value. The callers strip its type wrappers.
+ */
 export type Destructured = Readonly<{ holder: TSESTree.Expression; isKey: boolean }>;
 
 /** Says whether `node` changes only the type of its value: `as`, `satisfies`, `!` or `<T>`. */
@@ -67,8 +70,8 @@ function topValue(pattern: TSESTree.Node): TSESTree.Expression | undefined {
 }
 
 /**
- * Every value, its type wrappers stripped, that the pattern holding `property` destructures,
- * and whether `property` is a key of that value itself: `it`, a key of it, in
+ * Every value that the pattern holding `property` destructures, as written (the callers
+ * strip its type wrappers), and whether `property` is a key of that value itself: `it`, a key of it, in
  * `const { skip } = it`, and `it`, not a key of it, in `const { concurrent: { skip } } = it`.
  * Climbing through the patterns that hold it as the value of a property, it meets the default
  * value of each, which the pattern destructures when the property is missing: `{}` and `it` in
@@ -86,13 +89,11 @@ export function destructured(property: TSESTree.Property): readonly Destructured
     parent.type === AST_NODE_TYPES.AssignmentPattern
   ) {
     if (parent.type === AST_NODE_TYPES.AssignmentPattern) {
-      found.push({ holder: withoutTypes(parent.right), isKey: pattern === own });
+      found.push({ holder: parent.right, isKey: pattern === own });
     }
     pattern = parent.type === AST_NODE_TYPES.Property ? parent.parent : parent;
     ({ parent } = pattern);
   }
   const top = topValue(pattern);
-  return top === undefined
-    ? found
-    : [...found, { holder: withoutTypes(top), isKey: pattern === own }];
+  return top === undefined ? found : [...found, { holder: top, isKey: pattern === own }];
 }

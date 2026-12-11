@@ -46,7 +46,7 @@
  * paths against every name that a string of the setup gives, a file there or not.
  */
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
@@ -67,7 +67,8 @@ const RELATIVE = /^\.\.?(?:\/|$)/u;
 const QUERY = '?';
 // The extensions that Vite and Bun try after a specifier that names no file as it is.
 // Their orders differ, and this one only says which file counts when resolution finds
-// one: no two of them sit side by side for one specifier in this repository.
+// one: no two of them sit side by side for one specifier in this repository, which
+// ambiguousImports checks.
 const EXTENSIONS: readonly string[] = [
   '.ts',
   '.tsx',
@@ -92,8 +93,10 @@ const GIT_IGNORED = 0;
 
 const byPath = (left: string, right: string): number => left.localeCompare(right, 'en');
 
+// Through existsSync, which also answers false for a path below a file, such as the
+// `index` candidates of a specifier that names a file.
 const isFile = (root: string, file: string): boolean =>
-  statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile() === true;
+  existsSync(path.join(root, file)) && statSync(path.join(root, file)).isFile();
 
 const isFolder = (root: string, folder: string): boolean =>
   statSync(path.join(root, folder), { throwIfNoEntry: false })?.isDirectory() === true;
@@ -129,20 +132,27 @@ function localTarget(from: string, specifier: string): string | undefined {
 }
 
 /**
+ * The files that resolution tries, in its order, for `specifier` imported by `from`: none
+ * for a package.
+ */
+function candidatesOf(from: string, specifier: string): readonly string[] {
+  const target = localTarget(from, withoutQuery(specifier));
+  return target === undefined
+    ? []
+    : [
+        target,
+        ...EXTENSIONS.map((extension) => `${target}${extension}`),
+        ...EXTENSIONS.map((extension) => `${target}/index${extension}`),
+      ];
+}
+
+/**
  * The files that `specifier`, imported by `from`, loads: none for a package, the first
  * file that resolution finds, or, when it finds none, every file that it tries, so that
  * the file counts whichever of them the head adds or removes.
  */
 function resolveImport(root: string, from: string, specifier: string): readonly string[] {
-  const target = localTarget(from, withoutQuery(specifier));
-  if (target === undefined) {
-    return [];
-  }
-  const tried = [
-    target,
-    ...EXTENSIONS.map((extension) => `${target}${extension}`),
-    ...EXTENSIONS.map((extension) => `${target}/index${extension}`),
-  ];
+  const tried = candidatesOf(from, specifier);
   const found = tried.find((file) => isFile(root, file));
   return found === undefined ? tried : [found];
 }
@@ -295,4 +305,72 @@ export function scopeImports(root: string, changed: readonly string[]): ScopeImp
     setup: new Set([...setupImports(root), ...setupNamesAmong(root, changed)]),
     halves: new Map(PURE_CORE_MODULES.map((half) => [half, new Set(pureCoreImports(root, half))])),
   };
+}
+
+/** The files of code under `root` that the configurations of the mutation run reach, sorted. */
+function setupCode(root: string): readonly string[] {
+  const files = new Set([...MUTATION_CONFIGURATIONS, ...setupImports(root)]);
+  return [...files].filter((file) => CODE.test(file)).toSorted(byPath);
+}
+
+/**
+ * Each static import, of a file of code that the scan reads (the configurations of the
+ * mutation run, the files of setupImports and those of the pure core), for which more than
+ * one of the files that resolution tries exists, as `<file>: '<specifier>' resolves to
+ * <candidate>, <candidate>`. The scan counts the first that it finds, so it relies on there
+ * being none.
+ */
+export function ambiguousImports(root: string): readonly string[] {
+  const files = new Set([...setupCode(root), ...pureCoreFiles(root)]);
+  return [...files].flatMap((file) => {
+    const source = codeAt(root, file);
+    const specifiers = source === undefined ? [] : moduleSpecifiers(source);
+    return specifiers
+      .map((specifier) => ({
+        specifier,
+        found: candidatesOf(file, specifier).filter((candidate) => isFile(root, candidate)),
+      }))
+      .filter(({ found }) => found.length > 1)
+      .map(({ specifier, found }) => `${file}: '${specifier}' resolves to ${found.join(', ')}`);
+  });
+}
+
+// The functions of node:path that build one path from several strings.
+const PATH_BUILDERS: ReadonlySet<string> = new Set(['join', 'resolve']);
+
+/** Says whether `node` is a call of `path.join` or `path.resolve` with more than one argument. */
+function isBuiltPath(node: ts.Node): boolean {
+  return (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === 'path' &&
+    PATH_BUILDERS.has(node.expression.name.text) &&
+    node.arguments.length > 1
+  );
+}
+
+/**
+ * Each string of the files of code of the setup (the configurations of the mutation run
+ * and the files of setupImports) that is built from several parts, a template literal with
+ * a substitution or a call of `path.join` or `path.resolve` with more than one argument, as
+ * `<file>: <source text>`, by file, then in their order in the file. The scan reads the
+ * strings of the setup one by one, so it relies on none of these naming a file that the run
+ * loads.
+ */
+export function builtStrings(root: string): readonly string[] {
+  return setupCode(root).flatMap((file) => {
+    const source = codeAt(root, file);
+    const found: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isTemplateExpression(node) || isBuiltPath(node)) {
+        found.push(`${file}: ${node.getText(source)}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    if (source !== undefined) {
+      visit(source);
+    }
+    return found;
+  });
 }

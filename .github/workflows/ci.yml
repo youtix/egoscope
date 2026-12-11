@@ -4,8 +4,9 @@
 # `ci-ok`, which the structure check enforces. The short checks share a job, each in a
 # step of its own that runs whenever the setup succeeded, whatever the other checks of
 # the job did (`!cancelled()`), so that one failure hides no other result, and fails
-# the job, and so `ci-ok`, when it fails; scripts/ci-ok.test.ts pins those steps. The
-# same checks run locally with `bun run gate`.
+# the job, and so `ci-ok`, when it fails; actionlint's two steps, which need the
+# checkout alone, wait instead for the step before them. scripts/ci-ok.test.ts pins
+# those steps. The same checks run locally with `bun run gate`.
 name: CI
 
 on:
@@ -132,9 +133,12 @@ jobs:
           overwrite: true
 
   # The coverage thresholds, judged once on the merged coverage of the three shards,
-  # as `bun run test:coverage` judges them on one run of the whole suite. The
-  # provider reads the source files and vitest.config.ts, hence the checkout and the
-  # dependencies.
+  # as `bun run test:coverage` judges them on one run of the whole suite. The merge
+  # passes no reporter, so it also runs the guard of vitest.config.ts, which the
+  # shards' `--reporter` options replace: it replays every test of every shard, with
+  # no filter, and fails when one ended skipped or to do (scripts/vitest-skip-guard.ts).
+  # The provider reads the source files and vitest.config.ts, hence the checkout and
+  # the dependencies.
   coverage:
     name: coverage
     needs: test
@@ -153,7 +157,7 @@ jobs:
           pattern: unit-blob-*
           merge-multiple: true
           path: .vitest/blob/
-      - name: Coverage thresholds, on the merged reports
+      - name: Coverage thresholds and skipped tests, on the merged reports
         run: bun x --no-install vitest run --merge-reports --coverage
 
   ci-ok:
