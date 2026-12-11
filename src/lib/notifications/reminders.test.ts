@@ -10,6 +10,7 @@ import { close, INCIDENT_KINDS, open } from '@/lib/incidents';
 import { pending } from '@/lib/outbox';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
   insertLeagueSeason,
   insertMessageFact,
   insertNotificationMessage,
@@ -187,6 +188,8 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   /** The league's team 1, and the first two games it plays after NOW. */
   async function league() {
+    // The type that the factory's requests ask.
+    await insertEventType(db);
     await insertLeagueSeason(db, '2025-26');
     await insertLeagueSeason(db, '2026-27');
     const [team] = await db
