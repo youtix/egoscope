@@ -21,6 +21,7 @@ const MEDIA_STORM: ListedType = {
   origin: 'scoping',
   calendarDerivation: null,
   createdAt: CREATED_AT,
+  statusSince: CREATED_AT,
 };
 const LOCKER_ROOM_LEAK: ListedType = {
   ...MEDIA_STORM,
