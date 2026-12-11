@@ -11,6 +11,7 @@ import {
   eventTypes,
   eventTypeStatusChanges,
   followedPlayers,
+  typeIllustrationSources,
   typeOccurrences,
   typeSheetChanges,
   typeSheetVersions,
@@ -20,7 +21,13 @@ import { toIsoDate } from '@/lib/time';
 import { allTypes, instant, SHEET_CONTENT, sheetContent, typeRef } from './queries';
 
 import type { EventTypeStatus, Reader, SheetContent, TypeRef } from './queries';
-import type { EventTypeRow, TypeSheetChangeRow, TypeSheetVersionRow } from './types';
+import type {
+  EventTypeRow,
+  TypeIllustrationSourceRow,
+  TypeSheetChangeRow,
+  TypeSheetVersionRow,
+} from './types';
+import type { DateOrInstant } from '@/lib/events';
 import type { EpochMs, IsoDate } from '@/lib/time';
 
 /** A dated transition of a type: `{ at, from, to }`, `from` null for a split-born type (TAX-10). */
@@ -36,8 +43,8 @@ export type StatusTransition = Readonly<{
  * `switchedOffCriterion`, the reasons (`rejectionReason`, `rejectionComment`,
  * `withdrawalReasonKind`, `withdrawalReason`), the links (`mergedInto`, the types it
  * absorbed in `mergedFrom`, `splitFrom`, `splitInto`), `noFitReason`, its dated
- * `transitions` in order, its `occurrenceCount` and its `rowVersion`, which a save
- * compares (CL-IHM-18).
+ * `transitions` in order, its `occurrenceCount`, the `illustrationSources` of a proposal and
+ * its `rowVersion`, which a save compares (CL-IHM-18).
  */
 export type TypeDetail = Readonly<
   Pick<
@@ -63,8 +70,21 @@ export type TypeDetail = Readonly<
     splitInto: readonly TypeRef[];
     transitions: readonly StatusTransition[];
     occurrenceCount: number;
+    illustrationSources: readonly IllustrationSource[];
   }
 >;
+
+/**
+ * A real article that an exploration cited for a proposal: its link, its outlet and title
+ * when it had them, and its publication date as written, with its instant and offset when
+ * it had a time (TAX-03, CL-TAX-16).
+ */
+export type IllustrationSource = Readonly<{
+  url: string;
+  outlet: string | null;
+  title: string | null;
+  publicationDate: DateOrInstant;
+}>;
 
 async function transitionsOf(db: Reader, typeId: string): Promise<readonly StatusTransition[]> {
   const rows = await db
@@ -90,6 +110,46 @@ async function occurrenceCountOf(db: Reader, typeId: string): Promise<number> {
   return row?.occurrences ?? 0;
 }
 
+/**
+ * The publication date of `row` as written, and its instant and offset when it had a time
+ * (CL-IMP-09).
+ */
+function publicationDateOf(row: TypeIllustrationSourceRow): DateOrInstant {
+  const { publicationAt: at, publicationOffsetMinutes: offsetMinutes } = row;
+  const on = toIsoDate(row.publicationDateOn);
+  if (at === null) {
+    return { on, at: null };
+  }
+  if (offsetMinutes === null) {
+    throw new Error(`The illustration source ${String(row.id)} has a time and no offset.`);
+  }
+  return { on, at: instant(at), offsetMinutes };
+}
+
+/**
+ * The articles cited for the proposal `type`, in their stored order; none for any other
+ * status, which CL-TAX-16 erases them at validation and rejection (TAX-03).
+ */
+async function illustrationSourcesOf(
+  db: Reader,
+  type: EventTypeRow,
+): Promise<readonly IllustrationSource[]> {
+  if (type.status !== 'proposed') {
+    return [];
+  }
+  const rows = await db
+    .select()
+    .from(typeIllustrationSources)
+    .where(eq(typeIllustrationSources.eventTypeId, type.id))
+    .orderBy(asc(typeIllustrationSources.position), asc(typeIllustrationSources.id));
+  return rows.map((row) => ({
+    url: row.url,
+    outlet: row.outlet,
+    title: row.title,
+    publicationDate: publicationDateOf(row),
+  }));
+}
+
 /** The links of `type` to the other types, by reference (TAX-27, TAX-29). */
 function linksOf(type: EventTypeRow, types: readonly EventTypeRow[]) {
   const refs = (isLinked: (candidate: EventTypeRow) => boolean) =>
@@ -103,9 +163,11 @@ function linksOf(type: EventTypeRow, types: readonly EventTypeRow[]) {
 }
 
 /**
- * The type of `typeId` as its page shows it (TAX-10, TAX-13, TAX-18, TAX-27, TAX-29,
- * TAX-31, CL-TAX-17, CL-TAX-20), with its occurrence count: the occurrences recorded for
- * it, the one that originated it not counted, and 0 when it has none (TAX-18), or null when no type has that identifier.
+ * The type of `typeId` as its page shows it (TAX-03, TAX-10, TAX-13, TAX-18, TAX-27, TAX-29,
+ * TAX-31, CL-TAX-16, CL-TAX-17, CL-TAX-20), with its occurrence count: the occurrences
+ * recorded for it, the one that originated it not counted, and 0 when it has none (TAX-18),
+ * and, for a proposal, the articles that an exploration cited for it, in their stored order
+ * (TAX-03). Null when no type has that identifier.
  */
 export async function getType(db: Reader, typeId: string): Promise<TypeDetail | null> {
   const types = await allTypes(db);
@@ -131,6 +193,7 @@ export async function getType(db: Reader, typeId: string): Promise<TypeDetail | 
     ...linksOf(type, types),
     transitions: await transitionsOf(db, typeId),
     occurrenceCount: await occurrenceCountOf(db, typeId),
+    illustrationSources: await illustrationSourcesOf(db, type),
   };
 }
 
@@ -264,8 +327,9 @@ export type TypeLinkMark = z.infer<typeof TYPE_LINK_MARK>;
 /**
  * An event to review (TAX-25, TAX-29): `eventId`, `mark`, `typeId`, `player` (`id` and
  * `displayName`), its reference date (`referenceDateOn` as written, or `referenceAt`, an
- * instant, whichever it has) and `version`, the sheet it is qualified under (`typeId`,
- * `versionNumber`), which may be another type's (CL-TAX-08).
+ * instant, whichever it has), its `description`, its `rowVersion`, which the review sends
+ * as the `expectedVersion` of its save (CL-IHM-18), and `version`, the sheet it is
+ * qualified under (`typeId`, `versionNumber`), which may be another type's (CL-TAX-08).
  */
 export type EventToReview = Readonly<{
   eventId: number;
@@ -274,6 +338,8 @@ export type EventToReview = Readonly<{
   player: Readonly<{ id: string; displayName: string }>;
   referenceDateOn: IsoDate | null;
   referenceAt: EpochMs | null;
+  description: string;
+  rowVersion: number;
   version: Readonly<{ typeId: string; versionNumber: number }>;
 }>;
 
@@ -293,6 +359,8 @@ export async function eventsToReview(
       player: { id: followedPlayers.id, displayName: followedPlayers.displayName },
       referenceDateOn: events.referenceDateOn,
       referenceAt: events.referenceAt,
+      description: events.description,
+      rowVersion: events.rowVersion,
       version: { typeId: events.sheetEventTypeId, versionNumber: events.sheetVersionNumber },
     })
     .from(events)
