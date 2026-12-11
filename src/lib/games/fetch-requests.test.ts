@@ -45,6 +45,8 @@ const MAX_SIGNAL_CHECKS = 500;
 const LAST_SEASON = '2025-26';
 const PAST_SEASON = '2024-25';
 const P01 = leaguePlayerId('p01');
+// The scope of a season's whole file: no one game, no manual refetch.
+const SEASON_FILE = { gameId: null, isManualRefetch: false };
 // The lines of p01 that the fake source's box scores of 2024-25 hold.
 const P01_LINES_OF_PAST_SEASON = 16;
 // A past season read whole, no unit left: the versions of its schedule, its lines and its
@@ -178,13 +180,20 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
         await loaded.requests.postpone(context(), unit, { refusal, season: LAST_SEASON });
       }
       const after = await units();
-      return [after.map(({ kind, season, priority }) => ({ kind, season, priority })), after];
+      const scopes = after.map(({ kind, season, gameId, isManualRefetch, priority }) => ({
+        kind,
+        season,
+        gameId,
+        isManualRefetch,
+        priority,
+      }));
+      return [scopes, after];
     };
     await loaded.wakePlan.writePlan(PLAN);
     const retryAt = NOW + OWNER_RETRY_INTERVAL_HOURS * HOUR;
 
     await expect(postponed({ kind: 'player_not_found' })).resolves.toMatchObject([
-      [{ kind: 'season_box_scores', season: LAST_SEASON, priority: 4 }],
+      [{ kind: 'season_box_scores', season: LAST_SEASON, ...SEASON_FILE, priority: 4 }],
       [{ nextAttemptAt: new Date(retryAt), leaseExpiresAt: null }],
     ]);
     await expect(planEntries()).resolves.toStrictEqual([
@@ -199,8 +208,8 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
       await db.delete(fetchQueueItems).where(eq(fetchQueueItems.kind, 'season_games'));
       const [requested] = await postponed(refusal);
       expect(requested).toStrictEqual([
-        { kind: 'season_box_scores', season: LAST_SEASON, priority: 4 },
-        { kind: 'season_games', season: LAST_SEASON, priority: 4 },
+        { kind: 'season_box_scores', season: LAST_SEASON, ...SEASON_FILE, priority: 4 },
+        { kind: 'season_games', season: LAST_SEASON, ...SEASON_FILE, priority: 4 },
       ]);
     }
     await expect(planEntries()).resolves.toStrictEqual([
