@@ -121,7 +121,7 @@ describe('FirstLaunch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     expect(
       screen.getAllByRole('listitem').map((step) => step.textContent.startsWith('Done')),
-    ).toStrictEqual([false, false, false, true, false, false]);
+    ).toStrictEqual([false, true, true, true, false, false]);
     expect(screen.getByRole('button', { name: STEP_LABELS[5] })).toBeDisabled();
   });
 
