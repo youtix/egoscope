@@ -129,7 +129,7 @@ describe('the caveats block of an alert sheet', () => {
       'type_not_covered',
       'confounder_not_separable',
     ] as const;
-    const container = shown(kinds.map((kind, index) => caveatOf(kind, index + 1)));
+    shown(kinds.map((kind, index) => caveatOf(kind, index + 1)));
 
     expect(caveatsShown()).toStrictEqual([
       [
@@ -169,7 +169,8 @@ describe('the caveats block of an alert sheet', () => {
         'A doubtful-case criterion is switched off for this type, so the effect cannot be separated from the confounder it covers.',
       ],
     ]);
-    assertNoBettingWords(container.textContent);
+    // Line by line, as a person reads them, so that two lines never make one word.
+    assertNoBettingWords(caveatsShown().flat().join('\n'));
   });
 
   it('[ALE-16] shows nothing for a sheet without caveats', () => {
