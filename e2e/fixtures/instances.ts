@@ -88,5 +88,5 @@ export async function seedInstance<Name extends InstanceName>(
   const seeded = SEEDED.parse(await response.json());
   expect(seeded.instance).toBe(key);
   expect(seeded.applied).toStrictEqual([name]);
-  return parseAnswer(INSTANCE_ANSWERS[name], seeded.written[name]);
+  return parseAnswer<(typeof INSTANCE_ANSWERS)[Name]>(INSTANCE_ANSWERS[name], seeded.written[name]);
 }
