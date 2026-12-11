@@ -147,11 +147,14 @@ async function receive(
   });
 }
 
+/** The type that a fact handed over belongs to, and the outcome that its status gives the fact (DET-34). */
+type FactLink = Readonly<{ typeId: string; outcome: typeof LINKED | typeof TYPE_CLOSED }>;
+
 /**
- * Stores `fact` as a fact of the type `typeId`, its texts null where they were replaced
- * (CL-DET-18), with the outcome of its type (DET-34); gives its id.
+ * Stores `fact` as a fact of the type `link.typeId`, its texts null where they were
+ * replaced (CL-DET-18), with the outcome `link.outcome` (DET-34); gives its id.
  */
-async function insertFact(tx: Transaction, fact: ProposalFact, typeId: string): Promise<number> {
+async function insertFact(tx: Transaction, fact: ProposalFact, link: FactLink): Promise<number> {
   const { classificationResultId, kind, justification } = fact;
   const suggested =
     fact.kind === 'new_type'
@@ -165,10 +168,10 @@ async function insertFact(tx: Transaction, fact: ProposalFact, typeId: string): 
     .values({
       classificationResultId,
       kind,
-      eventTypeId: typeId,
+      eventTypeId: link.typeId,
       justification,
       ...suggested,
-      ...(await entryOutcome(tx, typeId)),
+      ...link.outcome,
     })
     .returning({ id: classificationFacts.id });
   if (row === undefined) {
@@ -211,7 +214,9 @@ export async function handOverFact(
   if (created) {
     await emit(tx, { kind: 'type_proposal_new', eventTypeId: typeId }, options.passId);
   }
-  const factId = await insertFact(tx, fact, typeId);
+  // A new proposal is pending: only an entry that already existed has its status read.
+  const outcome = created ? LINKED : await entryOutcome(tx, typeId);
+  const factId = await insertFact(tx, fact, { typeId, outcome });
   const derived = await deriveArticleStatus(tx, articleId);
   if (!derived.ok) {
     return err({ kind: 'article_status_refused', refusal: derived.error });

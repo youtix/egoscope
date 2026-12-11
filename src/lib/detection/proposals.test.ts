@@ -82,13 +82,16 @@ describe('the decisions on a detection proposal', { timeout: DATABASE_TEST_TIMEO
   // The pending parts that each wake of the queue saw, in the caller's transaction.
   let wakes: (readonly number[])[];
 
-  /** Writes an article awaiting classification; gives its id. */
+  /**
+   * Writes an article in the state that the fact linked to a proposal, which the test then
+   * gives it, derives (CL-DET-01), unless told otherwise; gives its id.
+   */
   async function article(overrides: Partial<typeof articles.$inferInsert> = {}): Promise<number> {
     const row = await insertArticle(db, {
       pressSourceId,
       overrides: {
         retainedPublishedAt: hoursAgo(10),
-        processingStatus: 'awaiting_classification',
+        processingStatus: 'linked_to_proposal',
         ...overrides,
       },
     });
@@ -250,7 +253,7 @@ describe('the decisions on a detection proposal', { timeout: DATABASE_TEST_TIMEO
       ).resolves.toMatchObject([
         { status: 'awaiting_classification', clock: null, rowVersion: 2 },
         { status: 'awaiting_classification', clock: null, rowVersion: 2 },
-        { status: 'awaiting_classification', rowVersion: 1 },
+        { ...LINKED_ARTICLE, rowVersion: 1 },
       ]);
       expect(wakes).toStrictEqual([[spentPart.partId, emptiedPart.partId]]);
     });
@@ -263,13 +266,14 @@ describe('the decisions on a detection proposal', { timeout: DATABASE_TEST_TIMEO
         cycleAttempts: 1,
       });
       await linked(requestedPart.resultId, PROPOSAL);
-      const earlier = await article({ retainedPublishedAt: hoursAgo(30) });
+      const awaiting = { processingStatus: 'awaiting_classification' } as const;
+      const earlier = await article({ ...awaiting, retainedPublishedAt: hoursAgo(30) });
       await insertArticlePart(db, {
         articleId: earlier,
         playerId: OTHER_PLAYER,
         overrides: { queueEntryKind: 'automatic_reclassification', queuedAt: hoursAgo(2) },
       });
-      const first = await article({ retainedPublishedAt: hoursAgo(40) });
+      const first = await article({ ...awaiting, retainedPublishedAt: hoursAgo(40) });
       await insertArticlePart(db, {
         articleId: first,
         playerId: PLAYER,
@@ -281,7 +285,7 @@ describe('the decisions on a detection proposal', { timeout: DATABASE_TEST_TIMEO
         .set({ retainedPublishedAt: hoursAgo(50) })
         .where(eq(articles.id, validated));
 
-      await requeue();
+      await expect(requeue()).resolves.toStrictEqual(ok(2));
 
       await expect(partOf(requestedPart.partId)).resolves.toStrictEqual({
         status: 'pending',
@@ -306,7 +310,7 @@ describe('the decisions on a detection proposal', { timeout: DATABASE_TEST_TIMEO
 
       expect(wakes).toStrictEqual([]);
       await expect(stateOf(other.articleId)).resolves.toMatchObject({
-        status: 'awaiting_classification',
+        ...LINKED_ARTICLE,
         rowVersion: 1,
       });
     });

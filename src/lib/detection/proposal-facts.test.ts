@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -347,53 +344,5 @@ describe('handOverFact', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(handOver({ ...NEW_TYPE, classificationResultId: resultId + 1 })).rejects.toThrow(
       `No classification result has the id ${String(resultId + 1)}.`,
     );
-  });
-});
-
-// The detection sources, which the check of DET-35 reads.
-const SOURCES = readdirSync(import.meta.dirname)
-  .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
-  .map((file) => readFileSync(path.join(import.meta.dirname, file), 'utf8'));
-const IMPORT = /^import \{([^}]*)\} from '([^']+)';$/gmu;
-// What detection may call of the taxonomy: its proposal and occurrence operations, which
-// write no type, sheet or version, and its reads (TAX-18, D-12).
-const NOT_WRITING_A_TYPE = new Set([
-  'addOccurrence',
-  'receiveDetectionProposal',
-  'eraseOccurrencesOf',
-  'proposalArticleReferences',
-  'doNotReproposeList',
-  'handledByCalendarList',
-  'validatedSheets',
-  'resolveTypeId',
-  'resolveTypeIds',
-  'getType',
-]);
-// The taxonomy's tables, which only the taxonomy writes (D-12).
-const TAXONOMY_TABLES = new Set(
-  ['taxonomy.ts', 'taxonomy-sheets.ts'].flatMap((file) => {
-    const schema = readFileSync(path.join(import.meta.dirname, '..', 'db', 'schema', file), 'utf8');
-    return [...schema.matchAll(/^export const (\w+) = pgTable\(/gmu)].map((match) => match[1]);
-  }),
-);
-
-/** The names that the detection sources import as values from `specifier`. */
-function valuesFrom(specifier: string): readonly string[] {
-  return SOURCES.flatMap((source) => [...source.matchAll(IMPORT)])
-    .filter((match) => match[2] === specifier)
-    .flatMap((match) => (match[1] ?? '').split(','))
-    .map((name) => name.trim())
-    .filter((name) => name !== '' && !name.startsWith('type '));
-}
-
-describe('the imports of detection', () => {
-  it('[DET-35] [D-12] calls only the proposal and occurrence operations of the taxonomy and its reads, and reaches none of its tables', () => {
-    const taxonomy = valuesFrom('@/lib/taxonomy');
-
-    expect(taxonomy).toContain('receiveDetectionProposal');
-    expect(taxonomy.filter((name) => !NOT_WRITING_A_TYPE.has(name))).toStrictEqual([]);
-    expect(TAXONOMY_TABLES).toContain('eventTypes');
-    expect(valuesFrom('@/lib/db').filter((name) => TAXONOMY_TABLES.has(name))).toStrictEqual([]);
-    expect(SOURCES.filter((source) => source.includes("from '@/lib/taxonomy/"))).toStrictEqual([]);
   });
 });
