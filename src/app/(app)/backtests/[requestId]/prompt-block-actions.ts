@@ -13,6 +13,7 @@ import { sentence } from '@/lib/wording';
 
 import type { CopyRefusal, PromptCopyOutcome } from '@/lib/backtests';
 import type { ActionState } from '@/lib/result';
+import type { Route } from 'next';
 
 /**
  * The outcomes of a gesture that a copy is recorded for. A canceled share records nothing
@@ -54,7 +55,8 @@ async function refusedSession(path: string): Promise<ActionState | null> {
   }
   const refusal = session.error;
   if (refusal.kind === 'log-in' || refusal.kind === 'choose-password') {
-    redirect(refusal.redirect);
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- auth writes the target, a login or choose-password address, as a string, as `guardScreen` of `@/lib/navigation` reads it, so typed routes cannot check it
+    redirect(refusal.redirect as Route);
   }
   logger.error('A copy of a prompt could not be recorded: the session check failed.', {
     cause: refusal.kind,
