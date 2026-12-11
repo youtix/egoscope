@@ -422,8 +422,9 @@ describe('the edit of a followed player’s identity', { timeout: DATABASE_TEST_
       const expectedVersion = FIRST_VERSION + index;
       const saved = await update(ARDEN, change({ birthday: { month, day }, expectedVersion }));
       accepted.push(saved.ok);
-      const nextDay = { month, day: day + 1 };
-      refused.push(await update(ARDEN, change({ birthday: nextDay, expectedVersion })));
+      // Sent at the version the accepted save gave: a stale one is refused before its day.
+      const nextDay = { birthday: { month, day: day + 1 }, expectedVersion: expectedVersion + 1 };
+      refused.push(await update(ARDEN, change(nextDay)));
     }
 
     expect(accepted).toStrictEqual(longest.map(() => true));
