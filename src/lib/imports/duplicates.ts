@@ -257,9 +257,9 @@ function resultDuplicatesOf(
  * pasted again adds nothing (IMP-28); then each kept event against his saved historical
  * events, those that a replacement deletes left out; both under the correspondence window
  * `imports.duplicateMaxDateGapDays` (CL-IMP-34), read once here, the withdrawal ledger
- * reading the same key for the fingerprints. A calendar-derived event and
- * another player's event are never candidates (CL-IMP-29). A possible duplicate exists only
- * against a saved event: two close events of the result of different types are both added.
+ * reading the same key for the fingerprints. A calendar-derived event and another player's
+ * event are never candidates (CL-IMP-29). A possible duplicate exists only against a saved
+ * event: two close events of the result of different types are both added.
  * Every event that the save would record is checked against the live fingerprints, the
  * duplicates of a saved event kept as distinct included; nothing is declined here
  * (ADR 0017), and nothing is written.
