@@ -3,24 +3,32 @@ import 'server-only';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
+import { checkText } from '@/lib/ai-exchange';
 import { requestDerivation } from '@/lib/calendar-events';
 import { eventTypes, typeSheetChanges, typeSheetVersions, updateVersioned } from '@/lib/db';
 import { markTypeLink } from '@/lib/events';
 import { record } from '@/lib/journal';
+import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
 import { fieldErrors, sheetColumns } from './proposals';
 import { sheetContent } from './queries';
+import { missingSheetElements } from './validate';
 
 import type { ProposalFieldErrors, ProposalSheet } from './proposals';
 import type { SheetContent } from './queries';
 import type { SheetChangeContent } from './type-detail';
 import type { EventTypeRow, TypeSheetChangeRow } from './types';
+import type { SheetElement } from './validate';
 import type { NoLongerExists, Transaction } from '@/lib/db';
+import type { TextProblem } from '@/lib/events';
 import type { ChangedElsewhere, Result } from '@/lib/result';
 
-/** What a substantive change does to the facts of a type: `'broadens' | 'narrows' | 'both'` (TAX-22). */
+/**
+ * What a substantive change does to the facts of a type: `'broadens' | 'narrows' | 'both'`
+ * (TAX-22).
+ */
 export type SubstantiveChangeScope = NonNullable<TypeSheetChangeRow['substantiveScope']>;
 
 /** The two qualifications of a modification: `'formal' | 'substantive'` (TAX-22). */
@@ -37,7 +45,10 @@ export type Qualification =
  */
 export type ModifiedSheet = Omit<ProposalSheet, 'switchedOffCriterion'>;
 
-/** A modification of a validated sheet, with the `row_version` that the screen showed (CL-IHM-18). */
+/**
+ * A modification of a validated sheet, with the `row_version` that the screen showed
+ * (CL-IHM-18).
+ */
 export type SheetModification = Readonly<{
   sheet: ModifiedSheet;
   qualification: Qualification;
@@ -46,18 +57,13 @@ export type SheetModification = Readonly<{
   expectedVersion: number;
 }>;
 
-/** The fields that the row check of a validated type keeps filled (TAX-01, TAX-12). */
-type CompleteField =
-  | 'definition'
-  | 'inclusionCriteria'
-  | 'exclusionCriteria'
-  | 'datingRule'
-  | 'genericExample'
-  | 'documentationDifficulty';
-
-/** The fields of a modification to fix: those of a proposal, the complete sheet and the reason. */
+/**
+ * The fields of a modification to fix: those of a proposal, the elements of the complete
+ * sheet other than the name, which keeps the errors of a proposal's, and the reason, which
+ * is required and under the wording rules (TAX-21, DSN-10).
+ */
 export type ModificationFieldErrors = ProposalFieldErrors &
-  Readonly<Partial<Record<CompleteField | 'reason', 'required'>>>;
+  Readonly<Partial<Record<Exclude<SheetElement, 'name'>, 'required'>> & { reason?: TextProblem }>;
 
 /** Why a modification is refused. */
 export type ModificationRefusal =
@@ -82,14 +88,6 @@ export type Modified = Readonly<{
 export type SheetChange = Readonly<{ before: SheetContent; after: ModifiedSheet }>;
 
 const NO_LONGER_EXISTS: NoLongerExists = { kind: 'no_longer_exists' };
-const COMPLETE_FIELDS: readonly CompleteField[] = [
-  'definition',
-  'inclusionCriteria',
-  'exclusionCriteria',
-  'datingRule',
-  'genericExample',
-  'documentationDifficulty',
-];
 // The fields whose change alters which facts belong to the type (H-TAX-08): the definition,
 // the criteria and the dating rule, the coverage threshold being part of the dating rule as
 // it is sent (CL-TAX-14).
@@ -119,16 +117,27 @@ export function defaultQualification({ before, after }: SheetChange): Modificati
   return isSubstantive ? 'substantive' : 'formal';
 }
 
-/** The complete-sheet fields that `sheet` leaves empty. */
-function missingFields(sheet: ModifiedSheet): Partial<Record<CompleteField, 'required'>> {
-  const columns = sheetColumns(sheet, false);
-  const missing: Partial<Record<CompleteField, 'required'>> = {};
-  for (const field of COMPLETE_FIELDS) {
-    if (columns[field] === null) {
-      missing[field] = 'required';
-    }
+/** The elements of the complete sheet that `sheet` leaves empty, as the errors to show. */
+function missingFields(sheet: ModifiedSheet): Partial<Record<SheetElement, 'required'>> {
+  const missing: Partial<Record<SheetElement, 'required'>> = {};
+  const elements = missingSheetElements(sheetColumns(sheet, false));
+  for (const element of elements) {
+    missing[element] = 'required';
   }
   return missing;
+}
+
+/**
+ * What is wrong with the reason of a modification, trimmed as it is stored, if anything
+ * (DSN-10, DSN-20, DSN-21).
+ */
+async function reasonProblem(tx: Transaction, reason: string): Promise<TextProblem | undefined> {
+  const kept = reason.trim();
+  if (kept === '') {
+    return 'required';
+  }
+  const breaches = checkText(kept, await getParam(tx, 'events.maxDescriptionLength'));
+  return breaches.length > 0 ? breaches : undefined;
 }
 
 /** What is wrong with `modification` of `type`, field by field, if anything. */
@@ -137,10 +146,11 @@ async function modificationErrors(
   type: EventTypeRow,
   modification: SheetModification,
 ): Promise<ModificationFieldErrors | undefined> {
+  const reason = await reasonProblem(tx, modification.reason);
   const fields: ModificationFieldErrors = {
     ...(await fieldErrors(tx, modification.sheet, type.switchedOffCriterion)),
     ...missingFields(modification.sheet),
-    ...(modification.reason.trim() === '' && { reason: 'required' as const }),
+    ...(reason !== undefined && { reason }),
   };
   return Object.keys(fields).length === 0 ? undefined : fields;
 }
@@ -292,10 +302,14 @@ async function applyModification(
  * `type_changed`, which gives every event the new version. Every save writes one history
  * entry with its instant, the content before and after, the qualification and the reason,
  * and a journal entry. The identifier, the calendar mark and the switched-off criterion
- * never change here; a calendar-derived type stays known in advance. Refused field by field
- * as a proposal is, and for an empty field of the complete sheet or a blank reason; refused
- * when the type is not validated or is gone, and when its version moved on, with the type
- * as it now stands.
+ * never change here; a calendar-derived type stays known in advance. Refused, in this order,
+ * when the type is gone, when it is not validated, and when its version moved on, with the
+ * type as it now stands, a stale save skipping every judgment of the content so that the
+ * owner never fixes a sheet they no longer see (CL-IHM-18); then field by field as a
+ * proposal is, for an element of the complete sheet that is empty or still the mention "text
+ * not kept" (`missingSheetElements`, CL-DET-18), and for a reason that is blank or breaks
+ * the length (`events.maxDescriptionLength`) or the quotation-mark rule of the other free
+ * texts, the sheet texts staying unchecked (DSN-10, CL-DSN-03).
  */
 export async function modify(
   tx: Transaction,
@@ -309,7 +323,10 @@ export async function modify(
   if (before.status !== 'validated') {
     return err({ kind: 'not_validated', status: before.status });
   }
-  const fields = await modificationErrors(tx, before, modification);
+  const fields =
+    before.rowVersion === modification.expectedVersion
+      ? await modificationErrors(tx, before, modification)
+      : undefined;
   if (fields !== undefined) {
     return err({ kind: 'invalid_fields', fields });
   }

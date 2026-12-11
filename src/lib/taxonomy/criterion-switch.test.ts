@@ -259,7 +259,7 @@ describe('the criterion switched off for a type', { timeout: DATABASE_TEST_TIMEO
   });
 
   it.each([null, 'injury_return'] as const)(
-    '[CL-TAX-17] changes nothing when the type holds %s already, whatever the version shown',
+    '[CL-TAX-17] [CL-IHM-18] changes nothing when the type holds %s already at the version shown, and refuses a stale save of it',
     async (held) => {
       await db
         .update(eventTypes)
@@ -267,24 +267,30 @@ describe('the criterion switched off for a type', { timeout: DATABASE_TEST_TIMEO
         .where(eq(eventTypes.id, MEDIA_STORM));
       const before = await typeOf();
 
-      const saved = await save(held, { expectedVersion: SECOND_VERSION });
+      const saved = await save(held);
+      const stale = await save(held, { expectedVersion: SECOND_VERSION });
 
       expect(saved).toStrictEqual({ ok: true, value: { type: before, changed: false } });
+      expect(stale).toStrictEqual({
+        ok: false,
+        error: { kind: 'changed_elsewhere', current: before },
+      });
       expect(await typeOf()).toStrictEqual(before);
       expect(await written()).toStrictEqual(NOTHING_WRITTEN);
     },
   );
 
-  it('[CL-IHM-18] refuses a stale version with the type as it now stands, and writes nothing', async () => {
+  it('[CL-IHM-18] refuses a stale version with the type as it now stands, before it asks whether co-occurring cases are offered, and writes nothing', async () => {
     await save('injury_return');
     const current = await typeOf();
 
-    const refused = await save('unusual_stakes');
-
-    expect(refused).toStrictEqual({
-      ok: false,
-      error: { kind: 'changed_elsewhere', current },
-    });
+    // Co-occurring cases, whose parameter is off, are refused as not offered at the version shown.
+    for (const criterion of ['unusual_stakes', 'co_occurring'] as const) {
+      expect(await save(criterion)).toStrictEqual({
+        ok: false,
+        error: { kind: 'changed_elsewhere', current },
+      });
+    }
     expect(current).toMatchObject({
       switchedOffCriterion: 'injury_return',
       rowVersion: SECOND_VERSION,

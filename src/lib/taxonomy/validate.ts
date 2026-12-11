@@ -14,6 +14,7 @@ import { record } from '@/lib/journal';
 import { err, ok } from '@/lib/result';
 import { requestRecalculation } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
+import { sentence } from '@/lib/wording';
 
 import { sheetContent } from './queries';
 
@@ -23,6 +24,7 @@ import type { ChangedElsewhere, Result } from '@/lib/result';
 
 /** An element of the sheet that TAX-01 requires before a validation (TAX-12). */
 export type SheetElement =
+  | 'name'
   | 'definition'
   | 'inclusionCriteria'
   | 'exclusionCriteria'
@@ -82,6 +84,7 @@ export type Validated = Readonly<{
 const NO_LONGER_EXISTS: NoLongerExists = { kind: 'no_longer_exists' };
 // The elements of TAX-01 that a validated row keeps filled (event_types_complete_sheet_check).
 const SHEET_ELEMENTS: readonly SheetElement[] = [
+  'name',
   'definition',
   'inclusionCriteria',
   'exclusionCriteria',
@@ -89,6 +92,8 @@ const SHEET_ELEMENTS: readonly SheetElement[] = [
   'genericExample',
   'documentationDifficulty',
 ];
+// The elements that detection may store as the mention "text not kept" (CL-DET-18).
+const MENTION_ELEMENTS: ReadonlySet<SheetElement> = new Set(['name', 'definition']);
 // The checklist before and after its dating point (TAX-12).
 const POINTS_BEFORE_DATING: readonly ChecklistPoint[] = [
   'public_fact',
@@ -103,13 +108,21 @@ const FIRST_VERSION = 1;
 
 /**
  * The elements of TAX-01 that `sheet` leaves empty, in the order of the sheet: none for a
- * complete sheet (TAX-01, TAX-12). Validation, reactivation, merge and split check it
- * before any write, so that the row check of a validated type never answers for them.
- * An empty element is null, as every writer of the sheet stores a blank text
- * (`editProposal`, `sheetColumns`): pass the stored row or `sheetColumns`, never raw input.
+ * complete sheet (TAX-01, TAX-12). The name and the definition also count as missing when
+ * they are still the mention "text not kept" (`sentence('notifications.textNotKept')`),
+ * which a detection proposal keeps until the owner completes it (CL-DET-18); the comparison
+ * is exact, on the stored text, so a name that only contains those words is not missing.
+ * Validation, reactivation, merge, split and modification check it before any write, so that
+ * the row check of a validated type never answers for them. An empty element is null, as
+ * every writer of the sheet stores a blank text (`editProposal`, `sheetColumns`): pass the
+ * stored row or `sheetColumns`, never raw input.
  */
 export function missingSheetElements(sheet: CompleteSheetColumns): readonly SheetElement[] {
-  return SHEET_ELEMENTS.filter((element) => sheet[element] === null);
+  const textNotKept = sentence('notifications.textNotKept');
+  return SHEET_ELEMENTS.filter(
+    (element) =>
+      sheet[element] === null || (MENTION_ELEMENTS.has(element) && sheet[element] === textNotKept),
+  );
 }
 
 /**
@@ -142,7 +155,10 @@ function refusalOf(
   return unconfirmed.length > 0 ? { kind: 'unconfirmed_points', unconfirmed } : undefined;
 }
 
-/** Creates version 1 of the validated `type`, with the full content of its sheet (TAX-20, CL-TAX-06). */
+/**
+ * Creates version 1 of the validated `type`, with the full content of its sheet (TAX-20,
+ * CL-TAX-06).
+ */
 async function createFirstVersion(
   tx: Transaction,
   type: EventTypeRow,
@@ -206,15 +222,16 @@ async function applyValidation(tx: Transaction, type: EventTypeRow): Promise<Val
 /**
  * Validates the proposed type `typeId` in the caller's transaction `tx`, only if its
  * version is still `validation.expectedVersion`: the explicit act of the owner, the one
- * way a type becomes validated (TAX-12, TAX-20, D-12, CL-IHM-18). Refused with no write,
- * in this order: when the type is gone; when it is not proposed; when its version moved
- * on, with the type as it now stands, so that the screen never reads a reason drawn from a
- * sheet it did not show (the versioned save gives this refusal, for a version that moved
- * before the read as for one that moves before the write); when its sheet misses an
- * element of TAX-01, naming each one; and when a point of its checklist (`checklistFor`)
- * is not among those the owner confirmed, naming each one. A validation moves the type to
- * validated with a dated transition, creates version 1 of kind `validation`
- * with the full content of the sheet (the edits of the proposal made none, CL-TAX-06),
+ * way a type becomes validated (TAX-12, TAX-20, D-12, CL-IHM-18, CL-DET-18). Refused with
+ * no write, in this order: when the type is gone; when it is not proposed; when its version
+ * moved on, with the type as it now stands, so that the screen never reads a reason drawn
+ * from a sheet it did not show (the versioned save gives this refusal, for a version that
+ * moved before the read as for one that moves before the write); when its sheet misses an
+ * element of TAX-01, naming each one, a name or a definition that is still the mention "text
+ * not kept" being missing (`missingSheetElements`, CL-DET-18); and when a point of its
+ * checklist (`checklistFor`) is not among those the owner confirmed, naming each one. A
+ * validation moves the type to validated with a dated transition, creates version 1 of kind
+ * `validation` with the full content of the sheet (the edits of the proposal made none, CL-TAX-06),
  * erases its illustration sources (CL-TAX-16), journals the owner's act, requests a full
  * derivation, cause `type_validated`, for every eligible player of a calendar-derived type
  * (CL-TAX-19, CL-TAX-20), and a full recalculation, cause `taxonomy_changed` (CL-SEN-17).
