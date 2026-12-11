@@ -2092,6 +2092,14 @@ On the event page, `{event}` in the label of `shared_link` is the other event, w
 | type non couvert                       | `type_not_covered`              | Type not covered                            |
 | — (record 0016)                        | `confounder_not_separable`      | Criterion switched off for this type        |
 
+`KnownContextReason` — ALE-16, D-19: what the caveat « contexte connu avant le match » names, one or more
+
+| French                     | Code value              | UI label                   |
+| -------------------------- | ----------------------- | -------------------------- |
+| match à fort enjeu         | `high_stakes`           | High-stakes game           |
+| retour de blessure signalé | `injury_return_flagged` | Return from injury flagged |
+| niveau de l'adversaire     | `opponent_strength`     | Opponent strength          |
+
 `ProfileStatusNotice` — ALE-05, ALE edge cases. "Profile being computed" is not a notice: it is the `ProfileSnapshotState` `pending` of a section, below.
 
 | French                                  | Code value                  | UI label                           |
@@ -2123,6 +2131,16 @@ On the event page, `{event}` in the label of `shared_link` is the other event, w
 | calendrier non publié               | `schedule_not_published`   | Schedule not published   |
 | source de statistiques indisponible | `stats_source_unavailable` | Stats source unavailable |
 | joueur sans équipe                  | `player_without_team`      | Player without a team    |
+
+`ExpectedGameChangeReason` — ALE-23, CL-ALE-02, SUI-18: the reason a superseded expected game shows, struck through
+
+| French                                    | Code value             | UI label             |
+| ----------------------------------------- | ---------------------- | -------------------- |
+| match reporté                             | `postponed`            | Postponed            |
+| match avancé                              | `brought_forward`      | Brought forward      |
+| match annulé                              | `canceled`             | Canceled             |
+| le joueur ne joue pas le match            | `player_did_not_play`  | Player did not play  |
+| — (CL-ALE-02, date de référence déplacée) | `reference_date_moved` | Reference date moved |
 
 `ProfileSnapshotState` — ALE-05, ALE-19
 
@@ -2948,6 +2966,7 @@ Wording the specs quote and require as written. Every fixed sentence of `src/lib
 | connue après le coup d'envoi : cette fiche n'a pas pu être lue avant le match                                              | known after tip-off: this sheet could not be read before the game                                       | ALE-24                                                          |
 | les cas passés ne permettent pas de dire que le joueur A réagit à ce type d'événement                                      | past cases do not show that player A reacts to this type of event                                       | ALE-13                                                          |
 | par le passé, après ce type d'événement, le joueur A a joué en moyenne en dessous de sa moyenne de saison                  | in the past, after this type of event, player A played on average below his season average              | ALE-10                                                          |
+| par le passé, après ce type d'événement, le joueur A a joué en moyenne au-dessus de sa moyenne de saison                   | in the past, after this type of event, player A played on average above his season average              | ALE-10, 09 example                                              |
 | un effet inverse reste possible ; il serait mesuré et compté au même titre                                                 | an opposite effect remains possible and would be measured and counted the same way                      | ALE-16, CL-ALE-03 (one sentence for an increase and a decrease) |
 | l'effet, s'il existe, peut aller dans les deux sens                                                                        | the effect, if any, can go either way                                                                   | ALE-16, CL-ALE-03 (below the threshold or inconclusive)         |
 
@@ -2981,6 +3000,7 @@ Wording the specs quote and require as written. Every fixed sentence of `src/lib
 | 3 profils “probable” sur 41                                                                                                                                             | 3 "probable" profiles of 41                                                                                                                                     | IHM-49                          |
 | en attente de statistiques                                                                                                                                              | awaiting statistics                                                                                                                                             | 12 edge cases                   |
 | recalcul en cours                                                                                                                                                       | recalculation in progress                                                                                                                                       | SEN-36, ALE edge cases          |
+| date du dernier calcul                                                                                                                                                  | Last calculation                                                                                                                                                | SEN-20, IHM-24                  |
 | profil en cours de calcul                                                                                                                                               | profile being computed                                                                                                                                          | ALE-05                          |
 | profil modifié depuis l'émission                                                                                                                                        | profile changed since issue                                                                                                                                     | ALE-19                          |
 | aucun cas mesuré pour ce type à ce jour                                                                                                                                 | no measured case for this type yet                                                                                                                              | ALE edge cases                  |
@@ -2991,6 +3011,17 @@ Wording the specs quote and require as written. Every fixed sentence of `src/lib
 | plusieurs événements                                                                                                                                                    | several events                                                                                                                                                  | ALE-20                          |
 | rattachement corrigé                                                                                                                                                    | attachment corrected                                                                                                                                            | ALE-31                          |
 | événement écarté (rubrique)                                                                                                                                             | dismissed event                                                                                                                                                 | ALE-22                          |
+| ce match sera, sauf absence du joueur, le match mesuré de l'événement                                                                                                   | Unless player A is absent, this is the game measured for this event.                                                                                            | ALE-15, H-02                    |
+| — (instant de référence après le coup d'envoi du match du jour : le match suivant)                                                                                      | The reference date of this event falls after the tip-off of the team's game that day, so the expected game is the next one.                                     | ALE-15, CL-ALE-02               |
+| petit échantillon : la mesure qui s'applique repose sur moins de cas que le seuil, ou porte une confiance du profil « faible »                                          | The measure that applies, the player's profile or the general trend, rests on fewer cases than the threshold or has a low profile confidence.                   | ALE-16, CL-ALE-05               |
+| contexte connu avant le match qui pourrait rendre le cas douteux                                                                                                        | Context known before the game could make the case doubtful.                                                                                                     | ALE-16, D-19                    |
+| plusieurs événements avant le même match : leurs effets ne pourront pas être séparés                                                                                    | Several events come before the same game, so their effects cannot be separated.                                                                                 | ALE-16, ALE-20                  |
+| confiance de détection proche du seuil : l'événement mérite une vérification et peut être écarté                                                                        | The detection confidence of this event is below the detection threshold plus the vigilance margin, so the event deserves a check and can be dismissed.          | ALE-16, H-ALE-06                |
+| datation à vérifier : un match a pu se jouer entre-temps ; tant que la marque subsiste, le cas n'est pas compté                                                         | The article places the fact before its own publication, and a game may have been played in between: while the mark stays, the case is not counted.              | ALE-16, DET-32, SEN-45          |
+| profil incomplet, ou fondé en partie sur une version antérieure de la fiche du type                                                                                     | The profile is incomplete, or rests in part on an earlier version of the type sheet.                                                                            | ALE-16, SEN-46                  |
+| type non couvert : tendance générale du type et demande complémentaire                                                                                                  | The player's backtest does not cover this type, so the sheet shows the general trend of the type and a supplementary request asks for it.                       | ALE-16, ALE-14, BKT-04          |
+| — (record 0016 : un critère désactivé pour ce type)                                                                                                                     | A doubtful-case criterion is switched off for this type, so the effect cannot be separated from the confounder it covers.                                       | ALE-16, record 0016             |
+| — (lien de l'issue de la fiche vers le cas)                                                                                                                             | Open the case                                                                                                                                                   | ALE-27, IHM-25                  |
 | enregistré à temps                                                                                                                                                      | recorded in time                                                                                                                                                | SUI-06                          |
 | enregistré après le coup d'envoi                                                                                                                                        | recorded after tip-off                                                                                                                                          | SUI-06                          |
 | enregistré après le coup d'envoi, ne compte pas comme test                                                                                                              | recorded after tip-off, does not count as a test                                                                                                                | SUI-19, TEL-13                  |
@@ -3959,7 +3990,7 @@ Stored sets still to add. The data model defines these sets, which this file doe
 - core chapters (data model README, section 6): `birthday_origin`; the statistics-source key, `FetchUnitKind`, `stats_source_versions.resource`, `series.round`, `failed_checks`, `stat_corrections.element` and `Participation`; `CalendarDerivation`; `reference_date_rule`, `DerivationRequestKind` and `DerivationCause`; the coverage `origin`; the recalculation `scope` and job status; `BackupKind`, the backup failure causes, `ExportKind`, the restore `source_kind`, `lot2_object_kind` and the export format;
 - collection: `SourceReadFailureReason` (`collection.md`, choice 5);
 - detection: `PartRecognition`, `ArticlePartStatus`, `QueueEntryKind`, `UserClassificationAction`, `FactKind`, `FactOutcome` (`detection.md`, choice 12; `FactNovelty` has its row in section 3.9);
-- alert sheets: `AlertSheetSectionKind`, `SnapshotKind`, `AlertSheetUpdateKind`, `ExpectedGameChangeReason`, `KnownContextReason` (`alert-sheets.md`, choice 4; `ExpectedGameUnknownReason` has its set in section 4.1);
+- alert sheets: `AlertSheetSectionKind`, `SnapshotKind`, `AlertSheetUpdateKind` (`alert-sheets.md`, choice 4; `ExpectedGameUnknownReason`, `ExpectedGameChangeReason` and `KnownContextReason` have their sets in section 4.1);
 - notifications: `NotificationDiscardReason` (`notifications.md`, choice 8).
 
 These sets are shown to the owner, each by the requirement cited; the task that builds the screen or message showing one adds its labels here in its own pull request, and a task that displays a value of any other set of these lists adds that set here first:
@@ -3967,6 +3998,4 @@ These sets are shown to the owner, each by the requirement cited; the task that 
 - `ExportKind`: the full export and the partial exports the owner chooses from (TRV-52, row « export complet »);
 - `SourceReadFailureReason`: each source's failure reason in plain language in the collection journal (COL-48, CA-COL-25; section 3.8);
 - `AlertSheetUpdateKind`: the entries of a sheet's update journal (ALE-20 to ALE-31; "Updates", section 3.10);
-- `KnownContextReason`: the context that the caveat « contexte connu avant le match » names — game stakes, a flagged return from injury, opponent strength (ALE-16);
-- `ExpectedGameChangeReason`: the reason of a superseded expected game (ALE-23; section 3.10);
 - `NotificationDiscardReason`: the reason of a discarded message, "daily cap" among them (TEL-22, TEL-26; section 3.12).

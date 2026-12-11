@@ -141,5 +141,12 @@ export const sensitivitySentences = {
   formerTeamBasis: 'His last game for {location} {name}: {date}',
   formerTeamBasisUnnamed: 'His last game for his former team: {date}',
 
+  // The facts of a profile that the alert sheet takes as they are (ALE-09, SEN-20, SEN-25):
+  // the reasons of a lower confidence, the case threshold its calculation applied and the
+  // date of its calculation
+  whyLower: 'Why lower',
+  caseThreshold: 'Case threshold',
+  lastCalculation: 'Last calculation',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
