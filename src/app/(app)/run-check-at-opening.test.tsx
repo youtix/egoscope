@@ -19,6 +19,9 @@ vi.mock(import('@/lib/db'), () => ({ getDb }));
 vi.mock(import('@/lib/log'), () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+// The record of the database's activity, which the screen guard of `@/lib/navigation` brings
+// with the tables of the journal; the check records nothing.
+vi.mock(import('@/lib/quotas'), () => ({ recordDatabaseActivity: vi.fn() }));
 vi.mock(import('@/lib/tasks'), () => ({ runCheckAtOpening: vi.fn() }));
 
 // The connection that the session check opened, which the run check reuses.
