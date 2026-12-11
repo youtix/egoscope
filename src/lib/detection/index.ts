@@ -20,8 +20,12 @@ export type {
   NewExposureCountRow,
 } from './types';
 
-// prefilter.ts: prefilterNew, reprefilterForPlayer, reprefilterForVariant
-// exposure.ts: purgeExpiredExposure
+// prefilter.ts: prefilterNew, reprefilterForPlayer, reprefilterForVariant; its name matcher
+// sits in name-matcher.ts, internal to the module
+export { prefilterNew, reprefilterForPlayer, reprefilterForVariant } from './prefilter';
+export type { PrefilterCounters, Reprefiltered } from './prefilter';
+// exposure.ts: exposure, purgeExpiredExposure
+export { exposure, purgeExpiredExposure } from './exposure';
 // queue.ts: processQueue (not built yet), nextDueAt, and queue, moved from queries.ts;
 // recordStop, closeIfEmpty, queueSummary and classificationIncidentSummary sit in
 // queue-incident.ts and deriveArticleStatus in article-status.ts, split from queue.ts for
@@ -52,7 +56,7 @@ export { classificationChain } from './classification-chain';
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
 // runs.ts: purgeExpiredRuns, addRunCounters
-// queries.ts: notRelevant, runs, qualityIndicators, dismissalRateByBand, articleFate, exposure, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
+// queries.ts: notRelevant, runs, qualityIndicators, dismissalRateByBand, articleFate, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
 // instructions sits in queries.ts, detectedEvents and detectedEventDetail in
 // detected-events.ts, articleFate and notRelevant in article-fate.ts, split for their size
 export { instructions } from './queries';
