@@ -147,10 +147,11 @@ export type { DetectionFactoryOptions } from './factories/detection';
 export {
   classificationQueueWithIncident,
   collectionDetectionLot2,
-  detectedEventsWithEveryMark,
   playerWithExposureCounts,
 } from './worlds/collection-detection-lot2';
-export type { DetectedEvents } from './worlds/collection-detection-lot2';
+// worlds/collection-detection-lot2-events.ts
+export { detectedEventsWithEveryMark } from './worlds/collection-detection-lot2-events';
+export type { DetectedEvents } from './worlds/collection-detection-lot2-events';
 // worlds/collection-detection-lot2-collection.ts
 export {
   keptNotRelevantArticles,
