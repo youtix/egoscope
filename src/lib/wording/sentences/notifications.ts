@@ -162,5 +162,29 @@ export const notificationsSentences = {
   andMoreOnSheet: 'and {n} more on the sheet',
   incidentAffectedAndMore: 'Affected: {subjects}, and {n} more.',
 
+  // What the app does while an incident lasts, and what the owner can do where he can act:
+  // the last items of an incident message and its reminders (TEL-15)
+  incidentMeanwhilePressSourceDown: 'The app tries this source again at each collection run.',
+  incidentMeanwhileCollectionImpossible:
+    'The app tries every source again at the next collection run.',
+  incidentMeanwhilePressSourceSilent: 'The app keeps reading this source at each collection run.',
+  incidentMeanwhileQuotaReached: 'The app waits for the quota to renew, then resumes on its own.',
+  incidentMeanwhileStatsSourceUnavailable:
+    'The app keeps trying the source and resumes the updates once it answers.',
+  incidentMeanwhileStatsSourceSchemaChanged:
+    'The app keeps reading the other statistics files and skips this one until it can read its new format.',
+  incidentMeanwhileTaskNotRun:
+    'The app has started the task without waiting for its next scheduled time.',
+  incidentMeanwhileBackupFailed: 'The app tries again at the next scheduled backup.',
+  incidentMeanwhileLoginsRefused:
+    'The app refuses every login, even with the right password, until the block ends.',
+  incidentOwnerPressSourceDown:
+    'Check the address of its feed on the sources screen, or deactivate the source.',
+  incidentOwnerPressSourceSilent: 'Check that the address of its feed is still the right one.',
+  incidentOwnerBackupFailed:
+    'Check the access to the backup storage and that its space is private.',
+  incidentOwnerLoginsRefused:
+    'If these login attempts were not yours, change your password once you can sign in.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
