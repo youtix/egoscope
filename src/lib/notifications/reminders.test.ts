@@ -243,18 +243,13 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       pinClock(NOW);
       const { team, game } = await league();
       await requestOf('p01', team, {});
-      const [before, at] = [toEpochMs(game.tipOff - LEAD - 1), toEpochMs(game.tipOff - LEAD)];
+      const at = toEpochMs(game.tipOff - LEAD);
+      const read = async () => Promise.all([dueDeadlineReminders(db, at), nextReminderAt(db, at)]);
       await override('notifications.category.backtestRequests', false);
-      const withoutCategory = [
-        await dueDeadlineReminders(db, at),
-        await nextReminderAt(db, before),
-      ];
+      const withoutCategory = await read();
       await override('notifications.category.backtestRequests', true);
       await override('notifications.reminderEnabled', false);
-      const withoutReminders = [
-        await dueDeadlineReminders(db, at),
-        await nextReminderAt(db, before),
-      ];
+      const withoutReminders = await read();
 
       expect([...withoutCategory, ...withoutReminders]).toStrictEqual([[], null, [], null]);
     });
@@ -352,11 +347,8 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     it('[TEL-15] [CL-TEL-08] ends a cycle whose start was sent when its last incident closes, due once the window has passed', async () => {
-      const [kind, cause, closedAt] = [
-        'stats_source_unavailable',
-        'not_answering',
-        after(DAY),
-      ] as const;
+      const [kind, cause] = ['stats_source_unavailable', 'not_answering'] as const;
+      const closedAt = after(DAY);
       const first = await incident(kind, [T0, closedAt], cause);
       const last = await incident(kind, [after(DAY + 1), after(2 * DAY)], cause);
       await about('incident_start', first, SENT);
@@ -403,8 +395,9 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const reopened = await incident('task_not_run', [after(DAY + HOUR)], 'purge');
       const started = await incident('backup_failed', [after(DAY + HOUR)]);
       const reopenings = [opened(reopened, after(DAY + HOUR)), opened(started, after(DAY + HOUR))];
+      const other = { ...closed(ended, after(DAY)), kind: 'tracked_result_ready' } satisfies Fact;
       const messagesOf = async () =>
-        incidentFactMessages(db, [closed(ended, after(DAY)), ...reopenings]);
+        incidentFactMessages(db, [closed(ended, after(DAY)), other, ...reopenings]);
       const endMessage = end(ended, after(DAY + GRACE));
       const startMessage = start([started], after(DAY + HOUR));
 
@@ -457,14 +450,22 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     it('[TEL-15] [CL-TEL-08] goes on from the first opening after a reopening, and skips a reminder that fell while the cycle was closed', async () => {
-      const skipped = await incident('backup_failed', [T0, after(PERIOD - HOUR)], 'a');
+      // The reopening is written first: a cycle follows the openings, not the rows.
       await incident('backup_failed', [after(PERIOD + HOUR)], 'a');
+      const skipped = await incident('backup_failed', [T0, after(PERIOD - HOUR)], 'a');
       await about('incident_start', skipped, SENT);
       const continued = await incident('backup_failed', [T0, after(DAY)], 'b');
       await incident('backup_failed', [after(DAY + HOUR)], 'b');
       await about('incident_start', continued, SENT);
-      const first = [reminder(continued, 1)];
-      const second = [reminder(skipped, 2), reminder(continued, 2)];
+      // Closed at the very instant of reminder 1, or opened again at it.
+      const closedThen = await incident('backup_failed', [T0, after(PERIOD)], 'c');
+      await incident('backup_failed', [after(PERIOD + HOUR)], 'c');
+      const openedThen = await incident('backup_failed', [T0, after(PERIOD - HOUR)], 'd');
+      await incident('backup_failed', [after(PERIOD)], 'd');
+      await about('incident_start', closedThen, SENT);
+      await about('incident_start', openedThen, SENT);
+      const first = [reminder(continued, 1), reminder(openedThen, 1)];
+      const second = [skipped, continued, closedThen, openedThen].map((id) => reminder(id, 2));
 
       expect(await dueIncidentReminders(db, after(PERIOD + 2 * HOUR))).toStrictEqual(first);
       await firstReminder(continued, SENT);
@@ -476,6 +477,8 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await about('incident_start', unsent);
       const ended = await incident('backup_failed', [T0, after(PERIOD + HOUR)]);
       await about('incident_start', ended, SENT);
+      // A later cycle of its subject, open now but not then.
+      await incident('backup_failed', [after(2 * PERIOD)]);
       const stillOpen = await incident('press_source_down', [T0]);
       await about('incident_start', stillOpen, SENT);
       const daily = [reminder(ended, 1, DAY), reminder(stillOpen, 1, DAY)];
