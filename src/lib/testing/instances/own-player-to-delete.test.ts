@@ -2,12 +2,15 @@ import { and, asc, eq, ne, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 
 import {
+  backtestCoveragePeriods,
   backtestRequests,
+  backtestRequestTypes,
   boxScores,
   cases,
   createTestDatabase,
   drafts,
   events,
+  eventTypes,
   followedPlayers,
   games,
   imports,
@@ -42,6 +45,9 @@ const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 // The keys of two instances, as two tests would have them.
 const A = '188785e9f1';
 const B = 'd97933a0b4';
+// The research type of the instance of key A: his own, never the media storm, whose trend
+// every shared scenario computes from every player's cases.
+const A_TYPE = 'own-type-188785e9f1';
 const AN_ID: unknown = expect.any(Number);
 const A_UUID: unknown = expect.any(String);
 // How many of his games the first invented player's lines of 2024-25 hold.
@@ -148,7 +154,8 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         {
           id: written.historicalEvent.id,
           origin: 'historical',
-          eventTypeId: 'media-storm',
+          eventTypeId: A_TYPE,
+          sheetEventTypeId: A_TYPE,
           originImportId: written.imported.id,
           caseId: written.validCase.id,
         },
@@ -164,7 +171,7 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           id: written.validCase.id,
           origin: 'historical',
           status: 'measured',
-          eventTypeId: 'media-storm',
+          eventTypeId: A_TYPE,
         },
         {
           id: written.trackedCase.id,
@@ -189,6 +196,54 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         originDevice: 'device-of-the-instance',
       },
     ]);
+  });
+
+  it("keeps every row of his research off the media storm, whose trend counts every player's cases: his type is a validated one of his own, and his requests, his import and his valid case name it", async () => {
+    const written = await ownPlayerToDelete.write(db, A);
+
+    await expect(
+      db.select({ id: eventTypes.id, status: eventTypes.status }).from(eventTypes),
+    ).resolves.toStrictEqual(
+      expect.arrayContaining([
+        { id: A_TYPE, status: 'validated' },
+        { id: 'birthday', status: 'validated' },
+      ]),
+    );
+    await expect(
+      db.select({ id: eventTypes.id }).from(eventTypes).where(eq(eventTypes.id, 'media-storm')),
+    ).resolves.toStrictEqual([]);
+    const requested = await db
+      .select({
+        requestId: backtestRequestTypes.backtestRequestId,
+        type: backtestRequestTypes.eventTypeId,
+      })
+      .from(backtestRequestTypes)
+      .orderBy(asc(backtestRequestTypes.backtestRequestId));
+    expect(requested).toStrictEqual([
+      { requestId: written.request.id, type: A_TYPE },
+      { requestId: written.requestToDo.id, type: A_TYPE },
+    ]);
+    await expect(
+      db
+        .select({ type: backtestCoveragePeriods.eventTypeId })
+        .from(backtestCoveragePeriods)
+        .where(eq(backtestCoveragePeriods.playerId, written.player.id)),
+    ).resolves.toStrictEqual([{ type: A_TYPE }]);
+    const typed = await db
+      .select({ type: cases.eventTypeId })
+      .from(cases)
+      .where(and(eq(cases.playerId, written.player.id), eq(cases.origin, 'historical')));
+    expect(typed).toStrictEqual([{ type: A_TYPE }]);
+  });
+
+  it('gives each key a type of its own, so that two instances share no type', async () => {
+    await ownPlayerToDelete.write(db, A);
+    await ownPlayerToDelete.write(db, B);
+
+    const rows = await db.select({ id: eventTypes.id }).from(eventTypes);
+    expect(rows.map(({ id }) => id)).toStrictEqual(
+      expect.arrayContaining([A_TYPE, 'own-type-d97933a0b4']),
+    );
   });
 
   it('[JOU-10] [SEN-02] gives him the mapping, the birthday and the team that his statistics and his birthday event presuppose: every line of his and his birthday game agree with them', async () => {
