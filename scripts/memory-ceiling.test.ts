@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   ceilingFor,
@@ -112,6 +112,9 @@ describe('the memory ceiling', () => {
   ])(
     'starts the command under the ceiling, word for word, only when the probe grants it, for a caller with %s',
     (_caller, callerOptions) => {
+      // The options of the process that computes the line are not the caller's: a run
+      // under the ceiling of this very wrapper holds the heap of its own scope there.
+      vi.stubEnv('NODE_OPTIONS', '--max-old-space-size=4096');
       const ceiling = ceilingFor('whole-project', MACHINE);
       const command = ['vitest', 'run', 'src/lib/foo'];
 
