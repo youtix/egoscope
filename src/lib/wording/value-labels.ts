@@ -150,6 +150,49 @@ export const VALUE_LABELS = {
     ['event_reinstated', 'Event reinstated'],
     ['taxonomy_changed', 'Taxonomy changed'],
   ],
+  ConfidenceStepDownReason: [
+    ['high_dispersion', 'Cases disagree'],
+    ['high_doubtful_share', 'Many doubtful cases'],
+    ['fragile_verdict', 'Fragile verdict'],
+    ['dominant_player', 'One player brings most cases'],
+  ],
+
+  // --- Alert sheets ------------------------------------------------------------------
+  CaveatKind: [
+    ['small_sample', 'Small sample'],
+    ['effect_direction', 'Direction of the effect'],
+    ['known_context', 'Known context'],
+    ['several_events', 'Several events'],
+    ['confidence_near_threshold', 'Detection confidence near the threshold'],
+    ['dating_to_verify', 'Dating to verify'],
+    ['incomplete_or_earlier_version', 'Incomplete profile or earlier sheet version'],
+    ['late_sheet', 'Late sheet'],
+    ['type_not_covered', 'Type not covered'],
+    ['confounder_not_separable', 'Criterion switched off for this type'],
+  ],
+  KnownContextReason: [
+    ['high_stakes', 'High-stakes game'],
+    ['injury_return_flagged', 'Return from injury flagged'],
+    ['opponent_strength', 'Opponent strength'],
+  ],
+  ProfileStatusNotice: [
+    ['recalculation_in_progress', 'Recalculation in progress'],
+    ['no_measured_case_yet', 'No measured case for this type yet'],
+  ],
+  ExpectedGameUnknownReason: [
+    ['offseason', 'Offseason'],
+    ['schedule_not_published', 'Schedule not published'],
+    ['stats_source_unavailable', 'Stats source unavailable'],
+    ['player_without_team', 'Player without a team'],
+  ],
+  ExpectedGameChangeReason: [
+    ['postponed', 'Postponed'],
+    ['brought_forward', 'Brought forward'],
+    ['canceled', 'Canceled'],
+    ['player_did_not_play', 'Player did not play'],
+    ['reference_date_moved', 'Reference date moved'],
+  ],
+  ProfileSnapshotState: [['pending', 'Profile being computed']],
 
   // --- Automatic tracking and validation ------------------------------------------
   RecordingTiming: [
