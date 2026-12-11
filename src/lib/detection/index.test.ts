@@ -35,6 +35,10 @@ const TAXONOMY_TABLES = new Set(
   }),
 );
 
+// The calls that write to the database: a file that holds one takes no table of the taxonomy,
+// which it could then write (D-12), while a file that only reads may join on one.
+const WRITING_CALLS = new Set(['insert', 'update', 'delete', 'execute']);
+
 /**
  * A module that a source reaches: its path, null when the source computes it, and the names
  * it takes by value, or null when it takes the module whole or hides the names it uses.
@@ -119,19 +123,60 @@ function reachesOf(source: string): readonly Reach[] {
   return reaches;
 }
 
-/** Whether the name `name`, taken by value from the watched module `module`, writes no type, sheet or version (D-12). */
-function isAllowed(module: (typeof WATCHED)[number], name: string): boolean {
-  return module === TAXONOMY ? NOT_WRITING_A_TYPE.has(name) : !TAXONOMY_TABLES.has(name);
+/** Whether `node` names a writing call by an identifier or a member name, called or held. */
+function isWriterName(node: ts.Node): boolean {
+  if (ts.isPropertyAccessExpression(node)) {
+    return WRITING_CALLS.has(node.name.text);
+  }
+  if (ts.isBindingElement(node)) {
+    const key = node.propertyName ?? node.name;
+    return ts.isIdentifier(key) && WRITING_CALLS.has(key.text);
+  }
+  return (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    WRITING_CALLS.has(node.expression.text)
+  );
+}
+
+/** Whether `node` calls a member by brackets that may write: a writing name, or a computed one. */
+function isWriterByBrackets(node: ts.Node): boolean {
+  if (!ts.isCallExpression(node) || !ts.isElementAccessExpression(node.expression)) {
+    return false;
+  }
+  const member = literalOf(node.expression.argumentExpression);
+  return member === null || WRITING_CALLS.has(member);
+}
+
+/**
+ * Whether `source` may write to the database: it calls, holds or takes out `insert`,
+ * `update`, `delete` or `execute`, or calls a member whose name it computes.
+ */
+function isWriting(source: string): boolean {
+  const hasWriter = (node: ts.Node): boolean =>
+    isWriterName(node) || isWriterByBrackets(node) || (ts.forEachChild(node, hasWriter) ?? false);
+  return hasWriter(ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest));
+}
+
+/**
+ * Whether the name `name`, taken by value from the watched module `module` by a file that
+ * writes or not, writes no type, sheet or version (D-12): a table of the taxonomy only in a
+ * file that writes nothing.
+ */
+function isAllowed(module: (typeof WATCHED)[number], name: string, isWriter: boolean): boolean {
+  return module === TAXONOMY
+    ? NOT_WRITING_A_TYPE.has(name)
+    : !isWriter || !TAXONOMY_TABLES.has(name);
 }
 
 /**
  * What one reach takes that DET-35 forbids (D-12): a name taken by value from the taxonomy
  * that is none of its proposal, occurrence or read operations, a table of the taxonomy
- * taken from the database, either module taken whole (a namespace or default import, a
- * re-export of everything, a dynamic import, a `require`) or below its entry point, and a
- * module whose path is computed.
+ * taken from the database by a file that writes, either module taken whole (a namespace or
+ * default import, a re-export of everything, a dynamic import, a `require`) or below its
+ * entry point, and a module whose path is computed.
  */
-function forbiddenIn({ specifier, names }: Reach): readonly string[] {
+function forbiddenIn({ specifier, names }: Reach, isWriter: boolean): readonly string[] {
   if (specifier === null) {
     return ['a computed module'];
   }
@@ -145,16 +190,20 @@ function forbiddenIn({ specifier, names }: Reach): readonly string[] {
   if (names === null) {
     return [`${specifier}, taken whole`];
   }
-  return names.filter((name) => !isAllowed(watched, name)).map((name) => `${name} of ${specifier}`);
+  const where = watched === DATABASE ? ', in a file that writes' : '';
+  return names
+    .filter((name) => !isAllowed(watched, name, isWriter))
+    .map((name) => `${name} of ${specifier}${where}`);
 }
 
-/** What `source` reaches that DET-35 forbids, in any of its imports, re-exports or loads. */
+/** What `source` reaches that DET-35 forbids, in any of its imports, re-exports or loads, judged for this one file. */
 function forbiddenReaches(source: string): readonly string[] {
-  return reachesOf(source).flatMap((reach) => forbiddenIn(reach));
+  const isWriter = isWriting(source);
+  return reachesOf(source).flatMap((reach) => forbiddenIn(reach, isWriter));
 }
 
 describe('the imports of detection', () => {
-  it('[DET-35] [D-12] calls only the proposal and occurrence operations of the taxonomy and its reads, and reaches none of its tables', () => {
+  it('[DET-35] [D-12] calls only the proposal and occurrence operations of the taxonomy and its reads, and takes its tables only in a file that writes nothing', () => {
     const sources = sourcesBelow(import.meta.dirname).map((file) =>
       readFileSync(path.join(import.meta.dirname, file), 'utf8'),
     );
@@ -175,7 +224,8 @@ describe('the imports of detection', () => {
     expect(database.filter((file) => file.includes('.test.'))).toStrictEqual([]);
   });
 
-  it('[DET-35] [D-12] refuses every form that reaches a writer or a table of the taxonomy, and lets its operations and types through', () => {
+  it('[DET-35] [D-12] refuses every form that reaches a writer of the taxonomy or its tables in a file that writes, and lets its operations, its types and its tables in a reader through', () => {
+    const tables = "import { articles, eventTypes } from '@/lib/db';";
     const forms = {
       named: "import { createProposal, getType } from '@/lib/taxonomy';",
       multiLine: "import {\n  addOccurrence,\n  attachAsOccurrence,\n} from '@/lib/taxonomy';",
@@ -189,16 +239,31 @@ describe('the imports of detection', () => {
       importRequire: "import taxonomy = require('@/lib/taxonomy');",
       computed: 'async function load(name: string) {\n  return import(name);\n}',
       deep: "import { getType } from '@/lib/taxonomy/queries';",
-      table: "import { articles, eventTypes } from '@/lib/db';",
+      tableInsert: `${tables}\nawait tx.insert(eventTypes).values(row);`,
+      tableUpdate: `${tables}\nawait tx.update(articles).set(change);`,
+      tableDelete: `${tables}\nawait db.delete(articles).where(condition);`,
+      tableExecute: `${tables}\nawait db.execute(statement);`,
+      tableHeldWriter: `${tables}\nconst write = tx.insert;`,
+      tableTakenOutWriter: `${tables}\nconst { update: change } = tx;`,
+      tableBracketWriter: `${tables}\nawait db['delete'](eventTypes);`,
+      tableComputedMember: `${tables}\nawait db[method](eventTypes);`,
+      tableBareWriter: `${tables}\nawait execute(statement);`,
+      tableRead: [
+        tables,
+        'const rows = await db.select({ name: eventTypes.name }).from(articles);',
+        "const first = rows['at'](0);",
+      ].join('\n'),
       databaseWhole: "import * as db from '@/lib/db';",
       allowed: [
         "import { addOccurrence, type EntryRefusal } from '@/lib/taxonomy';",
         "import type { TypeDetail } from '@/lib/taxonomy';",
         "export type { ReceivedFact } from '@/lib/taxonomy';",
-        "import { articles } from '@/lib/db';",
+        "import { articles, type eventTypes } from '@/lib/db';",
         "import * as fs from 'node:fs';",
+        'await tx.insert(articles).values(row);',
       ].join('\n'),
     };
+    const takenInWriter = ['eventTypes of @/lib/db, in a file that writes'];
 
     expect(
       Object.fromEntries(
@@ -217,7 +282,16 @@ describe('the imports of detection', () => {
       importRequire: ['@/lib/taxonomy, taken whole'],
       computed: ['a computed module'],
       deep: ['@/lib/taxonomy/queries, below its entry point'],
-      table: ['eventTypes of @/lib/db'],
+      tableInsert: takenInWriter,
+      tableUpdate: takenInWriter,
+      tableDelete: takenInWriter,
+      tableExecute: takenInWriter,
+      tableHeldWriter: takenInWriter,
+      tableTakenOutWriter: takenInWriter,
+      tableBracketWriter: takenInWriter,
+      tableComputedMember: takenInWriter,
+      tableBareWriter: takenInWriter,
+      tableRead: [],
       databaseWhole: ['@/lib/db, taken whole'],
       allowed: [],
     });
