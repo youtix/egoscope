@@ -51,6 +51,7 @@ const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
 const P03 = leaguePlayerId('p03');
 const P04 = leaguePlayerId('p04');
+const P05 = leaguePlayerId('p05');
 const P07 = leaguePlayerId('p07');
 
 const mappingsIn = (items: readonly PlayersTodoItem[]): readonly MappingTodoItem[] =>
@@ -252,30 +253,46 @@ describe('the players section of the to-do list', { timeout: DATABASE_TEST_TIMEO
     expect(refsOf(items[0]?.candidates ?? [])).toStrictEqual(['p02', 'p03']);
   });
 
-  it('[JOU-22] [CL-JOU-05] suggests pausing an active player whose missed team games reach the threshold, with his row version, never a paused or withdrawn one', async () => {
+  it('[JOU-22] [CL-JOU-05] suggests pausing each active player whose missed team games reach the threshold, by name then identifier, with his row version, never a paused or withdrawn one', async () => {
     await setOwnerParam(db, 'players.indicativeMin', 0);
-    await insertPlayer(db, { source: 'p01', overrides: { rowVersion: 4 } });
+    // Written out of the order of the section: p03 before p02, both named Dario Castell.
+    await insertPlayer(db, { source: 'p03' });
     await insertPlayer(db, { source: 'p02' });
-    await insertPlayer(db, { source: 'p03', overrides: { status: 'paused' } });
-    await insertPlayer(db, { source: 'p04', overrides: { status: 'withdrawn' } });
+    await insertPlayer(db, { source: 'p04', overrides: { rowVersion: 4 } });
+    await insertPlayer(db, { source: 'p01', overrides: { status: 'paused' } });
+    await insertPlayer(db, { source: 'p05', overrides: { status: 'withdrawn' } });
     // An active player whose indicators are not stored yet.
-    await insertPlayer(db, { source: 'p05' });
-    await absent(P01, 10, FIRST_GAME);
+    await insertPlayer(db, { source: 'p06' });
+    await absent(P03, 10, FIRST_GAME);
     await absent(P02, 9, FIRST_GAME);
-    await absent(P03, 12, FIRST_GAME);
     await absent(P04, 12, FIRST_GAME);
+    await absent(P01, 12, FIRST_GAME);
+    await absent(P05, 12, FIRST_GAME);
 
     expect(await playerItems(db)).toStrictEqual([
-      { ref: { kind: 'player', id: P01 }, displayName: 'Ansel Varga', rowVersion: 4 },
+      { ref: { kind: 'player', id: P04 }, displayName: 'Corwin Ashgrove', rowVersion: 4 },
+      { ref: { kind: 'player', id: P03 }, displayName: 'Dario Castell', rowVersion: 1 },
     ]);
 
     await setOwnerParam(db, 'players.prolongedAbsenceGames', 9);
 
-    expect(await suggestedIds()).toStrictEqual([P01, P02]);
+    expect(await suggestedIds()).toStrictEqual([P04, P02, P03]);
 
-    await absent(P01, 0, FIRST_GAME);
+    await absent(P04, 0, FIRST_GAME);
 
-    expect(await suggestedIds()).toStrictEqual([P02]);
+    expect(await suggestedIds()).toStrictEqual([P02, P03]);
+  });
+
+  it('[IHM-20] [JOU-04] [JOU-10] [JOU-22] puts the reminder first, then the mappings to establish, then the pause suggestions', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await absent(P01, 10, FIRST_GAME);
+    const quarry = await insertUnmappedPlayer(db, { displayName: 'Zeno Quarry' });
+
+    expect(await playerItems(db)).toStrictEqual([
+      { ref: NEW_PLAYER, activeCount: 2, indicativeMin: 20, maxActive: 30 },
+      { ref: { kind: 'player_edit', id: quarry.id }, displayName: 'Zeno Quarry', candidates: [] },
+      { ref: { kind: 'player', id: P01 }, displayName: 'Ansel Varga', rowVersion: 1 },
+    ]);
   });
 
   it('[JOU-22] keeps a declined suggestion away until a game that starts strictly after the decline', async () => {
