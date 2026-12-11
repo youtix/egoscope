@@ -278,14 +278,12 @@ describe('HistoricalEditBlock', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('[IHM-15] opens the definition of a historical event from its first label', async () => {
-    const user = userEvent.setup();
+  it('[IHM-15] gives a historical event its definition at its first label', async () => {
     render(<HistoricalEditBlock edit={HISTORICAL} action={vi.fn<Action>()} />);
 
     expect(screen.getAllByRole('button', { name: 'Historical event' })).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: 'Historical event' }));
-
-    expect(screen.getByText(definition('historicalEvent').text)).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Historical event' })).toBeVisible();
+    expect(screen.getAllByText(definition('historicalEvent').text)).toHaveLength(1);
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 

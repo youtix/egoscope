@@ -356,9 +356,9 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
         current: [
           ['Type', 'Media storm'],
-          ['Public date', 'Wed 20 Nov 2024'],
+          ['Public date', 'Wednesday 20 November 2024'],
           ['Description', historical.description],
-          ['Source 1', `${STORED_LINK} — News — Storm — Wed 20 Nov 2024`],
+          ['Source 1', `${STORED_LINK} — News — Storm — Wednesday 20 November 2024`],
           ['Return from injury', 'Unknown'],
           ['Game stakes', 'Unknown'],
           ['Research confidence', 'High'],

@@ -124,7 +124,13 @@ describe('readEventEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[IMP-32] [CL-IMP-37] keeps first among the choices the event’s own type once it is no longer validated', async () => {
     const db = await servedDatabase();
-    await insertEventType(db, { id: 'trade-rumor', name: 'Trade rumor', status: 'withdrawn' });
+    await insertEventType(db, {
+      id: 'trade-rumor',
+      name: 'Trade rumor',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'entered',
+      withdrawalReason: 'No longer looked for.',
+    });
     const event = await historical(db, {
       eventTypeId: 'trade-rumor',
       sheetEventTypeId: 'trade-rumor',
@@ -269,10 +275,10 @@ describe('currentVersion', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       version: event.rowVersion,
       facts: [
         ['Type', 'Media storm'],
-        ['Public date', 'Wed 20 Nov 2024, 21:30 Paris time'],
+        ['Public date', 'Wednesday 20 November 2024, 21:30 Paris time'],
         ['Description', event.description],
-        ['Source 1', `${STORED_LINK} — News — Storm — Wed 20 Nov 2024`],
-        ['Source 2', `${SECOND_LINK} — Wed 20 Nov 2024, 21:30 Paris time`],
+        ['Source 1', `${STORED_LINK} — News — Storm — Wednesday 20 November 2024`],
+        ['Source 2', `${SECOND_LINK} — Wednesday 20 November 2024, 21:30 Paris time`],
         ['Return from injury', 'Unknown'],
         ['Game stakes', 'Unknown'],
         ['Research confidence', 'Medium'],
