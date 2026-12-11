@@ -1,0 +1,255 @@
+import { asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import {
+  createTestDatabase,
+  databaseActivityMinutes,
+  databaseSizeSamples,
+  drafts,
+  incidents,
+  journalEntries,
+  loginFailures,
+  outboxFacts,
+  parameterOverrides,
+  quotaUsage,
+  sessions,
+  taskRuns,
+} from '@/lib/db';
+import { record } from '@/lib/journal';
+import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
+
+import { purge } from './purge';
+
+import type { Database } from '@/lib/db';
+import type { TaskContext } from '@/lib/scheduler';
+
+const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const DAY = 86_400_000;
+// Wednesday 2 December 2026, 03:00 UTC: 04:00 in Paris, but still 1 December, 19:00, in Los
+// Angeles, the owner's zone of these tests.
+const AT = toEpochMs(Date.UTC(2026, 11, 2, 3));
+const daysBefore = (days: number) => new Date(AT - days * DAY);
+const RETENTION_DAYS = 30;
+const PASS = '00000000-0000-4000-8000-000000000003';
+
+/** A pass of the scheduler over the registry of the application, on the process's fake cache. */
+async function load() {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
+  vi.stubGlobal(PROCESS_FAKE, undefined);
+  const { execute } = await import('@/lib/scheduler');
+  const { registry } = await import('./registry');
+  return { execute, registry };
+}
+
+describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(installFakeClock(fixedClock(AT)));
+    await db.insert(parameterOverrides).values([
+      { parameterKey: 'journal.retentionDays', value: RETENTION_DAYS },
+      { parameterKey: 'display.timeZone', value: 'America/Los_Angeles' },
+    ]);
+    return database.close;
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  const purgeEntries = async () =>
+    db
+      .select({
+        taskRunId: journalEntries.taskRunId,
+        params: journalEntries.messageParams,
+      })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'data_purged'));
+  const purgeRuns = async () =>
+    db
+      .select({ id: taskRuns.id, result: taskRuns.result })
+      .from(taskRuns)
+      .where(eq(taskRuns.taskKey, 'purge'));
+
+  const sampledDays = async () => {
+    const samples = await db
+      .select()
+      .from(databaseSizeSamples)
+      .orderBy(asc(databaseSizeSamples.sampledOn));
+    return samples.map(({ sampledOn }) => sampledOn);
+  };
+
+  /** What each area keeps of the rows that `seedEveryArea` gives it. */
+  async function kept() {
+    const journal = await db
+      .select({ at: journalEntries.occurredAt })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'trigger_refused'));
+    const incidentRows = await db.select().from(incidents);
+    const draftRows = await db.select().from(drafts);
+    const sessionRows = await db.select().from(sessions);
+    const facts = await db.select().from(outboxFacts);
+    const backups = await db
+      .select({ finishedAt: taskRuns.finishedAt })
+      .from(taskRuns)
+      .where(eq(taskRuns.taskKey, 'backup'));
+    const usage = await db.select().from(quotaUsage);
+    return {
+      journal: journal.map(({ at }) => at),
+      incidents: incidentRows.map(({ causeKey }) => causeKey),
+      drafts: draftRows.map(({ text }) => text),
+      sessions: sessionRows.map(({ device }) => device),
+      loginFailures: await db.$count(loginFailures),
+      outbox: facts.map(({ lot2SubjectId }) => lot2SubjectId),
+      runs: backups.map(({ finishedAt }) => finishedAt),
+      usage: usage.map(({ periodStartAt }) => periodStartAt),
+      samples: await sampledDays(),
+      oldMinutes: await db.$count(
+        databaseActivityMinutes,
+        eq(databaseActivityMinutes.instanceId, 'instance-a'),
+      ),
+    };
+  }
+
+  /** One row of each area past its retention, and one row of each kept. */
+  async function seedEveryArea(): Promise<void> {
+    await db.transaction(async (tx) => {
+      await record(tx, { messageKey: 'trigger_refused', occurredAt: toEpochMs(AT - 31 * DAY) });
+      await record(tx, { messageKey: 'trigger_refused', occurredAt: toEpochMs(AT - 29 * DAY) });
+    });
+    await db.insert(incidents).values([
+      {
+        kind: 'task_not_run',
+        causeKey: 'backup',
+        status: 'closed',
+        openedAt: daysBefore(32),
+        closedAt: daysBefore(31),
+      },
+      {
+        kind: 'task_not_run',
+        causeKey: 'purge',
+        status: 'closed',
+        openedAt: daysBefore(30),
+        closedAt: daysBefore(29),
+      },
+    ]);
+    // A draft past its own retention, `display.draftRetentionDays`, a month at most.
+    await db.insert(drafts).values({
+      kind: 'exploration_response',
+      text: 'An old paste',
+      updatedAt: daysBefore(40),
+      originDevice: 'Phone',
+    });
+    await db.insert(sessions).values([
+      { tokenHash: Buffer.alloc(32, 1), device: 'Phone', expiresAt: daysBefore(1) },
+      { tokenHash: Buffer.alloc(32, 2), device: 'Laptop', expiresAt: new Date(AT + DAY) },
+    ]);
+    await db.insert(loginFailures).values({ occurredAt: daysBefore(1) });
+    await db.insert(outboxFacts).values([
+      { kind: 'alert_sheet_produced', lot2SubjectId: 1, createdAt: daysBefore(31) },
+      { kind: 'alert_sheet_produced', lot2SubjectId: 2, createdAt: daysBefore(29) },
+    ]);
+    const finished = (days: number) => ({
+      taskKey: 'backup' as const,
+      trigger: 'scheduled' as const,
+      dueAt: daysBefore(days),
+      startedAt: daysBefore(days),
+      finishedAt: daysBefore(days),
+      result: 'succeeded' as const,
+      passId: PASS,
+    });
+    await db.insert(taskRuns).values([finished(31), finished(29)]);
+    const usage = (days: number) => ({
+      limitKey: 'quotas.statsSource.requestsPerDay',
+      periodStartAt: daysBefore(days),
+      used: 1,
+    });
+    await db.insert(quotaUsage).values([usage(31), usage(29)]);
+    // The cut-off, 2 November at 03:00 UTC, falls on 1 November in Los Angeles and on 2
+    // November in Paris: the sample of 1 November stays only in the owner's zone.
+    await db.insert(databaseSizeSamples).values([
+      { sampledOn: toIsoDate('2026-10-31'), sizeBytes: 1 },
+      { sampledOn: toIsoDate('2026-11-01'), sizeBytes: 2 },
+    ]);
+    await db
+      .insert(databaseActivityMinutes)
+      .values({ minuteAt: new Date(Date.UTC(2026, 9, 31, 23, 59)), instanceId: 'instance-a' });
+  }
+
+  it("[TRV-48] [TRV-25] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {
+    await seedEveryArea();
+    const { execute, registry } = await load();
+
+    await execute(db, registry(1));
+
+    const runs = await purgeRuns();
+    expect(runs).toStrictEqual([{ id: runs[0]?.id, result: 'succeeded' }]);
+    expect(await purgeEntries()).toStrictEqual([{ taskRunId: runs[0]?.id, params: { count: 10 } }]);
+    expect(await kept()).toStrictEqual({
+      journal: [daysBefore(29)],
+      incidents: ['purge'],
+      drafts: [],
+      sessions: ['Laptop'],
+      loginFailures: 0,
+      outbox: [2],
+      runs: [daysBefore(29)],
+      usage: [daysBefore(29)],
+      samples: ['2026-11-01', '2026-12-01'],
+      oldMinutes: 0,
+    });
+  });
+
+  it('[TRV-25] writes no data_purged entry when nothing was past its retention, the run still succeeding', async () => {
+    const { execute, registry } = await load();
+
+    await execute(db, registry(1));
+
+    const runs = await purgeRuns();
+    expect(runs.map(({ result }) => result)).toStrictEqual(['succeeded']);
+    expect(await purgeEntries()).toStrictEqual([]);
+  });
+
+  it('[TRV-30] works one step a chunk, resumes at the step that its cursor names with what the earlier steps deleted, and fails on a step it does not have', async () => {
+    await db.transaction(async (tx) =>
+      record(tx, { messageKey: 'trigger_refused', occurredAt: toEpochMs(AT - 31 * DAY) }),
+    );
+    const [run] = await db
+      .insert(taskRuns)
+      .values({
+        taskKey: 'purge',
+        trigger: 'scheduled',
+        dueAt: new Date(AT),
+        startedAt: new Date(AT),
+        passId: PASS,
+      })
+      .returning({ id: taskRuns.id });
+    const runId = run?.id ?? 0;
+    const contextOf = (cursor: string | null): TaskContext => ({
+      db,
+      now: AT,
+      budget: { endsAt: toEpochMs(AT + DAY) },
+      passId: PASS,
+      cursor,
+      trigger: 'scheduled',
+      runId,
+    });
+
+    expect({ chunk: await purge(contextOf(null)), entries: await purgeEntries() }).toStrictEqual({
+      chunk: { kind: 'more', cursor: '{"step":1,"deleted":1}' },
+      entries: [],
+    });
+    expect({
+      chunk: await purge(contextOf('{"step":7,"deleted":5}')),
+      entries: await purgeEntries(),
+      samples: await sampledDays(),
+    }).toStrictEqual({
+      chunk: { kind: 'done', result: 'succeeded' },
+      entries: [{ taskRunId: runId, params: { count: 5 } }],
+      samples: ['2026-12-01'],
+    });
+    await expect(purge(contextOf('{"step":8,"deleted":0}'))).rejects.toThrow(
+      'The purge has no step 8 to resume from.',
+    );
+  });
+});
