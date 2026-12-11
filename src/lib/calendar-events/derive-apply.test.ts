@@ -7,6 +7,7 @@ import {
   cases,
   createTestDatabase,
   events,
+  eventSources,
   eventTypes,
   games,
   journalEntries,
@@ -150,7 +151,7 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
       .orderBy(asc(events.id));
   }
 
-  it('[CL-TAX-19] [CL-DSN-20] [CL-SEN-17] creates each event with the version in force, journals it and requests the job of its cause', async () => {
+  it('[CL-TAX-19] [CL-DSN-20] [CL-SEN-17] creates each event with the version in force, its context unknown and no source, journals it and requests the job of its cause', async () => {
     await db.delete(events).where(eq(events.id, world.event.id));
 
     await expect(
@@ -160,11 +161,24 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
     const [created] = await derived();
     assert.ok(created);
     expect(created).toStrictEqual({ id: created.id, gameId: world.gameId, version: 1 });
-    const [row] = await db.select().from(events).where(eq(events.id, created.id));
-    expect(row).toMatchObject({
-      origin: 'calendar',
-      referenceDateOn: BIRTHDAY_GAME_DAY,
-      description: `${world.player.displayName} plays on his birthday.`,
+    const stored = {
+      rows: await db.select().from(events).where(eq(events.id, created.id)),
+      sources: await db
+        .select()
+        .from(eventSources)
+        .where(eq(eventSources.playerEventId, created.id)),
+    };
+    expect(stored).toMatchObject({
+      rows: [
+        {
+          origin: 'calendar',
+          referenceDateOn: BIRTHDAY_GAME_DAY,
+          description: `${world.player.displayName} plays on his birthday.`,
+          injuryReturn: 'unknown',
+          gameStakes: 'unknown',
+        },
+      ],
+      sources: [],
     });
     await expect(journal()).resolves.toStrictEqual([
       {
