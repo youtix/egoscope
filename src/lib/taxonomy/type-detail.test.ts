@@ -18,7 +18,7 @@ import {
   insertRequest,
   MEDIA_STORM,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { sheetContent } from './queries';
 import { requalifyEvent } from './review-events';
@@ -65,8 +65,9 @@ const shownSource = (position: number, url: string, publicationDate: DateOrInsta
   publicationDate,
 });
 
-// A publication date without a time.
-const DATED = { on: '2026-11-20', at: null } as const;
+// A publication date without a time, and one with it.
+const PUBLISHED_ON = toIsoDate('2026-11-20');
+const DATED: DateOrInstant = { on: PUBLISHED_ON, at: null };
 
 /**
  * Records every statement that `db` sends from now on, as the query logger of its session
@@ -173,7 +174,11 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { ...storedSource(3, 'https://press.example/third'), outlet: null, title: null },
         storedSource(1, 'https://press.example/first-a'),
       ]);
-      const timed = { on: '2026-11-20', at: toEpochMs(hourOf(5).getTime()), offsetMinutes: -300 };
+      const timed: DateOrInstant = {
+        on: PUBLISHED_ON,
+        at: toEpochMs(hourOf(5).getTime()),
+        offsetMinutes: -300,
+      };
 
       const detail = await getType(db, 'tattoo-reveal');
 

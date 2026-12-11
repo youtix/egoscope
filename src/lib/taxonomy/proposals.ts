@@ -8,7 +8,7 @@ import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
-import type { EventTypeRow, NewEventTypeRow } from './types';
+import type { EventTypeRow } from './types';
 import type { NoLongerExists, Transaction } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
 
@@ -229,23 +229,21 @@ export async function fieldErrors(
 }
 
 /** The columns of `event_types` that a sheet fills. */
-type SheetColumns = Required<
-  Pick<
-    NewEventTypeRow,
-    | 'name'
-    | 'definition'
-    | 'inclusionCriteria'
-    | 'exclusionCriteria'
-    | 'datingRule'
-    | 'knownInAdvance'
-    | 'genericExample'
-    | 'cautionNotes'
-    | 'documentationDifficulty'
-    | 'isIntimateSubject'
-    | 'coverageThresholdOutlets'
-    | 'coverageThresholdDays'
-    | 'switchedOffCriterion'
-  >
+type SheetColumns = Pick<
+  EventTypeRow,
+  | 'name'
+  | 'definition'
+  | 'inclusionCriteria'
+  | 'exclusionCriteria'
+  | 'datingRule'
+  | 'knownInAdvance'
+  | 'genericExample'
+  | 'cautionNotes'
+  | 'documentationDifficulty'
+  | 'isIntimateSubject'
+  | 'coverageThresholdOutlets'
+  | 'coverageThresholdDays'
+  | 'switchedOffCriterion'
 >;
 
 /**
