@@ -250,7 +250,7 @@ describe(
       ]);
     });
 
-    it('[DET-30] [CA-DET-15] dates the event of three articles at the earliest publication of its articles', async () => {
+    it('[DET-30] dates the event of three articles at the earliest publication of its articles', async () => {
       await load(db, [EVENTS]);
 
       const sourced = await db

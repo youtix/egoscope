@@ -84,7 +84,7 @@ async function firstTipOff(db: Database, playerId: string): Promise<Date> {
   return firstRow(rows, 'the first game of the player').tipOff;
 }
 
-/** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the event's reference date (DET-27, DET-30, CA-DET-15). */
+/** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the event's reference date (DET-27, DET-30). */
 async function eventOfThreeArticles(
   db: Database,
   source: SourceRow,
