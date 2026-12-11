@@ -212,14 +212,15 @@ const isOpenAt = (cycle: Cycle, at: number): boolean =>
 
 /**
  * Whether the start of the cycle that `first` opens was sent: its message sent, or grouped
- * into a digest or a catch-up that was sent (TEL-15: the end only "if the start was notified").
+ * into a digest or a catch-up that was sent (TEL-15: the end only "if the start was notified");
+ * only a grouped message names a digest, as `notification_messages` checks.
  */
 const wasStartSent = (facts: readonly FactRow[], first: IncidentRow): boolean =>
   facts.some(
     (fact) =>
       fact.incidentId === first.id &&
       fact.messageKind === 'incident_start' &&
-      (fact.status === 'sent' || (fact.status === 'grouped' && fact.digest === 'sent')),
+      (fact.status === 'sent' || fact.digest === 'sent'),
   );
 
 /**
@@ -236,11 +237,9 @@ function cycleReminder(
   const startedAt = cycle.first.openedAt.getTime();
   const number = Math.floor((at - startedAt) / periodMs);
   const dueAt = toEpochMs(startedAt + number * periodMs);
+  // Only a reminder's fact has a number, as `notification_message_facts` checks.
   const wasGiven = facts.some(
-    (fact) =>
-      fact.incidentId === cycle.first.id &&
-      fact.messageKind === 'incident_reminder' &&
-      fact.reminderNumber === number,
+    (fact) => fact.incidentId === cycle.first.id && fact.reminderNumber === number,
   );
   const fact = { incidentId: cycle.first.id, reminderNumber: number };
   const due: MessageDescriptor = {

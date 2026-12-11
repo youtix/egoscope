@@ -481,7 +481,10 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await incident('backup_failed', [after(2 * PERIOD)]);
       const stillOpen = await incident('press_source_down', [T0]);
       await about('incident_start', stillOpen, SENT);
-      const daily = [reminder(ended, 1, DAY), reminder(stillOpen, 1, DAY)];
+      // Closed now, and alone in its subject, but open on the first day.
+      const closedNow = await incident('press_source_silent', [T0, after(PERIOD + HOUR)]);
+      await about('incident_start', closedNow, SENT);
+      const daily = [ended, stillOpen, closedNow].map((id) => reminder(id, 1, DAY));
       const expected = [reminder(stillOpen, 1)];
 
       expect(await dueIncidentReminders(db, after(PERIOD + HOUR))).toStrictEqual(expected);
