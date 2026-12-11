@@ -45,7 +45,9 @@ export type { ClassificationIncidentSummary, NearestPlayer, QueueSummary } from 
 // classification-chain.ts: classificationChain; wakeQueue stays internal
 export { classificationChain } from './classification-chain';
 // classify.ts: the classification of one item through the language-model chain (no operation of its own exposed)
-// grouping.ts: the grouping of the facts into events (no operation of its own exposed)
+// grouping.ts: the grouping of the facts into events (no operation of its own exposed), with
+// grouping-plan.ts, grouping-coverage.ts, grouping-checks.ts, grouping-create.ts and
+// grouping-reference.ts, split for their size
 // routing.ts: the routing of each new event (no operation of its own exposed)
 // proposals.ts: requeueProposalArticles, releaseRejectedProposalArticles, moveProposalFacts
 // owner-actions.ts: classifyManually, requestReclassification, rescue, markNotSameFact, moveReferenceDateEarlier, liftDatingToVerify
