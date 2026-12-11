@@ -2,6 +2,8 @@ import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { FirstLaunch } from './first-launch';
+
 import type { ReactNode } from 'react';
 
 /**
@@ -27,7 +29,7 @@ export default async function HomePage(): Promise<ReactNode> {
 
       {/* --- Slot: last-updates.tsx, which the interface area adds --- */}
 
-      {/* --- Slot: first-launch.tsx, which the interface area adds --- */}
+      <FirstLaunch />
     </div>
   );
 }
