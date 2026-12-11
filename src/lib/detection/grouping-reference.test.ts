@@ -32,9 +32,10 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 // Friday 20 November 2026, 09:00 UTC, after every article of the file.
 const NOW = toEpochMs(Date.UTC(2026, 10, 20, 9, 0));
-// Tuesday 24 November 2026 at 14:00 and 11:00 UTC: the articles of CA-DET-15.
-const AT_14 = toEpochMs(Date.UTC(2026, 10, 24, 14, 0));
-const AT_11 = toEpochMs(Date.UTC(2026, 10, 24, 11, 0));
+// Tuesday 17 November 2026 at 14:00 and 11:00 UTC: the articles of CA-DET-15, collected
+// before the clock.
+const AT_14 = toEpochMs(Date.UTC(2026, 10, 17, 14, 0));
+const AT_11 = toEpochMs(Date.UTC(2026, 10, 17, 11, 0));
 const MEDIA_STORM = 'media-storm';
 const PARIS = 'Europe/Paris';
 const NO_THRESHOLD: Thresholds = new Map();
