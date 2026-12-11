@@ -163,11 +163,15 @@ export async function insertSheetEvent(
   return firstRow(rows, 'the sheet event written');
 }
 
-/** The scheduled start and the visiting team of a game, as a home entry records them. */
+/** The scheduled start, its to-be-determined flag and the visiting team of a game, as a home entry records them. */
 async function homeEntryOf(db: Database, gameId: number) {
   const game = firstRow(
     await db
-      .select({ scheduledStartAt: games.scheduledStartAt, opponentTeamId: games.awayTeamId })
+      .select({
+        scheduledStartAt: games.scheduledStartAt,
+        isStartTimeTbd: games.isStartTimeTbd,
+        opponentTeamId: games.awayTeamId,
+      })
       .from(games)
       .where(eq(games.id, gameId)),
     `the game ${String(gameId)}`,
@@ -177,7 +181,8 @@ async function homeEntryOf(db: Database, gameId: number) {
 
 /**
  * Writes the live expected-game entry of the sheet, recorded now (ALE-15, ALE-23): the
- * game `gameId`, played at home against its visiting team, at its scheduled start, or,
+ * game `gameId`, played at home against its visiting team, at its scheduled start and with
+ * the flag of its time still to be determined, both as the game holds them (CL-STA-14), or,
  * when `gameId` is null, an unknown game whose schedule is not published; `overrides`
  * replaces any column, a superseded state with its instant and reason included.
  */

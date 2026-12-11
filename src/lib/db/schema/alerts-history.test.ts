@@ -37,6 +37,7 @@ const COLUMNS = [
   'alert_sheet_expected_games.recorded_at timestamp with time zone NOT NULL',
   'alert_sheet_expected_games.superseded_at timestamp with time zone',
   'alert_sheet_expected_games.supersession_reason text',
+  'alert_sheet_expected_games.is_start_time_tbd boolean NOT NULL DEFAULT false',
   'alert_sheet_updates.id integer NOT NULL GENERATED ALWAYS AS IDENTITY',
   'alert_sheet_updates.alert_sheet_id integer NOT NULL',
   'alert_sheet_updates.occurred_at timestamp with time zone NOT NULL',
@@ -220,6 +221,35 @@ describe('the expected games, caveats and updates of a sheet', DATABASE_SUITE, (
 
       await expect(insert).rejects.toMatchObject(
         violationOf(`alert_sheet_expected_games_${check}_check`),
+      );
+    },
+  );
+
+  it('[ALE-15] [CL-STA-14] records whether the time of an entry was to be determined, false when the entry says nothing', async () => {
+    const rows = await db
+      .insert(alertSheetExpectedGames)
+      .values([{ ...SUPERSEDED }, { ...CURRENT, isStartTimeTbd: true }])
+      .returning({
+        state: alertSheetExpectedGames.state,
+        flag: alertSheetExpectedGames.isStartTimeTbd,
+      });
+
+    expect(rows).toStrictEqual([
+      { state: 'superseded', flag: false },
+      { state: 'current', flag: true },
+    ]);
+  });
+
+  it.each([
+    ['a current game', { ...CURRENT, scheduledStartAt: null, isStartTimeTbd: true }],
+    ['an unknown game', { ...UNKNOWN, isStartTimeTbd: true }],
+  ] as const)(
+    '[ALE-15] [CL-STA-14] refuses %s flagged as to be determined without a start',
+    async (_case, entry) => {
+      const insert = db.insert(alertSheetExpectedGames).values(entry);
+
+      await expect(insert).rejects.toMatchObject(
+        violationOf('alert_sheet_expected_games_start_time_tbd_check'),
       );
     },
   );
