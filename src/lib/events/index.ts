@@ -80,6 +80,14 @@ export type {
   StatusSaved,
 } from './status';
 
+// detected-reference.ts (Lot 2): recomputeDetected, detection's untraced recomputation
+export { recomputeDetected } from './detected-reference';
+export type {
+  DetectedRecomputation,
+  DetectedRecomputationRefusal,
+  DetectedRecomputed,
+} from './detected-reference';
+
 // delete.ts
 export { deleteHistorical } from './delete';
 export type { DeletionReason, DeletionRefusal, HistoricalDeletion } from './delete';
