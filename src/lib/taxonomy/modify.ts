@@ -150,7 +150,7 @@ const scopeOf = (qualification: Qualification): SubstantiveChangeScope | null =>
   qualification.kind === 'substantive' ? qualification.scope : null;
 
 /** A history entry's content: the sheet's, with the switched-off criterion (TAX-21, CL-TAX-17). */
-const changeContent = (type: EventTypeRow): SheetChangeContent => ({
+export const changeContent = (type: EventTypeRow): SheetChangeContent => ({
   ...sheetContent(type),
   switchedOffCriterion: type.switchedOffCriterion,
 });
