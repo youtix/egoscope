@@ -309,6 +309,7 @@ describe(
           description: 'Harbor City guard mentioned in passing.',
           status: 'dismissed',
           reason: 'not_an_event',
+          created: ago(2 * HOUR_MS),
           dismissedAt: ago(HOUR_MS),
         },
         { ...ordinary, description: 'Harbor City guard covered by three outlets.' },

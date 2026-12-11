@@ -252,13 +252,17 @@ const REASONS: readonly ArticleRow['notRelevantReasons'][number][] = [
   'proposal_rejected',
   'detached_by_user',
 ];
+// A kept article was published three hours ago, collected two hours ago and judged not
+// relevant an hour ago, when its retention clock started.
+const KEPT_PUBLISHED_HOURS_AGO = 3;
+const KEPT_COLLECTED_HOURS_AGO = 2;
 const keptTitle = (reason: string): string =>
   `Kept article of the reason ${reason.replaceAll('_', ' ')}`;
 
 /**
  * One kept article for each reason an article is not relevant (CL-DET-01, DET-16): of a
- * source of their own, their processing status not relevant, their retention clock started
- * an hour ago. Once applied, it is left as it is and gives null.
+ * source of their own, published three hours ago and collected two hours ago, their processing
+ * status not relevant, their retention clock started an hour ago. Once applied, it is left as it is and gives null.
  */
 export async function keptNotRelevantArticles(db: Database): Promise<number | null> {
   const source = await ownSource(db, 'kept');
@@ -270,6 +274,8 @@ export async function keptNotRelevantArticles(db: Database): Promise<number | nu
     const kept: ArticleColumns = {
       processingStatus: 'not_relevant',
       notRelevantReasons: [reason],
+      retainedPublishedAt: ago(KEPT_PUBLISHED_HOURS_AGO * HOUR_MS),
+      firstCollectedAt: ago(KEPT_COLLECTED_HOURS_AGO * HOUR_MS),
       retentionClockStartedAt: ago(HOUR_MS),
     };
     await article(db, { source, title: keptTitle(reason) }, kept);

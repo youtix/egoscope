@@ -68,8 +68,9 @@ const CLASSIFICATION_ATTEMPTS = 3;
 const CONFIDENT = 88;
 
 // The items of the queue in the order the next run takes them, each queued an hour before
-// the one above it (CL-DET-13): the title, the kind of its entry, and whether its
-// classification failed, which lists it apart (DET-22).
+// the one above it (CL-DET-13), after its article was collected an hour earlier and published
+// an hour before that: the title, the kind of its entry, and whether its classification
+// failed, an hour ago, which lists it apart (DET-22).
 const FIRST_QUEUED = 'Second guard asks for the ball in the final minutes';
 const QUEUE_ITEMS: readonly Readonly<{ title: string; kind: QueueKind; isFailed: boolean }>[] = [
   { title: FIRST_QUEUED, kind: 'owner_request', isFailed: false },
@@ -151,17 +152,21 @@ export async function classificationQueueWithIncident(db: Database): Promise<num
     return null;
   }
   for (const [index, { title, kind, isFailed }] of QUEUE_ITEMS.entries()) {
-    const written = await article(
-      db,
-      { source, title },
-      { processingStatus: 'awaiting_classification' },
-    );
+    const hours = index + 1;
+    const queuedAt = ago(hours * HOUR_MS);
+    const processingStatus = 'awaiting_classification';
+    const dated = {
+      retainedPublishedAt: ago((hours + 2) * HOUR_MS),
+      firstCollectedAt: ago((hours + 1) * HOUR_MS),
+    };
+    const written = await article(db, { source, title }, { processingStatus, ...dated });
     await insertArticlePart(db, {
       articleId: written.id,
       playerId: player.id,
       overrides: {
         queueEntryKind: kind,
-        queuedAt: ago((index + 1) * HOUR_MS),
+        recognizedAt: queuedAt,
+        queuedAt,
         classificationFailedAt: isFailed ? ago(HOUR_MS) : null,
         cycleAttempts: isFailed ? CLASSIFICATION_ATTEMPTS : 0,
       },
@@ -219,16 +224,17 @@ async function firstTipOff(db: Database, playerId: string): Promise<Date> {
   return firstRow(rows, 'the first game of the player').tipOff;
 }
 
-/** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the date (DET-27, DET-30). */
+/** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the event's reference date (DET-27, DET-30, CA-DET-15). */
 async function eventOfThreeArticles(
   db: Database,
   source: SourceRow,
   playerId: string,
 ): Promise<EventRow> {
-  const event = await detectedOf(db, {
-    playerId,
-    description: 'Harbor City guard covered by three outlets.',
-  });
+  const event = await detectedOf(
+    db,
+    { playerId, description: 'Harbor City guard covered by three outlets.' },
+    { referenceAt: ago(SOURCING_TITLES.length * HOUR_MS) },
+  );
   for (const [index, title] of SOURCING_TITLES.entries()) {
     const publishedAt = ago((SOURCING_TITLES.length - index) * HOUR_MS);
     const sourcing = await article(
@@ -263,8 +269,8 @@ async function eventOfThreeArticles(
 /**
  * The event dated a day before the tip-off of the first game of the player in the season,
  * so that this game is its expected game, created an hour after that tip-off and classified
- * by the owner, who gives no confidence (CL-DET-07); and the dismissed one, whose dismissal
- * is recorded when it was made.
+ * by the owner, who gives no confidence (CL-DET-07); and the dismissed one, created two hours
+ * ago and dismissed an hour ago, the dismissal recorded when it was made.
  */
 async function lateAndDismissed(
   db: Database,
@@ -282,11 +288,18 @@ async function lateAndDismissed(
       detectionConfidence: null,
     },
   );
+  const createdAt = ago(2 * HOUR_MS);
   const dismissedAt = ago(HOUR_MS);
   const dismissed = await detectedOf(
     db,
     { playerId, description: 'Harbor City guard mentioned in passing.' },
-    { detectedStatus: 'dismissed', dismissalReason: 'not_an_event', dismissedAt },
+    {
+      referenceAt: createdAt,
+      createdAt,
+      detectedStatus: 'dismissed',
+      dismissalReason: 'not_an_event',
+      dismissedAt,
+    },
   );
   await insertEventStatusChange(db, {
     playerEventId: dismissed.id,

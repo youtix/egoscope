@@ -1,8 +1,9 @@
-import { eq, min } from 'drizzle-orm';
+import { asc, eq, min } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   articleAttachments,
+  articleParts,
   articles,
   createTestDatabase,
   events,
@@ -105,6 +106,22 @@ describe(
       expect(failed.map(({ failedAt, queuedAt }) => failedAt - queuedAt)).toStrictEqual([
         4 * HOUR_MS,
       ]);
+    });
+
+    it('[DET-09] recognizes the player in each queue article at the instant it enters the queue', async () => {
+      await load(db, [QUEUE]);
+
+      await expect(
+        db
+          .select({ recognizedAt: articleParts.recognizedAt, queuedAt: articleParts.queuedAt })
+          .from(articleParts)
+          .orderBy(asc(articleParts.queuedAt)),
+      ).resolves.toStrictEqual(
+        [5, 4, 3, 2, 1].map((hours) => ({
+          recognizedAt: ago(hours * HOUR_MS),
+          queuedAt: ago(hours * HOUR_MS),
+        })),
+      );
     });
   },
 );

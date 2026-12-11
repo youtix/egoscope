@@ -328,6 +328,8 @@ describe(
             source: pressSources.outletName,
             status: articles.processingStatus,
             reasons: articles.notRelevantReasons,
+            publishedAt: articles.retainedPublishedAt,
+            collectedAt: articles.firstCollectedAt,
             clock: articles.retentionClockStartedAt,
           })
           .from(articles)
@@ -350,6 +352,8 @@ describe(
           source: 'Copperfield Courier Sports',
           status: 'not_relevant',
           reasons: [reason],
+          publishedAt: ago(3 * HOUR_MS),
+          collectedAt: ago(2 * HOUR_MS),
           clock: ago(HOUR_MS),
         })),
       );
