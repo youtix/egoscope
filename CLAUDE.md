@@ -159,7 +159,10 @@ gives no difference.
   spec's own examples whenever they exist), covers edge cases and failure paths, and fails if the
   code is wrong. Do not mock the unit under test or assert implementation details. Use fast-check
   property tests for calculations. Modules that read the environment when they load (`@/lib/env`,
-  `@/lib/log`) are tested with `vi.stubEnv`, `vi.resetModules()` and a dynamic `import()`.
+  `@/lib/log`) are tested with `vi.stubEnv`, `vi.resetModules()` and a dynamic `import()`. The
+  test of a bound (a maximum of bytes, items, depth, redirects or attempts, a timeout, the end of a
+  loop) feeds it a finite input just past the bound, so that with the bound gone the test fails; it
+  never reads, waits or grows without end.
 - A page test mocks `guardScreen` of `@/lib/navigation`, keeping the rest of the module through
   `importOriginal`, and asserts the path its page passes it; it never runs the real guard, which
   `screen-guard.test.ts` proves on a database of its own. No test opens the process database that
@@ -428,7 +431,13 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   included, runs alone on the first, and a narrow one, an eslint run with paths
   (`bun scripts/with-lock.ts node_modules/.bin/eslint <paths>`), on either, so run the narrowest
   command that answers your question. The lock refuses watch, UI and dev-server modes; for watch
-  mode, run `bun x vitest`.
+  mode, run `bun x vitest`. Once it holds its slot, the wrapper starts the command under a memory
+  ceiling of its own wherever `systemd-run --user --scope` works (half of the installed memory for
+  a whole-project script, a quarter for a narrow one, without swap), and directly elsewhere, as in
+  CI. Under the ceiling, each Node process gets through `NODE_OPTIONS` the 4 GiB V8 heap it has
+  without a ceiling on a machine of 16 GB, or the whole ceiling where that is smaller. A command
+  that the system ends there stops with status 137 and the wrapper's line saying so: the cure is to
+  find what grows, never a larger ceiling, which no variable changes.
 - While developing, run `bun run check:changed` (format, lint and tests for what differs from
   `origin/main`, plus the whole-project type check) and targeted tests: `bun run test <path>`.
 - A targeted test run can also go to a GitHub runner, where it starts within seconds and takes no
