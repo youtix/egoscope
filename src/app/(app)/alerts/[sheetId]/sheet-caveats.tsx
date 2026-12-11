@@ -2,7 +2,6 @@ import { Card } from '@/lib/ui';
 import { sentence, valueLabel } from '@/lib/wording';
 
 import type { AlertSheetDetail, SheetEventBlock, SheetSection } from '@/lib/alerts';
-import type { SentenceKey } from '@/lib/wording';
 import type { ReactNode } from 'react';
 
 /** A caveat of the sheet, as `get` of `@/lib/alerts` reads it (ALE-16). */
@@ -32,22 +31,22 @@ const isContextKind = (kind: SheetCaveat['kind']): kind is ContextCaveatKind =>
   CONTEXT_KINDS.some((contextKind) => contextKind === kind);
 
 /** The plain sentence of a caveat about the game, the events or the sheet (ALE-16, ADR 0016). */
-function contextSentence(kind: ContextCaveatKind): SentenceKey {
+function contextSentence(kind: ContextCaveatKind): string {
   switch (kind) {
     case 'known_context': {
-      return 'alerts.knownContextCaveat';
+      return sentence('alerts.knownContextCaveat');
     }
     case 'several_events': {
-      return 'alerts.severalEventsCaveat';
+      return sentence('alerts.severalEventsCaveat');
     }
     case 'confidence_near_threshold': {
-      return 'alerts.confidenceNearThresholdCaveat';
+      return sentence('alerts.confidenceNearThresholdCaveat');
     }
     case 'dating_to_verify': {
-      return 'alerts.datingToVerifyCaveat';
+      return sentence('alerts.datingToVerifyCaveat');
     }
     case 'late_sheet': {
-      return 'alerts.lateSheetCaveat';
+      return sentence('alerts.lateSheetCaveat');
     }
   }
 }
@@ -57,34 +56,33 @@ function contextSentence(kind: ContextCaveatKind): SentenceKey {
  * opposite effect for a profile with a direction, increase and decrease alike; either way
  * for an inconclusive profile and for one not yet computed (CL-ALE-03, ALE-10, H-04).
  */
-function directionSentence(section: CaveatSection | undefined): SentenceKey {
+function directionSentence(section: CaveatSection | undefined): string {
   const level = section?.profile?.verdictLevel ?? 'inconclusive';
-  return level === 'inconclusive' ? 'alerts.effectEitherWay' : 'alerts.oppositeEffectPossible';
+  return level === 'inconclusive'
+    ? sentence('alerts.effectEitherWay')
+    : sentence('alerts.oppositeEffectPossible');
 }
 
 /** The plain sentence of a caveat, those about a profile here (ALE-16, ADR 0016). */
-function caveatSentence(
-  kind: SheetCaveat['kind'],
-  section: CaveatSection | undefined,
-): SentenceKey {
+function caveatSentence(kind: SheetCaveat['kind'], section: CaveatSection | undefined): string {
   if (isContextKind(kind)) {
     return contextSentence(kind);
   }
   switch (kind) {
     case 'small_sample': {
-      return 'alerts.smallSampleCaveat';
+      return sentence('alerts.smallSampleCaveat');
     }
     case 'effect_direction': {
       return directionSentence(section);
     }
     case 'incomplete_or_earlier_version': {
-      return 'alerts.incompleteOrEarlierVersionCaveat';
+      return sentence('alerts.incompleteOrEarlierVersionCaveat');
     }
     case 'type_not_covered': {
-      return 'alerts.typeNotCoveredCaveat';
+      return sentence('alerts.typeNotCoveredCaveat');
     }
     case 'confounder_not_separable': {
-      return 'alerts.confounderNotSeparableCaveat';
+      return sentence('alerts.confounderNotSeparableCaveat');
     }
   }
 }
@@ -100,7 +98,7 @@ function CaveatItem({
     .flatMap(({ events }) => events)
     .find(({ eventId }) => eventId === caveat.playerEventId);
   const subject = section?.eventTypeName ?? event?.description;
-  const text = sentence(caveatSentence(kind, section));
+  const text = caveatSentence(kind, section);
   return (
     <li className="flex flex-col gap-1">
       <p className="font-semibold">{valueLabel('CaveatKind', kind)}</p>
