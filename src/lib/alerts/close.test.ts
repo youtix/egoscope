@@ -468,8 +468,10 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
   });
 
   it('[CL-ALE-04] [ALE-24] lifts the mark of a sheet produced before its measured game, read from the first event of the initial section whose case has one, and removes the late caveat after the freeze', async () => {
-    // The earliest event, in a later section, measured at a game that started before the sheet, never counts.
-    const ofLaterSection = await eventOn(await caseAt(0));
+    // The earliest event, a trade request in a later section, measured at a game that
+    // started before the sheet, never counts.
+    const ofType = { eventTypeId: TRADE_REQUEST };
+    const ofLaterSection = await eventOn(await caseAt(0, ofType), ofType);
     const gameless = await eventOn(await caseAt(null, NOT_MEASURABLE));
     const measured = await eventOn(await caseAt(LATER));
     // A later event's case, measured at a game that started before the sheet, never counts.
@@ -483,7 +485,7 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     });
     const section = await insertSheetSection(db, {
       alertSheetId: sheetId,
-      overrides: { kind: 'later_event' },
+      overrides: { kind: 'later_event', ...ofType },
     });
     await insertSheetEvent(db, { sectionId: section.id, playerEventId: ofLaterSection });
     await insertExpectedGame(db, { alertSheetId: sheetId, gameId: game(0).id });
