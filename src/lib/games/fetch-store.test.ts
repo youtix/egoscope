@@ -33,15 +33,15 @@ const DAY = 24 * HOUR;
 const RETRY_INTERVAL_MS = 4 * HOUR;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
 // Checks of a run's signal, far more than any run of these tests makes: a run that spins on
-// the fixed clock, a unit kept or leased again and again, is aborted then and fails, since
+// the fixed clock, a unit kept or leased again and again, fails then, since
 // no timer, the test's time limit included, fires while it spins.
 const MAX_SIGNAL_CHECKS = 500;
 
-/** A run's signal, which reads aborted once checked more than `MAX_SIGNAL_CHECKS` times. */
+/** A run's signal, which fails the run once checked more than `MAX_SIGNAL_CHECKS` times. */
 const spinGuard = (): AbortSignal => {
   const checks = Array.from({ length: MAX_SIGNAL_CHECKS }, () => false).values();
   return Object.defineProperty(new AbortController().signal, 'aborted', {
-    get: () => checks.next().value ?? true,
+    get: () => checks.next().value ?? expect.unreachable('the run spun'),
   });
 };
 // The run of the statistics fetch that reads the queue, started when it was due.
@@ -317,7 +317,7 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);
     await queue.enqueue(db, {
-      kind: 'season_box_scores',
+      kind: 'season_players',
       season: '2024-25',
       isManualRefetch: false,
       priority: 3,

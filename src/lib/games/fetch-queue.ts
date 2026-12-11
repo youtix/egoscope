@@ -4,8 +4,8 @@
 // next run once its lease lapses (TRV-30). Its parts sit beside it: fetch-lease.ts leases
 // the units, fetch-read.ts reads one, and fetch-store.ts stores its answer in one
 // transaction with the derivations and hooks its changes call for (fetch-ingest.ts,
-// fetch-derive.ts, fetch-changes.ts);
-// outage.ts settles the setbacks.
+// fetch-derive.ts, fetch-changes.ts); fetch-requests.ts records a need and postpones a unit
+// whose rows were refused; outage.ts settles the setbacks.
 import { asc, inArray, sql } from 'drizzle-orm';
 
 import { fetchQueueItems } from '@/lib/db';
@@ -14,7 +14,6 @@ import { err, ok } from '@/lib/result';
 import { now, toEpochMs, toIsoDate } from '@/lib/time';
 import { wakeAt } from '@/lib/wake-plan';
 
-import { STATS_SOURCE } from './directory';
 import {
   currentSeason,
   deleteUnit,
@@ -24,17 +23,16 @@ import {
   READ_KINDS,
 } from './fetch-lease';
 import { readUnit, storedVersion } from './fetch-read';
+import { postpone, request } from './fetch-requests';
 import { finishUnit, storeAnswer } from './fetch-store';
-import { only } from './ingest-teams';
-import { retryTiming, settleUnit } from './outage';
+import { settleUnit } from './outage';
 import { seasonSpans } from './queries';
 
-import type { StoreRefusal } from './fetch-ingest';
 import type { FetchQueueContext, LeasedUnit } from './fetch-lease';
 import type { UnitReading } from './fetch-read';
 import type { Finished } from './fetch-store';
 import type { FileFacts, Settled } from './outage';
-import type { FetchQueueHooks, NewFetchQueueItemRow } from './types';
+import type { FetchQueueHooks } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { GameId } from '@/lib/stats-engine';
@@ -69,40 +67,6 @@ type StepDone = 'settled' | 'drained';
 
 /** What a unit's reads gave that is stored: its answers, or no player to ask. */
 type ToStore = Exclude<UnitReading, Readonly<{ kind: 'setback' }>>;
-
-/** The columns of a unit's scope and its level. */
-type UnitRequest = Pick<
-  NewFetchQueueItemRow,
-  'kind' | 'season' | 'gameId' | 'isManualRefetch' | 'priority'
->;
-
-/**
- * Records the request, the unit of its scope raised to its level when one is pending
- * already, and pulls the wake plan to the unit's next attempt (STA-40, TRV-25).
- */
-async function request(db: Database | Transaction, unit: UnitRequest): Promise<EpochMs> {
-  const at = new Date(now());
-  const rows = await db
-    .insert(fetchQueueItems)
-    .values({ ...unit, statsSource: STATS_SOURCE, nextAttemptAt: at, requestedAt: at })
-    .onConflictDoUpdate({
-      target: [
-        fetchQueueItems.statsSource,
-        fetchQueueItems.kind,
-        fetchQueueItems.season,
-        fetchQueueItems.gameId,
-        fetchQueueItems.isManualRefetch,
-      ],
-      set: {
-        priority: sql`least(${fetchQueueItems.priority}, excluded.priority)`,
-        requestedAt: sql`greatest(${fetchQueueItems.requestedAt}, excluded.requested_at)`,
-      },
-    })
-    .returning({ nextAttemptAt: fetchQueueItems.nextAttemptAt });
-  const nextAttemptAt = toEpochMs(only(rows).nextAttemptAt.getTime());
-  await wakeAt(nextAttemptAt, FETCH_TASK);
-  return nextAttemptAt;
-}
 
 /**
  * Adds a need to the fetch queue (STA-40): one pending unit per scope, whose level a more
@@ -167,31 +131,6 @@ async function settle(
     timeZone: params.get('display.timeZone'),
   };
   await wakeFor(await settleUnit(ctx.db, { unit, answer: reading.answer, file }));
-}
-
-/**
- * A unit whose rows were refused waits for the retry interval, the wake plan pulled to it
- * (STA-36, TRV-25); when its rows name teams not stored yet, the games of its season, which
- * give them, are requested at its level first (JOU-13). Internal to games, exported for
- * its tests.
- */
-export async function postpone(
-  ctx: FetchQueueContext,
-  unit: LeasedUnit,
-  refused: Readonly<{ refusal: StoreRefusal; season: Season }>,
-): Promise<void> {
-  if (refused.refusal.kind === 'unknown_teams') {
-    await request(ctx.db, {
-      kind: 'season_games',
-      season: refused.season,
-      gameId: null,
-      isManualRefetch: false,
-      priority: unit.priority,
-    });
-  }
-  const nextAttemptAt = toEpochMs(now() + retryTiming(await getParams(ctx.db)).intervalMs);
-  await putBack(ctx.db, unit, nextAttemptAt);
-  await wakeAt(nextAttemptAt, FETCH_TASK);
 }
 
 /** Stores what the unit read; a hook's failure leaves it due at once and is the run's answer. */

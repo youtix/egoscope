@@ -264,13 +264,15 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await records(3);
     await games('2026-27', 2);
     await boxScores('2024-25', 3);
+    await games('2024-25', 3);
 
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 6, drained: true }));
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 7, drained: true }));
     expect(calls).toStrictEqual([
       { operation: 'games', season: '2026-27', knownVersion: null },
       { operation: 'games', season: '2025-26', knownVersion: null },
       { operation: 'box_scores', season: '2025-26', knownVersion: null },
       { operation: 'directory', season: '2025-26', knownVersion: null },
+      { operation: 'games', season: '2024-25', knownVersion: null },
       { operation: 'box_scores', season: '2024-25', knownVersion: null },
       { operation: 'directory', season: '2024-25', knownVersion: null },
       { operation: 'records', season: '2026-27', knownVersion: null },
@@ -439,7 +441,7 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it("[CL-STA-30] judges a missing file of the coming season by the first game day of that season, not of an earlier one, and the daily update's cut-off in the owner's zone", async () => {
+  it("[CL-STA-30] judges a missing file of the coming season by the first game day of that season, not of an earlier one, and the daily update's cut-off of the registry in the owner's zone", async () => {
     // Between seasons: the coming season, whose first games are on 20 October, is the current one.
     clock.advance(BETWEEN_SEASONS - NOW);
     fake.inject({ kind: 'not_published', resource: 'season_box_scores', season: '2026-27' });
@@ -454,21 +456,23 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       knownVersion: null,
     });
     await expect(rows()).resolves.toStrictEqual([]);
-    // The cut-off, 20:00 on 21 October, the day after the first games, in Los Angeles: 03:00 UTC on the 22nd.
-    await db
-      .insert(parameterOverrides)
-      .values({ parameterKey: 'display.timeZone', value: 'America/Los_Angeles' });
-    clock.advance(Date.UTC(2026, 9, 22, 2) - clock.now());
+    // The owner's cut-off, 21:30 on 21 October, the day after the first games, in Los Angeles:
+    // 04:30 UTC on the 22nd, read a quarter of an hour before it, then a quarter of an hour after.
+    await db.insert(parameterOverrides).values([
+      { parameterKey: 'display.timeZone', value: 'America/Los_Angeles' },
+      { parameterKey: 'scheduler.statsUpdateCutoff', value: '21:30' },
+    ]);
+    clock.advance(Date.UTC(2026, 9, 22, 4, 15) - clock.now());
     await boxScores('2026-27', 3);
     await run();
     const beforeTheCutoff = await rows();
-    clock.advance(2 * HOUR);
+    clock.advance(30 * MINUTE);
     await boxScores('2026-27', 3);
     await run();
 
     expect(beforeTheCutoff).toStrictEqual([]);
     await expect(rows()).resolves.toMatchObject([
-      { season: '2026-27', schemaChangedAt: new Date(Date.UTC(2026, 9, 22, 4)) },
+      { season: '2026-27', schemaChangedAt: new Date(Date.UTC(2026, 9, 22, 4, 45)) },
     ]);
   });
 
@@ -497,44 +501,6 @@ describe('the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(planEntries()).resolves.toStrictEqual([
       { task: 'purge', dueAt: FAR },
       { task: 'statistics-fetch', dueAt: NOW + MINUTE },
-    ]);
-  });
-
-  it("[STA-36] [JOU-13] postpones a refused unit by the retry interval, pulls the wake plan to it, and requests its season's games at its level for unknown teams only", async () => {
-    await boxScores('2025-26', 4);
-    const pending = await rows();
-    const leased = pending.map((row) => ({ ...row, kind: 'season_box_scores' as const }));
-    const postponed = async (refusal: Parameters<typeof loaded.queue.postpone>[2]['refusal']) => {
-      for (const unit of leased) {
-        await loaded.queue.postpone(context(), unit, { refusal, season: '2025-26' });
-      }
-      return Promise.all([units(), planEntries()]);
-    };
-    await loaded.wakePlan.writePlan(PLAN);
-    const retryAt = new Date(NOW + 4 * HOUR);
-
-    await expect(postponed({ kind: 'player_not_found' })).resolves.toStrictEqual([
-      [
-        {
-          kind: 'season_box_scores',
-          season: '2025-26',
-          gameId: null,
-          isManualRefetch: false,
-          priority: 4,
-        },
-      ],
-      [
-        { task: 'purge', dueAt: FAR },
-        { task: 'statistics-fetch', dueAt: retryAt.getTime() },
-      ],
-    ]);
-    await expect(rows()).resolves.toMatchObject([{ nextAttemptAt: retryAt, leaseExpiresAt: null }]);
-    await expect(postponed({ kind: 'unknown_teams', teams: ['1'] })).resolves.toMatchObject([
-      [
-        { kind: 'season_box_scores', priority: 4 },
-        { kind: 'season_games', season: '2025-26', isManualRefetch: false, priority: 4 },
-      ],
-      [{ task: 'purge' }, { task: 'statistics-fetch', dueAt: NOW }],
     ]);
   });
 

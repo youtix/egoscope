@@ -76,13 +76,13 @@ type Call = Readonly<{
 
 // Checks of a run's signal, far more than any run of these tests makes: a run that spins on
 // the fixed clock without a read, such as one that keeps a unit with nothing to read again and
-// again, is aborted then and fails, since no timer, the test's time limit included, fires while
+// again, fails then, since no timer, the test's time limit included, fires while
 // it spins.
 const MAX_SIGNAL_CHECKS = 500;
-/** A run's signal, which reads aborted once checked more than `MAX_SIGNAL_CHECKS` times. */
+/** A run's signal, which fails the run once checked more than `MAX_SIGNAL_CHECKS` times. */
 const spinGuard = (checks = Array.from({ length: MAX_SIGNAL_CHECKS }, () => false).values()) =>
   Object.defineProperty(new AbortController().signal, 'aborted', {
-    get: () => checks.next().value ?? true,
+    get: () => checks.next().value ?? expect.unreachable('the run spun'),
   });
 
 // More reads than any test asks for: a run that reads again and again, such as one that
