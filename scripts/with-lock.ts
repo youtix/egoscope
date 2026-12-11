@@ -264,8 +264,9 @@ async function attempt(command: Command, lockPath: string, wait: Wait): Promise<
     cwd: process.cwd(),
   });
   const holdArgs = ['-c', HOLD_SCRIPT, 'sh', lockPath, infoPath, record.slice(1)];
+  const line = commandLine(wait.limit, command, process.env['NODE_OPTIONS']);
   // Under a ceiling, the shell becomes `systemd-run`, which becomes the command.
-  const child = spawn('sh', [...holdArgs, ...commandLine(wait.limit, command)], {
+  const child = spawn('sh', [...holdArgs, ...line], {
     stdio: SHELL_STDIO,
     env: { ...process.env, [HELD]: '1' },
   });

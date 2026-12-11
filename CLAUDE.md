@@ -423,10 +423,10 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   mode, run `bun x vitest`. Once it holds its slot, the wrapper starts the command under a memory
   ceiling of its own wherever `systemd-run --user --scope` works (half of the installed memory for
   a whole-project script, a quarter for a narrow one, without swap), and directly elsewhere, as in
-  CI. There, each Node process gets through `NODE_OPTIONS` the 4 GiB V8 heap it has without a
-  ceiling on a machine of 16 GB, or the whole ceiling where that is smaller. A command that the system ends there
-  stops with status 137 and the wrapper's line saying so: the cure is to find what grows, never a
-  larger ceiling, which no variable changes.
+  CI. Under the ceiling, each Node process gets through `NODE_OPTIONS` the 4 GiB V8 heap it has
+  without a ceiling on a machine of 16 GB, or the whole ceiling where that is smaller. A command
+  that the system ends there stops with status 137 and the wrapper's line saying so: the cure is to
+  find what grows, never a larger ceiling, which no variable changes.
 - While developing, run `bun run check:changed` (format, lint and tests for what differs from
   `origin/main`, plus the whole-project type check) and targeted tests: `bun run test <path>`.
 - A targeted test run can also go to a GitHub runner, where it starts within seconds and takes no
