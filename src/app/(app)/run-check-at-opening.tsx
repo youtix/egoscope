@@ -16,13 +16,7 @@ import type { ReactNode } from 'react';
 
 /** The run check of this opening, once the screen is answered; a failure leaves a log line. */
 async function checkAfterAnswer(db: Database): Promise<void> {
-  try {
-    await runCheckAtOpening(db, now());
-  } catch (error) {
-    logger.error('The run check at app opening failed: the next pass checks the runs.', {
-      error,
-    });
-  }
+  await runCheckAtOpening(db, now());
 }
 
 /**

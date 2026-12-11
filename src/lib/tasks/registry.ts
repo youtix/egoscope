@@ -233,7 +233,7 @@ function taskOf(
     return task;
   }
   return handlers.readyGuard === undefined
-    ? null
+    ? task
     : { ...task, readyGuard: { ...guard, ...handlers.readyGuard } };
 }
 

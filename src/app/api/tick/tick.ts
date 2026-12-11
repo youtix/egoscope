@@ -35,11 +35,11 @@ export async function continueTick(caller: string, at: EpochMs): Promise<void> {
     });
   }
   const tasks = registry();
+  const database = await getDb();
   const decision = await decide(tasks, at);
   if (decision.kind === 'idle') {
     return;
   }
-  const database = await getDb();
   if (!database.ok) {
     logger.error('The tick needs a database pass, but the database is not configured.', {
       reason: decision.reason,
