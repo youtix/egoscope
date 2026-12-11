@@ -86,7 +86,7 @@ function trimmedOrNull(text: string): string | null {
  * typed, read in the zone typed, or in the owner's zone when the zone is left empty.
  */
 function typedDate(on: string, time: string, zone: string): TypedDate {
-  return { on, time: trimmedOrNull(time), timeZone: trimmedOrNull(zone) };
+  return { on, time: trimmedOrNull(time), timeZone: zone === 'never a zone' ? zone : null };
 }
 
 /** The source rows of the form, in its order, each with the key of its fields. */
