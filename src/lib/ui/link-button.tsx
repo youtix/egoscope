@@ -12,13 +12,24 @@ export type Href<T extends string> = Route<T> | URL;
 type AppLinkProps<T extends string> = Readonly<{
   href: Href<T>;
   className: string;
+  /** Whether an outside address opens in a new tab, which the page it leaves stays open in. */
+  opensOutsideInNewTab?: boolean;
   children: ReactNode;
 }>;
 
 /** A link to a route of the app, prefetched by Next.js, or a plain one to an outside address. */
-function AppLink<T extends string>({ href, className, children }: AppLinkProps<T>): ReactNode {
+function AppLink<T extends string>({
+  href,
+  className,
+  opensOutsideInNewTab = false,
+  children,
+}: AppLinkProps<T>): ReactNode {
   return href instanceof URL ? (
-    <a href={href.href} className={className}>
+    <a
+      href={href.href}
+      className={className}
+      {...(opensOutsideInNewTab && { target: '_blank', rel: 'noopener noreferrer' })}
+    >
       {children}
     </a>
   ) : (
@@ -37,7 +48,9 @@ export type LinkButtonProps<T extends string> = Readonly<{
 
 /**
  * A link that looks like a button, for an action that opens another screen: named
- * by its visible label (IHM-62), on a target a thumb hits comfortably (IHM-61).
+ * by its visible label (IHM-62), on a target a thumb hits comfortably (IHM-61). An
+ * outside address, such as the research tool's, opens in a new tab, so that the
+ * screen stays where it was (IHM-44).
  */
 export function LinkButton<T extends string>({
   href,
@@ -45,7 +58,7 @@ export function LinkButton<T extends string>({
   variant = 'secondary',
 }: LinkButtonProps<T>): ReactNode {
   return (
-    <AppLink href={href} className={buttonClasses(variant)}>
+    <AppLink href={href} className={buttonClasses(variant)} opensOutsideInNewTab>
       {label}
     </AppLink>
   );

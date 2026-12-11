@@ -46,6 +46,10 @@ const INSTANCE_ANSWERS = {
     event: z.strictObject({ id: z.int(), description: z.string(), referenceDateOn: z.string() }),
     source: z.strictObject({ id: z.int(), url: z.string(), outlet: z.string(), title: z.string() }),
   }),
+  'own-request-to-do': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    request: z.strictObject({ id: z.int(), reference: z.string(), promptText: z.string() }),
+  }),
 };
 
 /** The name of a per-caller scenario. */
@@ -60,11 +64,6 @@ const SEEDED = z.strictObject({
   instance: z.string(),
   written: z.record(z.string(), z.unknown()),
 });
-
-/** `value` as `schema` reads it, which throws when it does not hold. */
-function parseAnswer<Schema extends z.ZodType>(schema: Schema, value: unknown): z.output<Schema> {
-  return schema.parse(value);
-}
 
 /**
  * Seeds the instance `key` of the per-caller scenario `name` through `request`, on the
@@ -84,5 +83,7 @@ export async function seedInstance<Name extends InstanceName>(
   const seeded = SEEDED.parse(await response.json());
   expect(seeded.instance).toBe(key);
   expect(seeded.applied).toStrictEqual([name]);
-  return parseAnswer(INSTANCE_ANSWERS[name], seeded.written[name]);
+  const answer: unknown = INSTANCE_ANSWERS[name].parse(seeded.written[name]);
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the schema of `name` has just read the answer, which throws when it does not hold, so the answer is that schema's output; TypeScript cannot follow a generic key through the strict optional properties of zod's types
+  return answer as InstanceAnswer<Name>;
 }

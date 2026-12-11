@@ -251,7 +251,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   );
 
   it('registers the per-caller scenarios under names that start with own-, and no shared one under such a name', () => {
-    expect([...instanceScenarios.keys()]).toStrictEqual([OWN_PROFILED_PLAYER]);
+    expect([...instanceScenarios.keys()]).toStrictEqual([OWN_PROFILED_PLAYER, 'own-request-to-do']);
     expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);
   });
 });
