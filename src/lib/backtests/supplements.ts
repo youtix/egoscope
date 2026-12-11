@@ -122,15 +122,24 @@ function typeProposals(
  * Whether an import left a day of its request's plan uncovered (BKT-06, BKT-15): a type
  * it planned, still validated, whose first uncovered day, or an unknown one, comes no
  * later than the plan's last day; it stays so until that day is covered, whatever was
- * imported since (CL-BKT-26).
+ * imported since (CL-BKT-26). Each type is measured as the request planned it: by the
+ * periods that count for the version of its sheet that the request took (CL-BKT-05
+ * rule 1), so that a broadening since then, which BKT-05 proposes under the type alone
+ * (CL-BKT-25), leaves no gap in an import that had none.
  */
 function isIncomplete(state: PlayerState, context: ProposalContext, plan: ImportPlan): boolean {
   const firstGameOn = state.player.firstNbaGameOn ?? undefined;
   return context.sheets.some((sheet) => {
-    if (!plan.planned.has(sheet.id)) {
+    const plannedVersion = plan.planned.get(sheet.id);
+    if (plannedVersion === undefined) {
       return false;
     }
-    const first = firstUncoveredOn(covered(state, context, sheet.id), firstGameOn);
+    const broadenedBy = context.broadening.get(sheet.id) ?? [];
+    const asPlanned = {
+      ...covered(state, context, sheet.id),
+      latestBroadeningVersion: latestOf(broadenedBy.filter((version) => version <= plannedVersion)),
+    };
+    const first = firstUncoveredOn(asPlanned, firstGameOn);
     return first === undefined || first <= plan.planEnd;
   });
 }

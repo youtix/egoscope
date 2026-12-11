@@ -123,21 +123,21 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       .values({ eventTypeId, changedAt: at, fromStatus: from, toStatus: 'validated' });
   }
 
-  /** Gives the media storm a broadening version 2 on 1 October, in force (TAX-24, CL-BKT-05 rule 1). */
-  async function broadenStorm() {
+  /** Gives a type, the media storm by default, a broadening version 2 on 1 October, in force (TAX-24, CL-BKT-05 rule 1). */
+  async function broaden(eventTypeId = MEDIA_STORM) {
     await db.insert(typeSheetVersions).values({
-      eventTypeId: MEDIA_STORM,
+      eventTypeId,
       versionNumber: 2,
       createdAt: OCT_1,
       kind: 'substantive_change',
       substantiveScope: 'broadens',
       isBroadening: true,
-      content: { name: MEDIA_STORM },
+      content: { name: eventTypeId },
     });
     await db
       .update(eventTypes)
       .set({ currentVersionNumber: 2 })
-      .where(eq(eventTypes.id, MEDIA_STORM));
+      .where(eq(eventTypes.id, eventTypeId));
   }
 
   /** Stores the first NBA game of the player (STA-47, CL-STA-12). */
@@ -166,6 +166,19 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       .where(player === undefined ? toDo : and(toDo, eq(backtestRequests.playerId, player.id)));
   }
 
+  /** The types, first uncovered days and ends of the player's request to do. */
+  async function requestedTypes(player: PlayerRow) {
+    const [toDo] = await requestsToDo(player);
+    return db
+      .select({
+        id: backtestRequestTypes.eventTypeId,
+        startOn: backtestRequestTypes.periodStartOn,
+        endOn: backtestRequestTypes.periodEndOn,
+      })
+      .from(backtestRequestTypes)
+      .where(eq(backtestRequestTypes.backtestRequestId, toDo?.id ?? 0));
+  }
+
   it('[BKT-05] [CA-BKT-06] [CL-BKT-26] proposes a validated type to the profiled players whose coverage lacks it, by name, whatever the order of import and validation, and creates nothing', async () => {
     // A's request, created after the type was validated, did not hold it.
     const { player: a } = await profile('p01', 'Zeke Marlow', { createdAt: NOV_5 });
@@ -192,7 +205,7 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     const { player: a, imported } = await profile('p01', 'Zeke Marlow');
     expect(await proposedSupplements(db, { eventTypeId: MEDIA_STORM })).toStrictEqual([]);
 
-    await broadenStorm();
+    await broaden();
     expect(await proposedSupplements(db, { eventTypeId: MEDIA_STORM })).toStrictEqual([
       typeProposal(a, storm),
     ]);
@@ -258,7 +271,7 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await moveToValidated(RECORD, NOV_5, 'proposed');
     // The media storm, broadened since his import, so that nothing of its plan counts any
     // more, is held by the request (C-9).
-    await broadenStorm();
+    await broaden();
     await moveToValidated(MEDIA_STORM, NOV_8, 'withdrawn');
 
     const uncovered = [storm, feud].map((type) => ({
@@ -364,16 +377,92 @@ describe('the proposed supplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       importProposal(a, imported.id, [{ eventType: ref(feud), firstUncoveredOn: null }]),
     ]);
     await accept({ proposal: 'incomplete_import', playerId: a.id });
-    const [supplement] = await requestsToDo(a);
-    const types = await db
-      .select({
-        id: backtestRequestTypes.eventTypeId,
-        startOn: backtestRequestTypes.periodStartOn,
-        endOn: backtestRequestTypes.periodEndOn,
-      })
-      .from(backtestRequestTypes)
-      .where(eq(backtestRequestTypes.backtestRequestId, supplement?.id ?? 0));
-    expect(types).toStrictEqual([{ id: FEUD, startOn: null, endOn: TODAY }]);
+    expect(await requestedTypes(a)).toStrictEqual([{ id: FEUD, startOn: null, endOn: TODAY }]);
+  });
+
+  it('[BKT-06] [CL-BKT-05] [CL-BKT-07] asks from his first NBA game a type whose answer started later in his career, and creates it so', async () => {
+    // His request of 2 November planned the storm from his first NBA game; the answer
+    // started with the 2020-21 season.
+    const { player: a, imported } = await profile('p01', 'Zeke Marlow', {
+      planned: [covers(MEDIA_STORM, FIRST_GAME_ON, '2026-11-02')],
+      covered: [covers(MEDIA_STORM, '2020-07-01', '2026-11-02')],
+    });
+    await knowFirstGame(a);
+
+    expect(await proposedSupplements(db, { playerId: a.id })).toStrictEqual([
+      importProposal(a, imported.id, [{ eventType: ref(storm), firstUncoveredOn: FIRST_GAME_ON }]),
+    ]);
+    await accept({ proposal: 'incomplete_import', playerId: a.id });
+    expect(await requestedTypes(a)).toStrictEqual([
+      { id: MEDIA_STORM, startOn: FIRST_GAME_ON, endOn: TODAY },
+    ]);
+  });
+
+  it('[BKT-05] [BKT-06] [CL-BKT-05] [CL-BKT-25] proposes a type broadened after a complete import under the type alone, never after the import', async () => {
+    const feud = await addType(FEUD);
+    const { player: a } = await profile('p01', 'Zeke Marlow', {
+      covered: [MEDIA_STORM, FEUD].map((id) => covers(id, FIRST_GAME_ON, '2026-11-02')),
+    });
+    await knowFirstGame(a);
+    expect(await proposedSupplements(db, { playerId: a.id })).toStrictEqual([]);
+
+    await broaden(FEUD);
+
+    expect(await proposedSupplements(db, { playerId: a.id })).toStrictEqual([
+      typeProposal(a, feud),
+    ]);
+    const refused = await accept({ proposal: 'incomplete_import', playerId: a.id });
+    expect(refused).toStrictEqual({ ok: false, error: 'not_proposed' });
+  });
+
+  it('[BKT-06] [CL-BKT-05] [CL-BKT-07] after an import with a gap of its own, asks a type broadened since from his first NBA game', async () => {
+    const feud = await addType(FEUD);
+    const { player: a, imported } = await profile('p01', 'Zeke Marlow', {
+      planned: [MEDIA_STORM, FEUD].map((id) => covers(id, FIRST_GAME_ON, '2026-11-02')),
+      covered: [
+        covers(MEDIA_STORM, FIRST_GAME_ON, SEASON_END),
+        covers(FEUD, FIRST_GAME_ON, '2026-11-02'),
+      ],
+    });
+    await knowFirstGame(a);
+    await broaden(FEUD);
+
+    expect(await proposedSupplements(db, { playerId: a.id })).toStrictEqual([
+      typeProposal(a, feud),
+      importProposal(a, imported.id, [
+        { eventType: ref(storm), firstUncoveredOn: AFTER_SEASON },
+        { eventType: ref(feud), firstUncoveredOn: FIRST_GAME_ON },
+      ]),
+    ]);
+  });
+
+  it('[BKT-06] [CL-BKT-05] [CL-BKT-07] measures an import planned under a broadening version by the periods that count for that version only', async () => {
+    // A's first import covered the storm under version 1 up to 2 November; the storm was
+    // broadened, and his request under version 2, of the same day, came back with its
+    // first two seasons only.
+    const { player: a } = await profile('p01', 'Zeke Marlow');
+    await knowFirstGame(a);
+    await broaden();
+    const underVersion2 = await insertRequestRow(db, {
+      playerId: a.id,
+      types: [covers(MEDIA_STORM, FIRST_GAME_ON, '2026-11-02')],
+    });
+    await db
+      .update(backtestRequestTypes)
+      .set({ sheetVersionNumber: 2 })
+      .where(eq(backtestRequestTypes.backtestRequestId, underVersion2.id));
+    const imported = await insertImport(db, {
+      request: underVersion2,
+      covered: [covers(MEDIA_STORM, FIRST_GAME_ON, SEASON_END)],
+    });
+    await db
+      .update(backtestCoveragePeriods)
+      .set({ sheetVersionNumber: 2 })
+      .where(eq(backtestCoveragePeriods.importId, imported.id));
+
+    expect(await proposedSupplements(db, { playerId: a.id })).toStrictEqual([
+      importProposal(a, imported.id, [{ eventType: ref(storm), firstUncoveredOn: AFTER_SEASON }]),
+    ]);
   });
 
   it('[BKT-05] [BKT-06] reads every proposal in eight queries, writing nothing, whatever the number of players', async () => {

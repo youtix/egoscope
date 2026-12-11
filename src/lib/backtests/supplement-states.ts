@@ -38,11 +38,14 @@ type RequestToDo = Readonly<{
 type PlayerPeriod = CoveredResearchType['coveredPeriods'][number] &
   Readonly<{ eventTypeId: string }>;
 
-/** An import of the player: the last day its request planned and the types it planned. */
+/**
+ * An import of the player: the last day its request planned, and the types it planned,
+ * each with the version of its sheet that the request took.
+ */
 export type ImportPlan = Readonly<{
   importId: number;
   planEnd: IsoDate;
-  planned: ReadonlySet<string>;
+  planned: ReadonlyMap<string, number>;
 }>;
 
 /** A profiled player with everything his proposals are derived from. */
@@ -144,6 +147,7 @@ async function plannedTypes(db: Reader, requestIds: readonly number[]) {
     .select({
       requestId: backtestRequestTypes.backtestRequestId,
       eventTypeId: backtestRequestTypes.eventTypeId,
+      sheetVersionNumber: backtestRequestTypes.sheetVersionNumber,
       periodEndOn: backtestRequestTypes.periodEndOn,
     })
     .from(backtestRequestTypes)
@@ -210,7 +214,7 @@ function planOf(row: ImportRow, rows: StateRows): ImportPlan {
   return {
     importId: row.importId,
     planEnd: planEndOf(row.createdOn, planned),
-    planned: new Set(planned.map((type) => type.eventTypeId)),
+    planned: new Map(planned.map((type) => [type.eventTypeId, type.sheetVersionNumber])),
   };
 }
 
