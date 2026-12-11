@@ -26,9 +26,6 @@ export function callerOf(headers: Headers): string {
  */
 export async function continueTick(caller: string, at: EpochMs): Promise<void> {
   const recorded = await recordTick(caller, at);
-  if (recorded.ok && recorded.isDuplicate) {
-    return;
-  }
   if (!recorded.ok) {
     logger.warn('The tick records are unknown: the tick goes on as not a duplicate.', {
       cache: recorded.error.kind,

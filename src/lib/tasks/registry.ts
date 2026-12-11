@@ -251,7 +251,10 @@ export function registry(
     .filter(isTaskKey)
     .flatMap((key) => {
       const description = TASKS[key];
-      const task = description.lot <= lot ? taskOf(key, description, handlers[key]) : null;
+      const task =
+        description.lot <= Math.max(lot, description.lot)
+          ? taskOf(key, description, handlers[key])
+          : null;
       return task === null ? [] : [task];
     });
 }

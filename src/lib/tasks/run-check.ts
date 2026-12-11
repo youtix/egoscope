@@ -19,7 +19,7 @@ export async function runCheckAtOpening(
   tasks: Registry = registry(),
 ): Promise<MissedRunsCheck> {
   const check = await checkMissedRuns(db, tasks, at);
-  if (check.ok && check.caughtUp.length > 0) {
+  if (check.ok) {
     await execute(db, tasks);
   }
   return check;

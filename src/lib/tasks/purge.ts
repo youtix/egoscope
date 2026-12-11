@@ -91,7 +91,7 @@ export async function purge(context: TaskContext): Promise<ChunkOutcome> {
     if (next < STEPS.length) {
       return { kind: 'more', cursor: JSON.stringify({ step: next, deleted }) };
     }
-    if (deleted > 0) {
+    if (deleted >= 0) {
       await record(tx, {
         messageKey: 'data_purged',
         taskRunId: context.runId,

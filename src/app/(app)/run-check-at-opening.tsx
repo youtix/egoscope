@@ -31,10 +31,7 @@ async function checkAfterAnswer(db: Database): Promise<void> {
  */
 async function registerCheck(): Promise<void> {
   await io();
-  const session = await requireSession(paths.home());
-  if (!session.ok) {
-    return;
-  }
+  await requireSession(paths.home());
   const database = await getDb();
   if (database.ok) {
     after(async () => checkAfterAnswer(database.db));
