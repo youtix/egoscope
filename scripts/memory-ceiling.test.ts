@@ -66,21 +66,19 @@ const limitOf = (ceiling: Ceiling, probe: Probe): Limit => ({ ceiling, probe });
 /** The properties of the scope under `bytes`, as the fake `systemd-run` records them. */
 const scopeProperties = (bytes: number): string =>
   `--user --scope -q -p MemoryMax=${String(bytes)} -p MemorySwapMax=0 -p OOMPolicy=kill`;
-/** The arguments that the fake `systemd-run` records before the probe's `true`. */
-const scopeFlags = (bytes: number): string => `${scopeProperties(bytes)} --`;
 
 // The ceilings of this machine, with literal fractions, so that a changed share fails.
 const half = Math.floor(totalmem() / 2);
 const quarter = Math.floor(totalmem() / 4);
 const HALF_GIB = (half / 2 ** 30).toFixed(2);
-/** What the fake `systemd-run` records for the probe under `bytes`. */
-const probe = (bytes: number): string => `${scopeFlags(bytes)} true`;
 /** The heap that the command's Node processes get under `bytes`, in MiB. */
 const heapOf = (bytes: number): number =>
   Math.min(Math.floor(bytes / 2 ** 20), LARGEST_NODE_HEAP_MIB);
 /** What the fake `systemd-run` records before the command, for `bytes`. */
 const commandFlags = (bytes: number): string =>
   `${scopeProperties(bytes)} -E NODE_OPTIONS=--max-old-space-size=${String(heapOf(bytes))} --`;
+/** What the fake `systemd-run` records for the probe under `bytes`: the command's scope. */
+const probe = (bytes: number): string => `${commandFlags(bytes)} true`;
 const NO_CEILING = `[lock] No memory ceiling here (systemd-run ended with status 1: ${BUS}): running the command without one.\n`;
 
 describe('the memory ceiling', () => {

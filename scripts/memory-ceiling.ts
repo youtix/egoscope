@@ -86,7 +86,7 @@ export function heapFor({ bytes }: Ceiling): number {
  * The arguments of `systemd-run` that start a command in a scope bounded by `ceiling`,
  * with the variables of `settings` (`-E NAME=value` each) set for it.
  */
-const scopeFlags = ({ bytes }: Ceiling, settings: readonly string[] = []): string[] => [
+const scopeFlags = ({ bytes }: Ceiling, settings: readonly string[]): string[] => [
   '--user',
   '--scope',
   '-q',
@@ -105,6 +105,12 @@ function nodeOptionsFor(ceiling: Ceiling, callerOptions: string | undefined): st
   const heap = `--max-old-space-size=${String(heapFor(ceiling))}`;
   return callerOptions === undefined || callerOptions === '' ? heap : `${heap} ${callerOptions}`;
 }
+
+/** The variables of a scope under `ceiling` (`-E NAME=value` each): the Node options. */
+const settingsFor = (ceiling: Ceiling, callerOptions: string | undefined): string[] => [
+  '-E',
+  `${NODE_OPTIONS}=${nodeOptionsFor(ceiling, callerOptions)}`,
+];
 
 const errorCode = (error: Error): unknown => ('code' in error ? error.code : undefined);
 
@@ -137,16 +143,17 @@ export function readProbe(run: ProbeRun): Probe {
 /**
  * The command line to start: the command in its scope, with the heap of its Node
  * processes before the caller's own `callerOptions`, when the probe granted the ceiling.
+ * The caller passes its `NODE_OPTIONS` in: this module reads no environment.
  */
 export function commandLine(
   limit: Limit,
   command: readonly string[],
-  callerOptions: string | undefined = process.env[NODE_OPTIONS],
+  callerOptions: string | undefined,
 ): string[] {
   if (!limit.probe.ok) {
     return [...command];
   }
-  const settings = ['-E', `${NODE_OPTIONS}=${nodeOptionsFor(limit.ceiling, callerOptions)}`];
+  const settings = settingsFor(limit.ceiling, callerOptions);
   return [SCOPE_PROGRAM, ...scopeFlags(limit.ceiling, settings), ...command];
 }
 
@@ -185,7 +192,9 @@ export function killNotice({ ceiling, probe }: Limit): string | undefined {
  */
 export function startCeiling(scope: Scope, isAsked: boolean): Limit {
   const ceiling = ceilingFor(scope, totalmem());
-  const run = spawnSync(SCOPE_PROGRAM, [...scopeFlags(ceiling), 'true'], {
+  // The scope arguments of the command, so that a refusal of any of them falls back.
+  const flags = scopeFlags(ceiling, settingsFor(ceiling, undefined));
+  const run = spawnSync(SCOPE_PROGRAM, [...flags, 'true'], {
     stdio: ['ignore', 'ignore', 'pipe'],
     encoding: 'utf8',
     timeout: PROBE_TIMEOUT_MS,
