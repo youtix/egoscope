@@ -39,7 +39,21 @@ export type {
 export { inheritCoverage } from './coverage-inheritance';
 export type { CoverageInheritance } from './coverage-inheritance';
 
-// supplements.ts: acceptSupplement, proposedSupplements
+// supplements.ts, with supplement-states.ts and supplement-acceptance.ts beside it for the
+// size limits: acceptSupplement, proposedSupplements
+export { proposedSupplements } from './supplements';
+export type {
+  ProposalScope,
+  SupplementOffer,
+  SupplementProposal,
+  UncoveredType,
+} from './supplements';
+export { acceptSupplement } from './supplement-acceptance';
+export type {
+  AcceptedSupplement,
+  SupplementAcceptance,
+  SupplementRefusal,
+} from './supplement-acceptance';
 
 // detection.ts: createFromDetection, attachDetectedEvent, routeDetectedEvent, rankedTodoRequests
 //   (Lot 2)
