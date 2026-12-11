@@ -28,7 +28,7 @@ export type {
   VerdictHistoryEntryRow,
 } from './types';
 
-// recalculate.ts: requestRecalculation, processRecalculationJobs, nextDueAt
+// recalculate.ts: requestRecalculation, isRecalculating
 export { isRecalculating, requestRecalculation } from './recalculate';
 export type {
   FullScope,
@@ -37,7 +37,17 @@ export type {
   RecalculationScope,
 } from './recalculate';
 
-// full-recalculation.ts: requestFullRecalculation
+// full-recalculation.ts: processRecalculationJobs, requestFullRecalculation, nextDueAt,
+//   purgeValueVersions; spread, for the size of a file, over full-recalculation.ts,
+//   job-units.ts, job-scopes.ts, tracked-case-timing.ts and value-version-purge.ts
+export {
+  nextDueAt,
+  processRecalculationJobs,
+  requestFullRecalculation,
+} from './full-recalculation';
+export type { RecalculationContext, RecalculationProgress } from './full-recalculation';
+export type { SourceNotConfigured } from './job-units';
+export { purgeValueVersions } from './value-version-purge';
 
 // co-occurrence.ts: coOccurringTypeIds
 export { coOccurringTypeIds } from './co-occurrence';
@@ -111,7 +121,7 @@ export type {
   TallyReasons,
 } from './calculation-values';
 
-// erase.ts: eraseEventData, erasePlayerJobs, purgeValueVersions
+// erase.ts: eraseEventData, erasePlayerJobs
 export { eraseEventData, erasePlayerJobs } from './erase';
 export type { ErasureCause } from './erase';
 // valid-case-totals.ts, for the list of followed players: withValidCaseTotal

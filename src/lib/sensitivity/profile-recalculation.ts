@@ -10,24 +10,21 @@ type Reader = Database | Transaction;
 
 /**
  * Whether a pending or running job covers the player's profile of the type (SEN-36,
- * CL-SEN-16, domain model 2.2): a full job, or a job naming the player that names no
- * type, or names this one among its types. A job of other players covers the trends of
- * their types, never this profile. A job ends by being deleted, so every recorded job
- * counts.
+ * CL-SEN-16, domain model 2.2): a full job, or a job naming the player, whatever types it
+ * names, since it writes every case of his again and his profiles of every type with them
+ * (SEN-34 item c, SEN-06). A job of other players covers the trends of their types, never
+ * this profile. A job ends by being deleted, so every recorded job counts.
  */
 export async function isProfileRecalculating(
   db: Reader,
-  { playerId, eventTypeId }: Readonly<{ playerId: string; eventTypeId: string }>,
+  { playerId }: Readonly<{ playerId: string; eventTypeId: string }>,
 ): Promise<boolean> {
   const [covering] = await db
     .select({ id: recalculationJobs.id })
     .from(recalculationJobs)
     .where(
       sql`${recalculationJobs.scope} = 'full'
-        OR (${playerId} = ANY(${recalculationJobs.playerIds}) AND (
-          ${recalculationJobs.eventTypeIds} IS NULL
-          OR ${eventTypeId} = ANY(${recalculationJobs.eventTypeIds})
-        ))`,
+        OR ${playerId} = ANY(${recalculationJobs.playerIds})`,
     )
     .limit(1);
   return covering !== undefined;

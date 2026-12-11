@@ -18,7 +18,13 @@ export type FullScope = Readonly<{ kind: 'full' }>;
 
 /**
  * A recalculation of the cases of some players: an import (SEN-34, item a) or a change of an
- * event or a case (item c). With no `eventTypeIds`, it concerns every type of those players.
+ * event or a case (item c). With no `eventTypeIds`, it concerns every type of those players,
+ * the trends of every type of their profiles, cases and events when the job starts. A caller
+ * that names its types names the type a case leaves beside the one it joins, as a
+ * requalification or a reassignment does, so that the trend of the type it leaves is
+ * recalculated too. The change of a player's mapping is a change of his cases of every
+ * type: `event_or_case_change`, without `eventTypeIds`, with the cause `stats_correction`
+ * (CL-SEN-17, CL-JOU-11).
  */
 export type PlayersScope = Readonly<{
   kind: 'import' | 'event_or_case_change';
@@ -81,11 +87,11 @@ export async function requestRecalculation(
 /**
  * Whether a pending or running job covers a player's profile of an event type, or the
  * general trend of that type: a full job covers everything, a job of explicit types covers
- * the trend of each, and a job of players covers their profiles of those types, or of every
- * type when it names none, and then also the trend of every type in which one of those
- * players has a case. While it does, the screens show "recalculation in progress"
- * next to the last values (SEN-36, CL-SEN-16). A job ends by being deleted, so every
- * recorded job counts.
+ * the trend of each, and a job of players covers their profiles of every type, since it
+ * writes every case of theirs again, and the trend of every type in which one of those
+ * players has a case (SEN-34 item c, SEN-06). While it does, the screens show
+ * "recalculation in progress" next to the last values (SEN-36, CL-SEN-16). A job ends by
+ * being deleted, so every recorded job counts.
  */
 export async function isRecalculating(
   db: Reader,
@@ -98,14 +104,12 @@ export async function isRecalculating(
     .where(
       sql`${recalculationJobs.scope} = 'full'
         OR ${eventTypeId} = ANY(${recalculationJobs.eventTypeIds})
-        OR (${recalculationJobs.eventTypeIds} IS NULL AND (
-          ${playerId} = ANY(${recalculationJobs.playerIds})
-          OR EXISTS (
-            SELECT 1 FROM ${cases}
-            WHERE ${cases.eventTypeId} = ${eventTypeId}
-              AND ${cases.playerId} = ANY(${recalculationJobs.playerIds})
-          )
-        ))`,
+        OR ${playerId} = ANY(${recalculationJobs.playerIds})
+        OR EXISTS (
+          SELECT 1 FROM ${cases}
+          WHERE ${cases.eventTypeId} = ${eventTypeId}
+            AND ${cases.playerId} = ANY(${recalculationJobs.playerIds})
+        )`,
     )
     .limit(1);
   return covering !== undefined;

@@ -161,6 +161,12 @@ describe('the recalculation jobs', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     });
     await expect(rolledBack).rejects.toThrow(TransactionRollbackError);
     await expect(jobs()).resolves.toStrictEqual([]);
+    // The wake, a write to the cache outside the transaction, outlives the rollback: a tick then finds no job due.
+    const reading = await wakePlan.readPlan(NOW);
+    expect(reading.ok ? reading.plan.entries : reading.error).toStrictEqual([
+      { task: 'purge', dueAt: LATER },
+      { task: 'recalculation', dueAt: NOW },
+    ]);
 
     await request({ kind: 'import', playerIds: [FIRST] }, 'new_cases');
     await expect(jobs()).resolves.toHaveLength(1);
@@ -211,7 +217,7 @@ describe('the recalculation jobs', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       await expect(isInProgress(SECOND, MEDIA_STORM)).resolves.toBe(false);
     });
 
-    it("[SEN-36] is true for the trend of a job's named type, whoever the player, and for no other type", async () => {
+    it("[SEN-36] [SEN-34] is true for the trend of a job's named type, whoever the player, and for every type of its players, whose cases it writes again", async () => {
       await request(
         { kind: 'import', playerIds: [FIRST], eventTypeIds: [MEDIA_STORM] },
         'new_cases',
@@ -219,7 +225,7 @@ describe('the recalculation jobs', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
       await expect(isInProgress(FIRST, MEDIA_STORM)).resolves.toBe(true);
       await expect(isInProgress(SECOND, MEDIA_STORM)).resolves.toBe(true);
-      await expect(isInProgress(FIRST, BEREAVEMENT)).resolves.toBe(false);
+      await expect(isInProgress(FIRST, BEREAVEMENT)).resolves.toBe(true);
       await expect(isInProgress(SECOND, BEREAVEMENT)).resolves.toBe(false);
     });
 
