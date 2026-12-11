@@ -12,7 +12,7 @@ import {
   isAwaitingLateForecast,
   forecastVersions as versionsOfHistory,
 } from '@/lib/stats-engine';
-import { now } from '@/lib/time';
+import { now, toEpochMs } from '@/lib/time';
 
 import { versionRow } from './create';
 import { gamesOfCases } from './expected-games';
@@ -218,7 +218,7 @@ async function writeChanges(
   await tx.delete(forecastVersions).where(inArray(forecastVersions.id, removedIds));
   const rows = changes.flatMap(({ trackedCaseId, change }) =>
     change.added.map(({ effectiveAt, forecast }) =>
-      versionRow(trackedCaseId, effectiveAt, forecast),
+      versionRow(trackedCaseId, toEpochMs(effectiveAt), forecast),
     ),
   );
   if (rows.length > 0) {
