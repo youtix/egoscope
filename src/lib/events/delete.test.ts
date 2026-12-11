@@ -217,4 +217,32 @@ describe('deleteHistorical', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     expect(await db.select({ id: events.id }).from(events)).toStrictEqual([{ id: detected.id }]);
   });
+
+  it('[CL-IHM-18] [CL-IHM-19] [IMP-33] judges a deletion on the event gone, then its origin, then its version, before its reason', async () => {
+    const detected = await insertDetectedEvent(db, { playerId });
+    const lost = { reason: 'lost_after_the_game', detail: null } as const;
+    const valid = { reason: 'outside_type_criteria', detail: null } as const;
+    const stale = { ok: false, error: { kind: 'changed_elsewhere', current: historical } };
+    const notHistorical = { ok: false, error: { kind: 'not_historical' } };
+
+    expect([
+      await remove(historical, lost, historical.rowVersion + 1),
+      await remove(historical, { reason: 'other', detail: null }, historical.rowVersion + 1),
+      await remove({ ...historical, id: historical.id + 100 }, lost),
+      await remove(detected, valid, detected.rowVersion + 1),
+      await remove(detected, lost),
+    ]).toStrictEqual([
+      stale,
+      stale,
+      { ok: false, error: { kind: 'no_longer_exists' } },
+      notHistorical,
+      notHistorical,
+    ]);
+    await expect(
+      Promise.all([
+        db.select().from(tallyExits),
+        db.select({ id: events.id }).from(events).orderBy(events.id),
+      ]),
+    ).resolves.toStrictEqual([[], [{ id: historical.id }, { id: detected.id }]]);
+  });
 });

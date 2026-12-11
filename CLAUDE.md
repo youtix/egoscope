@@ -70,6 +70,12 @@ gives no difference.
 
 - Expected failures are values: return `{ ok: true, ... } | { ok: false, error }`. `throw` is for
   bugs only.
+- A save that takes an expected version judges in one order (CL-IHM-18): the object gone (its
+  not-found refusal), then its status, then the version, then the content (field errors, bounds, a
+  value equal to the one in force). A stale version is therefore always `changed_elsewhere`, even
+  for a save of the value in force. The order binds the operation: what an action refuses before it
+  calls the operation, without reading the database (a form it cannot read, a value outside the
+  fixed bounds of its field), pins no order, and no screen writes a stale check of its own.
 - No magic numbers: name every constant. Numbers the specs treat as tunable parameters will go to
   the central parameter registry.
 - Configuration and secrets come only from `@/lib/env`, validated once. Each new variable goes in

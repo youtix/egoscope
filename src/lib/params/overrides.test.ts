@@ -56,6 +56,11 @@ const REFUSED_RETENTION = {
   ok: false,
   error: { kind: 'out_of_bounds', explanation: 'Journal retention accepts 7 to 365 days.' },
 };
+/** The refusal of a save sent at version 0 of a parameter saved once since, with `value`. */
+const staleAtFirst = (value: unknown) => ({
+  ok: false,
+  error: { kind: 'changed_elsewhere', current: { value, version: 1 } },
+});
 const PLAN = {
   computedAt: SAVED_AT,
   entries: [{ task: 'purge', dueAt: toEpochMs(SAVED_AT + 3_600_000) }],
@@ -260,6 +265,31 @@ describe('the overrides of the parameters', { timeout: DATABASE_TEST_TIMEOUT_MS 
       value: { changed: true, version: 2 },
     });
     expect(await getParam(db, RETENTION)).toBe(150);
+  });
+
+  it('[CL-IHM-18] [TRV-35] [CL-TRV-16] judges the version of a save before its bounds and the value in force', async () => {
+    await save(RETENTION, 120, 0);
+    await save('players.indicativeMin', 25, 0);
+
+    expect([
+      await save(RETENTION, 366, 0),
+      await save('players.indicativeMin', 31, 0),
+      await save(RETENTION, 120, 0),
+    ]).toStrictEqual([staleAtFirst(120), staleAtFirst(25), staleAtFirst(120)]);
+    expect(await journal()).toHaveLength(2);
+    expect(await history()).toHaveLength(2);
+  });
+
+  it('[CL-IHM-18] [TRV-35] [CL-TRV-16] judges the version of a reset before the bound of its default', async () => {
+    await save('players.maxActive', 60, 0);
+    await save('players.indicativeMin', 50, 0);
+
+    expect(
+      await db.transaction(async (tx) =>
+        resetParam(tx, { key: 'players.maxActive', expectedVersion: 0 }),
+      ),
+    ).toStrictEqual(staleAtFirst(60));
+    expect(await getParam(db, 'players.maxActive')).toBe(60);
   });
 
   it('[TRV-35] changes nothing for a value equal to the one in force', async () => {
