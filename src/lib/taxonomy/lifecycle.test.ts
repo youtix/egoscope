@@ -125,7 +125,11 @@ describe('the rejection of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
   const reject = async (comment?: string, expectedVersion = 1) =>
     db.transaction(async (tx) =>
-      tested.reject(tx, TYPE, { reason: 'not_datable', comment, expectedVersion }),
+      tested.reject(tx, TYPE, {
+        reason: 'not_datable',
+        ...(comment !== undefined && { comment }),
+        expectedVersion,
+      }),
     );
   const reopen = async (expectedVersion = 1) =>
     db.transaction(async (tx) => tested.reopen(tx, TYPE, { expectedVersion }));

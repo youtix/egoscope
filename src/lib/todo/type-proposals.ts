@@ -30,7 +30,7 @@ export async function typeProposalItems(db: Reader): Promise<readonly TypePropos
   const proposed = groups
     .filter((group) => group.status === 'proposed')
     .flatMap((group) => group.types)
-    .map((type) => ({
+    .map((type): TypeProposalTodoItem => ({
       ref: { kind: 'type_sheet', id: type.id },
       name: type.name,
       origin: type.origin,
