@@ -3,6 +3,7 @@ import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
 import { EventBlock } from './event-block';
+import { HistoricalBlock } from './historical-block';
 import { zoneStatement } from './zone-statement';
 
 import type { ReactNode } from 'react';
@@ -22,6 +23,7 @@ export default async function EventPage({
       <EventBlock eventId={eventId} />
 
       {/* --- Slot: historical-block.tsx, which the backtest-import area adds --- */}
+      <HistoricalBlock eventId={eventId} />
 
       {/* --- Slot: detected-block.tsx (Lot 2), which the collection-detection area adds --- */}
     </div>

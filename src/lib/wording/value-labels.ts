@@ -5,6 +5,7 @@
 // here. A set joins this table when a screen first shows it, in the pull request of that
 // screen, as a fixed sentence joins its `sentences/` file: the table does not hold all
 // the sets of section 4.1 at once.
+import { IMPORT_VALUE_LABELS } from './import-value-labels';
 import { labelReader } from './states';
 
 import type { FillArgs } from './template';
@@ -192,6 +193,9 @@ export const VALUE_LABELS = {
     ['entry', 'Entered the counts'],
     ['measured_game_change', 'Measured game changed'],
   ],
+
+  // --- Research-result import and historical events (import-value-labels.ts) ---------
+  ...IMPORT_VALUE_LABELS,
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */

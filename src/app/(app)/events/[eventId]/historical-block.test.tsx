@@ -1,0 +1,392 @@
+import { render, screen, within } from '@testing-library/react';
+import axe from 'axe-core';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { requireSession } from '@/lib/auth';
+import { createTestDatabase, eventImportWarnings, events, tallyExits } from '@/lib/db';
+import { getEvent } from '@/lib/events';
+import { getType } from '@/lib/taxonomy';
+import {
+  birthdayOnNextGameDay,
+  DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
+  insertEventSource,
+  insertEventType,
+  insertHistoricalEvent,
+  insertImport,
+  insertPlayer,
+  insertRequest,
+} from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { HistoricalBlock } from './historical-block';
+import { deleteHistoricalEvent } from './historical-block-actions';
+
+import type { DeletionState } from './historical-block-actions';
+import type { Database, getDb } from '@/lib/db';
+
+// The database that `getDb()` gives the block and the action, and what `redirect()` throws
+// in these tests: the address it sends the device to.
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<typeof getDb>(),
+  Redirected: class Redirected extends Error {
+    readonly to: string;
+
+    constructor(to: string) {
+      super(`Redirected to ${to}`);
+      this.to = to;
+    }
+  },
+}));
+
+vi.mock(import('@/lib/db'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getDb: harness.getDb,
+}));
+vi.mock(import('next/navigation'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  redirect: (to: string) => {
+    throw new harness.Redirected(to);
+  },
+}));
+vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+vi.mock(import('@/lib/taxonomy'), async (importOriginal) => {
+  const taxonomy = await importOriginal();
+  return { ...taxonomy, getType: vi.fn(taxonomy.getType) };
+});
+
+// The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
+const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+const AT = toEpochMs(Date.UTC(2026, 10, 26, 9));
+const IDLE: DeletionState = { status: 'idle' };
+const NOTE = 'The day of the first report could not be checked.';
+const OPEN_SESSION = {
+  ok: true,
+  value: { id: 4, device: 'Phone', openedAt: AT, passwordStatus: 'chosen' },
+} as const;
+
+/** A database of the test's own, which the block and the action reach through `getDb()`, and an open session. */
+async function servedDatabase(): Promise<Database> {
+  onTestFinished(installFakeClock(fixedClock(AT)));
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  harness.getDb.mockResolvedValue({ ok: true, db: database.db });
+  vi.mocked(requireSession).mockResolvedValue(OPEN_SESSION);
+  return database.db;
+}
+
+/**
+ * A historical media storm of the first invented player, brought by his first import, with
+ * an unverified note and a source; a second import added a second source.
+ */
+async function historicalEvent(db: Database) {
+  const player = await insertPlayer(db);
+  await insertEventType(db);
+  const origin = await insertImport(db, {
+    request: await insertRequest(db, { playerId: player.id }),
+  });
+  const event = await insertHistoricalEvent(db, {
+    playerId: player.id,
+    originImportId: origin.id,
+    overrides: { researchConfidence: 'medium', unverifiedNote: NOTE, precedence: 'uncertain' },
+  });
+  await insertEventSource(db, {
+    playerEventId: event.id,
+    overrides: { addedByImportId: origin.id, spotCheckVerdict: 'inconsistent' },
+  });
+  return { player, origin, event };
+}
+
+/** The block of the event `eventId`, rendered. */
+async function shown(eventId: number | string) {
+  return render(await HistoricalBlock({ eventId: String(eventId) }));
+}
+
+/** A submission of the deletion form. */
+function form(reason: string, detail = ''): FormData {
+  const data = new FormData();
+  data.set('reason', reason);
+  data.set('detail', detail);
+  return data;
+}
+
+/** The answer of the action to a deletion of `eventId` at `expectedVersion`. */
+async function deletion(eventId: number, expectedVersion: number, data: FormData) {
+  return deleteHistoricalEvent({ eventId, expectedVersion }, IDLE, data);
+}
+
+describe('HistoricalBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[IMP-19] [IMP-31] [IMP-17] [IMP-23] shows what the imports traced of a historical event, its warnings with their labels, and its deletion', async () => {
+    const db = await servedDatabase();
+    const { player, origin, event } = await historicalEvent(db);
+    const added = await insertImport(db, {
+      request: await insertRequest(db, { playerId: player.id }),
+    });
+    await insertEventSource(db, {
+      playerEventId: event.id,
+      overrides: {
+        position: 2,
+        url: 'https://news.example.com/second-report',
+        cleanedUrl: 'https://news.example.com/second-report',
+        addedByImportId: added.id,
+        linkStatus: 'not_found',
+      },
+    });
+    await db.insert(eventImportWarnings).values([
+      { playerEventId: event.id, importId: origin.id, kind: 'attached_to_surviving_type' },
+      {
+        playerEventId: event.id,
+        importId: origin.id,
+        kind: 'text_too_long_ignored',
+        field: 'unverified_note',
+      },
+    ]);
+
+    const { container } = await shown(event.id);
+    const block = within(container);
+    const values = block.getAllByRole('definition');
+    const facts = within(block)
+      .getAllByRole('term')
+      .map((term, index) => [term.firstChild?.textContent, values[index]?.textContent]);
+
+    expect(facts).toStrictEqual([
+      ['Research confidence', 'Medium'],
+      ['Not verified', NOTE],
+      ['Precedence', 'Uncertain'],
+      [
+        'Import warnings',
+        'Attached to the surviving type Media stormUnverified note too long, ignored',
+      ],
+      ['Origin import', `Import no. ${String(origin.sequenceNumber)}`],
+      ['Imports that added sources', `Import no. ${String(added.sequenceNumber)}`],
+      ['Link check', 'Source 2: Not found'],
+      ['Spot check', 'Source 1: Inconsistent'],
+    ]);
+    expect(getType).toHaveBeenCalledExactlyOnceWith(db, event.eventTypeId);
+  });
+
+  it('[CA-IMP-20] [DSN-26] titles the block, offers the deletion and leaves withdrawal to the event page', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+
+    const { container } = await shown(event.id);
+    const block = within(container);
+
+    expect(block.getByRole('heading', { level: 2 })).toHaveTextContent('Import details');
+    expect(block.getByRole('radiogroup', { name: 'Reason' })).toBeInTheDocument();
+    expect(block.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    expect(block.queryByRole('link', { name: /withdraw|correct/iu })).not.toBeInTheDocument();
+
+    const results = await axe.run(container, WCAG_22_AA);
+
+    expect(results.violations).toStrictEqual([]);
+  });
+
+  it('reads the type of the event only when a warning names it', async () => {
+    const db = await servedDatabase();
+    const { origin, event } = await historicalEvent(db);
+
+    await shown(event.id);
+
+    expect(screen.getAllByRole('term').map((term) => term.firstChild?.textContent)).toStrictEqual([
+      'Research confidence',
+      'Not verified',
+      'Precedence',
+      'Origin import',
+      'Spot check',
+    ]);
+    expect(screen.getByText(`Import no. ${String(origin.sequenceNumber)}`)).toBeInTheDocument();
+    expect(getType).not.toHaveBeenCalled();
+  });
+
+  it('[DSN-26] [IHM-67] renders nothing for a calendar-derived or a detected event', async () => {
+    const db = await servedDatabase();
+    const calendar = await birthdayOnNextGameDay(db);
+    await insertEventType(db);
+    const detected = await insertDetectedEvent(db, { playerId: calendar.player.id });
+
+    for (const id of [calendar.event.id, detected.id]) {
+      const { container, unmount } = await shown(id);
+
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+  });
+
+  it('[CL-DSN-05] renders nothing for an identifier that names no event, and leaves the answer to the event block', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+
+    for (const id of [String(event.id + 1), 'storm', '0', '2147483648']) {
+      const { container, unmount } = await shown(id);
+
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+  });
+
+  it('renders nothing when the database is not configured', async () => {
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+
+    const { container } = await shown(1);
+
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CA-IMP-20] [IMP-33] deletes the event for the chosen reason, with the precision of Other, then leads to the player page', async () => {
+    const db = await servedDatabase();
+    const { player, event } = await historicalEvent(db);
+
+    await expect(
+      deletion(event.id, event.rowVersion, form('other', ' Reported twice by one outlet ')),
+    ).rejects.toStrictEqual(new harness.Redirected(`/players/${player.id}`));
+
+    expect(requireSession).toHaveBeenCalledExactlyOnceWith(`/events/${String(event.id)}`);
+    await expect(getEvent(db, event.id)).resolves.toBeNull();
+    expect(
+      await db
+        .select({ reason: tallyExits.deletionReason, detail: tallyExits.deletionDetail })
+        .from(tallyExits)
+        .where(eq(tallyExits.playerId, player.id)),
+    ).toStrictEqual([{ reason: 'other', detail: 'Reported twice by one outlet' }]);
+  });
+
+  it('[TRV-58] [IHM-10] sends a device without a session to the login page and deletes nothing', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+    const login = `/log-in?next=%2Fevents%2F${String(event.id)}`;
+    vi.mocked(requireSession).mockResolvedValue({
+      ok: false,
+      error: { kind: 'log-in', redirect: login, ended: null },
+    });
+
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toStrictEqual(
+      new harness.Redirected(login),
+    );
+    await expect(getEvent(db, event.id)).resolves.not.toBeNull();
+  });
+
+  it('[IMP-33] says that the server cannot delete now when the session or the database cannot be read', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+    const unavailable = {
+      status: 'failed',
+      message: 'The event cannot be deleted right now: try again in a few minutes.',
+      fieldErrors: {},
+    };
+    vi.mocked(requireSession).mockResolvedValueOnce({
+      ok: false,
+      error: { kind: 'database-not-configured' },
+    });
+
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).resolves.toStrictEqual(
+      unavailable,
+    );
+
+    harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
+
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).resolves.toStrictEqual(
+      unavailable,
+    );
+    await expect(getEvent(db, event.id)).resolves.not.toBeNull();
+  });
+
+  it('[CA-IMP-20] [IMP-33] refuses a deletion without a reason of the closed list, on the reason field', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+    const message = 'Choose a reason for the deletion from the list.';
+    const refused = { status: 'failed', message, fieldErrors: { reason: [message] } };
+
+    await expect(deletion(event.id, event.rowVersion, new FormData())).resolves.toStrictEqual(
+      refused,
+    );
+    await expect(
+      deletion(event.id, event.rowVersion, form('the game went badly')),
+    ).resolves.toStrictEqual(refused);
+    await expect(getEvent(db, event.id)).resolves.not.toBeNull();
+  });
+
+  it('[CA-IMP-20] [IMP-33] [DSN-20] [DSN-21] refuses Other without a precision, or with one that breaks the wording rules, on the precision field', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+    const missing = 'Write a short precision: the reason Other requires one.';
+    const quoted = 'The precision contains a quotation mark ("): remove it.';
+    const tooLong = 'The precision has 201 characters, more than the maximum of 200: shorten it.';
+
+    await expect(deletion(event.id, event.rowVersion, form('other', '  '))).resolves.toStrictEqual({
+      status: 'failed',
+      message: missing,
+      fieldErrors: { detail: [missing] },
+    });
+    await expect(
+      deletion(event.id, event.rowVersion, form('other', 'He said "enough"')),
+    ).resolves.toStrictEqual({
+      status: 'failed',
+      message: quoted,
+      fieldErrors: { detail: [quoted] },
+    });
+    // One character over the maximum of `events.maxDescriptionLength`, 200 by default.
+    const long = 'The player stopped answering the press. '.repeat(5).trim().padEnd(201, '.');
+
+    await expect(deletion(event.id, event.rowVersion, form('other', long))).resolves.toStrictEqual({
+      status: 'failed',
+      message: tooLong,
+      fieldErrors: { detail: [tooLong] },
+    });
+    await expect(getEvent(db, event.id)).resolves.not.toBeNull();
+  });
+
+  it('[IMP-33] refuses an event that no longer exists, or that the form never named', async () => {
+    await servedDatabase();
+    const gone = {
+      status: 'failed',
+      message:
+        "This event no longer exists: it was deleted or withdrawn elsewhere. Open the player's page to see his events.",
+      fieldErrors: {},
+    };
+
+    await expect(deletion(999, 1, form('duplicate'))).resolves.toStrictEqual(gone);
+    await expect(deletion(0, 1, form('duplicate'))).resolves.toStrictEqual(gone);
+    expect(requireSession).toHaveBeenCalledOnce();
+  });
+
+  it('[IMP-33] refuses a calendar-derived event, which only a withdrawal removes', async () => {
+    const db = await servedDatabase();
+    const { event } = await birthdayOnNextGameDay(db);
+
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).resolves.toStrictEqual({
+      status: 'failed',
+      message:
+        'Only an event that an import brought can be deleted here: open the event page again to see what it offers.',
+      fieldErrors: {},
+    });
+    await expect(getEvent(db, event.id)).resolves.not.toBeNull();
+  });
+
+  it('[CL-IHM-18] refuses a version the page no longer shows, with the event as it now stands', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+    await db
+      .update(events)
+      .set({ researchConfidence: 'low', rowVersion: event.rowVersion + 1 })
+      .where(eq(events.id, event.id));
+
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).resolves.toStrictEqual({
+      status: 'changed_elsewhere',
+      message:
+        'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
+      current: {
+        version: event.rowVersion + 1,
+        facts: [
+          ['Description', event.description],
+          ['Research confidence', 'Low'],
+          ['Precedence', 'Uncertain'],
+        ],
+      },
+    });
+    await expect(getEvent(db, event.id)).resolves.not.toBeNull();
+  });
+});
