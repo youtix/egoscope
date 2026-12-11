@@ -1,6 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, sensitivityProfiles } from '@/lib/db';
 import { setUiSetting } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -111,7 +112,7 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         id: 'withdrawn-one',
         name: 'Withdrawn',
         status: 'withdrawn',
-        withdrawalReasonKind: 'owner',
+        withdrawalReasonKind: 'entered',
         withdrawalReason: 'Out of scope.',
       });
 
@@ -158,16 +159,19 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
-    it('[IHM-53] opens the page of the player added first, passing over a withdrawn one and the order of the identifiers', async () => {
+    it('[IHM-53] opens the page of the player added first, passing over a withdrawn one and the order of writing', async () => {
       const db = await database();
       await insertEventType(db);
-      await insertPlayer(db, { source: 'p01', overrides: { status: 'withdrawn' } });
-      await insertPlayer(db, { source: 'p03', overrides: { addedAt: LATER_ADDED } });
-      await insertPlayer(db, { source: 'p02', overrides: { addedAt: FIRST_ADDED } });
+      await insertPlayer(db, {
+        source: 'p01',
+        overrides: { status: 'withdrawn', addedAt: new Date(Date.UTC(2026, 8, 1)) },
+      });
+      await insertPlayer(db, { source: 'p02', overrides: { addedAt: LATER_ADDED } });
+      await insertPlayer(db, { source: 'p03', overrides: { addedAt: FIRST_ADDED } });
 
       expect(await accessOf(db, 'request-backtest')).toStrictEqual({
         kind: 'open',
-        href: `/players/${SECOND_PLAYER}`,
+        href: `/players/${leaguePlayerId('p03')}`,
       });
     });
 
@@ -354,13 +358,18 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
-    it('[IHM-53] opens the profile that was written first', async () => {
+    it('[IHM-53] opens the profile that was written first, whatever the order of the storage', async () => {
       const db = await database();
       await insertEventType(db);
       await insertEventType(db, { id: 'second-type', name: 'Second type' });
       await insertPlayer(db);
-      await insertProfile(db, { playerId: FIRST_PLAYER, eventTypeId: 'second-type' });
+      const first = await insertProfile(db, { playerId: FIRST_PLAYER, eventTypeId: 'second-type' });
       await insertProfile(db, { playerId: FIRST_PLAYER, eventTypeId: MEDIA_STORM });
+      // A recalculation rewrites a row, which moves it after the other in the table's storage.
+      await db
+        .update(sensitivityProfiles)
+        .set({ computedAt: new Date(Date.UTC(2026, 10, 5)) })
+        .where(eq(sensitivityProfiles.id, first.id));
 
       expect(await accessOf(db, 'view-profile')).toStrictEqual({
         kind: 'open',

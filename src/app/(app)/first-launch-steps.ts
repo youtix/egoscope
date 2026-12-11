@@ -43,7 +43,7 @@ async function firstPlayerId(db: Database): Promise<string | undefined> {
     .select({ id: followedPlayers.id })
     .from(followedPlayers)
     .where(ne(followedPlayers.status, 'withdrawn'))
-    .orderBy(asc(followedPlayers.addedAt), asc(followedPlayers.id))
+    .orderBy(asc(followedPlayers.addedAt))
     .limit(1);
   return player?.id;
 }
@@ -62,7 +62,7 @@ async function hasResearchType(db: Database): Promise<boolean> {
 }
 
 /**
- * The request still to do, one whose prompt was copied first, and the first imported
+ * The request still to do, one whose prompt was copied preferred, and an imported
  * request, each with its identifier (IHM-53).
  */
 async function requestsOfGuide(db: Database) {
@@ -70,13 +70,12 @@ async function requestsOfGuide(db: Database) {
     .select({ id: backtestRequests.id, copied: isNotNull(backtestRequests.lastCopiedAt) })
     .from(backtestRequests)
     .where(eq(backtestRequests.status, 'to_do'))
-    .orderBy(sql`${backtestRequests.lastCopiedAt} IS NULL`, asc(backtestRequests.id))
+    .orderBy(sql`${backtestRequests.lastCopiedAt} IS NULL`)
     .limit(1);
   const [imported] = await db
     .select({ id: backtestRequests.id })
     .from(backtestRequests)
     .where(eq(backtestRequests.status, 'imported'))
-    .orderBy(asc(backtestRequests.id))
     .limit(1);
   return { toDo, imported };
 }
