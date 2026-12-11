@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
 import { seedCandidateTypes } from '@/lib/taxonomy';
-import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
+  insertPlayer,
+  setOwnerParam,
+} from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { todoCount, todoList } from './todo-list';
@@ -23,6 +28,9 @@ describe('the proposed types of the to-do list', { timeout: DATABASE_TEST_TIMEOU
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
+    // One active player and no indicative minimum: the players section stays empty.
+    await insertPlayer(db);
+    await setOwnerParam(db, 'players.indicativeMin', 0);
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
 

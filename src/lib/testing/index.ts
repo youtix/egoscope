@@ -51,6 +51,7 @@ export type { InstanceKey, InstanceScenario, JsonValue } from './instance-scenar
 // factories/players.ts
 export { insertPlayer, insertUnmappedPlayer, leaguePlayerId } from './factories/players';
 export type { LeaguePlayer, PlayerFactoryOptions, PlayerRow } from './factories/players';
+export { setOwnerParam } from './factories/params';
 
 // factories/taxonomy.ts
 export { BIRTHDAY, insertCalendarType, insertEventType, MEDIA_STORM } from './factories/taxonomy';
