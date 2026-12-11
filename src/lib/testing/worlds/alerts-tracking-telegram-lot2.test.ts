@@ -452,7 +452,7 @@ describe(
           .from(telegramLinkCodes),
       ).resolves.toStrictEqual([
         {
-          code: createHash('sha256').update(LINK_CODE).digest(),
+          code: new Uint8Array(createHash('sha256').update(LINK_CODE).digest()),
           createdAt: new Date(AT + HOUR_MS),
           expiresAt: new Date(renewed),
           usedAt: null,
