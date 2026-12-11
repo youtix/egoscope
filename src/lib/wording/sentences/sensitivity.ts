@@ -141,5 +141,35 @@ export const sensitivitySentences = {
   formerTeamBasis: 'His last game for {location} {name}: {date}',
   formerTeamBasisUnnamed: 'His last game for his former team: {date}',
 
+  // The profile detail (IHM-24, IHM-48, IHM-51, SEN-20, SEN-26, SEN-27, SEN-33, SEN-39,
+  // SEN-43, SEN-46, CL-SEN-13, CL-SEN-15): the labels of its tally and of the events that
+  // left it; the valid cases above and below zero; its dispersion, expected noise and a
+  // figure that the cases do not define, written as a dash; the reasons of a lower
+  // confidence; each case without which a fragile verdict no longer holds, by its number;
+  // its checks; the case threshold its calculation applied and the dates of its last
+  // calculation and of the last parameter change; and the warning of a profile whose every
+  // case is excluded for unusual stakes
+  tally: 'Tally',
+  tallyEvents: 'Events',
+  tallyCases: 'Cases',
+  groupedEvents: 'Grouped events',
+  validCases: 'Valid cases',
+  leftTheTally: 'Left the tally',
+  aboveZero: 'Above zero',
+  belowZero: 'Below zero',
+  lowConfidenceCases: 'Cases on low-confidence events',
+  dispersion: 'Dispersion',
+  expectedNoise: 'Expected noise',
+  undefinedFigure: '—',
+  whyLower: 'Why lower',
+  verdictHoldsWithoutCase: 'The verdict no longer holds without case {case}.',
+  checks: 'Checks',
+  includingExcludedCases: 'Including excluded cases',
+  dependsOnManualExclusions: 'Verdict depends on manual exclusions',
+  caseThreshold: 'Case threshold',
+  lastCalculation: 'Last calculation',
+  lastParameterChange: 'Last parameter change',
+  allExcludedForUnusualStakes: 'all cases are excluded for unusual stakes',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

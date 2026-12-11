@@ -1,14 +1,18 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { get, requestsOfPlayer } from '@/lib/backtests';
 import { noQueryDatabase } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
-import { plannedEnds } from './planned-ends';
+import { coverageWarning, plannedEnds } from './coverage-warnings';
+import { requestsOfPlayer } from './queries';
+import { get } from './request-detail';
 
-import type { PlayerRequest, RequestDetail } from '@/lib/backtests';
+import type { TypeCoverageEntry } from './coverage';
+import type { PlayerRequest } from './queries';
+import type { RequestDetail } from './request-detail';
 
-vi.mock(import('@/lib/backtests'), () => ({ get: vi.fn(), requestsOfPlayer: vi.fn() }));
+vi.mock(import('./queries'), () => ({ requestsOfPlayer: vi.fn() }));
+vi.mock(import('./request-detail'), () => ({ get: vi.fn() }));
 
 // The connection that the reads go through, which no query reaches since they are mocked.
 const { db: DB } = noQueryDatabase();
@@ -88,6 +92,102 @@ async function endsOf(requests: readonly RequestDetail[], vanished: readonly Req
   vi.mocked(get).mockImplementation(async (_db, id) => details.get(id) ?? none);
   return [...(await plannedEnds(DB, PLAYER_ID))];
 }
+
+// The import that covered the types, Wednesday 18 November 2026.
+const IMPORTED_AT = toEpochMs(Date.UTC(2026, 10, 18, 23, 30));
+
+/** A covered period of an import, both days included. */
+function periodOf(startOn: string, endOn: string) {
+  return {
+    startOn: toIsoDate(startOn),
+    endOn: toIsoDate(endOn),
+    sheetVersionNumber: 1,
+    origin: 'import',
+    importId: 1,
+    recordedAt: IMPORTED_AT,
+  } satisfies TypeCoverageEntry['coveredPeriods'][number];
+}
+
+/** The player's coverage of a research type, complete up to 18 November 2026 unless told otherwise. */
+function coveredOf(more: Partial<TypeCoverageEntry> = {}): TypeCoverageEntry {
+  return {
+    eventTypeId: 'trade-rumor',
+    name: 'Trade rumor',
+    coveredPeriods: [periodOf('2019-10-23', '2022-06-30'), periodOf('2022-07-01', '2026-11-18')],
+    isIncluded: true,
+    isCoveredUnderEarlierVersion: false,
+    firstUncoveredOn: toIsoDate('2026-11-19'),
+    ...more,
+  };
+}
+
+const NOT_COVERED = coveredOf({ coveredPeriods: [], isIncluded: false, firstUncoveredOn: null });
+
+describe('coverageWarning', () => {
+  it('[SEN-46] [TAX-24] warns of a type not covered by the backtest and of an incomplete coverage, never of a complete one', () => {
+    const hole = [periodOf('2019-10-23', '2021-06-30'), periodOf('2022-07-01', '2026-11-18')];
+    // Its last day was researched under a sheet version older than the broadening.
+    const late = [periodOf('2019-10-23', '2026-11-17'), periodOf('2026-11-18', '2026-11-18')];
+    const entries = [
+      coveredOf(),
+      coveredOf({ coveredPeriods: hole, firstUncoveredOn: toIsoDate('2021-07-01') }),
+      coveredOf({ isCoveredUnderEarlierVersion: true, firstUncoveredOn: null }),
+      coveredOf({ coveredPeriods: late, firstUncoveredOn: toIsoDate('2026-11-18') }),
+      coveredOf({ firstUncoveredOn: null }),
+      NOT_COVERED,
+    ];
+
+    expect(entries.map((entry) => coverageWarning(entry, undefined))).toStrictEqual([
+      null,
+      'incomplete_profile',
+      'incomplete_profile',
+      'incomplete_profile',
+      null,
+      'type_not_covered',
+    ]);
+  });
+
+  it('[SEN-46] [BKT-06] warns of an incomplete profile when the coverage stops before the last day that an import planned: a cut answer, a type left out', () => {
+    // The answer to the request of 11 November 2026 stopped at the end of the 2024-25 season (H-BKT-12).
+    const cut = coveredOf({
+      coveredPeriods: [periodOf('2019-10-23', '2025-06-30')],
+      firstUncoveredOn: toIsoDate('2025-07-01'),
+    });
+    // A supplement planned the type from 2022-07-01 to 11 November 2026, and its import left it out.
+    const leftOut = coveredOf({
+      coveredPeriods: [periodOf('2019-10-23', '2022-06-30')],
+      firstUncoveredOn: toIsoDate('2022-07-01'),
+    });
+
+    expect([
+      coverageWarning(cut, '2026-11-11'),
+      coverageWarning(leftOut, '2026-11-11'),
+      coverageWarning(cut, '2025-07-01'),
+      // Planned up to the last day it covers, or planned by no import: complete.
+      coverageWarning(cut, '2025-06-30'),
+      coverageWarning(cut, undefined),
+      // Complete up to the planned end: the days gone by since are no gap (BKT-09).
+      coverageWarning(coveredOf(), '2026-11-18'),
+      // A type that no import covered is not covered, whatever was planned.
+      coverageWarning(NOT_COVERED, '2026-11-11'),
+    ]).toStrictEqual([
+      'incomplete_profile',
+      'incomplete_profile',
+      'incomplete_profile',
+      null,
+      null,
+      null,
+      'type_not_covered',
+    ]);
+  });
+
+  it('[CL-JOU-23] [CL-SEN-03] never warns of a type that the coverage never lists, a calendar-derived one, whatever was planned', () => {
+    expect([
+      coverageWarning(undefined, undefined),
+      coverageWarning(undefined, '2026-11-11'),
+    ]).toStrictEqual([null, null]);
+  });
+});
 
 describe('plannedEnds', () => {
   it('[BKT-06] [CL-BKT-07] gives each type of the imported requests the last day they planned it to, the latest of several, a reduced type too', async () => {

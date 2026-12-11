@@ -127,6 +127,24 @@ describe('value labels', () => {
     ).toStrictEqual(['Scoping', 'Exploration', 'Detection']);
   });
 
+  it('[SEN-33] [SEN-25] [SEN-46] labels the exits of a tally, the reasons a profile confidence steps down and the coverage warnings of a profile', () => {
+    expect([
+      valueLabel('TallyExitReason', 'replaced_at_import'),
+      valueLabel('TallyExitReason', 'no_longer_derived'),
+      valueLabel('ConfidenceStepDownReason', 'high_dispersion'),
+      valueLabel('ConfidenceStepDownReason', 'fragile_verdict'),
+      valueLabel('CoverageWarningKind', 'type_not_covered'),
+      valueLabel('CoverageWarningKind', 'incomplete_profile'),
+    ]).toStrictEqual([
+      'Replaced at import',
+      'No longer derived from the calendar',
+      'Cases disagree',
+      'Fragile verdict',
+      'Type not covered by the backtest',
+      'Incomplete profile',
+    ]);
+  });
+
   it('[VUE-08] gives every value that glossary section 4.1 shows in each of its sets its UI label, and no other value one', () => {
     expect(setsOutOfStep(VALUE_LABELS, GLOSSARY_TEXT)).toStrictEqual([]);
   });

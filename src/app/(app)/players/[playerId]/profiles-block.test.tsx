@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
-import { coverage } from '@/lib/backtests';
+import { coverage, plannedEnds } from '@/lib/backtests';
 import { remainingRefusalSum } from '@/lib/imports';
 import { getParam } from '@/lib/params';
 import { getProfile, listProfiles } from '@/lib/sensitivity';
@@ -10,7 +10,6 @@ import { validatedSheets } from '@/lib/taxonomy';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 import { assertNoBettingWords } from '@/lib/wording';
 
-import { plannedEnds } from './planned-ends';
 import { ProfilesBlock } from './profiles-block';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
@@ -26,8 +25,8 @@ import type { CalendarDerivation, ValidatedSheet } from '@/lib/taxonomy';
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
 vi.mock(import('@/lib/sensitivity'), () => ({ getProfile: vi.fn(), listProfiles: vi.fn() }));
-vi.mock(import('@/lib/backtests'), () => ({ coverage: vi.fn() }));
-vi.mock(import('./planned-ends'), () => ({ plannedEnds: vi.fn() }));
+const backtests = vi.hoisted(() => ({ coverage: vi.fn(), plannedEnds: vi.fn() }));
+vi.mock(import('@/lib/backtests'), async (original) => ({ ...(await original()), ...backtests }));
 vi.mock(import('@/lib/imports'), () => ({ remainingRefusalSum: vi.fn() }));
 vi.mock(import('@/lib/taxonomy'), () => ({ validatedSheets: vi.fn() }));
 vi.mock(import('@/lib/params'), () => ({ getParam: vi.fn() }));
