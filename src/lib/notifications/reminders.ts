@@ -36,9 +36,8 @@ const NEVER_NOTIFIED: ReadonlySet<IncidentKind> = new Set<
   Exclude<IncidentKind, NotifiedIncidentKind | 'export_reminder'>
 >(['feed_too_short', 'quota_warning', 'database_volume_warning', 'telegram_link_broken']);
 const NOTIFIED_KINDS = INCIDENT_KINDS.filter((kind) => !NEVER_NOTIFIED.has(kind));
-/** Whether the incidents of `kind` follow the cycle of TEL-15. */
-const isCycleKind = (kind: IncidentKind): boolean =>
-  kind !== 'export_reminder' && !NEVER_NOTIFIED.has(kind);
+/** Whether the notified incidents of `kind` follow the cycle of TEL-15. */
+const isCycleKind = (kind: IncidentKind): boolean => kind !== 'export_reminder';
 // The statuses of a message still waiting to leave (domain model §2.2).
 const PENDING_STATUSES: ReadonlySet<NotificationMessageRow['status']> = new Set([
   'to_send',
@@ -299,21 +298,24 @@ function pendingEnds(cycle: Cycle, facts: readonly FactRow[]): readonly number[]
 }
 
 /**
- * The end message that the closing of `row` gives (TEL-15, CL-TEL-08): when the start of its
- * cycle was sent and no incident of its subject opened again within the window, due once it
- * has stayed closed `notifications.incidentRecurrenceGraceHours`, the sub-option
- * `notifications.incidentEnd` being on.
+ * The end message that the closing of `row`, recorded at `closedAt`, gives (TEL-15,
+ * CL-TEL-08): when the start of its cycle was sent and no incident of its subject opened again
+ * within the window, due once it has stayed closed `notifications.incidentRecurrenceGraceHours`,
+ * the sub-option `notifications.incidentEnd` being on.
  */
-function endMessage(row: IncidentRow, cycle: Cycle, { read, params }: Context): readonly Planned[] {
+function endMessage(
+  { row, closedAt }: Readonly<{ row: IncidentRow; closedAt: EpochMs }>,
+  cycle: Cycle,
+  { read, params }: Context,
+): readonly Planned[] {
   if (
-    row.closedAt === null ||
     cycle.members.at(-1) !== row ||
     !wasStartSent(read.facts, cycle.first) ||
     !params.get('notifications.incidentEnd')
   ) {
     return [];
   }
-  const dueAt = toEpochMs(row.closedAt.getTime() + read.graceMs);
+  const dueAt = toEpochMs(closedAt + read.graceMs);
   const facts = [{ incidentId: row.id }];
   return [{ group: null, message: { ...ABOUT_NOTHING, kind: 'incident_end', facts, dueAt } }];
 }
@@ -348,7 +350,8 @@ function messagesOf(
     return { planned: [openingMessage(fact, row, cycle)], moot: [] };
   }
   const isClosing = isOn && fact.kind === 'incident_closed' && cycle !== undefined;
-  return { planned: isClosing ? endMessage(row, cycle, context) : [], moot: [] };
+  const closing = { row, closedAt: fact.createdAt };
+  return { planned: isClosing ? endMessage(closing, cycle, context) : [], moot: [] };
 }
 
 /** The starts of one kind and one pass as one message, one fact each, in their order (TEL-15). */
