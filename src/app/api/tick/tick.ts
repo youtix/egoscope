@@ -33,6 +33,7 @@ export async function continueTick(caller: string, at: EpochMs): Promise<void> {
     logger.warn('The tick records are unknown: the tick goes on as not a duplicate.', {
       cache: recorded.error.kind,
     });
+    return;
   }
   const tasks = registry();
   const decision = await decide(tasks, at);

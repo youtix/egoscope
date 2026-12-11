@@ -224,7 +224,7 @@ function taskOf(
   handlers: TaskHandlers,
 ): ScheduledTask | null {
   const schedules = schedulesOf(description, handlers.nextDueAt);
-  if (schedules === null || handlers.run === notYetImplemented) {
+  if (schedules === null || (key === 'link-check' && handlers.run === notYetImplemented)) {
     return null;
   }
   const task: ScheduledTask = { key, schedules, run: handlers.run };

@@ -37,7 +37,7 @@ async function registerCheck(): Promise<void> {
   }
   const database = await getDb();
   if (database.ok) {
-    after(async () => checkAfterAnswer(database.db));
+    after(checkAfterAnswer(database.db));
   }
 }
 

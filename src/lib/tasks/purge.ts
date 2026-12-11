@@ -81,7 +81,7 @@ export async function purge(context: TaskContext): Promise<ChunkOutcome> {
   return context.db.transaction(async (tx): Promise<ChunkOutcome> => {
     const params = await getParams(tx);
     const deleted =
-      progress.deleted +
+      Math.min(progress.deleted, 0) +
       (await step(tx, {
         now: context.now,
         retentionDays: params.get('journal.retentionDays'),
