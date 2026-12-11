@@ -164,6 +164,17 @@ describe('the closed list of journal messages', () => {
     );
   });
 
+  it('[TRV-50] [CL-TRV-04] journals a stored backup with or without a run, in words that a failed rotation keeps true', () => {
+    expect([textOf('backup_stored', LIVE), textOf('backup_stored', ERASED)]).toStrictEqual([
+      'A backup of all the data was stored, encrypted, in the backup storage. The rotation then deletes the backups beyond the number kept; a deletion that fails opens the incident "Backup failed". What to do: nothing.',
+      'A backup of all the data was stored, encrypted, in the backup storage. The rotation then deletes the backups beyond the number kept; a deletion that fails opens the incident "Backup failed". What to do: nothing.',
+    ]);
+    expect([messageOf('backup_stored')?.subject, messageOf('backup_stored')?.level]).toStrictEqual([
+      'none',
+      'info',
+    ]);
+  });
+
   it('[CL-TRV-10] writes the withdrawal of an event with no player, type or date', () => {
     expect(textOf('event_withdrawn', LIVE)).toBe(
       'An event was withdrawn. It and every trace of it are erased, and the profiles are recalculated. What to do: nothing.',

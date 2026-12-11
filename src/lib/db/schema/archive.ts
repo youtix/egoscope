@@ -6,8 +6,9 @@ const keptOut = new WeakSet<PgTable>();
 /**
  * Marks a table that backups and full exports leave out, as the export format of
  * the data model lists them (operations.md §5.1): the account, its sessions and
- * login failures, the drafts, and the withdrawal ledger (TRV-51, TRV-52,
- * CL-TRV-05, CL-DSN-08). The schema file wraps the table's definition with it.
+ * login failures, the drafts, the withdrawal ledger and, in Lot 2, the Telegram link
+ * codes (TRV-51, TRV-52, CL-TRV-05, CL-DSN-08; notifications.md §1.8). The schema file
+ * wraps the table's definition with it.
  */
 export function outsideArchive<TTable extends PgTable>(table: TTable): TTable {
   keptOut.add(table);
