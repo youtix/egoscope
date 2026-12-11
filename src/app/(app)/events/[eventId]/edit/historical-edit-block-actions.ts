@@ -22,7 +22,6 @@ import {
   sourceField,
 } from './historical-edit-fields';
 import { refusalMessage } from './historical-edit-messages';
-import { currentVersion } from './historical-edit-queries';
 
 import type { EditState } from './historical-edit-fields';
 import type { Refusal } from './historical-edit-messages';
@@ -167,7 +166,7 @@ type Posted = ReturnType<typeof postedCorrection>;
  * version that the next save carries; otherwise the messages of the refusal.
  */
 async function refusedState(
-  { db, eventId, version }: Target,
+  { db, version }: Target,
   result: Result<Corrected, HistoricalCorrectionRefusal>,
   posted: Posted,
 ): Promise<EditState> {
@@ -177,18 +176,9 @@ async function refusedState(
     changedElsewhere: sentence('interface.changedElsewhereMessage'),
     failed: (refusal) => refusalMessage(refusal, { ...posted, maxSourceLeadDays }),
   });
-  if (state.status !== 'changed_elsewhere') {
-    return { ...state, version };
-  }
-  const current = await currentVersion(db, eventId);
-  return current === null
-    ? failed(sentence('interface.itemNoLongerExists'), version)
-    : {
-        status: 'changed_elsewhere',
-        message: state.message,
-        current: current.facts,
-        version: current.version,
-      };
+  return state.status === 'changed_elsewhere'
+    ? failed(sentence('imports.correctionUnavailable'), version)
+    : { ...state, version };
 }
 
 /**
