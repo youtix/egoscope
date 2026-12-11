@@ -329,7 +329,7 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
     it('[DET-32] leaves unmarked an event dated at the very start of the game', async () => {
       const monday = await gameFrom('2026-11-16');
-      const event = await eventAt(monday.game.scheduledStartAt);
+      const event = await eventAt(toEpochMs(monday.game.scheduledStartAt));
       await attach(event, { at: event.at, hint: '2026-11-16', isReference: true });
       await refresh(event);
       expect(await marksOf(event)).toStrictEqual([]);
