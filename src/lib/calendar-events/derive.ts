@@ -56,7 +56,6 @@ type RequestJob<E> = Readonly<{
   reactions: DerivationReactions<E>;
   request: CalendarDerivationRequestRow;
   frame: ScheduleFrame | null;
-  types: readonly DerivedType[];
 }>;
 
 /** A player whose status keeps the calendar derivation, his row locked, at the run's instant. */
@@ -160,12 +159,12 @@ async function runOf(
 }
 
 /**
- * The writes of each type of `job` whose plan for `player` is ready, none while his run
+ * The writes of each of `job.types` whose plan for `player` is ready, none while his run
  * or the seasons cannot be read.
  */
 async function writesOf<E>(
   tx: Transaction,
-  job: RequestJob<E>,
+  job: RequestJob<E> & Readonly<{ types: readonly DerivedType[] }>,
   player: OpenPlayer,
 ): Promise<Readonly<{ run: PlanRun | null; writes: readonly TypeWrites[] }>> {
   const { frame } = job;
@@ -188,9 +187,12 @@ async function writesOf<E>(
 }
 
 /**
- * Derives an open player in `tx`: each type's plan written, a type waiting when its plan
- * does or refuses a text, and, for a regular run of every type in which no type waited,
- * the instant of the run noted (CL-JOU-05).
+ * Derives an open player in `tx`: the request's types read as they stand now, their rows
+ * locked for share after his, so that a type withdrawn or changed since an earlier player
+ * neither creates nor drops anything nor stamps an old version (CL-TAX-20, CL-TAX-22);
+ * each type's plan written, a type waiting when its plan does or refuses a text, and, for
+ * a regular run of every type in which no type waited, the instant of the run noted
+ * (CL-JOU-05).
  */
 async function deriveOpen<E>(
   tx: Transaction,
@@ -198,7 +200,8 @@ async function deriveOpen<E>(
   player: OpenPlayer,
 ): Promise<Result<PlayerOutcome, E>> {
   const { request } = job;
-  const { run, writes } = await writesOf(tx, job, player);
+  const types = await derivedTypes(tx, request.eventTypeId);
+  const { run, writes } = await writesOf(tx, { ...job, types }, player);
   const playerWrites = {
     playerId: player.id,
     cause: request.cause,
@@ -211,7 +214,7 @@ async function deriveOpen<E>(
     return written;
   }
   const refusedTypes = new Set(written.value.map(({ typeId }) => typeId));
-  const waits = job.types.length - writes.length + refusedTypes.size;
+  const waits = types.length - writes.length + refusedTypes.size;
   if (waits === 0 && request.eventTypeId === null && run?.kind === 'regular') {
     const recorded = await recordDerivationRun(tx, player.id, player.at);
     if (!recorded.ok) {
@@ -239,12 +242,11 @@ async function derivePlayer<E>(
     .for('update');
   const isOpen = row !== undefined && statusGates(row.status).calendarDerivation;
   const outcome = isOpen ? await deriveOpen(tx, job, { ...row, id: playerId, at }) : ok(NOTHING);
-  if (outcome.ok) {
-    await tx
-      .update(calendarDerivationRequests)
-      .set({ progressCursor: playerId })
-      .where(eq(calendarDerivationRequests.id, job.request.id));
-  }
+  // A failure rolls this move back with the rest of his transaction.
+  await tx
+    .update(calendarDerivationRequests)
+    .set({ progressCursor: playerId })
+    .where(eq(calendarDerivationRequests.id, job.request.id));
   return outcome;
 }
 
@@ -274,20 +276,22 @@ async function inTransaction<T, E>(
 
 /**
  * Derives the players of `job.request` left after its cursor, one transaction each, until
- * the deadline: true when every one is done, the request then deleted in a last
- * transaction of its own.
+ * the deadline or the end of the lease taken at `takenAt`, whichever comes first, so that
+ * no other run takes the request while this one still works on it: true when every one is
+ * done, the request then deleted in a last transaction of its own.
  */
 async function runRequest<E>(
   base: Pick<RequestJob<E>, 'ctx' | 'reactions'>,
-  request: CalendarDerivationRequestRow,
+  taken: Readonly<{ request: CalendarDerivationRequestRow; takenAt: EpochMs }>,
   tally: Tally,
 ): Promise<Result<boolean, E>> {
   const { db, deadline } = base.ctx;
-  const types = await derivedTypes(db, request.eventTypeId);
-  const job = { ...base, request, types, frame: await scheduleFrame(db, now()) };
+  const { request } = taken;
+  const until = Math.min(deadline, taken.takenAt + DERIVATION_LEASE_MS);
+  const job = { ...base, request, frame: await scheduleFrame(db, now()) };
   const players = await playersOf(db, request);
   for (const playerId of players) {
-    if (now() >= deadline) {
+    if (now() >= until) {
       return ok(false);
     }
     const outcome = await inTransaction(db, async (tx) => derivePlayer(tx, job, playerId));
@@ -298,6 +302,33 @@ async function runRequest<E>(
   }
   await db.delete(calendarDerivationRequests).where(eq(calendarDerivationRequests.id, request.id));
   return ok(true);
+}
+
+/**
+ * Runs the due requests one after another until none is left or the deadline comes, each
+ * player's outcome added to `tally`: how the call stopped, or the reactions' error.
+ */
+async function runDue<E>(
+  base: Pick<RequestJob<E>, 'ctx' | 'reactions'>,
+  tally: Tally,
+): Promise<Result<DerivationProgress['kind'], E>> {
+  const { db, deadline } = base.ctx;
+  let at = now();
+  while (at < deadline) {
+    const request = await take(db, at);
+    if (request === null) {
+      return ok('done');
+    }
+    const finished = await runRequest(base, { request, takenAt: at }, tally);
+    if (!finished.ok) {
+      return finished;
+    }
+    if (!finished.value) {
+      return ok('more');
+    }
+    at = now();
+  }
+  return ok((await isAnyDue(db, at)) ? 'more' : 'done');
 }
 
 /** The refused texts of a call, by player, type and code, never their text (TRV-44). */
@@ -321,9 +352,8 @@ function logRefusals(tally: Tally): void {
   }
 }
 
-/** The progress of a call that stopped as `kind`, its refused texts logged. */
+/** The progress of a call that stopped as `kind`. */
 function progressOf(kind: DerivationProgress['kind'], tally: Tally): DerivationProgress {
-  logRefusals(tally);
   let waits = 0;
   for (const { outcome } of tally) {
     waits += outcome.waits;
@@ -336,9 +366,10 @@ function progressOf(kind: DerivationProgress['kind'], tally: Tally): DerivationP
  * (CL-TAX-19, CL-SUI-14, CL-SEN-25, CL-TEL-21, CL-JOU-05, ADR 0015, module map sections
  * 1.9 and 1.10). It takes the earliest request due, one no run holds or whose lease
  * lapsed, under a lease of 300 seconds, and derives its players in ascending id, one
- * transaction each, his row locked first, from the one after its cursor; a player whose
- * status closes the calendar derivation gets nothing. For each validated calendar-derived
- * type of the request, the qualifying games of his stored games, seasons and membership
+ * transaction each, his row locked first, from the one after its cursor, until its
+ * deadline or the end of the lease; a player whose status closes the calendar derivation
+ * gets nothing. For each calendar-derived type of the request validated when his
+ * transaction reads it, the qualifying games of his stored games, seasons and membership
  * give the events to create, which a live withdrawal fingerprint on the game's day blocks,
  * and those to drop: an event whose game no longer qualifies, by any run when its game
  * has not started and by a full run only when it has, with its case, after `reactions`,
@@ -355,21 +386,7 @@ export async function processDerivations<E>(
   reactions: DerivationReactions<E>,
 ): Promise<Result<DerivationProgress, E>> {
   const tally: Tally = [];
-  let at = now();
-  while (at < ctx.deadline) {
-    const request = await take(ctx.db, at);
-    if (request === null) {
-      return ok(progressOf('done', tally));
-    }
-    const finished = await runRequest({ ctx, reactions }, request, tally);
-    if (!finished.ok) {
-      logRefusals(tally);
-      return finished;
-    }
-    if (!finished.value) {
-      return ok(progressOf('more', tally));
-    }
-    at = now();
-  }
-  return ok(progressOf((await isAnyDue(ctx.db, at)) ? 'more' : 'done', tally));
+  const stopped = await runDue({ ctx, reactions }, tally);
+  logRefusals(tally);
+  return stopped.ok ? ok(progressOf(stopped.value, tally)) : stopped;
 }

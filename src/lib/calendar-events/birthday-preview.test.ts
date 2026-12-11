@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, events, followedPlayers } from '@/lib/db';
+import { createTestDatabase, events, followedPlayers, statsSourceMappings } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import {
   birthdayOnNextGameDay,
@@ -107,6 +107,14 @@ describe('the preview of a birthday change', { timeout: DATABASE_TEST_TIMEOUT_MS
       .update(followedPlayers)
       .set({ status: 'withdrawn' })
       .where(eq(followedPlayers.id, world.player.id));
+    await expect(previewBirthdayChange(db, world.player.id, ON_THE_23RD)).resolves.toStrictEqual(
+      ok(NO_CHANGE),
+    );
+  });
+
+  it('[CL-TAX-18] [CL-TAX-19] counts nothing for a player with games whose statistics mapping is not established', async () => {
+    await db.delete(statsSourceMappings).where(eq(statsSourceMappings.playerId, world.player.id));
+
     await expect(previewBirthdayChange(db, world.player.id, ON_THE_23RD)).resolves.toStrictEqual(
       ok(NO_CHANGE),
     );

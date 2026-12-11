@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { asc, eq, inArray, ne } from 'drizzle-orm';
+import { asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -294,6 +294,11 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
     assert.ok(created.ok);
     const later = created.value.playerEvent.playerEventId;
     const laterDrop: Drop = { ...worldDrop(true), eventId: later, caseId: null };
+    // A new version of the earlier row, which a read in storage order meets last.
+    await db
+      .update(events)
+      .set({ caseId: sql`${events.caseId}` })
+      .where(eq(events.id, world.event.id));
     const reactions = none();
 
     await write('birthday_changed', { drops: [laterDrop, worldDrop(true)] }, reactions);
@@ -356,6 +361,37 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
     ]);
     await expect(unblocked(db, of, [])).resolves.toStrictEqual([]);
   });
+
+  it.each([
+    { window: 2, what: 'the default' },
+    { window: 7, what: 'the widest' },
+  ])(
+    '[CL-DSN-06] [CL-DSN-09] blocks in a run only the creation whose game day holds a fingerprint, one within $what window of $window days still created',
+    async ({ window }) => {
+      await db.delete(events).where(eq(events.id, world.event.id));
+      await db
+        .insert(parameterOverrides)
+        .values({ parameterKey: 'imports.duplicateMaxDateGapDays', value: window })
+        .onConflictDoUpdate({ target: parameterOverrides.parameterKey, set: { value: window } });
+      const [other] = await db
+        .select({ id: games.id, day: games.gameDayOn })
+        .from(games)
+        .where(ne(games.gameDayOn, BIRTHDAY_GAME_DAY))
+        .orderBy(asc(games.id))
+        .limit(1);
+      assert.ok(other);
+      const otherDay = toIsoDate(other.day);
+      const subject = { playerId: world.player.id, eventTypeId: 'birthday' };
+      await insertWithdrawalFingerprint(db, { ...subject, reference: BIRTHDAY_GAME_DAY });
+      await insertWithdrawalFingerprint(db, { ...subject, reference: addDays(otherDay, -window) });
+      const onOtherDay = { ...birthdayCreation, gameId: other.id, gameDayOn: otherDay };
+
+      await write('statistics_update', { creations: [birthdayCreation, onOtherDay] });
+
+      await expect(derived()).resolves.toMatchObject([{ gameId: other.id }]);
+      await expect(journal()).resolves.toMatchObject([{ messageKey: 'calendar_event_derived' }]);
+    },
+  );
 
   it('[DSN-20] [CL-TAX-19] gives a refused template text and creates the other events', async () => {
     await db.delete(events).where(eq(events.id, world.event.id));

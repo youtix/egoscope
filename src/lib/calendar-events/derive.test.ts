@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   calendarDerivationRequests,
   createTestDatabase,
   events,
+  eventTypes,
   followedPlayers,
   games,
   journalEntries,
   parameterOverrides,
   recalculationJobs,
+  statsSourceMappings,
   teamSourceRefs,
 } from '@/lib/db';
 import { createCalendarDerived } from '@/lib/events';
@@ -33,11 +35,19 @@ import { processDerivations } from './derive';
 
 import type { DerivationContext } from './derive';
 import type { DerivationReactions, NewCalendarDerivationRequestRow } from './types';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { FixedClock } from '@/lib/time';
 
-// What the statistics source and the schedule give, which a test takes away.
-const reads = vi.hoisted(() => ({ isConfigured: true, isNextGameRead: true }));
+// What the statistics source and the schedule give, which a test takes away, and what a
+// test does in a player's transaction once his inputs are read.
+const reads = vi.hoisted(() => {
+  const state: {
+    isConfigured: boolean;
+    isNextGameRead: boolean;
+    afterInputs: ((tx: Database | Transaction) => unknown) | null;
+  } = { isConfigured: true, isNextGameRead: true, afterInputs: null };
+  return state;
+});
 
 vi.mock(import('@/lib/games'), async (importOriginal) => {
   const original = await importOriginal();
@@ -49,6 +59,11 @@ vi.mock(import('@/lib/games'), async (importOriginal) => {
       reads.isNextGameRead
         ? original.nextGame(db, playerId, at)
         : err({ kind: 'player_not_found' } as const),
+    calendarInputs: async (db, playerId) => {
+      const inputs = await original.calendarInputs(db, playerId);
+      await reads.afterInputs?.(db);
+      return inputs;
+    },
   };
 });
 
@@ -61,6 +76,11 @@ const DEADLINE = toEpochMs(NOW + MINUTE_MS);
 const FORMER_TEAM = 'former-team';
 const FIRST = leaguePlayerId('p01');
 const OTHER = leaguePlayerId('p09');
+// The run derives the players in the ascending order of their ids.
+const [LOWER, HIGHER] = FIRST < OTHER ? [FIRST, OTHER] : [OTHER, FIRST];
+
+/** The team that the source names for each of the two. */
+const teamRefOf = (playerId: string) => (playerId === FIRST ? '1' : '3');
 // His team's next game, and the birthday game of the first invented player.
 const NEXT_GAME_DAY = '2026-11-10';
 const BIRTHDAY_GAME_DAY = '2026-10-26';
@@ -88,14 +108,18 @@ describe(
       return row.id;
     }
 
-    /** The game of the team that the source names `ref` on `day`. */
+    /** The game of the team that the source names `ref` on `day`, or its first after now on `next`. */
     async function gameOn(day: string, ref: string): Promise<number> {
       const team = await teamOf(ref);
       const ofTeam = or(eq(games.homeTeamId, team), eq(games.awayTeamId, team));
+      const when =
+        day === 'next' ? gt(games.scheduledStartAt, new Date(NOW)) : eq(games.gameDayOn, day);
       const [row] = await db
         .select({ id: games.id })
         .from(games)
-        .where(and(eq(games.gameDayOn, day), ofTeam));
+        .where(and(when, ofTeam))
+        .orderBy(asc(games.scheduledStartAt))
+        .limit(1);
       assert.ok(row, `the game of team ${ref} on ${day}`);
       return row.id;
     }
@@ -183,6 +207,7 @@ describe(
     beforeEach(async () => {
       reads.isConfigured = true;
       reads.isNextGameRead = true;
+      reads.afterInputs = null;
       clock = fixedClock(NOW);
       const restoreClock = installFakeClock(clock);
       const database = await createTestDatabase();
@@ -247,12 +272,16 @@ describe(
       });
     });
 
-    it('[CL-TAX-19] [CL-JOU-05] [CL-SUI-14] derives by a regular run his next game when it qualifies and notes the run’s instant', async () => {
-      await bornOn(FIRST, 11, 10);
+    it('[CL-TAX-19] [CL-JOU-05] [CL-SUI-14] derives by a regular run his next game when it qualifies, no game started before his previous run, and notes the run’s instant', async () => {
       await db
         .update(followedPlayers)
         .set({ lastCalendarDerivationAt: new Date(NOW - DAY_MS) })
         .where(eq(followedPlayers.id, FIRST));
+      await request({ kind: 'regular', cause: 'statistics_update', playerId: FIRST });
+      await processDerivations(ctx, none());
+      // His birthday game of 26 October started before his previous run.
+      await expect(eventsOf(FIRST)).resolves.toStrictEqual([]);
+      await bornOn(FIRST, 11, 10);
       await request({ kind: 'regular', cause: 'statistics_update', playerId: FIRST });
 
       await processDerivations(ctx, none());
@@ -329,8 +358,13 @@ describe(
       await derived(FIRST, 'birthday', await gameOn(BIRTHDAY_GAME_DAY, '1'));
       await derived(OTHER, 'birthday', await gameOn(BIRTHDAY_GAME_DAY, '3'));
       await bornOn(FIRST, 1, 1);
-      await request({ cause: 'birthday_changed', playerId: FIRST });
+      const earliest = await request({ cause: 'birthday_changed', playerId: FIRST });
       const next = await request({ cause: 'birthday_changed', playerId: OTHER });
+      // A new version of the earliest row, which a read in storage order meets last.
+      await db
+        .update(calendarDerivationRequests)
+        .set({ requestedAt: new Date(NOW) })
+        .where(eq(calendarDerivationRequests.id, earliest.id));
       const reactions = slowReactions();
 
       await expect(processDerivations(ctx, reactions)).resolves.toStrictEqual(
@@ -374,6 +408,68 @@ describe(
       );
       expect(dropped()).toStrictEqual([eventOf.get(first), eventOf.get(second)]);
       await expect(requests()).resolves.toStrictEqual([]);
+    });
+
+    it('[CL-TAX-19] [TRV-30] stops at the end of its lease before the deadline, and a run at its lapse resumes after the cursor with the next player', async () => {
+      // A new version of his mapping row, which a read in storage order meets last.
+      await db
+        .update(statsSourceMappings)
+        .set({ sourcePlayerRef: sql`${statsSourceMappings.sourcePlayerRef}` })
+        .where(eq(statsSourceMappings.playerId, LOWER));
+      // Each player takes the whole lease.
+      reads.afterInputs = () => {
+        clock.advance(LEASE_MS);
+      };
+      await request({ kind: 'regular', cause: 'statistics_update' });
+      const far = { ...ctx, deadline: toEpochMs(NOW + 10 * LEASE_MS) };
+
+      await expect(processDerivations(far, none())).resolves.toStrictEqual(
+        ok({ kind: 'more', waits: 0, refusedTexts: 0 }),
+      );
+      await expect(requests()).resolves.toMatchObject([
+        { leaseExpiresAt: new Date(NOW + LEASE_MS), progressCursor: LOWER },
+      ]);
+      await expect(processDerivations(far, none())).resolves.toStrictEqual(
+        ok({ kind: 'done', waits: 0, refusedTexts: 0 }),
+      );
+      const found = [await lastRunOf(LOWER), await lastRunOf(HIGHER), await requests()];
+      expect(found).toStrictEqual([new Date(NOW), new Date(NOW + LEASE_MS), []]);
+    });
+
+    it('[CL-TAX-20] creates and drops nothing more of a type withdrawn while the run goes from one player to the next', async () => {
+      await bornOn(LOWER, 10, 26);
+      await bornOn(HIGHER, 10, 26);
+      const stale = await derived(HIGHER, 'birthday', await gameOn('next', teamRefOf(HIGHER)));
+      // The owner withdraws the type once the first player's run has read it.
+      reads.afterInputs = async (tx) => {
+        reads.afterInputs = null;
+        await tx
+          .update(eventTypes)
+          .set({
+            status: 'withdrawn',
+            withdrawalReasonKind: 'entered',
+            withdrawalReason: 'Dropped.',
+          })
+          .where(eq(eventTypes.id, 'birthday'));
+      };
+      await request({ cause: 'type_changed', eventTypeId: 'birthday' });
+
+      await processDerivations(ctx, none());
+
+      const birthdayGame = await gameOn(BIRTHDAY_GAME_DAY, teamRefOf(LOWER));
+      await expect(eventsOf(LOWER)).resolves.toMatchObject([
+        { type: 'birthday', gameId: birthdayGame },
+      ]);
+      await expect(eventsOf(HIGHER)).resolves.toMatchObject([{ id: stale }]);
+    });
+
+    it('[CL-TAX-18] [CL-TAX-19] derives nothing for a followed player without an established statistics mapping', async () => {
+      await db.delete(statsSourceMappings).where(eq(statsSourceMappings.playerId, FIRST));
+      await request({ cause: 'type_validated' });
+
+      await processDerivations(ctx, none());
+
+      await expect(eventsOf(FIRST)).resolves.toStrictEqual([]);
     });
 
     it('[CL-TAX-19] [CL-TEL-21] gives the reactions’ error, the player’s transaction rolled back and the request left leased', async () => {
