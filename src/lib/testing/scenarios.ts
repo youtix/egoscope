@@ -19,6 +19,8 @@ import { insertPlayer } from './factories/players';
 import { insertValidCase } from './factories/sensitivity';
 import { insertCalendarType, insertEventType, MEDIA_STORM } from './factories/taxonomy';
 import { firstRow, present } from './rows';
+import { alertsTrackingTelegramLot2 } from './worlds/alerts-tracking-telegram-lot2';
+import { alertsTrackingTelegramLot2Validation } from './worlds/alerts-tracking-telegram-lot2-validation';
 import { collectionDetectionLot2 } from './worlds/collection-detection-lot2';
 import { sensitiveCrosscuttingLot1 } from './worlds/sensitive-crosscutting-lot1';
 import { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1';
@@ -217,7 +219,8 @@ const WORLDS: readonly World[] = [
   statisticsSensitivityLot1({ profiledPlayer }),
   // statistics-sensitivity, Lot 2: worlds/statistics-sensitivity-lot2.ts
   collectionDetectionLot2,
-  // alerts-tracking-telegram, Lot 2: worlds/alerts-tracking-telegram-lot2.ts
+  alertsTrackingTelegramLot2({ profiledPlayer }),
+  alertsTrackingTelegramLot2Validation,
   // interface, Lot 1: worlds/interface-lot1.ts
   // interface, Lot 2: worlds/interface-lot2.ts
   sensitiveCrosscuttingLot1,
