@@ -12,7 +12,7 @@ export {
   formatZoneStatement,
 } from './format';
 export type { DisplayForm, TipOff } from './format';
-export { formatDuration, formatRelative } from './format-duration';
+export { formatDuration, formatRelative, formatTimeRemaining } from './format-duration';
 export { compareInstants, toEpochMs } from './instant';
 export type { EpochMs } from './instant';
 export { parsePeriod, periodInstants } from './period';
