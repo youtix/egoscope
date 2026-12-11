@@ -2,7 +2,7 @@ import { connection } from 'next/server';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, setOwnerParam } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { todoCount } from '@/lib/todo';
 
@@ -42,6 +42,9 @@ const toDo = (method: 'POST' | 'DELETE', body: unknown) =>
 async function servedDatabase(): Promise<Database> {
   const database = await createTestDatabase();
   onTestFinished(database.close);
+  // One active player and no indicative minimum: the players section stays empty.
+  await insertPlayer(database.db);
+  await setOwnerParam(database.db, 'players.indicativeMin', 0);
   getDb.mockResolvedValue({ ok: true, db: database.db });
   return database.db;
 }

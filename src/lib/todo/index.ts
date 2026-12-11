@@ -14,6 +14,16 @@ export type { TodoItem, TodoList, TodoObjectRef, TodoSection, TodoSectionId } fr
 export type { IncidentRef, IncidentTodoItem } from './incidents';
 
 // players.ts: the players section (JOU-04, JOU-06, JOU-10, STA-03, JOU-22)
+export type {
+  MappingTodoItem,
+  NewPlayerRef,
+  PauseSuggestionTodoItem,
+  PlayerEditRef,
+  PlayerInvitationTodoItem,
+  PlayerRef,
+  PlayerReminderTodoItem,
+  PlayersTodoItem,
+} from './players';
 
 // type-proposals.ts: the proposed types, oldest first
 export type { TypeProposalTodoItem, TypeSheetRef } from './type-proposals';
