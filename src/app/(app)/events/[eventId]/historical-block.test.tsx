@@ -146,7 +146,7 @@ describe('HistoricalBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { container } = await shown(event.id);
     const block = within(container);
     const values = block.getAllByRole('definition');
-    const facts = within(block)
+    const facts = block
       .getAllByRole('term')
       .map((term, index) => [term.firstChild?.textContent, values[index]?.textContent]);
 
