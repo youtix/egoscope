@@ -22,19 +22,18 @@ const LIST_JOINER = ', ';
 // What a switch that is on sends; one that is off sends nothing.
 const SWITCH_ON = 'on';
 
-/** The trimmed texts of a form's entries, a switch that is off as null. */
-type Texts = readonly (string | null)[];
+/**
+ * A form's entries, each text trimmed: a switch that is off is null, and an entry that is
+ * no text, such as a `File`, no reader takes for one.
+ */
+type Texts = readonly unknown[];
 
 /** The value that the entries of a control stand for, before `parse` judges it. */
 type Candidate = Readonly<{ value: unknown }> | undefined;
 
-/** The entries as trimmed texts, or nothing when one is neither a text nor null, a `File`. */
-function textsOf(entered: readonly unknown[]): Texts | undefined {
-  const texts = entered.map((entry) => (typeof entry === 'string' ? entry.trim() : entry));
-  return texts.every((text): text is string | null => text === null || typeof text === 'string')
-    ? texts
-    : undefined;
-}
+/** The entries, each text trimmed. */
+const trimmed = (entered: readonly unknown[]): Texts =>
+  entered.map((entry) => (typeof entry === 'string' ? entry.trim() : entry));
 
 /** The one text of `texts`, when they hold one text and nothing else. */
 function oneText(texts: Texts): string | undefined {
@@ -138,8 +137,7 @@ export function valueFromForm<K extends OverridableKey>(
   entered: readonly unknown[],
 ): Result<ParamValue<K>, Extract<SaveRefusal<K>, Readonly<{ kind: 'out_of_bounds' }>>> {
   const { kind } = ENTRIES[key];
-  const texts = textsOf(entered);
-  const candidate = texts === undefined ? undefined : READERS[kind.input.kind](texts);
+  const candidate = READERS[kind.input.kind](trimmed(entered));
   const value = candidate === undefined ? undefined : kind.parse(candidate.value);
   return value === undefined
     ? err({ kind: 'out_of_bounds', explanation: refusalOf(key) })

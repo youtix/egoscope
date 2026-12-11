@@ -256,8 +256,13 @@ describe('the value that a form gives', () => {
 
   it('[CL-TRV-16] [TRV-35] reads a list from one text split on commas and line breaks', () => {
     expect(
-      read('collection.times', [['23:00, 16:30'], ['16:30\n23:00'], [' 16:30 ,, \r\n 23:00 ,']]),
-    ).toStrictEqual(Array.from({ length: 3 }, () => ({ ok: true, value: ['16:30', '23:00'] })));
+      read('collection.times', [
+        ['23:00, 16:30'],
+        ['16:30\n23:00'],
+        ['16:30\r23:00'],
+        [' 16:30 ,, \r\n 23:00 ,'],
+      ]),
+    ).toStrictEqual(Array.from({ length: 4 }, () => ({ ok: true, value: ['16:30', '23:00'] })));
     expect(read('collection.times', [['16:30, 16:45'], ['16:30', '23:00'], [null]])).toStrictEqual(
       Array.from({ length: 3 }, () => refused('collection.times')),
     );
@@ -274,9 +279,9 @@ describe('the value that a form gives', () => {
       { ok: true, value: [1, 5, 15] },
       { ok: true, value: [1, 5] },
     ]);
-    expect(read(key, [['5, 1'], ['1, 0x10'], ['1, 1e1'], ['1;5'], ['']])).toStrictEqual(
-      Array.from({ length: 5 }, () => refused(key)),
-    );
+    expect(
+      read(key, [['5, 1'], ['1, 0x10'], ['1, 1e1'], ['1;5'], [''], [null], ['1', '5']]),
+    ).toStrictEqual(Array.from({ length: 7 }, () => refused(key)));
   });
 
   it('[CL-TRV-16] [TRV-35] reads a time range from its start then its end', () => {
@@ -321,6 +326,9 @@ describe('the value that a form gives', () => {
       { ok: true, value: '' },
       { ok: true, value: 'org/model-1' },
     ]);
+    expect(read('backups.weekday', [[null], ['monday', 'tuesday'], ['Monday']])).toStrictEqual(
+      Array.from({ length: 3 }, () => refused('backups.weekday')),
+    );
   });
 
   it('[TRV-34] writes each value as the controls of its form hold it', () => {
