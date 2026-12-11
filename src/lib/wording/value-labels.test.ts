@@ -127,6 +127,38 @@ describe('value labels', () => {
     ).toStrictEqual(['Scoping', 'Exploration', 'Detection']);
   });
 
+  it('[TRV-41] [TRV-43] labels each category and each level of the journal as glossary section 4.1 does', () => {
+    expect(VALUE_LABELS.JournalEntryCategory.map(([, label]) => label)).toStrictEqual([
+      'Task',
+      'Recalculation',
+      'Service failure',
+      'Incident',
+      'Your action',
+      'Import refused',
+      'Parameter change',
+      'Login refused',
+      'Login locked',
+      'Telegram message',
+      'Refused trigger',
+    ]);
+    expect(VALUE_LABELS.JournalLevel.map(([, label]) => label)).toStrictEqual([
+      'Info',
+      'Warning',
+      'Incident',
+    ]);
+    expect([
+      valueLabel('JournalEntryCategory', 'user_action'),
+      valueLabel('JournalLevel', 'warning'),
+    ]).toStrictEqual(['Your action', 'Warning']);
+    const glossarySets = glossaryValueSets(GLOSSARY_TEXT);
+    expect([...(glossarySets.get('JournalEntryCategory') ?? [])]).toStrictEqual(
+      VALUE_LABELS.JournalEntryCategory.map((pair) => [...pair]),
+    );
+    expect([...(glossarySets.get('JournalLevel') ?? [])]).toStrictEqual(
+      VALUE_LABELS.JournalLevel.map((pair) => [...pair]),
+    );
+  });
+
   it('[VUE-08] gives every value that glossary section 4.1 shows in each of its sets its UI label, and no other value one', () => {
     expect(setsOutOfStep(VALUE_LABELS, GLOSSARY_TEXT)).toStrictEqual([]);
   });

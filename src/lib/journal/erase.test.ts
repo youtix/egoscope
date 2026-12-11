@@ -161,7 +161,7 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(journal()).resolves.toStrictEqual([
       [
-        'You paused a followed player. His profiles stay, and his cases waiting for their game are still measured. What to do: nothing.',
+        'You paused Dario Castell. His profiles stay, and his cases waiting for their game are still measured. What to do: nothing.',
         { kind: 'player', id: OTHER_PLAYER_ID },
       ],
     ]);
@@ -212,7 +212,7 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         null,
       ],
       [
-        'You paused a followed player. His profiles stay, and his cases waiting for their game are still measured. What to do: nothing.',
+        'You paused Dario Castell. His profiles stay, and his cases waiting for their game are still measured. What to do: nothing.',
         { kind: 'player', id: OTHER_PLAYER_ID },
       ],
     ]);

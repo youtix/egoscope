@@ -6,10 +6,11 @@ export type { JournalEntryCategory, JournalLevel } from './entries';
 export { eraseDetailsAbout } from './erase';
 export type { ErasedItem } from './erase';
 export { purgeExpired } from './purge';
-export { exportText, list } from './read';
+export { entryById, exportText, list } from './read';
 export type {
   JournalCursor,
   JournalEntryView,
+  JournalFilterPeriod,
   JournalPage,
   JournalPeriod,
   JournalQuery,

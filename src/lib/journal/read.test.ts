@@ -1,11 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, taskRuns } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { recordCountedAttempts } from './attempts';
-import { exportText, list } from './read';
+import { entryById, exportText, list } from './read';
 import { record } from './record';
 
 import type { JournalPage } from './read';
@@ -28,6 +28,9 @@ const REFUSED_TRIGGER =
 /** The level, category and text of the block of a stranger's Telegram update from `conversation`. */
 const strangerUpdate = (conversation: string) =>
   `Warning · Telegram message\nSomeone other than you wrote to the Telegram bot from ${conversation}. The bot did not answer, and nothing of the message was kept. What to do: nothing.`;
+
+/** The instants of the entries of `page`, in its order. */
+const instantsOf = (page: JournalPage) => page.entries.map((entry) => entry.occurredAt);
 
 /** Where the page after `page` starts. */
 const afterPage = (page: JournalPage) => (page.next === null ? {} : { after: page.next });
@@ -96,8 +99,9 @@ describe('reading the journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         category: 'user_action',
         level: 'info',
         messageKey: 'player_added',
-        text: 'You added a followed player to the followed players. His game statistics are fetched once his stats-source mapping is established. What to do: nothing.',
+        text: 'You added Ansel Varga to the followed players. His game statistics are fetched once his stats-source mapping is established. What to do: nothing.',
         objectRef: { kind: 'player', id: PLAYER_ID },
+        passId: null,
         technicalDetails: null,
       },
     ]);
@@ -161,6 +165,42 @@ describe('reading the journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { service: 'stats_source', httpStatus: 503, at: at(18, 12) },
       null,
     ]);
+  });
+
+  it('[IHM-38] lists a period whose bound is open: every entry from its start, or every entry before its end', async () => {
+    const fromOnly = await list(db, {
+      timeZone: PARIS,
+      pageSize: 10,
+      period: { from: at(18, 12), to: null },
+    });
+    const toOnly = await list(db, {
+      timeZone: PARIS,
+      pageSize: 10,
+      period: { from: null, to: at(18, 3) },
+    });
+    const open = await list(db, {
+      timeZone: PARIS,
+      pageSize: 10,
+      period: { from: null, to: null },
+    });
+
+    expect(instantsOf(fromOnly)).toStrictEqual([at(19, 1), at(18, 20), at(18, 12)]);
+    expect(instantsOf(toOnly)).toStrictEqual([at(17, 9)]);
+    expect(open.entries).toHaveLength(5);
+  });
+
+  it('[IHM-38] [IHM-51] reads one entry by its identifier, as a page shows it, and none for an identifier that no entry has', async () => {
+    const third = await entryById(db, { id: 3, timeZone: PARIS, withTechnicalDetails: true });
+    const hidden = await entryById(db, { id: 3, timeZone: PARIS });
+    const first = await entryById(db, { id: 1, timeZone: PARIS });
+
+    expect([third?.messageKey, third?.technicalDetails]).toStrictEqual([
+      'service_call_failed',
+      { service: 'stats_source', httpStatus: 503, at: at(18, 12) },
+    ]);
+    expect(hidden?.technicalDetails).toBeNull();
+    expect(first?.text).toMatch(/^You added Ansel Varga to the followed players\./u);
+    await expect(entryById(db, { id: 6, timeZone: PARIS })).resolves.toBeNull();
   });
 
   it('[TRV-49] [TRV-44] exports a period as readable text, oldest first, the technical details on demand', async () => {
@@ -252,6 +292,87 @@ describe('reading the journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       `${noonHeading} ${strangerUpdate('a group')}`,
       `${noonHeading} ${strangerUpdate('a channel')}`,
       `${noonHeading} ${strangerUpdate('a private chat')}`,
+    ]);
+  });
+});
+
+/** Writes a finished run of `taskKey` in the pass `passId`, at `hour` on the 18th, and gives its identifier. */
+async function insertRun(
+  db: Database,
+  taskKey: 'news-collection' | 'detection',
+  run: Readonly<{ passId: string; hour: number }>,
+): Promise<number> {
+  const instant = new Date(at(18, run.hour));
+  const [row] = await db
+    .insert(taskRuns)
+    .values({
+      taskKey,
+      trigger: 'scheduled',
+      dueAt: instant,
+      startedAt: instant,
+      finishedAt: instant,
+      result: 'succeeded',
+      passId: run.passId,
+    })
+    .returning({ id: taskRuns.id });
+  return row?.id ?? 0;
+}
+
+describe('the pass of a run in the journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  const FIRST_PASS = '6d0c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9a01';
+  const SECOND_PASS = '6d0c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9a02';
+
+  it('[TRV-26] gives the four entries of a run the pass of their run, and none to a postponement or any other entry that names a run', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const collection = await insertRun(db, 'news-collection', { passId: FIRST_PASS, hour: 1 });
+    const detection = await insertRun(db, 'detection', { passId: FIRST_PASS, hour: 2 });
+    const later = await insertRun(db, 'news-collection', { passId: SECOND_PASS, hour: 3 });
+    const task = { task: 'news-collection', trigger: 'scheduled' } as const;
+    // A postponement names the run that holds its task back, as the scheduler writes it.
+    const heldBack = {
+      taskRunId: collection,
+      params: { task: 'detection' },
+      occurredAt: at(18, 4),
+    };
+    const counts = { articleCount: 1, excerptCount: 0, traceCount: 0 };
+    const entries: readonly JournalEntryInput[] = [
+      {
+        messageKey: 'task_run_succeeded',
+        params: task,
+        taskRunId: collection,
+        occurredAt: at(18, 1),
+      },
+      { messageKey: 'task_run_failed', params: task, taskRunId: detection, occurredAt: at(18, 2) },
+      {
+        messageKey: 'task_run_interrupted',
+        params: { task: 'news-collection' },
+        taskRunId: later,
+        occurredAt: at(18, 3),
+      },
+      { messageKey: 'task_run_postponed', ...heldBack },
+      {
+        messageKey: 'press_articles_purged',
+        params: counts,
+        taskRunId: later,
+        occurredAt: at(18, 5),
+      },
+    ];
+    await db.transaction(async (tx) => {
+      for (const entry of entries) {
+        await record(tx, entry);
+      }
+    });
+
+    const page = await list(db, { timeZone: PARIS, pageSize: 10 });
+
+    expect(page.entries.map((entry) => [entry.messageKey, entry.passId])).toStrictEqual([
+      ['press_articles_purged', null],
+      ['task_run_postponed', null],
+      ['task_run_interrupted', SECOND_PASS],
+      ['task_run_failed', FIRST_PASS],
+      ['task_run_succeeded', FIRST_PASS],
     ]);
   });
 });

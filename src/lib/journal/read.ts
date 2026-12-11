@@ -1,12 +1,14 @@
 import { and, asc, desc, eq, gt, gte, inArray, lt, or } from 'drizzle-orm';
 
-import { journalEntries, journalTechnicalDetails } from '@/lib/db';
+import { journalEntries, journalTechnicalDetails, taskRuns } from '@/lib/db';
 import { formatInstant, toEpochMs } from '@/lib/time';
+import { valueLabel } from '@/lib/wording';
 
-import { CATEGORY_LABELS, LEVEL_LABELS, wordsFor } from './labels';
-import { renderEntry } from './render';
+import { referenceNames } from './names';
+import { entrySubject, renderEntry } from './render';
 import { readDetails } from './technical-details';
 
+import type { JournalMessageKey } from './catalog';
 import type { JournalEntryCategory, JournalLevel } from './entries';
 import type { RenderedEntry } from './render';
 import type { StoredTechnicalDetails } from './technical-details';
@@ -20,14 +22,17 @@ export type JournalCursor = Readonly<{ occurredAt: EpochMs; id: number }>;
 /** A period of the journal: from `from`, included, to `to`, excluded. */
 export type JournalPeriod = Readonly<{ from: EpochMs; to: EpochMs }>;
 
+/** A period that the screen filters by, each bound open when null: it then adds no condition. */
+export type JournalFilterPeriod = Readonly<{ from: EpochMs | null; to: EpochMs | null }>;
+
 /** What a page of the journal shows (IHM-38): its filters, its size and where it starts. */
 export type JournalQuery = Readonly<{
   /** The owner's time zone, the `display.timeZone` setting, in which instants are written. */
   timeZone: string;
   /** Only the entries of these categories; every category when left out. */
   categories?: readonly JournalEntryCategory[];
-  /** Only the entries of this period; every entry when left out. */
-  period?: JournalPeriod;
+  /** Only the entries of this period, whose open bounds keep every entry; every entry when left out. */
+  period?: JournalFilterPeriod;
   /** The number of entries of a page, the `display.listPageSize` setting (IHM-18). */
   pageSize: number;
   /** The end of the previous page; the newest entries when left out. */
@@ -43,6 +48,11 @@ export type JournalEntryView = RenderedEntry &
     occurredAt: EpochMs;
     category: JournalEntryCategory;
     level: JournalLevel;
+    /**
+     * The pass of the run that the entry reports, for the four entries of a run, which the
+     * screen shows together as one pass (TRV-26); null for any other entry.
+     */
+    passId: string | null;
     /** Only when asked for, and when the entry has some (TRV-44). */
     technicalDetails: StoredTechnicalDetails | null;
   }>;
@@ -66,6 +76,15 @@ type Reading = Readonly<{
 // The entries that the export reads at a time, so that a long period is never held whole.
 const EXPORT_BATCH_SIZE = 500;
 
+// The entries of a run, which belong to its pass (TRV-26): a postponement names the run that
+// holds its task back and a missed run names none, so each of those stays apart.
+const RUN_MESSAGE_KEYS = [
+  'task_run_succeeded',
+  'task_run_failed',
+  'task_run_interrupted',
+  'task_run_source_late',
+] as const satisfies readonly JournalMessageKey[];
+
 /** The entries that come after `cursor` in the journal's order, newest first. */
 function olderThan(cursor: JournalCursor): SQL | undefined {
   const at = new Date(cursor.occurredAt);
@@ -84,11 +103,11 @@ function newerThan(cursor: JournalCursor): SQL | undefined {
   );
 }
 
-/** The entries of `period`: from its start, included, to its end, excluded. */
-function within(period: JournalPeriod): SQL | undefined {
+/** The entries of `period`: from its start, included, to its end, excluded; an open bound adds no condition. */
+function within(period: JournalFilterPeriod): SQL | undefined {
   return and(
-    gte(journalEntries.occurredAt, new Date(period.from)),
-    lt(journalEntries.occurredAt, new Date(period.to)),
+    period.from === null ? undefined : gte(journalEntries.occurredAt, new Date(period.from)),
+    period.to === null ? undefined : lt(journalEntries.occurredAt, new Date(period.to)),
   );
 }
 
@@ -110,21 +129,35 @@ async function readEntries(
   reading: Reading,
 ): Promise<readonly JournalEntryView[]> {
   const rows = await db
-    .select({ entry: journalEntries, details: journalTechnicalDetails.details })
+    .select({
+      entry: journalEntries,
+      details: journalTechnicalDetails.details,
+      passId: taskRuns.passId,
+    })
     .from(journalEntries)
     .leftJoin(
       journalTechnicalDetails,
       eq(journalTechnicalDetails.journalEntryId, journalEntries.id),
     )
+    .leftJoin(
+      taskRuns,
+      and(
+        eq(taskRuns.id, journalEntries.taskRunId),
+        inArray(journalEntries.messageKey, RUN_MESSAGE_KEYS),
+      ),
+    )
     .where(reading.where)
     .orderBy(...reading.order)
     .limit(reading.limit);
-  return rows.map(({ entry, details }) => ({
-    ...renderEntry(entry, timeZone),
+  const subjects = rows.map(({ entry }) => entrySubject(entry));
+  const names = await referenceNames(db, subjects, timeZone);
+  return rows.map(({ entry, details, passId }) => ({
+    ...renderEntry(entry, timeZone, names),
     id: entry.id,
     occurredAt: toEpochMs(entry.occurredAt.getTime()),
     category: entry.category,
     level: entry.level,
+    passId,
     technicalDetails:
       details !== null && reading.withTechnicalDetails ? readDetails(details) : null,
   }));
@@ -155,6 +188,23 @@ export async function list(db: Reader, query: JournalQuery): Promise<JournalPage
   };
 }
 
+/**
+ * The entry `id` of the journal, as a page shows it, or null when no entry has it: the
+ * target of the links of IHM-51, which name one entry (IHM-38).
+ */
+export async function entryById(
+  db: Reader,
+  query: Readonly<{ id: number; timeZone: string; withTechnicalDetails?: boolean }>,
+): Promise<JournalEntryView | null> {
+  const [entry] = await readEntries(db, query.timeZone, {
+    where: eq(journalEntries.id, query.id),
+    order: [],
+    limit: 1,
+    withTechnicalDetails: query.withTechnicalDetails === true,
+  });
+  return entry ?? null;
+}
+
 /** One technical detail, indented: an instant in the owner's zone, any other value as stored. */
 function writeDetail(key: string, value: unknown, timeZone: string): string {
   if (key === 'at' && typeof value === 'number') {
@@ -167,8 +217,8 @@ function writeDetail(key: string, value: unknown, timeZone: string): string {
 function block(entry: JournalEntryView, timeZone: string): string {
   const heading = [
     formatInstant(entry.occurredAt, timeZone, 'full'),
-    wordsFor(LEVEL_LABELS, entry.level),
-    wordsFor(CATEGORY_LABELS, entry.category),
+    valueLabel('JournalLevel', entry.level),
+    valueLabel('JournalEntryCategory', entry.category),
   ].join(' · ');
   const details = Object.entries(entry.technicalDetails ?? {}).map(([key, value]) =>
     writeDetail(key, value, timeZone),
