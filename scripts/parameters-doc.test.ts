@@ -34,6 +34,8 @@ const MAXIMUM: RegistryRow = {
     defaultWritten: '30 active players',
     version: 0,
     lastChangedAt: null,
+    input: { kind: 'integer', min: 1, max: 100 },
+    formValues: ['30'],
   },
 };
 
@@ -57,6 +59,8 @@ const MINIMUM: RegistryRow = {
     defaultWritten: '20 games',
     version: 3,
     lastChangedAt: null,
+    input: { kind: 'integer', min: 0, max: 82 },
+    formValues: ['25'],
   },
 };
 
