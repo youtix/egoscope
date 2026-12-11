@@ -143,6 +143,23 @@ export {
   insertExposureCount,
 } from './factories/detection';
 export type { DetectionFactoryOptions } from './factories/detection';
+// worlds/collection-detection-lot2.ts
+export {
+  classificationQueueWithIncident,
+  collectionDetectionLot2,
+  playerWithExposureCounts,
+} from './worlds/collection-detection-lot2';
+// worlds/collection-detection-lot2-events.ts
+export { detectedEventsWithEveryMark } from './worlds/collection-detection-lot2-events';
+export type { DetectedEvents } from './worlds/collection-detection-lot2-events';
+// worlds/collection-detection-lot2-collection.ts
+export {
+  keptNotRelevantArticles,
+  pressSourcesInEveryStatus,
+} from './worlds/collection-detection-lot2-collection';
+export type { SourcesByStatus, SourceStatus } from './worlds/collection-detection-lot2-collection';
+// worlds/collection-detection-lot2-runs.ts
+export { collectionRunsWithAFailedSource } from './worlds/collection-detection-lot2-runs';
 
 // --- alerts-tracking-telegram ----------------------------------------------------
 
