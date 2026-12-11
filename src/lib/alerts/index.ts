@@ -26,6 +26,9 @@ export type {
 // update.ts: addSource, onEventDismissed, onEventReinstated, onExpectedGameChanged, refreshExpectedGames, onContextCorrected, recordProfileChanges
 // membership.ts: onAttachmentCorrected, onCalendarEventDropped
 // close.ts: recordOutcomeChange, close
+export { close } from './close';
+// outcome-changes.ts: recordOutcomeChange, the slot of close.ts split for size
+export { recordOutcomeChange } from './outcome-changes';
 // queries.ts: list, sheetOfEvent, openSheets, lateSheets
 export { lateSheets, list, openSheets, sheetOfEvent } from './queries';
 export type {
