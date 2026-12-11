@@ -30,7 +30,7 @@ type Reader = Database | Transaction;
 export type ResultEvent = Readonly<{ event: AcceptedEvent; eventTypeId: string | null }>;
 
 /** The historical events of one type that a replacement deletes (IMP-29, CL-IMP-20). */
-export type ScopedType = Readonly<{
+type ScopedType = Readonly<{
   eventTypeId: string;
   /** The events deleted, in the order recorded. */
   playerEventIds: readonly number[];

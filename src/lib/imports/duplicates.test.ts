@@ -35,6 +35,7 @@ import type { DuplicateSearch, ResultEvent, ResultMatch } from './duplicates';
 import type { AcceptedEvent, ExchangeDate } from '@/lib/ai-exchange';
 import type { Database } from '@/lib/db';
 import type { FingerprintSubject } from '@/lib/events';
+import type { IsoDate } from '@/lib/time';
 
 const START = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const PLAYER = leaguePlayerId('p01');
@@ -203,7 +204,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
   }
 
   /** Records a calendar-derived birthday event of the player and gives its day (CL-IMP-29). */
-  async function calendarDay(): Promise<string> {
+  async function calendarDay(): Promise<IsoDate> {
     await insertCalendarType(db);
     const season = await insertLeagueSeason(db, '2024-25');
     const [gameId = 0] = season.values();
@@ -216,7 +217,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
         description: { template: 'birthday', player: 'The player' },
       }),
     );
-    return derived.ok ? derived.value.playerEvent.referenceDate : '';
+    return derived.ok ? derived.value.playerEvent.referenceDate : toIsoDate(SAVED_DAY);
   }
 
   /** What the correspondences find for `results` of the player. */
