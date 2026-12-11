@@ -394,12 +394,12 @@ async function regrouping() {
     .where(eq(eventSources.playerEventId, eventIds[1] ?? 0));
   const scope = { kind: 'event_or_case_change', playerIds: [player.id] } as const;
   await request(db, scope, 'event_corrected_or_removed');
-  return { db, kept: kept?.id, emptied: emptied?.id };
+  return { db, kept: kept?.id, emptied: emptied?.id, emptiedEvents: eventIds.slice(1) };
 }
 
 describe('the regrouping reactions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-SUI-16] runs each reaction before the emptied case goes, with the surviving case, while the emptied one is readable', async () => {
-    const { db, kept, emptied } = await regrouping();
+    const { db, kept, emptied, emptiedEvents } = await regrouping();
     const seen: unknown[] = [];
     const spy: RegroupingReactions = async (tx, regrouped) => {
       const { emptiedCaseId } = regrouped;
@@ -411,7 +411,12 @@ describe('the regrouping reactions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     await expect(run(db, LATER, [spy])).resolves.toStrictEqual(ok({ kind: 'done' }));
 
     expect(seen).toStrictEqual([
-      { emptiedCaseId: emptied, survivingCaseId: kept, isReadable: true },
+      {
+        emptiedCaseId: emptied,
+        emptiedEventIds: emptiedEvents,
+        survivingCaseId: kept,
+        isReadable: true,
+      },
     ]);
     await expect(db.select({ id: cases.id }).from(cases)).resolves.toStrictEqual([{ id: kept }]);
   });
