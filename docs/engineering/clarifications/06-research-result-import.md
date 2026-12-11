@@ -210,7 +210,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - The result is computable as soon as a source precedes the first official game of the player's teams after the reference instant (it then precedes G, whatever G turns out to be), or once G is known. Until then the event is « à vérifier ».
   - It is recomputed whenever the sources, the public date, the schedule or the player's participation in a game changes.
   - The first official game of the player's teams after an instant, which keeps a game he did not play, is the first entry of `gameLog`; it is not the expected game shown (CL-DET-30), and gets no export of its own.
-  - Not in the code on `main`: F-followups-expected-game (issue #737) builds it.
+  - As built: `gameLog` of `games` (`src/lib/games/queries.ts`) gives that game as its first entry, which the event page reads for a calendar-derived event's game (`derivedGame`, `src/app/(app)/events/[eventId]/queries.ts`); the attachment walk passes its first candidate, the same game, to `classifyPrecedence` (`src/lib/stats-engine/measured-game/attachment.ts`).
 - **Why:** follows IMP-18's three rules with one test per source; comparing a date-only source with the game's US date is how IMP-18's "game day" reads under TRV-72, and the shortcut only spares the owner a « à vérifier » that can only end « établie ».
 - **Owner review:** no
 

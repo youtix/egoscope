@@ -226,7 +226,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Until its forecast is frozen or late, a tracked case shows nothing of a forecast on the tracking block of the case sheet and in the forecast column of the player sheet's tracking block: no level, direction, announced gap, case count, confidence, source or version.
   - While no forecast is frozen or stored, the forecast part shows "Awaiting game", the label of the case status `awaiting_game`, only while the case has that status, and nothing in any other status.
   - Once frozen or late: the forecast with its source and values, the late mark, and the timestamped versions it was chosen from (SUI-09).
-  - Not in the code on `main`: AT-case-tracking-block (issue #156) and AT-player-sheet-blocks (issue #159) build it.
+  - As built for the case sheet: `TrackingForecast` (`src/app/(app)/cases/[caseId]/tracking-block-forecast.tsx`).
+  - Not in the code on `main`: AT-player-sheet-blocks (issue #159) builds the forecast column of the player sheet.
 - **Why:** IHM-50 and glossary §8.1 allow the word "forecast" only in the terms of file 10, never to announce a coming game; the owner loses nothing, since the profile's verdict is on the alert sheet and the profile screen, as a measure of the past.
 - **Owner review:** yes — before the game, a tracked case shows no forecast.
 

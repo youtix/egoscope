@@ -320,10 +320,11 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** DET-33, SUI-18, ALE-23, STA-27; CL-DET-16, CL-DET-15
 - **Problem:** STA-27's expected game keeps a final game that the player did not play, while SUI-18 and ALE-23 have the expected game shown give way to the next one when he does not play it.
 - **Ruling:**
-  - The expected game that a tracked case shows, that an alert sheet's expected-game block shows (the superseded game struck through with its reason, ALE-23) and that the late-detection mark uses before the measured game is established (CL-DET-16) is the first official game of the player's team after the reference instant that is neither postponed or canceled nor final without him: a game he did not play gives way to the next one, as a postponed one does.
+  - The expected game that the tracked case of a detected event shows, that an alert sheet's expected-game block shows (the superseded game struck through with its reason, ALE-23) and that the late-detection mark uses before the measured game is established (CL-DET-16) is the first official game of the player's team after the reference instant that is neither postponed or canceled nor final without him: a game he did not play gives way to the next one, as a postponed one does.
   - STA-27's expected game, from which the attachment walk starts (`firstCandidateOf`), keeps such a game: it is another notion (CL-DET-15).
-  - As built for tracking: `src/lib/tracking/expected-games.ts`.
-  - Not in the code on `main`: `games.expectedGame` keeps that game; F-followups-expected-game (issue #737) gives the rule one home in `games`, which the alert sheet and the late mark will read.
+  - A calendar-derived case shows its derived game, which it keeps when he does not play it (CL-SUI-14).
+  - As built: the engine's `expectedGameOf` (`src/lib/stats-engine/schedule/next-game.ts`) passes over a final game he did not play; its one home in `games` is `expectedGames` and `expectedGame` (`src/lib/games/expected-games.ts`). Tracking reads `expectedGames` for the case of a detected event (`src/lib/tracking/expected-games.ts`), and the late mark reads `expectedGame` until the measured game is established (`tipOffGames`, `src/lib/detection/detected-events.ts`).
+  - Not in the code on `main`: AT-alert-production (issue #154) builds the alert sheet's expected-game block.
 - **Why:** the specs decide behavior, and SUI-18 and ALE-23 describe the game shown.
 - **Owner review:** no, since SUI-18 and ALE-23 already say it.
 

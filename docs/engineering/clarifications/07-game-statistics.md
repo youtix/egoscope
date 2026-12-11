@@ -223,7 +223,7 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
 
   Whether a series, the Finals included, is over follows CL-STA-18: a series of the latest season whose next game the source has not listed is under way, and Finals that the schedule does not list as over are read as over once a game of the next season is stored (`nextGameOf`).
 
-  The reason of an unknown expected game is judged at the instant of the read, never at the reference instant (CL-BKT-23, STA-26); when the next game found is not one that his membership gives him, the reason is `player_without_team` (CL-STA-05). Not in the code on `main`: F-followups-expected-game (issue #737) builds it.
+  The reason of an unknown expected game is judged at the instant of the read, never at the reference instant (CL-BKT-23, STA-26); when the next game found is not one that his membership gives him, the reason is `player_without_team` (CL-STA-05). As built: `expectedGameUnknown(db, playerId, at)` of `games` (`src/lib/games/expected-games.ts`) gives the answer "no game scheduled" of `nextGame` at the read instant `at`, or `player_without_team` when `nextGame` finds a game.
 
 - **Why:** gives each reason a testable condition; `CA-STA-09` and `CA-BKT-17` hold.
 - **Owner review:** no
