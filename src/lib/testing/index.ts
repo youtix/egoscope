@@ -191,6 +191,15 @@ export {
   insertTelegramLink,
 } from './factories/notifications';
 export type { NotificationsFactoryOptions } from './factories/notifications';
+// worlds/alerts-tracking-telegram-lot2.ts
+export { alertsTrackingTelegramLot2 } from './worlds/alerts-tracking-telegram-lot2';
+// worlds/alerts-tracking-telegram-lot2-validation.ts
+export { alertsTrackingTelegramLot2Validation } from './worlds/alerts-tracking-telegram-lot2-validation';
+export type {
+  LeagueGame,
+  MeasuredCasePlan,
+  MeasuredTrackedCase,
+} from './worlds/alerts-tracking-telegram-lot2-validation';
 
 // --- interface -------------------------------------------------------------------
 
