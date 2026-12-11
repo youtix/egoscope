@@ -19,7 +19,7 @@ import type { Forecast, ForecastHistory } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** A player and an event type, whose historical data a forecast reads. */
-export type Pair = Readonly<{ playerId: string; eventTypeId: string }>;
+type Pair = Readonly<{ playerId: string; eventTypeId: string }>;
 
 /** What one run reads once: the historical-only history of a pair, and whether a type is researched. */
 export type RunReads = Readonly<{
