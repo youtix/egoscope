@@ -3,7 +3,7 @@
 // dispatch turns into messages, and the earliest instant at which a reminder falls due. Nothing
 // here writes or sends: the dispatch checks the link, the master switch and the restraint.
 
-import { and, asc, eq, exists, inArray } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, inArray, isNull, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { requestsToDo } from '@/lib/backtests';
@@ -178,7 +178,7 @@ function cyclesOf(rows: readonly IncidentRow[], graceMs: number): readonly Cycle
  * picks, oldest first; the cycles of their subjects, and the message facts about them with
  * the status of each message and of its digest.
  */
-async function readCycles(db: Reader, picked: SQL, params: ParamReader) {
+async function readCycles(db: Reader, picked: SQL | undefined, params: ParamReader) {
   const ofSubject = db
     .select({ id: subject.id })
     .from(subject)
@@ -255,14 +255,15 @@ function cycleReminder(
 }
 
 /**
- * The reminders at `at` of the cycles open then whose start was sent, the category
- * "incidents" being on (TEL-15, TEL-24).
+ * The reminders at `at` of the cycles open then, by the instants of their incidents and not
+ * by their status, whose start was sent, the category "incidents" being on (TEL-15, TEL-24).
  */
 async function openCycleReminders(db: Reader, params: ParamReader, at: EpochMs) {
   if (!params.get('notifications.category.incidents')) {
     return [];
   }
-  const { cycles, facts } = await readCycles(db, eq(subject.status, 'open'), params);
+  const openAt = or(isNull(subject.closedAt), gt(subject.closedAt, new Date(at)));
+  const { cycles, facts } = await readCycles(db, openAt, params);
   const periodMs = params.get('notifications.incidentReminderDays') * DAY_MS;
   return cycles
     .filter((cycle) => isOpenAt(cycle, at) && wasStartSent(facts, cycle.first))
