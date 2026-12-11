@@ -415,6 +415,45 @@ describe('ProfileSummaryView', () => {
     await expectSoundScreen();
   });
 
+  it('[IHM-15] [CL-IHM-26] opens the definition of the range from the checks when no mean gap shows before them, and from the first label only', async () => {
+    const control: CalculationValues['control'] = {
+      caseCount: 2,
+      ...NO_GAPS,
+      meanGap: -0.2,
+      rangeLow: -0.9,
+      rangeHigh: 0.5,
+      verdict: { level: 'inconclusive', direction: null },
+    };
+    const noValidCase = valuesOf(
+      {
+        gaps: NO_GAPS,
+        verdict: { level: 'inconclusive', direction: null },
+        profileConfidence: 'low',
+        control,
+      },
+      { validCount: 0, historicalValidCount: 0, aboveZeroCount: 0, belowZeroCount: 0 },
+    );
+    const { unmount } = renderProfile(profileOf({ notices: ['below_threshold'] }, noValidCase));
+    const checks = valueOf('Including excluded cases');
+
+    expect(screen.getAllByRole('button', { name: 'Range' })).toStrictEqual(
+      checks === undefined ? [] : [within(checks).getByRole('button', { name: 'Range' })],
+    );
+    await expectSoundScreen();
+    unmount();
+    renderProfile(profileOf({}, valuesOf({ control })));
+    const laterChecks = valueOf('Including excluded cases');
+    expect(screen.getAllByRole('button', { name: 'Range' })).toHaveLength(1);
+    expect(
+      laterChecks === undefined
+        ? 'no checks'
+        : [
+            within(laterChecks).queryByRole('button', { name: 'Range' }),
+            within(laterChecks).getByText('Range').tagName,
+          ],
+    ).toStrictEqual([null, 'SPAN']);
+  });
+
   it('[SEN-20] [IHM-24] [IHM-51] [CA-IHM-17] gives the threshold in force, the date of the last calculation and that of the last parameter change, linked to its journal entry', async () => {
     const change = { changedAt: CHANGED_AT, journalEntryId: 12 };
     renderProfile(
