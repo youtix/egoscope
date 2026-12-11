@@ -5,7 +5,7 @@ import { formatDate, formatGameTime, formatInstant, userDay } from '@/lib/time';
 import { formatCount, sentence } from '@/lib/wording';
 
 import type { EventDesignation, VerdictDirection, VerdictLevel } from './data';
-import type { EpochMs } from '@/lib/time';
+import type { EpochMs, TipOff } from '@/lib/time';
 import type { SentenceKey } from '@/lib/wording';
 
 const LINE_BREAK = '\n';
@@ -65,19 +65,16 @@ export const clock = (instant: EpochMs, zone: string): string =>
 
 /**
  * A game's start in the owner's zone with the zone, then its US date and part of day when that
- * date differs (TEL-04, CL-TEL-03, CL-IHM-07). The message data carries no "time TBD" flag
- * (notifications domain model §5), so the stored start is shown.
+ * date differs; a start to be determined is written with its date and "time TBD", never its
+ * deemed 00:00 (TEL-04, CL-TEL-03, CL-IHM-07, CL-STA-14).
  */
-export const gameStart = (scheduledStartAt: EpochMs, zone: string): string =>
-  formatGameTime({ scheduledStartAt, isStartTimeTbd: false }, zone, 'full');
+export const gameStart = (tipOff: TipOff, zone: string): string =>
+  formatGameTime(tipOff, zone, 'full');
 
 /** A game: its start as `gameStart` writes it, and its opponent (TEL-04, CL-TEL-03). */
-export function gameText(
-  game: Readonly<{ scheduledStartAt: EpochMs; opponentName: string }>,
-  zone: string,
-): string {
+export function gameText(game: TipOff & Readonly<{ opponentName: string }>, zone: string): string {
   return sentence('notifications.gameAgainst', {
-    start: gameStart(game.scheduledStartAt, zone),
+    start: gameStart(game, zone),
     opponent: game.opponentName,
   });
 }
