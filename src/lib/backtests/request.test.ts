@@ -515,6 +515,7 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
 
     const request = await requestOf(id);
     expect(request?.createdOn).toBe('2026-11-12');
+    expect(request?.promptText).toContain("Today's date: 2026-11-12");
     expect(await typesOf(id)).toStrictEqual([period(MEDIA_STORM, FIRST_GAME_ON, '2026-11-12')]);
   });
 
