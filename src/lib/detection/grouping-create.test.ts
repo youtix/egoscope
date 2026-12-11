@@ -37,6 +37,13 @@ const OUTLET = 'Harbor City Hoops Daily';
 const MEDIA_STORM = 'media-storm';
 const DESCRIPTION = 'The guard drew wide coverage after his record night.';
 const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
+const OWNER_RESULT = {
+  origin: 'user',
+  userAction: 'manual_classification',
+  instructionsVersion: null,
+  modelId: null,
+  attemptNumber: null,
+} as const;
 const MODEL_COLUMNS: ModelFact = {
   eventTypeId: MEDIA_STORM,
   detectionConfidence: 85,
@@ -109,9 +116,13 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
   /** A classified part of a new article of the player, with a result and no fact yet. */
   async function sourceAt(
     at: EpochMs,
-    options: Readonly<{ outletName?: string; precision?: ResultSource['precision'] }> = {},
+    options: Readonly<{
+      outletName?: string;
+      precision?: ResultSource['precision'];
+      isOwners?: boolean;
+    }> = {},
   ): Promise<ResultSource> {
-    const { outletName = OUTLET, precision = 'exact' } = options;
+    const { outletName = OUTLET, precision = 'exact', isOwners = false } = options;
     const { id: pressSourceId } = await insertPressSource(db);
     const article = await insertArticle(db, {
       pressSourceId,
@@ -126,7 +137,10 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
       playerId,
       overrides: CLASSIFIED,
     });
-    const result = await insertClassificationResult(db, { articlePartId: part.id });
+    const result = await insertClassificationResult(db, {
+      articlePartId: part.id,
+      overrides: isOwners ? OWNER_RESULT : {},
+    });
     return {
       resultId: result.id,
       partId: part.id,
@@ -262,7 +276,7 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
   });
 
   it('[CL-DET-07] creates the owner’s event with the template, no confidence, no mark and an unknown context', async () => {
-    const source = await sourceAt(TUESDAY);
+    const source = await sourceAt(TUESDAY, { isOwners: true });
     const owners: Fact = { origin: 'user', columns: OWNER_COLUMNS, target: null, reportedAs: null };
     const eventId = await create(source, owners, { possibleDuplicate: true });
     expect(await eventRow(eventId)).toMatchObject({
