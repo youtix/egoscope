@@ -39,6 +39,11 @@ export const VALUE_LABELS = {
     ['normal', 'Normal'],
     ['unknown', 'Unknown'],
   ],
+  ResearchConfidence: [
+    ['high', 'High'],
+    ['medium', 'Medium'],
+    ['low', 'Low'],
+  ],
   ContextIndicationOrigin: [
     ['research', 'Research'],
     ['classification', 'Classification'],

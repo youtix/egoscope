@@ -1,0 +1,320 @@
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { createTestDatabase, eventSources, parameterOverrides } from '@/lib/db';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertCalendarCase,
+  insertCalendarType,
+  insertDetectedEvent,
+  insertEventType,
+  insertHistoricalEvent,
+  insertImport,
+  insertLeagueSeason,
+  insertPlayer,
+  insertRequest,
+} from '@/lib/testing';
+import { toEpochMs } from '@/lib/time';
+
+import { currentVersion, readEventEdit } from './historical-edit-queries';
+
+import type { Database } from '@/lib/db';
+import type { EventFactoryOptions } from '@/lib/testing';
+
+const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
+vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
+
+const CREATED_AT = toEpochMs(Date.UTC(2026, 10, 2, 8));
+// 20 November 2024 at 21:30 in Paris, 20:30 UTC, written with Paris's offset then.
+const PARIS_EVENING = toEpochMs(Date.UTC(2024, 10, 20, 20, 30));
+const PARIS_OFFSET = 60;
+const NEW_YORK_OFFSET = -300;
+const INDIA_OFFSET = 330;
+// An offset that no zone of the database has: past +14:00.
+const BEYOND_ANY_ZONE = 900;
+const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
+const SECOND_LINK = 'https://daily.example.org/storm';
+
+/** A database of the test's own, which the server reads, with the validated media storm. */
+async function servedDatabase(): Promise<Database> {
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  getDb.mockResolvedValue({ ok: true, db: database.db });
+  await insertEventType(database.db);
+  return database.db;
+}
+
+/** A historical media storm of a followed player, with `overrides` on its row. */
+async function historical(db: Database, overrides: EventFactoryOptions['overrides'] = {}) {
+  const { id: playerId } = await insertPlayer(db);
+  const imported = await insertImport(db, { request: await insertRequest(db, { playerId }) });
+  return insertHistoricalEvent(db, { playerId, originImportId: imported.id, overrides });
+}
+
+/** The form's public date of a historical event whose reference instant was written with `offsetMinutes`. */
+async function publicDateOf(offsetMinutes: number) {
+  const db = await servedDatabase();
+  const event = await historical(db, {
+    referenceAt: new Date(PARIS_EVENING),
+    referenceOffsetMinutes: offsetMinutes,
+    referenceDatePrecision: 'exact',
+  });
+  const read = await readEventEdit(event.id);
+  return read?.edit.origin === 'historical' ? read.edit.publicDate : undefined;
+}
+
+describe('readEventEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[IMP-32] [CL-IMP-29] gives a historical event every corrected field, the validated research types to choose from, and the owner’s zone', async () => {
+    const db = await servedDatabase();
+    await insertCalendarType(db);
+    await insertEventType(db, { id: 'trade-rumor', name: 'Trade rumor', status: 'proposed' });
+    const event = await historical(db, { unverifiedNote: 'The exact day is not confirmed.' });
+    await db.insert(eventSources).values([
+      {
+        playerEventId: event.id,
+        position: 1,
+        url: STORED_LINK,
+        cleanedUrl: STORED_LINK,
+        outlet: 'News',
+        title: 'Storm',
+        publicationDateOn: '2024-11-20',
+        addedAt: new Date(CREATED_AT),
+      },
+      {
+        playerEventId: event.id,
+        position: 2,
+        url: SECOND_LINK,
+        cleanedUrl: SECOND_LINK,
+        publicationDateOn: '2024-11-20',
+        publicationAt: new Date(PARIS_EVENING),
+        publicationOffsetMinutes: PARIS_OFFSET,
+        addedAt: new Date(CREATED_AT),
+      },
+    ]);
+
+    await expect(readEventEdit(event.id)).resolves.toStrictEqual({
+      zone: 'Europe/Paris',
+      edit: {
+        origin: 'historical',
+        version: event.rowVersion,
+        types: [{ value: 'media-storm', label: 'Media storm' }],
+        typeId: 'media-storm',
+        publicDate: { on: '2024-11-20', time: '', zone: '' },
+        description: event.description,
+        sources: [
+          {
+            url: STORED_LINK,
+            outlet: 'News',
+            title: 'Storm',
+            published: { on: '2024-11-20', time: '', zone: '' },
+          },
+          {
+            url: SECOND_LINK,
+            outlet: '',
+            title: '',
+            published: { on: '2024-11-20', time: '21:30', zone: '' },
+          },
+        ],
+        context: { injuryReturn: 'unknown', gameStakes: 'unknown' },
+        researchConfidence: 'high',
+        unverifiedNote: 'The exact day is not confirmed.',
+        zoneName: 'Paris time',
+      },
+    });
+  });
+
+  it('[IMP-32] [CL-IMP-37] keeps first among the choices the event’s own type once it is no longer validated', async () => {
+    const db = await servedDatabase();
+    await insertEventType(db, { id: 'trade-rumor', name: 'Trade rumor', status: 'withdrawn' });
+    const event = await historical(db, {
+      eventTypeId: 'trade-rumor',
+      sheetEventTypeId: 'trade-rumor',
+    });
+
+    const read = await readEventEdit(event.id);
+
+    expect(read?.edit).toMatchObject({
+      typeId: 'trade-rumor',
+      types: [
+        { value: 'trade-rumor', label: 'Trade rumor' },
+        { value: 'media-storm', label: 'Media storm' },
+      ],
+      unverifiedNote: '',
+    });
+  });
+
+  it.each([
+    [
+      'the owner’s zone gave it its offset',
+      PARIS_OFFSET,
+      { on: '2024-11-20', time: '21:30', zone: '' },
+    ],
+    [
+      'another whole-hour offset, in its zone',
+      NEW_YORK_OFFSET,
+      { on: '2024-11-20', time: '15:30', zone: 'Etc/GMT+5' },
+    ],
+    [
+      'an offset of no zone all year, in the owner’s zone',
+      INDIA_OFFSET,
+      { on: '2024-11-20', time: '21:30', zone: '' },
+    ],
+    [
+      'an offset beyond every zone, in the owner’s zone',
+      BEYOND_ANY_ZONE,
+      { on: '2024-11-20', time: '21:30', zone: '' },
+    ],
+  ])(
+    '[CL-IMP-31] [CL-IMP-09] shows a timed public date at the time it was written: %s',
+    async (_case, offsetMinutes, shown) => {
+      await expect(publicDateOf(offsetMinutes)).resolves.toStrictEqual(shown);
+    },
+  );
+
+  it('[IMP-32] gives the UTC zone the time written at offset zero', async () => {
+    await expect(publicDateOf(0)).resolves.toStrictEqual({
+      on: '2024-11-20',
+      time: '20:30',
+      zone: 'UTC',
+    });
+  });
+
+  it('[CL-IHM-21] gives a calendar-derived event its two context indications alone', async () => {
+    const db = await servedDatabase();
+    const { id: playerId } = await insertPlayer(db);
+    const season = await insertLeagueSeason(db, '2026-27');
+    const [derivedGameId = 0] = season.values();
+    const { event } = await insertCalendarCase(db, {
+      playerId,
+      derivedGameId,
+      createdAt: CREATED_AT,
+    });
+
+    await expect(readEventEdit(event.id)).resolves.toStrictEqual({
+      zone: 'Europe/Paris',
+      edit: {
+        origin: 'calendar',
+        version: event.rowVersion,
+        context: { injuryReturn: 'unknown', gameStakes: 'unknown' },
+      },
+    });
+  });
+
+  it('[CL-IHM-21] gives a detected event nothing to correct here', async () => {
+    const db = await servedDatabase();
+    const { id: playerId } = await insertPlayer(db);
+    const event = await insertDetectedEvent(db, { playerId });
+
+    await expect(readEventEdit(event.id)).resolves.toStrictEqual({
+      zone: 'Europe/Paris',
+      edit: { origin: 'detected' },
+    });
+  });
+
+  it('[CL-IHM-19] [CL-IHM-04] finds no event of an unknown identifier, and reads the owner’s own zone', async () => {
+    const db = await servedDatabase();
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+    const event = await historical(db);
+
+    await expect(readEventEdit(event.id + 1)).resolves.toBeNull();
+    await expect(readEventEdit(event.id)).resolves.toMatchObject({
+      zone: 'America/New_York',
+      edit: { zoneName: 'New York time' },
+    });
+  });
+
+  it('fails, for the error screen to show, on a server without a database', async () => {
+    getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+
+    await expect(readEventEdit(1)).rejects.toThrow(
+      'The server cannot read the event: database-not-configured.',
+    );
+  });
+});
+
+describe('currentVersion', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CL-IHM-18] writes every corrected field of a historical event, with its version', async () => {
+    const db = await servedDatabase();
+    const event = await historical(db, {
+      referenceAt: new Date(PARIS_EVENING),
+      referenceOffsetMinutes: PARIS_OFFSET,
+      referenceDatePrecision: 'exact',
+      researchConfidence: 'medium',
+    });
+    await db.insert(eventSources).values([
+      {
+        playerEventId: event.id,
+        position: 1,
+        url: STORED_LINK,
+        cleanedUrl: STORED_LINK,
+        outlet: 'News',
+        title: 'Storm',
+        publicationDateOn: '2024-11-20',
+        addedAt: new Date(CREATED_AT),
+      },
+      {
+        playerEventId: event.id,
+        position: 2,
+        url: SECOND_LINK,
+        cleanedUrl: SECOND_LINK,
+        publicationDateOn: '2024-11-20',
+        publicationAt: new Date(PARIS_EVENING),
+        publicationOffsetMinutes: PARIS_OFFSET,
+        addedAt: new Date(CREATED_AT),
+      },
+    ]);
+
+    await expect(currentVersion(db, event.id)).resolves.toStrictEqual({
+      version: event.rowVersion,
+      facts: [
+        ['Type', 'Media storm'],
+        ['Public date', 'Wed 20 Nov 2024, 21:30 Paris time'],
+        ['Description', event.description],
+        ['Source 1', `${STORED_LINK} — News — Storm — Wed 20 Nov 2024`],
+        ['Source 2', `${SECOND_LINK} — Wed 20 Nov 2024, 21:30 Paris time`],
+        ['Return from injury', 'Unknown'],
+        ['Game stakes', 'Unknown'],
+        ['Research confidence', 'Medium'],
+        ['Unverified note', 'None'],
+      ],
+    });
+  });
+
+  it('[CL-IHM-18] writes the unverified note of a historical event when it has one', async () => {
+    const db = await servedDatabase();
+    const event = await historical(db, { unverifiedNote: 'The exact day is not confirmed.' });
+
+    const current = await currentVersion(db, event.id);
+
+    expect(current?.facts.at(-1)).toStrictEqual([
+      'Unverified note',
+      'The exact day is not confirmed.',
+    ]);
+  });
+
+  it('[CL-IHM-18] [CL-IHM-21] writes the context alone of a calendar-derived event', async () => {
+    const db = await servedDatabase();
+    const { id: playerId } = await insertPlayer(db);
+    const season = await insertLeagueSeason(db, '2026-27');
+    const [derivedGameId = 0] = season.values();
+    const { event } = await insertCalendarCase(db, {
+      playerId,
+      derivedGameId,
+      createdAt: CREATED_AT,
+    });
+
+    await expect(currentVersion(db, event.id)).resolves.toStrictEqual({
+      version: event.rowVersion,
+      facts: [
+        ['Return from injury', 'Unknown'],
+        ['Game stakes', 'Unknown'],
+      ],
+    });
+  });
+
+  it('[CL-IHM-19] finds nothing once the event is gone', async () => {
+    const db = await servedDatabase();
+    await expect(currentVersion(db, 1)).resolves.toBeNull();
+  });
+});
