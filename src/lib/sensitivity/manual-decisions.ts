@@ -152,23 +152,25 @@ async function stateOfLatestDecision(
 }
 
 /**
- * The game that a decision `kind` on `row` is made on: refused when the page showed
- * another version, or when the case is not in the state the decision applies to.
+ * The game that a decision `kind` on `row` is made on, judged in the order of CL-IHM-18:
+ * refused when the case is not in the state the decision applies to, then when the page
+ * showed another version. It reads the case and its decisions alone, never the reason or
+ * the comment, which are judged after it.
  */
 async function decidableGame(
   tx: Transaction,
   row: CaseRow,
   { kind, expectedVersion }: Readonly<{ kind: DecisionKind; expectedVersion: number }>,
 ): Promise<Result<number, DecisionRefusal>> {
-  if (row.rowVersion !== expectedVersion) {
-    return err(changedElsewhere(row));
-  }
   const gameId = decidedGameOf(row);
   if (gameId === null) {
     return err({ kind: 'status_not_allowed', status: row.status });
   }
   const status = (await stateOfLatestDecision(tx, row.id, gameId)) ?? row.status;
-  return status === DECISIONS[kind].from ? ok(gameId) : err({ kind: 'status_not_allowed', status });
+  if (status !== DECISIONS[kind].from) {
+    return err({ kind: 'status_not_allowed', status });
+  }
+  return row.rowVersion === expectedVersion ? ok(gameId) : err(changedElsewhere(row));
 }
 
 /**
@@ -182,10 +184,6 @@ async function decide(
   caseId: number,
   { kind, decision }: Readonly<{ kind: DecisionKind; decision: CaseDecision }>,
 ): Promise<Result<undefined, DecisionRefusal>> {
-  const columns = await checkedColumns(tx, kind, decision);
-  if (!columns.ok) {
-    return columns;
-  }
   const [row] = await tx.select().from(cases).where(eq(cases.id, caseId)).for('update');
   if (row === undefined) {
     return err(NO_LONGER_EXISTS);
@@ -193,6 +191,10 @@ async function decide(
   const game = await decidableGame(tx, row, { kind, expectedVersion: decision.expectedVersion });
   if (!game.ok) {
     return game;
+  }
+  const columns = await checkedColumns(tx, kind, decision);
+  if (!columns.ok) {
+    return columns;
   }
   await tx.insert(caseManualDecisions).values({
     ...columns.value,
@@ -220,9 +222,10 @@ async function decide(
  * none refers to the performance itself. The decision is appended, traced with its
  * instant, reason, comment, previous state and the measured game it was made on
  * (CL-SEN-12), journaled, and its recalculation job recorded with the cause
- * `manual_decision` (SEN-17, CL-SEN-16, CL-SEN-17). Refused, writing nothing, for another
- * reason, a missing or ill-worded comment (DSN-10), a case not measured, or a version
- * other than the one the page showed (CL-IHM-18). A reinstatement undoes it.
+ * `manual_decision` (SEN-17, CL-SEN-16, CL-SEN-17). Refused, writing nothing, in this
+ * order: a case gone (CL-IHM-19), a case not measured, a version other than the one the
+ * page showed (CL-IHM-18), then another reason or a missing or ill-worded comment (DSN-10).
+ * A reinstatement undoes it.
  */
 export async function excludeCase(
   tx: Transaction,
@@ -236,9 +239,10 @@ export async function excludeCase(
  * Reinstates the excluded case `caseId` by the owner's hand, in the caller's transaction
  * `tx`, for a reason of the closed list of SEN-17 (incorrect context indication, criterion
  * unsuited to this case, the latter with a comment), traced, journaled and recalculated as
- * an exclusion is (SEN-17, CL-SEN-12, CL-SEN-17). Refused, writing nothing, for another
- * reason, a missing or ill-worded comment (DSN-10), a case not excluded, or a version other
- * than the one the page showed (CL-IHM-18). An exclusion undoes it.
+ * an exclusion is (SEN-17, CL-SEN-12, CL-SEN-17). Refused, writing nothing, in this order:
+ * a case gone (CL-IHM-19), a case not excluded, a version other than the one the page showed
+ * (CL-IHM-18), then another reason or a missing or ill-worded comment (DSN-10). An exclusion
+ * undoes it.
  */
 export async function reinstateCase(
   tx: Transaction,

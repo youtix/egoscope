@@ -54,6 +54,11 @@ function current(playerId: string, status: PlayerStatus, rowVersion: number) {
   };
 }
 
+/** The refusal of a change from `from` to `to`, which JOU-15 or the status gates forbid. */
+function notAllowed(from: PlayerStatus, to: PlayerStatus) {
+  return { ok: false, error: { kind: 'transition_not_allowed', from, to } };
+}
+
 /** The history line of a status change `hours` after the start. */
 function line(
   hours: number,
@@ -278,7 +283,7 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(outcome).toStrictEqual({ before: 1, reactivated: FULL_LIST });
   });
 
-  it('[JOU-20] [CL-IHM-18] checks the version again once it holds the lock: a reactivation of his that filled the list meanwhile is a change made elsewhere', async () => {
+  it('[JOU-20] [JOU-15] [CL-IHM-18] judges his status again once it holds the lock, before his version: a second reactivation, after one of his that filled the list meanwhile, meets an active player', async () => {
     await followFullList();
     await db
       .update(followedPlayers)
@@ -312,7 +317,7 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
       return reactivate(tx, ARDEN, { expectedVersion: 1 });
     });
 
-    expect(reactivated).toMatchObject(current(ARDEN, 'active', 2));
+    expect(reactivated).toStrictEqual(notAllowed('active', 'active'));
     expect(await journal()).toStrictEqual([]);
   });
 
@@ -393,6 +398,29 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
       { status: 'active', rowVersion: 4 },
       { status: 'paused', rowVersion: 2 },
     ]);
+    expect(await journal()).toStrictEqual([]);
+  });
+
+  it('[CL-IHM-18] [JOU-15] [JOU-22] judges the status of a change sent with a stale version before its version, writing nothing', async () => {
+    await follow(ARDEN, 'withdrawn', 4);
+    await follow(BRAM, 'active', 2);
+
+    expect([
+      await run(pause, ARDEN, { expectedVersion: 3 }),
+      await run(withdraw, ARDEN, { expectedVersion: 3 }),
+      await db.transaction(async (tx) => declinePauseSuggestion(tx, ARDEN, 3)),
+      await run(reactivate, BRAM, { expectedVersion: 1 }),
+    ]).toStrictEqual([
+      notAllowed('withdrawn', 'paused'),
+      notAllowed('withdrawn', 'withdrawn'),
+      notAllowed('withdrawn', 'paused'),
+      notAllowed('active', 'active'),
+    ]);
+    expect([await stateOf(ARDEN), await stateOf(BRAM)]).toStrictEqual([
+      { status: 'withdrawn', rowVersion: 4 },
+      { status: 'active', rowVersion: 2 },
+    ]);
+    expect(await db.select().from(playerStatusChanges)).toStrictEqual([]);
     expect(await journal()).toStrictEqual([]);
   });
 

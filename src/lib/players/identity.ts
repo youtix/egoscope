@@ -255,8 +255,9 @@ function newNames(before: PlayerDetail, names: readonly string[]): readonly stri
  * added, edited or removed, refused field by field when empty or the same as another of
  * his names after normalization, accepted when another followed player shares them, who is
  * named; his day and month of birth, never a year, entered, corrected or removed by the
- * owner, 29 February accepted and an impossible day refused. Refused when the screen showed
- * an older version, or the player is gone. Journals the identity change, and the birthday
+ * owner, 29 February accepted and an impossible day refused. It judges the player gone first
+ * (CL-IHM-19), then a version older than the screen's, then the fields, so that a stale save
+ * is refused as changed elsewhere whatever its fields hold (CL-IHM-18). Journals the identity change, and the birthday
  * entered, changed or removed without its value (CL-DSN-21). A team change is not his:
  * the edit action calls `enterTeamChange` after it.
  */
@@ -265,13 +266,13 @@ export async function updateIdentity(
   playerId: string,
   change: IdentityChange,
 ): Promise<Result<IdentityUpdated, IdentityRefusal>> {
-  const fields = fieldErrors(change);
-  if (fields !== undefined) {
-    return err({ kind: 'invalid_fields', fields });
-  }
   const before = await get(tx, playerId);
   if (before?.rowVersion !== change.expectedVersion) {
     return err(staleRefusal(before));
+  }
+  const fields = fieldErrors(change);
+  if (fields !== undefined) {
+    return err({ kind: 'invalid_fields', fields });
   }
   const saved = await writePlayerRow(tx, before, change);
   if (!saved.ok) {

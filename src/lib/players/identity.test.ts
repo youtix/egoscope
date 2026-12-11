@@ -291,13 +291,20 @@ describe('the edit of a followed player’s identity', { timeout: DATABASE_TEST_
     expect(await variantsOf(ARDEN)).toMatchObject([{ text: 'the lighthouse', isAmbiguous: true }]);
   });
 
-  it('[CL-IHM-18] refuses a save sent with a stale version, with the player as he now stands, and one for a player gone', async () => {
+  it('[CL-IHM-18] [CL-IHM-19] refuses a save sent with a stale version, with the player as he now stands, and one for a player gone, before judging its fields', async () => {
     await follow(ARDEN, 'Arden Moss', { rowVersion: 3 });
     await giveVariants(ARDEN, ['Ardy']);
 
     const stale = await update(ARDEN, change({ displayName: 'Arden Vale', birthday: MID_MARCH }));
+    const invalid = change({ displayName: ' ', birthday: { month: 2, day: 30 } });
+    const inForce = [{ kind: 'spelling', text: 'Ardy', isAmbiguous: false }] as const;
+    expect([
+      await update(ARDEN, invalid),
+      await update(ARDEN, change({ displayName: 'Arden Moss', variants: inForce })),
+    ]).toStrictEqual([stale, stale]);
     const gone = await update(NOBODY, change());
     const malformed = await update('not-a-player', change());
+    const goneInvalid = await update(NOBODY, change({ displayName: '' }));
 
     expect(stale).toMatchObject({
       ok: false,
@@ -312,10 +319,9 @@ describe('the edit of a followed player’s identity', { timeout: DATABASE_TEST_
         },
       },
     });
-    expect([gone, malformed]).toStrictEqual([
-      { ok: false, error: { kind: 'no_longer_exists' } },
-      { ok: false, error: { kind: 'no_longer_exists' } },
-    ]);
+    expect([gone, malformed, goneInvalid]).toStrictEqual(
+      Array.from({ length: 3 }, () => ({ ok: false, error: { kind: 'no_longer_exists' } })),
+    );
     expect(await birthdayRow(ARDEN)).toMatchObject({ birthdayMonth: null, rowVersion: 3 });
     expect(await journal()).toStrictEqual([]);
   });

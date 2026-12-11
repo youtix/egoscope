@@ -68,23 +68,18 @@ function calendarCorrection(correction: HistoricalCorrection): Planned {
   });
 }
 
-/** The correction that `events` applies to `event`, or why it is refused. */
+/**
+ * The correction that `events` applies to the historical or calendar-derived `event`, or
+ * why it is refused: a detected event is refused before its version is judged.
+ */
 async function plannedCorrection(
   tx: Transaction,
   event: PlayerEvent,
   correction: HistoricalCorrection,
 ): Promise<Planned> {
-  switch (event.origin) {
-    case 'historical': {
-      return checkedCorrection(tx, event, correction);
-    }
-    case 'calendar': {
-      return calendarCorrection(correction);
-    }
-    case 'detected': {
-      return err(DETECTED_EVENT);
-    }
-  }
+  return event.origin === 'historical'
+    ? checkedCorrection(tx, event, correction)
+    : calendarCorrection(correction);
 }
 
 /** Requests the recalculation of the player's profiles of the types a change touched (SEN-34, CL-SEN-17). */
@@ -121,7 +116,9 @@ async function followCorrection(
 
 /**
  * Corrects event `eventId` in the caller's transaction `tx`, if its version is still the
- * one the screen showed (CL-IHM-18). A historical event takes a validated type, a public
+ * one the screen showed (CL-IHM-18). It judges, in this order, an event gone (CL-IHM-19), a
+ * detected event, a stale version, then the fields and the import's checks, so that a stale
+ * correction is refused as changed elsewhere whatever it sends (CL-IHM-18). A historical event takes a validated type, a public
  * date and time, a description, sources (at least one), its context, its research
  * confidence and its unverified note. The import's checks of IMP-11 to IMP-14 run against
  * the player's NBA career up to the day of the correction, read causally by the
@@ -146,6 +143,9 @@ export async function correctHistorical(
   const event = await getEvent(tx, eventId);
   if (event === null) {
     return err(NO_LONGER_EXISTS);
+  }
+  if (event.origin === 'detected') {
+    return err(DETECTED_EVENT);
   }
   if (event.rowVersion !== correction.expectedVersion) {
     // `applyCorrection` refuses a stale version before it reads any change (CL-IHM-18).

@@ -76,22 +76,40 @@ function isAllowed(from: PlayerStatus, to: PlayerStatus): boolean {
   return sources.includes(from);
 }
 
+/** A change of a player's status, or of what his status gates, as the screen sent it. */
+type Target = Readonly<{
+  to: PlayerStatus;
+  expectedVersion: number;
+  /** Whether his status allows the change. */
+  allows: (status: PlayerStatus) => boolean;
+}>;
+
 /**
- * The player `playerId` if the screen showed his current version and JOU-15 allows his
- * change to `to`: the stale refusal first, so that the screen shows where he now stands.
+ * `player` if he may take the change `target`, judged in the order of CL-IHM-18: gone
+ * (CL-IHM-19), then a status that refuses the change, then a version that is not the one
+ * the screen showed, so that a stale screen learns first what his status forbids.
  */
+function judged(player: PlayerDetail | null, target: Target): Result<PlayerDetail, StatusRefusal> {
+  if (player === null) {
+    return err(NO_LONGER_EXISTS);
+  }
+  if (!target.allows(player.status)) {
+    return err({ kind: 'transition_not_allowed', from: player.status, to: target.to });
+  }
+  return player.rowVersion === target.expectedVersion ? ok(player) : err(changedElsewhere(player));
+}
+
+/** The change of `playerId` to `to` that JOU-15 allows, judged as `judged` says. */
 async function allowedChange(
   tx: Transaction,
   playerId: string,
   { to, expectedVersion }: Readonly<{ to: PlayerStatus; expectedVersion: number }>,
 ): Promise<Result<PlayerDetail, StatusRefusal>> {
-  const player = await get(tx, playerId);
-  if (player?.rowVersion !== expectedVersion) {
-    return err(staleRefusal(player));
-  }
-  return isAllowed(player.status, to)
-    ? ok(player)
-    : err({ kind: 'transition_not_allowed', from: player.status, to });
+  return judged(await get(tx, playerId), {
+    to,
+    expectedVersion,
+    allows: (from) => isAllowed(from, to),
+  });
 }
 
 /** Writes the status `to` of `before`, its dated history row and its journal entry. */
@@ -132,9 +150,9 @@ async function changeStatus(
 
 /**
  * Pauses the active player `playerId` in the caller's transaction `tx` (JOU-15, JOU-17):
- * a dated status change with its optional reason, and a journal entry. Refused from any
- * other status, or when the screen showed an older version (CL-IHM-18). What a paused
- * player keeps is `statusGates('paused')`.
+ * a dated status change with its optional reason, and a journal entry. Refused, in this
+ * order, for a player gone (CL-IHM-19), from any other status, or when the screen showed an
+ * older version (CL-IHM-18). What a paused player keeps is `statusGates('paused')`.
  */
 export async function pause(
   tx: Transaction,
@@ -148,8 +166,9 @@ export async function pause(
  * Withdraws the active or paused player `playerId` in the caller's transaction `tx`
  * (JOU-15, JOU-19, JOU-23): a dated status change with its optional reason, "end of
  * career" and "left the NBA" among them, and a journal entry. Every row of his stays:
- * identity, events, cases, profiles and past requests. Refused from withdrawn, or when the
- * screen showed an older version (CL-IHM-18). The withdraw action cancels his requests to
+ * identity, events, cases, profiles and past requests. Refused, in this order, for a player
+ * gone (CL-IHM-19), from withdrawn, or when the screen showed an older version (CL-IHM-18).
+ * The withdraw action cancels his requests to
  * do itself (BKT-14), since backtests sits above players.
  */
 export async function withdraw(
@@ -166,9 +185,10 @@ export async function withdraw(
  * are active, with the same maximum and ways out (JOU-05), under the same lock; otherwise
  * a dated status change with its optional reason, and a journal entry. No backtest request
  * and no derivation request: the next regular derivation covers the gap from his
- * `last_calendar_derivation_at` (CL-TAX-19). Refused from active, or when the screen showed
- * an older version (CL-IHM-18), its version checked again once the lock is held, so that of
- * two reactivations of his at once the second sees the first as a change made elsewhere.
+ * `last_calendar_derivation_at` (CL-TAX-19). Refused, in this order, for a player gone
+ * (CL-IHM-19), from active, or when the screen showed an older version (CL-IHM-18), all
+ * three judged again once the lock is held, so that of two reactivations of his at once the
+ * second meets an active player.
  */
 export async function reactivate(
   tx: Transaction,
@@ -181,32 +201,34 @@ export async function reactivate(
     return err(before.error);
   }
   const full = await fullListUnderLock(tx);
-  // Checked again under the lock: another reactivation of his may have filled the list meanwhile.
-  const locked = await get(tx, playerId);
-  if (locked?.rowVersion !== change.expectedVersion) {
-    return err(staleRefusal(locked));
+  // Judged again under the lock: another reactivation of his may have filled the list meanwhile.
+  const locked = await allowedChange(tx, playerId, { to, expectedVersion: change.expectedVersion });
+  if (!locked.ok) {
+    return err(locked.error);
   }
-  return full === undefined ? writeStatus(tx, locked, { to, change }) : err(full);
+  return full === undefined ? writeStatus(tx, locked.value, { to, change }) : err(full);
 }
 
 /**
  * Records that the owner declined the suggestion to pause `playerId`, now, in the caller's
  * transaction `tx` (JOU-22): the to-do list shows it again only after a new game played and
- * a new prolonged absence. Journals it. Refused when the screen showed an older version
- * (CL-IHM-18), and, as a transition not allowed to paused, for a player whose status has no
- * pause suggestion, a paused or a withdrawn one (`statusGates`, CL-JOU-05).
+ * a new prolonged absence. Journals it. Refused, in this order, for a player gone
+ * (CL-IHM-19); as a transition not allowed to paused, for a player whose status has no
+ * pause suggestion, a paused or a withdrawn one (`statusGates`, CL-JOU-05); and when the
+ * screen showed an older version (CL-IHM-18).
  */
 export async function declinePauseSuggestion(
   tx: Transaction,
   playerId: string,
   expectedVersion: number,
 ): Promise<Result<undefined, StatusRefusal>> {
-  const player = await get(tx, playerId);
-  if (player?.rowVersion !== expectedVersion) {
-    return err(staleRefusal(player));
-  }
-  if (!statusGates(player.status).pauseSuggestion) {
-    return err({ kind: 'transition_not_allowed', from: player.status, to: 'paused' });
+  const player = judged(await get(tx, playerId), {
+    to: 'paused',
+    expectedVersion,
+    allows: (status) => statusGates(status).pauseSuggestion,
+  });
+  if (!player.ok) {
+    return err(player.error);
   }
   const saved = await updateVersioned(tx, followedPlayers, {
     where: eq(followedPlayers.id, playerId),

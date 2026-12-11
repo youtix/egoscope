@@ -174,4 +174,14 @@ describe('the deletion of a withdrawn player’s rows', { timeout: DATABASE_TEST
     expect(gone).toStrictEqual({ ok: false, error: { kind: 'no_longer_exists' } });
     expect(await isFollowed(ARDEN)).toBe(true);
   });
+
+  it('[CL-IHM-18] [JOU-24] [CA-JOU-15] judges the status of a deletion sent with a stale version before its version, and deletes nothing', async () => {
+    await follow(ARDEN, 'active', 4);
+
+    expect(await deleteOf(ARDEN, 3)).toStrictEqual({
+      ok: false,
+      error: { kind: 'not_withdrawn', status: 'active', wayOut: 'withdraw_player' },
+    });
+    expect(await isFollowed(ARDEN)).toBe(true);
+  });
 });

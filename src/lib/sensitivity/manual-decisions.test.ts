@@ -407,6 +407,27 @@ describe('the manual decisions on a case', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await expect(written()).resolves.toStrictEqual(NOTHING_WRITTEN);
   });
 
+  it('[CL-IHM-18] [CL-IHM-19] [SEN-17] judges a decision on the case gone, then its state, then its version, before its reason and comment', async () => {
+    const stale = { ok: false, error: { kind: 'changed_elsewhere', current: measured } };
+
+    expect([
+      await exclude(decision('lost_the_game', null, 0)),
+      await exclude(decision('other_confounding_factor', null, 0)),
+      await exclude(decision('lost_the_game'), measured.id + 1000),
+      await reinstate(decision('playing_time')),
+    ]).toStrictEqual([
+      stale,
+      stale,
+      { ok: false, error: { kind: 'no_longer_exists' } },
+      notAllowed('measured'),
+    ]);
+    await caseWith(measured.id, { status: 'excluded' });
+    await expect(exclude(decision('playing_time', null, 0))).resolves.toStrictEqual(
+      notAllowed('excluded'),
+    );
+    await expect(written()).resolves.toStrictEqual(NOTHING_WRITTEN);
+  });
+
   it('[SEN-17] acknowledges a review flag: the flag stays, its to-do item goes, its first instant kept', async () => {
     const [flag] = await db
       .insert(caseReviewFlags)

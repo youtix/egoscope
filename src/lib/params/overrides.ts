@@ -219,7 +219,9 @@ export type ParamChange<K extends OverridableKey> = Readonly<{
  * that states them (CL-TRV-16); the change is journaled with its old and new value and
  * kept in the history with its instant; a parameter that moves a due instant, the time
  * zone among them, invalidates the wake plan (module map §1.9). A value equal to the one
- * in force changes nothing. The new value applies from the next use (TRV-36).
+ * in force changes nothing. The new value applies from the next use (TRV-36). It judges the
+ * version before the value: a stale save is refused as changed elsewhere, even when its value
+ * breaks a bound or is the one in force (CL-IHM-18).
  */
 export async function setParam<K extends OverridableKey>(
   tx: Transaction,
@@ -230,12 +232,12 @@ export async function setParam<K extends OverridableKey>(
     return err(READ_ONLY);
   }
   const current = await lockedStateOf(tx, key);
+  if (current.version !== expectedVersion) {
+    return stale(current);
+  }
   const checked = await checkedValue(tx, key, change.value);
   if (!checked.ok) {
     return err(checked.error);
-  }
-  if (current.version !== expectedVersion) {
-    return stale(current);
   }
   if (JSON.stringify(checked.value) === JSON.stringify(current.value)) {
     return ok({ changed: false, version: current.version });
