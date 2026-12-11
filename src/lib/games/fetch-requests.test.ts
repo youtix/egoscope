@@ -44,6 +44,8 @@ const OWNER_RETRY_INTERVAL_HOURS = 2.5;
 const MAX_SIGNAL_CHECKS = 500;
 const LAST_SEASON = '2025-26';
 const PAST_SEASON = '2024-25';
+// The season of the player file that a run reads: the coming one at the tests' instant.
+const COMING_SEASON = '2026-27';
 const P01 = leaguePlayerId('p01');
 // The scope of a season's whole file: no one game, no manual refetch.
 const SEASON_FILE = { gameId: null, isManualRefetch: false };
@@ -215,6 +217,22 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(planEntries()).resolves.toStrictEqual([
       { task: 'purge', dueAt: FAR },
       { task: 'statistics-fetch', dueAt: NOW },
+    ]);
+  });
+
+  it('[JOU-13] [STA-36] requests, for a player file that names a team not stored yet, the games of the season it read, its unit having none', async () => {
+    await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
+    const pending = await units();
+    const refusal: StoreRefusal = { kind: 'unknown_teams', teams: ['1'] };
+
+    for (const file of pending) {
+      const unit = { ...file, kind: 'player_records' as const };
+      await loaded.requests.postpone(context(), unit, { refusal, season: COMING_SEASON });
+    }
+
+    await expect(units()).resolves.toMatchObject([
+      { kind: 'player_records', season: null, priority: 2 },
+      { kind: 'season_games', season: COMING_SEASON, ...SEASON_FILE, priority: 2 },
     ]);
   });
 
