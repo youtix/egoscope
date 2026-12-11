@@ -53,6 +53,14 @@ const WORLD_SCENARIO_NAMES = [
   'sensitive-crosscutting-no-statistics-update-for-three-days',
   'sensitive-crosscutting-database-at-85-percent',
   'sensitive-crosscutting-every-quota-limit-entered',
+  'open-alert-sheet',
+  'below-threshold-and-not-covered',
+  'closed-sheet-with-outcome',
+  'late-and-canceled-sheets',
+  'telegram-linked',
+  'telegram-awaiting-confirmation',
+  'telegram-not-linked',
+  'validation-table',
 ];
 const MEDIA_STORM = 'media-storm';
 // The import's checks as the request of the request-to-do scenario calls them, with the
