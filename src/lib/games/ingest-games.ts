@@ -18,12 +18,16 @@ import type {
 } from '@/lib/stats-source';
 import type { EpochMs } from '@/lib/time';
 
-/** One season's answer of getSeasonGames, from the source that served it, read at `fetchedAt` (STA-42). */
+/**
+ * One season's answer of getSeasonGames, from the source that served it, read at `fetchedAt`
+ * (STA-42), by the task run that the journal entries of its held-back rows name, if any.
+ */
 export type SeasonGamesIngestion = Readonly<{
   season: Season;
   statsSource: StatsSourceKey;
   answer: SeasonGames;
   fetchedAt: EpochMs;
+  taskRunId?: number;
 }>;
 
 /** What the ingestion writes of a game. */
