@@ -48,6 +48,11 @@ export { classificationChain } from './classification-chain';
 // grouping.ts: the grouping of the facts into events (no operation of its own exposed)
 // routing.ts: the routing of each new event (no operation of its own exposed)
 // proposals.ts: requeueProposalArticles, releaseRejectedProposalArticles, moveProposalFacts
+export {
+  moveProposalFacts,
+  releaseRejectedProposalArticles,
+  requeueProposalArticles,
+} from './proposals';
 // owner-actions.ts: classifyManually, requestReclassification, rescue, markNotSameFact, moveReferenceDateEarlier, liftDatingToVerify
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
