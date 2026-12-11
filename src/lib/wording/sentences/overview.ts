@@ -10,6 +10,9 @@ export const overviewSentences = {
     'Egoscope tests one idea: some NBA players play better than usual in the first game after a public event that touches their ego.',
   hypothesisCondition:
     'The idea is conditional. An effect is expected only in players who have two traits: talent, and an ego that criticism reaches. So the app does not look for a rule that holds for everyone. It looks for which players, and for which types of events, show an effect.',
+  // The general trend as the reference until a player has cases of his own (VUE-09, D-11, H-03).
+  hypothesisGeneralTrend:
+    'Until a player has enough cases for a verdict of his own, the general trend of a type, computed over all players together, serves as the reference.',
   hypothesisSymmetric:
     'Nothing is taken for granted. The measure works both ways: a player who plays worse after a type of event shows a negative sensitivity, displayed like a positive one.',
   // The label "Known limits" and the five known limits of 00 (VUE-09, CL-VUE-11).

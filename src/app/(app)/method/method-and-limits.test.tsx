@@ -58,6 +58,7 @@ describe('MethodAndLimits', () => {
       'Conditional hypothesis',
       'Egoscope tests one idea: some NBA players play better than usual in the first game after a public event that touches their ego.',
       'The idea is conditional. An effect is expected only in players who have two traits: talent, and an ego that criticism reaches. So the app does not look for a rule that holds for everyone. It looks for which players, and for which types of events, show an effect.',
+      'Until a player has enough cases for a verdict of his own, the general trend of a type, computed over all players together, serves as the reference.',
       'Nothing is taken for granted. The measure works both ways: a player who plays worse after a type of event shows a negative sensitivity, displayed like a positive one.',
     ]);
   });
@@ -86,7 +87,7 @@ describe('MethodAndLimits', () => {
       'Many profiles. With many players and several types, some profiles look sensitive by chance alone. Only tracked cases, observed after a profile was established, can tell an effect from a coincidence.',
     ]);
     expect(within(caution).getByRole('term')).toHaveTextContent('Evaluated pairs');
-    expect(within(caution).getByRole('definition')).toHaveTextContent('50');
+    expect(within(caution).getByRole('definition')).toHaveTextContent(/^50$/u);
     expect(
       within(caution).getByText(
         'Verdicts chance alone would produce: 2.3 at least possible, 0.1 probable.',

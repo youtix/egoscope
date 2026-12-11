@@ -145,7 +145,7 @@ describe('MethodAndLimitsPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const caution = screen.getByRole('region', { name: 'Caution notes' });
     expect(within(caution).getByRole('term')).toHaveTextContent('Evaluated pairs');
-    expect(within(caution).getByRole('definition')).toHaveTextContent('20');
+    expect(within(caution).getByRole('definition')).toHaveTextContent(/^20$/u);
     expect(within(caution).getByText(TWENTY_PAIRS_CHANCE)).toBeVisible();
   });
 
@@ -155,7 +155,7 @@ describe('MethodAndLimitsPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     render(await MethodAndLimitsPage());
 
     const caution = screen.getByRole('region', { name: 'Caution notes' });
-    expect(within(caution).getByRole('definition')).toHaveTextContent('0');
+    expect(within(caution).getByRole('definition')).toHaveTextContent(/^0$/u);
     expect(
       within(caution).getByText(
         'Verdicts chance alone would produce: 0.0 at least possible, 0.0 probable.',

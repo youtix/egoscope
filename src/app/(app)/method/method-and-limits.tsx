@@ -25,12 +25,13 @@ function Section({ id, title, children }: SectionProps): ReactNode {
   );
 }
 
-/** The conditional hypothesis of 00, in three short paragraphs (VUE-09). */
+/** The conditional hypothesis of 00, in four short paragraphs (VUE-09). */
 function Hypothesis(): ReactNode {
   return (
     <Section id="method-hypothesis" title={sentence('overview.hypothesisHeading')}>
       <p>{sentence('overview.hypothesis')}</p>
       <p>{sentence('overview.hypothesisCondition')}</p>
+      <p>{sentence('overview.hypothesisGeneralTrend')}</p>
       <p>{sentence('overview.hypothesisSymmetric')}</p>
     </Section>
   );
