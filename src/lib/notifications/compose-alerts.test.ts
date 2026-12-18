@@ -175,9 +175,9 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
   };
 
   /** The alert message of the sheet, naming the events `eventIds`. */
-  const alertMessage = async (sheetId: number, eventIds: readonly number[]) => {
+  const alertMessage = async (sheetId: number, eventIds: readonly number[], isUrgent = false) => {
     const message = await insertNotificationMessage(db, {
-      overrides: { kind: 'alert', playerId: P01, gameId: game.gameId },
+      overrides: { kind: 'alert', playerId: P01, gameId: game.gameId, isUrgent },
     });
     await insertMessageFact(db, { message, overrides: { alertSheetId: sheetId } });
     for (const playerEventId of eventIds) {
@@ -234,17 +234,17 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     zone = await getParam(db, 'display.timeZone');
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[TEL-02] [TEL-11] [TEL-07] writes the frozen profile, the event by type and source, the current expected game and the absolute link of the sheet', async () => {
+  it('[TEL-02] [TEL-11] [TEL-07] writes the frozen profile, the event by type and source, the current expected game, the urgency of the message and the absolute link of the sheet', async () => {
     const event = await referencedEvent();
     const { sheet } = await sheetOn(event.id);
-    const message = await alertMessage(sheet.id, [event.id]);
+    const message = await alertMessage(sheet.id, [event.id], true);
 
     const composed = await composeAt(message.id);
 
     expect(composed).toStrictEqual({
       ok: true,
       value: {
-        text: renderMessage(expectedAlert(sheet.id), zone),
+        text: renderMessage(expectedAlert(sheet.id, { isUrgent: true }), zone),
         facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
       },
     });
