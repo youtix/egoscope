@@ -6,6 +6,7 @@
 // screen, as a fixed sentence joins its `sentences/` file: the table does not hold all
 // the sets of section 4.1 at once.
 import { labelReader } from './states';
+import { TAXONOMY_VALUE_LABELS } from './taxonomy-value-labels';
 
 import type { FillArgs } from './template';
 
@@ -192,6 +193,9 @@ export const VALUE_LABELS = {
     ['entry', 'Entered the counts'],
     ['measured_game_change', 'Measured game changed'],
   ],
+
+  // --- Event taxonomy screens (taxonomy-value-labels.ts) -----------------------------
+  ...TAXONOMY_VALUE_LABELS,
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */
