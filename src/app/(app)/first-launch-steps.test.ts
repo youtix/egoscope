@@ -259,7 +259,7 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
-    it('[IHM-53] is checked by an imported request, and opens the request to do rather than the imported one', async () => {
+    it('[IHM-53] is checked by an imported request, and opens the request to do whose prompt was copied rather than the imported one', async () => {
       const db = await database();
       await typeAndPlayer(db);
       await insertPlayer(db, { source: 'p02' });
@@ -267,13 +267,32 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         playerId: FIRST_PLAYER,
         overrides: { status: 'imported', importedAt: COPIED_AT },
       });
-      const inProgress = await insertRequest(db, { playerId: SECOND_PLAYER });
+      const inProgress = await insertRequest(db, {
+        playerId: SECOND_PLAYER,
+        overrides: { lastCopiedAt: COPIED_AT },
+      });
       expect(await accessOf(db, 'save-result')).toStrictEqual({
         kind: 'open',
         href: `/backtests/${String(inProgress.id)}`,
       });
       expect(imported.id).not.toBe(inProgress.id);
       expect(await doneOf(db, 'save-result')).toBe(true);
+    });
+
+    it('[IHM-53] opens the imported request rather than a request to do whose prompt was not copied', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      await insertPlayer(db, { source: 'p02' });
+      const imported = await insertRequest(db, {
+        playerId: FIRST_PLAYER,
+        overrides: { status: 'imported', importedAt: COPIED_AT },
+      });
+      await insertRequest(db, { playerId: SECOND_PLAYER });
+
+      expect(await accessOf(db, 'save-result')).toStrictEqual({
+        kind: 'open',
+        href: `/backtests/${String(imported.id)}`,
+      });
     });
 
     it('[IHM-53] opens the imported request when none is to do', async () => {
