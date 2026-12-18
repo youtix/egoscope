@@ -51,6 +51,9 @@ const COMPLETE = 'trade-rumor';
 const OLD = 'old-type';
 const REFERENCE = 'REQ-2026-0001';
 const TO_2022_23 = { removedTypeIds: [], season: '2022-23' } as const;
+// A season that no reduction offers, ending before his first NBA game: an edit refused for
+// its request, its status or its version is refused before its season is judged (issue #779).
+const BEFORE_CAREER = { removedTypeIds: [], season: '2021-22' } as const;
 // A value of `events.maxDescriptionLength` below its default of 200, which bounds a
 // cancellation's reason, and the longest reason, in code points: a ball is one, two
 // UTF-16 units (DSN-20).
@@ -478,7 +481,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     // do (issue #779).
     const allEdits = async (requestId: number) => [
       await edit.update(requestId),
-      await edit.reduce({ requestId, removedTypeIds: [] }),
+      await edit.reduce({ requestId, ...BEFORE_CAREER }),
       await edit.cancel({ requestId }),
     ];
     const refusals = [...(await allEdits(first)), ...(await allEdits(imported.id))];
@@ -536,12 +539,13 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     editDay();
     expect(await edit.update(request.id)).toStrictEqual(ok({ rowVersion: 2 }));
     const stored = await row(request.id);
-    // Each content is wrong too: no type left to research, and a reason with a quotation.
+    // Each content is wrong too: no type left to research, a season not offered, and a
+    // reason with a quotation mark.
     await setStatus(MEDIA_STORM, 'withdrawn');
 
     const stale = [
       await edit.update(request.id),
-      await edit.reduce({ requestId: request.id, ...TO_2022_23 }),
+      await edit.reduce({ requestId: request.id, ...BEFORE_CAREER }),
       await edit.cancel({ requestId: request.id, reason: 'Said "no".' }),
     ];
 
@@ -552,7 +556,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(missing).toStrictEqual(err('request_not_found'));
   });
 
-  it('[CL-IHM-18] [BKT-14] locks the request before it reads its version or its status, so that no import or other edit slips in', async () => {
+  it('[CL-IHM-18] [BKT-14] locks the request before it reads its version, its status or the seasons a reduction offers, so that no import or other edit slips in', async () => {
     await insertEventType(db);
     const request = await requestOf();
     const stale = { requestId: request.id, expectedVersion: 2 };
@@ -562,7 +566,7 @@ describe('the edits of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await db.transaction(async (tx) => {
       recordStatements(tx, statements);
       await update(tx, stale);
-      await reduce(tx, { ...stale, removedTypeIds: [] });
+      await reduce(tx, { ...stale, ...BEFORE_CAREER });
       await cancel(tx, stale);
       await cancelRequestToDo(tx, player.id, 'player_withdrawn');
     });

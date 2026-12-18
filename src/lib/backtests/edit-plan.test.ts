@@ -2,10 +2,12 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  backtestRequests,
   backtestRequestTypes,
   createTestDatabase,
   eventTypes,
   eventTypeStatusChanges,
+  parameterOverrides,
 } from '@/lib/db';
 import { ok } from '@/lib/result';
 import {
@@ -26,6 +28,8 @@ import type { TypePeriod } from '@/lib/testing';
 // The requests are created on 2 November 2026 and edited on 11 November, in Paris.
 const CREATED_AT = toEpochMs(Date.UTC(2026, 10, 2, 10, 0));
 const EDITED_AT = toEpochMs(Date.UTC(2026, 10, 11, 10, 0));
+// 05:00 UTC on 12 November: 06:00 that day in Paris, 21:00 on 11 November in Los Angeles.
+const EDITED_IN_LOS_ANGELES_AT = toEpochMs(Date.UTC(2026, 10, 12, 5, 0));
 const WITHDRAWN_AT = Date.UTC(2026, 10, 4, 10, 0);
 const REACTIVATED_AT = Date.UTC(2026, 10, 5, 10, 0);
 const START_ON = '2024-07-01';
@@ -71,10 +75,10 @@ describe(
       };
     }, DATABASE_TEST_TIMEOUT_MS);
 
-    /** From now on, the owner edits on 11 November. */
-    function editDay() {
+    /** From now on, the owner edits at `at`, on 11 November by default. */
+    function editDay(at = EDITED_AT) {
       restoreClock();
-      restoreClock = installFakeClock(fixedClock(EDITED_AT));
+      restoreClock = installFakeClock(fixedClock(at));
     }
 
     /** A request to do of a new player, created on 2 November with `types`. */
@@ -179,6 +183,47 @@ describe(
         { ...planned(MEDIA_STORM, EDITED_ON), startOn: null },
         { ...planned(FEUD, EDITED_ON), startOn: null },
       ]);
+    });
+
+    it('[CL-BKT-08] [CL-BKT-09] [CL-BKT-07] gives the period of a new request to the added type alone: a planned type keeps its start, and one taken out of the prompt stays out', async () => {
+      const request = await requestOf('p01', [asked(MEDIA_STORM), asked(FEUD)]);
+      editDay();
+      const reduced = await db.transaction(async (tx) =>
+        reduce(tx, { requestId: request.id, expectedVersion: 1, removedTypeIds: [FEUD] }),
+      );
+      await moveTo(OLD, 'validated', REACTIVATED_AT);
+
+      const updated = await db.transaction(async (tx) =>
+        update(tx, { requestId: request.id, expectedVersion: 2 }),
+      );
+
+      expect([reduced, updated]).toStrictEqual([ok({ rowVersion: 2 }), ok({ rowVersion: 3 })]);
+      // His first NBA game is unknown, so a new request would start every type open.
+      expect(await typesOf(request.id)).toStrictEqual([
+        planned(MEDIA_STORM, EDITED_ON),
+        { ...planned(OLD, EDITED_ON), startOn: null },
+        planned(FEUD, EDITED_ON, false),
+      ]);
+    });
+
+    it("[CL-BKT-10] ends the periods and dates the prompt on the owner's day in the zone of display.timeZone", async () => {
+      await db
+        .insert(parameterOverrides)
+        .values({ parameterKey: 'display.timeZone', value: 'America/Los_Angeles' });
+      const request = await requestOf('p01', [asked(MEDIA_STORM)]);
+      editDay(EDITED_IN_LOS_ANGELES_AT);
+
+      const updated = await db.transaction(async (tx) =>
+        update(tx, { requestId: request.id, expectedVersion: 1 }),
+      );
+
+      const [stored] = await db
+        .select({ prompt: backtestRequests.promptText })
+        .from(backtestRequests)
+        .where(eq(backtestRequests.id, request.id));
+      expect(updated).toStrictEqual(ok({ rowVersion: 2 }));
+      expect(await typesOf(request.id)).toStrictEqual([planned(MEDIA_STORM, EDITED_ON)]);
+      expect(stored?.prompt).toContain(`Today's date: ${EDITED_ON}`);
     });
   },
 );
