@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
+import { z } from 'zod';
 
 import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
@@ -15,6 +16,8 @@ const ROOT = path.join(import.meta.dirname, '..');
 // A file of the copied src/ that a caller lints itself, as eslint-format-rule.test.ts does. It
 // imports nothing and no probe file imports it: only a program that has it as a root holds it.
 const OWN_FILE = 'src/lib/wording/numbers.ts';
+// A probe file that eslint-module-order.test.ts also passes as an own file.
+const PROBE_AND_OWN_FILE = 'src/app/probe/helper.ts';
 // A global that a file of src/ may declare, as an augmentation of Intl would.
 const GLOBAL_DECLARATION = '\ndeclare global {\n  const probeGlobal: string;\n}\n';
 // What the probe project holds beside the copy of src/ and the probe files.
@@ -160,7 +163,6 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
     remove();
     withOwnFile.remove();
   });
-
   const config = parse(path.join(project, 'tsconfig.json'));
   const whole = parse(path.join(project, 'tsconfig.project.json'));
 
@@ -181,6 +183,21 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
       expect(new Set(roots)).toStrictEqual(new Set([...written, ...ownFiles]));
     },
   );
+
+  it('lists an own file that is also a probe file once', () => {
+    const both = createProbes([PROBE_AND_OWN_FILE]);
+    onTestFinished(both.remove);
+
+    const tsconfig: unknown = JSON.parse(
+      readFileSync(path.join(both.project, 'tsconfig.json'), 'utf8'),
+    );
+    const { include } = z.object({ include: z.array(z.string()) }).parse(tsconfig);
+
+    expect(include.filter((file) => file === PROBE_AND_OWN_FILE)).toStrictEqual([
+      PROBE_AND_OWN_FILE,
+    ]);
+    expect(include).toHaveLength(new Set(include).size);
+  });
 
   it("keeps the project's compiler options, through extends", () => {
     const own = parse(path.join(ROOT, 'tsconfig.json'));
@@ -237,6 +254,28 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
     expect(messages.map(({ ruleId, line, column }) => ({ ruleId, line, column }))).toStrictEqual([
       { ruleId: '@typescript-eslint/no-unnecessary-condition', line: 1, column: 21 },
     ]);
+  });
+
+  describe('the lint of a probe', () => {
+    it('refuses a path that is neither a probe file nor an own file of the caller', async () => {
+      await expect(lint(OWN_FILE, 'export {};\n')).rejects.toThrow(
+        new Error(
+          `Add ${OWN_FILE} to PROBE_FILES or to the own files of createProbes, so that it exists before the first lint.`,
+        ),
+      );
+    });
+
+    it('lints the same path once the caller names it among its own files', async () => {
+      await expect(withOwnFile.lint(OWN_FILE, 'export {};\n')).resolves.toStrictEqual([]);
+    });
+
+    it('refuses a probe that does not parse, with the message of the parser', async () => {
+      await expect(lint('scripts/probe.ts', 'const = 1;\n')).rejects.toThrow(
+        new Error(
+          'Probe scripts/probe.ts does not parse: Parsing error: Variable declaration expected.',
+        ),
+      );
+    });
   });
 });
 

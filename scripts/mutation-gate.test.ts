@@ -4,26 +4,24 @@
 // it receives stands in for Stryker, and a `gh` script that prints a canned answer and
 // records its arguments stands in for the GitHub CLI. And that the `stryker` job of the
 // mutation workflow runs the gate so, with no result of an earlier run.
-import { execFileSync, spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
-const GATE = path.join(import.meta.dirname, 'mutation-gate.ts');
+import {
+  commit,
+  gate,
+  gateLines,
+  gitIn,
+  repositoryWith,
+  scratchFolder,
+  write,
+} from './mutation-gate-test-support';
+
 const WORKFLOW = path.join(import.meta.dirname, '../.github/workflows/mutation.yml');
-const PACKAGE = JSON.stringify({ scripts: { 'test:mutation': 'echo test:mutation' } });
 // Each run starts Bun twice and git a few times, on a machine that other runs may share.
 const TIMEOUT_MS = 30_000;
 const REPOSITORY = 'example-owner/example-repository';
@@ -44,72 +42,6 @@ const USAGE = '✖ Mutation tests: usage: bun scripts/mutation-gate.ts [--event 
 // A change to the pure core, which the mutation tests must test.
 const CORE_FILE = 'src/lib/stats-engine/score.ts';
 const CORE_TEST = 'src/lib/ai-exchange/extract.test.ts';
-
-type GateRun = Readonly<{ status: number | null; lines: readonly string[]; errors: string }>;
-
-/** Runs git in `root` and returns what it prints; a failure fails the test. */
-const gitIn = (root: string, ...args: readonly string[]): string =>
-  execFileSync('git', args, {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  }).trim();
-
-/** A new empty folder, removed when the test ends. */
-function scratchFolder(): string {
-  const folder = mkdtempSync(path.join(tmpdir(), 'egoscope-mutation-gate-'));
-  onTestFinished(() => {
-    rmSync(folder, { recursive: true, force: true });
-  });
-  return folder;
-}
-
-/** Writes `files` (repository-relative path to text) in `root`. */
-function write(root: string, files: Readonly<Record<string, string>>): void {
-  for (const [file, text] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    writeFileSync(path.join(root, file), text);
-  }
-}
-
-/** Commits every file of `root`; returns the commit. */
-function commit(root: string, message: string): string {
-  gitIn(root, 'add', '--all');
-  gitIn(root, 'commit', '--quiet', `--message=${message}`);
-  return gitIn(root, 'rev-parse', 'HEAD');
-}
-
-/**
- * A throwaway repository: one commit that holds the stand-in package.json and `files`,
- * where origin/main points too.
- */
-function repositoryWith(files: Readonly<Record<string, string>> = {}): string {
-  const root = scratchFolder();
-  gitIn(root, 'init', '--quiet');
-  write(root, { 'package.json': PACKAGE, ...files });
-  commit(root, 'base');
-  gitIn(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  return root;
-}
-
-/** Runs the gate in `root` with `args`. */
-function gate(root: string, args: readonly string[] = []): GateRun {
-  const result = spawnSync('bun', [GATE, ...args], { cwd: root, encoding: 'utf8' });
-  return {
-    status: result.status,
-    lines: result.stdout.split('\n').filter(Boolean),
-    errors: result.stderr,
-  };
-}
-
-/** The lines that a successful run of the gate prints. */
-function gateLines(root: string, args: readonly string[] = []): readonly string[] {
-  const run = gate(root, args);
-
-  expect(run.status).toBe(0);
-
-  return run.lines;
-}
 
 /**
  * Puts first on PATH a `gh` that prints `answer` and exits with `exitCode`; returns what
@@ -561,6 +493,55 @@ describe('the mutation gate', { timeout: TIMEOUT_MS }, () => {
       expect(run).toStrictEqual({ status: 1, lines: [], errors: `${USAGE}\n` });
     },
   );
+
+  describe('run from src/, a folder below the top of the working tree', () => {
+    const fixture = 'data/fixtures/ai-exchange/kept.json';
+
+    it.each([
+      {
+        change: 'an untracked file of the pure core',
+        files: {},
+        changed: CORE_FILE,
+        halves: STATS_ENGINE,
+        run: STATS_ENGINE_RUN,
+      },
+      {
+        change: 'a changed fixture that one half imports, which only the scan of the imports sees',
+        files: { [CORE_TEST]: `import fixture from '@${fixture}';\n`, [fixture]: '{}\n' },
+        changed: fixture,
+        halves: AI_EXCHANGE,
+        run: AI_EXCHANGE_RUN,
+      },
+    ])('sees $change, as from the top', ({ files, changed, halves, run }) => {
+      const root = repositoryWith(files);
+      write(root, { [changed]: '{ "changed": true }\n' });
+      const expected = [LOCAL_BASE, fromScratch(halves, `of ${changed}`), run];
+
+      expect(gateLines(root)).toStrictEqual(expected);
+      expect(gateLines(path.join(root, 'src'))).toStrictEqual(expected);
+    });
+
+    it('starts the mutation tests at the top, not in the folder it runs from, whose own package.json is another', () => {
+      const elsewhere = JSON.stringify({ scripts: { 'test:mutation': 'echo the wrong folder' } });
+      const root = repositoryWith({ 'src/package.json': elsewhere });
+      write(root, { [CORE_FILE]: 'changed\n' });
+
+      expect(gateLines(path.join(root, 'src')).at(-1)).toBe(STATS_ENGINE_RUN);
+    });
+
+    it('fails, and runs nothing, when git cannot tell the top of the working tree', () => {
+      const folder = scratchFolder();
+      // git looks for no repository above the folder, such as one holding the temporary folder.
+      vi.stubEnv('GIT_CEILING_DIRECTORIES', path.dirname(folder));
+
+      expect(gate(folder)).toStrictEqual({
+        status: 1,
+        lines: [],
+        errors:
+          '✖ Mutation tests: git cannot tell the top of the working tree, so run the gate inside the repository.\n',
+      });
+    });
+  });
 });
 
 const STRYKER_JOB = z.object({ permissions: z.unknown(), steps: z.array(z.unknown()) });

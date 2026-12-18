@@ -141,6 +141,8 @@ describe('ci-ok', { timeout: TIMEOUT_MS }, () => {
 const AFTER_SETUP = `\${{ !cancelled() && steps.setup.outcome == 'success' }}`;
 const CHECKOUT = expect.stringMatching(/^actions\/checkout@[0-9a-f]{40}$/u) as unknown;
 const SETUP = './.github/actions/setup-project';
+const UPLOAD = expect.stringMatching(/^actions\/upload-artifact@[0-9a-f]{40}$/u) as unknown;
+const DOWNLOAD = expect.stringMatching(/^actions\/download-artifact@[0-9a-f]{40}$/u) as unknown;
 // What a step of ci.yml runs and when; its other keys, such as its name, are left aside.
 const STEP = z.object({
   id: z.string().optional(),
@@ -202,6 +204,30 @@ describe('the jobs of ci.yml', () => {
       { if: AFTER_SETUP, run: 'bun run typecheck' },
       { if: AFTER_SETUP, run: 'bun run db:check' },
       { if: AFTER_SETUP, run: 'bun run build' },
+    ]);
+  });
+
+  // The exact commands: a test name, line or tag filter in either would quiet the guard
+  // against skipped tests, which the merge runs (scripts/vitest-skip-guard.ts), and a
+  // `--reporter` of the merge would replace the reporters of vitest.config.ts, the
+  // guard among them.
+  it('run in test one shard of the whole suite, with no filter, into a blob report', () => {
+    expect(ciJobs()['test']?.steps).toStrictEqual([
+      { uses: CHECKOUT },
+      { uses: SETUP },
+      {
+        run: 'bun x --no-install vitest run --shard="$SHARD" --coverage --reporter=default --reporter=blob',
+      },
+      { uses: UPLOAD },
+    ]);
+  });
+
+  it('run in coverage the merge of the blob reports, with no filter and no reporter of its own', () => {
+    expect(ciJobs()['coverage']?.steps).toStrictEqual([
+      { uses: CHECKOUT },
+      { uses: SETUP },
+      { uses: DOWNLOAD },
+      { run: 'bun x --no-install vitest run --merge-reports --coverage' },
     ]);
   });
 });

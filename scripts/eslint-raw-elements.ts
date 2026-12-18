@@ -17,11 +17,11 @@ const createRule = ESLintUtils.RuleCreator<{ requiresTypeChecking?: boolean }>(
 /** The native elements that `@/lib/ui` replaces, each with the components that replace it. */
 const REPLACEMENTS: ReadonlyMap<string, string> = new Map([
   ['button', '`Button`, `CopyButton` or `ShareButton`, or `LinkButton` for a link'],
-  ['input', '`TextInput`, `PasswordInput`, `Checkbox`, `RadioGroup` or `Switch`'],
+  ['input', '`TextInput`, `PasswordInput`, `DateInput`, `Checkbox`, `RadioGroup` or `Switch`'],
   ['select', '`Select`'],
   ['textarea', '`Textarea` or `PasteArea`'],
   ['dialog', '`Dialog` or `ConfirmDialog`'],
-  ['form', '`Form`, with its `FormField`s'],
+  ['form', '`Form`, with its `FormField`s, or `FilterForm` for a filter'],
   ['details', '`Disclosure`'],
   ['summary', '`Disclosure`'],
 ]);

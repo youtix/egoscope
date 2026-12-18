@@ -143,12 +143,15 @@ const PROJECT_TSCONFIG = 'tsconfig.project.json';
 
 /**
  * The probe project's tsconfig.json: the project's settings, with a program of the probe
- * files, the root of the packages' global declarations and `ownFiles` only. A probe's other
- * types come from its own imports, so the files that none of them reaches would only make
- * the program slower to build.
+ * files, the root of the packages' global declarations and `ownFiles` only, each path once,
+ * since an own file may be a probe file too. A probe's other types come from its own
+ * imports, so the files that none of them reaches would only make the program slower to
+ * build.
  */
 function writeTsconfig(project: string, ownFiles: readonly string[]): void {
-  const include = [...PROBE_FILES, ...Object.keys(CYCLE_FILES), GLOBALS_ROOT, ...ownFiles];
+  const include = [
+    ...new Set([...PROBE_FILES, ...Object.keys(CYCLE_FILES), GLOBALS_ROOT, ...ownFiles]),
+  ];
   const tsconfig = { extends: `./${PROJECT_TSCONFIG}`, include };
   writeFileSync(path.join(project, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`);
 }

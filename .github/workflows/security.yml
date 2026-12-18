@@ -267,8 +267,8 @@ jobs:
   zizmor:
     name: zizmor
     runs-on: ubuntu-24.04
-    # Its last fifty successful runs took 6 to 17 seconds: two minutes is seven times the
-    # longest, and a request to GitHub that hangs costs two minutes instead of ten.
+    # The limit stays a few times the longest successful run, so that a request to GitHub
+    # that hangs costs two minutes instead of ten.
     timeout-minutes: 2
     permissions:
       contents: read
