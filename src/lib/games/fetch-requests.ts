@@ -1,8 +1,9 @@
 // The requests of the fetch queue (module map §2.4, games; STA-40, STA-36): a need recorded
-// on the unit of its scope, and a unit whose rows were refused put back to wait, with the
-// games of its season requested when its rows wait for them. Internal to games, used by
-// fetch-queue.ts.
-import { sql } from 'drizzle-orm';
+// on the unit of its scope, a unit whose rows were refused, or whose lines wait for their
+// season's games, put back to wait, with the games of its season requested when its rows
+// wait for them, and the lines of a season whose schedule the source does not publish
+// dropped. Internal to games, used by fetch-queue.ts.
+import { and, eq, sql } from 'drizzle-orm';
 
 import { fetchQueueItems } from '@/lib/db';
 import { getParams } from '@/lib/params';
@@ -11,6 +12,7 @@ import { wakeAt } from '@/lib/wake-plan';
 
 import { STATS_SOURCE } from './directory';
 import { FETCH_TASK, putBack } from './fetch-lease';
+import { storedVersion } from './fetch-read';
 import { only } from './ingest-teams';
 import { retryTiming } from './outage';
 
@@ -57,15 +59,19 @@ export async function request(db: Database | Transaction, unit: UnitRequest): Pr
 }
 
 /**
- * A unit whose rows were refused waits for the retry interval of the registry, the wake
- * plan pulled to it (STA-36, TRV-25); when its rows name teams not stored yet, or are lines
- * of a season whose games are not stored yet, the games of its season, which give them, are
- * requested at its level first (JOU-13, STA-08).
+ * A unit whose rows were refused, or whose lines wait for their season's games, waits for
+ * the retry interval of the registry, the wake plan pulled to it (STA-36, TRV-25); when its
+ * rows name teams not stored yet, or are lines of a season whose games are not stored yet,
+ * the games of its season, which give them, are requested at its level first (JOU-13,
+ * STA-08).
  */
 export async function postpone(
   ctx: FetchQueueContext,
   unit: LeasedUnit,
-  refused: Readonly<{ refusal: StoreRefusal; season: Season }>,
+  refused: Readonly<{
+    refusal: StoreRefusal | Readonly<{ kind: 'games_not_stored' }>;
+    season: Season;
+  }>,
 ): Promise<void> {
   const { kind } = refused.refusal;
   if (kind === 'unknown_teams' || kind === 'games_not_stored') {
@@ -80,4 +86,21 @@ export async function postpone(
   const nextAttemptAt = toEpochMs(now() + retryTiming(await getParams(ctx.db)).intervalMs);
   await putBack(ctx.db, unit, nextAttemptAt);
   await wakeAt(nextAttemptAt, FETCH_TASK);
+}
+
+/**
+ * Drops the box-score units of `season` once its schedule was answered as not published while
+ * none of it is stored: a past season's missing file is data, and a coming season's file
+ * not published yet is the off-season state (CL-STA-15, CL-STA-30), so no line of it can
+ * find its game, and a unit that waited for those games would request them again at every
+ * retry, a file request and a download each time, against the quota (STA-08, STA-39). A
+ * later need of those lines is a request of its own. A schedule stored once keeps its lines.
+ */
+export async function dropLinesWithoutGames(db: Database, season: Season): Promise<void> {
+  if ((await storedVersion(db, 'season_games', season)) !== undefined) {
+    return;
+  }
+  await db
+    .delete(fetchQueueItems)
+    .where(and(eq(fetchQueueItems.kind, 'season_box_scores'), eq(fetchQueueItems.season, season)));
 }

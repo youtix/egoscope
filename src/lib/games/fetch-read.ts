@@ -64,11 +64,15 @@ type AnswerPart =
 /** What a unit's reads answered, for its season, read at `readAt`, the instant its players were taken. */
 export type UnitAnswer = Readonly<{ season: Season; readAt: EpochMs }> & AnswerPart;
 
-/** What reading a unit gave: its answers, a setback of the source, or no player to ask at `readAt`. */
+/**
+ * What reading a unit gave: its answers, a setback of the source, no player to ask at
+ * `readAt`, or, with no call made, the lines of a season whose games are not stored yet.
+ */
 export type UnitReading =
   | Readonly<{ kind: 'answered'; answer: UnitAnswer }>
   | Readonly<{ kind: 'setback'; answer: Setback; season: Season }>
-  | Readonly<{ kind: 'nothing_to_read'; readAt: EpochMs }>;
+  | Readonly<{ kind: 'nothing_to_read'; readAt: EpochMs }>
+  | Readonly<{ kind: 'games_not_stored'; season: Season }>;
 
 /** One unit's read: the run, the unit, its season, the instant its players are taken and the context its calls share. */
 type Read = Readonly<{
@@ -213,10 +217,17 @@ async function readGames(read: Read): Promise<UnitReading> {
 /**
  * A season's lines of every player with an established mapping, then its directory, read
  * with the same version in the same call context, so that both come from one download of
- * the source's file (STA-42, module map §5).
+ * the source's file (STA-42, module map §5). The lines of a season whose games file was
+ * never stored are not downloaded: none of them would find its game, and their stored
+ * version would hide them from every later read, so the unit waits for its games without a
+ * call, which spares the quota a whole file (STA-08, STA-39, STA-42, CL-STA-25). Games are
+ * stored only by the fetch, which writes that version, and no version is ever deleted.
  */
 async function readBoxScores(read: Read): Promise<UnitReading> {
   const { source, db } = read.ctx;
+  if ((await storedVersion(db, 'season_games', read.season)) === undefined) {
+    return { kind: 'games_not_stored', season: read.season };
+  }
   const mappings = await establishedMappings(db);
   const request = {
     season: read.season,

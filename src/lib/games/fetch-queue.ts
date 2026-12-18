@@ -4,8 +4,9 @@
 // next run once its lease lapses (TRV-30). Its parts sit beside it: fetch-lease.ts leases
 // the units, fetch-read.ts reads one, and fetch-store.ts stores its answer in one
 // transaction with the derivations and hooks its changes call for (fetch-ingest.ts,
-// fetch-derive.ts, fetch-changes.ts); fetch-requests.ts records a need and postpones a unit
-// whose rows were refused; outage.ts settles the setbacks.
+// fetch-derive.ts, fetch-changes.ts); fetch-requests.ts records a need, postpones a unit
+// whose rows were refused or whose lines wait for their games, and drops the lines of a
+// season whose schedule is not published; outage.ts settles the setbacks.
 import { asc, inArray, sql } from 'drizzle-orm';
 
 import { fetchQueueItems } from '@/lib/db';
@@ -23,7 +24,7 @@ import {
   READ_KINDS,
 } from './fetch-lease';
 import { readUnit, storedVersion } from './fetch-read';
-import { postpone, request } from './fetch-requests';
+import { dropLinesWithoutGames, postpone, request } from './fetch-requests';
 import { finishUnit, storeAnswer } from './fetch-store';
 import { settleUnit } from './outage';
 import { seasonSpans } from './queries';
@@ -66,7 +67,7 @@ export type FetchQueueRun = Readonly<{ processed: number; drained: boolean }>;
 type StepDone = 'settled' | 'drained';
 
 /** What a unit's reads gave that is stored: its answers, or no player to ask. */
-type ToStore = Exclude<UnitReading, Readonly<{ kind: 'setback' }>>;
+type ToStore = Extract<UnitReading, Readonly<{ kind: 'answered' | 'nothing_to_read' }>>;
 
 /**
  * Adds a need to the fetch queue (STA-40): one pending unit per scope, whose level a more
@@ -111,7 +112,8 @@ async function wakeFor(settled: Settled | Finished): Promise<void> {
 /**
  * Settles a unit that met a setback (CL-STA-15, CL-STA-30), from what tells a file that
  * the source does not publish yet from a fault: whether it ever answered the file, the day
- * of the season's first game, and the daily update's cut-off.
+ * of the season's first game, and the daily update's cut-off. A schedule done as not
+ * published drops the lines of its season, which no game of it could take (STA-08, STA-39).
  */
 async function settle(
   ctx: FetchQueueContext,
@@ -130,7 +132,11 @@ async function settle(
     cutoff: params.get('scheduler.statsUpdateCutoff'),
     timeZone: params.get('display.timeZone'),
   };
-  await wakeFor(await settleUnit(ctx.db, { unit, answer: reading.answer, file }));
+  const settled = await settleUnit(ctx.db, { unit, answer: reading.answer, file });
+  if (unit.kind === 'season_games' && settled.kind === 'done') {
+    await dropLinesWithoutGames(ctx.db, reading.season);
+  }
+  await wakeFor(settled);
 }
 
 /** Stores what the unit read; a hook's failure leaves it due at once and is the run's answer. */
@@ -159,10 +165,21 @@ async function store<E>(
   return err(stored.error.error);
 }
 
+/** Lines whose games are not stored yet wait for them, which are requested, without a call (STA-08, STA-39). */
+async function waitForGames(
+  ctx: FetchQueueContext,
+  unit: LeasedUnit,
+  reading: Extract<UnitReading, Readonly<{ kind: 'games_not_stored' }>>,
+): Promise<Result<StepDone, never>> {
+  await postpone(ctx, unit, { refusal: reading, season: reading.season });
+  return ok('settled');
+}
+
 /**
  * Leases the next due unit and settles it: a season earlier than the source's first
  * covered one is deleted without a call (CL-STA-22), a setback is settled by outage.ts,
- * and an answer is stored.
+ * lines whose games are not stored yet wait for them without a call (STA-08), and an
+ * answer is stored.
  */
 async function step<E>(
   ctx: FetchQueueContext,
@@ -183,7 +200,9 @@ async function step<E>(
     await settle(ctx, unit, { ...reading, current });
     return ok('settled');
   }
-  return store(ctx, unit, { reading, hooks });
+  return reading.kind === 'games_not_stored'
+    ? waitForGames(ctx, unit, reading)
+    : store(ctx, unit, { reading, hooks });
 }
 
 /**

@@ -7,7 +7,7 @@
 import { and, asc, eq, isNull, lte, ne, notInArray } from 'drizzle-orm';
 
 import { boxScores, games, statsSourceMappings, statsSourceVersions } from '@/lib/db';
-import { err, mapResult, ok } from '@/lib/result';
+import { mapResult, ok } from '@/lib/result';
 
 import { STATS_SOURCE, storeDirectory } from './directory';
 import { casesChange, NO_CHANGE } from './fetch-changes';
@@ -41,19 +41,10 @@ import type {
 import type { EpochMs } from '@/lib/time';
 
 /**
- * Lines of a season whose games are not stored yet: none of them would find its game, and
- * the stored version would hide them from every later read (STA-08, STA-42, CL-STA-25).
- */
-type GamesNotStored = Readonly<{ kind: 'games_not_stored' }>;
-
-/**
  * A refusal of the unit's rows, which rolls the unit back: a team that the stored games do
- * not give yet, lines of a season whose games are not stored yet, a player gone meanwhile,
- * or a season that another source serves.
+ * not give yet, a player gone meanwhile, or a season that another source serves.
  */
-export type StoreRefusal = UnknownTeams | GamesNotStored | PlayerNotFound | OtherSourceRefused;
-
-const GAMES_NOT_STORED: GamesNotStored = { kind: 'games_not_stored' };
+export type StoreRefusal = UnknownTeams | PlayerNotFound | OtherSourceRefused;
 
 /** What a unit's rows changed, and whether it stored any, after which the derivations run (CL-STA-12, STA-47). */
 type Ingested = UnitChanges & Readonly<{ isStored: boolean }>;
@@ -251,10 +242,8 @@ async function ingestSeasonLines(
 /**
  * A season's lines and its directory, which come from one download (STA-42); storing the
  * directory writes the season's row at its first answer (CL-STA-23). A "not modified" file
- * stores nothing. Lines read before the season's games file was ever stored are refused, so
- * that the unit waits for its games: stored, their version would make the next read of a
- * file that no longer changes "not modified", and none of them would ever find its game
- * (STA-08, STA-42, CL-STA-25). A read of the whole file stores every line and the file's
+ * stores nothing; the lines of a season whose games file was never stored are never read
+ * (fetch-read.ts). A read of the whole file stores every line and the file's
  * version; a manual refetch of one game stores that game's lines only and keeps the
  * version, so that the next read takes the whole file again (STA-42, STA-44), unless the
  * season was never read whole: the refetch, which downloads the whole file, is then that
@@ -269,9 +258,6 @@ async function ingestBoxScores(
   const directory = await ingestDirectory(tx, ingestion, answer.directory);
   if (!directory.ok || answer.lines.kind === 'not_modified') {
     return directory;
-  }
-  if ((await storedVersion(tx, 'season_games', answer.season)) === undefined) {
-    return err(GAMES_NOT_STORED);
   }
   const { version, data } = answer.lines;
   const lastRead = await storedVersion(tx, 'season_box_scores', answer.season);

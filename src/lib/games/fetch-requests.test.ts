@@ -17,6 +17,7 @@ import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/te
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { StoreRefusal } from './fetch-ingest';
+import type { postpone } from './fetch-requests';
 import type { FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
 import type { FakeStatsSource, Season, StatsSource } from '@/lib/stats-source';
@@ -228,7 +229,7 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await enqueue('season_box_scores', LAST_SEASON, 4);
     const pending = await units();
     const leased = pending.map((row) => ({ ...row, kind: 'season_box_scores' as const }));
-    const postponed = async (refusal: StoreRefusal) => {
+    const postponed = async (refusal: Parameters<typeof postpone>[2]['refusal']) => {
       for (const unit of leased) {
         await loaded.requests.postpone(context(), unit, { refusal, season: LAST_SEASON });
       }
@@ -253,7 +254,7 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
       { task: 'purge', dueAt: FAR },
       { task: 'statistics-fetch', dueAt: retryAt },
     ]);
-    const waitingForGames: readonly StoreRefusal[] = [
+    const waitingForGames: readonly Parameters<typeof postpone>[2]['refusal'][] = [
       { kind: 'unknown_teams', teams: ['1'] },
       { kind: 'games_not_stored' },
     ];
@@ -343,21 +344,27 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await insertPlayer(db, { source: 'p01' });
     await failUntilIncident();
     const incidentBefore = await openIncidents();
+    // The games of the player file's season wait for a later attempt, which its request
+    // keeps (STA-36), so that no other answer of the run records the recovery.
+    await enqueue('season_games', COMING_SEASON, 3);
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(FAR) })
+      .where(eq(fetchQueueItems.season, COMING_SEASON));
     await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
 
-    // The player file names teams that no stored games give: refused, it requests the games
-    // of its season, and the past season's games, due again, are read in the same run.
-    await expect(run()).resolves.toStrictEqual(ok({ processed: 3, drained: true }));
+    // The player file names teams that no stored games give: it is refused, and the past
+    // season's games, due again, are read in the same run.
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
     expect(incidentBefore).toStrictEqual(['stats_source_unavailable/not_answering']);
     await expect(openIncidents()).resolves.toStrictEqual([]);
-    expect(calls.slice(OUTAGE_ATTEMPT_HOURS.length)).toStrictEqual([
-      'records',
-      'games 2026-27',
-      'games 2024-25',
-    ]);
+    expect(calls.slice(OUTAGE_ATTEMPT_HOURS.length)).toStrictEqual(['records', 'games 2024-25']);
     await expect(units()).resolves.toMatchObject([
+      { kind: 'season_games', season: COMING_SEASON, priority: 2, nextAttemptAt: new Date(FAR) },
       {
         kind: 'player_records',
+        season: null,
+        priority: 2,
         nextAttemptAt: new Date(INCIDENT_AT + RETRY_INTERVAL_MS),
         leaseExpiresAt: null,
       },
@@ -416,6 +423,7 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
   it("[CL-STA-15] [CL-STA-30] [STA-08] keeps a season's box scores when its schedule, once stored, is no longer published or is missing past its due date, and when another of its files is not published", async () => {
     await insertPlayer(db, { source: 'p01' });
     const pastLines = { kind: 'season_box_scores', season: PAST_SEASON, priority: 4 };
+    // The past season's directory, which its box-score file also gives, is not published.
     fake.inject({ kind: 'not_published', resource: 'season_players', season: PAST_SEASON });
     await enqueue('season_players', PAST_SEASON, 3);
     await enqueue('season_box_scores', PAST_SEASON, 4);

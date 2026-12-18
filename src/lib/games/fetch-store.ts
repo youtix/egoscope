@@ -95,18 +95,20 @@ export async function finishUnit(tx: Transaction, { unit, readAt }: Finishing): 
 }
 
 /**
- * Stores what the unit read, in one transaction (module map §2.4; TRV-30): the source's
- * recovery, the unit's rows, the derivations they call for, the hooks their changes call
- * for, and the unit's deletion. A refusal of its rows or a hook's failure rolls it all
- * back, the unit leased as it was.
+ * Stores what the unit read (module map §2.4; TRV-30). The source answered normally, which
+ * is recorded first, in a transaction of its own, so that whatever becomes of the rows
+ * "Stats source unavailable" closes and the units that waited after an outage are due at
+ * once (STA-36, STA-37, CA-STA-12, CL-STA-15). Then, in one transaction: the unit's rows,
+ * the derivations they call for, the hooks their changes call for, and the unit's deletion.
+ * A refusal of its rows or a hook's failure rolls that one back, the unit leased as it was.
  */
 export async function storeAnswer<E>(
   ctx: FetchQueueContext,
   { unit, answer }: Readonly<{ unit: LeasedUnit; answer: UnitAnswer }>,
   hooks: FetchQueueHooks<E>,
 ): Promise<Result<Finished, StoreFailure<E>>> {
+  await ctx.db.transaction(async (tx) => recordRecovery(tx, unit));
   return allOrNothing(ctx.db, async (tx): Promise<Result<Finished, StoreFailure<E>>> => {
-    await recordRecovery(tx, unit);
     const ingested = await ingestAnswer(tx, { ctx, unit, answer });
     if (!ingested.ok) {
       return err({ kind: 'refused', refusal: ingested.error });
