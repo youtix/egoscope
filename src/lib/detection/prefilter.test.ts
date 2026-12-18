@@ -29,7 +29,7 @@ import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 import { prefilterNew, reprefilterForPlayer, reprefilterForVariant } from './prefilter';
 
 import type * as PrefilterModule from './prefilter';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { OverridableKey, ParamChange } from '@/lib/params';
 import type * as WakePlanModule from '@/lib/wake-plan';
 
@@ -84,15 +84,23 @@ const keptOn = (yesterday: number, today: number) => [
   { day: TODAY, kept: today },
 ];
 
-describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  /** A team of a season as the games module stores it. */
-  type TeamOfSeason = Readonly<{
-    season: string;
-    name: string;
-    location: string;
-    abbreviation: string;
-  }>;
+/** `tx` as it is, with the name of each method called on it noted in `calls`, in order. */
+function recordingCalls(tx: Transaction, calls: string[]): Transaction {
+  return new Proxy(tx, {
+    get(target, property) {
+      const member: unknown = Reflect.get(target, property, target);
+      if (typeof member !== 'function') {
+        return member;
+      }
+      return (...args: readonly unknown[]) => {
+        calls.push(String(property));
+        return Reflect.apply(member, target, args) as unknown;
+      };
+    },
+  });
+}
 
+describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let pressSourceId: number;
   // The requests that the test sent, which must stay none: the prefilter calls no model.
@@ -145,19 +153,20 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   }
 
-  /** Writes a team of a season, and gives its id. */
-  async function team({ season, name, location, abbreviation }: TeamOfSeason): Promise<number> {
-    const [row] = await db.insert(teams).values({ abbreviation, name }).returning();
+  /** Writes the Redstone Comets, a team of the current season, as the current team of `playerId`. */
+  async function joinComets(playerId: string): Promise<void> {
+    const team = { name: 'Comets', abbreviation: 'RSC' } as const;
+    await db.insert(seasons).values(SEASON);
+    const [row] = await db.insert(teams).values(team).returning();
     const teamId = row?.id ?? 0;
-    await db.insert(teamSeasons).values({ teamId, season, name, location, abbreviation });
-    return teamId;
-  }
-
-  const setTeam = async (playerId: string, teamId: number) =>
-    db
+    await db
+      .insert(teamSeasons)
+      .values({ ...team, teamId, season: SEASON.season, location: 'Redstone' });
+    await db
       .update(followedPlayers)
       .set({ currentTeamId: teamId })
       .where(eq(followedPlayers.id, playerId));
+  }
 
   async function partsOf(articleId: number) {
     return db
@@ -346,29 +355,44 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[DET-04] [CA-DET-39] recognizes both holders of a shared name, unless the team of one of them singles him out', async () => {
-    await db.insert(seasons).values(SEASON);
-    const comets = await team({
-      ...SEASON,
-      name: 'Comets',
-      location: 'Redstone',
-      abbreviation: 'RSC',
-    });
-    await setTeam(CASTELL, comets);
+  it('[DET-04] [CA-DET-03] [CA-DET-39] [CL-DET-29] recognizes both holders of a shared name unless the team of one singles him out, and a player by an ambiguous variant only with his team', async () => {
+    await joinComets(CASTELL);
     await insertPlayer(db, { source: 'p03' });
+    await variant(CASTELL, 'Dash', true);
     const shared = await article('Dario Castell scores 30');
     const singled = await article('Dario Castell scores 30 for the Comets');
+    const ambiguous = await article('Dash scores 30');
+    const clued = await article('Dash scores 30 for the Comets');
 
     await prefilterNew(db);
 
-    expect([await partsOf(shared), await partsOf(singled)]).toMatchObject([
+    const parts = await Promise.all(
+      [shared, singled, ambiguous, clued].map(async (articleId) => partsOf(articleId)),
+    );
+    expect(parts).toMatchObject([
       [{ playerId: CASTELL }, { playerId: OTHER_CASTELL }],
+      [{ playerId: CASTELL }],
+      [],
       [{ playerId: CASTELL }],
     ]);
   });
 
+  it('[DET-07] takes the prefilter’s lock before a re-prefilter reads any article or name, so that it re-reads the articles of a prefilter that holds the lock', async () => {
+    await leftYesterday('Ansel Varga shines again');
+    const calls: string[] = [];
+
+    const queued = await db.transaction(async (tx) =>
+      reprefilterForPlayer(recordingCalls(tx, calls), VARGA),
+    );
+
+    // The lock is the one raw statement before the reads: no module that it reads runs one.
+    expect(queued).toStrictEqual({ ok: true, value: { articlesQueued: 1 } });
+    expect([calls[0], calls.includes('select')]).toStrictEqual(['execute', true]);
+  });
+
   it('[DET-07] [CA-DET-05] [CL-DET-14] re-prefilters for a new variant only the articles that cite it, queuing them for the player and stopping their clock', async () => {
-    const nickname = await leftYesterday('Ash shines again');
+    // Cited in its excerpt alone, which a re-prefilter reads too (DET-03).
+    const nickname = await leftYesterday('A night to remember', { excerpt: 'Ash shines again.' });
     const fullName = await leftYesterday('Ansel Varga shines again');
     await variant(VARGA, 'Ash');
 
@@ -395,8 +419,10 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[DET-07] re-reads only kept articles already prefiltered whose retained instant is within collection.maxArticleAgeDays, and none he has a live part of', async () => {
     await save({ key: 'collection.maxArticleAgeDays', value: 3, expectedVersion: 0 });
     const oldest = ago(3 * DAY_MS);
+    // First collected on the owner's day, which is not yet that day in UTC: its count's day.
     const atLimit = await leftYesterday('Ansel Varga at the limit', {
       retainedPublishedAt: oldest,
+      firstCollectedAt: ago(2 * HOUR_MS),
     });
     const tooOld = await leftYesterday('Ansel Varga too old', {
       retainedPublishedAt: new Date(oldest.getTime() - 1),
@@ -416,7 +442,7 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await partsOf(classified),
     ]).toMatchObject([[VARGA_RECLASSIFIED], [], [], [{ status: 'classified' }]]);
     await expect(counts()).resolves.toMatchObject({
-      exposure: [{ playerId: VARGA, day: YESTERDAY, articles: 1 }],
+      exposure: [{ playerId: VARGA, day: TODAY, articles: 1 }],
     });
   });
 

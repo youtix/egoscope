@@ -17,6 +17,9 @@ const WORD_GAP = ' ';
 const TEXT_GAP = ' | ';
 // The marks that the canonical decomposition splits from their letters: accents, cedillas.
 const COMBINING_MARKS = /\p{M}+/gu;
+// The invisible format characters, such as the soft hyphen that a feed may carry inside a
+// word ("Var&shy;ga"): deleted, so that they never split a word.
+const FORMAT_CHARACTERS = /\p{Cf}+/gu;
 // The letters that the decomposition leaves whole, each as the press writes it without its
 // mark, and the apostrophe that Unicode counts as a letter, as the plain one.
 const LETTER_FOLDS: readonly (readonly [string, string])[] = [
@@ -46,14 +49,18 @@ type Readings = readonly [Words, Words, Words];
 
 /**
  * The readings of `text`, each a list of words, folded so that case, accents and
- * punctuation never count (DET-03): lowercased, decomposed, its combining marks dropped and
+ * punctuation never count (DET-03): its format characters deleted, lowercased, decomposed, its combining marks dropped and
  * its other marked letters written plain, then split at every character that is neither a
  * letter nor a digit; first with every mark as a gap, so that an English possessive
  * ("Varga's") and a French elision ("d'Ashgrove") leave the name as a word of its own; then
  * with its periods and hyphens deleted; then with its apostrophes deleted too.
  */
 function readings(text: string): Readings {
-  let plain = text.toLowerCase().normalize('NFKD').replaceAll(COMBINING_MARKS, '');
+  let plain = text
+    .replaceAll(FORMAT_CHARACTERS, '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replaceAll(COMBINING_MARKS, '');
   for (const [letter, written] of LETTER_FOLDS) {
     plain = plain.split(letter).join(written);
   }
@@ -66,15 +73,16 @@ const asName = (words: readonly string[]): string =>
   `${WORD_GAP}${words.join(WORD_GAP)}${WORD_GAP}`;
 
 /**
- * The name `text` as `haystack` cites it, by its last reading, which tells two names apart
- * only by their letters (DET-03), when any of its readings is found there as whole words;
- * null otherwise, and for a name that holds no word.
+ * The name `text` as `haystack` cites it, by the words of its last reading joined with no
+ * gap, which tells two names apart only by their letters (DET-03), so that "Jean-Luc" and
+ * "Jean Luc", or "T.J." and "T. J.", are one name; when any of its readings is found there
+ * as whole words. Null otherwise, and for a name that holds no word.
  */
 function citedName(haystack: string, text: string): string | null {
   const [plain, joined, unmarked] = readings(text);
   return unmarked.length > 0 &&
     [plain, joined, unmarked].some((words) => haystack.includes(asName(words)))
-    ? asName(unmarked)
+    ? unmarked.join('')
     : null;
 }
 
@@ -84,13 +92,14 @@ function foldedTexts(texts: readonly string[]): string {
   return `${WORD_GAP}${folded.join(TEXT_GAP)}${WORD_GAP}`;
 }
 
-/** A name of a player that the article cites, by its last reading. */
+/** A name of a player that the article cites, by the letters of its last reading. */
 type Citation = Readonly<{ playerId: string; name: string; isAmbiguous: boolean }>;
 
 /**
  * Each name of each player that `haystack` cites as whole words, once per player and
- * name, two names that read alike being one: a name that he holds both plainly and marked ambiguous counts as plain, since
- * in doubt the prefilter keeps the article (DET-05).
+ * name, two names whose letters read alike being one: a name that he holds both plainly
+ * and marked ambiguous counts as plain, since in doubt the prefilter keeps the article
+ * (DET-05).
  */
 function citationsIn(haystack: string, players: readonly SearchedPlayer[]): readonly Citation[] {
   const cited = new Map<string, Citation>();
@@ -100,7 +109,7 @@ function citationsIn(haystack: string, players: readonly SearchedPlayer[]): read
       if (name === null) {
         continue;
       }
-      const key = `${playerId}${name}`;
+      const key = `${playerId}${WORD_GAP}${name}`;
       const known = cited.get(key);
       cited.set(key, { playerId, name, isAmbiguous: isAmbiguous && (known?.isAmbiguous ?? true) });
     }
