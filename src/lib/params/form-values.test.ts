@@ -204,6 +204,7 @@ describe('the value that a form gives', () => {
         ['1e1'],
         ['Infinity'],
         ['.5'],
+        ['30.'],
         ['1,440'],
         ['1,0'],
         [30],
@@ -212,7 +213,7 @@ describe('the value that a form gives', () => {
         [],
         [new File(['30'], 'value.txt')],
       ]),
-    ).toStrictEqual(Array.from({ length: 12 }, () => refused(key)));
+    ).toStrictEqual(Array.from({ length: 13 }, () => refused(key)));
     expect(valueFromForm(key, ['101'])).toStrictEqual({
       ok: false,
       error: {
@@ -232,8 +233,43 @@ describe('the value that a form gives', () => {
       { ok: true, value: 10 },
     ]);
     expect(
-      read(key, [['2.55'], ['2,5,0'], ['2.5,0'], ['1e1'], ['.5'], ['Infinity'], ['']]),
-    ).toStrictEqual(Array.from({ length: 7 }, () => refused(key)));
+      read(key, [
+        ['2.55'],
+        ['2,5,0'],
+        ['2.5,0'],
+        ['1e1'],
+        ['.5'],
+        [',5'],
+        ['2.'],
+        ['2,'],
+        ['Infinity'],
+        [''],
+      ]),
+    ).toStrictEqual(Array.from({ length: 10 }, () => refused(key)));
+  });
+
+  it('[CL-TRV-16] [TRV-35] needs a digit before the fraction and the end of a number whose minimum is 0, and reads minus zero as zero', () => {
+    const integerKey = 'players.indicativeMin';
+    const decimalKey = 'sensitivity.possibleMeanGap';
+
+    expect(read(integerKey, [[''], ['.0'], ['0.'], [' ']])).toStrictEqual(
+      Array.from({ length: 4 }, () => refused(integerKey)),
+    );
+    expect(valueFromForm(integerKey, [''])).toStrictEqual({
+      ok: false,
+      error: {
+        kind: 'out_of_bounds',
+        explanation:
+          'Indicative minimum of players accepts 0 to 100 active players, at most the maximum; 0 means no reminder.',
+      },
+    });
+    expect(read(decimalKey, [[''], ['.0'], [',0'], ['0.'], ['0,']])).toStrictEqual(
+      Array.from({ length: 5 }, () => refused(decimalKey)),
+    );
+    expect([
+      ...read(integerKey, [['-0'], ['-0.0'], ['0']]),
+      ...read(decimalKey, [['-0'], ['-0,0'], ['0']]),
+    ]).toStrictEqual(Array.from({ length: 6 }, () => ({ ok: true, value: 0 })));
   });
 
   it('[CL-TRV-16] [TRV-35] reads a switch on from "on" and off from nothing, and refuses anything else', () => {

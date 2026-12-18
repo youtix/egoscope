@@ -41,10 +41,13 @@ function oneText(texts: Texts): string | undefined {
   return typeof text === 'string' && rest.length === 0 ? text : undefined;
 }
 
-/** The number that `text` writes by `pattern`, its comma read as a dot. */
+/**
+ * The number that `text` writes by `pattern`, its comma read as a dot, and a minus zero
+ * read as zero, which adding zero gives, so that "-0" is never written back.
+ */
 function numberIn(text: string | undefined, pattern: RegExp): Candidate {
   return text !== undefined && pattern.test(text)
-    ? { value: Number(text.replace(',', '.')) }
+    ? { value: Number(text.replace(',', '.')) + 0 }
     : undefined;
 }
 
