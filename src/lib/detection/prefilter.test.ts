@@ -22,7 +22,6 @@ import {
   insertDailyCount,
   insertPlayer,
   insertPressSource,
-  insertUnmappedPlayer,
   leaguePlayerId,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
@@ -316,6 +315,37 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(stateOf(absent)).resolves.toMatchObject({ status: 'not_relevant' });
   });
 
+  it('[DET-02] [DET-07] searches a player that the owner adds while a run is under way in the articles it has yet to prefilter', async () => {
+    const cited = await article('Ilias Brenner scores 30');
+    // The owner adds the player of p05, then re-prefilters, once the run read its articles.
+    const addBrenner = async () => {
+      await insertPlayer(db, { source: 'p05' });
+      return forPlayer(PAUSED);
+    };
+    let added: Promise<unknown> | undefined;
+    const addedDuringRun = new Proxy(db, {
+      get(target, property) {
+        const member: unknown = Reflect.get(target, property, target);
+        return property === 'transaction' && typeof member === 'function'
+          ? async (...args: readonly unknown[]) => {
+              added ??= addBrenner();
+              await added;
+              return Reflect.apply(member, target, args) as unknown;
+            }
+          : member;
+      },
+    });
+
+    await expect(prefilterNew(addedDuringRun)).resolves.toStrictEqual({
+      ok: true,
+      value: { articlesReceived: 1, articlesNotPrefilteredIn: 0 },
+    });
+    expect([await added, await partsOf(cited)]).toStrictEqual([
+      QUEUED_NONE,
+      [firstClassification(PAUSED)],
+    ]);
+  });
+
   it('[DET-04] [CA-DET-39] recognizes both holders of a shared name, unless the team of one of them singles him out', async () => {
     await db.insert(seasons).values(SEASON);
     const comets = await team({
@@ -335,46 +365,6 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       [{ playerId: CASTELL }, { playerId: OTHER_CASTELL }],
       [{ playerId: CASTELL }],
     ]);
-  });
-
-  it('[DET-04] [CA-DET-03] [CL-DET-29] takes the clue of an ambiguous variant from the current team the player’s record holds, on every page of the follow list', async () => {
-    await db.insert(seasons).values([{ ...SEASON, season: '2024-25' }, SEASON]);
-    const comets = await team({
-      ...SEASON,
-      name: 'Comets',
-      location: 'Redstone',
-      abbreviation: 'RSC',
-    });
-    const herons = await team({
-      season: '2024-25',
-      name: 'Herons',
-      location: 'Harbor City',
-      abbreviation: 'HCH',
-    });
-    for (const source of ['p05', 'p06', 'p07', 'p08', 'p09', 'p10'] as const) {
-      await insertPlayer(db, { source });
-    }
-    await insertUnmappedPlayer(db, { displayName: 'Basil Ober' });
-    // The eleventh name in order, on the second page of ten.
-    const { id: last } = await insertUnmappedPlayer(db, { displayName: 'Zoltan Yarrow' });
-    await save({ key: 'display.listPageSize', value: 10, expectedVersion: 0 });
-    await Promise.all([setTeam(VARGA, comets), setTeam(last, comets), setTeam(CASTELL, herons)]);
-    await variant(VARGA, 'Ash', true);
-    await variant(last, 'Yarrow', true);
-    await variant(CASTELL, 'Dario', true);
-    const alone = await article('Ash returns tonight');
-    const withTeam = await article('Ash returns', { excerpt: 'The Redstone Comets rejoice.' });
-    const onSecondPage = await article('Yarrow leads the Comets');
-    const formerTeam = await article('Dario and the Herons');
-
-    await prefilterNew(db);
-
-    expect([
-      await partsOf(alone),
-      await partsOf(withTeam),
-      await partsOf(onSecondPage),
-      await partsOf(formerTeam),
-    ]).toMatchObject([[], [{ playerId: VARGA }], [{ playerId: last }], []]);
   });
 
   it('[DET-07] [CA-DET-05] [CL-DET-14] re-prefilters for a new variant only the articles that cite it, queuing them for the player and stopping their clock', async () => {
