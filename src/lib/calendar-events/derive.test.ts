@@ -314,6 +314,20 @@ describe(
       await expect(lastRunOf(FIRST)).resolves.toBeNull();
     });
 
+    it('[CL-TAX-19] derives by a request of one type that type alone, leaving alone the other type’s event that no longer qualifies, and logs nothing', async () => {
+      const warn = vi.spyOn(logger, 'warn');
+      const birthdayGame = await gameOn(BIRTHDAY_GAME_DAY, '1');
+      const stale = await derived(FIRST, FORMER_TEAM, birthdayGame);
+      await request({ cause: 'type_validated', eventTypeId: 'birthday' });
+      const reactions = none();
+
+      await processDerivations(ctx, reactions);
+
+      await expect(eventsOf(FIRST)).resolves.toMatchObject([{ id: stale }, { type: 'birthday' }]);
+      expect([reactions.mock.calls, warn.mock.calls]).toStrictEqual([[], []]);
+      warn.mockRestore();
+    });
+
     it('[CL-TAX-19] [CL-JOU-05] derives nothing for a withdrawn player, whose run is not noted, and still deletes the request', async () => {
       await db
         .update(followedPlayers)
@@ -491,6 +505,18 @@ describe(
       await expect(requests()).resolves.toMatchObject([
         { leaseExpiresAt: new Date(NOW + LEASE_MS), progressCursor: null },
       ]);
+    });
+
+    it('[CL-TAX-19] [CL-TEL-21] gives each drop of a request whose cause is a changed mapping that reason, before his corrected birthday', async () => {
+      await derived(FIRST, 'birthday', await gameOn(BIRTHDAY_GAME_DAY, '1'));
+      await bornOn(FIRST, 1, 1);
+      await request({ cause: 'mapping_changed', playerId: FIRST });
+      const reactions = none();
+
+      await processDerivations(ctx, reactions);
+
+      expect(reactions.mock.calls).toMatchObject([[{}, { reason: 'mapping_changed' }]]);
+      await expect(eventsOf(FIRST)).resolves.toStrictEqual([]);
     });
 
     it('[STA-48] [CL-TAX-19] lets a type wait while the spans cannot tell the season of a game it needs, the other type going on, no run instant noted, the request deleted', async () => {
