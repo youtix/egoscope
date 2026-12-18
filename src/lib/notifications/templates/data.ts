@@ -46,7 +46,8 @@ export type EventDesignation =
       typeName: string | null;
       source: Readonly<{ outletName: string; publishedAt: EpochMs; precision: DatePrecision }>;
     }>
-  | Readonly<{ origin: 'calendar'; typeName: string; game: MessageGame }>;
+  // null: a type with the intimate-subject mark, a calendar one too (TAX-01, DSN-35)
+  | Readonly<{ origin: 'calendar'; typeName: string | null; game: MessageGame }>;
 
 /** A profile as an alert sheet froze it (SEN-38, TEL-11). */
 export type MessageProfile = Readonly<{
@@ -152,7 +153,8 @@ export type AlertUpdateData = Readonly<{
       }>
     | Readonly<{
         kind: 'event_no_longer_applies';
-        typeName: string;
+        // null: a type with the intimate-subject mark (DSN-35)
+        typeName: string | null;
         game: MessageGame;
         reason: string;
       }>;

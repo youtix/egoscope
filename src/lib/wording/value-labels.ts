@@ -29,6 +29,15 @@ export const VALUE_LABELS = {
     ['approximate', 'Approximate'],
     ['none', 'No date'],
   ],
+  DerivationDropReason: [
+    ['date_changed', "the game's date changed"],
+    ['opponent_changed', 'the opponent changed'],
+    ['game_canceled', 'the game was canceled'],
+    ['player_left_team', 'the player is no longer with that team'],
+    ['birthday_corrected', "the player's birthday was corrected"],
+    ['team_history_corrected', "the player's team history was corrected"],
+    ['mapping_changed', "the player's statistics mapping changed"],
+  ],
   InjuryReturn: [
     ['yes', 'Yes'],
     ['no', 'No'],
@@ -120,6 +129,18 @@ export const VALUE_LABELS = {
   ManualReinstatementReason: [
     ['incorrect_context_indication', 'Incorrect context indication'],
     ['criterion_unsuited_to_case', 'Criterion unsuited to this case'],
+  ],
+
+  // --- Operations --------------------------------------------------------------------
+  ServiceRole: [
+    ['hosting', 'Hosting'],
+    ['database', 'Database'],
+    ['stats_source', 'Stats source'],
+    ['language_model', 'Language model'],
+    ['news_feeds', 'News feeds'],
+    ['notifications', 'Notifications'],
+    ['trigger_service', 'Task trigger'],
+    ['backup_storage', 'Backup storage'],
   ],
 
   // --- Games and statistics ----------------------------------------------------------
