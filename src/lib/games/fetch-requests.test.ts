@@ -10,7 +10,8 @@ import {
   statsSourceVersions,
   taskRuns,
 } from '@/lib/db';
-import { ok } from '@/lib/result';
+import { listOpen } from '@/lib/incidents';
+import { err, ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -18,7 +19,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import type { StoreRefusal } from './fetch-ingest';
 import type { FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
-import type { FakeStatsSource, Season } from '@/lib/stats-source';
+import type { FakeStatsSource, Season, StatsSource } from '@/lib/stats-source';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const HOUR = 3_600_000;
@@ -36,6 +37,11 @@ const FAR = toEpochMs(NOW + 3 * DAY);
 const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: FAR }], probes: [] } as const;
 // The default retry interval of the statistics source (STA-36).
 const RETRY_INTERVAL_MS = 4 * HOUR;
+// The attempts of a unit that meets outages in a row, in hours after the first: 1 hour later,
+// then every 4 hours; the fifth, 13 hours after the first, opens the incident (STA-36, STA-37).
+const OUTAGE_ATTEMPT_HOURS = [0, 1, 5, 9, 13];
+// The instant of the fifth outage, when "Stats source unavailable" opens.
+const INCIDENT_AT = toEpochMs(NOW + 13 * HOUR);
 // A retry interval of the owner's, other than the default (STA-36).
 const OWNER_RETRY_INTERVAL_HOURS = 2.5;
 // Checks of a run's signal, far more than any run of these tests makes: a run that spins on
@@ -72,6 +78,29 @@ const spinGuard = (): AbortSignal => {
   });
 };
 
+/** The source, each file it is asked for noted in `calls` as its read and season. */
+function recorded(source: FakeStatsSource, calls: string[]): StatsSource {
+  return {
+    ...source,
+    getSeasonGames: async (ctx, request) => {
+      calls.push(`games ${request.season}`);
+      return source.getSeasonGames(ctx, request);
+    },
+    getSeasonBoxScores: async (ctx, request) => {
+      calls.push(`box_scores ${request.season}`);
+      return source.getSeasonBoxScores(ctx, request);
+    },
+    getSeasonPlayers: async (ctx, request) => {
+      calls.push(`directory ${request.season}`);
+      return source.getSeasonPlayers(ctx, request);
+    },
+    getPlayerRecords: async (ctx, request) => {
+      calls.push('records');
+      return source.getPlayerRecords(ctx, request);
+    },
+  };
+}
+
 /** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
 async function accepted() {
   await Promise.resolve();
@@ -97,6 +126,7 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
   let loaded: Awaited<ReturnType<typeof load>>;
   let taskRunId: number;
   let historyStored: string[];
+  let calls: string[];
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
@@ -109,6 +139,7 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await loaded.wakePlan.writePlan(PLAN);
     fake = createFakeStatsSource();
     historyStored = [];
+    calls = [];
     const runs = await db
       .insert(taskRuns)
       .values({ taskKey: 'statistics-fetch', ...RUNNING })
@@ -118,7 +149,7 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
   const context = () => ({
     db,
-    source: fake,
+    source: recorded(fake, calls),
     deadline: toEpochMs(clock.now() + DAY),
     signal: spinGuard(),
     taskRunId,
@@ -133,11 +164,19 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
   };
   const run = async () => loaded.queue.processFetchQueue(context(), hooks);
   const enqueue = async (
-    kind: 'season_games' | 'season_box_scores',
+    kind: 'season_games' | 'season_box_scores' | 'season_players',
     season: Season,
     priority: 3 | 4,
   ) => loaded.queue.enqueue(db, { kind, season, isManualRefetch: false, priority });
   const units = async () => db.select().from(fetchQueueItems).orderBy(asc(fetchQueueItems.id));
+  const unitScopes = async () => {
+    const pending = await units();
+    return pending.map(({ kind, season, priority }) => ({ kind, season, priority }));
+  };
+  const openIncidents = async () => {
+    const open = await listOpen(db);
+    return open.map(({ kind, causeKey }) => `${kind}/${causeKey}`);
+  };
   const planEntries = async () => {
     const reading = await loaded.wakePlan.readPlan(clock.now());
     return reading.ok ? reading.plan.entries : reading.error;
@@ -168,6 +207,18 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await insertPlayer(db, { source: 'p01' });
     await enqueue('season_games', LAST_SEASON, 3);
     await run();
+  };
+  /**
+   * Makes the past season's games meet an outage at each of their attempts, five in a row,
+   * so that "Stats source unavailable" opens at the fifth (STA-36, STA-37).
+   */
+  const failUntilIncident = async () => {
+    fake.inject({ kind: 'outage', times: OUTAGE_ATTEMPT_HOURS.length });
+    await enqueue('season_games', PAST_SEASON, 4);
+    for (const hours of OUTAGE_ATTEMPT_HOURS) {
+      clock.advance(NOW + hours * HOUR - clock.now());
+      await run();
+    }
   };
 
   it("[STA-36] [JOU-13] [STA-08] postpones a refused unit by the retry interval of the registry, pulls the wake plan to it, and requests its season's games at its level for unknown teams and games not stored only", async () => {
@@ -236,11 +287,12 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
-  it("[STA-08] [STA-42] [CL-STA-25] refuses a season's lines read before its games, requests them at the unit's level, then stores every line with the file's version", async () => {
+  it("[STA-08] [STA-42] [CL-STA-25] [STA-39] reads no lines of a season before its games, requests them at the unit's level, then stores every line with the file's version", async () => {
     await followWithTeams();
     await enqueue('season_box_scores', PAST_SEASON, 3);
 
     await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect(calls).toStrictEqual(['games 2025-26', 'games 2024-25']);
     await expect(pastSeason()).resolves.toMatchObject({
       units: [
         {
@@ -260,13 +312,14 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(pastSeason()).resolves.toStrictEqual(PAST_SEASON_STORED);
   });
 
-  it("[STA-08] [STA-36] [CL-STA-25] keeps a season's lines, read while its games wait after an outage, until the games are stored", async () => {
+  it('[STA-08] [STA-36] [CL-STA-25] [STA-39] reads no lines of a season while its games wait after an outage, until the games are stored', async () => {
     await followWithTeams();
     await enqueue('season_games', PAST_SEASON, 4);
     await enqueue('season_box_scores', PAST_SEASON, 4);
     fake.inject({ kind: 'outage', times: 1 });
 
     await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect(calls).toStrictEqual(['games 2025-26', 'games 2024-25']);
     await expect(pastSeason()).resolves.toMatchObject({
       units: [
         { kind: 'season_games', season: PAST_SEASON, priority: 4, waitReason: 'outage' },
@@ -284,5 +337,105 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
     await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
     await expect(pastSeason()).resolves.toStrictEqual(PAST_SEASON_STORED);
+  });
+
+  it('[STA-37] [CA-STA-12] [CL-STA-15] closes the outage incident and makes due the units that waited after it when the source answers a file whose rows are refused', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await failUntilIncident();
+    const incidentBefore = await openIncidents();
+    await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
+
+    // The player file names teams that no stored games give: refused, it requests the games
+    // of its season, and the past season's games, due again, are read in the same run.
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 3, drained: true }));
+    expect(incidentBefore).toStrictEqual(['stats_source_unavailable/not_answering']);
+    await expect(openIncidents()).resolves.toStrictEqual([]);
+    expect(calls.slice(OUTAGE_ATTEMPT_HOURS.length)).toStrictEqual([
+      'records',
+      'games 2026-27',
+      'games 2024-25',
+    ]);
+    await expect(units()).resolves.toMatchObject([
+      {
+        kind: 'player_records',
+        nextAttemptAt: new Date(INCIDENT_AT + RETRY_INTERVAL_MS),
+        leaseExpiresAt: null,
+      },
+    ]);
+  });
+
+  it('[STA-37] [CA-STA-12] [CL-STA-15] closes the outage incident and makes due the units that waited after it when the source answers a file that a hook then refuses', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await failUntilIncident();
+    await enqueue('season_games', COMING_SEASON, 3);
+    const refusing: FetchQueueHooks<string> = {
+      ...hooks,
+      onCasesChanged: async () => {
+        await Promise.resolve();
+        return err('the hook refused the games');
+      },
+    };
+
+    await expect(loaded.queue.processFetchQueue(context(), refusing)).resolves.toStrictEqual(
+      err('the hook refused the games'),
+    );
+    await expect(openIncidents()).resolves.toStrictEqual([]);
+    await expect(units()).resolves.toMatchObject([
+      {
+        kind: 'season_games',
+        season: PAST_SEASON,
+        attempts: 0,
+        waitReason: null,
+        failingSince: null,
+        nextAttemptAt: new Date(INCIDENT_AT),
+      },
+      { kind: 'season_games', season: COMING_SEASON, nextAttemptAt: new Date(INCIDENT_AT) },
+    ]);
+  });
+
+  it('[CL-STA-15] [STA-39] [STA-08] drops the box scores of a past season whose schedule the source does not publish, after one read of that schedule and none of their file, and keeps every other unit', async () => {
+    await followWithTeams();
+    fake.inject({ kind: 'not_published', resource: 'season_games', season: PAST_SEASON });
+    await enqueue('season_box_scores', PAST_SEASON, 3);
+    await enqueue('season_players', PAST_SEASON, 4);
+    await enqueue('season_box_scores', LAST_SEASON, 4);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 4, drained: true }));
+    await expect(units()).resolves.toStrictEqual([]);
+    clock.advance(RETRY_INTERVAL_MS);
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 0, drained: true }));
+    expect(calls).toStrictEqual([
+      'games 2025-26',
+      'games 2024-25',
+      'box_scores 2025-26',
+      'directory 2025-26',
+      'directory 2024-25',
+    ]);
+  });
+
+  it("[CL-STA-15] [CL-STA-30] [STA-08] keeps a season's box scores when its schedule, once stored, is no longer published or is missing past its due date, and when another of its files is not published", async () => {
+    await insertPlayer(db, { source: 'p01' });
+    const pastLines = { kind: 'season_box_scores', season: PAST_SEASON, priority: 4 };
+    fake.inject({ kind: 'not_published', resource: 'season_players', season: PAST_SEASON });
+    await enqueue('season_players', PAST_SEASON, 3);
+    await enqueue('season_box_scores', PAST_SEASON, 4);
+    await run();
+    const afterDirectory = await unitScopes();
+    fake.inject({ kind: 'not_published', resource: 'season_games', season: PAST_SEASON });
+    await enqueue('season_games', PAST_SEASON, 3);
+    await run();
+    const afterPublishedOnce = await unitScopes();
+    fake.inject({ kind: 'not_published', resource: 'season_games', season: COMING_SEASON });
+    await enqueue('season_games', COMING_SEASON, 3);
+    await enqueue('season_box_scores', COMING_SEASON, 3);
+
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect(afterDirectory).toStrictEqual([pastLines]);
+    expect(afterPublishedOnce).toStrictEqual([pastLines]);
+    await expect(unitScopes()).resolves.toStrictEqual([
+      pastLines,
+      { kind: 'season_games', season: COMING_SEASON, priority: 3 },
+      { kind: 'season_box_scores', season: COMING_SEASON, priority: 3 },
+    ]);
   });
 });
