@@ -1,7 +1,7 @@
 // The detected events of the Lot 2 world of collection and detection (module map, testing):
 // events with each stored mark, a dismissed one and one born of three articles, of an invented
 // player of their own. Every outlet, title and player is invented (ADR 0006).
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, min } from 'drizzle-orm';
 
 import { boxScores, events, games } from '@/lib/db';
 import { now } from '@/lib/time';
@@ -18,7 +18,7 @@ import { insertDetectedEvent } from '../factories/events';
 import { insertBoxScores, insertLeagueSeason } from '../factories/games';
 import { insertPlayer } from '../factories/players';
 import { insertEventType } from '../factories/taxonomy';
-import { firstRow } from '../rows';
+import { firstRow, present } from '../rows';
 import { ago, article, DAY_MS, HOUR_MS, ownSource } from './collection-detection-lot2-collection';
 
 import type { EventRow } from '../factories/events';
@@ -82,6 +82,16 @@ async function firstTipOff(db: Database, playerId: string): Promise<Date> {
     .orderBy(asc(games.scheduledStartAt))
     .limit(1);
   return firstRow(rows, 'the first game of the player').tipOff;
+}
+
+/** The instant a day before the first game of the season, from which the player is followed. */
+async function followedSince(db: Database): Promise<Date> {
+  const rows = await db
+    .select({ start: min(games.scheduledStartAt) })
+    .from(games)
+    .where(eq(games.season, SEASON));
+  const { start } = firstRow(rows, 'the first game of the season');
+  return new Date(present(start, 'the first game of the season').getTime() - DAY_MS);
 }
 
 /** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the event's reference date (DET-27, DET-30). */
@@ -186,14 +196,19 @@ async function markedEvents(db: Database, playerId: string): Promise<readonly Ev
  * of his team's first game of 2026-27, his expected game, and created an hour after it, and
  * classified by the owner (the mark "detected after tip-off" is derived, never stored), one
  * dismissed as not an event, and one born of three articles, of a source of their own. He
- * has his box scores of the season, which his expected game is read from. Once applied, it
+ * is followed since a day before the season's first game, has his box scores of the season,
+ * which his expected game is read from. Once applied, it
  * is left as it is and gives null.
  */
 export async function detectedEventsWithEveryMark(db: Database): Promise<DetectedEvents | null> {
   await insertEventType(db);
   await insertLeagueSeason(db, SEASON);
-  const source = await ownSource(db, 'sourcing');
-  const player = await insertPlayer(db, { source: EVENTS_PLAYER });
+  // Its third and latest article was published and first collected an hour ago.
+  const source = await ownSource(db, 'sourcing', ago(HOUR_MS));
+  const player = await insertPlayer(db, {
+    source: EVENTS_PLAYER,
+    overrides: { addedAt: await followedSince(db) },
+  });
   await insertBoxScores(db, { playerId: player.id, source: EVENTS_PLAYER, season: SEASON });
   const held = and(eq(events.playerId, player.id), eq(events.description, DATING_TO_VERIFY));
   if ((await db.$count(events, held)) > 0) {

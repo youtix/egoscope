@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, max } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -8,6 +8,7 @@ import {
   createTestDatabase,
   events,
   exposureCounts,
+  followedPlayers,
   incidents,
   pressSources,
 } from '@/lib/db';
@@ -25,6 +26,9 @@ import type { Database } from '@/lib/db';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+// The tip-off of the first game of the league's 2026-27 season (19:30 US Eastern, 20 October).
+const FIRST_TIP_OFF = Date.UTC(2026, 9, 20, 23, 30);
 const SOURCES = 'press-sources-in-every-status';
 const RUNS = 'collection-runs-with-a-failed-source';
 const QUEUE = 'classification-queue-with-incident';
@@ -34,6 +38,7 @@ const EXPOSURE = 'player-with-exposure-counts';
 const NAMES = [SOURCES, RUNS, QUEUE, KEPT, EVENTS, EXPOSURE];
 const QUEUED = leaguePlayerId('p07');
 const COUNTED = leaguePlayerId('p10');
+const SOURCED = leaguePlayerId('p05');
 // The sources of the world: the six of the statuses, the two that the runs read, and one
 // each for the kept, queued and sourcing articles.
 const SOURCE_COUNT = 11;
@@ -172,6 +177,55 @@ describe(
           openedAt: ago(0),
           cause: 'limit_reached',
         },
+      ]);
+    });
+
+    it('dates the last new article of each source of its own at the latest collection of its articles', async () => {
+      await load(db, [QUEUE, KEPT, EVENTS]);
+
+      await expect(
+        db
+          .select({
+            outlet: pressSources.outletName,
+            lastNewArticleAt: pressSources.lastNewArticleAt,
+            lastReadAt: pressSources.lastSuccessfulReadAt,
+            latestCollectedAt: max(articles.firstCollectedAt),
+          })
+          .from(pressSources)
+          .innerJoin(articles, eq(articles.firstPressSourceId, pressSources.id))
+          .groupBy(pressSources.id)
+          .orderBy(asc(pressSources.outletName)),
+      ).resolves.toStrictEqual(
+        (
+          [
+            ['Copperfield Courier Sports', 2],
+            ['Marlow Bay Sports Wire', 1],
+            ['Summit Lane Sports Desk', 2],
+          ] as const
+        ).map(([outlet, hours]) => ({
+          outlet,
+          lastNewArticleAt: ago(hours * HOUR_MS),
+          lastReadAt: ago(HOUR_MS),
+          latestCollectedAt: ago(hours * HOUR_MS),
+        })),
+      );
+    });
+
+    it('follows each scenario player before the oldest of his rows', async () => {
+      await load(db, [QUEUE, EVENTS, EXPOSURE]);
+
+      const followed = await db
+        .select({ id: followedPlayers.id, addedAt: followedPlayers.addedAt })
+        .from(followedPlayers);
+      const addedAt = new Map(followed.map((row) => [row.id, row.addedAt]));
+
+      expect([QUEUED, SOURCED, COUNTED].map((id) => addedAt.get(id))).toStrictEqual([
+        // An hour before the oldest queue article was published, seven hours ago.
+        ago(8 * HOUR_MS),
+        // A day before the first game of the season, which holds his oldest rows.
+        new Date(FIRST_TIP_OFF - DAY_MS),
+        // Before the first of the three counted days began, whatever the hour.
+        ago(4 * DAY_MS),
       ]);
     });
 
