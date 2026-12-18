@@ -68,8 +68,11 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Erased: only what ALE-30 erases after a withdrawal, the caveats being recomputed then, and the expected-game block too, from the remaining events, in the withdrawal's transaction, with no update entry and no message (ALE-30, ALE-15; CL-ALE-16). Re-derived, with no entry: the production of a sheet that the erasure of the event it was produced for, or of its initial section, leaves with other events — production instant, team at production, « tardive » mark with its caveat, header's summary sentence and expected-game block — which CL-ALE-16 initializes again from its earliest remaining event.
   - A statistics update that changes the elimination flag of the expected game or its opponent's record before the expected game's scheduled start recomputes the caveats of the open sheets it concerns, with a `caveats_changed` entry when the result differs.
   - Not in the code on `main`: AT-alert-production (issue #154) reads them, and AT-alert-updates (issue #184) recomputes on their change.
+  - The caveats freeze at the expected game's scheduled start, even when the task that records the freeze runs later: `refreshExpectedGames` sets the freeze at the game's start after it refreshes the game, without recomputing, and every recomputation treats a sheet as frozen from that start, so a change that comes after the start does not enter them.
+  - A correction after the freeze that moves an event to another player removes from the former sheet only the caveats that named that event, every other caveat staying frozen.
+  - Not in the code on `main`: AT-alert-updates (issue #184) and AT-alert-membership (issue #218) build the two points above.
 - **Why:** the sheet must keep what the app showed before the game (ALE-19, D-35) while recording the dated changes file 09 lists.
-- **Owner review:** yes — a section whose profile values enter after the tip-off gets its small-sample, incomplete-profile and direction caveats when they enter, with the case threshold in force then; otherwise such a section would never show them.
+- **Owner review:** yes — a section whose profile values enter after the tip-off gets its small-sample, incomplete-profile and direction caveats when they enter, with the case threshold in force then; otherwise such a section would never show them. The caveats freeze at the expected game's scheduled start even when the task that records the freeze runs later, and a correction after the freeze that moves an event to another player removes from the former sheet only the caveats that named that event.
 
 ## CL-ALE-08 — Sheet values and the frozen forecast differ on purpose
 
@@ -123,8 +126,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Its event block shows the type with its link, the description written by the app (ADR 0015), and "derived from the calendar" with the derived game (date, time, opponent) in place of sources, publication instant and lead time; it has no detection confidence and no dating mark; context indications are shown with their origin.
   - Caveats: the detection-confidence and dating caveats never apply, nor « type non couvert par le backtest » (ADR 0015); every other caveat applies as for any event, the permanent confounder warning of ADR 0016 included.
   - If the event is dropped before tip-off (CL-TAX-19, CL-SUI-14), the update journal records it and the sheet becomes « annulée », with the reason "event no longer applies", when no other non-dismissed event remains, as ALE-31 does for a corrected attachment.
+  - "Before tip-off", for a calendar-derived event that is dropped, is judged against the start that the sheet stored for its expected game: a game whose time is to be determined counts from 00:00 US Eastern time of its day, and a sheet without a known game counts as before the start.
+  - Not in the code on `main`: AT-alert-membership (issue #218) builds the point above.
 - **Why:** this is ADR 0015's recommended handling, "an alert sheet, with no backtest condition", read with the exclusions of ALE-01.
-- **Owner review:** yes
+- **Owner review:** yes — should upcoming calendar-derived events get alert sheets, profiled player or not, a dropped one counting as dropped before the start against the start that the sheet stored for its expected game?
 
 ## CL-ALE-14 — A new event for the game of a canceled sheet
 
@@ -150,6 +155,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - What a correction or a merge left behind belongs to the event that left: a sheet, or a section, left with no event when a player or type correction moved an event to another sheet or section, or when a merge absorbed it into another event, is erased with that event — the corrected event, or the kept event of the merge, except an initial section from which a correction or a merge had already taken the event its sheet was produced for, erased instead with that event, or with the kept event of that merge (fourth item) — at its withdrawal or its erasure by requalification or split (ALE-30, DSN-27): a sheet left with no event after that goes whole, with its alert-history entry, its number never reused, when it was produced for that event, or its initial section went with that event, or it has no section left, and otherwise stays, as the canceled sheet of the other events that left it. A later merge that absorbs the event a sheet or section goes with passes it to its kept event. Whenever an erasure deletes a section of a sheet that stays, the entries about another event that a correction or a merge took off that section stay, with no section, since ALE-31 keeps a correction in the sheet's update journal.
   - A sheet that keeps events takes, at once, the state ALE-26 gives its remaining events, as if the withdrawn event had never been on it: « annulée » with the reason "all events dismissed" when every remaining event is dismissed; « close » when every remaining non-dismissed event's case is measured, excluded or not measurable, its outcomes recorded as at any closure (ALE-27); « ouverte » otherwise. At a withdrawal, the alerts eraser also deletes the expected games that the withdrawn event's moved reference date gave, with the changes that recorded them, a message whose fact is such a change going like a message about that event (CL-TEL-09), then recomputes the sheet's expected-game block from its remaining events, in the withdrawal's transaction (ALE-30, ALE-15).
   - These changes write no update entry — no `status_changed`, no expected-game change — and send no message, since no entry and no message records a withdrawal (ALE-30); the outcomes a closure records name only remaining events.
+  - The expected-game block that the withdrawal recomputes: a sheet that stays with no event gets its `unknown` entry back, with its reason, which the detail of the change keeps; an entry that a remaining event joined on stays as that event's game, and the entry it replaced keeps the supersession of the withdrawn event's change. That supersession is a residual limit of this ruling, whose rule is that nothing of a withdrawn event remains, accepted by the coordinator: it holds no text and no identity of the event. Not in the code on `main`: AT-alert-erase (issue #238) and AT-alert-updates (issue #184) build it.
   - When an erasure takes from a sheet that keeps other events the event the sheet was produced for — that event itself, or the initial section a correction or a merge of that event left behind (first item), even one that other events still hold, have left or have joined since, the sheet's production still belonging to that event —, or leaves it with no initial section, the sheet is initialized again from its earliest remaining event, wherever that event sits: in the initial section, as a later event of the same type (ALE-20), or in another section. The section that holds it becomes the initial one; a former initial section that keeps other events becomes a dated section, dated when its earliest remaining event joined the sheet, as ALE-20 dates the section of a later event, and one that holds no event is deleted.
     - The production instant is the instant that event joined the sheet; a type correction that moved it within the sheet keeps the instant it first joined it. For the section that becomes the initial one, three cases: when it was waiting for its profile values at the production instant (ALE-05) and they have entered since, they count as entered at the instant they entered; when it was waiting for them then and still is, they count as entered when they enter, and the late mark is computed again then (CL-TEL-13); otherwise they count as there at production, which includes a section that a correction added after the production instant (a type change), since its values come from the correction, not from the wait of ALE-05. The timing instant is thus never earlier than the production instant. The team at production is the player's team at the production instant (ALE-07); the late mark is computed for the timing instant of CL-ALE-04, the instant the values entered in the first case and the production instant otherwise (ALE-24, CL-ALE-04); the header's summary sentence (ALE-07) is read from that section.
     - The alert: in the second case, when that section still waits for its profile values, the sheet's `alert_sheet_produced` fact, consumed or not, is deleted with the erasure; when the values enter, it is emitted again and the alert is composed then, late if it is (CL-TEL-13). In the other two cases the fact stays and no message follows. An alert composed but not yet sent when the event is withdrawn is discarded as moot and not replaced: the withdrawal is the owner's own action (TEL-18), and the sheet as it now stands is in the application.
@@ -157,7 +163,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
     - No update entry records the re-initialization, since it would be a trace of the withdrawn event (CL-ALE-04, CL-ALE-07). After any erasure, a sheet that keeps events has exactly one initial section.
   - Accepted residual limits, as for the verdict history (CL-SEN-18): a state that changed with no entry, or a closure on a day when no case of the sheet changed, can let a reader guess that something left the sheet that day; the sheet's number, never reused (ALE-06), keeps the production order of the withdrawn event's sheet; the profile and trend snapshots frozen in the sheet's sections, the new initial one included, whose snapshot, frozen when that section was added, may predate the new production instant and gives the header its sentence, and on the pair's or the type's other sheets, keep the values in force before the withdrawal, since no sheet is rewritten (ALE-19, ALE-28); a section the sheet keeps from before its new production instant also keeps its « profil modifié depuis l'émission » flag, whose dated entry may have gone with the others; the correction of another event that took it off the sheet before that instant keeps its entries, and the section it left unless the erasure deletes that section, dated before the sheet's new production instant, and one that took it off since keeps the section it left when that section is dated before that instant and the erasure does not delete it, but not that event's entries up to it; and the entry of a calendar-derived event dropped before that instant stays, as a correction's entries do. Beyond these, the sheet keeps from before that instant only its number.
 - **Why:** ALE-30 and DSN-29 leave nothing that designates the withdrawn event, and a sheet or section that exists only for it designates it, as do a production instant, a team, a late mark and an expected-game history taken from it; ALE-26 sets a sheet's state from its events at all times.
-- **Owner review:** yes — a sheet or section emptied by a correction or a merge goes with the event that left it, an initial section with the event its sheet was produced for, or the kept event of the merge that absorbed it, and a sheet only when it was produced for the event that left it, or its initial section went with that event, or it has no section left, otherwise staying as the canceled sheet of its other events; a sheet's state follows its remaining events at a withdrawal without an update entry, which can let a reader guess that something left it that day; a sheet that loses the event it was produced for, or its initial section, is initialized again from its earliest remaining event — production instant, team, late mark, header and expected-game block — with no update entry, a former initial section that keeps events becoming a dated section, and keeps from before its new production instant only its number, its sections' snapshots and flags, and the corrections of other events that ALE-31 records, a calendar-derived event's drop included; such a sheet whose new initial section still waits for its profile values gets its alert when they enter, late if it is, while otherwise no message follows, an alert not yet sent being discarded and not replaced; a sheet's expected-game block follows its remaining events at a withdrawal; frozen snapshots keep the values in force before the withdrawal.
+- **Owner review:** yes — a sheet or section emptied by a correction or a merge goes with the event that left it, an initial section with the event its sheet was produced for, or the kept event of the merge that absorbed it, and a sheet only when it was produced for the event that left it, or its initial section went with that event, or it has no section left, otherwise staying as the canceled sheet of its other events; a sheet's state follows its remaining events at a withdrawal without an update entry, which can let a reader guess that something left it that day; a sheet that loses the event it was produced for, or its initial section, is initialized again from its earliest remaining event — production instant, team, late mark, header and expected-game block — with no update entry, a former initial section that keeps events becoming a dated section, and keeps from before its new production instant only its number, its sections' snapshots and flags, and the corrections of other events that ALE-31 records, a calendar-derived event's drop included; such a sheet whose new initial section still waits for its profile values gets its alert when they enter, late if it is, while otherwise no message follows, an alert not yet sent being discarded and not replaced; a sheet's expected-game block follows its remaining events at a withdrawal, an entry that a remaining event joined on keeping the supersession of the withdrawn event's change, with no text and no identity of that event; frozen snapshots keep the values in force before the withdrawal.
 
 ## CL-ALE-17 — When a sheet counts as notified
 
@@ -177,7 +183,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** when no game is scheduled the core gives the reason `team_eliminated` (CL-STA-20), which the reasons of a sheet's unknown expected game (`offseason`, `schedule_not_published`, `stats_source_unavailable`, `player_without_team`) lack.
 - **Ruling:**
   - A sheet of a player whose team is eliminated records its expected game as unknown with the reason `offseason`: his season is over, and he has no game until the next one.
-  - Not in the code on `main`: AT-alert-production (issue #154) builds it.
+  - When the read of the unknown reason answers that the day's schedule is not read, the entry records `schedule_not_published`, unless the open "Stats source unavailable" incident gives `stats_source_unavailable` first; a player that does not exist is a bug.
+  - Not in the code on `main`: AT-alert-production (issue #154) builds both points.
 - **Why:** the sheet says why no game is expected, and for the player an eliminated team and the off-season mean the same.
 - **Owner review:** no
 
@@ -194,6 +201,85 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Not in the code on `main`: AT-alert-production (issue #154) computes a sheet's caveats with it.
 - **Why:** the caveat warns about the game, whatever a type's calculation leaves out.
 - **Owner review:** no
+
+## CL-ALE-20 — The start of an expected game and "time TBD"
+
+- **Affects:** ALE-15, ALE-23, STA-31; CL-STA-14, CL-STA-17 (file 07 rulings)
+- **Problem:** an expected-game entry shows its game's date, while a game whose time is to be determined has a deemed start at 00:00 US Eastern time (CL-STA-14), and the game's row can change after the entry recorded it; nothing says what an entry keeps of the start and of its mark, nor whether a start that moves within the same day is a change of expected game.
+- **Ruling:**
+  - An expected-game entry records, beside its game's scheduled start, whether that start was a time to be determined (`alert_sheet_expected_games.is_start_time_tbd`), written from the game's row when the entry is recorded, false on an `unknown` entry. Every display of an entry, live or struck through, writes its date with "time TBD" and never 00:00, from the entry's own start and flag, never from `games`: a struck-through entry shows its game as it stood when recorded.
+  - As built (#755): the check `alert_sheet_expected_games_start_time_tbd_check` (`NOT is_start_time_tbd OR scheduled_start_at IS NOT NULL`) keeps the flag false on an entry without a start, as an `unknown` entry is; `expectedGameOf` (`src/lib/alerts/sheet-values.ts`) gives `ExpectedGameEntry.isStartTimeTbd` from the entry's own row (`row.isStartTimeTbd`), beside its `scheduledStartAt`, and reads nothing of `games` for them. Not in the code on `main`: AT-alert-production (issue #154) writes the flag at production, and AT-alert-sheet-sections (issue #155) builds the screen that shows the entries.
+  - While an entry is current, its start and flag follow its game: when the same game stays expected and its start changes inside the same US Eastern day, the entry is updated in place, with one `expected_game_changed` update entry whose detail keeps the earlier start and flag, no struck-through entry and no `alert_sheet_updated` fact; when the same game moves to another day, the entry is superseded (`postponed` or `brought_forward`) and a new current entry records the same game at its new start (CL-STA-17). Not in the code on `main`: AT-alert-updates (issue #184) builds this point.
+- **Why:** the deemed start is a bound for comparisons, not information to show (CL-STA-14), and a struck-through entry records what the sheet showed; a time published within the day is the same expected game, while a game moved to another day is the postponement or the advance that ALE-23 strikes through.
+- **Owner review:** yes — should a change of the start of the current expected game within its US Eastern day update the entry in place, with one update entry and no message, rather than strike it through for a new entry?
+
+## CL-ALE-21 — The game at detection of a sheet
+
+- **Affects:** ALE-03, ALE-14, ALE-15, ALE-23; CL-ALE-14, CL-ALE-16
+- **Problem:** ALE-03 gathers on one sheet the events of one player whose expected game is the same, but a sheet's expected game changes over time (ALE-23), and a sheet can be produced while no game is known; nothing says which game of a sheet a later event is compared with.
+- **Ruling:**
+  - A sheet's game at detection is the game of its earliest expected-game entry, by `recorded_at` then id, when that entry was recorded no later than the sheet's production instant.
+  - There is none when that entry is `unknown`, or was recorded later, as for a sheet produced with no known game whose `unknown` entry was deleted since: such a sheet is never joined, and a later event of that game gets a sheet of its own, related to it.
+  - Production records the first entry at its production instant. This is consistent with the re-initialization of CL-ALE-16, which keeps as first entry the one live at the new production instant, recorded at that instant.
+  - Not in the code on `main`: AT-alert-production (issue #154) builds it.
+- **Why:** the game a sheet was produced for does not move with its expected-game block, and a sheet that knew no game at its production was never the sheet of a game.
+- **Owner review:** no
+
+## CL-ALE-22 — The caveats in plain sentences
+
+- **Affects:** ALE-16, ALE-18; ADR 0016; CL-ALE-03
+- **Problem:** ALE-16 lists the caveats by their French bullets, and the specs give no English sentence for them, nor for the confounder caveat of ADR 0016.
+- **Ruling:**
+  - Each `CaveatKind` (ten values, `confounder_not_separable` of decision record 0016 included) has one sentence of the alerts group of `@/lib/wording`, beside the direction forms of CL-ALE-03, which stay.
+  - Each sentence is in the present tense, from the words of ALE-16's bullets, with no number that the stored caveat does not carry (the type's name, the event and the labels of `KnownContextReason` may appear), no advice and none of the wordings that ALE-18 forbids.
+  - The caveats section shows the kind's label as the caveat's name, then its sentence.
+  - Not in the code on `main`: AT-alert-sheet-sections (issue #155) writes them; its pull request gives the ten sentences beside the French bullets.
+- **Why:** a caveat must say what it warns about without forecasting (ALE-18), and one sentence per kind keeps the sheet and its glossary rows in step.
+- **Owner review:** yes — are the ten caveat sentences, which are the coordinator's words since the specs give none, the ones the owner wants?
+
+## CL-ALE-23 — The time remaining before a game
+
+- **Affects:** ALE-15, STA-31; CL-BKT-24 (file 05 ruling), CL-STA-14 (file 07 ruling)
+- **Problem:** the sheets and Home show the time remaining before a game, and a game whose time is to be determined has a deemed start at 00:00 US Eastern time (CL-STA-14), which a count in hours would show as a time.
+- **Ruling:**
+  - On every screen, alert sheets and Home included, the time remaining before a game whose time is to be determined reads in whole days, counted from the owner's day to the game's US date ("today", "tomorrow", "in 4 days"), never in hours from midnight, as CL-BKT-24 rules for a deadline.
+  - Such a game counts as started from 00:00 US Eastern time of its day (STA-31), and a started game shows no time remaining, so "today" shows only in zones ahead of US Eastern time.
+  - A set time reads as `formatRelative` writes it.
+  - As built (#772): `formatTimeRemaining(tipOff, reference, zone)` of `src/lib/time/format-duration.ts` gives null when `scheduledStartAt <= reference`, the deemed start for a time to be determined; `formatRelative(start, reference)` when `!tipOff.isStartTimeTbd`; otherwise the whole days from `userDay(reference, zone)` to `gameDay(start)`.
+  - Not in the code on `main`: the screens that show it, AT-alert-sheet-sections (issue #155) and AT-home-open-alerts (issue #220).
+- **Why:** the deemed start is a bound for comparisons, not a time to show (CL-STA-14), and one rule for every screen keeps the sheets, Home and the requests in agreement.
+- **Owner review:** yes — should the time remaining before a game whose time is to be determined read "today", "tomorrow" or "in N days", the words being the coordinator's?
+
+## CL-ALE-24 — A type correction toward a type the sheet shows
+
+- **Affects:** ALE-20, ALE-31; CL-ALE-16
+- **Problem:** ALE-31 moves an event whose type is corrected, and ALE-20 adds a dated section for a later event of a new type; nothing says what happens when the corrected type is one that the sheet already shows.
+- **Ruling:**
+  - When a correction moves an event to a type that the sheet already shows, the event joins that type's existing section, which keeps its date; no second section of one type is added.
+  - Not in the code on `main`: AT-alert-membership (issue #218) builds it.
+- **Why:** a section is the profile of one type, and one type shown twice would show the same profile twice.
+- **Owner review:** yes — should an event whose type a correction changes to a type that the sheet already shows join that type's section rather than open a section of its own?
+
+## CL-ALE-25 — A shared case keeps its profile after
+
+- **Affects:** ALE-27, ALE-28, ALE-30, DSN-29; CL-ALE-12, CL-ALE-16
+- **Problem:** ALE-30 erases the outcome of a withdrawn event, while the case that event shows on the sheet can be shared with another event of the same sheet, whose outcome needs the profile after the game that the erased outcome held.
+- **Ruling:**
+  - When the event that a shared case shows on a sheet is withdrawn and erased, the case keeps the profile it had after the game: its snapshot and its `outcome_recorded` entry move to the next outcome of that case on the sheet.
+  - Step 2 of the withdrawal in `domain-model/alert-sheets.md` §1.9 states the same rule.
+  - Not in the code on `main`: AT-alert-erase (issue #238) builds it.
+- **Why:** the profile after the game belongs to the case, which stays, and ALE-28 forbids rewriting it from the current values.
+- **Owner review:** yes — should a case shared with another event of the sheet keep its profile after the game when the event that showed it is withdrawn, rather than lose it with that event?
+
+## CL-ALE-26 — Closing a sheet keeps the outcomes already recorded
+
+- **Affects:** ALE-22, ALE-27, ALE-28; CL-ALE-06, CL-ALE-12
+- **Problem:** ALE-27 records the outcomes at closure, while an outcome may already have been recorded earlier for an event of the sheet, and ALE-28 forbids rewriting a sheet.
+- **Ruling:**
+  - An outcome recorded earlier for an event of a sheet stays as it is, with the profile after the case frozen when it was recorded (`domain-model/alert-sheets.md` §1.8 and §3); `close` records only the outcomes that the sheet lacks.
+  - Not in the code on `main`: AT-alert-close (issue #152) builds it.
+- **Why:** the profile after the case is what the case did to the profile when it was recorded (CL-ALE-12), and recording it again at a later closure would rewrite it.
+- **Owner review:** yes — should a closure keep an outcome recorded earlier with the profile frozen then, rather than record it again with the values of the closure?
 
 ## Passed to the glossary
 

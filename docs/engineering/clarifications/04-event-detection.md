@@ -14,6 +14,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A « non pertinent » article shows every distinct reason of its parts and facts, and a filter by reason matches any of them. The state is recomputed after every change of a part: classification, rescue, detachment, proposal decision, re-prefiltering (DET-07).
   - Rescue (DET-49) is offered on every kept article holding at least one not-relevant outcome, whatever its state; it creates or completes an event for the player and validated type the owner picks, with origin « utilisateur ».
   - A part's below-threshold answer stays visible as long as the article is kept (DET-24).
+  - As built, the list of kept articles with a not-relevant outcome: `notRelevant` (`src/lib/detection/article-fate.ts`) holds every article whose `not_relevant_reasons` is not empty (`cardinality(not_relevant_reasons) > 0`), whatever its `processing_status`, and its answers are only its `not_relevant` facts (`classification_facts.outcome = 'not_relevant'`).
 - **Why:** retention must follow the strongest reason to keep an article (COL-37, COL-38), and per-part rescue keeps the exhaustive counting (H-01) that a single state would lose.
 - **Owner review:** yes
 
@@ -126,6 +127,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - It is shown wherever the other two marks are: detected-events list (IHM-32), event page (IHM-67), alert sheet.
   - The event page offers "not the same fact", which lifts the mark; the lift is traced (DET-52), changes no calculation and is no post-tip-off decision (SUI-17), since the mark never changed the counts.
   - A marked event appears in the to-do section « événements et cas à examiner » (IHM-20) until the mark is lifted or the event dismissed.
+  - As built, the marks of a detected event (`src/lib/detection/detected-events.ts`): a stored mark counts, in the filter and on the line, only while its status is `set` (`markedWith` for the filter and `extrasOf` for the marks of the lines, each with `event_marks.status = 'set'`); the late mark and the dismissal position are derived at each read and never stored (CL-DET-15, CL-DET-16): `marksOf` adds `detected_after_tip_off` when `isDetectedAfterTipOff` holds, and `dismissalOf` places the dismissal with `isPostTipOff`, each against the measured game's scheduled start, else the expected game's (`tipOffGames`).
 - **Why:** while marked the case counts normally; without a way out and a reminder, one fact could be counted twice (SUI-07).
 - **Owner review:** yes
 
@@ -205,8 +207,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** DET-21, DSN-10, DSN-20, DSN-24, DSN-25, TEL-14
 - **Problem:** DET-21 says the justification and the suggested definition "obey the same rules" as the description, without saying whether the length limit applies, and says nothing of the suggested name.
 - **Ruling:** the same two automatic checks — at most the description maximum of DSN-20 (default 200 characters), no quotation mark among the characters of CL-DSN-03 — apply to the description, the justification, the suggested definition and the suggested type name. A failing description is replaced by the template; any other failing text by « texte non conservé ». A proposal whose name was replaced keeps that mention as name until the owner completes it (file 02).
-- **Why:** DSN-10 subjects every free text attached to an event or a type sheet, a proposal included, to file 13's rules, and one limit is simpler than two.
-- **Owner review:** no
+  - A name, a definition or a justification that a fact holds as null goes to the taxonomy as one mention, the sentence `notifications.textNotKept` ("text not kept"); a name or a definition equal to that mention counts as missing wherever the elements of a sheet are checked (validation, modification, merge and split), like an empty field, and the validation lists that element.
+  - Not in the code on `main`: CD-detection-proposals (issue #141) stores the mention; F-followups-taxonomy-2 (issue #780) refuses it.
+- **Why:** DSN-10 subjects every free text attached to an event or a type sheet, a proposal included, to file 13's rules, and one limit is simpler than two; a mention that stands for a text not kept is no name and no definition.
+- **Owner review:** yes — should a name or a definition equal to "text not kept" count as missing wherever a sheet's elements are checked, so that such a sheet cannot be validated until the owner writes it?
 
 ## CL-DET-19 — The "reason why no validated type fits"
 
@@ -335,8 +339,21 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - A move of the reference date that the detection makes is not a correction: it writes no trace in the event's correction history and does not count among the corrections of DET-56.
   - Not in the code on `main`: CD-detection-grouping (issue #197) builds it.
+  - It still changes the case: whoever in detection moves the reference date of an existing detected event — an attachment by the pass or by the owner, a detachment, a merge, an owner-supplied source — records in the same transaction one recalculation job for the event's player and type, cause `event_corrected_or_removed`, scope of a change of an event (`event_or_case_change`), when and only when the stored reference changed (CL-SEN-17).
+  - Not in the code on `main`: CD-detection-grouping (issue #197), CD-detection-classify (issue #244), CD-detection-owner-actions (issue #247) and CD-detection-merge (issue #246) build the job.
 - **Why:** a correction is the owner's act, and counting the detection's own moves would blur the quality measure.
 - **Owner review:** no
+
+## CL-DET-32 — A merge of detected events
+
+- **Affects:** DET-47, DET-52; CL-DET-31, CL-IHM-34 (file 12 ruling)
+- **Problem:** DET-47 merges two detected events of one player into the one it keeps, without saying what becomes of the sources that the owner supplied on the absorbed event and of its links to backtest requests, nor how a merge judges two events that may have changed since the owner opened them.
+- **Ruling:**
+  - A merge says that both events are one fact: the kept event also receives the sources that the owner supplied on the absorbed event and its links to backtest requests, so nothing of the absorbed event is lost.
+  - Both expected versions are judged, in the order of CL-IHM-34: the existence of each event, its status, then each version.
+  - Not in the code on `main`: CD-detection-merge (issue #246) builds it.
+- **Why:** the absorbed event is the same fact, so what the owner gave it is evidence of the kept event, and a merge changes two events, each of which may have changed elsewhere.
+- **Owner review:** yes — should a merge give the kept event the sources that the owner supplied on the absorbed event and its links to backtest requests, rather than keep only the sources that detection found?
 
 ## Passed to the glossary
 

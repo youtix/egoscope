@@ -43,8 +43,10 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Affects:** JOU-10, JOU-12, CA-JOU-08, 01 « Cas limites » (Joueur déjà suivi)
 - **Problem:** uniqueness rests on the established mapping, so two records of the same player can coexist while both are "mapping to establish"; the refusal is described only at addition.
 - **Ruling:** confirming a stats-source identity already linked to another followed player is refused at any moment — at addition, from the to-do list, or after a JOU-12 change — whatever that player's state; the message names him and opens his page (CA-JOU-08). Candidate lists show such an identity as "already followed as \<name>", and it cannot be confirmed. The refused record keeps "mapping to establish"; the owner can withdraw it and delete its data (JOU-24). At addition, the usual name typed is compared with every followed player's name variants (CL-JOU-13) and a match shows the shared-variant warning of JOU-09 before saving.
+  - At an addition, a confirmation refused because another followed player already has that identity (`already_followed`) rolls back the whole addition, and the form links to that player; the kept record of this ruling is one that already exists.
+  - Not in the code on `main`: PT-screen-player-add (issue #201) builds it.
 - **Why:** the mapping is the only reliable identity; the refusal must not depend on when the owner confirms it.
-- **Owner review:** no
+- **Owner review:** yes — should a confirmation refused at an addition roll back the whole addition, rather than keep the new record with "mapping to establish"?
 
 ## CL-JOU-05 — What still runs for paused and withdrawn players
 
@@ -252,6 +254,26 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - The day and month of birth of a record fill only an empty birthday, except in the first record of an identity confirmed in place of another, which replaces one the source gave, and clears it when the record gives none; never one the owner entered (CL-JOU-16, CL-JOU-11). A record without a birthday changes nothing otherwise. A day that no calendar has is ignored, and the rest of the record applies. Not in the code on `main`: `applyPlayerRecord` takes from its caller whether a record is the first of an identity confirmed in place of another (`identityChanged`); `processFetchQueue` (SS-games-fetch-queue, issue #147) will give it, and the mapping functions do not report it yet.
 - **Why:** these readings follow the rulings they cite and change nothing in what the follow list decides with each evidence; handing the first game of each run, rather than every game, gives each observed change its date (JOU-13), and checking the identity and the team before writing anything keeps a stale or partial record from changing the player.
 - **Owner review:** no
+
+## CL-JOU-27 — Home with no followed player
+
+- **Affects:** JOU-04, JOU-06
+- **Problem:** JOU-06 has the to-do list invite the owner to add players while none is followed, and JOU-04 has it remind him that the list is shorter than the minimum; with no player at all both apply.
+- **Ruling:**
+  - With no player at all, the to-do list shows only the invitation of JOU-06; the reminder of JOU-04 starts with the first player of any status.
+  - Not in the code on `main`: UI-todo-players (issue #255) builds it.
+- **Why:** the invitation already says that the list is empty, and a reminder beside it would say the same thing twice.
+- **Owner review:** yes — should the to-do list show only the invitation while no player is followed, the minimum's reminder starting with the first player?
+
+## CL-JOU-28 — A declined pause suggestion
+
+- **Affects:** JOU-22
+- **Problem:** JOU-22 says that a declined suggestion comes back only after a new game played and a new prolonged absence, without saying which game counts as new.
+- **Ruling:**
+  - After the owner declines "Suggest pausing", the suggestion stays quiet until a game of that player starts strictly after the decline; a game that started before or at the very moment does not bring it back.
+  - Not in the code on `main`: UI-todo-players (issue #255) builds it.
+- **Why:** the owner declined knowing the games played until then, and only a game after the decline is news.
+- **Owner review:** yes — should only a game that starts strictly after the decline bring a declined pause suggestion back?
 
 ## Ruled elsewhere
 

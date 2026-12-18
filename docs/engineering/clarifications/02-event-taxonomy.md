@@ -240,6 +240,16 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Why:** DET-53 and TAX-23 agree (CL-DET-17); naming every case keeps one reading.
 - **Owner review:** no
 
+## CL-TAX-23 — Free texts with no bound of their own
+
+- **Affects:** TAX-21, DSN-10, DSN-20; CL-TAX-11
+- **Problem:** the reason of a type modification and the reason of a canceled backtest request are free texts that the owner types, which DSN-10 subjects to file 13's rules, while no requirement gives them a length, as CL-TAX-11 does for a withdrawal reason.
+- **Ruling:**
+  - The reason of a type modification and the reason of a canceled backtest request take the bound of an event description (`events.maxDescriptionLength`) through the text check, with its field error.
+  - Not in the code on `main`: F-followups-taxonomy-2 (issue #780) and BI-backtests-edit (issue #161) build it.
+- **Why:** every free text has a bound, and the description's is the one DSN-20 gives the owner's texts, as CL-TAX-11 reads it for a withdrawal reason.
+- **Owner review:** yes — should these two reasons take the bound of an event description, rather than stay unbounded?
+
 ## Ruled elsewhere
 
 - **Dating a media storm in detection** — owned by 04: ruled by CL-DET-27 (the event is created only when the grouped articles reach the sheet's coverage threshold, CL-TAX-14, in distinct outlets within its window; the reference instant is that of the article that reaches it).
