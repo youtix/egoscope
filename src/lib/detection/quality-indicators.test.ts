@@ -270,7 +270,14 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
       createdAt: Date,
       origin: 'detection' | 'scoping' = 'detection',
     ) => insertEventType(db, { id, status: 'proposed', origin, createdAt, noFitReason: null });
-    const linkedFact = async (typeId: string, modelId: string, classifiedAt: number) => {
+    const factOf = async (
+      kind: 'new_type' | 'validated_type',
+      {
+        typeId,
+        modelId,
+        classifiedAt,
+      }: Readonly<{ typeId: string; modelId: string; classifiedAt: number }>,
+    ) => {
       const article = await insertArticle(db, { pressSourceId: sourceId });
       const part = await insertArticlePart(db, { articleId: article.id, playerId: P01 });
       const result = await insertClassificationResult(db, {
@@ -280,7 +287,7 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
       await insertClassificationFact(db, {
         classificationResultId: result.id,
         overrides: {
-          kind: 'new_type',
+          kind,
           eventTypeId: typeId,
           detectionConfidence: null,
           description: null,
@@ -290,10 +297,18 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
         },
       });
     };
+    const linkedFact = async (typeId: string, modelId: string, classifiedAt: number) =>
+      factOf('new_type', { typeId, modelId, classifiedAt });
     await proposal('first-proposal', inPeriod(HOUR_MS));
     // The fact written first was answered last: the model that proposed the type is the earliest answer.
     await linkedFact('first-proposal', ALPHA, PERIOD_START + 2 * HOUR_MS);
     await linkedFact('first-proposal', BETA, PERIOD_START + HOUR_MS);
+    // A later fact that names the type, answered earlier still, does not create it: it gives no proposal to its model.
+    await factOf('validated_type', {
+      typeId: 'first-proposal',
+      modelId: GAMMA,
+      classifiedAt: PERIOD_START,
+    });
     await proposal('second-proposal', inPeriod(0));
     await linkedFact('second-proposal', ALPHA, PERIOD_START);
     await proposal('early-proposal', inPeriod(-1));
