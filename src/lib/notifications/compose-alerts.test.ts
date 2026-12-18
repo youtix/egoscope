@@ -340,7 +340,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await insertEventType(db, { id: UNTRENDED, name: 'Tunnel talk' });
     const untrended = await insertSheetSection(db, {
       alertSheetId: sheet.id,
-      overrides: { eventTypeId: UNTRENDED },
+      overrides: { kind: 'later_event', eventTypeId: UNTRENDED },
     });
     await insertSheetSnapshot(db, {
       owner: { sectionId: untrended.id },
