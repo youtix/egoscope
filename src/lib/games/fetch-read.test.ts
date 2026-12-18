@@ -18,6 +18,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { changeMapping, confirmMapping } from './mapping';
 
+import type { FetchNeed } from './fetch-queue';
 import type { FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
 import type {
@@ -37,6 +38,8 @@ const DAY = 24 * HOUR;
 const RETRY_INTERVAL_MS = 4 * HOUR;
 // The budget of a run on a clock that moves a second at each reading: 600 readings.
 const TICKING_RUN_MS = 10 * MINUTE;
+// Of the 25 requests a day: levels 3 to 5 may use 22.5 (STA-39), so 22 leave only the reserve.
+const USED_BEFORE_THE_RESERVE = 22;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
@@ -47,6 +50,13 @@ const RUNNING = {
 } as const;
 const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 26));
 const FAR = toEpochMs(NOW + 3 * DAY);
+// The level-3 directory of the quota tests, deferred to the quota's renewal (STA-39).
+const DEFERRED_FOR_QUOTA = {
+  kind: 'season_players',
+  waitReason: 'quota',
+  nextAttemptAt: new Date(NEXT_UTC_DAY),
+  leaseExpiresAt: null,
+};
 // The wake plan a pass left: only the purge is due, three days later.
 const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: FAR }], probes: [] } as const;
 const SOURCE = 'sportsdataverse_espn';
@@ -164,15 +174,14 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const reading = await wakePlan.readPlan(clock.now());
     return reading.ok ? reading.plan.entries : reading.error;
   };
-  const games = async (season: string, isManualRefetch = false) =>
-    queue.enqueue(db, { kind: 'season_games', season, isManualRefetch, priority: 2 });
-  const lastSeasonBoxScores = async () =>
-    queue.enqueue(db, {
-      kind: 'season_box_scores',
-      season: '2025-26',
-      isManualRefetch: false,
-      priority: 3,
-    });
+  /** A level of STA-40. */
+  type Level = FetchNeed['priority'];
+  type SeasonKind = 'season_players' | 'season_box_scores';
+  const games = async (season: string, isManualRefetch = false, priority: Level = 2) =>
+    queue.enqueue(db, { kind: 'season_games', season, isManualRefetch, priority });
+  const seasonUnit = async (kind: SeasonKind, season: string, priority: Level) =>
+    queue.enqueue(db, { kind, season, isManualRefetch: false, priority });
+  const lastSeasonBoxScores = async () => seasonUnit('season_box_scores', '2025-26', 3);
   const records = async () =>
     queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 3 });
   const versions = async () =>
@@ -246,12 +255,7 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await games('2025-26');
     await lastSeasonBoxScores();
     // Read before the box scores, which would read the directory again first.
-    await queue.enqueue(db, {
-      kind: 'season_players',
-      season: '2025-26',
-      isManualRefetch: false,
-      priority: 2,
-    });
+    await seasonUnit('season_players', '2025-26', 2);
     await records();
     await run();
     const again = calls
@@ -494,15 +498,16 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
   /**
    * Sets the day's quota of the source at 25 requests, of which levels 3 to 5 may use 22.5 (STA-39),
-   * then uses 21: a level-2 unit takes one more, and the one request of a level-3 unit would then
-   * go over the 22.5, while a unit estimated at no request would still be read.
+   * then uses 22, so that only the reserve remains (CA-STA-13): a level-1 unit and a level-2 unit
+   * can each be read through it alone, while the one request of a level-3 unit would go over the
+   * 22.5. The level-3 unit is always queued, the level-1 and level-2 units only when asked.
    */
-  const hasUsedAllButTheReserve = async () => {
+  const hasUsedAllButTheReserve = async (hasReservedLevels: boolean) => {
     const entered = await db.transaction(async (tx) =>
       setParam(tx, { key: 'quotas.statsSource.requestsPerDay', value: 25, expectedVersion: 0 }),
     );
     const call = { deadline: FAR, signal: new AbortController().signal };
-    for (let used = 0; used < 21; used += 1) {
+    for (let used = 0; used < USED_BEFORE_THE_RESERVE; used += 1) {
       await withQuota(
         db,
         { service: 'statsSource', estimate: { requests: 1 }, priority: false },
@@ -510,13 +515,12 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       );
     }
     // Level 3, the first one past the reserve.
-    await queue.enqueue(db, {
-      kind: 'season_players',
-      season: '2024-25',
-      isManualRefetch: false,
-      priority: 3,
-    });
-    await games('2026-27');
+    await seasonUnit('season_players', '2024-25', 3);
+    if (hasReservedLevels) {
+      // Level 1, read through the reserve before the level-2 schedule.
+      await games('2025-26', false, 1);
+      await games('2026-27');
+    }
     await wakePlan.writePlan(PLAN);
     return entered.ok;
   };
@@ -537,29 +541,30 @@ describe('the reads of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   };
 
   it('[STA-39] [CA-STA-13] keeps the reserve of the quota for levels 1 and 2, a unit of another level deferred to its renewal', async () => {
-    const isEntered = await hasUsedAllButTheReserve();
+    const isEntered = await hasUsedAllButTheReserve(true);
 
-    await expect(runOnATickingClock()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    await expect(runOnATickingClock()).resolves.toStrictEqual(ok({ processed: 3, drained: true }));
     expect([
       isEntered,
       ...calls.map(({ operation, request }) => `${operation} ${request.season}`),
-    ]).toStrictEqual([true, 'games 2026-27']);
-    await expect(units()).resolves.toMatchObject([
-      {
-        kind: 'season_players',
-        waitReason: 'quota',
-        nextAttemptAt: new Date(NEXT_UTC_DAY),
-        leaseExpiresAt: null,
-      },
-    ]);
+    ]).toStrictEqual([true, 'games 2025-26', 'games 2026-27']);
+    await expect(units()).resolves.toMatchObject([DEFERRED_FOR_QUOTA]);
     await expect(planEntries()).resolves.toStrictEqual([
       { task: 'purge', dueAt: FAR },
       { task: 'statistics-fetch', dueAt: NEXT_UTC_DAY },
     ]);
   });
 
+  it('[STA-39] counts each read of a unit as one request, a level-3 unit deferred when its request would pass the share of levels 3 to 5', async () => {
+    const isEntered = await hasUsedAllButTheReserve(false);
+
+    await expect(runOnATickingClock()).resolves.toStrictEqual(ok({ processed: 1, drained: true }));
+    expect([isEntered, ...calls]).toStrictEqual([true]);
+    await expect(units()).resolves.toMatchObject([DEFERRED_FOR_QUOTA]);
+  });
+
   it('[STA-39] [CA-STA-13] reads a unit deferred for quota once the quota renews, never losing it', async () => {
-    await hasUsedAllButTheReserve();
+    await hasUsedAllButTheReserve(true);
     await runOnATickingClock();
     clock.advance(NEXT_UTC_DAY - clock.now() + MINUTE);
 
