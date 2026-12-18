@@ -14,13 +14,22 @@ export type {
   NewBacktestRequestTypeRow,
 } from './types';
 
-// request.ts, with request-write.ts beside it for the size limits: createRequest, cancel,
-// cancelRequestToDo
+// request.ts, with request-write.ts beside it for the size limits: createRequest, OpenRequest
 export { createRequest } from './request';
 export type { CreateRequestRefusal, ProfiledRequestKind } from './request';
 export type { OpenRequest } from './request-write';
 
-// edit.ts: update, reduce, reductionOptions
+// edit.ts: update, reduce, reductionOptions, cancel, cancelRequestToDo
+export { cancel, cancelRequestToDo, reduce, reductionOptions, update } from './edit';
+export type {
+  EditRefusal,
+  ReasonRefusal,
+  ReductionOption,
+  RequestCancel,
+  RequestEdit,
+  RequestReduction,
+  SavedEdit,
+} from './edit';
 
 // prompt.ts: recordPromptCopied, hideInProgressBanner, outdatedPrompts
 export { hideInProgressBanner, recordPromptCopied } from './prompt';

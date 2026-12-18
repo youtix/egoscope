@@ -17,5 +17,12 @@ export const backtestsSentences = {
   careerNotStarted:
     "The player's first NBA game comes after today, so there is nothing to research yet.",
 
+  // Why an update or a reduction of a request changed nothing: it would leave no type to
+  // research (CL-BKT-08, CL-BKT-09)
+  updateLeavesNoType:
+    'This update would leave no type to research. Validate a research type or cancel the request.',
+  reductionLeavesNoType:
+    'This reduction would leave no type to research. Choose a later season or keep at least one type.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
