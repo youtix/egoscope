@@ -168,7 +168,7 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const dropped = await proposal(quiet.id);
     await db
       .update(eventTypes)
-      .set({ status: 'rejected' })
+      .set({ status: 'rejected', rejectionReason: 'out_of_scope' })
       .where(eq(eventTypes.id, dropped.typeId));
 
     const composed = await composeAt(quiet.id);

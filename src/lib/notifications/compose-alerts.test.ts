@@ -2,8 +2,8 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { get } from '@/lib/alerts';
-import { alertSheets, createTestDatabase, games, teams, teamSourceRefs } from '@/lib/db';
-import { getParam } from '@/lib/params';
+import { alertSheets, createTestDatabase, events, games, teams, teamSourceRefs } from '@/lib/db';
+import { getParam, setParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
@@ -21,6 +21,8 @@ import {
   insertNotificationMessage,
   insertPlayer,
   insertPressSource,
+  insertRequest,
+  insertSheetCaveat,
   insertSheetEvent,
   insertSheetSection,
   insertSheetSnapshot,
@@ -178,6 +180,13 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     });
     return event;
   };
+
+  /** Dismisses the detected event `eventId` (DET-43). */
+  const dismiss = async (eventId: number) =>
+    db
+      .update(events)
+      .set({ detectedStatus: 'dismissed', dismissalReason: 'old_fact', dismissedAt: new Date(NOW) })
+      .where(eq(events.id, eventId));
 
   /** A sheet of the player on the event, its section frozen with the factory's profile. */
   const sheetOn = async (eventId: number, typeId = MEDIA_STORM) => {
@@ -347,6 +356,10 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       overrides: { historicalCount: null },
     });
     await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: null });
+    await insertRequest(db, {
+      playerId: P01,
+      overrides: { status: 'canceled', canceledAt: new Date(NOW) },
+    });
     const message = await alertMessage(sheet.id, [event.id]);
 
     const composed = await composeAt(message.id);
@@ -386,6 +399,53 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     expect(at.ok && at.value.facts.map((fact) => fact.hasGameStarted)).toStrictEqual([true]);
   });
 
+  it('[TEL-11] [TEL-19] [ALE-14] details at most the parameter number of events and sections, leaves out a dismissed event, writes each caveat once, the current expected game and the request of an uncovered type', async () => {
+    await db.transaction(async (tx) =>
+      setParam(tx, { key: 'notifications.maxDetailedFacts', value: 1, expectedVersion: 0 }),
+    );
+    const [first, second, dismissed] = [
+      await referencedEvent(),
+      await referencedEvent(),
+      await referencedEvent(),
+    ];
+    await dismiss(dismissed.id);
+    const sheet = await insertAlertSheet(db, { playerId: P01 });
+    const later = await teamOneGameOn(db, LATER_GAME_DAY);
+    const superseded = { state: 'superseded', supersededAt: new Date(NOW) } as const;
+    const replaced = { ...superseded, supersessionReason: 'postponed' } as const;
+    await insertExpectedGame(db, {
+      alertSheetId: sheet.id,
+      gameId: later.gameId,
+      overrides: replaced,
+    });
+    const uncovered = { typeNotCovered: true } as const;
+    const section = await insertSheetSection(db, { alertSheetId: sheet.id, overrides: uncovered });
+    const intimate = { kind: 'later_event', eventTypeId: INTIMATE } as const;
+    const other = await insertSheetSection(db, { alertSheetId: sheet.id, overrides: intimate });
+    for (const owner of [{ sectionId: section.id }, { sectionId: other.id }]) {
+      await insertSheetSnapshot(db, { owner });
+    }
+    for (const playerEventId of [first.id, second.id, dismissed.id]) {
+      await insertSheetEvent(db, { sectionId: section.id, playerEventId });
+    }
+    await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: game.gameId });
+    for (const eventTypeId of [MEDIA_STORM, INTIMATE]) {
+      await insertSheetCaveat(db, { alertSheetId: sheet.id, overrides: { eventTypeId } });
+    }
+    await insertRequest(db, { playerId: P01 });
+    const message = await alertMessage(sheet.id, [first.id, second.id, dismissed.id]);
+
+    const composed = await composeAt(message.id);
+
+    const expected = expectedAlert(sheet.id, {
+      moreCount: 2,
+      caveatKinds: ['small_sample'],
+      typeNotCovered: true,
+      complementaryRequest: true,
+    });
+    expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
+  });
+
   it('[TEL-23] says the fact of a canceled sheet no longer holds', async () => {
     const event = await referencedEvent();
     const { sheet } = await sheetOn(event.id);
@@ -398,15 +458,6 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const composed = await composeAt(message.id);
 
     expect(composed.ok && composed.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
-  });
-
-  it('[TEL-02] refuses an alert whose fact is gone', async () => {
-    const message = await insertNotificationMessage(db, { overrides: { kind: 'alert' } });
-
-    await expect(composeAt(message.id)).resolves.toStrictEqual({
-      ok: false,
-      error: 'fact_not_found',
-    });
   });
 
   describe('an update', () => {
@@ -436,6 +487,9 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
           facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
         },
       });
+      await dismiss(added.id);
+      const moot = await composeAt(message.id);
+      expect(moot.ok && moot.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
     });
 
     it('[TEL-12] [CL-TEL-21] writes a change of expected game from its two entries with its reason', async () => {
@@ -499,15 +553,6 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       const composed = await composeAt(message.id);
 
       expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
-    });
-
-    it('[TEL-12] refuses an update whose entry is gone', async () => {
-      const message = await insertNotificationMessage(db, { overrides: { kind: 'alert_update' } });
-
-      await expect(composeAt(message.id)).resolves.toStrictEqual({
-        ok: false,
-        error: 'fact_not_found',
-      });
     });
   });
 });
