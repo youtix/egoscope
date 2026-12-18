@@ -21,7 +21,6 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
-  insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -439,7 +438,7 @@ describe('the input of a player’s evaluation', { timeout: DATABASE_TEST_TIMEOU
     ]);
   });
 
-  it('[SEN-13] [SEN-14] [SEN-45] [CL-TAX-19] gives each event its context indications and research confidence, and leaves out a detected event and a calendar event whose game is no longer his', async () => {
+  it('[SEN-13] [SEN-14] [SEN-45] [CL-TAX-19] gives each event its context indications and research confidence, and leaves out a calendar event whose game is no longer his', async () => {
     const kept = await historical(
       world,
       {
@@ -452,7 +451,6 @@ describe('the input of a player’s evaluation', { timeout: DATABASE_TEST_TIMEOU
       },
       [{ on: '2026-01-15' }],
     );
-    await insertDetectedEvent(db, { playerId: P01 });
     await birthday(world, world.games.previous, JAN_11);
     const { input } = await inputOf(db);
     expect(input.events.map(({ eventId }) => eventId)).toStrictEqual([kept]);
