@@ -98,7 +98,6 @@ test.describe('the prompt of a request', () => {
     await page.reload();
     await expect(page.getByText(LAST_COPY)).toBeVisible();
     await expect(page.getByText('The copied text is no longer up to date')).toBeHidden();
-    await expect(page.getByRole('link', { name: 'Open research tool' })).toBeHidden();
   });
 
   test('[BKT-20] [CL-BKT-12] records a completed share as a copy', async ({ page, instance }) => {

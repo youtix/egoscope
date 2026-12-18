@@ -85,6 +85,17 @@ async function sheetIsClosed(): Promise<void> {
   throw new DOMException('Closed', 'AbortError');
 }
 
+/** The page keeps the phone as it is: no share sheet. */
+function doNothing(): void {
+  // Nothing to install.
+}
+
+/** A share sheet that fails as a browser's does when it cannot open: it is not a close. */
+async function sheetFails(): Promise<void> {
+  await Promise.resolve();
+  throw new DOMException('Not allowed', 'NotAllowedError');
+}
+
 describe('PromptBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.mocked(recordPromptCopiedAction).mockResolvedValue(SUCCEEDED);
@@ -232,6 +243,35 @@ describe('PromptBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   });
+
+  it.each([
+    ['Copy prompt', 'no share sheet', doNothing],
+    ['Share', 'no share sheet', doNothing],
+    ['Share', 'a share sheet that fails', () => installShareSheet(sheetFails)],
+  ])(
+    '[IHM-39] [CL-BKT-12] when the phone refuses the clipboard (%s, %s), selects the whole prompt, says so and records nothing',
+    async (button, _sheet, prepare) => {
+      const user = userEvent.setup();
+      prepare();
+      vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(
+        new DOMException('Refused', 'NotAllowedError'),
+      );
+      const { request } = await servedRequest();
+      await shown(request.id);
+      globalThis.getSelection()?.removeAllRanges();
+
+      await user.click(screen.getByRole('button', { name: button }));
+
+      expect(
+        await screen.findByText(
+          'Your phone did not allow copying. The text is selected: press and hold it, then choose Copy.',
+        ),
+      ).toBeVisible();
+      expect(globalThis.getSelection()?.toString()).toBe(PROMPT);
+      expect(screen.queryByText('Prompt copied')).not.toBeInTheDocument();
+      expect(recordPromptCopiedAction).not.toHaveBeenCalled();
+    },
+  );
 
   it('[IHM-27] [BKT-20] shows when the prompt was last copied, in the owner’s zone', async () => {
     // 23:30 UTC on 19 November: already Friday 20 November, 00:30, in Paris.
