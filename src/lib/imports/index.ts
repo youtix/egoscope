@@ -33,6 +33,8 @@ export type {
 export { deleteHistorical } from './historical-delete';
 
 // link-checks.ts: processLinkChecks, nextDueAt
+export { nextDueAt, processLinkChecks } from './link-checks';
+export type { LinkCheckProgress, LinkCheckRun } from './link-checks';
 
 // queries.ts: history, remainingRefusals, eventTrace
 export { eventTrace, history, remainingRefusals, remainingRefusalSum } from './queries';
