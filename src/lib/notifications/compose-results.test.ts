@@ -14,6 +14,7 @@ import { getParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
+  insertBoxScores,
   insertDetectedTrackedCase,
   insertEventType,
   insertLeagueSeason,
@@ -221,6 +222,7 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
       .where(eq(teamSourceRefs.sourceTeamRef, '1'));
     teamOneId = teamOne?.id ?? 0;
     await insertPlayer(db, { overrides: { currentTeamId: teamOneId } });
+    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     zone = await getParam(db, 'display.timeZone');
   }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -337,7 +339,10 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
         definition: null,
         articles: 0,
       });
-      await db.update(eventTypes).set({ status: 'rejected' }).where(eq(eventTypes.id, PROPOSED));
+      await db
+        .update(eventTypes)
+        .set({ status: 'rejected', rejectionReason: 'out_of_scope' })
+        .where(eq(eventTypes.id, PROPOSED));
 
       const composed = await composeNow(db, message.id);
 

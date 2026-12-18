@@ -135,6 +135,19 @@ describe('the composition of a message', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     );
   });
 
+  it('[TEL-02] [TEL-12] refuses an alert or an update whose fact is gone', async () => {
+    const alert = await insertNotificationMessage(db, { overrides: { kind: 'alert' } });
+    const update = await insertNotificationMessage(db, { overrides: { kind: 'alert_update' } });
+    const { composeMessage } = await load();
+
+    for (const message of [alert, update]) {
+      await expect(composeMessage(db, message.id, NOW)).resolves.toStrictEqual({
+        ok: false,
+        error: 'fact_not_found',
+      });
+    }
+  });
+
   it('[TEL-02] reads nothing but the message: the composition writes no row', async () => {
     const message = await insertNotificationMessage(db);
     const before = await db.select().from(notificationMessages);
