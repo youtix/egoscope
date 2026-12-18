@@ -260,6 +260,17 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
+  it('[CL-IHM-18] [JOU-20] judges the version of a reactivation before the maximum of active players, writing nothing', async () => {
+    await followFullList();
+    await follow(ARDEN, 'paused', 3);
+
+    expect(await run(reactivate, ARDEN, { expectedVersion: 2 })).toMatchObject(
+      current(ARDEN, 'paused', 3),
+    );
+    expect(await stateOf(ARDEN)).toStrictEqual({ status: 'paused', rowVersion: 3 });
+    expect(await journal()).toStrictEqual([]);
+  });
+
   it('[JOU-20] [JOU-05] counts the active players only once it holds the lock that additions take', async () => {
     await followFullList();
     await follow(ARDEN, 'paused');
