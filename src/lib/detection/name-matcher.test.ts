@@ -29,6 +29,9 @@ const AMBIGUOUS_AND_PLAIN = player(A, [ambiguous('Élio'), plain('Elio')]);
 // One ambiguous name in two spellings that differ only by their periods, or their apostrophe.
 const INITIALS_TWICE = player(A, [ambiguous('T.J.'), ambiguous('TJ')]);
 const ELISION_TWICE = player(A, [ambiguous("D'Arcy"), ambiguous('DArcy')]);
+// One ambiguous name in two spellings that differ only by a space.
+const HYPHEN_OR_SPACE = player(A, [ambiguous('Jean-Luc'), ambiguous('Jean Luc')]);
+const INITIALS_SPACED = player(A, [ambiguous('T.J.'), ambiguous('T. J.')]);
 const ACCENTED_TEAM = player(A, [ambiguous('Ash')], 'Hérons');
 const SHARED = [
   player(A, [plain('Dario Castell'), plain('Dario')], 'Comets'),
@@ -133,9 +136,28 @@ describe('matchNames', () => {
       ...inTitles(['DArcy Pell scores', 'Darcy Pellman'], [player(A, [plain('D’Arcy Pell')])]),
       ...inTitles(["D'Arcy Pell scores", 'D‘Arcy Pell scores'], [player(A, [plain('DArcy Pell')])]),
       ...inTitles(['JeanLuc Pell', 'Jean Luc Pell'], [player(A, [plain('Jean-Luc Pell')])]),
+      // Found by its periods and hyphens deleted alone: its apostrophe and a possessive stay.
+      ...inTitles(["D'ArcyPell's return"], [player(A, [plain("D'Arcy-Pell")])]),
+      // A soft hyphen, which a feed may carry inside a word.
+      ...inTitles(['Var\u{AD}ga scores'], [player(A, [plain('Varga')])]),
     ];
 
-    expect(found).toStrictEqual([[A], [], [A], [], [A], [A], [A], [], [A], [A], [A], [A]]);
+    expect(found).toStrictEqual([
+      [A],
+      [],
+      [A],
+      [],
+      [A],
+      [A],
+      [A],
+      [],
+      [A],
+      [A],
+      [A],
+      [A],
+      [A],
+      [A],
+    ]);
   });
 
   it('[DET-03] writes plain the letters that keep their mark once decomposed', () => {
@@ -239,7 +261,13 @@ describe('matchNames', () => {
       'Dario scores 30 as the Comets beat the Otters',
     ];
 
+    const spelledApart = [
+      player(A, [ambiguous('Jean-Luc')], 'Comets'),
+      player(B, [plain('Jean Luc')], 'Otters'),
+    ];
+
     expect(inTitles(titles, SHARED)).toStrictEqual([[A, B], [A], [B], [A, B]]);
+    expect(inTitles(['Jean-Luc and the Comets'], spelledApart)).toStrictEqual([[A]]);
   });
 
   it('[DET-04] [DET-05] gives a shared ambiguous variant only to the holders a clue names, and keeps an article in doubt', () => {
@@ -251,9 +279,11 @@ describe('matchNames', () => {
       ...inTitles(['Elio is back'], [AMBIGUOUS_AND_PLAIN]),
       ...inTitles(['TJ is back', 'T.J. is back'], [INITIALS_TWICE]),
       ...inTitles(['DArcy is back', 'D’Arcy is back'], [ELISION_TWICE]),
+      ...inTitles(['Jean-Luc is back', 'Jean Luc is back'], [HYPHEN_OR_SPACE]),
+      ...inTitles(['T.J. is back', 'T. J. is back'], [INITIALS_SPACED]),
     ];
 
-    expect(found).toStrictEqual([[B], [A], [], [A], [A], [], [], [], []]);
+    expect(found).toStrictEqual([[B], [A], [], [A], [A], [], [], [], [], [], [], [], []]);
   });
 
   it('[DET-04] gives the recognized players in the order they are searched', () => {
