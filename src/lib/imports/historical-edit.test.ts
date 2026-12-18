@@ -431,6 +431,23 @@ describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       });
       await expectUnchanged(historical);
     });
+
+    it('[CL-IHM-18] [IMP-32] judges a detected event before its version, and the version before a correction that changes nothing', async () => {
+      const detected = await insertDetectedEvent(db, { playerId });
+      const stale = { ...historical, rowVersion: historical.rowVersion + 1 };
+
+      expect([
+        await correct(
+          { ...detected, rowVersion: detected.rowVersion + 1 },
+          { injuryReturn: 'yes' },
+        ),
+        await correct(stale, { description: ` ${historical.description}` }),
+      ]).toMatchObject([
+        { ok: false, error: { kind: 'detected_event' } },
+        { ok: false, error: { kind: 'changed_elsewhere', current: historical } },
+      ]);
+      await expectUnchanged(historical);
+    });
   });
 
   describe('of a calendar-derived event', () => {
@@ -507,6 +524,18 @@ describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
           error: { kind: 'not_correctable', fields },
         })),
       );
+      await expectUnchanged(calendar);
+    });
+
+    it('[CL-IHM-18] [IMP-32] [CL-IHM-21] judges the version of a calendar-derived event before the fields it may not change', async () => {
+      const stale = { ...calendar, rowVersion: calendar.rowVersion + 1 };
+
+      await expect(
+        correct(stale, { playerId, description: 'Another description.', gameStakes: 'high' }),
+      ).resolves.toStrictEqual({
+        ok: false,
+        error: { kind: 'changed_elsewhere', current: calendar },
+      });
       await expectUnchanged(calendar);
     });
   });

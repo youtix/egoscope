@@ -71,19 +71,23 @@ async function checkedReason(
     : ok({ deletionReason: reason, deletionDetail: detail });
 }
 
-/** The refusal of a deletion of `event`, changed since the page showed it or not historical, if any. */
+/**
+ * The refusal of a deletion of `event`, if any, in the order of CL-IHM-18: not historical,
+ * then changed since the page showed it.
+ */
 function stateRefusal(event: EventRow, expectedVersion: number): DeletionRefusal | null {
-  if (event.rowVersion !== expectedVersion) {
-    return changedElsewhere(event);
+  if (event.origin !== 'historical') {
+    return { kind: 'not_historical' };
   }
-  return event.origin === 'historical' ? null : { kind: 'not_historical' };
+  return event.rowVersion === expectedVersion ? null : changedElsewhere(event);
 }
 
 /**
  * Deletes the historical event `eventId` by the owner's hand, in the caller's transaction
- * `tx`, for a reason of the IMP-33 list, `other` with its short precision: refused for
- * another reason, an `other` without precision, an event of another origin, or a version
- * other than the one the page showed (CL-IHM-18). Keeps the deletion trace, the tally exit
+ * `tx`, for a reason of the IMP-33 list, `other` with its short precision: refused, in this
+ * order, for an event gone (CL-IHM-19), an event of another origin, a version other than the
+ * one the page showed (CL-IHM-18), then another reason or an `other` without precision.
+ * Keeps the deletion trace, the tally exit
  * `deleted` with the deletion date, the reason, the type and the event's public date,
  * then removes the event with its sources, warnings and corrections (IMP-33, SEN-33,
  * DSN-10, sensitive-data.md section 2.1). Gives the player, type and case of the removed
@@ -94,10 +98,6 @@ export async function deleteHistorical(
   eventId: number,
   deletion: HistoricalDeletion,
 ): Promise<Result<ErasedEvent, DeletionRefusal>> {
-  const reason = await checkedReason(tx, deletion);
-  if (!reason.ok) {
-    return reason;
-  }
   const [event] = await tx.select().from(events).where(eq(events.id, eventId)).for('update');
   if (event === undefined) {
     return err(NO_LONGER_EXISTS);
@@ -105,6 +105,10 @@ export async function deleteHistorical(
   const refusal = stateRefusal(event, deletion.expectedVersion);
   if (refusal !== null) {
     return err(refusal);
+  }
+  const reason = await checkedReason(tx, deletion);
+  if (!reason.ok) {
+    return reason;
   }
   await tx.insert(tallyExits).values({
     playerId: event.playerId,

@@ -28,16 +28,17 @@ export type DeleteRowsRefusal = NotWithdrawn | StaleRefusal;
  * transaction `tx`, whose cascades remove his variants, status and team histories, mappings
  * and candidates and the other rows that hang on him (JOU-24, CL-JOU-06): the last step of
  * `withdrawal.deletePlayerData`, which erases every event of his first; while one remains,
- * its restrict key makes the delete fail. Refused for an active or paused player, with the
- * invitation to withdraw him first (CA-JOU-15), and when the screen showed an older version
- * (CL-IHM-18). The deletion's journal entry is the caller's, without his name.
+ * its restrict key makes the delete fail. Refused, in this order, for a player gone
+ * (CL-IHM-19), for an active or paused player, with the invitation to withdraw him first
+ * (CA-JOU-15), and when the screen showed an older version (CL-IHM-18). The deletion's
+ * journal entry is the caller's, without his name.
  */
 export async function deleteRows(
   tx: Transaction,
   playerId: string,
   expectedVersion: number,
 ): Promise<Result<undefined, DeleteRowsRefusal>> {
-  // One statement decides and deletes; a refusal then reads why, his version first.
+  // One statement decides and deletes; a refusal then reads why: gone, his status, his version.
   const deleted = await tx
     .delete(followedPlayers)
     .where(
@@ -53,8 +54,8 @@ export async function deleteRows(
   }
   const player = await get(tx, playerId);
   return err(
-    player?.rowVersion === expectedVersion
-      ? { kind: 'not_withdrawn', status: player.status, wayOut: 'withdraw_player' }
-      : staleRefusal(player),
+    player === null || player.status === 'withdrawn'
+      ? staleRefusal(player)
+      : { kind: 'not_withdrawn', status: player.status, wayOut: 'withdraw_player' },
   );
 }
