@@ -1,6 +1,7 @@
 import { err, ok } from '@/lib/result';
 
 import { ownProfiledPlayer } from './instances/own-profiled-player';
+import { ownRequestToEdit } from './instances/own-request-to-edit';
 import { loadReferenceData, scenarios, underSeedLock } from './scenarios';
 
 import type { InstanceKey, InstanceScenario, JsonValue } from './instance-scenario';
@@ -17,7 +18,10 @@ import type { Result } from '@/lib/result';
 export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>> = new Map<
   string,
   InstanceScenario<JsonValue>
->([['own-profiled-player', ownProfiledPlayer]]);
+>([
+  ['own-profiled-player', ownProfiledPlayer],
+  ['own-request-to-edit', ownRequestToEdit],
+]);
 
 /** What `/api/test/seed` asks: the scenarios to apply, and the key of the test's instance. */
 export type SeedRequest = Readonly<{

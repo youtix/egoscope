@@ -1,26 +1,38 @@
+import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+
 import { guardScreen, paths } from '@/lib/navigation';
-import { PageHeader } from '@/lib/ui';
+import { PageHeader, Skeleton } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
+
+import { RequestBlock, requestZoneStatement } from './request-block';
+import { requestIdOf } from './request-id';
 
 import type { ReactNode } from 'react';
 
 /**
- * The placeholder of a screen of module map section 3.3, until its task replaces it:
- * /backtests/[requestId].
+ * A backtest request, /backtests/[requestId] (module map section 3.3, IHM-27): the
+ * statement of the zone its times are written in (CL-IHM-04), then its blocks. An address
+ * that names no request is a missing page before any read (CL-IHM-19).
  */
 export default async function RequestPage({
   params,
 }: Readonly<PageProps<'/backtests/[requestId]'>>): Promise<ReactNode> {
   const { requestId } = await params;
-  await guardScreen(paths.request(Number(requestId)));
+  const id = requestIdOf(requestId);
+  if (id === null) {
+    notFound();
+  }
+  await guardScreen(paths.request(id));
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title={sentence('interface.request')}
-        // --- Slot: the statement of the zone in use, "Times in Paris time" (CL-IHM-04),
-        // a description that this page's area writes
+        description={await requestZoneStatement()}
       />
-      {/* --- Slot: request-block.tsx, which the backtest-import area adds --- */}
+      <Suspense fallback={<Skeleton label={sentence('interface.loadingScreen')} />}>
+        <RequestBlock requestId={id} />
+      </Suspense>
 
       {/* --- Slot: prompt-block.tsx, which the backtest-import area adds --- */}
 

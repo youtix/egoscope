@@ -24,5 +24,65 @@ export const backtestsSentences = {
   reductionLeavesNoType:
     'This reduction would leave no type to research. Choose a later season or keep at least one type.',
 
+  // The request block of a request's page: its facts, its requested types with their
+  // periods, the four steps of the research, its remaining refusals and its actions, Update,
+  // Reduce and Cancel request, with their answers (IHM-27, BKT-14, BKT-15, BKT-16, TAX-23,
+  // IMP-24, CL-BKT-24, CL-IHM-18)
+  requestPlayer: 'Player',
+  requestReference: 'Reference',
+  requestTrigger: 'Trigger',
+  requestKind: 'Kind',
+  requestStatus: 'Status',
+  requestDeadline: 'Deadline',
+  requestTimeRemaining: 'Time remaining',
+  requestCanceledOn: 'Canceled on',
+  requestReason: 'Reason',
+  requestNoReason: 'No reason given',
+  requestedTypes: 'Requested types',
+  requestPeriod: 'From {start} to {end}',
+  requestPeriodFromFirstGame: 'From his first NBA game to {end}',
+  requestOutdatedSheet: 'Prompt uses an earlier sheet version',
+  requestEarlierSheetVersion:
+    'This prompt uses an earlier version of a type sheet. Update the request before copying it.',
+  requestHowTo: 'How to run the research',
+  requestHowToCopy: 'Copy the prompt.',
+  requestHowToResearch: 'Paste it into the research AI and start a deep research.',
+  requestHowToCopyAnswer: 'Copy the whole answer.',
+  requestHowToPaste: 'Come back to this request and paste it with Paste result.',
+  requestRefusedEvent: 'Event {n} ({type}, {date})',
+  requestNotProvided: 'not provided',
+  pasteResult: 'Paste result',
+  requestUpdate: 'Update',
+  requestUpdateHint:
+    'Adds the research types validated since its creation, ends every period today and produces the prompt again.',
+  requestReduce: 'Reduce',
+  requestReduceTypes: 'Types to take out of the prompt',
+  requestReduceSeason: 'End the periods with a season',
+  requestKeepEnds: 'Keep the current ends',
+  requestSeasonEnd: '{season}, ending {date}',
+  requestReduceNothingChosen: 'Choose a type to take out or a season to end with first.',
+  requestCancel: 'Cancel request',
+  requestCancelReasonHint: 'Optional. Say why in your own words, without quoting anyone.',
+  requestCancelTitle: 'Cancel this request?',
+  requestCancelDescription:
+    'The request stays in the history as canceled, and you can then create a new one for this player.',
+  requestCancelConfirm: 'Cancel the request',
+  requestKeep: 'Keep the request',
+  requestUpdated: 'Request updated. Its prompt was produced again under the same reference.',
+  requestReduced: 'Request reduced. Its prompt was produced again under the same reference.',
+  requestCanceled: 'Request canceled.',
+  requestNotUpdated: 'Request not updated',
+  requestNotReduced: 'Request not reduced',
+  requestNotCanceled: 'Request not canceled',
+  requestGone: 'This request no longer exists: open the to-do list to find the requests left.',
+  requestNotToDo:
+    'This request was imported or canceled meanwhile, so it can no longer change: reload the screen to see it.',
+  requestSeasonNotOffered:
+    'This season is no longer offered for this request: choose another one or keep the current ends.',
+  requestReasonTooLong:
+    'The reason has {length} characters, more than the maximum of {max}: shorten it.',
+  requestReasonQuotationMark: 'The reason contains a quotation mark ({character}): remove it.',
+  requestNotSaved: 'The request could not be saved right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
