@@ -355,6 +355,16 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
 - **Why:** a spelling variant serves the detection in press texts, where a first name alone can designate the player; in a directory of every NBA player over the covered seasons, it designates hundreds of them. Folding and one edit catch accents and typing slips without matching another player's whole name.
 - **Owner review:** yes — the candidate search leaves out a one-word spelling variant of a several-word name, and counts a name as close when each word of the searched name is answered by one of its words, one that starts with it or, from 4 letters, is one letter away from it; the owner can still add the candidate's exact spelling as a variant.
 
+## CL-STA-33 — Refetching one game
+
+- **Affects:** STA-44, STA-34, STA-40
+- **Problem:** STA-44 lets the owner force the fetch of one game, one season or a player's whole history, without saying among which games the owner picks the one.
+- **Ruling:**
+  - The refetch offers the whole history, one season, or one game chosen among the games of the season that the games block shows; a game of an earlier season is refetched with its whole season.
+  - Not in the code on `main`: SS-screen-games-block (issue #210) builds it.
+- **Why:** the games block lists the games of one season, so the owner picks the game where he sees it, and the refetch of a season covers a game of another.
+- **Owner review:** yes — should the owner pick the one game to refetch among the games of the season that the block shows, rather than among every game of the career?
+
 ## Passed to the glossary
 
 - Game statuses « prévu », « en cours », « terminé », « reporté », « annulé »; phases « saison régulière », « tournoi de qualification », « phases finales », and the baseline phase "postseason".
