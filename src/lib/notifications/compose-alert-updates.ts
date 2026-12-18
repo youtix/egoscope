@@ -76,10 +76,7 @@ async function changeOf(
   // an added event, the only other entry that sends a message, named only when the
   // message's rows hold it (notifications domain model §1.5)
   const eventId = present(update.playerEventId, 'added event');
-  const named = await designations(
-    context.db,
-    context.eventIds.filter((id) => id === eventId),
-  );
+  const named = await designations(context.db, [eventId]);
   return { kind: 'new_event', event: present(named.get(eventId), 'added event') };
 }
 

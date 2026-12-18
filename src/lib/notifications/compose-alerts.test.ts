@@ -116,7 +116,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
   };
 
   /** The detected event of the player of type `typeId`, with its reference source. */
-  const referencedEvent = async (typeId = MEDIA_STORM) => {
+  const referencedEvent = async (typeId = MEDIA_STORM, isReference = true) => {
     const event = await insertDetectedEvent(db, {
       playerId: P01,
       overrides: {
@@ -149,7 +149,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       articleId: article.id,
       playerEventId: event.id,
       classificationFactId: fact.id,
-      overrides: { isReference: true },
+      overrides: { isReference },
     });
     return event;
   };
@@ -271,12 +271,16 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     ]);
   });
 
-  it('[TEL-02] [TEL-06] names only the events of the message rows, never another event of the sheet', async () => {
+  it('[TEL-02] [TEL-06] names only the events of its own message rows that have a reference source, never another event of the sheet', async () => {
     const named = await referencedEvent();
     const { sheet, section } = await sheetOn(named.id);
     const other = await referencedEvent();
-    await insertSheetEvent(db, { sectionId: section.id, playerEventId: other.id });
-    const message = await alertMessage(sheet.id, [named.id]);
+    const unsourced = await referencedEvent(MEDIA_STORM, false);
+    for (const event of [other, unsourced]) {
+      await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
+    }
+    const message = await alertMessage(sheet.id, [named.id, unsourced.id]);
+    await alertMessage(sheet.id, [other.id]);
 
     const composed = await composeAt(message.id);
 
