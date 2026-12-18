@@ -130,10 +130,10 @@ gives no difference.
 
 - Screens are built from `@/lib/ui` (decision record 0029), never from raw `<button>`, `<input>`,
   `<select>`, `<textarea>`, `<dialog>`, `<form>`, `<details>` or `<summary>` elements, which lint
-  refuses outside `src/lib/ui/`, as it refuses there an import of `next/form`
-  (`scripts/eslint-raw-elements.ts`), nor from another component library. A screen's filter form is
-  `FilterForm` of `@/lib/ui`, and its date field `DateInput`. Colors are the tokens of
-  `src/app/globals.css` (`bg-canvas`, `text-ink`, `text-ink-muted`, `bg-accent`…): Tailwind's
+  refuses outside `src/lib/ui/`, as it refuses there an import declaration of `next/form` in a
+  `.tsx` file (`scripts/eslint-raw-elements.ts`), nor from another component library. A screen's
+  filter form is `FilterForm` of `@/lib/ui`, and its date field `DateInput`. Colors are the tokens
+  of `src/app/globals.css` (`bg-canvas`, `text-ink`, `text-ink-muted`, `bg-accent`…): Tailwind's
   palette is removed, and no screen writes a `dark:` variant, since the tokens follow the phone's
   theme. Targets are at least `min-h-touch`; no text is truncated (`truncate`, `line-clamp`) and
   labels wrap (IHM-60, IHM-61).
