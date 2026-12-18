@@ -86,13 +86,10 @@ export function gameText(game: TipOff & Readonly<{ opponentName: string }>, zone
  * day in the owner's zone, with no clock time (COL-20 to COL-22, CL-TEL-03).
  */
 export function designation(event: EventDesignation, zone: string): string {
-  if (event.origin === 'calendar') {
-    return sentence('notifications.fromCalendar', {
-      type: event.typeName,
-      game: gameText(event.game, zone),
-    });
-  }
   const type = event.typeName ?? sentence('notifications.sensitiveEvent');
+  if (event.origin === 'calendar') {
+    return sentence('notifications.fromCalendar', { type, game: gameText(event.game, zone) });
+  }
   const { outletName, publishedAt, precision } = event.source;
   if (precision === 'none') {
     return sentence('notifications.reportedUndated', { type, outlet: outletName });
