@@ -38,6 +38,17 @@ export function instanceKey({
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
+  'own-backtest-block': z.strictObject({
+    withoutBacktest: z.strictObject({
+      id: z.uuid(),
+      name: z.string(),
+      status: z.literal('paused'),
+    }),
+    profiled: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    request: z.strictObject({ id: z.int(), reference: z.string() }),
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    firstUncoveredOn: z.iso.date(),
+  }),
   'own-bereavement-request-to-do': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({
