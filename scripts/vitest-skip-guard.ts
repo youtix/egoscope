@@ -13,7 +13,10 @@
  * each mutant run. A path, `related`, `--changed`, `--project` or `--shard` chooses
  * whole files and narrows nothing. A failed or interrupted run already fails, and
  * marks as skipped the tests that a failed hook, a file that fails to collect, a bail
- * or a cancel left unrun: the guard leaves it as it is.
+ * or a cancel left unrun: the guard leaves it as it is. Vitest's `isPartialRun` also
+ * counts a `.only`, which the guard leaves out on purpose: `allowOnly: false` already
+ * fails such a run, and with `--allowOnly` the guard names the tests that `.only` left
+ * out, which CLAUDE.md bans too.
  *
  * vitest.config.ts names it after the default reporter. Node loads that configuration
  * natively, so this file holds only erasable syntax and imports nothing but types.

@@ -46,7 +46,7 @@
  * paths against every name that a string of the setup gives, a file there or not.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
@@ -93,10 +93,8 @@ const GIT_IGNORED = 0;
 
 const byPath = (left: string, right: string): number => left.localeCompare(right, 'en');
 
-// Through existsSync, which also answers false for a path below a file, such as the
-// `index` candidates of a specifier that names a file.
 const isFile = (root: string, file: string): boolean =>
-  existsSync(path.join(root, file)) && statSync(path.join(root, file)).isFile();
+  statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile() === true;
 
 const isFolder = (root: string, folder: string): boolean =>
   statSync(path.join(root, folder), { throwIfNoEntry: false })?.isDirectory() === true;
@@ -356,7 +354,8 @@ function isBuiltPath(node: ts.Node): boolean {
  * a substitution or a call of `path.join` or `path.resolve` with more than one argument, as
  * `<file>: <source text>`, by file, then in their order in the file. The scan reads the
  * strings of the setup one by one, so it relies on none of these naming a file that the run
- * loads.
+ * loads. Its limits: it sees `join` and `resolve` only on an identifier named `path`, and
+ * no concatenation such as `'a' + 'b'`; the setup holds neither other form.
  */
 export function builtStrings(root: string): readonly string[] {
   return setupCode(root).flatMap((file) => {

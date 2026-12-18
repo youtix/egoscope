@@ -71,8 +71,9 @@ function topValue(pattern: TSESTree.Node): TSESTree.Expression | undefined {
 
 /**
  * Every value that the pattern holding `property` destructures, as written (the callers
- * strip its type wrappers), and whether `property` is a key of that value itself: `it`, a key of it, in
- * `const { skip } = it`, and `it`, not a key of it, in `const { concurrent: { skip } } = it`.
+ * strip its type wrappers), and whether `property` is a key of that value itself: `it`, a
+ * key of it, in `const { skip } = it`, and `it`, not a key of it, in
+ * `const { concurrent: { skip } } = it`.
  * Climbing through the patterns that hold it as the value of a property, it meets the default
  * value of each, which the pattern destructures when the property is missing: `{}` and `it` in
  * `const { concurrent: { skip } = {} } = it`, `skip` a key of `{}` alone, and `it` in a
