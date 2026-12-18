@@ -35,9 +35,16 @@ export function instanceKey({
     .slice(0, KEY_DIGITS);
 }
 
+// A player of a per-caller scenario with his request to do, whose prompt was copied.
+const COPIED_REQUEST = z.strictObject({
+  player: z.strictObject({ id: z.uuid(), name: z.string() }),
+  request: z.strictObject({ id: z.int(), reference: z.string() }),
+});
+
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
+  'own-copied-requests': z.strictObject({ first: COPIED_REQUEST, second: COPIED_REQUEST }),
   'own-bereavement-request-to-do': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({

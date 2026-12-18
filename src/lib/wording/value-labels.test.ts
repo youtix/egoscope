@@ -127,6 +127,28 @@ describe('value labels', () => {
     ).toStrictEqual(['Scoping', 'Exploration', 'Detection']);
   });
 
+  it('[IHM-26] [BKT-01] labels each trigger of a backtest request with its English rendering', () => {
+    expect(
+      (
+        [
+          'manual_action',
+          'detection',
+          'type_validated',
+          'type_reactivated',
+          'type_broadened',
+          'incomplete_import',
+        ] as const
+      ).map((trigger) => valueLabel('BacktestRequestTrigger', trigger)),
+    ).toStrictEqual([
+      'Requested by you',
+      'Detection',
+      'Type validated',
+      'Type reactivated',
+      'Type broadened',
+      'Incomplete import',
+    ]);
+  });
+
   it('[VUE-08] gives every value that glossary section 4.1 shows in each of its sets its UI label, and no other value one', () => {
     expect(setsOutOfStep(VALUE_LABELS, GLOSSARY_TEXT)).toStrictEqual([]);
   });
