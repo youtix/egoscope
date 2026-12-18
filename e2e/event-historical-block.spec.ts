@@ -31,7 +31,8 @@ test.describe('the historical block of the event page', () => {
 
     await expect(page).toHaveURL(`/players/${player.id}`);
     await expect(page.getByRole('heading', { name: 'No event yet' })).toBeVisible();
-    await expect(page.getByText(event.description)).toHaveCount(0);
+    // The router keeps the event page it left, hidden, beside the player's page.
+    await expect(page.getByText(event.description)).toBeHidden();
   });
 
   test('[CA-IMP-20] [IMP-33] refuses the reason Other without a precision, keeping the event and the choice', async ({
