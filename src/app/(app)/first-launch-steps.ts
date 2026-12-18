@@ -21,7 +21,14 @@ export type GuideStepKey =
 
 /** Where a step leads: its screen, or why it cannot be opened yet (CA-IHM-13). */
 export type GuideStepAccess =
-  Readonly<{ kind: 'open'; href: Route }> | Readonly<{ kind: 'inactive'; reason: string }>;
+  Readonly<{ kind: 'open'; href: GuideHref }> | Readonly<{ kind: 'inactive'; reason: string }>;
+
+/** The screens that a step leads to: the fixed ones, and a player, a request or a profile by its identifier. */
+export type GuideHref =
+  | Route
+  | Route<`/players/${string}`>
+  | Route<`/backtests/${string}`>
+  | Route<`/players/${string}/profiles/${string}`>;
 
 /**
  * One step of the guide as Home shows it: its words, whether the stored data say it is
@@ -34,7 +41,7 @@ export type GuideStep = Readonly<{
   access: GuideStepAccess;
 }>;
 
-const open = (href: Route): GuideStepAccess => ({ kind: 'open', href });
+const open = (href: GuideHref): GuideStepAccess => ({ kind: 'open', href });
 const inactive = (reason: string): GuideStepAccess => ({ kind: 'inactive', reason });
 
 /** The identifier of the player who was followed first and is not withdrawn, if any. */
@@ -80,7 +87,7 @@ async function requestsOfGuide(db: Database) {
 }
 
 /** The screen of the first profile of a player who is not withdrawn, if any profile exists. */
-async function firstProfile(db: Database): Promise<Route | undefined> {
+async function firstProfile(db: Database): Promise<GuideHref | undefined> {
   const [profile] = await db
     .select({ playerId: sensitivityProfiles.playerId, typeId: sensitivityProfiles.eventTypeId })
     .from(sensitivityProfiles)

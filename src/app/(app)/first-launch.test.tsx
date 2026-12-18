@@ -35,13 +35,14 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const FIRST_PLAYER = leaguePlayerId('p01');
 const COPIED_AT = new Date(Date.UTC(2026, 10, 3, 9));
 const NEVER_SAVED = 0;
+const PROFILE_STEP = 'Look at the first profile';
 const STEP_LABELS = [
   'Install the app on your phone (optional)',
   'Validate at least one event type',
   'Add at least one player',
   'Request a backtest and copy the prompt',
   'Paste and save the result',
-  'Look at the first profile',
+  PROFILE_STEP,
 ];
 
 /** A database of the test's own, which the block reaches through `getDb()`. */
@@ -122,7 +123,7 @@ describe('FirstLaunch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       screen.getAllByRole('listitem').map((step) => step.textContent.startsWith('Done')),
     ).toStrictEqual([false, true, true, true, false, false]);
-    expect(screen.getByRole('button', { name: STEP_LABELS[5] })).toBeDisabled();
+    expect(screen.getByRole('button', { name: PROFILE_STEP })).toBeDisabled();
   });
 
   it('[CA-IHM-13] makes "Request a backtest and copy the prompt" inactive and says "no validated type" on an empty installation', async () => {

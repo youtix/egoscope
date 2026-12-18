@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
+import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FirstLaunchGuide } from './first-launch-guide';
@@ -151,6 +152,19 @@ describe('FirstLaunchGuide', () => {
     expect(within(stepItem('Install the app')).getByText('Done')).toBeVisible();
     unmount();
     expect(phone.listening()).toBe(0);
+  });
+
+  it('[IHM-53] writes the installation step as to do in the page that the server sends, which knows nothing of the device', () => {
+    device(true);
+
+    const view = renderToString(
+      <FirstLaunchGuide steps={FIRST_LAUNCH_STEPS} version={SHOWN_VERSION} hide={vi.fn()} />,
+    );
+
+    const sent = document.createElement('div');
+    sent.innerHTML = view;
+    const [install] = within(sent).getAllByRole('listitem');
+    expect(install?.textContent).toContain('To do');
   });
 
   it('[IHM-53] leaves the other steps as the stored data say, whatever this device is', () => {
