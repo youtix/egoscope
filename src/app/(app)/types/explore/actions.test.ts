@@ -446,13 +446,18 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       expect(await explored()).toStrictEqual([]);
     });
 
-    it('[TAX-17] refuses elements that the targeted proposal cannot take', async () => {
-      const unnamed = THREE_TYPES.replace('"Contract standoff"', '"!!!"');
+    it('[TAX-17] keeps the preview with the reason when the targeted proposal refuses the picked elements', async () => {
+      const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
+      transaction.mockResolvedValueOnce({
+        ok: false,
+        error: { kind: 'invalid_fields', fields: { name: 'required' } },
+      });
 
-      const state = await confirm(SEEDED_PROPOSAL, unnamed, pickField(2, 'name'));
+      const state = await submitResponse(previewed, pasteOf(THREE_TYPES, pickField(2, 'name')));
 
       expect(state.step).toMatchObject({
         kind: 'preview',
+        chosen: [pickField(2, 'name')],
         failure:
           'The proposal cannot take these elements as they stand: untick them, then try again.',
       });
