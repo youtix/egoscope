@@ -34,7 +34,7 @@ zone (TRV-72). The same function gives the day of every event compared with a fi
 of the owner's time zone can shift a day by one, which the window absorbs (CL-DSN-06). An event of
 player p, type t and day d matches when the hash of `p|t|d'` is a live fingerprint for some d' from
 d − g to d + g, g being `imports.duplicateMaxDateGapDays` (2 by default), the single window of CL-IMP-34;
-the unique index serves these lookups. Fingerprints are checked by detection before a model-origin
+the unique index serves these lookups. As built, `matchesWithdrawalFingerprint(db, subjects)` of `src/lib/events/ledger.ts` answers `exact` (the subject's own day), `window` (another day of that range) or `none` for each of a list of subjects, in one query, and reads the window `imports.duplicateMaxDateGapDays` and the owner's zone itself (CL-IMP-34). A second withdrawal of the same player, type and day keeps the later instant, `greatest(created_at, excluded.created_at)` (`writeEntry` of `ledger.ts`), so that the horizon counts from the last decision (CL-DSN-07). Fingerprints are checked by detection before a model-origin
 fact creates an event, never for the owner's own classifications; by the calendar derivation before
 it creates an event, on the derived game's day only, with no window, so that a withdrawal never
 blocks another qualifying game within g days (record 0015: every such game counts); in every import
@@ -43,7 +43,7 @@ preview; and at every restore (CL-DSN-06, CL-TAX-19, CL-SUI-14).
 ### 1.2 `deleted_player_entries` — the deleted-player entry
 
 A keyed hash of a deleted player's identifier, kept for the same horizon, used only to delete him
-again after a restore (CL-JOU-24, CL-TRV-06).
+again after a restore (CL-JOU-24, CL-TRV-06). A second deletion of one player keeps the later instant, as a second withdrawal does (`writeEntry` of `src/lib/events/ledger.ts`).
 
 | column        | type        | null | default  | constraint or reference                     | class | spec IDs             |
 | ------------- | ----------- | ---- | -------- | ------------------------------------------- | ----- | -------------------- |
@@ -322,12 +322,12 @@ Lot 2 forecasts, not the profiles themselves.
 
 ### 4.1 Withdrawal fingerprint (ADR 0017, CL-DSN-06, CL-DSN-07)
 
-| from   | to       | trigger                                                | guard                                                               | side effects                                                                              |
-| ------ | -------- | ------------------------------------------------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| (none) | live     | a withdrawal                                           | —                                                                   | detection and the derivation create no event matching it; an import preview flags a match |
-| live   | (erased) | the owner records a flagged event in an import preview | —                                                                   | he has taken that fact back (CL-DSN-06)                                                   |
-| live   | (erased) | the daily purge                                        | older than the horizon and no backup in the register made before it | —                                                                                         |
-| live   | live     | a restore                                              | —                                                                   | re-applied to the restored data, never overwritten (CL-TRV-06)                            |
+| from   | to       | trigger                                                | guard                                                                                                                                                                                                                                                                                                                                                | side effects                                                                              |
+| ------ | -------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| (none) | live     | a withdrawal                                           | —                                                                                                                                                                                                                                                                                                                                                    | detection and the derivation create no event matching it; an import preview flags a match |
+| live   | (erased) | the owner records a flagged event in an import preview | —                                                                                                                                                                                                                                                                                                                                                    | he has taken that fact back (CL-DSN-06)                                                   |
+| live   | (erased) | the daily purge                                        | older than the horizon, in whole days of 24 hours (`backups.fingerprintHorizon`), and held back by no backup of the register: a stored backup holds an entry back while its start is earlier than the entry's creation plus one hour (`BACKUP_HOLD_MARGIN_MS` of `src/lib/events/ledger-purge.ts`); nothing is erased while the register is in doubt | —                                                                                         |
+| live   | live     | a restore                                              | —                                                                                                                                                                                                                                                                                                                                                    | re-applied to the restored data, never overwritten (CL-TRV-06)                            |
 
 A changed fingerprint secret makes every fingerprint unmatchable (CL-DSN-06); the deployment guide
 says so.
