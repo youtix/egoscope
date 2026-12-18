@@ -48,6 +48,8 @@ const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
 const INTIMATE = 'family-matter';
 const INTIMATE_NAME = 'Family matter';
+// A type whose section has no frozen trend.
+const UNTRENDED = 'tunnel-talk';
 const OUTLET = 'Hoop Ledger';
 const GAME_DAY = '2026-11-10';
 const LATER_GAME_DAY = '2026-11-13';
@@ -335,6 +337,15 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       owner: { sectionId: incomplete.id },
       overrides: { kind: 'trend', historicalCount: null, playerCount: 4 },
     });
+    await insertEventType(db, { id: UNTRENDED, name: 'Tunnel talk' });
+    const untrended = await insertSheetSection(db, {
+      alertSheetId: sheet.id,
+      overrides: { eventTypeId: UNTRENDED },
+    });
+    await insertSheetSnapshot(db, {
+      owner: { sectionId: untrended.id },
+      overrides: { validCount: 2 },
+    });
     await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: null });
     await insertRequest(db, {
       playerId: P01,
@@ -355,6 +366,10 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
             {
               typeName: null,
               values: { kind: 'below_threshold', validCount: 7, threshold: 5, trend: TREND },
+            },
+            {
+              typeName: 'Tunnel talk',
+              values: { kind: 'below_threshold', validCount: 2, threshold: 5, trend: null },
             },
           ],
           expectedGame: null,
