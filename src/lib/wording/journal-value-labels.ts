@@ -1,14 +1,16 @@
-// The sets of glossary section 4.1 that the screens of the journal, the scheduled tasks and
-// the incidents show, in the shape of `VALUE_LABELS`, which takes this table whole: each set
-// by the glossary's type name, with the UI label of each value in the order of its table.
-// Each set joins it in the pull request of the screen that first shows it.
+// The sets that the screens of the journal, the scheduled tasks and the incidents show, in
+// the shape of `VALUE_LABELS`, which takes this table whole: each set by the glossary's type
+// name, with the label of each value in the order of its table. The levels and categories of
+// the journal come from glossary section 4.1, the names of the scheduled tasks from section
+// 9.1 and those of the incident kinds from section 9.2; the two quota kinds take the name
+// before " — {service function}", which their writer adds: "Quota reached — Language model".
 
 /**
- * The sets of glossary section 4.1 of the journal, the scheduled tasks and the incidents, by
- * type name: code value, UI label.
+ * The sets of glossary sections 4.1 (the journal), 9.1 (the scheduled tasks) and 9.2 (the
+ * incident kinds), by type name: stored value, English label (TRV-26, TRV-41, TRV-43).
  */
 export const JOURNAL_VALUE_LABELS = {
-  // --- Operations ------------------------------------------------------------------
+  // --- Operations (section 4.1) ------------------------------------------------------
   JournalLevel: [
     ['info', 'Info'],
     ['warning', 'Warning'],
@@ -26,5 +28,36 @@ export const JOURNAL_VALUE_LABELS = {
     ['login_lockout', 'Login locked'],
     ['telegram_message', 'Telegram message'],
     ['trigger_refused', 'Refused trigger'],
+  ],
+  // --- Scheduled tasks (section 9.1) and incident kinds (section 9.2) ----------------
+  TaskKey: [
+    ['statistics-update', 'Schedule and statistics update'],
+    ['statistics-fetch', 'Pending statistics fetch resumption'],
+    ['calendar-derivation', 'Calendar derivation'],
+    ['recalculation', 'Recalculation'],
+    ['link-check', 'Link check'],
+    ['purge', 'Data purge'],
+    ['backup', 'Backup'],
+    ['news-collection', 'News collection'],
+    ['detection', 'Event detection'],
+    ['classification-resume', 'Classification queue resumption'],
+    ['game-tracking', 'Game tracking'],
+    ['notification-dispatch', 'Notification sending'],
+  ],
+  IncidentKind: [
+    ['press_source_down', 'Press source down'],
+    ['collection_impossible', 'Collection impossible'],
+    ['press_source_silent', 'Silent press source'],
+    ['feed_too_short', 'Add a collection time'],
+    ['quota_reached', 'Quota reached'],
+    ['quota_warning', 'Quota warning'],
+    ['database_volume_warning', 'Database volume warning'],
+    ['stats_source_unavailable', 'Stats source unavailable'],
+    ['stats_source_schema_changed', 'Stats source format changed'],
+    ['task_not_run', 'Task not run'],
+    ['backup_failed', 'Backup failed'],
+    ['logins_refused', 'Logins refused'],
+    ['telegram_link_broken', 'Telegram link broken'],
+    ['export_reminder', 'Export reminder'],
   ],
 } as const;

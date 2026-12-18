@@ -7,7 +7,8 @@
 // each area file whole. The sets written in this file are those that came before the area
 // files, and a later task may move them. An area that has no file yet gets one in the same
 // way, with its import and its spread. The table does not hold all the sets of section 4.1
-// at once.
+// at once. The journal area file also holds the names of the scheduled tasks (`TaskKey`,
+// section 9.1) and of the incident kinds (`IncidentKind`, section 9.2).
 import { ALERT_VALUE_LABELS } from './alert-value-labels';
 import { BACKTEST_VALUE_LABELS } from './backtest-value-labels';
 import { DETECTION_VALUE_LABELS } from './detection-value-labels';
@@ -21,7 +22,7 @@ import { TRACKING_VALUE_LABELS } from './tracking-value-labels';
 
 import type { FillArgs } from './template';
 
-/** Each set of glossary section 4.1 that a screen shows, by its type name, and its values: code value, UI label. */
+/** Each set of glossary sections 4.1, 9.1 and 9.2 that the application shows, by its type name, and its values: code value, UI label. */
 export const VALUE_LABELS = {
   // --- Event taxonomy ------------------------------------------------------------
   EventTypeOrigin: [
@@ -135,6 +136,12 @@ export const VALUE_LABELS = {
   ],
 
   // --- Games and statistics ----------------------------------------------------------
+  NoNextGameReason: [
+    ['offseason', 'Offseason'],
+    ['team_eliminated', 'Team eliminated'],
+    ['player_without_team', 'Player without a team'],
+    ['schedule_not_published', 'Schedule not published'],
+  ],
   GameVenue: [
     ['home', 'Home'],
     ['away', 'Away'],
@@ -223,7 +230,7 @@ export const VALUE_LABELS = {
   ...TRACKING_VALUE_LABELS,
 } as const;
 
-/** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */
+/** A set of glossary sections 4.1, 9.1 and 9.2 that the application shows, by its type name: `'EventTypeOrigin'`. */
 export type ValueSet = keyof typeof VALUE_LABELS;
 
 type Entry<S extends ValueSet> = (typeof VALUE_LABELS)[S][number];
@@ -239,9 +246,10 @@ type ValueText<S extends ValueSet, V extends SetValue<S>> = Extract<
 const readLabel = labelReader(VALUE_LABELS, 'value');
 
 /**
- * The one English label of a value of a set that is not a state set (VUE-08, TAX-15):
- * "Scoping" for the origin `scoping` of an event type. A label with a placeholder takes
- * its value already written, as `label` does.
+ * The one English label of a value of a set that is not a state set (VUE-08, TAX-15,
+ * TRV-26): "Scoping" for the origin `scoping` of an event type, "Data purge" for the
+ * scheduled task `purge`. A label with a placeholder takes its value already written, as
+ * `label` does.
  */
 export function valueLabel<S extends ValueSet, V extends SetValue<S>>(
   set: S,

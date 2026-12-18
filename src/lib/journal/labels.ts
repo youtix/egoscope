@@ -1,12 +1,13 @@
 // The English words of the journal's entries. From the glossary, as it writes them: the
 // service-role labels (section 4.1; the category and level labels are read by
-// `valueLabel` of `@/lib/wording`), the task names
-// (section 9.1) and the incident names (section 9.2); and, with their first letter in
-// lower case, the labels of the refusals, causes and notification categories that a
-// message names inside a sentence. The journal's own words name the run triggers, the
-// services and the Telegram conversations inside a sentence. Each table lists the codes
-// of its stored set as pairs, code then words; the tests compare them with the glossary.
-import type { IncidentKind, ServiceRole, TaskKey, TaskRunTrigger } from './entries';
+// `valueLabel` of `@/lib/wording`); and, with their first letter in lower case, the labels
+// of the refusals, causes and notification categories that a message names inside a
+// sentence. The task names (section 9.1) and the incident names (section 9.2) are those of
+// `valueLabel` of `@/lib/wording`, the sets `TaskKey` and `IncidentKind`. The journal's own
+// words name the run triggers, the services and the Telegram conversations inside a
+// sentence. Each table lists the codes of its stored set as pairs, code then words; the
+// tests compare them with the glossary.
+import type { ServiceRole, TaskRunTrigger } from './entries';
 
 /** How a stranger's Telegram update reached the bot: the kind of its conversation (CL-TRV-21). */
 export type ConversationKind = 'private' | 'group' | 'channel';
@@ -37,21 +38,6 @@ export function codesOf<K extends string>(table: Words<K>): [K, ...K[]] {
   return [first, ...rest];
 }
 
-export const TASK_NAMES = words<TaskKey>([
-  ['statistics-update', 'Schedule and statistics update'],
-  ['statistics-fetch', 'Pending statistics fetch resumption'],
-  ['calendar-derivation', 'Calendar derivation'],
-  ['recalculation', 'Recalculation'],
-  ['link-check', 'Link check'],
-  ['purge', 'Data purge'],
-  ['backup', 'Backup'],
-  ['news-collection', 'News collection'],
-  ['detection', 'Event detection'],
-  ['classification-resume', 'Classification queue resumption'],
-  ['game-tracking', 'Game tracking'],
-  ['notification-dispatch', 'Notification sending'],
-]);
-
 export const TRIGGER_WORDS = words<TaskRunTrigger>([
   ['scheduled', 'scheduled'],
   ['on_demand', 'on-demand'],
@@ -79,24 +65,6 @@ export const SERVICE_LABELS = words<ServiceRole>([
   ['notifications', 'Notifications'],
   ['trigger_service', 'Task trigger'],
   ['backup_storage', 'Backup storage'],
-]);
-
-// "Quota reached" and "Quota warning" are followed by their service: "Quota reached — Language model".
-export const INCIDENT_NAMES = words<IncidentKind>([
-  ['press_source_down', 'Press source down'],
-  ['collection_impossible', 'Collection impossible'],
-  ['press_source_silent', 'Silent press source'],
-  ['feed_too_short', 'Add a collection time'],
-  ['quota_reached', 'Quota reached'],
-  ['quota_warning', 'Quota warning'],
-  ['database_volume_warning', 'Database volume warning'],
-  ['stats_source_unavailable', 'Stats source unavailable'],
-  ['stats_source_schema_changed', 'Stats source format changed'],
-  ['task_not_run', 'Task not run'],
-  ['backup_failed', 'Backup failed'],
-  ['logins_refused', 'Logins refused'],
-  ['telegram_link_broken', 'Telegram link broken'],
-  ['export_reminder', 'Export reminder'],
 ]);
 
 export const CONVERSATION_WORDS = words<ConversationKind>([
