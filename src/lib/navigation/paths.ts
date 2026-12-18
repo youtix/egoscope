@@ -58,7 +58,9 @@ export const paths = {
   more: (): Route => '/more',
   settings: (): Route => '/settings',
   account: (): Route => '/settings/account',
-  display: (): Route => '/settings/display',
+  /** The display settings, or with a zone to preselect, the device's that the offer of CL-IHM-05 proposes. */
+  display: (zone?: string): Route =>
+    zone === undefined ? '/settings/display' : `/settings/display?${query({ zone })}`,
   parameters: (): Route => '/settings/parameters',
   notifications: (): Route => '/settings/notifications',
   /** The activity journal, or one of its entries, which IHM-51's links open. */

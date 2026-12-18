@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useRef } from 'react';
+import { useActionState, useRef, useState } from 'react';
 
 import {
   Button,
@@ -56,13 +56,15 @@ function check(formData: FormData): Answer {
 /**
  * Every kind of field in one form, whose sample action refuses a missing name,
  * reason and checked box: the error summary, the field errors and the kept input
- * show once Save is pressed with the form empty.
+ * show once Save is pressed with the form empty. The list of zones tells its choice
+ * as it is made, before the form is sent.
  */
 export function FieldsSample(): ReactNode {
   const [state, dispatch] = useActionState(
     (_previous: Answer, formData: FormData) => check(formData),
     {},
   );
+  const [zone, setZone] = useState('Europe/Paris');
   return (
     <Form
       action={dispatch}
@@ -86,8 +88,9 @@ export function FieldsSample(): ReactNode {
         <Textarea />
       </FormField>
       <FormField name="zone" label="Time zone">
-        <Select options={ZONES} defaultValue="Europe/Paris" />
+        <Select options={ZONES} defaultValue="Europe/Paris" onValueChange={setZone} />
       </FormField>
+      <p>{`Chosen zone, before the form is sent: ${zone}`}</p>
       <RadioGroup
         name="reason"
         legend="Reason"

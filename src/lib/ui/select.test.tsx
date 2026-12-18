@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { FormField } from './form-field';
 import { Select } from './select';
@@ -41,6 +41,22 @@ describe('Select', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Time zone' }), 'New York time');
 
     expect(screen.getByRole('combobox', { name: 'Time zone' })).toHaveValue('America/New_York');
+  });
+
+  it('tells the screen each choice as the owner makes it', async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn<(value: string) => void>();
+    render(
+      <FormField name="zone" label="Time zone">
+        <Select options={ZONES} defaultValue="Europe/Paris" onValueChange={onValueChange} />
+      </FormField>,
+    );
+    const zone = screen.getByRole('combobox', { name: 'Time zone' });
+
+    await user.selectOptions(zone, 'New York time');
+    await user.selectOptions(zone, 'Paris time');
+
+    expect(onValueChange.mock.calls).toStrictEqual([['America/New_York'], ['Europe/Paris']]);
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules', async () => {

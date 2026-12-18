@@ -50,6 +50,22 @@ describe('FieldsSample', () => {
   });
 });
 
+describe('FieldsSample, its list', () => {
+  it('tells its choice as it is made, before the form is sent', async () => {
+    const user = userEvent.setup();
+    render(<FieldsSample />);
+    expect(
+      screen.getByText('Chosen zone, before the form is sent: Europe/Paris'),
+    ).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Time zone' }), 'New York time');
+
+    expect(
+      screen.getByText('Chosen zone, before the form is sent: America/New_York'),
+    ).toBeInTheDocument();
+  });
+});
+
 describe('PendingSample', () => {
   it('shows its submit button waiting once pressed, until the wait is ended', async () => {
     const user = userEvent.setup();
