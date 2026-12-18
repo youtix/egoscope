@@ -85,6 +85,30 @@ describe('ZoneForm', () => {
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
+  it('[IHM-14] [CL-IHM-05] opens no announcement for the zone in force listed under an alias, and saves nothing', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>();
+    render(
+      <ZoneForm
+        action={action}
+        zone={{ value: 'Asia/Kolkata', version: SHOWN_VERSION }}
+        options={[
+          { value: 'Asia/Calcutta', label: 'Calcutta time, zone Asia/Calcutta' },
+          { value: 'Europe/Paris', label: 'Paris time, zone Europe/Paris' },
+        ]}
+        preselected="Asia/Calcutta"
+        schedules={LOT_1}
+      />,
+    );
+    const change = screen.getByRole('button', { name: CHANGE });
+
+    expect(change).toBeDisabled();
+    expect(change).toHaveAccessibleDescription('Choose another zone to change it.');
+    await user.click(change);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it('[TRV-27] [CL-IHM-04] announces each clock time of the scheduled tasks in the chosen zone, before any save', async () => {
     const user = userEvent.setup();
     const action = vi.fn<Action>();
@@ -189,6 +213,37 @@ describe('ZoneForm', () => {
     await screen.findByText('Time zone saved');
     expect(sent(action)).toStrictEqual([
       { zone: 'America/New_York', version: String(SHOWN_VERSION) },
+      { zone: 'America/New_York', version: '4' },
+    ]);
+  });
+
+  it('[CL-IHM-18] keeps the zone changed elsewhere and its version through a later refusal, until a save succeeds', async () => {
+    const user = userEvent.setup();
+    const action = vi
+      .fn<Action>()
+      .mockResolvedValueOnce({ current: { value: 'Asia/Tokyo', version: 4 } })
+      .mockResolvedValueOnce({ errors: { zone: 'Choose a time zone from the list.' } })
+      .mockResolvedValueOnce({ saved: true });
+    renderForm(action);
+    await announceNewYork(user);
+    await user.click(screen.getByRole('button', { name: 'Save the new time zone' }));
+    await screen.findByText('Changed elsewhere');
+
+    await user.click(screen.getByRole('button', { name: CHANGE }));
+    await user.click(await screen.findByRole('button', { name: 'Save the new time zone' }));
+
+    expect(await screen.findAllByText('Choose a time zone from the list.')).not.toHaveLength(0);
+    expect(screen.getByText('Changed elsewhere')).toBeInTheDocument();
+    expect(screen.getByText('Tokyo time')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: CHANGE }));
+    await user.click(await screen.findByRole('button', { name: 'Save the new time zone' }));
+
+    await screen.findByText('Time zone saved');
+    expect(screen.queryByText('Changed elsewhere')).not.toBeInTheDocument();
+    expect(sent(action)).toStrictEqual([
+      { zone: 'America/New_York', version: String(SHOWN_VERSION) },
+      { zone: 'America/New_York', version: '4' },
       { zone: 'America/New_York', version: '4' },
     ]);
   });

@@ -284,21 +284,27 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
     );
   });
 
-  it.each(['saveTimeZone', 'saveResearchToolAddress'] as const)(
-    '[TRV-58] [IHM-10] %s sends a device without an open session back to the screen, which sends it to log in, before reading anything',
-    async (name) => {
+  it.each([
+    ['saveTimeZone', 'a form it would save', { zone: 'Asia/Tokyo', version: '0' }],
+    ['saveTimeZone', 'a form it would refuse', { zone: 'Asia/Tokyo' }],
+    [
+      'saveResearchToolAddress',
+      'a form it would save',
+      { address: 'https://a.example', version: '0' },
+    ],
+    ['saveResearchToolAddress', 'a form it would refuse', { address: 'https://a.example' }],
+  ] as const)(
+    '[TRV-58] [IHM-10] %s sends a device without an open session back to the screen, which sends it to log in, before reading anything, given %s',
+    async (name, _, fields) => {
       const actions = await load();
       harness.requireSession.mockResolvedValue({
         ok: false,
         error: { kind: 'log-in', redirect: '/log-in?next=%2Fsettings%2Fdisplay', ended: null },
       });
 
-      await expect(
-        actions[name](
-          NOTHING_SENT,
-          form({ zone: 'Asia/Tokyo', address: 'https://research.example', version: '0' }),
-        ),
-      ).rejects.toThrow(new Redirected('/settings/display'));
+      await expect(actions[name](NOTHING_SENT, form(fields))).rejects.toThrow(
+        new Redirected('/settings/display'),
+      );
       expect(harness.requireSession).toHaveBeenCalledExactlyOnceWith('/settings/display');
       expect(harness.getDb).not.toHaveBeenCalled();
     },

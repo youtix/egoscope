@@ -10,17 +10,13 @@ import { setParam } from '@/lib/params';
 import { isTimeZone } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
-import { ADDRESS_FIELD, VERSION_FIELD, ZONE_FIELD } from './form-fields';
+import { ADDRESS_FIELD, ZONE_FIELD } from './form-fields';
+import { addressInputOf, zoneInputOf } from './form-input';
 
 import type { SaveState } from './form-fields';
 import type { ParamChange } from '@/lib/params';
 
 type DisplayKey = 'display.timeZone' | 'display.researchToolUrl';
-
-// A version that a screen can have shown: a count of saves, which the integer column of
-// a setting's version holds up to 2^31 - 1.
-const VERSION = /^(?:0|[1-9]\d{0,9})$/u;
-const MAX_VERSION = 2_147_483_647;
 
 /**
  * The answer to a save that cannot be made now: the database does not answer, or the form
@@ -39,16 +35,6 @@ async function requireOwner(): Promise<void> {
   if (!session.ok) {
     redirect(paths.display());
   }
-}
-
-/** The version that the form sends back, or undefined when it sends none that a screen shows. */
-function versionOf(formData: FormData): number | undefined {
-  const version = formData.get(VERSION_FIELD);
-  if (typeof version !== 'string' || !VERSION.test(version)) {
-    return undefined;
-  }
-  const number = Number(version);
-  return number <= MAX_VERSION ? number : undefined;
 }
 
 /**
@@ -78,19 +64,22 @@ async function save<K extends DisplayKey>(
 
 /**
  * Saves the owner's zone that the announcement of the new schedules confirmed (IHM-14,
- * TRV-27, CL-IHM-05): a zone of the time-zone database, with the version the screen showed.
+ * TRV-27, CL-IHM-05): a zone of the time-zone database, with the version the screen showed,
+ * read by the route's zod schema once the session is checked (module map section 1.5).
  */
 export async function saveTimeZone(_previous: SaveState, formData: FormData): Promise<SaveState> {
   await requireOwner();
-  const zone = formData.get(ZONE_FIELD);
-  const version = versionOf(formData);
-  if (typeof zone !== 'string' || version === undefined) {
+  const input = zoneInputOf(formData);
+  if (input === undefined) {
     return notSaved();
   }
-  if (!isTimeZone(zone)) {
+  if (!isTimeZone(input.zone)) {
     return { errors: { [ZONE_FIELD]: sentence('interface.chooseListedZone') } };
   }
-  return save({ key: 'display.timeZone', value: zone, expectedVersion: version }, ZONE_FIELD);
+  return save(
+    { key: 'display.timeZone', value: input.zone, expectedVersion: input.version },
+    ZONE_FIELD,
+  );
 }
 
 /**
@@ -102,12 +91,11 @@ export async function saveResearchToolAddress(
   formData: FormData,
 ): Promise<SaveState> {
   await requireOwner();
-  const address = formData.get(ADDRESS_FIELD);
-  const version = versionOf(formData);
-  return typeof address === 'string' && version !== undefined
-    ? save(
-        { key: 'display.researchToolUrl', value: address, expectedVersion: version },
+  const input = addressInputOf(formData);
+  return input === undefined
+    ? notSaved()
+    : save(
+        { key: 'display.researchToolUrl', value: input.address, expectedVersion: input.version },
         ADDRESS_FIELD,
-      )
-    : notSaved();
+      );
 }

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -7,14 +7,20 @@ import { setParam } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import type { SaveState } from './form-fields';
 import type { Database, DatabaseResult } from '@/lib/db';
+import type { ParamChange } from '@/lib/params';
 
 // The guard proves itself on a database of its own (screen-guard.test.ts): the page owns the
 // path it passes, that it calls the guard first, and that a refusal of the guard stops it. The
 // same functions serve every copy of the modules that a test loads afresh.
+// The two Server Actions stand in for the real ones, which actions.test.ts proves: the page
+// owns the version of each setting that its forms send them.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   guardScreen: vi.fn(),
+  saveTimeZone: vi.fn<(previous: SaveState, formData: FormData) => Promise<SaveState>>(),
+  saveResearchToolAddress: vi.fn<(previous: SaveState, formData: FormData) => Promise<SaveState>>(),
 }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -23,6 +29,10 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: harness.guardScreen,
+}));
+vi.mock(import('./actions'), () => ({
+  saveTimeZone: harness.saveTimeZone,
+  saveResearchToolAddress: harness.saveResearchToolAddress,
 }));
 
 // Wednesday 18 November 2026, 09:30 UTC: 10:30 in Paris, 04:30 in New York.
@@ -62,6 +72,19 @@ async function renderPage(
   const DisplayPage = await pageOfLot(lot);
   render(await DisplayPage({ params: NO_PARAMS, searchParams }));
 }
+
+/** Saves `change` as another device would. */
+async function saveSetting(
+  db: Database,
+  change: ParamChange<'display.timeZone' | 'display.researchToolUrl'>,
+): Promise<void> {
+  const saved = await db.transaction(async (tx) => setParam(tx, change));
+  expect(saved.ok).toBe(true);
+}
+
+/** The fields that each call of `action` was sent. */
+const sentTo = (action: typeof harness.saveTimeZone) =>
+  action.mock.calls.map(([, formData]) => Object.fromEntries(formData));
 
 /** The announcement of New York time, opened from the zone list. */
 async function announceNewYork(): Promise<HTMLElement> {
@@ -156,6 +179,38 @@ describe('DisplayPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(within(dialog).getAllByRole('listitem').at(-1)).toHaveTextContent(COLLECTION_LINE);
     expect(within(dialog).getByText(REMINDER)).toBeVisible();
+  });
+
+  it('[CL-IHM-18] sends with each save the version of its setting that the screen read', async () => {
+    const db = await signedIn();
+    await saveSetting(db, { key: 'display.timeZone', value: 'Asia/Tokyo', expectedVersion: 0 });
+    await saveSetting(db, { key: 'display.timeZone', value: 'Europe/Paris', expectedVersion: 1 });
+    await saveSetting(db, {
+      key: 'display.researchToolUrl',
+      value: 'https://research.example/start',
+      expectedVersion: 0,
+    });
+    harness.saveTimeZone.mockResolvedValue({ saved: true });
+    harness.saveResearchToolAddress.mockResolvedValue({ saved: true });
+    await renderPage();
+    const user = userEvent.setup();
+
+    await announceNewYork();
+    await user.click(screen.getByRole('button', { name: 'Save the new time zone' }));
+    const address = screen.getByRole('textbox', { name: 'Research tool address' });
+    await user.clear(address);
+    await user.type(address, 'https://research.example/next');
+    await user.click(screen.getByRole('button', { name: 'Save the address' }));
+
+    await waitFor(() => {
+      expect(harness.saveResearchToolAddress).toHaveBeenCalledOnce();
+    });
+    expect(sentTo(harness.saveTimeZone)).toStrictEqual([
+      { zone: 'America/New_York', version: '2' },
+    ]);
+    expect(sentTo(harness.saveResearchToolAddress)).toStrictEqual([
+      { address: 'https://research.example/next', version: '1' },
+    ]);
   });
 
   it('[TRV-58] reads nothing when the guard refuses the device', async () => {

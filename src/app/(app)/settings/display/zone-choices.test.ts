@@ -68,4 +68,13 @@ describe('zoneChoices', () => {
     ]);
     expect(choices.preselected).toBe('Pacific/Auckland');
   });
+
+  it('[IHM-14] adds a zone in code-unit order, where a language order would differ', () => {
+    vi.spyOn(Intl, 'supportedValuesOf').mockReturnValue(['Europe/Paris']);
+
+    const choices = zoneChoices('Etc/GMT-5', 'Etc/GMT+5');
+
+    expect(valuesOf(choices)).toStrictEqual(['Etc/GMT+5', 'Etc/GMT-5', 'Europe/Paris', 'UTC']);
+    expect(choices.preselected).toBe('Etc/GMT+5');
+  });
 });
