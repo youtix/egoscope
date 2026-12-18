@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  backtestRequestEvents,
   backtestRequests,
   backtestRequestTypes,
   createTestDatabase,
@@ -12,6 +13,7 @@ import {
 import { ok } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
   insertEventType,
   insertImport,
   insertPlayer,
@@ -204,6 +206,34 @@ describe(
         { ...planned(OLD, EDITED_ON), startOn: null },
         planned(FEUD, EDITED_ON, false),
       ]);
+    });
+
+    it('[CL-BKT-08] [CL-IHM-16] adds no type of an attached detected event in Lot 1, and reads none', async () => {
+      const request = await requestOf('p01', [asked(MEDIA_STORM)]);
+      const overrides = { eventTypeId: FEUD, sheetEventTypeId: FEUD };
+      const event = await insertDetectedEvent(db, { playerId: request.playerId, overrides });
+      await db
+        .insert(backtestRequestEvents)
+        .values({ backtestRequestId: request.id, playerEventId: event.id });
+      editDay();
+      const statements: string[] = [];
+      Object.assign(db._.session, {
+        logger: {
+          logQuery: (query: string) => {
+            statements.push(query);
+          },
+        },
+      });
+
+      const updated = await db.transaction(async (tx) =>
+        update(tx, { requestId: request.id, expectedVersion: 1 }),
+      );
+
+      expect(updated).toStrictEqual(ok({ rowVersion: 2 }));
+      expect(await typesOf(request.id)).toStrictEqual([planned(MEDIA_STORM, EDITED_ON)]);
+      expect(statements.filter((query) => query.includes('backtest_request_events'))).toStrictEqual(
+        [],
+      );
     });
 
     it("[CL-BKT-10] ends the periods and dates the prompt on the owner's day in the zone of display.timeZone", async () => {

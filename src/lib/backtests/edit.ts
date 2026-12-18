@@ -141,7 +141,7 @@ export async function update(
   const { id, playerId, kind } = request.value;
   const { sheets, ids } = await researchSheets(tx);
   const planned = await plannedTypes(tx, id);
-  const added = await addedSheets(tx, request.value.createdAt, { sheets, planned });
+  const added = await addedSheets(tx, request.value.createdAt, { requestId: id, sheets, planned });
   const firstGame = await firstNbaGame(tx, playerId);
   const plan = updateExtent({
     kind,

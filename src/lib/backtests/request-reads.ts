@@ -14,7 +14,7 @@ import { toEpochMs, userDay } from '@/lib/time';
 import type { BacktestRequestRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { ReadRefusal } from '@/lib/games';
-import type { Deadline, NextGame, NoGameScheduled } from '@/lib/stats-engine';
+import type { Deadline, DeadlineGame, NextGame, NoGameScheduled } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** A connection or the caller's transaction, to read through. */
@@ -51,6 +51,24 @@ export type RequestGame = Pick<NextGame, 'gameId' | 'phase' | 'opponentTeamId' |
 
 /** The followed player a request is for. */
 export type RequestPlayer = Readonly<{ id: string; displayName: string }>;
+
+/**
+ * The deadline of an urgent request to do in Lot 2 (BKT-18, CL-BKT-23, CL-BKT-24): the
+ * earliest expected game of its upcoming attached events, its scheduled start the deemed
+ * start while its time is to be determined, with its phase, its opponent and where his
+ * team plays it.
+ */
+export type UrgentDeadline = DeadlineGame & RequestGame;
+
+/**
+ * The deadline of each urgent request to do, by request identifier (BKT-18), which the
+ * attached events give in Lot 2 and which the to-do list, the list of requests and a
+ * request read alike; none in Lot 1, where no request is urgent (CL-IHM-16).
+ */
+export type UrgentDeadlines = ReadonlyMap<number, UrgentDeadline>;
+
+/** No urgent request: Lot 1, or a read of requests that are not to do (CL-IHM-16). */
+export const NO_URGENT_DEADLINES: UrgentDeadlines = new Map();
 
 // The rank of the first request of the to-do list.
 const FIRST_RANK = 1;
@@ -127,15 +145,20 @@ export async function requestRows(
   return window === undefined ? query : query.limit(window.limit).offset(window.offset);
 }
 
-/** The requests to do in the order of the to-do list: the oldest first (BKT-17, CL-IHM-16). */
+/**
+ * The requests to do in the order of the to-do list (BKT-17, BKT-18, CL-IHM-16): the
+ * urgent ones first, by the deemed start of their `urgent` deadline, then the oldest
+ * first, the only order of Lot 1.
+ */
 export function rankedTodo<T extends Readonly<{ id: number; createdAt: Date }>>(
   rows: readonly T[],
+  urgent: UrgentDeadlines,
 ): readonly T[] {
   return rankTodo(
     rows.map((row) => ({
       backtestRequestId: row.id,
       createdAt: instant(row.createdAt),
-      urgentDeadlineAt: undefined,
+      urgentDeadlineAt: urgent.get(row.id)?.scheduledStartAt,
       row,
     })),
   ).map(({ row }) => row);
@@ -145,20 +168,23 @@ export function rankedTodo<T extends Readonly<{ id: number; createdAt: Date }>>(
 export const ranksOf = (rows: readonly Readonly<{ id: number }>[]): ReadonlyMap<number, number> =>
   new Map(rows.map((row, index) => [row.id, index + FIRST_RANK]));
 
-/** The rank of each request to do in the to-do list (BKT-17). */
-export async function todoRanks(db: Reader): Promise<ReadonlyMap<number, number>> {
+/** The rank of each request to do in the to-do list, the `urgent` ones first (BKT-17, BKT-18). */
+export async function todoRanks(
+  db: Reader,
+  urgent: UrgentDeadlines,
+): Promise<ReadonlyMap<number, number>> {
   const rows = await db
     .select({ id: backtestRequests.id, createdAt: backtestRequests.createdAt })
     .from(backtestRequests)
     .where(eq(backtestRequests.status, 'to_do'));
-  return ranksOf(rankedTodo(rows));
+  return ranksOf(rankedTodo(rows, urgent));
 }
 
 /** A request's deadline, and the game it comes from while there is one (BKT-16). */
 type DeadlineReading = Readonly<{ deadline: RequestDeadline; nextGame: RequestGame | null }>;
 
 /** The game of a deadline, when the answer is a game and not "no game scheduled". */
-function gameOf(next: NextGame | NoGameScheduled): RequestGame | null {
+function gameOf(next: UrgentDeadline | NoGameScheduled): RequestGame | null {
   if (next.kind === 'no_game_scheduled') {
     return null;
   }
@@ -166,17 +192,26 @@ function gameOf(next: NextGame | NoGameScheduled): RequestGame | null {
   return { gameId, phase, opponentTeamId, venue };
 }
 
+/** A request whose deadline is read: its identifier and its player. */
+type DeadlineSubject = Readonly<{ id: number; playerId: string }>;
+
 /**
- * What gives the deadline of a player: his next game at `at`, read once for a player whose
- * several requests are listed, the owner's day being today in his time zone (BKT-16).
+ * What gives the deadline of a request, the owner's day being today in his time zone: its
+ * `urgent` deadline while it is urgent (BKT-18, CL-BKT-23); otherwise its player's next game
+ * at `at`, read once for a player whose several requests are listed (BKT-16).
  */
 export async function deadlineReader(
   db: Reader,
   at: EpochMs,
-): Promise<(playerId: string) => Promise<DeadlineReading>> {
+  urgent: UrgentDeadlines,
+): Promise<(request: DeadlineSubject) => Promise<DeadlineReading>> {
   const todayOn = userDay(at, await getParam(db, 'display.timeZone'));
   const known = new Map<string, DeadlineReading>();
-  return async (playerId) => {
+  return async ({ id, playerId }) => {
+    const urgentGame = urgent.get(id);
+    if (urgentGame !== undefined) {
+      return { deadline: deadlineOf(urgentGame, todayOn), nextGame: gameOf(urgentGame) };
+    }
     const reading = known.get(playerId);
     if (reading !== undefined) {
       return reading;
@@ -234,8 +269,15 @@ export function summaryOf(
   };
 }
 
-/** The ranks of the requests to do and the instant at which their deadlines are read. */
-export type SummaryContext = Readonly<{ ranks: ReadonlyMap<number, number>; at: EpochMs }>;
+/**
+ * The ranks of the requests to do, the instant at which their deadlines are read and the
+ * urgent deadlines of the urgent ones.
+ */
+export type SummaryContext = Readonly<{
+  ranks: ReadonlyMap<number, number>;
+  at: EpochMs;
+  urgent: UrgentDeadlines;
+}>;
 
 /** The summaries of `rows`, in their order, ranked and with their deadlines as `context` says. */
 export async function summarize(
@@ -243,10 +285,10 @@ export async function summarize(
   rows: readonly RequestRow[],
   context: SummaryContext,
 ): Promise<readonly RequestSummary[]> {
-  const deadlineOfPlayer = await deadlineReader(db, context.at);
+  const deadlineOfRequest = await deadlineReader(db, context.at, context.urgent);
   const summaries: RequestSummary[] = [];
   for (const row of rows) {
-    summaries.push(summaryOf(row, context.ranks.get(row.id), await deadlineOfPlayer(row.playerId)));
+    summaries.push(summaryOf(row, context.ranks.get(row.id), await deadlineOfRequest(row)));
   }
   return summaries;
 }

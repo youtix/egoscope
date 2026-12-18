@@ -124,8 +124,11 @@ async function extentOf(
   return initialExtent(types, firstGameOn, createdOn);
 }
 
-/** The requested types with their current sheets, in the order of the taxonomy. */
-function sheetedTypes(
+/**
+ * The requested types with their current sheets, in the order of the taxonomy (BKT-08,
+ * BKT-09, CL-TAX-06), which the requests born of a detection share (BKT-03, BKT-04).
+ */
+export function sheetedTypes(
   sheets: readonly ValidatedSheet[],
   requested: readonly RequestedType[],
 ): readonly SheetedType[] {

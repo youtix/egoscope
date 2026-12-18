@@ -9,6 +9,7 @@ import { backtestRequestTypes } from '@/lib/db';
 import { broadeningVersions, getType, validatedSheets } from '@/lib/taxonomy';
 
 import { coverage, latestOf } from './coverage';
+import { attachedEventTypes } from './detection-reads';
 
 import type { Reader } from './request-reads';
 import type { Transaction } from '@/lib/db';
@@ -72,15 +73,21 @@ export async function researchSheets(
  * The research types an update adds (CL-BKT-08 step 1): those validated or reactivated
  * after the request's creation, by their dated transitions (TAX-10), that it does not
  * plan; one validated before it stays out, and a planned one reactivated since (TAX-32)
- * keeps its row.
+ * keeps its row; and in Lot 2 the type of every attached detected event that is neither
+ * dismissed nor withdrawn and that it does not plan, whenever that type was validated.
  */
 export async function addedSheets(
   tx: Transaction,
   createdAt: Date,
   {
+    requestId,
     sheets,
     planned,
-  }: Readonly<{ sheets: readonly ValidatedSheet[]; planned: readonly PlannedType[] }>,
+  }: Readonly<{
+    requestId: number;
+    sheets: readonly ValidatedSheet[];
+    planned: readonly PlannedType[];
+  }>,
 ): Promise<readonly ValidatedSheet[]> {
   const plannedIds = new Set(planned.map((type) => type.eventTypeId));
   const candidates = sheets.filter((sheet) => !plannedIds.has(sheet.id));
@@ -97,8 +104,9 @@ export async function addedSheets(
   );
   // Lot 2 (CL-BKT-08 step 1): the type of every attached detected event that is neither
   // dismissed nor withdrawn and that the request does not plan, as for the deadline
-  // (CL-BKT-23), joins these types here (BI-backtests-detection).
-  return candidates.filter((sheet) => validatedSince.has(sheet.id));
+  // (CL-BKT-23).
+  const attached = await attachedEventTypes(tx, requestId);
+  return candidates.filter((sheet) => validatedSince.has(sheet.id) || attached.has(sheet.id));
 }
 
 /**
