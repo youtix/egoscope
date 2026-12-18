@@ -2,7 +2,9 @@ import { asc, eq, inArray } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  caseManualDecisions,
   cases,
+  caseTriggeredCriteria,
   createTestDatabase,
   events,
   followedPlayers,
@@ -10,23 +12,26 @@ import {
   teamSourceRefs,
   trackedCaseDecisions,
 } from '@/lib/db';
+import { caseCategory, decisionStanding } from '@/lib/stats-engine';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
-import { trackedCasesOfPlayer } from '@/lib/tracking';
+import { trackedCase, trackedCasesOfPlayer } from '@/lib/tracking';
 
 import { leaguePlayerId } from '../factories/players';
+import { DEFAULT_PARAMS } from '../factories/profile-cases';
 import { teamOneGameOn } from '../factories/tracking';
 import { applyScenarios } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { alertsTrackingTelegramLot2Validation } from './alerts-tracking-telegram-lot2-validation';
 
 import type { Database } from '@/lib/db';
+import type { TrackedCase } from '@/lib/tracking';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 17, 0));
 const P06 = leaguePlayerId('p06');
 const P08 = leaguePlayerId('p08');
-// The 19:30 US Eastern tip-offs of the first six games of team 1 in 2024-25, a round every
+// The 19:30 US Eastern tip-offs of the first seven games of team 1 in 2024-25, a round every
 // three days from 22 October, summer time until the fifth, on 3 November; and that of the first
 // game of team 4 in 2025-26, on 21 October 2025.
 const START = {
@@ -36,6 +41,7 @@ const START = {
   excludedAfterTipOff: toEpochMs(Date.UTC(2024, 9, 31, 23, 30)),
   replacedGame: toEpochMs(Date.UTC(2024, 10, 4, 0, 30)),
   measuredGameChanged: toEpochMs(Date.UTC(2024, 10, 7, 0, 30)),
+  reinstatedAfterTipOff: toEpochMs(Date.UTC(2024, 10, 10, 0, 30)),
 };
 const TEAM_FOUR_TIP_OFF = toEpochMs(Date.UTC(2025, 9, 21, 23, 30));
 const PROFILE_FORECAST = {
@@ -46,6 +52,12 @@ const PROFILE_FORECAST = {
   caseCount: 7,
   profileConfidence: 'medium',
 };
+/** The direction of a tracked case's frozen or late forecast, null without one. */
+function directionOf(tracked: TrackedCase) {
+  return tracked.forecast === null || tracked.forecast.state === 'none'
+    ? null
+    : tracked.forecast.forecast.direction;
+}
 const TREND_FORECAST = {
   source: 'general_trend',
   level: 'probable',
@@ -83,7 +95,7 @@ describe(
       expect(Object.keys(alertsTrackingTelegramLot2Validation)).toStrictEqual(['validation-table']);
     });
 
-    it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [CL-SUI-02] [CL-SUI-19] loads tracked cases in the testing set, with a late forecast, recorded after tip-off and touched by post-tip-off decisions', async () => {
+    it('[SUI-06] [SUI-17] [SUI-24] [SUI-25] [CL-SUI-02] [CL-SUI-19] loads tracked cases in the testing set, with a late forecast, recorded after tip-off and touched by post-tip-off decisions, one of them twice', async () => {
       await seedTable();
 
       await expect(trackedCasesOfPlayer(db, P06)).resolves.toMatchObject([
@@ -159,6 +171,161 @@ describe(
             },
           ],
         },
+        {
+          status: 'measured',
+          measuredGame: { scheduledStartAt: START.reinstatedAfterTipOff },
+          category: 'confirmed',
+          decisions: [
+            {
+              kind: 'case_excluded',
+              effect: 'exit',
+              decidedAt: START.reinstatedAfterTipOff + 2 * DAY_MS,
+              replacedGameStartAt: null,
+              isPostTipOff: true,
+            },
+            {
+              kind: 'case_reinstated',
+              effect: 'entry',
+              playerEventId: null,
+              decidedAt: START.reinstatedAfterTipOff + DAY_MS,
+              replacedGameStartAt: null,
+              isPostTipOff: true,
+            },
+          ],
+        },
+      ]);
+    });
+
+    it('[SUI-22] stores each case’s category as the engine gives it from its forecast and its final gap, on the case and in its history', async () => {
+      await seedTable();
+
+      const followed = await trackedCasesOfPlayer(db, P06);
+      const gaps = await db
+        .select({ gap: cases.normalizedGap })
+        .from(cases)
+        .where(eq(cases.playerId, P06))
+        .orderBy(asc(cases.id));
+      expect(gaps.map(({ gap }) => gap)).toStrictEqual([0.5, -0.5, 0.5, 0.1, 0.5, 0.5]);
+      const categories = [
+        'confirmed',
+        'refuted',
+        'no_forecast',
+        'neutral',
+        'confirmed',
+        'confirmed',
+      ];
+      expect(followed.map(({ category }) => category)).toStrictEqual(categories);
+      expect(
+        followed.map((tracked, index) =>
+          caseCategory(directionOf(tracked), gaps[index]?.gap ?? NaN, DEFAULT_PARAMS),
+        ),
+      ).toStrictEqual(categories);
+      expect(
+        followed.map(({ categoryHistory }) =>
+          categoryHistory.map(({ category, normalizedGap }) => ({ category, normalizedGap })),
+        ),
+      ).toStrictEqual(
+        categories.map((category, index) => [{ category, normalizedGap: gaps[index]?.gap }]),
+      );
+    });
+
+    it('[SUI-17] [CL-SUI-10] leaves a case standing by each effect, the reinstated one by its entry, recorded after its exit though decided a day before it', async () => {
+      await seedTable();
+
+      const followed = await trackedCasesOfPlayer(db, P06);
+      expect(
+        followed.map((tracked) =>
+          decisionStanding({
+            decisions: tracked.decisions,
+            allEventsDismissedAt: null,
+            measuredGameStartAt: tracked.measuredGame?.scheduledStartAt ?? null,
+            expectedGameStartAt: tracked.expectedGame?.scheduledStartAt ?? null,
+          }),
+        ),
+      ).toStrictEqual([
+        'untouched',
+        'untouched',
+        'untouched',
+        'exit',
+        'measured_game_change',
+        'entry',
+      ]);
+      const reinstated = followed.at(-1);
+      await expect(trackedCase(db, reinstated?.caseId ?? 0)).resolves.toStrictEqual(reinstated);
+    });
+
+    it('[SEN-11] [SEN-17] gives an excluded case its manual exclusion and the criterion that names it, so that the general trend loads after the table', async () => {
+      const names = ['validation-table', 'general-trend-with-history'];
+      await expect(applyScenarios(db, names)).resolves.toStrictEqual({ ok: true, value: names });
+
+      const decided = await db
+        .select({
+          id: caseManualDecisions.id,
+          caseId: caseManualDecisions.caseId,
+          status: cases.status,
+          measuredGameId: cases.measuredGameId,
+        })
+        .from(caseManualDecisions)
+        .innerJoin(cases, eq(cases.id, caseManualDecisions.caseId))
+        .orderBy(asc(caseManualDecisions.id));
+      const [exclusion, reverted] = decided;
+      await expect(
+        db
+          .select({
+            criterion: caseTriggeredCriteria.criterion,
+            condition: caseTriggeredCriteria.condition,
+            triggeringValues: caseTriggeredCriteria.triggeringValues,
+          })
+          .from(caseTriggeredCriteria)
+          .where(eq(caseTriggeredCriteria.caseId, exclusion?.caseId ?? 0)),
+      ).resolves.toStrictEqual([
+        { criterion: 'manual', condition: null, triggeringValues: { decisionId: exclusion?.id } },
+      ]);
+      await expect(
+        db
+          .select({
+            kind: caseManualDecisions.kind,
+            exclusionReason: caseManualDecisions.exclusionReason,
+            reinstatementReason: caseManualDecisions.reinstatementReason,
+            previousStatus: caseManualDecisions.previousStatus,
+            decidedAt: caseManualDecisions.decidedAt,
+          })
+          .from(caseManualDecisions)
+          .orderBy(asc(caseManualDecisions.id)),
+      ).resolves.toStrictEqual([
+        {
+          kind: 'exclude',
+          exclusionReason: 'unusual_stakes',
+          reinstatementReason: null,
+          previousStatus: 'measured',
+          decidedAt: new Date(START.excludedAfterTipOff + DAY_MS),
+        },
+        {
+          kind: 'exclude',
+          exclusionReason: 'unusual_stakes',
+          reinstatementReason: null,
+          previousStatus: 'measured',
+          decidedAt: new Date(START.reinstatedAfterTipOff + 2 * DAY_MS),
+        },
+        {
+          kind: 'reinstate',
+          exclusionReason: null,
+          reinstatementReason: 'incorrect_context_indication',
+          previousStatus: 'excluded',
+          decidedAt: new Date(START.reinstatedAfterTipOff + DAY_MS),
+        },
+      ]);
+      const [excludedGame, reinstatedGame] = await Promise.all([
+        teamOneGameOn(db, '2024-10-31'),
+        teamOneGameOn(db, '2024-11-09'),
+      ]);
+      const reinstatedCase = { caseId: reverted?.caseId, status: 'measured' };
+      expect(
+        decided.map(({ caseId, status, measuredGameId }) => ({ caseId, status, measuredGameId })),
+      ).toStrictEqual([
+        { caseId: exclusion?.caseId, status: 'excluded', measuredGameId: excludedGame.gameId },
+        { ...reinstatedCase, measuredGameId: reinstatedGame.gameId },
+        { ...reinstatedCase, measuredGameId: reinstatedGame.gameId },
       ]);
     });
 
@@ -212,7 +379,7 @@ describe(
           createdAt: new Date(game.scheduledStartAt - DAY_MS),
         },
       ]);
-      await expect(db.$count(events, inArray(events.caseId, caseIds))).resolves.toBe(5);
+      await expect(db.$count(events, inArray(events.caseId, caseIds))).resolves.toBe(6);
       await expect(
         db
           .select({ status: cases.statusWithoutDecision })
@@ -258,8 +425,10 @@ describe(
       await seedTable();
       await seedTable();
 
-      await expect(db.$count(cases, inArray(cases.playerId, [P06, P08]))).resolves.toBe(6);
-      await expect(db.$count(trackedCaseDecisions)).resolves.toBe(2);
+      await expect(db.$count(cases, inArray(cases.playerId, [P06, P08]))).resolves.toBe(7);
+      await expect(db.$count(trackedCaseDecisions)).resolves.toBe(4);
+      await expect(db.$count(caseManualDecisions)).resolves.toBe(3);
+      await expect(db.$count(caseTriggeredCriteria)).resolves.toBe(1);
     });
   },
 );
