@@ -4,6 +4,7 @@ import { and, eq, or } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { get } from '@/lib/backtests';
 import {
   backtestRequestTypes,
   createTestDatabase,
@@ -29,6 +30,11 @@ import { RequestBlock, requestZoneStatement } from './request-block';
 import type { Database, DatabaseResult } from '@/lib/db';
 import type { PlayerRow, RequestRow } from '@/lib/testing';
 
+// The reads of the block as they are; one test reads the request at an earlier instant.
+vi.mock(import('@/lib/backtests'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, get: vi.fn(original.get) };
+});
 const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -151,13 +157,25 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[IHM-27] [CL-BKT-24] shows no time remaining once the game has started, its deemed start included', async () => {
+  it('[IHM-27] [CL-BKT-24] shows no time remaining for a game that started after the schedule was read', async () => {
+    const db = await served(AFTER_DEEMED_START);
+    const { request } = await leagueRequest(db, DEEMED_START, true);
+    // The schedule read the day before, when the game was still the next one: the call
+    // inside runs the read itself, once this answer is spent.
+    vi.mocked(get).mockImplementationOnce(async (database, id) => get(database, id, DAY_BEFORE));
+
+    await shown(request.id);
+
+    expect(facts().at(-1)).toStrictEqual(['Deadline', 'Tuesday 10 November 2026, time TBD']);
+  });
+
+  it('[IHM-27] [STA-26] moves the deadline to the next game once the game has started', async () => {
     const db = await served(AFTER_DEEMED_START);
     const { request } = await leagueRequest(db, DEEMED_START, true);
 
     await shown(request.id);
 
-    expect(facts().at(-1)).toStrictEqual(['Deadline', 'Tuesday 10 November 2026, time TBD']);
+    expect(facts().at(-1)).toStrictEqual(['Time remaining', 'in 3 days']);
   });
 
   it('[IHM-27] [STA-26] shows no game scheduled with its reason, and alone while the schedule is not read', async () => {
