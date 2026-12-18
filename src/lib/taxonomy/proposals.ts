@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { eq, like, or, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import { eventTypes, updateVersioned } from '@/lib/db';
 import { record } from '@/lib/journal';
@@ -8,7 +8,9 @@ import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
-import type { EventTypeRow, NewEventTypeRow } from './types';
+import { allocateIdentifier } from './identifiers';
+
+import type { EventTypeRow } from './types';
 import type { NoLongerExists, Transaction } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
 
@@ -78,15 +80,6 @@ export type ProposalEdit = Readonly<{
   expectedVersion: number;
 }>;
 
-// The transaction lock that one creation at a time holds, so that two proposals made at
-// once never draw the same identifier.
-const IDENTIFIER_LOCK = 'taxonomy.proposal-identifiers';
-// The longest slug before a suffix, cut at a hyphen (CL-TAX-02).
-const MAX_SLUG_LENGTH = 40;
-// The first suffix that a taken identifier gets (CL-TAX-02).
-const FIRST_SUFFIX = 2;
-// The fixed route segments under /types, taken whatever the types (CL-TAX-02, module map section 3.1).
-const RESERVED_IDENTIFIERS: ReadonlySet<string> = new Set(['merge', 'explore']);
 // The bounds of the coverage threshold (CL-TAX-14).
 const MIN_COVERAGE_OUTLETS = 2;
 const MAX_COVERAGE_OUTLETS = 10;
@@ -94,8 +87,6 @@ const MIN_COVERAGE_DAYS = 1;
 const MAX_COVERAGE_DAYS = 7;
 // The next-line character, which `trim()` leaves but the database check of a name counts as white space.
 const NEXT_LINE = '\u{85}';
-const MARKS = /\p{M}/gu;
-const RUNS_OF_OTHER_CHARACTERS = /[^a-z0-9]+/;
 
 /** Whether `text` holds nothing but white space of any kind, as the database check of a name reads it. */
 function isBlank(text: string): boolean {
@@ -105,46 +96,6 @@ function isBlank(text: string): boolean {
 /** `text` trimmed, or none when it is blank: an empty field is empty, never an empty string. */
 function textOrNull(text: string | undefined): string | null {
   return text === undefined || isBlank(text) ? null : text.trim();
-}
-
-/**
- * The slug of `name` before any suffix (CL-TAX-02): Unicode NFKD, diacritics removed,
- * lowercase, every run of other characters one hyphen, none at the ends, cut at a
- * hyphen to 40 characters at most; a single word longer than that is cut at 40.
- */
-function slugOf(name: string): string {
-  const slug = name
-    .normalize('NFKD')
-    .replaceAll(MARKS, '')
-    .toLowerCase()
-    .split(RUNS_OF_OTHER_CHARACTERS)
-    .filter((word) => word !== '')
-    .join('-');
-  if (slug.length <= MAX_SLUG_LENGTH) {
-    return slug;
-  }
-  const hyphen = slug.lastIndexOf('-', MAX_SLUG_LENGTH);
-  return slug.slice(0, hyphen === -1 ? MAX_SLUG_LENGTH : hyphen);
-}
-
-/**
- * The identifier of a proposal whose name has the slug `base`: that slug, then the smallest suffix `-2`,
- * `-3`… that no type of any status and no fixed route segment holds (CL-TAX-02, TAX-02).
- */
-async function freeIdentifier(tx: Transaction, base: string): Promise<string> {
-  const rows = await tx
-    .select({ id: eventTypes.id })
-    .from(eventTypes)
-    .where(or(eq(eventTypes.id, base), like(eventTypes.id, `${base}-%`)));
-  const taken = new Set([...RESERVED_IDENTIFIERS, ...rows.map((row) => row.id)]);
-  if (!taken.has(base)) {
-    return base;
-  }
-  let suffix = FIRST_SUFFIX;
-  while (taken.has(`${base}-${String(suffix)}`)) {
-    suffix += 1;
-  }
-  return `${base}-${String(suffix)}`;
 }
 
 /** Whether `threshold`, when given, is whole numbers within the bounds of CL-TAX-14. */
@@ -197,10 +148,10 @@ export async function fieldErrors(
   return Object.keys(fields).length === 0 ? undefined : fields;
 }
 
-/** The columns of `event_types` that a sheet fills. */
+/** The columns of `event_types` that a sheet fills, as a stored row holds them: an empty one is null. */
 type SheetColumns = Required<
   Pick<
-    NewEventTypeRow,
+    EventTypeRow,
     | 'name'
     | 'definition'
     | 'inclusionCriteria'
@@ -259,21 +210,21 @@ export async function insertProposal(
   origin: ProposalOrigin,
   sheet: ProposalSheet,
 ): Promise<Result<EventTypeRow, InvalidProposalFields>> {
-  const base = slugOf(sheet.name);
+  const id = await allocateIdentifier(tx, sheet.name);
   const checked = await fieldErrors(tx, sheet, null);
   const fields: ProposalFieldErrors = {
     ...checked,
-    ...(checked?.name === undefined && base === '' && { name: 'no_letters_or_digits' as const }),
+    ...(checked?.name === undefined && id === null && { name: 'no_letters_or_digits' as const }),
   };
-  if (Object.keys(fields).length > 0) {
+  // A name without an identifier always has its error among the fields.
+  if (id === null || Object.keys(fields).length > 0) {
     return err({ kind: 'invalid_fields', fields });
   }
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${IDENTIFIER_LOCK}))`);
   const [created] = await tx
     .insert(eventTypes)
     .values({
       ...sheetColumns(sheet, false),
-      id: await freeIdentifier(tx, base),
+      id,
       status: 'proposed',
       origin,
       createdAt: new Date(now()),
