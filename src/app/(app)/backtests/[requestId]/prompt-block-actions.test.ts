@@ -3,7 +3,7 @@ import { refresh } from 'next/cache';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireSession } from '@/lib/auth';
-import { backtestRequests, createTestDatabase } from '@/lib/db';
+import { backtestRequests, createTestDatabase, journalEntries } from '@/lib/db';
 import { logger } from '@/lib/log';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -59,6 +59,15 @@ function redirectTo(path: string): unknown {
   return expect.stringContaining(`;${path};`);
 }
 
+/** The identifiers of the requests that journal entries of a copy name (TRV-41). */
+async function journaledCopies(db: Database): Promise<(number | null)[]> {
+  const rows = await db
+    .select({ backtestRequestId: journalEntries.backtestRequestId })
+    .from(journalEntries)
+    .where(eq(journalEntries.messageKey, 'backtest_prompt_copied'));
+  return rows.map((row) => row.backtestRequestId);
+}
+
 /** The last copy instant of a request, as stored. */
 async function lastCopiedAt(db: Database, requestId: number): Promise<Date | null | undefined> {
   const [row] = await db
@@ -92,6 +101,17 @@ describe('recordPromptCopiedAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
           .where(eq(backtestRequests.id, request.id)),
       ).resolves.toStrictEqual([{ status: 'to_do' }]);
       expect(refresh).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['copied', 'shared'] as const)(
+    '[TRV-41] [BKT-20] journals exactly one copy of the request for a %s prompt',
+    async (outcome) => {
+      const { db, request } = await servedRequest();
+
+      await recordPromptCopiedAction(request.id, outcome);
+
+      await expect(journaledCopies(db)).resolves.toStrictEqual([request.id]);
     },
   );
 
