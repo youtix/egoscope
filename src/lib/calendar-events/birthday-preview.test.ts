@@ -113,6 +113,8 @@ describe('the preview of a birthday change', { timeout: DATABASE_TEST_TIMEOUT_MS
   });
 
   it('[CL-TAX-18] [CL-TAX-19] counts nothing for a player with games whose statistics mapping is not established', async () => {
+    // Another player keeps his mapping, so that the gate reads his own, not whether any exists.
+    await insertPlayer(db, { source: 'p09' });
     await db.delete(statsSourceMappings).where(eq(statsSourceMappings.playerId, world.player.id));
 
     await expect(previewBirthdayChange(db, world.player.id, ON_THE_23RD)).resolves.toStrictEqual(

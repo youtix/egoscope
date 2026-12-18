@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -44,8 +44,9 @@ const reads = vi.hoisted(() => {
   const state: {
     isConfigured: boolean;
     isNextGameRead: boolean;
+    areMappingsReversed: boolean;
     afterInputs: ((tx: Database | Transaction) => unknown) | null;
-  } = { isConfigured: true, isNextGameRead: true, afterInputs: null };
+  } = { isConfigured: true, isNextGameRead: true, areMappingsReversed: false, afterInputs: null };
   return state;
 });
 
@@ -59,6 +60,10 @@ vi.mock(import('@/lib/games'), async (importOriginal) => {
       reads.isNextGameRead
         ? original.nextGame(db, playerId, at)
         : err({ kind: 'player_not_found' } as const),
+    establishedMappings: async (db) => {
+      const mappings = await original.establishedMappings(db);
+      return reads.areMappingsReversed ? new Map([...mappings].toReversed()) : mappings;
+    },
     calendarInputs: async (db, playerId) => {
       const inputs = await original.calendarInputs(db, playerId);
       await reads.afterInputs?.(db);
@@ -207,6 +212,7 @@ describe(
     beforeEach(async () => {
       reads.isConfigured = true;
       reads.isNextGameRead = true;
+      reads.areMappingsReversed = false;
       reads.afterInputs = null;
       clock = fixedClock(NOW);
       const restoreClock = installFakeClock(clock);
@@ -411,11 +417,8 @@ describe(
     });
 
     it('[CL-TAX-19] [TRV-30] stops at the end of its lease before the deadline, and a run at its lapse resumes after the cursor with the next player', async () => {
-      // A new version of his mapping row, which a read in storage order meets last.
-      await db
-        .update(statsSourceMappings)
-        .set({ sourcePlayerRef: sql`${statsSourceMappings.sourcePlayerRef}` })
-        .where(eq(statsSourceMappings.playerId, LOWER));
+      // The mappings come in descending id, which the run puts back in ascending order.
+      reads.areMappingsReversed = true;
       // Each player takes the whole lease.
       reads.afterInputs = () => {
         clock.advance(LEASE_MS);

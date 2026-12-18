@@ -25,6 +25,7 @@ import {
   insertEventType,
   insertWithdrawalFingerprint,
   ledgerEntryCounts,
+  readInStorageOrder,
 } from '@/lib/testing';
 import { addDays, fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
@@ -85,16 +86,14 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
     hasStarted,
   });
 
-  /** Writes, for his request of `cause`, the creations and drops of the birthday type. */
-  async function write(
-    cause: CalendarDerivationRequestRow['cause'],
-    planned: Readonly<{
-      creations?: readonly Creation[];
-      drops?: readonly Drop[];
-      restamps?: readonly number[];
-    }>,
-    reactions: DerivationReactions<string> = none(),
-  ) {
+  type Planned = Readonly<{
+    creations?: readonly Creation[];
+    drops?: readonly Drop[];
+    restamps?: readonly number[];
+  }>;
+
+  /** His writes, for his request of `cause`, of the creations and drops of the birthday type. */
+  function writesOf(cause: CalendarDerivationRequestRow['cause'], planned: Planned) {
     const type = {
       typeId: 'birthday',
       versionNumber: 1,
@@ -103,14 +102,22 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
       restamps: [],
       ...planned,
     };
-    const writes = {
+    return {
       playerId: world.player.id,
       cause,
       followsOwnerChange: true,
       taskRunId,
       types: [type],
     };
-    return db.transaction(async (tx) => writePlayer(tx, writes, reactions));
+  }
+
+  /** Writes, for his request of `cause`, the creations and drops of the birthday type. */
+  async function write(
+    cause: CalendarDerivationRequestRow['cause'],
+    planned: Planned,
+    reactions: DerivationReactions<string> = none(),
+  ) {
+    return db.transaction(async (tx) => writePlayer(tx, writesOf(cause, planned), reactions));
   }
 
   /** The calendar journal entries, in order. */
@@ -301,7 +308,9 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
       .where(eq(events.id, world.event.id));
     const reactions = none();
 
-    await write('birthday_changed', { drops: [laterDrop, worldDrop(true)] }, reactions);
+    // Read without an index, the rows come in storage order, the earlier one last.
+    const writes = writesOf('birthday_changed', { drops: [laterDrop, worldDrop(true)] });
+    await readInStorageOrder(db, async (tx) => writePlayer(tx, writes, reactions));
 
     expect(reactions.mock.calls.map(([, drop]) => drop.eventId)).toStrictEqual([
       world.event.id,
