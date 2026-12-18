@@ -1,7 +1,14 @@
 import { and, eq, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { backtestRequests, createTestDatabase, games, teams, teamSourceRefs } from '@/lib/db';
+import {
+  backtestRequests,
+  createTestDatabase,
+  games,
+  notificationMessages,
+  teams,
+  teamSourceRefs,
+} from '@/lib/db';
 import { getParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -48,6 +55,8 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17));
 const REFERENCE = toEpochMs(Date.UTC(2026, 10, 8, 9));
 const DEADLINE_DAY = '2026-11-10';
 const LATER_DAY = '2026-11-13';
+// After the last game of the reference data's 2026-27 season: no next game is known then.
+const AFTER_SEASON = toEpochMs(Date.UTC(2027, 8, 1));
 const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
 const ATTACHED = { outcome: 'attached', notRelevantReason: null, detectionConfidence: 85 } as const;
 const EVENT: EventDesignation = {
@@ -227,6 +236,34 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
       false,
     ]);
     expect(at.ok && at.value.facts.map((fact) => fact.hasGameStarted)).toStrictEqual([true]);
+  });
+
+  it('[TEL-09] [BKT-18] writes no deadline once the schedule holds no next game, and no game started for a message created without one', async () => {
+    const event = await referencedEvent();
+    const message = await requestMessage('backtest_request_to_do', event.id);
+    await db
+      .update(notificationMessages)
+      .set({ gameId: null })
+      .where(eq(notificationMessages.id, message.id));
+    const expected: BacktestRequestToDoData = {
+      kind: 'backtest_request_to_do',
+      playerName: 'Ansel Varga',
+      teamName: teamOneName,
+      event: EVENT,
+      deadline: null,
+      composedAt: AFTER_SEASON,
+      tipOffPassed: false,
+      isUrgent: false,
+      requestUrl: `${BASE}/backtests/${String(requestId)}`,
+    };
+
+    await expect(composeAt(message.id, AFTER_SEASON)).resolves.toStrictEqual({
+      ok: true,
+      value: {
+        text: renderMessage(expected, zone),
+        facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
+      },
+    });
   });
 
   it('[TEL-23] says the request no longer holds once it is imported or canceled', async () => {

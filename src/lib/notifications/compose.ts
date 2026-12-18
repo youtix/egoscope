@@ -14,7 +14,8 @@ import { absoluteUrl } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 
-import { composeAlert, composeAlertUpdate } from './compose-alerts';
+import { composeAlertUpdate } from './compose-alert-updates';
+import { composeAlert } from './compose-alerts';
 import { composeDigest, composeServiceMessage } from './compose-digests';
 import { composeExportReminder, composeIncident, composeIncidentEnd } from './compose-incidents';
 import { present } from './compose-reads';

@@ -111,35 +111,27 @@ export function messageGame(
   };
 }
 
-/** The names of the teams `teamIds`, by identifier. */
-export async function teamNames(
-  db: Reader,
-  teamIds: readonly number[],
-): Promise<ReadonlyMap<number, string>> {
-  if (teamIds.length === 0) {
-    return new Map();
-  }
-  const rows = await db
-    .select({ id: teams.id, name: teams.name })
-    .from(teams)
-    .where(inArray(teams.id, [...teamIds]));
-  return new Map(rows.map((row) => [row.id, row.name]));
+/** The name of the team `teamId`. */
+export async function teamName(db: Reader, teamId: number): Promise<string> {
+  const [row] = await db.select({ name: teams.name }).from(teams).where(eq(teams.id, teamId));
+  return present(row, 'team').name;
 }
 
-/** A player's name and the name of his current team, null without one (STA-26). */
+/** A player's name and his current team with its name, null without one (STA-26). */
 export async function playerOf(
   db: Reader,
   playerId: string,
 ): Promise<Readonly<{ name: string; teamId: number | null; teamName: string | null }>> {
   const [row] = await db
-    .select({ name: followedPlayers.displayName, teamId: followedPlayers.currentTeamId })
+    .select({
+      name: followedPlayers.displayName,
+      teamId: followedPlayers.currentTeamId,
+      teamName: teams.name,
+    })
     .from(followedPlayers)
+    .leftJoin(teams, eq(teams.id, followedPlayers.currentTeamId))
     .where(eq(followedPlayers.id, playerId));
-  if (row === undefined) {
-    throw new Error(`The followed player ${playerId} of a message is missing.`);
-  }
-  const names = await teamNames(db, row.teamId === null ? [] : [row.teamId]);
-  return { ...row, teamName: row.teamId === null ? null : (names.get(row.teamId) ?? null) };
+  return present(row, 'followed player');
 }
 
 /**
@@ -151,23 +143,17 @@ export async function messageGameOf(
   gameId: number,
   playerId: string,
 ): Promise<MessageGame> {
-  const [game] = await db.select().from(games).where(eq(games.id, gameId));
-  if (game === undefined) {
-    throw new Error(`The game ${String(gameId)} of a message is missing.`);
-  }
+  const [row] = await db.select().from(games).where(eq(games.id, gameId));
+  const game = present(row, 'game');
   const { teamId } = await playerOf(db, playerId);
   const isHome = teamId === game.homeTeamId;
-  const opponentId = isHome ? game.awayTeamId : game.homeTeamId;
-  if (opponentId === null) {
-    throw new Error(`The game ${String(gameId)} of a message has no opponent.`);
-  }
-  const names = await teamNames(db, [opponentId]);
+  const opponentId = present(isHome ? game.awayTeamId : game.homeTeamId, 'opponent');
   const tipOff = {
     gameId,
     scheduledStartAt: instant(game.scheduledStartAt),
     isStartTimeTbd: game.isStartTimeTbd,
   };
-  return messageGame(tipOff, names.get(opponentId) ?? '', isHome);
+  return messageGame(tipOff, await teamName(db, opponentId), isHome);
 }
 
 /**

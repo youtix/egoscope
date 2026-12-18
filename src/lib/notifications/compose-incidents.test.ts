@@ -251,6 +251,43 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     );
   });
 
+  it('[TEL-15] [TEL-23] writes no queue for a classification incident that ended before its start was sent', async () => {
+    const incidentId = await opened({
+      kind: 'quota_reached',
+      serviceRole: 'language_model',
+      quotaCauses: ['limit_reached'],
+      waitingArticles: 0,
+      since: OPENED,
+    });
+    const message = await incidentMessage('incident_start', [incidentId]);
+    await db.transaction(async (tx) =>
+      close(tx, { kind: 'quota_reached', serviceRole: 'language_model' }),
+    );
+    const expected: IncidentData = {
+      kind: 'incident_start',
+      incidentKind: 'quota_reached',
+      subjects: ['Language model'],
+      since: OPENED,
+      classification: null,
+      url: await journalOf(incidentId),
+    };
+
+    await expect(composeAt(message.id)).resolves.toStrictEqual({
+      ok: true,
+      value: {
+        text: renderMessage(expected, zone),
+        facts: [{ factId: AN_ID, holds: false, hasGameStarted: false }],
+      },
+    });
+  });
+
+  it('[TEL-15] treats an incident message of a kind that no message announces as a bug', async () => {
+    const warning = await opened({ kind: 'quota_warning', serviceRole: 'news_feeds' });
+    const message = await incidentMessage('incident_start', [warning]);
+
+    await expect(composeAt(message.id)).rejects.toThrow('quota_warning');
+  });
+
   it('[TEL-15] [CL-TEL-08] writes the end of an incident with its start and its end, which holds once it is closed', async () => {
     const incidentId = await opened({
       kind: 'stats_source_unavailable',

@@ -25,6 +25,7 @@ import {
   insertSheetSection,
   insertTrackedGameResult,
   leaguePlayerId,
+  MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
 import { trackedCase } from '@/lib/tracking';
@@ -178,9 +179,11 @@ async function proposalMessage(
     status: 'proposed',
     createdAt: new Date(NOW),
   });
-  for (let index = 0; index < articles; index += 1) {
+  // and one article of another type, which the proposal does not count
+  const occurrences = [...Array.from({ length: articles }, () => type.id), MEDIA_STORM];
+  for (const [index, eventTypeId] of occurrences.entries()) {
     await db.insert(typeOccurrences).values({
-      eventTypeId: type.id,
+      eventTypeId,
       playerId: P01,
       articleUrl: `https://news.example.test/stories/${String(index)}`,
       articlePublishedAt: new Date(NOW),
