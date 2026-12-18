@@ -58,6 +58,7 @@ export {
   clearTypeLink,
   markTypeLink,
   reassignType,
+  reassignTypeKeepingSheet,
   recordCaseLinks,
   restampSheetVersion,
 } from './links';

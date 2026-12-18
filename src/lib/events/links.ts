@@ -69,6 +69,25 @@ export async function reassignType(
   );
 }
 
+/**
+ * Moves the events `eventIds` to the validated type `eventTypeId`, each keeping its
+ * qualification, the sheet type and version it was qualified under, and its mark, and
+ * leaving its case for the recalculation to re-derive: the attached events of a merge whose
+ * sheet does not cover the union, which then go to requalify against the merged version
+ * (TAX-25, TAX-27, CL-TAX-08). Refused for a type without a validated version. Gives the
+ * number moved.
+ */
+export async function reassignTypeKeepingSheet(
+  tx: Transaction,
+  eventIds: readonly number[],
+  eventTypeId: string,
+): Promise<Result<number, TypeNotValidated>> {
+  const version = await versionInForce(tx, eventTypeId);
+  return version === null
+    ? err({ kind: 'type_not_validated' })
+    : ok(await updateEvents(tx, inArray(events.id, [...eventIds]), { eventTypeId, caseId: null }));
+}
+
 /** The events a mark goes on: those of a list, or every event of a type that has no mark yet. */
 type MarkTarget = readonly number[] | Readonly<{ unmarkedOfType: string }>;
 
