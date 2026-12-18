@@ -9,9 +9,12 @@ export const trackingSentences = {
   // category count beside its chance-expected count, as two counts below the case number of
   // SEN-39, "6 of 12, 4.8 expected by chance", and with its percentage from it on; the labels
   // of the gaps, the mean gap in the forecast direction with the number of cases with a gap
-  // that it rests on, "12 cases with a gap"; the four assessments
-  // and, below the minimum of SUI-26, {n} being the minimum in force, the sentence that
-  // stands in their place
+  // that it rests on, "12 cases with a gap"; the four assessments, in the lower-case form
+  // that a text holds (glossary section 7.2), and, below the minimum of SUI-26, {n} being
+  // the minimum in force, the sentence that stands in their place. The set `RowAssessment`
+  // stays out of `VALUE_LABELS`: the table writes an assessment only inside a text, never
+  // as the capitalized UI label of section 4.1, and the sentence beside it has no such
+  // label; `value-labels.test.ts` ties each form to its 4.1 label (SUI-27)
   rowSummary: '{name}, assessment: {assessment}',
   categoryAgainstChance: '{k} of {m}, {e} expected by chance',
   categoryShareAgainstChance: '{k} of {m} ({share}), {e} expected by chance',

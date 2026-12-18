@@ -157,7 +157,7 @@ export async function CaseBlock({ caseId }: Readonly<{ caseId: string }>): Promi
       <CaseDecisions decisions={detail.decisions} zone={zone} />
       {/* --- Slot: the decision form, to exclude or reinstate the case with a reason of the
           closed list and its comment (SEN-17, IHM-25), which its own task adds --- */}
-      <CaseHistory history={detail.history} zone={zone} />
+      <CaseHistory history={detail.history} measuredGame={detail.measuredGame} zone={zone} />
     </div>
   );
 }

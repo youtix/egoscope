@@ -55,17 +55,13 @@ export const sensitivitySentences = {
   // The notices and the warning of the general-trend block (IHM-48, SEN-36, CL-SEN-13,
   // CL-SEN-16): a recalculation or a wait for statistics, with the date of the last complete
   // values shown beside it; the permanent warning of a criterion switched off for the type,
-  // {criterion} being one of the five labels of the criteria that a type can switch off
+  // {criterion} being the label that `valueLabel('DoubtfulCaseCriterion', …)` gives it
+  // (glossary section 4.1)
   recalculationInProgress: 'Recalculation in progress',
   awaitingStatistics: 'Awaiting statistics',
   lastCompleteValuesOf: 'Last complete values of {date}',
   criterionSwitchedOff:
     'Criterion switched off for this type: {criterion}. The effect cannot be separated from it.',
-  playingTimeTooLow: 'Playing time too low',
-  injuryReturn: 'Return from injury',
-  unusualStakes: 'Unusual stakes',
-  opponentStrength: 'Opponent strength',
-  coOccurring: 'Co-occurring',
 
   // The profiles block of the player page (IHM-23, SEN-19, SEN-46, CL-SEN-03, CL-SEN-22):
   // the summary line, which counts the profiles by verdict level, those below the case
@@ -83,7 +79,8 @@ export const sensitivitySentences = {
   earlierVersionCases: 'Cases on an earlier version',
 
   // The case detail (IHM-25, IHM-46, IHM-52, SEN-16 to SEN-18, CL-SEN-11, CL-VUE-15):
-  // the labels of its facts, as glossary sections 3.3, 3.6 and 3.7 give them; the
+  // the labels of its facts, as glossary sections 3.3, 3.6 and 3.7 give them, which the
+  // event page reads too for the facts it shares (IHM-67, CL-IHM-21); the
   // mentions of glossary section 7.2; where a source was published, the opponent of the
   // measured game by his team's full name, the link to the event's sheet (IHM-67) and
   // the games of the baseline; the status a manual decision found (SEN-17); a history
@@ -135,7 +132,8 @@ export const sensitivitySentences = {
   coOccurringValues: 'Same game as a case of {type}',
   // The game a calendar-derived event is derived from, in place of its sources: its two
   // teams by their full names, and the basis of the derivation, his recorded birthday or
-  // his last game for the former team, named when its name is stored (CL-VUE-15)
+  // his last game for the former team, named when its name is stored, on the case sheet
+  // and on the event page (CL-VUE-15, CL-IHM-21)
   gameTeams: '{awayLocation} {awayName} at {homeLocation} {homeName}',
   birthdayBasis: 'His recorded birthday: {date}',
   formerTeamBasis: 'His last game for {location} {name}: {date}',

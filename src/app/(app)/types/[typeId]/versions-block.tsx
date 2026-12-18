@@ -3,7 +3,7 @@ import 'server-only';
 import { io } from 'next/cache';
 import { notFound } from 'next/navigation';
 
-import { getDb } from '@/lib/db';
+import { eventTypes, getDb } from '@/lib/db';
 import { logger } from '@/lib/log';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
@@ -19,7 +19,7 @@ import {
   Notice,
   StatusPill,
 } from '@/lib/ui';
-import { formatCount, sentence } from '@/lib/wording';
+import { formatCount, sentence, valueLabel } from '@/lib/wording';
 
 import type { SheetChangeContent, SheetHistoryEntry, VersionCounters } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
@@ -32,13 +32,13 @@ const DIFFICULTIES: ReadonlyMap<string, string> = new Map([
   ['hard', sentence('taxonomy.difficultyHard')],
 ]);
 
-const CRITERIA: ReadonlyMap<string, string> = new Map([
-  ['playing_time_too_low', sentence('taxonomy.criterionPlayingTimeTooLow')],
-  ['injury_return', sentence('taxonomy.criterionInjuryReturn')],
-  ['unusual_stakes', sentence('taxonomy.criterionUnusualStakes')],
-  ['opponent_strength', sentence('taxonomy.criterionOpponentStrength')],
-  ['co_occurring', sentence('taxonomy.criterionCoOccurring')],
-]);
+// The glossary's label of each criterion that a type sheet can switch off (section 4.1).
+const CRITERIA: ReadonlyMap<string, string> = new Map(
+  eventTypes.switchedOffCriterion.enumValues.map((criterion) => [
+    criterion,
+    valueLabel('DoubtfulCaseCriterion', criterion),
+  ]),
+);
 
 /** The written kind of a version (TAX-20, TAX-27, CL-TAX-06). */
 function versionKindLabel(kind: VersionCounters['kind']): string {

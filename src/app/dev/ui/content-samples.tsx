@@ -61,8 +61,9 @@ const ITEMS = [
 ];
 
 /**
- * Cards, record facts (one of whose terms is the first label of a glossary term, which
- * opens its definition), a disclosure, the empty state and the loading placeholder.
+ * Cards, one titled by the first label of a glossary term, record facts (one of whose
+ * terms is the first label of a glossary term), each term opening its definition, a
+ * disclosure, the empty state and the loading placeholder.
  */
 export function BlockSamples(): ReactNode {
   return (
@@ -79,6 +80,9 @@ export function BlockSamples(): ReactNode {
             },
           ]}
         />
+      </Card>
+      <Card title={<GlossaryTerm term="event" label="Events" />} headingLevel="h3">
+        <p>Two events of the sample player.</p>
       </Card>
       <Disclosure summary="Show the detail of the sample">
         <p>The detail of the sample, shown on demand.</p>

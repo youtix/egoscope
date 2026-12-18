@@ -4,18 +4,17 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { incidents, journalEntries, taskRuns } from '@/lib/db';
+import { valueLabel } from '@/lib/wording';
 
 import {
   BLOCKING_ERROR_WORDS,
   CATEGORY_LABELS,
   CAUSE_WORDS,
   codesOf,
-  INCIDENT_NAMES,
   LEVEL_LABELS,
   NOTIFICATION_CATEGORY_WORDS,
   SERVICE_LABELS,
   SERVICE_WORDS,
-  TASK_NAMES,
   TRIGGER_WORDS,
   wordsFor,
 } from './labels';
@@ -87,10 +86,15 @@ describe('the words of the journal', () => {
   });
 
   it('[TRV-26] names every scheduled task and every incident kind as glossary section 9 does', () => {
-    expect(TASK_NAMES).toStrictEqual(namesOf('9.1', '9.2'));
-    expect(INCIDENT_NAMES).toStrictEqual(namesOf('9.2', '9.3'));
-    expect(inOrder(TASK_NAMES.keys())).toStrictEqual(inOrder(taskRuns.taskKey.enumValues));
-    expect(inOrder(INCIDENT_NAMES.keys())).toStrictEqual(inOrder(incidents.kind.enumValues));
+    const taskNames = new Map(
+      taskRuns.taskKey.enumValues.map((key) => [key, valueLabel('TaskKey', key)]),
+    );
+    const incidentNames = new Map(
+      incidents.kind.enumValues.map((kind) => [kind, valueLabel('IncidentKind', kind)]),
+    );
+
+    expect(taskNames).toStrictEqual(namesOf('9.1', '9.2'));
+    expect(incidentNames).toStrictEqual(namesOf('9.2', '9.3'));
   });
 
   it('labels every service role as the glossary does, and names each inside a sentence', () => {

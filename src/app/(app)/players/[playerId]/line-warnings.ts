@@ -1,28 +1,7 @@
-import { sentence } from '@/lib/wording';
+import { sentence, valueLabel } from '@/lib/wording';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
-import type { ProfileWarning, SwitchableCriterion } from '@/lib/sensitivity';
-
-/** The label of a criterion that a type can switch off (record 0016, CL-SEN-13). */
-function criterionLabel(criterion: SwitchableCriterion): string {
-  switch (criterion) {
-    case 'playing_time_too_low': {
-      return sentence('sensitivity.playingTimeTooLow');
-    }
-    case 'injury_return': {
-      return sentence('sensitivity.injuryReturn');
-    }
-    case 'unusual_stakes': {
-      return sentence('sensitivity.unusualStakes');
-    }
-    case 'opponent_strength': {
-      return sentence('sensitivity.opponentStrength');
-    }
-    case 'co_occurring': {
-      return sentence('sensitivity.coOccurring');
-    }
-  }
-}
+import type { ProfileWarning } from '@/lib/sensitivity';
 
 /**
  * Whether the coverage of an included type is incomplete (SEN-46, BKT-06, TAX-24,
@@ -65,7 +44,7 @@ function coverageWarnings(
 function warningText(warning: ProfileWarning): readonly string[] {
   switch (warning.kind) {
     case 'confounder_not_separable': {
-      const criterion = criterionLabel(warning.criterion);
+      const criterion = valueLabel('DoubtfulCaseCriterion', warning.criterion);
       return [sentence('sensitivity.criterionSwitchedOff', { criterion })];
     }
     case 'birthday_not_recorded': {

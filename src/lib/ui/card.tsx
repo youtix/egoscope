@@ -4,7 +4,11 @@ import type { HeadingLevel } from './heading';
 import type { ReactNode } from 'react';
 
 export type CardProps = Readonly<{
-  title?: string;
+  /**
+   * The card's title: a text, or one that holds the `GlossaryTerm` of a term of glossary
+   * section 7.7, which opens its definition (IHM-15).
+   */
+  title?: ReactNode;
   /** The level of the title in the screen's outline. */
   headingLevel?: HeadingLevel;
   children: ReactNode;

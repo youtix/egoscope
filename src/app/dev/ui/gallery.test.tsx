@@ -112,6 +112,15 @@ describe('Gallery', () => {
     expect(within(blocks).getByRole('status')).toHaveTextContent('Loading the samples');
   });
 
+  it('[IHM-15] shows a card titled by the first label of a glossary term', () => {
+    render(<Gallery />);
+
+    const heading = within(screen.getByRole('region', { name: 'Blocks' })).getByRole('heading', {
+      name: 'Events',
+    });
+    expect(within(heading).getByRole('button', { name: 'Events' })).toBeVisible();
+  });
+
   it("[IHM-15] shows the card's facts, the first term the first label of a glossary term", () => {
     render(<Gallery />);
 

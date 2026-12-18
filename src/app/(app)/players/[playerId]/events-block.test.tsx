@@ -32,6 +32,8 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 9));
 const UNKNOWN_PLAYER = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b';
+const EVENT_DEFINITION =
+  'A public, dated fact about a followed player that may touch his ego, filed under one event type and dated by the moment it became public.';
 
 /** A database of the test's own, which the block reaches through `getDb()`. */
 async function servedDatabase(): Promise<Database> {
@@ -158,6 +160,19 @@ describe('EventsBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       screen.getByText('A category of events, defined by a type sheet you validated.'),
     ).toBeInTheDocument();
+  });
+
+  it('[IHM-15] titles the block with the first label of the term "event", whose button opens its definition', async () => {
+    const db = await servedDatabase();
+    const player = await insertPlayer(db);
+
+    render(await EventsBlock({ playerId: player.id }));
+
+    const heading = screen.getByRole('heading', { level: 2, name: 'Events' });
+    expect(within(heading).getByRole('button', { name: 'Events' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(EVENT_DEFINITION, { exact: true }).id,
+    );
   });
 
   it('[IHM-56] says why a player without events has none, and what records them', async () => {
