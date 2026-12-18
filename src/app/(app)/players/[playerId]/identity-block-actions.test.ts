@@ -11,6 +11,7 @@ import {
 } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
   insertPlayer,
   insertRequest,
   insertUnmappedPlayer,
@@ -90,6 +91,12 @@ async function servedDatabase(): Promise<Database> {
   const open = { db: database.db };
   vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve(open)]]));
   return database.db;
+}
+
+/** A backtest request to do for `playerId`, asking the media storm, whose type it first writes. */
+async function requestToDo(db: Database, playerId: string) {
+  await insertEventType(db);
+  return insertRequest(db, { playerId });
 }
 
 /** The form of a status change, with `reason`, or none. */
@@ -195,7 +202,7 @@ describe('the status actions of the player page', { timeout: DATABASE_TEST_TIMEO
   it('[CA-JOU-12] [CA-BKT-09] [JOU-19] [BKT-14] withdraws a player in one transaction that cancels his request to do as "player withdrawn", after which no new request can be created for him', async () => {
     const db = await servedDatabase();
     const player = await insertPlayer(db);
-    const request = await insertRequest(db, { playerId: player.id });
+    const request = await requestToDo(db, player.id);
 
     const state = await withdrawPlayerAction(
       player.id,
@@ -232,7 +239,7 @@ describe('the status actions of the player page', { timeout: DATABASE_TEST_TIMEO
   it('[JOU-15] [BKT-14] refuses to withdraw a withdrawn player and cancels nothing: his request to do stays', async () => {
     const db = await servedDatabase();
     const player = await insertPlayer(db, { overrides: { status: 'withdrawn' } });
-    const request = await insertRequest(db, { playerId: player.id });
+    const request = await requestToDo(db, player.id);
 
     const state = await withdrawPlayerAction(
       player.id,
@@ -261,7 +268,7 @@ describe('the status actions of the player page', { timeout: DATABASE_TEST_TIMEO
       displayName: 'Orrin Thistlewood',
       status: 'paused',
     });
-    const request = await insertRequest(db, { playerId: player.id });
+    const request = await requestToDo(db, player.id);
     const older = shown(player.rowVersion - 1);
 
     const refused = await withdrawPlayerAction(player.id, older, formWith('left_nba'));
@@ -310,6 +317,8 @@ describe('the status actions of the player page', { timeout: DATABASE_TEST_TIMEO
       displayName: 'Orrin Thistlewood',
       status: 'paused',
     });
+    // The maximum may go below the indicative minimum only once that minimum is lowered.
+    await setOwnerParam(db, 'players.indicativeMin', 0);
     await setOwnerParam(db, 'players.maxActive', 1);
 
     const state = await reactivatePlayerAction(
