@@ -1,6 +1,7 @@
 import { err, ok } from '@/lib/result';
 
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
+import { ownCopiedRequests } from './instances/own-copied-requests';
 import { ownPlayerToDelete } from './instances/own-player-to-delete';
 import { ownProfiledPlayer } from './instances/own-profiled-player';
 import { loadReferenceData, scenarios, underSeedLock } from './scenarios';
@@ -21,6 +22,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   InstanceScenario<JsonValue>
 >([
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
+  ['own-copied-requests', ownCopiedRequests],
   ['own-player-to-delete', ownPlayerToDelete],
   ['own-profiled-player', ownProfiledPlayer],
 ]);

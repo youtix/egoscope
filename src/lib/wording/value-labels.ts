@@ -151,6 +151,16 @@ export const VALUE_LABELS = {
     ['taxonomy_changed', 'Taxonomy changed'],
   ],
 
+  // --- Backtest requests -------------------------------------------------------------
+  BacktestRequestTrigger: [
+    ['manual_action', 'Requested by you'],
+    ['detection', 'Detection'],
+    ['type_validated', 'Type validated'],
+    ['type_reactivated', 'Type reactivated'],
+    ['type_broadened', 'Type broadened'],
+    ['incomplete_import', 'Incomplete import'],
+  ],
+
   // --- Automatic tracking and validation ------------------------------------------
   RecordingTiming: [
     ['recorded_in_time', 'Recorded in time'],
