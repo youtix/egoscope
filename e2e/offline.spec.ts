@@ -202,7 +202,7 @@ test.describe('the app offline', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   });
 
-  test('[TRV-22] [IHM-41] [CL-IHM-06] offline, leads from the page of the last screen that the app could not bring back to Home, which stays', async ({
+  test('[TRV-22] [IHM-41] [IHM-57] [CL-IHM-06] offline, leads from the page of the last screen that the app could not bring back to Home, which stays', async ({
     page,
   }) => {
     await page.goto(SETTINGS);
