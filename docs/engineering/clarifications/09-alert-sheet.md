@@ -54,7 +54,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - The state always follows ALE-26: a closed sheet whose last non-dismissed event is dismissed becomes « annulée », and reinstatement brings it back to « close » (ALE-22). Its outcome block stays visible and unchanged, the update journal records the dismissal with its date, and no message is sent. How the case then counts follows SUI-17 (CL-DET-09).
   - After each `game-tracking` run, `recordOutcomeChange` compares and updates the outcomes of every sheet, a canceled one included (CL-ALE-12); "unchanged" means that the cancellation itself removes no outcome, adds none and rewrites none.
-  - Not in the code on `main`: AT-alert-close (issue #152) builds it.
+  - As built: `recordOutcomeChange` (`src/lib/alerts/outcome-changes.ts`) reads every outcome with no condition on the status of its sheet and stores the live values of each whose fields differ; `close` (`src/lib/alerts/close.ts`) answers `ok(sheet.status)` and writes nothing when `sheet.status !== 'open'`, so a canceled sheet gets no outcome and loses none.
+  - Not in the code on `main`: AT-alert-updates (issue #184) builds the change of state on a dismissal and a reinstatement (`onEventDismissed`, `onEventReinstated`), and the game-tracking task (issue #219) calls `recordOutcomeChange` at the end of each run.
 - **Why:** ALE-26's states are definitions; ALE-28 forbids rewriting the outcome, not changing the state.
 - **Owner review:** no
 
@@ -277,7 +278,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** ALE-27 records the outcomes at closure, while an outcome may already have been recorded earlier for an event of the sheet, and ALE-28 forbids rewriting a sheet.
 - **Ruling:**
   - An outcome recorded earlier for an event of a sheet stays as it is, with the profile after the case frozen when it was recorded (`domain-model/alert-sheets.md` §1.8 and §3); `close` records only the outcomes that the sheet lacks.
-  - Not in the code on `main`: AT-alert-close (issue #152) builds it.
+  - As built: `close` (`src/lib/alerts/close.ts`) records, in `recordOutcomes`, the outcomes of the non-dismissed events in `live.filter((row) => row.outcomeId === null)` alone, with a snapshot of the profile and an `outcome_recorded` entry for the outcome the sheet shows for each case among them; an outcome already recorded gets no second row, snapshot or entry.
 - **Why:** the profile after the case is what the case did to the profile when it was recorded (CL-ALE-12), and recording it again at a later closure would rewrite it.
 - **Owner review:** yes — should a closure keep an outcome recorded earlier with the profile frozen then, rather than record it again with the values of the closure?
 

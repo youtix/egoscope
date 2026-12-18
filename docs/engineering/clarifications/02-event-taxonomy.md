@@ -111,7 +111,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Ruling:** an event found "does not conform" (TAX-25) or fitting none of the types of a split (TAX-29) is erased with the scope of a withdrawal (DSN-27), with no fingerprint and no change of the global counter. The erasure is counted on the sheet: a requalification erasure in the new version's "erased" count, a split erasure in the last version of the split type, shown on that type's sheet (TAX-26). Journal references to the event then read "an item that no longer exists" (CL-TRV-10).
   - A narrowing (TAX-25) or a split (TAX-29) marks every event of the type, the dismissed detected events included, since a dismissal can be undone (DET-45) and a reinstated event must come back with its mark. While an event is dismissed, the to-do count, the review list and the count of cases that rest on an earlier version (H-TAX-09, CL-TAX-07) leave it out, and the review refuses a choice on it (Lot 2, not built).
   - A split marks every event of the original `to_distribute`, one already marked `to_requalify` included, whose mark it replaces; the owner gives one answer on the broadening for the act, on version 1 of every new type (CL-BKT-06), and the split writes one `type_split` journal entry, none for the birth of a new type.
-  - Not in the code on `main`: PT-taxonomy-split (issue #207) builds it.
+  - As built: `split` (`src/lib/taxonomy/split.ts`) withdraws the type, then `applySplit` creates each new type through `createSplitType`, whose version 1 of kind `validation` takes `isBroadening: birth.coversMore`, the one answer of the request; `markToDistribute` gives `markTypeLink` the identifiers of every event of the type, with no filter on the dismissal or on a mark, so that `to_distribute` replaces a `to_requalify` mark; and `record(tx, { messageKey: 'type_split', eventTypeId: original.id })` writes the one journal entry, `createSplitType` writing none.
 - **Why:** TAX-25 gives the model; a fingerprint exists only for sensitivity withdrawals (record 0017).
 - **Owner review:** yes — possible change: one answer per new type would spare supplement requests for the new types that do not cover more.
 
@@ -246,7 +246,8 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Problem:** the reason of a type modification and the reason of a canceled backtest request are free texts that the owner types, which DSN-10 subjects to file 13's rules, while no requirement gives them a length, as CL-TAX-11 does for a withdrawal reason.
 - **Ruling:**
   - The reason of a type modification and the reason of a canceled backtest request take the bound of an event description (`events.maxDescriptionLength`) through the text check, with its field error.
-  - Not in the code on `main`: F-followups-taxonomy-2 (issue #780) and BI-backtests-edit (issue #161) build it.
+  - The reason of a canceled backtest request is built: `cancel` (`src/lib/backtests/edit.ts`) trims it and refuses it with `{ kind: 'invalid_reason', breaches }` when `checkText(text, await getParam(tx, 'events.maxDescriptionLength'))` gives a breach, before it writes anything; an empty reason is stored null.
+  - Not in the code on `main` for the reason of a type modification: F-followups-taxonomy-2 (issue #780) builds it.
 - **Why:** every free text has a bound, and the description's is the one DSN-20 gives the owner's texts, as CL-TAX-11 reads it for a withdrawal reason.
 - **Owner review:** yes — should these two reasons take the bound of an event description, rather than stay unbounded?
 
