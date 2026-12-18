@@ -254,5 +254,26 @@ export const interfaceSentences = {
     'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
   currentVersionTitle: 'Current version',
 
+  // The getting-started guide of Home (IHM-53, CA-IHM-13, CL-IHM-18, CL-IHM-28): its title, the
+  // six steps of Lot 1, the two states of a step, why a step is not available yet, and
+  // "Hide the guide" with the texts of its refusals
+  gettingStarted: 'Getting started',
+  guideInstall: 'Install the app on your phone (optional)',
+  guideValidateType: 'Validate at least one event type',
+  guideAddPlayer: 'Add at least one player',
+  guideRequestBacktest: 'Request a backtest and copy the prompt',
+  guideSaveResult: 'Paste and save the result',
+  guideViewProfile: 'Look at the first profile',
+  guideStepDone: 'Done',
+  guideStepToDo: 'To do',
+  guideNoPlayer: 'no followed player yet',
+  guideNoRequest: 'no request yet: request a backtest and copy the prompt first',
+  guideNoProfile: 'no profile yet: paste and save the result first',
+  hideGuide: 'Hide the guide',
+  guideNotHidden: 'The guide was not hidden',
+  guideNotHiddenMessage: 'The app cannot hide the guide right now: try again in a few minutes.',
+  guideNowHidden: 'The guide is hidden on every device.',
+  guideStillShown: 'The guide is shown on every device.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
