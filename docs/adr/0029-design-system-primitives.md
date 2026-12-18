@@ -38,3 +38,11 @@ Each candidate also wraps elements that the platform already makes accessible, o
 
 - Base UI stops being maintained, or a screen-reader defect in it goes unfixed: React Aria Components replaces it, behind the same components of `src/lib/ui`.
 - The platform covers a pattern well on phones, such as a native dialog that every target browser closes on a tap outside: the native element replaces the Base UI part.
+
+## Amendments
+
+### 2026-12-18 — The filter form, the date field and `next/form` (CL-IHM-04; pull requests #716 and #725)
+
+- A filter form is `FilterForm` of `@/lib/ui`: it sends its fields in the screen's own address, a period as the parameters `from` and `to`, and shows what the address applies, again at each change of the address, so that the screen beside it shows the active filter (IHM-49). Like `Form`, it renders with the browser's validation off, the server checking in the app's words.
+- A date field is `DateInput`, the browser's own date field, written in the device's format, which sends `YYYY-MM-DD` (CL-IHM-04).
+- Outside `src/lib/ui/`, lint refuses the native elements that a component of `src/lib/ui` replaces (`button`, `input`, `select`, `textarea`, `dialog`, `form`, `details` and `summary`) and the import of `next/form`, which `FilterForm` wraps: the rule `egoscope/no-raw-elements` (`scripts/eslint-raw-elements.ts`), applied by `eslint.config.ts` to the `.tsx` files of `src/` outside `src/lib/ui/`.

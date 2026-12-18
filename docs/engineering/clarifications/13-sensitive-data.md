@@ -217,6 +217,16 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Why:** a withdrawal reaches every place the event can live (DSN-27), and a pasted text cannot be reliably searched for one event, so the whole draft goes; a device's unsent copy can only be judged by what every screen may show, the counter, since a record of the requests concerned would designate the player.
 - **Owner review:** yes — the owner loses an import in progress for that player, which no French text foresaw, and a draft typed offline for any player is discarded when an event was withdrawn, or declined or deleted for sensitivity, before the device reconnected; a sent copy whose request was imported elsewhere is still marked « demande déjà importée ».
 
+## CL-DSN-23 — No tracking line in the withdrawal preview
+
+- **Affects:** DSN-28, IHM-68, CA-DSN-11; CL-DSN-19, CL-SUI-17
+- **Problem:** DSN-28 shows before a withdrawal what it will reach, and the tracked cases that hold the event change too (CL-SUI-17), without anything saying whether the preview counts them.
+- **Ruling:**
+  - The preview shows articles, alert sheets and messages, and no line for tracking: the tracked cases are rebuilt without the event and not counted.
+  - Not in the code on `main`: SX-withdraw-screen (issue #237) and AT-tracking-erase (issue #241) build it.
+- **Why:** a rebuilt case keeps existing, so a count of tracking entries would say nothing the owner can act on, while the preview's other lines name what goes away.
+- **Owner review:** yes — should the withdrawal preview leave out the tracked cases that the withdrawal rebuilds? The other choice shows how many tracking entries the withdrawal changes.
+
 ## Ruled elsewhere
 
 - **Showing a fingerprint match in the import preview** — owned by 06 (IMP-37): ruled by CL-IMP-28 (the flag beside the event with the choice "don't record — sensitive data", nothing preselected (record 0017), the save confirmation saying how many flagged events will be recorded, and the matched fingerprints of an event recorded anyway erased, CL-DSN-06).

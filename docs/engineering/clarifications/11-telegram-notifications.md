@@ -59,6 +59,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Every Telegram message actually sent counts once — a digest counts once — service messages included, except the link confirmation, which is always sent and never counted, and the cap message itself. The day runs from 00:00 to 24:00 in the owner's zone.
   - When a message would be sent after the cap is reached, the app sends the cap message instead, once that day. That message and every later one that day, urgent ones included, take the status « abandonné », with "daily cap" as the reason in the activity journal, and are never sent later; their facts stay in the app (TEL-02).
   - The cap message: first line "Egoscope · " and the cap label; then the number of messages sent that day, that nothing more will be sent before 00:00 of the next day in the owner's zone, and that everything stays in the app; a link to the home screen. It leaves when the message it replaces would have left.
+  - A notice to a chat that is no longer linked (TEL-30), held back by the daily cap, is abandoned with the reason "daily cap" and brings no cap message; the cap message goes to the linked chat, in place of the first message that this chat would have received after the cap. As built: `sendCountedNotice` (`src/lib/notifications/link-messages.ts`) writes the notice `discarded` with the reason `daily_cap` when `decision !== 'send'`, and `capOfDay` passes `capMessageExists: true` to `capDecision`, so that a notice is never the message that the cap message replaces.
 - **Why:** the cap guards against a runaway, and carrying the backlog to the next day would restart it.
 - **Owner review:** yes
 
@@ -198,16 +199,20 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** TEL-16, TEL-22, TEL-25, TEL-29, TEL-32, TRV-47
 - **Problem:** "a test message can be requested at any time", but its contents and sending conditions are not given.
 - **Ruling:** the notification settings offer it while a conversation is linked, and the installation check can send it (TRV-47). Contents: first line "Egoscope · " and the test label; one line saying it is a test and that notifications reach this conversation, with the date and time of sending and the zone; a link to the notification settings. It leaves at once, during quiet hours too, since the owner asked for it; it is not sent when the master switch is off (TEL-16) or the daily cap is reached (TEL-22), and the screen says why. It counts toward the cap and is never retried: the settings screen shows "sent" or the failure's reason.
-- **Why:** a test must answer now; a retry minutes later would answer nothing.
-- **Owner review:** no
+  - A test message that fails leaves a journal entry with its reason and no message in the list: it is never retried, never joins the catch-up (CL-TEL-12) and never raises the banner of Home (TEL-36); a test message leaves a row only when it is sent.
+  - Not in the code on `main`: AT-notify-delivery (issue #221) builds it.
+- **Why:** a test must answer now; a retry minutes later would answer nothing, and a failed test is the owner's own question, answered on the screen that asked it, not a message the app owes him.
+- **Owner review:** yes — should a test message that fails leave only a journal entry, with no row in the list of messages, no retry, no catch-up and no banner on Home? The other choice keeps it in the list as « en échec », where the catch-up and the banner of TEL-36 take it up.
 
 ## CL-TEL-20 — Master switch, unlinking and pending messages
 
 - **Affects:** TEL-25, TEL-26, TEL-30, TEL-36, TEL-37
 - **Problem:** nothing says what becomes of messages waiting, deferred or failed when the owner suspends notifications or unlinks, nor after a broken link is relinked.
 - **Ruling:** turning the master switch off, or unlinking, abandons every message not yet sent — to send, deferred, being retried or failed — and nothing is sent for them later (TEL-25). Linking a new conversation in place of the old one sends the pending messages to the new one. After a definitive failure (TEL-37), unsent messages become « en échec »; once a conversation is linked again, the catch-up (CL-TEL-12) covers those still current.
-- **Why:** this is the rule TEL-26 gives for a disabled category, while a broken link is a failure the owner did not choose.
-- **Owner review:** no
+  - Turning the master switch or a category off abandons the messages not yet sent at that very moment, through one operation called in the transaction of the change and first in each dispatch run: turning it back on before the next run sends none of them.
+  - Not in the code on `main`: AT-notify-dispatch (issue #188) builds the operation; AT-settings-notifications-screen (issue #295) calls it.
+- **Why:** this is the rule TEL-26 gives for a disabled category, while a broken link is a failure the owner did not choose; abandoning at the change itself keeps a switch turned off and on again between two runs from sending what the owner silenced.
+- **Owner review:** yes — should turning the master switch or a category off abandon at that very moment the messages not yet sent, so that turning it back on before the next run sends none of them? The other choice abandons only what the next dispatch run finds still switched off.
 
 ## CL-TEL-21 — Calendar-derived events in messages
 
@@ -234,7 +239,11 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** TEL-07, TEL-29, TEL-31, IHM-10
 - **Problem:** TEL-07 and IHM-10 forbid secrets in links, while TEL-29 carries a one-time code in the "Open Telegram" button.
 - **Ruling:** As written: TEL-29 says the code is « porté par le bouton « Ouvrir Telegram » »; TEL-07 and IHM-10 concern the return links to the app and its screens' addresses. The code is single-use, valid 15 minutes by default (the TEL-29 parameter), and its value is never written to the activity journal, refused attempts included (TEL-31).
-- **Why:** the code is the linking mechanism itself, short-lived and single-use.
+  - Linking as built, no other ruling of this file ruling the link itself:
+    - Without `TELEGRAM_WEBHOOK_SECRET`, linking writes no inbound filter: `writeFilter` (`src/lib/notifications/linking.ts`) returns when `secret === undefined`, so the webhook refuses every request and polling reads the database.
+    - A link confirmation whose first send fails, waits for the quota or cannot be written yet, without `APP_BASE_URL`, stays `to_send`, as the delivery expects it: `sendConfirmation` (`src/lib/notifications/link-messages.ts`) returns without a write when `!settingsUrl.ok` or `!sent.ok`, and marks it `sent` only where its status is still `to_send`.
+    - The notice to a replaced chat (TEL-30) is written after its one attempt, as sent or abandoned, never `to_send`: `sendUnlinkedNotice` (`link-messages.ts`) tries it once more only when the quota frees within a second (`availableAt - now() <= NOTICE_WAIT_MAX_MS`), then writes it `discarded` with the reason `unlinked` when it is still held back or Telegram refused it; held back by the daily cap, it is abandoned as CL-TEL-07 says.
+- **Why:** the code is the linking mechanism itself, short-lived and single-use; the confirmation is the one message the owner waits for, so the delivery takes it over, while the notice goes to a chat that the delivery no longer serves.
 - **Owner review:** no
 
 ## CL-TEL-24 — Quiet hours on the nights the clocks change
@@ -288,6 +297,51 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A request created, or whose deadline moved, inside the lead window of TEL-10 is reminded at once.
   - Not in the code on `main`: AT-notify-reminders (issue #158) builds it.
 - **Why:** one subject for the screen and the message, and a reminder schedule that a reopening does not reset.
+- **Owner review:** no
+
+## CL-TEL-29 — Composing an alert whose profile is pending
+
+- **Affects:** TEL-11, ALE-05; CL-TEL-13, CL-DET-18
+- **Problem:** TEL-11 sends the message of a sheet produced before its profile was computed once the values come in (CL-TEL-13), but nothing says what the composition does when it is asked for such a sheet before then, nor how a sheet whose sections are only uncovered or incomplete is composed.
+- **Ruling:**
+  - The composition refuses an alert whose profile values are not in yet, with the expected failure `profile_pending`, and writes nothing; the message is composed when the values enter the sheet (CL-TEL-13).
+  - A sheet whose sections are only uncovered or incomplete is composed normally.
+  - The stored mention "text not kept" equals `notifications.textNotKept` (CL-DET-18).
+  - Not in the code on `main`: AT-notify-compose (issue #187) builds it.
+- **Why:** an alert without its profile would announce nothing that TEL-11 asks for, while an uncovered or incomplete section is the profile as it stands and says so.
+- **Owner review:** yes — should the composition refuse an alert whose profile values are not in yet, and write nothing until they enter? The other choice composes the message with the profile left blank.
+
+## CL-TEL-30 — A calendar event that is dropped
+
+- **Affects:** TEL-38, TEL-19, TEL-36; CL-TEL-12, CL-ALE-13
+- **Problem:** TEL-38 abandons the pending messages about an event that is dropped, but a pending digest or catch-up holds that event beside others, and `domain-model/notifications.md` §1.8 says only that the unsent messages naming it are discarded.
+- **Ruling:**
+  - When a calendar-derived event is dropped, only the pending single messages about it are discarded, and the rows that tie it to messages are deleted (CL-TEL-31).
+  - A pending digest or catch-up goes out without the line about that event.
+  - Not in the code on `main`: AT-notify-event-references (issue #783) builds it.
+- **Why:** the other facts of a digest or a catch-up are still owed to the owner, and the line about the dropped event is the only part that TEL-38 abandons.
+- **Owner review:** yes — should a pending digest or catch-up still go out, without the line about a dropped event? The other choice discards the whole digest or catch-up.
+
+## CL-TEL-31 — The messages an event is tied to
+
+- **Affects:** TEL-38, TEL-19, TEL-36, DSN-28; CL-TEL-09, CL-TEL-12, CL-DSN-19
+- **Problem:** a withdrawal counts and deletes the messages about an event (CL-TEL-09, CL-DSN-19), and a dropped event abandons them (CL-TEL-30), but `domain-model/notifications.md` §1.5 does not say which messages carry a tie to the event: an alert, its updates, the digest that grouped one of them, the catch-up.
+- **Ruling:**
+  - An event is tied to the alert about it, to that alert's updates, to the digest that grouped one of them and, when a first send failed, to the catch-up message.
+  - A message grouped into a digest and never sent alone gets no tie of its own: the digest carries it.
+  - A withdrawal follows these ties to delete or count the messages about an event.
+  - Not in the code on `main`: AT-notify-event-references (issue #783) builds it.
+- **Why:** the ties name exactly the messages that reached the conversation with the event in them, which are the ones a withdrawal counts and deletes.
+- **Owner review:** yes — should a message grouped into a digest and never sent alone get no tie of its own, the digest carrying it? The other choice ties every message, grouped ones included.
+
+## CL-TEL-32 — The urgency of a game whose time is to be determined
+
+- **Affects:** TEL-21, STA-31; CL-BKT-24, CL-ALE-23, CL-STA-14
+- **Problem:** TEL-21 makes a message urgent when its game starts before the end of the quiet hours, but a game whose time is to be determined has no start time to compare.
+- **Ruling:**
+  - For urgency, such a game counts from 00:00 US Eastern of its day, as CL-BKT-24 counts a deadline: such a game counts as started from 00:00 US Eastern of its day (STA-31, CL-ALE-23).
+  - Not in the code on `main`: AT-notify-dispatch (issue #188) builds it.
+- **Why:** one start for every rule that needs one, the earliest instant the game can start, so that no message about it waits past its start.
 - **Owner review:** no
 
 ## Passed to the glossary

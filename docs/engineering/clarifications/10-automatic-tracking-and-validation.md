@@ -231,6 +231,18 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Why:** IHM-50 and glossary §8.1 allow the word "forecast" only in the terms of file 10, never to announce a coming game; the owner loses nothing, since the profile's verdict is on the alert sheet and the profile screen, as a measure of the past.
 - **Owner review:** yes — before the game, a tracked case shows no forecast.
 
+## CL-SUI-22 — The order of a game-tracking run
+
+- **Affects:** SUI-12, SUI-14, SUI-19, ALE-27, TEL-13; CL-ALE-12, CL-TRV-08
+- **Problem:** after a statistics update, game tracking records each measured case's category and result and closes the alert sheets of its events, which freeze the profile, while the recalculation counts the newly measured case in that profile (SUI-14): nothing says which runs first, so a sheet could freeze, and a result message carry, a profile that does not hold the case yet.
+- **Ruling:**
+  - After a statistics update, the recalculation run counts the newly measured case in its profile first; game tracking runs after the recalculation run that counted the newly measured case (CL-TRV-08).
+  - For each case that left "awaiting game", in one transaction, it records the category with its entry, then the result and, for a first result, its fact, read from the stored profile, then closes the alert sheets of the case's events (`alerts.close`), which freeze the profile as that recalculation stored it (ALE-27, CL-ALE-12, CL-TRV-08).
+  - Game tracking requests no recalculation; a case without a frozen forecast is left to the next run.
+  - Not in the code on `main`: AT-tracking-results (issue #190) and AT-game-tracking-task (issue #219) build it.
+- **Why:** the outcome of a sheet and the result message show the profile that counts the case they report, and a run that requests no recalculation never feeds itself.
+- **Owner review:** yes — should game tracking wait for the recalculation that counts the newly measured case, so that its results and the sheets it closes show the profile with that case? The other choice records the results and closes the sheets first, on the profile without the case.
+
 ## Passed to the glossary
 
 - « pronostic », « pronostic figé », « pronostic tardif », « sans pronostic »: the English word must carry no betting sense (ALE-18, TEL-05).
