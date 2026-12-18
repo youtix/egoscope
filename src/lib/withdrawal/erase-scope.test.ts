@@ -23,11 +23,13 @@ import {
   withdrawnEventCount,
 } from '@/lib/events';
 import { history } from '@/lib/imports';
-import { record } from '@/lib/journal';
+import { list, record } from '@/lib/journal';
 import { err, ok } from '@/lib/result';
 import { processRecalculationJobs, requestFullRecalculation } from '@/lib/sensitivity';
 import {
+  birthdayOnNextGameDay,
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
   insertEventSource,
   insertEventType,
   insertHistoricalEvent,
@@ -123,6 +125,25 @@ async function importedPair(db: Database): Promise<ImportedPair> {
     answer: 'distinct_facts',
   });
   return { player, request, imported, withdrawn, kept };
+}
+
+/** The media storm to withdraw of the first invented player's import. */
+async function historicalEvent(db: Database): Promise<EventRow> {
+  const { withdrawn } = await importedPair(db);
+  return withdrawn;
+}
+
+/** A media storm detected for the first invented player, with no Lot 2 row. */
+async function detectedEvent(db: Database): Promise<EventRow> {
+  await insertEventType(db);
+  const player = await insertPlayer(db);
+  return insertDetectedEvent(db, { playerId: player.id });
+}
+
+/** The event derived from the calendar for the first invented player's birthday game. */
+async function calendarEvent(db: Database): Promise<EventRow> {
+  const { event } = await birthdayOnNextGameDay(db);
+  return event;
 }
 
 /** How many events each import of the player added, as its history counts them (IMP-37). */
@@ -233,12 +254,16 @@ async function sharedCase(db: Database) {
   return { player, withdrawn };
 }
 
-/** What an erasure of `event` left: its row, the ledger, the exits, the jobs, the journal and its case. */
+/**
+ * What an erasure of `event` left: its row, the ledger, the exits, the jobs, the references
+ * of the entries "an event was withdrawn", and whether its case was rebuilt.
+ */
 async function traceOf(db: Database, event: EventRow) {
   const caseId = event.caseId ?? 0;
   const [left] = await db.select({ rows: count() }).from(events).where(eq(events.id, event.id));
-  const [entries] = await db
-    .select({ rows: count() })
+  const { playerId, playerEventId, eventTypeId, caseId: entryCaseId } = journalEntries;
+  const entries = await db
+    .select({ playerId, playerEventId, eventTypeId, caseId: entryCaseId })
     .from(journalEntries)
     .where(eq(journalEntries.messageKey, 'event_withdrawn'));
   const [kept] = await db
@@ -253,7 +278,7 @@ async function traceOf(db: Database, event: EventRow) {
     fingerprint,
     exits: await db.select({ reason: tallyExits.exitReason }).from(tallyExits),
     jobs: await db.select({ scope, playerIds, eventTypeIds, cause }).from(recalculationJobs),
-    entries: entries?.rows,
+    entries,
     caseRebuilt: kept?.createdAt.getTime() === LATER,
   };
 }
@@ -376,6 +401,32 @@ describe('the erasure with a withdrawal’s scope', { timeout: DATABASE_TEST_TIM
       outcomes: 1,
     });
   });
+
+  it('[CL-TRV-10] refuses an event that no longer exists and changes nothing, the entries that named it reading as an item that no longer exists', async () => {
+    const db = await database();
+    const withdrawn = await historicalEvent(db);
+    await db.transaction(async (tx) =>
+      record(tx, { messageKey: 'historical_event_corrected', playerEventId: withdrawn.id }),
+    );
+    await erase(db, withdrawn.id, WITHDRAWAL);
+    const before = await traceOf(db, withdrawn);
+
+    await expect(erase(db, withdrawn.id, WITHDRAWAL)).resolves.toStrictEqual(
+      err({ kind: 'no_longer_exists' }),
+    );
+
+    const { entries } = await list(db, { timeZone: 'UTC', pageSize: 10 });
+    expect({
+      trace: await traceOf(db, withdrawn),
+      texts: entries.map(({ text }) => text),
+    }).toStrictEqual({
+      trace: before,
+      texts: [
+        'An event was withdrawn. It and every trace of it are erased, and the profiles are recalculated. What to do: nothing.',
+        'You corrected an item that no longer exists. Its case and the profiles concerned are recalculated. What to do: nothing.',
+      ],
+    });
+  });
 });
 
 /** The job of the cases of the player's media storms, after a requalification or a split. */
@@ -387,7 +438,21 @@ const casesJob = (playerId: string) => ({
 });
 
 describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  const NOTHING = { left: 0, counter: 0, fingerprint: 'none', exits: [], jobs: [], entries: 0 };
+  const NOTHING = { left: 0, counter: 0, fingerprint: 'none', exits: [], jobs: [], entries: [] };
+  const NAMING_NOTHING = { playerId: null, playerEventId: null, eventTypeId: null, caseId: null };
+  const WITHDRAWN = {
+    ...NOTHING,
+    counter: 1,
+    fingerprint: 'exact',
+    jobs: [{ scope: 'full', playerIds: null, eventTypeIds: null, cause: 'recalculation' }],
+    entries: [NAMING_NOTHING],
+  };
+  const forItsCases = (playerId: string) => ({
+    ...NOTHING,
+    exits: [{ reason: 'erased' }],
+    jobs: [casesJob(playerId)],
+    caseRebuilt: true,
+  });
 
   const VARIANTS: readonly Readonly<{
     variant: ScopeRun['variant'];
@@ -395,37 +460,14 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
   }>[] = [
     {
       variant: { kind: 'withdrawal', sentMessageIds: SENT },
-      expected: () => ({
-        ...NOTHING,
-        counter: 1,
-        fingerprint: 'exact',
-        jobs: [{ scope: 'full', playerIds: null, eventTypeIds: null, cause: 'recalculation' }],
-        entries: 1,
-        caseRebuilt: true,
-      }),
+      expected: () => ({ ...WITHDRAWN, caseRebuilt: true }),
     },
     {
       variant: { kind: 'player_deletion', sentMessageIds: SENT },
       expected: () => ({ ...NOTHING, counter: 1, caseRebuilt: false }),
     },
-    {
-      variant: { kind: 'requalification_erasure', sentMessageIds: SENT },
-      expected: (playerId: string) => ({
-        ...NOTHING,
-        exits: [{ reason: 'erased' }],
-        jobs: [casesJob(playerId)],
-        caseRebuilt: true,
-      }),
-    },
-    {
-      variant: { kind: 'split_erasure', sentMessageIds: SENT },
-      expected: (playerId: string) => ({
-        ...NOTHING,
-        exits: [{ reason: 'erased' }],
-        jobs: [casesJob(playerId)],
-        caseRebuilt: true,
-      }),
-    },
+    { variant: { kind: 'requalification_erasure', sentMessageIds: SENT }, expected: forItsCases },
+    { variant: { kind: 'split_erasure', sentMessageIds: SENT }, expected: forItsCases },
     {
       variant: { kind: 'restore_reapplication' },
       expected: () => ({ ...NOTHING, caseRebuilt: true }),
@@ -449,6 +491,22 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     },
   );
 
+  it.each([
+    { origin: 'historical', write: historicalEvent },
+    { origin: 'calendar-derived', write: calendarEvent },
+    { origin: 'detected', write: detectedEvent },
+  ])(
+    '[DSN-26] [DSN-29] [CL-DSN-09] [CL-TRV-10] withdraws a $origin event alike: no tally exit, its fingerprint, the counter, an entry naming nothing, the full recalculation',
+    async ({ write }) => {
+      const db = await database();
+      const event = await write(db);
+
+      await expect(erase(db, event.id, WITHDRAWAL)).resolves.toStrictEqual(ok(undefined));
+
+      expect(await traceOf(db, event)).toStrictEqual({ ...WITHDRAWN, caseRebuilt: false });
+    },
+  );
+
   it('[CA-DSN-09] [DSN-26] [DSN-27] erases a historical event counted in a profile with its sources, context, corrections and case, and the recalculation leaves the profile without it', async () => {
     const db = await database();
     const { player, withdrawn } = await profiledPair(db);
@@ -459,9 +517,7 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await recalculate();
     const profile = async () =>
       db
-        .select({
-          eventCount: sensitivityProfiles.eventCount,
-        })
+        .select({ eventCount: sensitivityProfiles.eventCount })
         .from(sensitivityProfiles)
         .where(
           and(

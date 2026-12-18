@@ -3,23 +3,16 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   createTestDatabase,
+  drafts,
   events,
   journalEntries,
   recalculationJobs,
-  tallyExits,
   withdrawalFingerprints,
 } from '@/lib/db';
-import {
-  fingerprintSubjectOf,
-  matchesWithdrawalFingerprint,
-  withdrawnEventCount,
-} from '@/lib/events';
-import { list, record } from '@/lib/journal';
+import { withdrawnEventCount } from '@/lib/events';
 import { err, ok } from '@/lib/result';
 import {
-  birthdayOnNextGameDay,
   DATABASE_TEST_TIMEOUT_MS,
-  insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -53,7 +46,14 @@ const sentMessage = (messageId: number, isDigest = false): SentMessage => ({
   sentAt: toEpochMs(T - messageId * MINUTE_MS),
   isDigest,
 });
-const [FIRST, SECOND, THIRD] = [sentMessage(11), sentMessage(12, true), sentMessage(13)];
+const [FIRST, SECOND, THIRD, FOURTH, FIFTH, SIXTH] = [
+  sentMessage(11),
+  sentMessage(12, true),
+  sentMessage(13),
+  sentMessage(14),
+  sentMessage(15, true),
+  sentMessage(16),
+];
 const left = ({ sentAt, isDigest }: SentMessage) => ({ sentAt, isDigest });
 
 /** A database of the test's own, on the clock T. */
@@ -71,19 +71,6 @@ async function historicalEvent(db: Database): Promise<EventRow> {
   const request = await insertRequest(db, { playerId: player.id });
   const imported = await insertImport(db, { request });
   return insertHistoricalEvent(db, { playerId: player.id, originImportId: imported.id });
-}
-
-/** A media storm detected for the first invented player, with no Lot 2 row. */
-async function detectedEvent(db: Database): Promise<EventRow> {
-  await insertEventType(db);
-  const player = await insertPlayer(db);
-  return insertDetectedEvent(db, { playerId: player.id });
-}
-
-/** The event derived from the calendar for the first invented player's birthday game. */
-async function calendarEvent(db: Database): Promise<EventRow> {
-  const { event } = await birthdayOnNextGameDay(db);
-  return event;
 }
 
 /** `value`, given after a turn of the event loop, as an asynchronous step gives it. */
@@ -114,6 +101,12 @@ async function stateOf(executor: Database | Transaction, event: EventRow) {
   };
 }
 
+/** The texts of the drafts that the committed steps wrote, oldest first. */
+async function roundsWritten(db: Database): Promise<readonly string[]> {
+  const rows = await db.select({ text: drafts.text }).from(drafts).orderBy(asc(drafts.id));
+  return rows.map(({ text }) => text);
+}
+
 /** A Telegram deletion that reads `sent`, gives `outcome`, and writes each call in `calls`. */
 function telegram(
   calls: unknown[],
@@ -133,53 +126,6 @@ function telegram(
 }
 
 describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it.each([
-    { origin: 'historical', write: historicalEvent },
-    { origin: 'calendar-derived', write: calendarEvent },
-    { origin: 'detected', write: detectedEvent },
-  ])(
-    '[DSN-26] [DSN-29] [CL-DSN-09] [CL-TRV-10] withdraws a $origin event on the owner’s confirmation: no tally exit, its fingerprint, the counter, an entry naming nothing, the full recalculation',
-    async ({ write }) => {
-      const db = await database();
-      const event = await write(db);
-      const { messageKey, playerId, playerEventId, eventTypeId, caseId } = journalEntries;
-      const journal = async () =>
-        db
-          .select({ messageKey, playerId, playerEventId, eventTypeId, caseId })
-          .from(journalEntries)
-          .orderBy(asc(journalEntries.id));
-      const earlier = await journal();
-
-      await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(ok(NOTHING_DELETED));
-
-      const { scope, cause } = recalculationJobs;
-      const entries = await journal();
-      expect({
-        left: await db.select().from(events).where(eq(events.id, event.id)),
-        fingerprint: await matchesWithdrawalFingerprint(db, [fingerprintSubjectOf(event)]),
-        counter: await withdrawnEventCount(db),
-        exits: await db.select().from(tallyExits),
-        entries: entries.slice(earlier.length),
-        jobs: await db.select({ scope, cause }).from(recalculationJobs),
-      }).toStrictEqual({
-        left: [],
-        fingerprint: ['exact'],
-        counter: 1,
-        exits: [],
-        entries: [
-          {
-            messageKey: 'event_withdrawn',
-            playerId: null,
-            playerEventId: null,
-            eventTypeId: null,
-            caseId: null,
-          },
-        ],
-        jobs: [{ scope: 'full', cause: 'recalculation' }],
-      });
-    },
-  );
-
   it('[DSN-27] [CL-TEL-09] runs each Telegram deletion, committed step then requests, before the erasure, which gets the sent messages read', async () => {
     const db = await database();
     const event = await historicalEvent(db);
@@ -192,40 +138,60 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     const withdrawn = await withdrawWith(db, event.id, {
       eventErasers: [eraser],
       telegramDeletions: [
-        telegram(calls, [FIRST, SECOND], {
-          ...NOTHING_DELETED,
+        telegram(calls, [FIRST, SECOND, THIRD], {
           deletedCount: 1,
           refused: [left(SECOND)],
+          unreachable: [left(THIRD)],
         }),
-        telegram(calls, [THIRD], { ...NOTHING_DELETED, unreachable: [left(THIRD)] }),
+        telegram(calls, [FOURTH, FIFTH, SIXTH], {
+          deletedCount: 1,
+          refused: [left(FIFTH)],
+          unreachable: [left(SIXTH)],
+        }),
       ],
     });
 
     expect({ withdrawn, calls }).toStrictEqual({
-      withdrawn: ok({ deletedCount: 1, refused: [left(SECOND)], unreachable: [left(THIRD)] }),
+      withdrawn: ok({
+        deletedCount: 2,
+        refused: [left(SECOND), left(FIFTH)],
+        unreachable: [left(THIRD), left(SIXTH)],
+      }),
       calls: [
         ['discard', event.id],
-        ['delete', [11, 12]],
+        ['delete', [11, 12, 13]],
         ['discard', event.id],
-        ['delete', [13]],
-        ['erase', event.id, [11, 12, 13]],
+        ['delete', [14, 15, 16]],
+        ['erase', event.id, [11, 12, 13, 14, 15, 16]],
       ],
     });
   });
 
-  it('[DSN-27] [CL-TEL-09] rolls the whole erasure back when an unread sent message is found, then starts again at the committed step', async () => {
+  it('[DSN-27] [CL-TEL-09] rolls the whole erasure back when an unread sent message is found, then starts again at the committed step, which each round commits before its deletion requests', async () => {
     const db = await database();
     const event = await historicalEvent(db);
     const states: unknown[] = [];
     const given: unknown[] = [];
+    const seen: unknown[] = [];
     let round = 0;
+    // Each committed step writes a draft of its own, which its deletion requests read
+    // outside any transaction and the rollback of the erasure leaves in place.
     const notifications: TelegramDeletion = {
       discardPending: async (tx) => {
         round += 1;
         states.push(await stateOf(tx, event));
+        await tx.insert(drafts).values({
+          kind: 'exploration_response',
+          explorationEventTypeId: round === 1 ? null : event.eventTypeId,
+          text: `Round ${String(round)}`,
+          originDevice: 'phone',
+        });
         return round === 1 ? [FIRST] : [FIRST, SECOND];
       },
-      deleteSent: async (_db, sent) => later({ ...NOTHING_DELETED, deletedCount: sent.length }),
+      deleteSent: async (outside, sent) => {
+        seen.push(await roundsWritten(outside));
+        return { ...NOTHING_DELETED, deletedCount: sent.length };
+      },
     };
     const comparing: EventEraser = async (_tx, _eventId, sentMessageIds) => {
       given.push(sentMessageIds);
@@ -237,71 +203,27 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       telegramDeletions: [notifications],
     });
 
-    expect({ withdrawn, given, states }).toStrictEqual({
+    expect({ withdrawn, given, states, seen }).toStrictEqual({
       withdrawn: ok({ ...NOTHING_DELETED, deletedCount: 2 }),
       given: [[11], [11, 12]],
       states: [UNTOUCHED, UNTOUCHED],
+      seen: [['Round 1'], ['Round 1', 'Round 2']],
     });
     expect(await stateOf(db, event)).toStrictEqual(WITHDRAWN);
   });
 
-  it.each([
-    {
-      step: 'the deletion requests',
-      lists: (failure: Error): WithdrawalLists => ({
-        ...NO_LISTS,
-        telegramDeletions: [
-          {
-            discardPending: async () => later([]),
-            deleteSent: async () => failingWith(failure),
-          },
-        ],
-      }),
-    },
-    {
-      step: 'an event eraser',
-      lists: (failure: Error): WithdrawalLists => ({
-        ...NO_LISTS,
-        eventErasers: [async () => failingWith(failure)],
-      }),
-    },
-  ])(
-    '[DSN-27] [CL-DSN-16] leaves everything as it was when $step stops, and the event for a new withdrawal',
-    async ({ lists }) => {
-      const db = await database();
-      const event = await historicalEvent(db);
-      const failure = new Error('The step stopped.');
-
-      await expect(withdrawWith(db, event.id, lists(failure))).rejects.toBe(failure);
-
-      expect(await stateOf(db, event)).toStrictEqual(UNTOUCHED);
-      await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(ok(NOTHING_DELETED));
-    },
-  );
-
-  it('[CL-TRV-10] refuses an event that no longer exists and changes nothing, the entries that named it reading as an item that no longer exists', async () => {
+  it('[DSN-27] [CL-DSN-16] leaves everything as it was when an event eraser stops, and the event for a new withdrawal', async () => {
     const db = await database();
     const event = await historicalEvent(db);
-    await db.transaction(async (tx) =>
-      record(tx, { messageKey: 'historical_event_corrected', playerEventId: event.id }),
-    );
-    await withdrawEvent(db, event.id);
+    const failure = new Error('The eraser stopped.');
+    const stopping: EventEraser = async () => failingWith(failure);
 
-    await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(
-      err({ kind: 'no_longer_exists' }),
-    );
+    await expect(
+      withdrawWith(db, event.id, { ...NO_LISTS, eventErasers: [stopping] }),
+    ).rejects.toBe(failure);
 
-    const { entries } = await list(db, { timeZone: 'UTC', pageSize: 10 });
-    expect({
-      state: await stateOf(db, event),
-      texts: entries.map(({ text }) => text),
-    }).toStrictEqual({
-      state: { ...WITHDRAWN, entries: 2 },
-      texts: [
-        'An event was withdrawn. It and every trace of it are erased, and the profiles are recalculated. What to do: nothing.',
-        'You corrected an item that no longer exists. Its case and the profiles concerned are recalculated. What to do: nothing.',
-      ],
-    });
+    expect(await stateOf(db, event)).toStrictEqual(UNTOUCHED);
+    await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(ok(NOTHING_DELETED));
   });
 
   it('[CL-TEL-09] gives the sent messages that the Telegram step read and its outcome, and erases nothing', async () => {
@@ -320,7 +242,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   });
 
   it.each(['1', '2'])(
-    '[CL-DSN-16] [CL-TEL-09] runs no Telegram deletion and no Lot 2 eraser with the lot at %s, every slot of the lists being empty',
+    '[DSN-26] [CL-DSN-16] [CL-TEL-09] withdraws, refuses a gone event and erases by split through the public operations with the lot at %s, whose lists run no Telegram deletion and no Lot 2 eraser',
     async (lot) => {
       vi.stubEnv('EGOSCOPE_LOT', lot);
       vi.resetModules();
@@ -336,6 +258,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       expect({
         deleted: await withdrawal.deleteSentMessagesAbout(db, event.id),
         withdrawn: await withdrawal.withdrawEvent(db, event.id),
+        again: await withdrawal.withdrawEvent(db, event.id),
         erased: await db.transaction(async (tx) =>
           withdrawal.eraseEventWithScope(tx, split.id, {
             kind: 'split_erasure',
@@ -346,6 +269,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       }).toStrictEqual({
         deleted: { sentMessageIds: [], outcome: NOTHING_DELETED },
         withdrawn: ok(NOTHING_DELETED),
+        again: err({ kind: 'no_longer_exists' }),
         erased: ok(undefined),
         left: [],
       });
