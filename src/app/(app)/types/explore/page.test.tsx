@@ -323,9 +323,10 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     isOnline = false;
     globalThis.dispatchEvent(new Event('offline'));
 
-    const create = await screen.findByRole('button', { name: 'Create the ticked proposals' });
     await waitFor(() => {
-      expect(create).toHaveAccessibleDescription(OFFLINE);
+      expect(
+        screen.getByRole('button', { name: 'Create the ticked proposals' }),
+      ).toHaveAccessibleDescription(OFFLINE);
     });
     expect(screen.getByRole('button', { name: 'Abandon the preview' })).toHaveAccessibleDescription(
       OFFLINE,
