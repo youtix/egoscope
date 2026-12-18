@@ -1,6 +1,7 @@
 // Holds package.json to the heap of the whole-project lint (lint-heap.ts): one script holds
-// the heap, the two whole-project lints run ESLint through it alone, and no other script runs
-// ESLint, so that a whole-project lint added later cannot miss the heap.
+// the heap and preloads the report of the peak, the two whole-project lints run ESLint through
+// the runner of the parts alone (lint-parts.ts), which runs that script, and no other script
+// runs ESLint, so that a whole-project lint added later cannot miss the heap.
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -10,14 +11,22 @@ import {
   heapValues,
   LINT_HEAP_MIB,
   packageScripts,
+  partsRunnerCalls,
   PEAK_WARNING_KIB,
   peakReport,
 } from './lint-heap';
 
-// The scripts that lint the whole project.
-const WHOLE_PROJECT_LINTS = ['lint:code', 'lint:fix'];
-// The command of the heap script: Node with the heap on its own command line, then ESLint.
-const HEAP_COMMAND = 'node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js';
+// The command of the heap script: Node with the heap on its own command line and the report
+// of the peak preloaded, then ESLint.
+const HEAP_COMMAND =
+  'node --max-old-space-size=8192 --import ./scripts/lint-peak.ts node_modules/eslint/bin/eslint.js';
+// The scripts that lint the whole project, each with its exact command.
+const WHOLE_PROJECT_LINTS = {
+  'lint:code':
+    "bun scripts/with-lock.ts sh -c 'next typegen && bun scripts/lint-parts.ts --max-warnings 0'",
+  'lint:fix':
+    'bun scripts/with-lock.ts sh -c \'next typegen && bun scripts/lint-parts.ts --max-warnings 0 --fix && markdownlint-cli2 --fix "**/*.md"\'',
+};
 
 const scripts = packageScripts();
 
@@ -28,15 +37,10 @@ function scriptsWhere(isMet: (command: string) => boolean): readonly string[] {
     .map(([name]) => name);
 }
 
-/** How the whole-project lint `name` runs ESLint: its calls of the heap script, and directly. */
-function eslintRuns(name: string): { heapScriptCalls: number; isDirect: boolean } {
-  const command = scripts[name] ?? '';
-  return { heapScriptCalls: heapScriptCalls(command), isDirect: doesRunEslint(command) };
-}
-
 describe('the heap of the whole-project lint', () => {
-  it('gives ESLint a heap of 8192 MiB in one script, and in no other', () => {
+  it('gives ESLint a heap of 8192 MiB and the report of its peak in one script, and in no other', () => {
     expect(LINT_HEAP_MIB).toBe(8192);
+    expect(HEAP_SCRIPT).toBe('lint:eslint');
     expect(scriptsWhere((command) => command.includes('--max-old-space-size'))).toStrictEqual([
       HEAP_SCRIPT,
     ]);
@@ -44,21 +48,17 @@ describe('the heap of the whole-project lint', () => {
     expect(scripts[HEAP_SCRIPT]).toBe(HEAP_COMMAND);
   });
 
-  it('runs ESLint in lint:code and lint:fix through the heap script once, and in no other way', () => {
-    expect(HEAP_SCRIPT).toBe('lint:eslint');
-    expect(scripts['lint:code']).toBe(
-      "bun scripts/with-lock.ts sh -c 'next typegen && bun run lint:eslint --max-warnings 0 .'",
-    );
-    expect(WHOLE_PROJECT_LINTS.map((name) => eslintRuns(name))).toStrictEqual([
-      { heapScriptCalls: 1, isDirect: false },
-      { heapScriptCalls: 1, isDirect: false },
-    ]);
+  it('runs lint:code and lint:fix, exactly, through the runner of the parts', () => {
+    expect(
+      Object.fromEntries(Object.keys(WHOLE_PROJECT_LINTS).map((name) => [name, scripts[name]])),
+    ).toStrictEqual(WHOLE_PROJECT_LINTS);
   });
 
-  it('runs ESLint in no other script of package.json', () => {
+  it('runs ESLint in no other script of package.json, and the runner of the parts in no other', () => {
     expect(scriptsWhere((command) => doesRunEslint(command))).toStrictEqual([HEAP_SCRIPT]);
-    expect(scriptsWhere((command) => heapScriptCalls(command) > 0)).toStrictEqual(
-      WHOLE_PROJECT_LINTS,
+    expect(scriptsWhere((command) => heapScriptCalls(command) > 0)).toStrictEqual([]);
+    expect(scriptsWhere((command) => partsRunnerCalls(command) > 0)).toStrictEqual(
+      Object.keys(WHOLE_PROJECT_LINTS),
     );
   });
 });
@@ -106,6 +106,18 @@ describe('the reading of a command', () => {
       'bun run lint:eslint:all',
       'bun run lint:code',
     ].map((command) => heapScriptCalls(command));
+
+    expect(counts).toStrictEqual([2, 1, 0, 0, 0]);
+  });
+
+  it('counts the calls of the runner of the parts, and of no other script', () => {
+    const counts = [
+      "sh -c 'next typegen && bun scripts/lint-parts.ts --fix && bun scripts/lint-parts.ts'",
+      'bun scripts/lint-parts.ts',
+      'bun scripts/lint-parts-x.ts',
+      'bun scripts/lint-parts.test.ts',
+      'bun scripts/lint-heap.ts',
+    ].map((command) => partsRunnerCalls(command));
 
     expect(counts).toStrictEqual([2, 1, 0, 0, 0]);
   });

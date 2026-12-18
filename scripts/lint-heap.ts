@@ -1,12 +1,13 @@
 /**
- * The heap of the whole-project lint. ESLint's type-aware rules hold the TypeScript program
- * of the whole project in one Node process, which needed a little over 4 GiB in December
- * 2026, past the heap that Node gives a process by itself on a machine of 16 GB. So one
- * script of package.json, HEAP_SCRIPT, starts ESLint with a heap of LINT_HEAP_MIB, and every
- * script that lints the whole project calls it: the number is written once. The flag sits on
- * Node's own command line, where it wins over a `--max-old-space-size` of `NODE_OPTIONS`
- * while the caller's other options still reach ESLint. lint-heap.test.ts holds package.json
- * to it.
+ * The heap of the whole-project lint. ESLint's type-aware rules hold the types of every file
+ * that one Node process lints and of what they import, which outgrew the heap that Node gives
+ * a process by itself on a machine of 16 GB in December 2026. So one script of package.json,
+ * HEAP_SCRIPT, starts ESLint with a heap of LINT_HEAP_MIB, a ceiling written once, and with
+ * lint-peak.ts preloaded, which prints the process's peak. The whole-project lints run it
+ * through the runner of the lint's parts alone (lint-parts.ts), one process per part. The flag
+ * sits on Node's own command line, where it wins over a `--max-old-space-size` of
+ * `NODE_OPTIONS` while the caller's other options still reach ESLint. lint-heap.test.ts holds
+ * package.json to it.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -39,6 +40,9 @@ const ESLINT = /(?:^|[\s"'/;&|(])eslint(?:\.js)?(?=$|[\s"';&|)])/u;
 const PACKAGE = z.object({ scripts: z.record(z.string(), z.string()) });
 // A call of the heap script, by which a script runs ESLint with its heap.
 const HEAP_CALL = new RegExp(String.raw`\bbun run ${HEAP_SCRIPT}(?=$|[\s"';&|)])`, 'gu');
+// A call of the runner of the lint's parts (lint-parts.ts), which runs the heap script once
+// per part: the way a script lints the whole project.
+const PARTS_CALL = /\bbun scripts\/lint-parts\.ts(?=$|[\s"';&|)])/gu;
 
 /** The scripts of the package.json at the root of the project. */
 export function packageScripts(): Readonly<Record<string, string>> {
@@ -73,4 +77,9 @@ export function peakReport(peakKib: number, eslintArguments: readonly string[]):
 /** How many times `command` calls the heap script. */
 export function heapScriptCalls(command: string): number {
   return [...command.matchAll(HEAP_CALL)].length;
+}
+
+/** How many times `command` calls the runner of the lint's parts. */
+export function partsRunnerCalls(command: string): number {
+  return [...command.matchAll(PARTS_CALL)].length;
 }

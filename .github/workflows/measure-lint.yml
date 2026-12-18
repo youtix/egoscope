@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [p3, p5, p6, p6fix, violations]
+        set: [x, y]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,47 +52,29 @@ jobs:
           E="node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0"
           echo "runner: $(nproc) cores, $(awk '/MemTotal/{print $2}' /proc/meminfo) kB, idle used $(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print t-a}' /proc/meminfo) kB"
           node_modules/.bin/next typegen > /dev/null
-          AD='src/lib/[a-d]*'; EO='src/lib/[e-o]*'; PS='src/lib/[p-s]*'; TZ='src/lib/[t-z]*'; AO='src/lib/[a-o]*'; PZ='src/lib/[p-z]*'
-          P="node --max-old-space-size=8192 --import ./scripts/lint-peak.ts node_modules/eslint/bin/eslint.js"
-          p5() {
-            measure "$1-ad" $P $2 --max-warnings 0 "$AD/**"
-            measure "$1-eo" $P $2 --max-warnings 0 "$EO/**"
-            measure "$1-ps" $P $2 --max-warnings 0 "$PS/**"
-            measure "$1-tz" $P $2 --max-warnings 0 "$TZ/**"
-          }
+          P9="'src/lib/[a-b]*', 'src/lib/[c-d]*', 'src/lib/[e-k]*', 'src/lib/[l-o]*', 'src/lib/[p-r]*', 'src/lib/s*', 'src/lib/[t-z]*', 'src/app',"
+          cp scripts/lint-parts.ts "$RUNNER_TEMP/p6.ts"
+          python3 - "$P9" <<'PY'
+          import re, sys
+          p = 'scripts/lint-parts.ts'
+          s = open(p).read()
+          s = re.sub(r"(LINT_PARTS: readonly string\[\] = \[).*?\n\];", lambda m: m.group(1) + sys.argv[1] + "\n];", s, count=1, flags=re.S)
+          open('/tmp/p9.ts', 'w').write(s)
+          PY
+          grep -n "LINT_PARTS: readonly" -A2 /tmp/p9.ts
+          p6() { cp "$RUNNER_TEMP/p6.ts" scripts/lint-parts.ts; measure "$1" bun scripts/lint-parts.ts --max-warnings 0 $2; grep -E 'Lint peak memory|warning' "$RUNNER_TEMP/$1.log"; }
+          p9() { cp /tmp/p9.ts scripts/lint-parts.ts; measure "$1" bun scripts/lint-parts.ts --max-warnings 0 $2; grep -E 'Lint peak memory|warning' "$RUNNER_TEMP/$1.log"; }
           case "$SET" in
-            p3)
-              measure p3-ao $P --max-warnings 0 "$AO/**"
-              measure p3-pz $P --max-warnings 0 "$PZ/**"
-              measure p3-rest $P --max-warnings 0 --ignore-pattern "$AO/" --ignore-pattern "$PZ/" .
+            x)
+              p6 x-p6
+              p9 x-p9
+              p9 x-p9fix --fix
+              git status --short
               ;;
-            p5)
-              p5 p5 ""
-              measure p5-rest $P --max-warnings 0 --ignore-pattern "$AD/" --ignore-pattern "$EO/" --ignore-pattern "$PS/" --ignore-pattern "$TZ/" .
-              ;;
-            p6)
-              p5 p6 ""
-              measure p6-app $P --max-warnings 0 src/app
-              measure p6-rest $P --max-warnings 0 --ignore-pattern "$AD/" --ignore-pattern "$EO/" --ignore-pattern "$PS/" --ignore-pattern "$TZ/" --ignore-pattern src/app/ .
-              ;;
-            p6fix)
-              p5 p6fix --fix
-              measure p6fix-app $P --fix --max-warnings 0 src/app
-              measure p6fix-rest $P --fix --max-warnings 0 --ignore-pattern "$AD/" --ignore-pattern "$EO/" --ignore-pattern "$PS/" --ignore-pattern "$TZ/" --ignore-pattern src/app/ .
-              git status --short | head
-              ;;
-            violations)
-              printf '%s\n' "import { probeB } from '@/lib/wording/cycle-probe';" "export const probeA = (): string => probeB();" "export async function probeFloat(): Promise<void> {}" "void 0; probeFloat();" > src/lib/alerts/cycle-probe.ts
-              printf '%s\n' "import { probeA } from '@/lib/alerts/cycle-probe';" "export const probeB = (): string => 'b';" "export const probeC = (): string => probeA();" "async function f(): Promise<void> {}" "f();" > src/lib/wording/cycle-probe.ts
-              for f in src/lib/games/float-probe.ts src/lib/params/float-probe.ts src/app/float-probe.ts scripts/float-probe.ts; do
-                printf '%s\n' "async function f(): Promise<void> {}" "f();" "export const x = 1;" > "$f"
-              done
-              cat src/lib/alerts/cycle-probe.ts
-              for part in "$AD/**" "$EO/**" "$PS/**" "$TZ/**" src/app; do
-                measure "v-$(echo "$part" | tr -c 'a-z' '_')" $P --max-warnings 0 "$part"
-                grep -E 'probe|no-cycle|no-floating' "$RUNNER_TEMP/v-$(echo "$part" | tr -c 'a-z' '_').log" | head -30 || true
-              done
-              measure v-rest $P --max-warnings 0 --ignore-pattern "$AD/" --ignore-pattern "$EO/" --ignore-pattern "$PS/" --ignore-pattern "$TZ/" --ignore-pattern src/app/ .
-              grep -E 'probe|no-cycle|no-floating' "$RUNNER_TEMP/v-rest.log" | head -30 || true
+            y)
+              p9 y-p9
+              sed -i 's/^const WARNING_SHARE = 0.75;/const WARNING_SHARE = 0.4;/' scripts/lint-heap.ts
+              grep -n '^const WARNING_SHARE' scripts/lint-heap.ts
+              p6 y-p6-annotation-demo
               ;;
           esac
