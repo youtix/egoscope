@@ -175,9 +175,10 @@ function actions() {
 }
 
 describe('IdentityBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[IHM-22] [JOU-08] [CL-JOU-16] shows his name, status, current team, name variants with their ambiguous flag, day and month of birth and the date he was added', async () => {
+  it('[IHM-22] [JOU-08] [CL-JOU-16] [JOU-10] shows his name, status, current team, name variants with their ambiguous flag, day and month of birth and the date he was added, and no notice for the mapping of another player', async () => {
     const db = await servedDatabase();
     const player = await historiedPlayer(db);
+    await insertUnmappedPlayer(db, { displayName: 'Tamsin Hollowell', status: 'active' });
 
     render(await IdentityBlock({ playerId: player.id }));
 
