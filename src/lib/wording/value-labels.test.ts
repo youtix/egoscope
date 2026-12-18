@@ -127,6 +127,14 @@ describe('value labels', () => {
     ).toStrictEqual(['Scoping', 'Exploration', 'Detection']);
   });
 
+  it('[IMP-15] [IMP-32] labels each research confidence of an event with its English rendering', () => {
+    expect(
+      (['high', 'medium', 'low'] as const).map((confidence) =>
+        valueLabel('ResearchConfidence', confidence),
+      ),
+    ).toStrictEqual(['High', 'Medium', 'Low']);
+  });
+
   it('[VUE-08] gives every value that glossary section 4.1 shows in each of its sets its UI label, and no other value one', () => {
     expect(setsOutOfStep(VALUE_LABELS, GLOSSARY_TEXT)).toStrictEqual([]);
   });

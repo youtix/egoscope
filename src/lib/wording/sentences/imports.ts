@@ -51,5 +51,50 @@ export const importsSentences = {
   discardFailedTitle: 'The draft was not discarded',
   loadingDraft: 'Loading the draft',
 
+  // The event correction, /events/[eventId]/edit (IMP-32, CL-IMP-31, CL-IMP-37, ADR 0015,
+  // CL-IHM-21): the fields of a historical event and of its sources, and the save; a refused
+  // change, in the import's own words for what is wrong followed by the fix of the
+  // correction (coordinator decision B-1 of 2 December); the field errors of events; and why
+  // a correction cannot be saved at all
+  correctionPublicDate: 'Public date',
+  correctionDate: 'Date',
+  correctionTime: 'Time',
+  correctionTimeHint: 'Optional, written HH:MM. 00:00 is a time like any other.',
+  correctionZone: 'Time zone',
+  correctionZoneHint: 'For a time, a zone such as America/New_York. Leave empty for {zone}.',
+  correctionSource: 'Source {n}',
+  correctionAddSource: 'Add a source',
+  correctionRemoveSource: 'Remove source {n}',
+  correctionKeepOneSource: 'An event keeps at least one source.',
+  correctionUnverifiedNote: 'Unverified note',
+  correctionSave: 'Save the correction',
+  correctionSaved: 'The correction is saved.',
+  correctionNotSaved: 'The correction was not saved',
+  correctionRefused: 'This change is refused: {problem} {fix}',
+  correctionFixType: 'Choose a validated type, then save again.',
+  correctionFixPublicDate: 'Correct the public date, then save again.',
+  correctionFixDescription: 'Correct the description, then save again.',
+  correctionFixSources:
+    'Add a dated article of the public press, with its full address, then save again.',
+  correctionFixSource: 'Correct or remove source {n}, then save again.',
+  correctionTooManySources:
+    'This change is refused: an event keeps at most {k} {k|source|sources}. Remove one, then save again.',
+  correctionFieldsRefused: 'Correct the fields marked below, then save again.',
+  correctionTypeNotValidated:
+    'This type is not validated: choose a validated type, then save again.',
+  correctionTextRequired: 'This text is empty: write it, then save again.',
+  correctionTextTooLong:
+    'This text has {k} {k|character|characters}, more than the maximum of {max}: shorten it, then save again.',
+  correctionTextQuotationMark:
+    'This text contains a quotation mark ({character}): summarize what was said instead, then save again.',
+  correctionPlayerNotFollowed:
+    'The player of this event is no longer followed: his events can no longer be corrected.',
+  correctionContextOnly:
+    'Only the context of this event can be corrected: change its return from injury or its game stakes.',
+  correctionDetectedEvent:
+    'This event was detected in the press: correct it with the detected events.',
+  correctionUnavailable:
+    'The app cannot save this correction right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
