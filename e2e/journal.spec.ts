@@ -69,9 +69,12 @@ test.describe('Activity journal', () => {
     await filter(page, { category: 'Incident', from: written.firstDay, to: written.secondDay });
     await expect(entries).toHaveCount(0);
 
+    // A period without its last day runs to now, where the seed's own pause of the player is.
     await filter(page, { category: 'All categories', from: written.secondDay, to: '' });
-    await expect(entries).toHaveText([new RegExp(earlyText(written), 'u')]);
-    await entries.getByRole('link', { name: 'Open the item concerned' }).click();
+    const early = entries.filter({ hasText: earlyText(written) });
+    await expect(early).toHaveCount(1);
+    await expect(entries.filter({ hasText: lateText(written) })).toHaveCount(0);
+    await early.getByRole('link', { name: 'Open the item concerned' }).click();
     await expect(page).toHaveURL(new RegExp(`/players/${written.player.id}$`, 'u'));
   });
 
