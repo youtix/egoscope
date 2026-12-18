@@ -242,7 +242,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Linking as built, no other ruling of this file ruling the link itself:
     - Without `TELEGRAM_WEBHOOK_SECRET`, linking writes no inbound filter: `writeFilter` (`src/lib/notifications/linking.ts`) returns when `secret === undefined`, so the webhook refuses every request and polling reads the database.
     - A link confirmation whose first send fails, waits for the quota or cannot be written yet, without `APP_BASE_URL`, stays `to_send`, as the delivery expects it: `sendConfirmation` (`src/lib/notifications/link-messages.ts`) returns without a write when `!settingsUrl.ok` or `!sent.ok`, and marks it `sent` only where its status is still `to_send`.
-    - The notice to a replaced chat (TEL-30) is written after its one attempt, as sent or abandoned, never `to_send`: `sendUnlinkedNotice` (`link-messages.ts`) tries it once more only when the quota frees within a second (`availableAt - now() <= NOTICE_WAIT_MAX_MS`), then writes it `discarded` with the reason `unlinked` when it is still held back or Telegram refused it; held back by the daily cap, it is abandoned as CL-TEL-07 says.
+    - The notice to a replaced chat (TEL-30) is written after its attempt, made a second time only when the quota held the first back and frees within a second, as sent or abandoned, never `to_send`: `sendUnlinkedNotice` (`link-messages.ts`) makes it again when `availableAt - now() <= NOTICE_WAIT_MAX_MS`, then writes it `discarded` with the reason `unlinked` when it is still held back or Telegram refused it; held back by the daily cap, it is abandoned as CL-TEL-07 says.
 - **Why:** the code is the linking mechanism itself, short-lived and single-use; the confirmation is the one message the owner waits for, so the delivery takes it over, while the notice goes to a chat that the delivery no longer serves.
 - **Owner review:** no
 
@@ -339,7 +339,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** TEL-21, STA-31; CL-BKT-24, CL-ALE-23, CL-STA-14
 - **Problem:** TEL-21 makes a message urgent when its game starts before the end of the quiet hours, but a game whose time is to be determined has no start time to compare.
 - **Ruling:**
-  - For urgency, such a game counts from 00:00 US Eastern of its day, as CL-BKT-24 counts a deadline: such a game counts as started from 00:00 US Eastern of its day (STA-31, CL-ALE-23).
+  - For urgency, as CL-BKT-24 counts a deadline, such a game counts as started from 00:00 US Eastern of its day (STA-31, CL-ALE-23).
   - Not in the code on `main`: AT-notify-dispatch (issue #188) builds it.
 - **Why:** one start for every rule that needs one, the earliest instant the game can start, so that no message about it waits past its start.
 - **Owner review:** no

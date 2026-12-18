@@ -346,9 +346,9 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** IHM-20, BKT-05, BKT-06; CL-IHM-31, CL-BKT-07, CL-BKT-26
 - **Problem:** IHM-20 lists the proposed supplements among what awaits the owner, without saying what their item on Home shows.
 - **Ruling:**
-  - The item carries the player, the kind of proposal (a type his coverage lacks, or an incomplete import), its type or types, for an incomplete import the first uncovered day of each type, and what accepting does (create, update the request to do, or wait).
+  - The item carries the player, the kind of proposal (a type his coverage lacks, or an incomplete import), its type or types, for an incomplete import the first uncovered day of each type, and what accepting does (create the supplement, or update the request to do). A proposal that waits for the player's request to do is no item (CL-IHM-31).
   - It shows neither the trigger of a type proposal (validated, reactivated or broadened) nor a period for it: the player's page shows the proposal where it is accepted.
-  - The item reads what `proposedSupplements` of `@/lib/backtests` gives, a `SupplementProposal` whose `offer` is `create`, `update` or `wait` and which carries no trigger.
+  - The item reads what `proposedSupplements` of `@/lib/backtests` gives, a `SupplementProposal` whose `offer.action` is `create` or `update` and which carries no trigger; one whose `offer.action` is `wait` stays off Home.
   - Not in the code on `main`: UI-todo-requests (issue #217) builds it.
 - **Why:** Home says what to do and where; the detail of a proposal belongs to the player's page, where it is accepted.
 - **Owner review:** yes — should the item of a proposed supplement on Home leave out the trigger and the period of a type proposal? The other choice shows the trigger and the period on Home, which needs a small backtests task.
