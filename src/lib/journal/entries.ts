@@ -17,14 +17,8 @@ export type JournalLevel = (typeof journalEntries.level.enumValues)[number];
 /** The kinds of Lot 2 objects that an entry names by kind and identifier, without a foreign key. */
 export type Lot2ObjectKind = (typeof journalEntries.lot2ObjectKind.enumValues)[number];
 
-/** A scheduled task, by its key in the task registry (module map, section 4). */
-export type TaskKey = (typeof taskRuns.taskKey.enumValues)[number];
-
 /** Whether a run was scheduled or asked for by the owner (TRV-33). */
 export type TaskRunTrigger = (typeof taskRuns.trigger.enumValues)[number];
-
-/** An incident kind (glossary section 9.2). */
-export type IncidentKind = (typeof incidents.kind.enumValues)[number];
 
 /** The role of an outside service (TRV-09). */
 export type ServiceRole = (typeof incidents.serviceRole.enumValues)[number];

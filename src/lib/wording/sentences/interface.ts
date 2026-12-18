@@ -196,17 +196,17 @@ export const interfaceSentences = {
 
   // The event page and the player's events (IHM-67, IHM-22, CL-IHM-21, CL-VUE-15,
   // CL-DSN-15): the labels of an event's facts and of its derived game, after glossary
-  // section 3.3 (the values of the stored sets are `valueLabel`'s); how a sheet version
-  // names another type's sheet (CL-TAX-08), an indication its origin, a correction its
-  // values, a value it kept that no longer reads, and a derivation its basis; the actions;
-  // why a block shows nothing, and what fills the player's empty list
+  // section 3.3 (the values of the stored sets are `valueLabel`'s; the reference date, the
+  // sources, the two context indications and the basis of a derivation are the case
+  // sheet's sentences of the sensitivity group); how a sheet version names another type's
+  // sheet (CL-TAX-08), an indication its origin, a correction its values and a value it
+  // kept that no longer reads; the actions; why a block shows nothing, and what fills the
+  // player's empty list
   versionOfSheet: '{version}, sheet of {type}',
   eventOrigin: 'Origin',
-  referenceDate: 'Reference date',
   beforeTipOff: '{date}, before tip-off',
   precision: 'Precision',
   description: 'Description',
-  sources: 'Sources',
   sourceLink: 'Link',
   sourceOutlet: 'Outlet',
   sourceTitle: 'Title',
@@ -216,10 +216,6 @@ export const interfaceSentences = {
   teamName: '{location} {name}',
   homeOrAway: 'Home or away',
   derivationBasis: 'Basis of the derivation',
-  birthdayBasis: 'His recorded birthday, {date}',
-  formerTeamBasis: 'His last game for {team}, {date}',
-  returnFromInjury: 'Return from injury',
-  gameStakes: 'Game stakes',
   indicationWithOrigin: '{value} (origin: {origin})',
   notInCaseYet: 'Not in a case yet',
   correctionHistory: 'Correction history',

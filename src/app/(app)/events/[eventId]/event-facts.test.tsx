@@ -204,7 +204,7 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
       ['Derived game', 'Tuesday 27 October 2026, 00:30 Paris time — Monday evening in the US'],
       ['Opponent', 'Redstone Comets'],
       ['Home or away', 'Home'],
-      ['Basis of the derivation', 'His recorded birthday, 26 October'],
+      ['Basis of the derivation', 'His recorded birthday: 26 October'],
       ['Return from injury', 'Yes (origin: You)'],
       ['Game stakes', 'Unknown'],
       ['Case', 'Awaiting game'],
@@ -230,7 +230,7 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
         'Derived game',
         'Tuesday 27 October 2026, 00:30 Paris time — Monday evening in the US Redstone Comets at Harbor City Herons',
       ],
-      ['Basis of the derivation', 'His recorded birthday, 26 October'],
+      ['Basis of the derivation', 'His recorded birthday: 26 October'],
       ['Return from injury', 'Unknown'],
       ['Game stakes', 'Unknown'],
       ['Case', 'Awaiting game'],
@@ -264,7 +264,7 @@ describe('EventBlock of a calendar-derived event', { timeout: DATABASE_TEST_TIME
     expect(fact('Opponent')).toHaveTextContent(/^Pine Valley Lynx$/u);
     expect(fact('Home or away')).toHaveTextContent(/^Home$/u);
     expect(fact('Basis of the derivation')).toHaveTextContent(
-      /^His last game for Pine Valley Lynx, Sunday 2 November 2025$/u,
+      /^His last game for Pine Valley Lynx: Sunday 2 November 2025$/u,
     );
   });
 

@@ -2,18 +2,16 @@ import { z } from 'zod';
 
 import { incidents, taskRuns } from '@/lib/db';
 import { formatDuration, formatInstant, toEpochMs } from '@/lib/time';
-import { formatCount } from '@/lib/wording';
+import { formatCount, valueLabel } from '@/lib/wording';
 
 import {
   BLOCKING_ERROR_WORDS,
   CAUSE_WORDS,
   codesOf,
   CONVERSATION_WORDS,
-  INCIDENT_NAMES,
   NOTIFICATION_CATEGORY_WORDS,
   SERVICE_LABELS,
   SERVICE_WORDS,
-  TASK_NAMES,
   TRIGGER_WORDS,
   wordsFor,
 } from './labels';
@@ -81,15 +79,15 @@ function writer<S extends z.ZodType>(
 // A quota incident's name ends with its service: "Quota reached — Language model".
 const writeIncident = (incident: z.output<Schemas['incident']>): string =>
   'service' in incident
-    ? `${wordsFor(INCIDENT_NAMES, incident.kind)} — ${wordsFor(SERVICE_LABELS, incident.service)}`
-    : wordsFor(INCIDENT_NAMES, incident.kind);
+    ? `${valueLabel('IncidentKind', incident.kind)} — ${wordsFor(SERVICE_LABELS, incident.service)}`
+    : valueLabel('IncidentKind', incident.kind);
 
 // How each kind reads in a sentence: an instant in the owner's zone, a code by its words.
 const WRITERS: Readonly<Record<ParamKind, Writer>> = {
   count: writer(PARAM_SCHEMAS.count, (value) => formatCount(value)),
   instant: writer(PARAM_SCHEMAS.instant, (value, zone) => formatInstant(value, zone, 'short')),
   duration: writer(PARAM_SCHEMAS.duration, (value) => formatDuration(value)),
-  task: writer(PARAM_SCHEMAS.task, (value) => wordsFor(TASK_NAMES, value)),
+  task: writer(PARAM_SCHEMAS.task, (value) => valueLabel('TaskKey', value)),
   trigger: writer(PARAM_SCHEMAS.trigger, (value) => wordsFor(TRIGGER_WORDS, value)),
   service: writer(PARAM_SCHEMAS.service, (value) => wordsFor(SERVICE_WORDS, value)),
   incident: writer(PARAM_SCHEMAS.incident, writeIncident),

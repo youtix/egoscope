@@ -116,7 +116,7 @@ function EventItem({ listed, first }: Readonly<{ listed: ListedEvent; first: boo
     <DefinitionList
       items={[
         { term: <GlossaryTerm term="eventType" plain={!first} />, key: 'type', details: type },
-        { term: sentence('interface.referenceDate'), details: formatDate(listed.day) },
+        { term: sentence('sensitivity.referenceDate'), details: formatDate(listed.day) },
         {
           term: <GlossaryTerm term="case" plain={!first} />,
           key: 'case',
@@ -149,7 +149,7 @@ export async function EventsBlock({
   }
   const listed = await listedEvents(database.db, player.id);
   return (
-    <Card title={sentence('interface.playerEvents')}>
+    <Card title={<GlossaryTerm term="event" label={sentence('interface.playerEvents')} />}>
       {listed.length === 0 ? (
         <EmptyState
           title={sentence('interface.noEventYet')}

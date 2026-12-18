@@ -76,6 +76,8 @@ async function fontSize(text: Locator): Promise<number> {
 const GALLERY_TITLE = 'Component gallery, with the term Type sheet';
 const TYPE_SHEET_DEFINITION =
   'The definition of an event type: what it covers, its inclusion and exclusion criteria, and an example.';
+const EVENT_DEFINITION =
+  'A public, dated fact about a followed player that may touch his ego, filed under one event type and dated by the moment it became public.';
 
 for (const colorScheme of THEMES) {
   test.describe(`the component gallery in the ${colorScheme} theme`, () => {
@@ -427,6 +429,22 @@ for (const colorScheme of THEMES) {
       await expect(definition).toBeHidden();
 
       await button.press('Enter');
+      await expect(definition).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(definition).toBeHidden();
+      await expect(button).toBeFocused();
+    });
+
+    test("[IHM-15] opens the definition of a term in a card's title, and closes it", async ({
+      page,
+    }) => {
+      const blocks = page.getByRole('region', { name: 'Blocks' });
+      const heading = blocks.getByRole('heading', { level: 3, name: 'Events', exact: true });
+      const button = heading.getByRole('button', { name: 'Events', exact: true });
+      const definition = page.getByText(EVENT_DEFINITION, { exact: true });
+      await expect(definition).toBeHidden();
+
+      await button.click();
       await expect(definition).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(definition).toBeHidden();
