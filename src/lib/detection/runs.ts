@@ -8,6 +8,8 @@ import { and, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { detectionRuns, taskRuns } from '@/lib/db';
 import { toEpochMs } from '@/lib/time';
 
+import { rootOfChain } from './run-chain';
+
 import type { DetectionRunRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
@@ -49,33 +51,11 @@ const COUNTER_SUMS = {
   quotaCallsLeft: sql`coalesce(excluded.quota_calls_left, ${detectionRuns.quotaCallsLeft})`,
 };
 
-// The root of the chain of runs of one task that `taskRunId` continues through `parent_run_id`, or
-// the run itself when it has no such parent: the run whose entry the whole chain adds to
-// (CL-DET-25). The chain climbs only through parents of the same task: a detection run that is
-// chained after a collection run (TRV-26) has an entry of its own (DET-55). A parent that the
-// purge deleted leaves its child as the root. UNION stops a chain that loops.
-// The `coalesce(…, taskRunId)` fallback is reached only by a chain that loops, which no write of
-// the scheduler makes.
-const SAME_TASK_PARENT = sql`(
-  select parent.id from task_runs as parent
-    where parent.id = run.parent_run_id and parent.task_key = run.task_key
-)`;
-const rootOfChain = (taskRunId: number) => sql<number>`coalesce((
-  with recursive chain(id, up) as (
-    select run.id, ${SAME_TASK_PARENT} from task_runs as run where run.id = ${taskRunId}
-    union
-    select run.id, ${SAME_TASK_PARENT}
-      from task_runs as run
-      join chain on run.id = chain.up
-  )
-  select id from chain where up is null
-), ${taskRunId})`;
-
 /**
  * Adds a chunk's counters to the entry of the run `taskRunId`, which the first chunk
- * creates. A resumption after an interruption is a new task run of the same task chained to
- * the run it continues by `parent_run_id`: its chunks add to the entry of the first run of the chain,
- * so the entry counts the whole run (DET-55, CL-DET-25). The articles still waiting and the
+ * creates. A resumption after an interruption is a new task run of the same task that starts
+ * right after the interrupted run, in its pass and with its parent (TRV-30): its chunks add to
+ * the entry of the first run of the chain, so the entry counts the whole run (DET-55, CL-DET-25). The articles still waiting and the
  * calls left are states at the end of the run: a chunk that gives one replaces it.
  */
 export async function addRunCounters(

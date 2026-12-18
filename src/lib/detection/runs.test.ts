@@ -97,14 +97,6 @@ async function runStartedAt(
   return run.id;
 }
 
-/** A resumption of the run `parentRunId`: a new run of the same task chained to it, started at `startedAt`. */
-async function chainedTo(db: Database, parentRunId: number, startedAt: EpochMs): Promise<number> {
-  const run = await insertCollectionRun(db, {
-    overrides: { taskKey: 'detection', startedAt: new Date(startedAt), parentRunId },
-  });
-  return run.id;
-}
-
 /** The entries of the journal of every period, as the screen lists them. */
 async function journal(db: Database) {
   const entries = await runs(db);
@@ -169,119 +161,6 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[DET-55] [CL-DET-25] adds the chunks of runs chained by their parent to the entry of the first run of the chain', async () => {
-    const db = await database();
-    const first = await runStartedAt(db, STARTED);
-    const second = await chainedTo(db, first, toEpochMs(STARTED + HOUR_MS));
-    const third = await chainedTo(db, second, toEpochMs(STARTED + 2 * HOUR_MS));
-    const other = await runStartedAt(db, toEpochMs(STARTED + DAY_MS));
-
-    await addRunCounters(db, first, { articlesReceived: 1, articlesStillQueued: 40 });
-    await addRunCounters(db, second, { articlesReceived: 10, articlesStillQueued: 25 });
-    await addRunCounters(db, third, { articlesReceived: 100 });
-    await addRunCounters(db, other, { articlesReceived: 7, articlesStillQueued: 3 });
-
-    const entries = await runs(db);
-    expect(
-      entries.map(({ taskRunId, startedAt, counters }) => [
-        taskRunId,
-        startedAt,
-        counters.articlesReceived,
-        counters.articlesStillQueued,
-      ]),
-    ).toStrictEqual([
-      [other, toEpochMs(STARTED + DAY_MS), 7, 3],
-      [first, STARTED, 111, 25],
-    ]);
-  });
-
-  it('[DET-55] [CL-DET-25] gives a detection run chained after a collection run an entry of its own', async () => {
-    const db = await database();
-    const collection = await insertCollectionRun(db, {
-      overrides: { taskKey: 'news-collection', startedAt: new Date(STARTED) },
-    });
-    const detection = await insertCollectionRun(db, {
-      overrides: {
-        taskKey: 'detection',
-        startedAt: new Date(STARTED + HOUR_MS),
-        parentRunId: collection.id,
-      },
-    });
-
-    await addRunCounters(db, detection.id, { articlesReceived: 3 });
-
-    const entries = await runs(db);
-    expect(
-      entries.map(({ taskRunId, taskKey, startedAt, counters }) => [
-        taskRunId,
-        taskKey,
-        startedAt,
-        counters.articlesReceived,
-      ]),
-    ).toStrictEqual([[detection.id, 'detection', toEpochMs(STARTED + HOUR_MS), 3]]);
-  });
-
-  it('[DET-55] [CL-DET-25] adds the chunks of the chain that the scheduler builds, collection then detection then its resumptions, to the entry of the detection run alone', async () => {
-    const db = await database();
-    const collection = await insertCollectionRun(db, {
-      overrides: { taskKey: 'news-collection', startedAt: new Date(STARTED) },
-    });
-    const detection = await insertCollectionRun(db, {
-      overrides: {
-        taskKey: 'detection',
-        startedAt: new Date(STARTED + HOUR_MS),
-        parentRunId: collection.id,
-      },
-    });
-    const firstResumption = await chainedTo(db, detection.id, toEpochMs(STARTED + 2 * HOUR_MS));
-    const secondResumption = await chainedTo(db, firstResumption, toEpochMs(STARTED + 3 * HOUR_MS));
-
-    await addRunCounters(db, detection.id, { articlesReceived: 1, articlesStillQueued: 40 });
-    await addRunCounters(db, firstResumption, { articlesReceived: 10, articlesStillQueued: 25 });
-    await Promise.all([
-      addRunCounters(db, secondResumption, { articlesReceived: 100 }),
-      addRunCounters(db, secondResumption, { articlesReceived: 1000 }),
-    ]);
-
-    const entries = await runs(db);
-    expect(
-      entries.map(({ taskRunId, taskKey, startedAt, counters }) => [
-        taskRunId,
-        taskKey,
-        startedAt,
-        counters.articlesReceived,
-        counters.articlesStillQueued,
-      ]),
-    ).toStrictEqual([[detection.id, 'detection', toEpochMs(STARTED + HOUR_MS), 1111, 25]]);
-  });
-
-  it('[DET-55] [CL-DET-25] gives a resumption of another task an entry of its own', async () => {
-    const db = await database();
-    const detection = await runStartedAt(db, STARTED);
-    const { id: resume } = await insertCollectionRun(db, {
-      overrides: {
-        taskKey: 'classification-resume',
-        startedAt: new Date(STARTED + HOUR_MS),
-        parentRunId: detection,
-      },
-    });
-
-    await addRunCounters(db, detection, { articlesReceived: 1 });
-    await addRunCounters(db, resume, { articlesReceived: 20 });
-
-    const entries = await runs(db);
-    expect(
-      entries.map(({ taskRunId, taskKey, counters }) => [
-        taskRunId,
-        taskKey,
-        counters.articlesReceived,
-      ]),
-    ).toStrictEqual([
-      [resume, 'classification-resume', 20],
-      [detection, 'detection', 1],
-    ]);
-  });
-
   it('[DET-55] [CL-DET-25] keeps the articles still waiting of an earlier chunk when a later one reports none', async () => {
     const db = await database();
     const taskRunId = await runStartedAt(db, STARTED);
@@ -291,23 +170,6 @@ describe('the detection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const [entry] = await runs(db);
     expect(entry?.counters.articlesStillQueued).toBe(40);
-  });
-
-  it('[DET-55] [CL-DET-25] makes a run whose parent was deleted the first of its chain', async () => {
-    const db = await database();
-    const parent = await runStartedAt(db, STARTED);
-    const child = await chainedTo(db, parent, toEpochMs(STARTED + HOUR_MS));
-    await db.delete(taskRuns).where(eq(taskRuns.id, parent));
-
-    await addRunCounters(db, child, { articlesReceived: 4 });
-
-    expect(await journal(db)).toStrictEqual([
-      {
-        taskRunId: child,
-        startedAt: toEpochMs(STARTED + HOUR_MS),
-        counters: { ...NO_COUNT, articlesReceived: 4 },
-      },
-    ]);
   });
 
   it('[DET-55] [CL-DET-25] keeps the calls left that an earlier chunk reported when a later one gives none', async () => {

@@ -16,7 +16,7 @@ import {
   eventTypes,
   games,
 } from '@/lib/db';
-import { expectedGame } from '@/lib/games';
+import { expectedGames } from '@/lib/games';
 import { isPostTipOff } from '@/lib/stats-engine';
 import { toEpochMs } from '@/lib/time';
 
@@ -24,6 +24,7 @@ import type { DetectionPeriod } from './runs';
 import type { Database, Transaction } from '@/lib/db';
 import type { DismissalReason } from '@/lib/events';
 import type { TipOffGames } from '@/lib/stats-engine';
+import type { EpochMs } from '@/lib/time';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 
 type Executor = Database | Transaction;
@@ -213,40 +214,62 @@ function dismissalCounts(
 
 type PlacedDismissal = Dismissal & Readonly<{ isAfter: boolean }>;
 
+const referenceOf = ({ referenceAt }: Dismissal) => toEpochMs(referenceAt.getTime());
+
+/**
+ * The start of the expected game after the reference instant of each dismissal that has no
+ * measured game, by player and instant: one read of the expected games for each player,
+ * whatever the number of his dismissals (CL-DET-15).
+ */
+async function expectedStartsOf(
+  db: Executor,
+  dismissed: readonly Dismissal[],
+): Promise<ReadonlyMap<string, ReadonlyMap<EpochMs, number | null>>> {
+  const referencesOf = new Map<string, Set<EpochMs>>();
+  const withoutMeasuredGame = dismissed.filter(
+    ({ measuredGameStartAt }) => measuredGameStartAt === null,
+  );
+  for (const dismissal of withoutMeasuredGame) {
+    const references = referencesOf.get(dismissal.playerId) ?? new Set<EpochMs>();
+    referencesOf.set(dismissal.playerId, references.add(referenceOf(dismissal)));
+  }
+  const starts = new Map<string, ReadonlyMap<EpochMs, number | null>>();
+  for (const [playerId, references] of referencesOf) {
+    const expected = await expectedGames(db, playerId, [...references]);
+    starts.set(
+      playerId,
+      new Map([...expected].map(([after, game]) => [after, game?.game.scheduledStartAt ?? null])),
+    );
+  }
+  return starts;
+}
+
 /**
  * Each dismissal with its position against the game: after tip-off or not (CL-DET-15). The
  * measured game's start comes with the dismissal; the expected game after the event's
- * reference instant is read, one query at a time, only for a dismissal whose case has no
- * measured game, once for each player and reference instant.
+ * reference instant is read only for a dismissal whose case has no measured game.
  */
 async function placeDismissals(
   db: Executor,
   dismissed: readonly Dismissal[],
 ): Promise<readonly PlacedDismissal[]> {
-  const expectedStarts = new Map<string, number | null>();
-  const expectedStartOf = async ({ playerId, referenceAt }: Dismissal): Promise<number | null> => {
-    const reference = toEpochMs(referenceAt.getTime());
-    const key = `${playerId}@${String(reference)}`;
-    if (!expectedStarts.has(key)) {
-      const expected = await expectedGame(db, playerId, reference);
-      expectedStarts.set(key, expected?.game.scheduledStartAt ?? null);
-    }
-    return expectedStarts.get(key) ?? null;
-  };
-  const placed: PlacedDismissal[] = [];
-  for (const dismissal of dismissed) {
+  const expectedStarts = await expectedStartsOf(db, dismissed);
+  return dismissed.map((dismissal) => {
     const { measuredGameStartAt } = dismissal;
     const tipOff: TipOffGames =
       measuredGameStartAt === null
-        ? { measuredGameStartAt: null, expectedGameStartAt: await expectedStartOf(dismissal) }
+        ? {
+            measuredGameStartAt: null,
+            expectedGameStartAt:
+              expectedStarts.get(dismissal.playerId)?.get(referenceOf(dismissal)) ?? null,
+          }
         : {
             measuredGameStartAt: toEpochMs(measuredGameStartAt.getTime()),
             expectedGameStartAt: null,
           };
     const changedAt = toEpochMs(dismissal.changedAt.getTime());
-    placed.push({ ...dismissal, isAfter: isPostTipOff(changedAt, tipOff) });
-  }
-  return placed;
+    return { ...dismissal, isAfter: isPostTipOff(changedAt, tipOff) };
+  });
 }
 
 /**
