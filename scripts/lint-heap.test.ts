@@ -10,6 +10,8 @@ import {
   heapValues,
   LINT_HEAP_MIB,
   packageScripts,
+  PEAK_WARNING_KIB,
+  peakReport,
 } from './lint-heap';
 
 // The scripts that lint the whole project.
@@ -106,5 +108,30 @@ describe('the reading of a command', () => {
     ].map((command) => heapScriptCalls(command));
 
     expect(counts).toStrictEqual([2, 1, 0, 0, 0]);
+  });
+});
+
+describe('the report of a peak', () => {
+  // The peak of one ESLint process that #797 measured, the warning threshold, and one KiB past it.
+  const MEASURED_KIB = 5_418_664;
+  const THRESHOLD_KIB = 6_291_456;
+  const PART = ['--max-warnings', '0', 'src/lib'];
+
+  it('warns past three quarters of the heap of 8192 MiB, 6 GiB', () => {
+    expect(PEAK_WARNING_KIB).toBe(THRESHOLD_KIB);
+  });
+
+  it('writes one line with the peak, its share of the heap and the run, up to the threshold', () => {
+    expect([MEASURED_KIB, THRESHOLD_KIB].map((peak) => peakReport(peak, PART))).toStrictEqual([
+      'Lint peak memory: 5418664 KiB (5.17 GiB), 65% of the heap of 8192 MiB, in eslint --max-warnings 0 src/lib\n',
+      'Lint peak memory: 6291456 KiB (6.00 GiB), 75% of the heap of 8192 MiB, in eslint --max-warnings 0 src/lib\n',
+    ]);
+  });
+
+  it('adds a GitHub warning annotation past the threshold', () => {
+    expect(peakReport(THRESHOLD_KIB + 1, PART)).toBe(
+      'Lint peak memory: 6291457 KiB (6.00 GiB), 75% of the heap of 8192 MiB, in eslint --max-warnings 0 src/lib\n' +
+        '::warning title=Lint memory::eslint --max-warnings 0 src/lib peaked at 6.00 GiB, past three quarters of its heap of 8192 MiB (scripts/lint-heap.ts): bound it before it runs out.\n',
+    );
   });
 });
