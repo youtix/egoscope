@@ -76,9 +76,9 @@ export const TASK_MESSAGES = [
   {
     key: 'backup_stored',
     category: 'task_pass',
-    subject: 'taskRun',
     happened: 'A backup of all the data was stored, encrypted, in the backup storage.',
-    consequence: 'The backups beyond the number kept were deleted.',
+    consequence:
+      'The rotation then deletes the backups beyond the number kept; a deletion that fails opens the incident "Backup failed".',
     whatToDo: 'nothing.',
   },
   {

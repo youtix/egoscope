@@ -11,6 +11,20 @@ export { exportReminderDue, lastExport } from './queries';
 export type { ExportKind, PartialExportKind } from './queries';
 
 // F-backups: runBackup, pruneBackups, fingerprintHorizon, storedBackups, checkStorage,
-//   beforeMigration, lastBackup
+//   lastBackup; beforeMigration comes with the task of the before-update backup
+export type { BackupKind } from './archive';
+export { runBackup } from './backup';
+export type { BackupMade, BackupOutcome, BackupRequest } from './backup';
+export { fingerprintHorizon, lastBackup, pruneBackups, storedBackups } from './prune';
+export type {
+  BackupAttempt,
+  BackupRegister,
+  Rotation,
+  RotationRequest,
+  StoredBackup,
+} from './prune';
+export { checkStorage } from './storage-check';
+export type { StorageCheck, StorageCheckFailure, StorageCheckStep } from './storage-check';
+export type { BackupFailureCause, StorageAccess } from './storage-calls';
 
 // F-restore: restoreSummary, purgeRestoreReports
