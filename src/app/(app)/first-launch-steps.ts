@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, asc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
 
 import { backtestRequests, eventTypes, followedPlayers, sensitivityProfiles } from '@/lib/db';
 import { paths } from '@/lib/navigation';
@@ -62,22 +62,21 @@ async function hasResearchType(db: Database): Promise<boolean> {
 }
 
 /**
- * The request still to do, one whose prompt was copied preferred, and an imported
- * request, each with its identifier (IHM-53).
+ * A request to do whose prompt was copied, and an imported request, each with its
+ * identifier (IHM-53): the two ways in which the owner went through the request step.
  */
 async function requestsOfGuide(db: Database) {
-  const [toDo] = await db
-    .select({ id: backtestRequests.id, copied: isNotNull(backtestRequests.lastCopiedAt) })
+  const [copied] = await db
+    .select({ id: backtestRequests.id })
     .from(backtestRequests)
-    .where(eq(backtestRequests.status, 'to_do'))
-    .orderBy(sql`${backtestRequests.lastCopiedAt} IS NULL`)
+    .where(and(eq(backtestRequests.status, 'to_do'), isNotNull(backtestRequests.lastCopiedAt)))
     .limit(1);
   const [imported] = await db
     .select({ id: backtestRequests.id })
     .from(backtestRequests)
     .where(eq(backtestRequests.status, 'imported'))
     .limit(1);
-  return { toDo, imported };
+  return { copied, imported };
 }
 
 /** The screen of the first profile of a player who is not withdrawn, if any profile exists. */
@@ -118,9 +117,8 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
     firstProfile(db),
     getUiSetting(db, 'firstProfileViewedAt'),
   ]);
-  const { toDo, imported } = requests;
-  const wasPromptCopied = imported !== undefined || toDo?.copied === true;
-  const requestId = wasPromptCopied ? (toDo?.id ?? imported?.id) : undefined;
+  const { copied, imported } = requests;
+  const requestId = copied?.id ?? imported?.id;
   return [
     {
       key: 'install-app',
@@ -143,7 +141,7 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
     {
       key: 'request-backtest',
       label: sentence('interface.guideRequestBacktest'),
-      done: wasPromptCopied,
+      done: requestId !== undefined,
       access: requestAccess(hasType, playerId),
     },
     {
