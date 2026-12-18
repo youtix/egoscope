@@ -3,6 +3,7 @@ import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
 import { toEpochMs, toIsoDate } from '@/lib/time';
+import { definition } from '@/lib/wording';
 
 import { SheetOutcomeBlock } from './sheet-outcome';
 
@@ -303,6 +304,10 @@ describe('the outcome block of an alert sheet', () => {
       expect(screen.getAllByRole('button', { name: term })).toHaveLength(1);
     }
     expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Measured game' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('measuredGame').text, { exact: true }).id,
+    );
   });
 
   it('[IHM-61] passes axe in each state', async () => {

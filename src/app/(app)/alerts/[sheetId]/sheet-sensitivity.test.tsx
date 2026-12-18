@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { paths } from '@/lib/navigation';
 import { toEpochMs } from '@/lib/time';
-import { assertNoBettingWords } from '@/lib/wording';
+import { assertNoBettingWords, definition } from '@/lib/wording';
 
 import { SheetSensitivity } from './sheet-sensitivity';
 
@@ -146,6 +146,21 @@ const EXAMPLE_PROFILE_LINES = [
   '7 valid cases',
   '7 valid cases: 5 historical, 2 tracked',
 ];
+const LAST_CALCULATION = 'Last calculation Tuesday 17 November 2026, 09:05 Paris time';
+// The trend of player B, shown first below the threshold.
+const BELOW_TREND_LINES = [
+  'general trend of the type, does not describe this player',
+  'Mean gap +0.09 increase',
+  'Range from −0.20 to +0.38',
+  '48 valid cases',
+  'Players 15',
+  'Verdict inconclusive',
+  'Profile confidence Medium',
+  '48 valid cases',
+  'The general trend describes all observed players, not any one of them.',
+];
+const directionIndex = (lines: readonly string[]) =>
+  lines.findIndex((line) => line.includes('season average'));
 
 describe('the sensitivity block of an alert sheet', () => {
   it('[ALE-10] [ALE-11] shows the profile of the example of 09, its direction in full, then the trend benchmark in one line after it', () => {
@@ -170,18 +185,21 @@ describe('the sensitivity block of an alert sheet', () => {
       '7 valid cases',
       'in the past, after this type of event, Player A played on average above his season average',
       'Case threshold 5',
-      'Last calculation Tuesday 17 November 2026, 09:05 Paris time',
+      LAST_CALCULATION,
       'General trend +0.18 61 valid cases Players 17 Range from −0.08 to +0.44 Verdict inconclusive',
     ]);
     assertNoBettingWords(textOf(container));
   });
 
   it('[ALE-10] writes a negative mean gap as a decrease, with the sentence on playing below the season average, in the same place and style as an increase', () => {
-    const increase = within(shown(viewOf())).getByText(/season average/u);
+    const increaseBlock = shown(viewOf());
+    const increase = within(increaseBlock).getByText(/season average/u);
     const container = shown(viewOf({ profile: DECREASE }));
     const decrease = within(container).getByText(/season average/u);
+    const lines = linesOf(container);
 
-    expect(linesOf(container).slice(1, 8)).toStrictEqual([
+    expect(lines).toStrictEqual([
+      TYPE,
       'Mean gap −0.62 decrease',
       'Range from −1.30 to −0.04',
       '7 valid cases',
@@ -189,10 +207,13 @@ describe('the sensitivity block of an alert sheet', () => {
       'Excluded 2',
       'Verdict possible, decrease',
       'Profile confidence Low',
-    ]);
-    expect(decrease).toHaveTextContent(
+      '7 valid cases',
       'in the past, after this type of event, Player A played on average below his season average',
-    );
+      'Case threshold 5',
+      LAST_CALCULATION,
+      'General trend +0.18 61 valid cases Players 17 Range from −0.08 to +0.44 Verdict inconclusive',
+    ]);
+    expect(directionIndex(lines)).toBe(directionIndex(linesOf(increaseBlock)));
     expect([decrease.tagName, decrease.className]).toStrictEqual([
       increase.tagName,
       increase.className,
@@ -205,34 +226,27 @@ describe('the sensitivity block of an alert sheet', () => {
     expect(linesOf(container)).toStrictEqual([
       TYPE,
       'inconclusive for this player (2 valid cases of the 5 needed)',
-      'general trend of the type, does not describe this player',
-      'Mean gap +0.09 increase',
-      'Range from −0.20 to +0.38',
-      '48 valid cases',
-      'Players 15',
-      'Verdict inconclusive',
-      'Profile confidence Medium',
-      '48 valid cases',
-      'The general trend describes all observed players, not any one of them.',
+      ...BELOW_TREND_LINES,
       'indicative',
       'Mean gap +1.40 increase',
       'Range from −0.01 to +2.81',
       '2 valid cases',
       '2 valid cases: 2 historical',
       'Case threshold 5',
-      'Last calculation Tuesday 17 November 2026, 09:05 Paris time',
+      LAST_CALCULATION,
     ]);
   });
 
   it('[ALE-12] below the threshold with no valid case, shows the trend and no indicative values', () => {
     const none = { ...BELOW, meanGap: null, rangeLow: null, rangeHigh: null, validCount: 0 };
-    const container = shown(viewOf({ profile: none, trend: null }));
+    const container = shown(viewOf({ profile: none, trend: BELOW_TREND }));
 
     expect(linesOf(container)).toStrictEqual([
       TYPE,
       'inconclusive for this player (0 valid cases of the 5 needed)',
+      ...BELOW_TREND_LINES,
       'Case threshold 5',
-      'Last calculation Tuesday 17 November 2026, 09:05 Paris time',
+      LAST_CALCULATION,
     ]);
   });
 
@@ -341,8 +355,12 @@ describe('the sensitivity block of an alert sheet', () => {
 
     expect(screen.getAllByRole('button', { name: 'Verdict' })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: 'Range' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'General trend' })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: 'Fragile' })).toHaveLength(1);
+    // getByRole finds exactly one button, so the trend's later labels stay plain.
+    expect(screen.getByRole('button', { name: 'General trend' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('generalTrend').text, { exact: true }).id,
+    );
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Sensitivity to this type');
   });
 
