@@ -7,6 +7,7 @@ import {
   forecastVersions,
   games,
   profileValueVersions,
+  taskRuns,
   trackedCases,
 } from '@/lib/db';
 import {
@@ -27,10 +28,12 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { forecastAtStart, refreshForecasts } from './forecasts';
+import { trackedCase } from './queries';
 import { versionOf } from './stored-forecast';
 import { required } from './stored-values';
 
 import type { Database } from '@/lib/db';
+import type { CaseStatusReason } from '@/lib/sensitivity';
 import type { FixedClock } from '@/lib/time';
 
 const P01 = leaguePlayerId('p01');
@@ -39,6 +42,8 @@ const DAY_MS = 86_400_000;
 // His game of 10 November, at 19:30 in New York, and his case, detected two days before.
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 11, 0, 30));
 const CREATED = toEpochMs(TIP_OFF - 2 * DAY_MS);
+// The pass of the game-tracking runs that the tests record.
+const RUN_PASS_ID = '00000000-0000-4000-8000-000000000774';
 // The case threshold of the pair's calculations (SEN-31).
 const THRESHOLD = 6;
 // Values of a historical-only profile or trend, as a recalculation writes them.
@@ -63,7 +68,16 @@ const PROBABLE_DECREASE = {
   verdictDirection: 'decrease',
   profileConfidence: 'high',
 } as const;
-// The forecasts that the versions hold, written as `versionsOf` gives them.
+// The forecast of the possible profile, and the forecasts that the versions hold, written as
+// `versionsOf` gives them.
+const POSSIBLE_FORECAST = {
+  source: 'player_profile',
+  level: 'possible',
+  direction: 'increase',
+  announcedMeanGap: 0.85,
+  caseCount: 6,
+  profileConfidence: 'medium',
+} as const;
 const PROFILE_POSSIBLE = 'player_profile possible increase 0.85 6 medium';
 const TREND_POSSIBLE = 'general_trend possible increase 0.85 6 medium';
 const PROFILE_PROBABLE_DECREASE = 'player_profile probable decrease -0.4 12 high';
@@ -84,6 +98,11 @@ const MEASURED = {
 } as const satisfies Partial<typeof cases.$inferInsert>;
 // His case once its statistics are pending after the game: the measured game is not established.
 const PENDING = { status: 'awaiting_game', statusReason: 'statistics_pending' } as const;
+/** His case held at a game for `statusReason`. */
+const held = (status: 'awaiting_game' | 'not_measurable', statusReason: CaseStatusReason) => ({
+  status,
+  statusReason,
+});
 const FROZEN_POSSIBLE = {
   forecastState: 'frozen',
   forecastSource: 'player_profile',
@@ -167,20 +186,23 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       .orderBy(asc(forecastVersions.effectiveAt));
     return rows.map((row) => {
       const { forecast, effectiveAt } = versionOf(row);
-      const text =
-        forecast === null
-          ? 'none'
-          : [
-              forecast.source,
-              forecast.level,
-              forecast.direction,
-              forecast.announcedMeanGap,
-              forecast.caseCount,
-              forecast.profileConfidence,
-            ].join(' ');
-      return [effectiveAt, text];
+      return [effectiveAt, forecast === null ? 'none' : Object.values(forecast).join(' ')];
     });
   };
+  /** A run of `taskKey`, game-tracking by default, that started at `at` and ended with `result`. */
+  const recordRun = async (
+    at: number,
+    { taskKey = 'game-tracking', result = 'succeeded' }: Partial<typeof taskRuns.$inferInsert> = {},
+  ) =>
+    db.insert(taskRuns).values({
+      taskKey,
+      trigger: 'scheduled',
+      dueAt: new Date(at),
+      passId: RUN_PASS_ID,
+      startedAt: new Date(at),
+      finishedAt: new Date(at + 60_000),
+      result,
+    });
   /** The stored forecast of a tracked case. */
   const freezeOf = async (trackedCaseId: number) => {
     const [row] = await db.select().from(trackedCases).where(eq(trackedCases.id, trackedCaseId));
@@ -287,18 +309,45 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       ]);
     });
 
+    it.each([
+      ['dates at the job’s instant', {}, TIP_OFF + 3 * HOUR_MS],
+      ['without a succeeded run since, takes at its instant', { result: 'failed' }, null],
+      [
+        'without a game-tracking run since, takes at its instant',
+        { taskKey: 'recalculation' },
+        null,
+      ],
+    ] as const)(
+      '[CL-SEN-18] [SUI-09] %s a version that a replacement dated before a run after the start',
+      async (_what, run, datedAt) => {
+        await addValues('trend', INCONCLUSIVE, CREATED - DAY_MS);
+        const { caseId, trackedCaseId } = await trackedCaseAt(CREATED);
+        await runAt(CREATED + HOUR_MS);
+        await caseNow(caseId, PENDING);
+        await runAt(TIP_OFF + HOUR_MS);
+        await recordRun(TIP_OFF + HOUR_MS, run);
+        await db
+          .delete(profileValueVersions)
+          .where(eq(profileValueVersions.generalTrendId, trendId));
+        await addValues('trend', POSSIBLE, TIP_OFF - HOUR_MS);
+
+        await runAt(TIP_OFF + 3 * HOUR_MS);
+
+        await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([
+          [CREATED, 'none'],
+          [datedAt ?? TIP_OFF - HOUR_MS, TREND_POSSIBLE],
+        ]);
+      },
+    );
+
     it('[SUI-09] reads the stored versions by instant, not in the order they were written', async () => {
       const { caseId, trackedCaseId } = await trackedCaseAt(CREATED, { withVersion: false });
       await insertForecastVersion(db, {
         trackedCaseId,
         overrides: {
-          effectiveAt: new Date(CREATED + HOUR_MS),
+          ...POSSIBLE_FORECAST,
           source: 'general_trend',
-          level: 'possible',
-          direction: 'increase',
-          announcedMeanGap: 0.85,
-          caseCount: 6,
-          profileConfidence: 'medium',
+          effectiveAt: new Date(CREATED + HOUR_MS),
         },
       });
       await insertForecastVersion(db, {
@@ -386,6 +435,10 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
           [CREATED, 'none'],
           [TIP_OFF - HOUR_MS, PROFILE_POSSIBLE],
         ]);
+        await expect(trackedCase(db, caseId)).resolves.toMatchObject({
+          forecast: { state: 'frozen', forecast: POSSIBLE_FORECAST, frozenAt: TIP_OFF },
+          forecastAtTipOff: null,
+        });
       },
     );
 
@@ -426,21 +479,14 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       const waiting = await trackedCaseAt(TIP_OFF + HOUR_MS);
       const profile = await insertProfile(db, { playerId: P01, caseIds: [measured.caseId] });
       const trend = await insertTrend(db, { caseIds: [measured.caseId] });
-      await db.insert(profileValueVersions).values([
-        {
-          sensitivityProfileId: profile.id,
-          validCaseThreshold: 1,
-          ...POSSIBLE,
-          validCount: 1,
-          effectiveAt: new Date(TIP_OFF + 2 * HOUR_MS),
-        },
-        {
-          generalTrendId: trend.id,
-          ...POSSIBLE,
-          validCount: 1,
-          effectiveAt: new Date(TIP_OFF + 2 * HOUR_MS),
-        },
-      ]);
+      const effectiveAt = new Date(TIP_OFF + 2 * HOUR_MS);
+      const owners: Partial<typeof profileValueVersions.$inferInsert>[] = [
+        { sensitivityProfileId: profile.id, validCaseThreshold: 1 },
+        { generalTrendId: trend.id },
+      ];
+      await db
+        .insert(profileValueVersions)
+        .values(owners.map((owner) => ({ ...owner, ...POSSIBLE, validCount: 1, effectiveAt })));
 
       await runAt(TIP_OFF + 3 * HOUR_MS);
 
@@ -455,42 +501,14 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
     it.each([
       ['measured', MEASURED, 'frozen'],
       ['excluded', { ...MEASURED, status: 'excluded' }, 'frozen'],
-      [
-        'building its baseline',
-        { status: 'awaiting_game', statusReason: 'baseline_building' },
-        'frozen',
-      ],
-      [
-        'with an insufficient baseline',
-        { status: 'not_measurable', statusReason: 'insufficient_baseline' },
-        'frozen',
-      ],
-      [
-        'with an incomplete box score',
-        { status: 'not_measurable', statusReason: 'box_score_incomplete' },
-        'frozen',
-      ],
-      [
-        'with a suspect box score',
-        { status: 'not_measurable', statusReason: 'box_score_suspect' },
-        'frozen',
-      ],
+      ['building its baseline', held('awaiting_game', 'baseline_building'), 'frozen'],
+      ['with an insufficient baseline', held('not_measurable', 'insufficient_baseline'), 'frozen'],
+      ['with an incomplete box score', held('not_measurable', 'box_score_incomplete'), 'frozen'],
+      ['with a suspect box score', held('not_measurable', 'box_score_suspect'), 'frozen'],
       ['awaiting its statistics', PENDING, null],
-      [
-        'at a game not played yet',
-        { status: 'awaiting_game', statusReason: 'game_not_played_yet' },
-        null,
-      ],
-      [
-        'without box score',
-        { status: 'not_measurable', statusReason: 'box_score_unavailable' },
-        null,
-      ],
-      [
-        'having missed its derived game',
-        { status: 'not_measurable', statusReason: 'derived_game_missed' },
-        null,
-      ],
+      ['at a game not played yet', held('awaiting_game', 'game_not_played_yet'), null],
+      ['without box score', held('not_measurable', 'box_score_unavailable'), null],
+      ['having missed its derived game', held('not_measurable', 'derived_game_missed'), null],
     ] as const)(
       '[SUI-09] [CL-SEN-05] freezes once the measured game is established, a final game he played: case %s',
       async (_state, state, frozen) => {
@@ -515,26 +533,16 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       const rows = await db.select().from(trackedCases).where(eq(trackedCases.id, trackedCaseId));
       const row = required(rows[0]);
       const trendProbable = {
+        ...POSSIBLE_FORECAST,
         source: 'general_trend',
         level: 'probable',
-        direction: 'decrease',
-        announcedMeanGap: -0.4,
-        caseCount: 12,
-        profileConfidence: 'high',
       } as const;
       const versions = [
         { effectiveAt: CREATED, forecast: null },
         { effectiveAt: toEpochMs(CREATED + HOUR_MS), forecast: trendProbable },
       ];
       const chosen = { ...row, ...FROZEN_POSSIBLE, forecastFrozenAt: new Date(TIP_OFF) };
-      const stored = {
-        source: 'player_profile',
-        level: 'possible',
-        direction: 'increase',
-        announcedMeanGap: 0.85,
-        caseCount: 6,
-        profileConfidence: 'medium',
-      };
+      const stored = POSSIBLE_FORECAST;
       const none = {
         ...row,
         forecastState: 'none',

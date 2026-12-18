@@ -3,9 +3,9 @@
 // freeze once its measured game is established, then the late forecast of `late-forecast.ts`
 // (SUI-08 to SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18).
 
-import { asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, max } from 'drizzle-orm';
 
-import { cases, forecastVersions, trackedCases } from '@/lib/db';
+import { cases, forecastVersions, taskRuns, trackedCases } from '@/lib/db';
 import {
   forecastAt,
   frozenForecast,
@@ -19,14 +19,16 @@ import { gamesOfCases } from './expected-games';
 import { chosenColumns, runReads, settleLateForecasts, wasDataAvailableAt } from './late-forecast';
 import { frozenOf, versionOf } from './stored-forecast';
 import { instantOf, required } from './stored-values';
+import { versionChange, versionsAfter } from './version-change';
 
 import type { CaseGames } from './expected-games';
 import type { RunReads } from './late-forecast';
 import type { StoredForecastVersion } from './stored-forecast';
 import type { TrackedCaseRow } from './types';
+import type { VersionChange } from './version-change';
 import type { Transaction } from '@/lib/db';
 import type { CaseStatus, CaseStatusReason } from '@/lib/sensitivity';
-import type { Forecast, ForecastHistory, ForecastVersion } from '@/lib/stats-engine';
+import type { Forecast, ForecastVersion } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** What one refresh wrote, by kind, for the report of its run (SUI-09, SUI-10). */
@@ -50,14 +52,6 @@ const ESTABLISHED_REASONS: ReadonlySet<CaseStatusReason> = new Set([
   'box_score_suspect',
 ]);
 
-/** A change of a case's stored versions: the rows that go and the versions that come. */
-type VersionChange = Readonly<{
-  removed: readonly StoredForecastVersion[];
-  added: readonly ForecastVersion[];
-}>;
-
-const NO_CHANGE: VersionChange = { removed: [], added: [] };
-
 /**
  * The forecast that a tracked case had at a scheduled start (SUI-09, SUI-10, CL-SUI-03,
  * CL-SUI-16, CL-SUI-18): its stored frozen or late forecast once one is chosen, none for a
@@ -75,73 +69,6 @@ export function forecastAtStart(
   }
   const chosen = frozenForecast(versions, scheduledStartAt);
   return chosen.state === 'frozen' ? chosen.forecast : null;
-}
-
-/** A forecast written field by field, `none` without one, to compare stored and derived versions. */
-function forecastKey(forecast: Forecast | null): string {
-  if (forecast === null) {
-    return 'none';
-  }
-  const { source, level, direction, announcedMeanGap, caseCount, profileConfidence } = forecast;
-  return [source, level, direction, announcedMeanGap, caseCount, profileConfidence].join(' ');
-}
-
-/** A version written with its instant and its forecast. */
-function versionKey(version: ForecastVersion): string {
-  return `${String(version.effectiveAt)} ${forecastKey(version.forecast)}`;
-}
-
-/** Whether two lists hold the same versions, in the same order. */
-function isSameList(left: readonly ForecastVersion[], right: readonly ForecastVersion[]): boolean {
-  const keys = (versions: readonly ForecastVersion[]) =>
-    versions.map((version) => versionKey(version)).join('\n');
-  return keys(left) === keys(right);
-}
-
-/**
- * The stored versions made equal to those the history derives, for a case whose game has not
- * started or is not known (SUI-09, CL-SEN-18, CL-SUI-17): in the ordinary case only the new
- * versions come, since value versions are never updated; after a replacement of the values,
- * the versions that the new history no longer gives go.
- */
-function rederived(
-  stored: readonly StoredForecastVersion[],
-  derived: readonly ForecastVersion[],
-): VersionChange {
-  const storedKeys = new Set(stored.map((version) => versionKey(version)));
-  const derivedKeys = new Set(derived.map((version) => versionKey(version)));
-  return {
-    removed: stored.filter((version) => !derivedKeys.has(versionKey(version))),
-    added: derived.filter((version) => !storedKeys.has(versionKey(version))),
-  };
-}
-
-/**
- * The versions that a case whose game has started gets, its stored ones kept since the freeze
- * reads the last one before that start (SUI-09, CL-SUI-03, CL-SEN-18, CL-SUI-17): when the
- * history still gives every stored version, those that it gives later, each at its own instant;
- * otherwise its values were replaced, and the case gets one version at `at` when the forecast in
- * force changes. A case with no version gets none.
- */
-function extended(
-  stored: readonly StoredForecastVersion[],
-  derived: readonly ForecastVersion[],
-  { inForce, at }: Readonly<{ inForce: Forecast | null; at: EpochMs }>,
-): VersionChange {
-  const last = stored.at(-1);
-  if (last === undefined) {
-    return NO_CHANGE;
-  }
-  const known = derived.filter(({ effectiveAt }) => effectiveAt <= last.effectiveAt);
-  if (isSameList(known, stored)) {
-    return {
-      removed: [],
-      added: derived.filter(({ effectiveAt }) => effectiveAt > last.effectiveAt),
-    };
-  }
-  return forecastKey(inForce) === forecastKey(last.forecast)
-    ? NO_CHANGE
-    : { removed: [], added: [{ effectiveAt: at, forecast: inForce }] };
 }
 
 /** The unfrozen tracked cases, which the partial index `tracked_cases_unfrozen_idx` serves. */
@@ -193,20 +120,17 @@ export function startOf(games: CaseGames): EpochMs | null {
   return (games.measuredGame ?? games.expectedGame)?.scheduledStartAt ?? null;
 }
 
-/** The change that the history gives the stored versions of a case whose game starts at `startAt` (SUI-09, CL-SUI-17). */
-function changeOf(
-  one: UnfrozenCase,
-  stored: readonly StoredForecastVersion[],
-  {
-    history,
-    startAt,
-    at,
-  }: Readonly<{ history: ForecastHistory; startAt: EpochMs | null; at: EpochMs }>,
-): VersionChange {
-  const derived = versionsOfHistory(history, instantOf(one.createdAt));
-  return startAt !== null && startAt <= at
-    ? extended(stored, derived, { inForce: forecastAt(history, at), at })
-    : rederived(stored, derived);
+/**
+ * The start of the last game-tracking run that succeeded, which brought every unfrozen case up
+ * to the history in force then (CL-SEN-18, CL-SUI-03), null before the first.
+ */
+async function lastSucceededStart(tx: Transaction): Promise<EpochMs | null> {
+  const [row] = await tx
+    .select({ at: max(taskRuns.startedAt) })
+    .from(taskRuns)
+    .where(and(eq(taskRuns.taskKey, 'game-tracking'), eq(taskRuns.result, 'succeeded')));
+  const { at } = required(row);
+  return at === null ? null : instantOf(at);
 }
 
 /** Writes the changes of the cases' versions in two statements, the rows that go first (SUI-09). */
@@ -215,7 +139,9 @@ async function writeChanges(
   changes: readonly Readonly<{ trackedCaseId: number; change: VersionChange }>[],
 ): Promise<void> {
   const removedIds = changes.flatMap(({ change }) => change.removed.map(({ id }) => id));
-  await tx.delete(forecastVersions).where(inArray(forecastVersions.id, removedIds));
+  if (removedIds.length > 0) {
+    await tx.delete(forecastVersions).where(inArray(forecastVersions.id, removedIds));
+  }
   const rows = changes.flatMap(({ trackedCaseId, change }) =>
     change.added.map(({ effectiveAt, forecast }) =>
       versionRow(trackedCaseId, toEpochMs(effectiveAt), forecast),
@@ -226,14 +152,6 @@ async function writeChanges(
   }
 }
 
-/** The versions that a case holds once its change is written. */
-function versionsAfter(
-  stored: readonly StoredForecastVersion[],
-  { removed, added }: VersionChange,
-): readonly ForecastVersion[] {
-  return [...stored.filter((version) => !removed.includes(version)), ...added];
-}
-
 /** An unfrozen case with its games and its versions once brought up to the history. */
 type FollowedCase = Readonly<{
   one: UnfrozenCase;
@@ -242,6 +160,22 @@ type FollowedCase = Readonly<{
   versions: readonly ForecastVersion[];
 }>;
 
+/** What a run brings the cases up to: its reads, its instant and the start of the last succeeded run. */
+type FollowRun = Readonly<{ reads: RunReads; at: EpochMs; seenAt: EpochMs | null }>;
+
+/** One unfrozen case, its `stored` versions brought up to the history in force at the run (SUI-09, CL-SEN-18). */
+async function followOne(
+  one: UnfrozenCase,
+  { stored, games }: Readonly<{ stored: readonly StoredForecastVersion[]; games: CaseGames }>,
+  { reads, at, seenAt }: FollowRun,
+): Promise<FollowedCase> {
+  const history = await reads.historyOf(one);
+  const derived = versionsOfHistory(history, instantOf(one.createdAt));
+  const timing = { startAt: startOf(games), at, inForce: forecastAt(history, at), seenAt };
+  const change = versionChange(stored, derived, timing);
+  return { one, games, change, versions: versionsAfter(stored, change) };
+}
+
 /** Brings the versions of every unfrozen case up to the history in force at `at`, and writes their changes. */
 async function followAll(
   tx: Transaction,
@@ -249,6 +183,10 @@ async function followAll(
   at: EpochMs,
 ): Promise<readonly FollowedCase[]> {
   const unfrozen = await unfrozenCases(tx);
+  if (unfrozen.length === 0) {
+    return [];
+  }
+  const run = { reads, at, seenAt: await lastSucceededStart(tx) };
   const games = await gamesOfCases(
     tx,
     unfrozen.map(({ tracked, playerId, measuredGameId }) => ({
@@ -263,11 +201,11 @@ async function followAll(
   );
   const followed: FollowedCase[] = [];
   for (const one of unfrozen) {
-    const ofCase = stored.get(one.tracked.id) ?? [];
-    const caseGames = required(games.get(one.tracked.caseId));
-    const history = await reads.historyOf(one);
-    const change = changeOf(one, ofCase, { history, startAt: startOf(caseGames), at });
-    followed.push({ one, games: caseGames, change, versions: versionsAfter(ofCase, change) });
+    const ofCase = {
+      stored: stored.get(one.tracked.id) ?? [],
+      games: required(games.get(one.tracked.caseId)),
+    };
+    followed.push(await followOne(one, ofCase, run));
   }
   await writeChanges(
     tx,

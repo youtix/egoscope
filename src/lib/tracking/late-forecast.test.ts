@@ -31,12 +31,14 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { refreshForecasts } from './forecasts';
+import { trackedCase } from './queries';
 import { required } from './stored-values';
 
 import type { Database } from '@/lib/db';
 import type { FixedClock } from '@/lib/time';
 
 const P01 = leaguePlayerId('p01');
+const P02 = leaguePlayerId('p02');
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 // T, the start of his game of 10 November, at 19:30 in New York; N, five days later, the first
@@ -304,6 +306,22 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
     });
 
     await expect(freezeOf(tracked)).resolves.toStrictEqual(lateAt(N));
+    const [row] = await db.select().from(trackedCases).where(eq(trackedCases.id, tracked));
+    await expect(trackedCase(db, required(row).caseId)).resolves.toMatchObject({
+      forecast: {
+        state: 'late',
+        forecast: {
+          source: 'player_profile',
+          level: 'possible',
+          direction: 'increase',
+          announcedMeanGap: 0.85,
+          caseCount: 6,
+          profileConfidence: 'medium',
+        },
+        frozenAt: N,
+      },
+      forecastAtTipOff: null,
+    });
   });
 
   it('[SUI-10] [CL-SUI-05] gives none to a case whose type an empty import covered before T, whatever came after', async () => {
@@ -488,6 +506,41 @@ describe('the late forecast of a tracked case', { timeout: DATABASE_TEST_TIMEOUT
       await expect(freezeOf(tracked)).resolves.toStrictEqual(noneAtT(false));
     },
   );
+
+  it('[SUI-08] [SUI-09] reads the profile of each player’s pair apart in one run', async () => {
+    await insertPlayer(db, { source: 'p02' });
+    await addValues('pair', POSSIBLE, { at: CREATED + HOUR_MS });
+    const first = await trackedCaseAt(CREATED);
+    const written = await insertAwaitingCaseWithEvent(db, {
+      playerId: P02,
+      createdAt: CREATED,
+      publishedAt: toEpochMs(CREATED - HOUR_MS),
+    });
+    const second = await trackCase(written.case.id, CREATED);
+
+    await runAt(N);
+
+    await expect(freezeOf(first)).resolves.toStrictEqual({ ...lateAt(T), forecastState: 'frozen' });
+    await expect(freezeOf(second)).resolves.toStrictEqual(noneAtT(true));
+  });
+
+  it('[SUI-08] [CL-SUI-05] reads the trend of each type, and whether it is researched, apart in one run', async () => {
+    await addValues('trend', POSSIBLE, { at: T + DAY_MS, eventTypeId: BIRTHDAY });
+    const researched = await trackedCaseAt(CREATED);
+    const derived = await birthdayCase();
+
+    await expect(runAt(N)).resolves.toStrictEqual({
+      versionsAdded: 1,
+      versionsRemoved: 0,
+      frozen: 0,
+      frozenWithoutForecast: 2,
+      late: 0,
+      lateWithoutForecast: 0,
+    });
+
+    await expect(freezeOf(researched)).resolves.toStrictEqual(noneAtT(true));
+    await expect(freezeOf(derived)).resolves.toStrictEqual(noneAtT(false));
+  });
 
   describe('of a calendar-derived type, which no import covers', () => {
     it('[CL-SUI-05] gives none, awaiting nothing, when a historical case was measured before T', async () => {
