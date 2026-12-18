@@ -87,6 +87,16 @@ const FIRED: ProposalSheet = {
   genericExample: 'A club dismisses its head coach after a losing streak.',
   documentationDifficulty: 'medium',
 };
+// What the rows and the versions of the two new types keep of their sheets, whole.
+const HIRED_CONTENT = { ...HIRED_COLUMNS, coverageThresholdOutlets: 3, coverageThresholdDays: 2 };
+const FIRED_CONTENT = {
+  ...FIRED,
+  knownInAdvance: false,
+  cautionNotes: null,
+  isIntimateSubject: false,
+  coverageThresholdOutlets: null,
+  coverageThresholdDays: null,
+};
 // Every element of TAX-01, in the order of the sheet.
 const ELEMENTS = [
   'definition',
@@ -204,26 +214,20 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const [hired, fired] = await Promise.all([typeOf(COACH_HIRED), typeOf(COACH_FIRED)]);
       expect(done.ok && done.value.types.map(({ type }) => type)).toStrictEqual([hired, fired]);
       expect(hired).toMatchObject({
-        ...HIRED_COLUMNS,
+        ...HIRED_CONTENT,
         status: 'validated',
         origin: 'exploration',
         splitFromTypeId: COACHING_CHANGE,
         currentVersionNumber: FIRST_VERSION,
         createdAt: new Date(START),
-        coverageThresholdOutlets: 3,
-        coverageThresholdDays: 2,
         switchedOffCriterion: null,
         rowVersion: 1,
       });
       expect(fired).toMatchObject({
-        ...FIRED,
+        ...FIRED_CONTENT,
         status: 'validated',
         origin: 'exploration',
         splitFromTypeId: COACHING_CHANGE,
-        knownInAdvance: false,
-        cautionNotes: null,
-        isIntimateSubject: false,
-        coverageThresholdOutlets: null,
       });
       expect(await transitions(eq(eventTypeStatusChanges.toStatus, 'validated'))).toStrictEqual(
         [COACH_HIRED, COACH_FIRED].map((eventTypeId) => ({
@@ -235,6 +239,22 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       );
     });
 
+    it.each(['scoping', 'detection'] as const)(
+      '[TAX-29] [TAX-15] gives each new type the origin of a %s original',
+      async (origin) => {
+        await insertEventType(db, { id: OTHER_TYPE, name: 'Contract dispute', origin });
+
+        const done = await split(OTHER_TYPE);
+        const born = { origin, splitFromTypeId: OTHER_TYPE };
+
+        expect(done.ok && done.value.types.map(({ type }) => type)).toMatchObject([born, born]);
+        expect(await Promise.all([typeOf(COACH_HIRED), typeOf(COACH_FIRED)])).toMatchObject([
+          born,
+          born,
+        ]);
+      },
+    );
+
     it('[TAX-29] [TAX-20] [TAX-24] [CL-BKT-06] gives each new type its version 1 of kind validation, broadening when the new types cover more', async () => {
       const done = await split(COACHING_CHANGE);
       const versions = await db
@@ -243,15 +263,16 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         .where(eq(typeSheetVersions.isBroadening, true))
         .orderBy(asc(typeSheetVersions.id));
 
+      // Each version keeps its sheet whole, and nothing else.
       expect(versions).toMatchObject(
-        [HIRED, FIRED].map(({ name, definition, datingRule }, index) => ({
-          eventTypeId: [COACH_HIRED, COACH_FIRED][index],
+        [COACH_HIRED, COACH_FIRED].map((eventTypeId) => ({
+          eventTypeId,
           versionNumber: FIRST_VERSION,
           createdAt: new Date(START),
           kind: 'validation',
-          content: { name, definition, datingRule },
         })),
       );
+      expect(versions.map(({ content }) => content)).toStrictEqual([HIRED_CONTENT, FIRED_CONTENT]);
       expect(done.ok && done.value.types.map(({ version }) => version)).toStrictEqual(
         versions.map(({ id, versionNumber }) => ({ id, versionNumber })),
       );
@@ -388,16 +409,22 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await typeOf(COACH_FIRED)).toMatchObject({ switchedOffCriterion: 'co_occurring' });
     });
 
-    it('[TAX-29] lets the owner distribute an event of the original to a new type, at its version 1', async () => {
+    it('[TAX-29] lets the owner distribute an event of the original to a new type, at its version 1, and to no other type', async () => {
       const event = await eventOf(COACHING_CHANGE);
       await split(COACHING_CHANGE);
+      const distribute = async (eventTypeId: string) =>
+        db.transaction(async (tx) =>
+          tested.distributeEvent(tx, event.id, {
+            expectedVersion: event.rowVersion + 1,
+            choice: { kind: 'distributed', eventTypeId },
+          }),
+        );
 
-      const distributed = await db.transaction(async (tx) =>
-        tested.distributeEvent(tx, event.id, {
-          expectedVersion: event.rowVersion + 1,
-          choice: { kind: 'distributed', eventTypeId: COACH_FIRED },
-        }),
-      );
+      expect(await distribute(MEDIA_STORM)).toStrictEqual({
+        ok: false,
+        error: { kind: 'not_among_split_types' },
+      });
+      const distributed = await distribute(COACH_FIRED);
 
       expect(distributed).toStrictEqual({
         ok: true,
@@ -462,16 +489,25 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
-    it('[TAX-29] [CL-IHM-18] refuses a version that moved on with the type as it now stands, whatever the sheets say', async () => {
-      await db.update(eventTypes).set({ rowVersion: 2 }).where(eq(eventTypes.id, COACHING_CHANGE));
-      const current = await typeOf(COACHING_CHANGE);
-      const changedElsewhere = { ok: false, error: { kind: 'changed_elsewhere', current } };
+    // Each sheet but the valid one fails one judgment alone, which must wait for the version.
+    it.each([
+      ['valid sheets', FIRED, RESEARCH_CHECKLIST],
+      ['invalid fields', { ...FIRED, name: ' ' }, RESEARCH_CHECKLIST],
+      ['an incomplete sheet', { name: FIRED.name }, RESEARCH_CHECKLIST],
+      ['an unconfirmed checklist', FIRED, []],
+    ] as const)(
+      '[TAX-29] [CL-IHM-18] refuses a version that moved on with the type as it now stands, whatever the sheets say: %s',
+      async (_, sheet, confirmed) => {
+        const moved = { rowVersion: SPLIT.expectedVersion + 1 };
+        await db.update(eventTypes).set(moved).where(eq(eventTypes.id, COACHING_CHANGE));
+        const current = await typeOf(COACHING_CHANGE);
 
-      expect(await answerAlone(async () => split(COACHING_CHANGE))).toStrictEqual(changedElsewhere);
-      expect(await answerAlone(async () => withSecond({ name: ' ' }, []))).toStrictEqual(
-        changedElsewhere,
-      );
-    });
+        expect(await answerAlone(async () => withSecond(sheet, confirmed))).toStrictEqual({
+          ok: false,
+          error: { kind: 'changed_elsewhere', current },
+        });
+      },
+    );
 
     it.each([
       ['a blank name', { name: '  ' }, { name: 'required' }],
