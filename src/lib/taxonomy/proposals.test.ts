@@ -60,6 +60,9 @@ async function propose(db: Database, name: string, origin: ProposalOrigin = 'exp
   return db.transaction(async (tx) => createProposal(tx, origin, { name }));
 }
 
+/** A sheet change whose coverage threshold asks for `outlets` outlets within one day. */
+const holds = (outlets: number) => ({ coverageThreshold: { outlets, days: 1 } });
+
 /** The identifiers that two proposals of `name` get, and whether a refusal blames the name. */
 async function twoProposals(db: Database, name: string) {
   const results = [await propose(db, name), await propose(db, name, 'detection')];
@@ -518,9 +521,9 @@ describe('the proposals of event types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       await edit(created.id, { name: 'Holdout' });
       const current = await typeOf(created.id);
 
-      // A new name, a blank one, and the name as it is stored.
-      for (const name of ['Walkout', '', 'Holdout']) {
-        expect(await edit(created.id, { name })).toStrictEqual({
+      // A new name, a blank one, the name as stored, and thresholds that no column can hold.
+      for (const change of [{ name: 'Walkout' }, { name: '' }, {}, holds(2.5), holds(40_000)]) {
+        expect(await edit(created.id, { name: 'Holdout', ...change })).toStrictEqual({
           ok: false,
           error: { kind: 'changed_elsewhere', current },
         });

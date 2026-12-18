@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -174,6 +175,12 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { ...storedSource(3, 'https://press.example/third'), outlet: null, title: null },
         storedSource(1, 'https://press.example/first-a'),
       ]);
+      // Rewriting the first row moves it to the end of the table's storage, so that only the
+      // identity, and not the storage order, keeps it before the second.
+      await db
+        .update(typeIllustrationSources)
+        .set({ outlet: 'Courtside Daily' })
+        .where(eq(typeIllustrationSources.url, 'https://press.example/first-b'));
       const timed: DateOrInstant = {
         on: PUBLISHED_ON,
         at: toEpochMs(hourOf(5).getTime()),

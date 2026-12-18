@@ -307,17 +307,19 @@ export async function editProposal(
   if (before.status !== 'proposed') {
     return err({ kind: 'not_proposed', status: before.status });
   }
-  const fields =
-    before.rowVersion === edit.expectedVersion
-      ? await fieldErrors(tx, edit.sheet, before.switchedOffCriterion)
-      : undefined;
+  const isStale = before.rowVersion !== edit.expectedVersion;
+  const fields = isStale
+    ? undefined
+    : await fieldErrors(tx, edit.sheet, before.switchedOffCriterion);
   if (fields !== undefined) {
     return err({ kind: 'invalid_fields', fields });
   }
+  // A stale save binds none of the owner's input: its values were never judged, and the
+  // versioned save refuses it with the row as it stands.
   const saved = await updateVersioned(tx, eventTypes, {
     where: eq(eventTypes.id, typeId),
     expectedVersion: edit.expectedVersion,
-    set: sheetColumns(edit.sheet, before.calendarDerivation !== null),
+    set: isStale ? {} : sheetColumns(edit.sheet, before.calendarDerivation !== null),
   });
   if (!saved.ok) {
     return err(saved.error);

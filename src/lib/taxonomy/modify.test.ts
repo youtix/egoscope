@@ -396,11 +396,15 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
   it('[TAX-21] [CL-IHM-18] refuses a stale row version with the type as it stands, before it judges any field, and writes nothing', async () => {
     const event = await eventOf(MEDIA_STORM);
     const current = await typeOf(MEDIA_STORM);
-    // A substantive change, a blank reason with an emptied definition, and the sheet as stored.
+    // A substantive change, a blank reason with an emptied definition, the sheet as stored, and
+    // thresholds that no column can hold.
     const changes = [
       { qualification: NARROWS },
       { sheet: { ...EDITED, definition: ' ' }, reason: ' ' },
       { sheet: STORED_SHEET, reason: 'A clearer sheet.' },
+      ...[2.5, 40_000].map((outlets) => ({
+        sheet: { ...EDITED, coverageThreshold: { outlets, days: 1 } },
+      })),
     ];
 
     for (const change of changes) {

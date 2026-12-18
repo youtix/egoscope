@@ -173,14 +173,19 @@ export const changeContent = (type: EventTypeRow): SheetChangeContent => ({
 async function saveSheet(tx: Transaction, before: EventTypeRow, modification: SheetModification) {
   const current = VERSION_NUMBER.parse(before.currentVersionNumber);
   const isSubstantive = modification.qualification.kind === 'substantive';
+  // A stale save binds none of the owner's input: its values were never judged, and the
+  // versioned save refuses it with the row as it stands.
+  const isStale = before.rowVersion !== modification.expectedVersion;
   return updateVersioned(tx, eventTypes, {
     where: eq(eventTypes.id, before.id),
     expectedVersion: modification.expectedVersion,
-    set: {
-      ...sheetColumns(modification.sheet, before.calendarDerivation !== null),
-      switchedOffCriterion: before.switchedOffCriterion,
-      currentVersionNumber: isSubstantive ? current + 1 : current,
-    },
+    set: isStale
+      ? {}
+      : {
+          ...sheetColumns(modification.sheet, before.calendarDerivation !== null),
+          switchedOffCriterion: before.switchedOffCriterion,
+          currentVersionNumber: isSubstantive ? current + 1 : current,
+        },
   });
 }
 
