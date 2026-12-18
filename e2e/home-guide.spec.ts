@@ -10,7 +10,9 @@ const PROFILE = 'Look at the first profile';
 // A followed player's identifier is a uuid, and a profile's address ends with its type's slug.
 const PLAYER_PAGE = /^\/players\/[0-9a-f-]{36}$/u;
 const REQUEST_PAGE = /^\/backtests\/\d+$/u;
+const REQUEST_PAGE_URL = /\/backtests\/\d+$/u;
 const PROFILE_PAGE = /^\/players\/[0-9a-f-]{36}\/profiles\/[a-z0-9-]+$/u;
+const PROFILE_PAGE_URL = /\/players\/[0-9a-f-]{36}\/profiles\/[a-z0-9-]+$/u;
 
 // The player with cases of every status has a validated type, an imported request and profiles, so every
 // step of the guide leads to its screen. Other journeys follow other players and requests
@@ -38,18 +40,22 @@ test.describe('the getting-started guide of Home', () => {
     await expect(steps.filter({ hasText: INSTALL }).getByText('To do')).toBeVisible();
   });
 
-  test('[IHM-53] leads the steps to Help, Types and the form that adds a player', async ({
-    page,
-  }) => {
+  // Reopened at its address, the app shows the last screen that the owner left (IHM-41): each
+  // of these journeys therefore opens Home once and follows one link from it.
+  test('[IHM-53] leads the installation step to Help', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('link', { name: INSTALL }).click();
     await expect(page).toHaveURL(/\/help$/u);
+  });
 
+  test('[IHM-53] leads the step on event types to the Types screen', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('link', { name: VALIDATE }).click();
     await expect(page).toHaveURL(/\/types$/u);
     await expect(page.getByRole('heading', { level: 1, name: 'Types' })).toBeVisible();
+  });
 
+  test('[IHM-53] leads the step on players to the form that adds a player', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('link', { name: ADD_PLAYER }).click();
     await expect(page).toHaveURL(/\/players\/new$/u);
@@ -60,17 +66,21 @@ test.describe('the getting-started guide of Home', () => {
   }) => {
     await page.goto('/');
     await expect(page.getByRole('link', { name: REQUEST })).toHaveAttribute('href', PLAYER_PAGE);
+    await expect(page.getByRole('link', { name: PROFILE })).toHaveAttribute('href', PROFILE_PAGE);
     await expect(page.getByRole('link', { name: SAVE_RESULT })).toHaveAttribute(
       'href',
       REQUEST_PAGE,
     );
-    await expect(page.getByRole('link', { name: PROFILE })).toHaveAttribute('href', PROFILE_PAGE);
 
     await page.getByRole('link', { name: SAVE_RESULT }).click();
-    await expect(page).toHaveURL(/\/backtests\/\d+$/u);
+    await expect(page).toHaveURL(REQUEST_PAGE_URL);
+  });
 
+  test('[IHM-53] leads the step on the first profile to the profile of a player', async ({
+    page,
+  }) => {
     await page.goto('/');
     await page.getByRole('link', { name: PROFILE }).click();
-    await expect(page).toHaveURL(/\/players\/[0-9a-f-]{36}\/profiles\/[a-z0-9-]+$/u);
+    await expect(page).toHaveURL(PROFILE_PAGE_URL);
   });
 });

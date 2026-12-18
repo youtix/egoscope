@@ -24,8 +24,10 @@ test.describe('Home on a first start', () => {
 
     await expect(page.getByRole('heading', { level: 2, name: 'Getting started' })).toBeVisible();
     await expect(page.getByText(PRESENTATION)).toBeVisible();
-    const steps = page.getByRole('listitem').filter({ hasText: 'To do' });
+    // The guide is the one list that holds its steps; the navigation bar has an entry "To do" too.
+    const steps = page.getByRole('list').filter({ hasText: INSTALL }).getByRole('listitem');
     await expect(steps).toHaveCount(6);
+    await expect(steps.filter({ hasText: 'To do' })).toHaveCount(6);
     for (const [index, label] of [
       INSTALL,
       VALIDATE,
@@ -36,7 +38,7 @@ test.describe('Home on a first start', () => {
     ].entries()) {
       await expect(steps.nth(index)).toContainText(label);
     }
-    await expect(page.getByRole('listitem').filter({ hasText: 'Done' })).toHaveCount(0);
+    await expect(steps.filter({ hasText: 'Done' })).toHaveCount(0);
   });
 
   test('[IHM-53] leads the first three steps to Help, Types and the form that adds a player', async ({
