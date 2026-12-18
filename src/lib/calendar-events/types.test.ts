@@ -6,7 +6,7 @@ import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 
 describe('the derivation reactions', () => {
-  it('[CL-TEL-21] [CL-TAX-19] receive the transaction, the event and case dropped, the reason and the request flag, and return a Result', () => {
+  it('[CL-TEL-21] [CL-TAX-19] receive the transaction, the event and case dropped, if it has one, the reason and the request flag, and return a Result', () => {
     // The type check verifies the contract; at run time, types.ts holds types only.
     expectTypeOf<Parameters<types.DerivationReactions>>().toEqualTypeOf<
       [Transaction, types.DerivationDrop]
@@ -14,8 +14,9 @@ describe('the derivation reactions', () => {
     expectTypeOf<types.DerivationDrop>().toEqualTypeOf<
       Readonly<{
         eventId: number;
-        caseId: number;
+        caseId: number | null;
         reason:
+          | 'mapping_changed'
           | 'date_changed'
           | 'opponent_changed'
           | 'game_canceled'
