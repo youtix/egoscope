@@ -277,7 +277,9 @@ describe('the input of a type’s trend', { timeout: DATABASE_TEST_TIMEOUT_MS },
       overrides: { caseId: pending.dismissed, ...dismissal, dismissedAt: new Date(NOW) },
     });
     // A case of another validated type of his on the same game, and of a withdrawn one of p07's.
-    await caseOf(db, { playerId: P01, measuredGameId: g1, eventTypeId: TRADE_RUMOR });
+    const rumor = await caseOf(db, { playerId: P01, measuredGameId: g1, eventTypeId: TRADE_RUMOR });
+    const ofRumor = { caseId: rumor, eventTypeId: TRADE_RUMOR, sheetEventTypeId: TRADE_RUMOR };
+    await insertDetectedEvent(db, { playerId: P01, overrides: ofRumor });
     await caseOf(db, { playerId: P07, measuredGameId: g1, eventTypeId: CONTRACT });
     await db.insert(caseTriggeredCriteria).values([
       { caseId: ids.excluded, criterion: 'opponent_strength', triggeringValues: {} },
@@ -526,7 +528,7 @@ describe('the input of a type’s trend', { timeout: DATABASE_TEST_TIMEOUT_MS },
     ]);
     const storms = await trendOf(MEDIA_STORM);
     const contracts = await trendOf(CONTRACT);
-    expect(storms.input.exitReasons).toStrictEqual(['merged', 'erased']);
+    expect(storms.input.exitReasons).toStrictEqual(['merged', 'erased', 'dismissed']);
     expect(contracts.input).toStrictEqual({
       typeStatus: 'withdrawn',
       cases: [],

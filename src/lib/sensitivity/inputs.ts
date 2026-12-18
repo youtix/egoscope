@@ -22,6 +22,7 @@ import { seasonSpans } from '@/lib/games';
 import { err, ok } from '@/lib/result';
 import { endOfDayPacific, gameDay, now, toEpochMs } from '@/lib/time';
 
+import { detectedOf } from './detected-inputs';
 import { paramsInForce } from './engine-params';
 import { caseSeasonsOf, playerGamesOf } from './input-games';
 
@@ -130,7 +131,7 @@ function calendarOf(
 }
 
 /**
- * His events that the engine measures, in the order recorded: his historical and
+ * His events that the engine measures, in the order recorded: his historical, detected and
  * calendar-derived events, none of them withdrawn, since a withdrawn event is erased.
  */
 function loadedEventsOf(
@@ -145,8 +146,9 @@ function loadedEventsOf(
       const evaluated = historicalOf(event, of.knownInAdvance.has(event.eventTypeId));
       return { event: evaluated, caseId: event.caseId, origin: 'historical' } as const;
     }
-    // The slot of Lot 2: SS-sensitivity-detected-events gives a detected event here (SEN-45).
-    return event.origin === 'calendar' ? (calendarOf(event, of.gameById) ?? []) : [];
+    return event.origin === 'detected'
+      ? detectedOf(event, of.knownInAdvance.has(event.eventTypeId))
+      : (calendarOf(event, of.gameById) ?? []);
   });
 }
 
@@ -243,7 +245,7 @@ async function playerOf(db: Reader, playerId: string) {
  * Builds what evaluatePlayer reads of one followed player, from stored data alone
  * (SEN-01 to SEN-18, CL-SEN-05, TRV-73): the player, withdrawn or not, with or without a
  * recorded birthday, and his mapping state; every type, with its states and his tally
- * exits; his historical and calendar-derived events, with their sources, context
+ * exits; his historical, detected and calendar-derived events, with their sources, context
  * indications and research confidence, each dated as CL-SEN-02 rules; his team games of
  * every season, with his participation, minutes and checked line, each with the end of
  * its US day in Pacific time (CL-SEN-07); the stored schedules; the seasons; the instant

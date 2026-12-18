@@ -59,6 +59,9 @@ const AWAITING_REASONS: readonly AwaitingReason[] = [
   'dating_to_verify',
 ];
 
+// An event that counts: every event but a dismissed detected one (SEN-48, CL-VUE-03).
+const COUNTS = or(isNull(events.detectedStatus), ne(events.detectedStatus, 'dismissed'));
+
 const isAwaiting = (reason: NonNullable<CaseRow['statusReason']>): reason is AwaitingReason =>
   AWAITING_REASONS.some((each) => each === reason);
 
@@ -151,7 +154,8 @@ const byCase = <T extends Readonly<{ caseId: number | null }>>(items: readonly T
 
 /**
  * The measured games, keyed by player, of the cases of another validated type of the
- * players of `rows` on one of their games (SEN-06, CL-SEN-29).
+ * players of `rows` on one of their games that keep an event not dismissed, as the engine
+ * marks co-occurrence (SEN-06, CL-SEN-29, DET-44).
  */
 async function sharedGamesOf(
   db: Reader,
@@ -164,6 +168,7 @@ async function sharedGamesOf(
     .select({ playerId: cases.playerId, measuredGameId: cases.measuredGameId })
     .from(cases)
     .innerJoin(eventTypes, eq(eventTypes.id, cases.eventTypeId))
+    .innerJoin(events, and(eq(events.caseId, cases.id), COUNTS))
     .where(
       and(
         ne(cases.eventTypeId, eventTypeId),
@@ -182,11 +187,10 @@ async function sharedGamesOf(
  */
 async function factsOf(db: Reader, eventTypeId: string, rows: readonly CaseOutcomeRow[]) {
   const ids = rows.map(({ id }) => id);
-  const counted = or(isNull(events.detectedStatus), ne(events.detectedStatus, 'dismissed'));
   const confidences = await db
     .select({ caseId: events.caseId, researchConfidence: events.researchConfidence })
     .from(events)
-    .where(and(inArray(events.caseId, ids), counted))
+    .where(and(inArray(events.caseId, ids), COUNTS))
     .orderBy(asc(events.id));
   const criteria = await db
     .select({ caseId: caseTriggeredCriteria.caseId, criterion: caseTriggeredCriteria.criterion })
@@ -206,11 +210,29 @@ async function factsOf(db: Reader, eventTypeId: string, rows: readonly CaseOutco
 }
 
 /**
+ * The reasons of the type's events that left the tally (SEN-33, SEN-48, CL-SEN-19): those
+ * that `tally_exits` holds, then one `dismissed` per dismissed event of the type, every
+ * player's, whatever its case, as the profiles count them (DET-44).
+ */
+async function exitReasonsOf(db: Reader, eventTypeId: string) {
+  const exits = await db
+    .select({ reason: tallyExits.exitReason })
+    .from(tallyExits)
+    .where(eq(tallyExits.eventTypeId, eventTypeId))
+    .orderBy(asc(tallyExits.id));
+  const dismissed = await db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.eventTypeId, eventTypeId), eq(events.detectedStatus, 'dismissed')));
+  return [...exits.map(({ reason }) => reason), ...dismissed.map(() => 'dismissed' as const)];
+}
+
+/**
  * Builds what evaluateTrend reads of the type `eventTypeId`, from stored data alone
  * (SEN-19, SEN-21, SEN-28, SEN-33, CL-SEN-19, H-JOU-07): its status; the stored outcome of
  * each of its cases, every followed player's, a withdrawn player's included, with its
  * player, origin, events that count and co-occurrence; the reasons of its events that left
- * the tally; its cases that a manual decision rules; and the calculation parameters in
+ * the tally, a dismissal included; its cases that a manual decision rules; and the calculation parameters in
  * force. Refused when the type does not exist.
  */
 export async function buildTrendInput(
@@ -226,15 +248,10 @@ export async function buildTrendInput(
   }
   const rows = await caseRowsOf(db, eventTypeId);
   const factsOfCase = await factsOf(db, eventTypeId, rows);
-  const exits = await db
-    .select({ reason: tallyExits.exitReason })
-    .from(tallyExits)
-    .where(eq(tallyExits.eventTypeId, eventTypeId))
-    .orderBy(asc(tallyExits.id));
   const input: TrendEvaluationInput = {
     typeStatus: type.status,
     cases: rows.flatMap((row) => trendCaseOf(row, factsOfCase(row)) ?? []),
-    exitReasons: exits.map(({ reason }) => reason),
+    exitReasons: await exitReasonsOf(db, eventTypeId),
     manuallyDecidedCases: rows.flatMap((row) => decidedCaseOf(row) ?? []),
   };
   return ok({ input, params: await paramsInForce(db) });
