@@ -9,5 +9,52 @@ export const playersSentences = {
   withoutTeam: 'Without team',
   status: 'Status',
 
+  // The identity block of the player page: his identity, his status and team histories,
+  // and the status changes that his status allows (JOU-27, JOU-13, JOU-15, CL-JOU-03,
+  // CL-JOU-12, CL-JOU-16, IHM-22)
+  name: 'Name',
+  addedOn: 'Added on',
+  birthday: 'Birthday',
+  noBirthday: 'birthday not recorded: no birthday events',
+  noNameVariant: 'No spelling variant or nickname',
+  ambiguous: 'Ambiguous',
+  statusHistory: 'Status history',
+  teamHistory: 'Team history',
+  statusChanged: '{date}: changed from {from} to {to}',
+  statusChangedWithReason: '{date}: changed from {from} to {to}, reason: {reason}',
+  noStatusChange: 'His status has not changed since he was added.',
+  teamChanged: '{date}: team changed from {from} to {to} ({origin})',
+  enteredTeamChanged: '{date}: team changed from {from} to {to} ({origin}, {verification})',
+  noTeamChange: 'No team change is recorded for him.',
+  playerNotRead: 'The app cannot read this player right now: try again in a few minutes.',
+  pause: 'Pause',
+  withdraw: 'Withdraw',
+  reactivate: 'Reactivate',
+  pauseTitle: 'Pause {player}',
+  withdrawTitle: 'Withdraw {player}',
+  reactivateTitle: 'Reactivate {player}',
+  confirmPause: 'Confirm the pause',
+  confirmWithdrawal: 'Confirm the withdrawal',
+  confirmReactivation: 'Confirm the reactivation',
+  keepStatus: 'Keep his status',
+  pauseDescription:
+    'He leaves detection and alerts until you reactivate him; his data and open cases stay.',
+  withdrawDescription:
+    'He gets no more backtest requests, detection or alerts, and his request to do is canceled; his data stays, and his profiles are archived.',
+  reactivateDescription: 'He counts again among the active players, within the maximum in force.',
+  reason: 'Reason',
+  reasonHint: 'Optional: choose the reason if one applies.',
+  noReason: 'No reason',
+  statusChangeDone: 'Status changed',
+  statusNotChanged: 'Status not changed',
+  statusNotSaved: 'The app cannot change his status right now: try again in a few minutes.',
+  transitionNotAllowed:
+    'His status no longer allows this change: reload the page to see what it allows.',
+
+  // The full list, which refuses an addition or a reactivation, with its maximum and its
+  // three ways out (JOU-05, JOU-20)
+  fullList:
+    'The list already has {max} active {max|player|players}, the maximum: pause or withdraw an active player, or raise the maximum in the settings, knowing that more players use more quota.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
