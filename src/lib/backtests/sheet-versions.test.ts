@@ -128,7 +128,7 @@ describe('the sheet versions of the prompts', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(ofOpen?.types).toMatchObject([
       { eventTypeId: FEUD, currentVersionNumber: null, isSheetOutdated: false },
     ]);
-    expect(await outdatedPrompts(db)).toStrictEqual([]);
+    expect(await outdatedPrompts(db, NOW)).toStrictEqual([]);
   });
 
   it('[TAX-23] [BKT-15] lists the requests to do whose prompt rests on an earlier sheet, oldest first, with the types and versions', async () => {
@@ -149,7 +149,7 @@ describe('the sheet versions of the prompts', { timeout: DATABASE_TEST_TIMEOUT_M
     await bumpSheet(MEDIA_STORM);
     await bumpSheet(RUMOR);
 
-    const outdated = await outdatedPrompts(db);
+    const outdated = await outdatedPrompts(db, NOW);
 
     const mediaStorm = {
       eventTypeId: MEDIA_STORM,
@@ -180,6 +180,6 @@ describe('the sheet versions of the prompts', { timeout: DATABASE_TEST_TIMEOUT_M
     });
     await bumpSheet(MEDIA_STORM);
 
-    expect(await outdatedPrompts(db)).toStrictEqual([]);
+    expect(await outdatedPrompts(db, NOW)).toStrictEqual([]);
   });
 });
