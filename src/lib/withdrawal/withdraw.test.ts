@@ -1,4 +1,4 @@
-import { count, eq } from 'drizzle-orm';
+import { asc, count, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -142,19 +142,24 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     async ({ write }) => {
       const db = await database();
       const event = await write(db);
+      const { messageKey, playerId, playerEventId, eventTypeId, caseId } = journalEntries;
+      const journal = async () =>
+        db
+          .select({ messageKey, playerId, playerEventId, eventTypeId, caseId })
+          .from(journalEntries)
+          .orderBy(asc(journalEntries.id));
+      const earlier = await journal();
 
       await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(ok(NOTHING_DELETED));
 
-      const { messageKey, playerId, playerEventId, eventTypeId, caseId } = journalEntries;
       const { scope, cause } = recalculationJobs;
+      const entries = await journal();
       expect({
         left: await db.select().from(events).where(eq(events.id, event.id)),
         fingerprint: await matchesWithdrawalFingerprint(db, [fingerprintSubjectOf(event)]),
         counter: await withdrawnEventCount(db),
         exits: await db.select().from(tallyExits),
-        entries: await db
-          .select({ messageKey, playerId, playerEventId, eventTypeId, caseId })
-          .from(journalEntries),
+        entries: entries.slice(earlier.length),
         jobs: await db.select({ scope, cause }).from(recalculationJobs),
       }).toStrictEqual({
         left: [],
