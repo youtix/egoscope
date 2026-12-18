@@ -170,14 +170,14 @@ describe(
       ]);
     });
 
-    it('[IHM-20] [BKT-07] [BKT-15] offers the update of the request to do for a type that it would add, and lists neither the proposals that wait for that request nor the accepted ones', async () => {
+    it('[IHM-20] [BKT-07] [BKT-15] offers the update of the request to do for a type that it would add, and lists no proposal that waits for that request', async () => {
       const feud = await addType(FEUD);
-      await addType(RECORD);
+      const record = await addType(RECORD);
       const stormAndFeud = [MEDIA_STORM, FEUD].map((id) => covers(id, '2026-11-02'));
       const { player: a, imported } = await profile('p01', 'Zeke Marlow', {
         planned: stormAndFeud,
       });
-      await profile('p02', 'Abel Quinto', { covered: stormAndFeud });
+      const { player: b } = await profile('p02', 'Abel Quinto', { covered: stormAndFeud });
       // His request to do plans the storm alone.
       const toDo: RequestRow = await insertRequest(db, {
         playerId: a.id,
@@ -194,7 +194,10 @@ describe(
 
       const items = await supplementItems(db);
 
+      // Abel Quinto has no request to do: the broadened storm and the record are offered to him.
       expect(items).toStrictEqual([
+        { ...itemOf(b), proposal: 'type', eventType: ref(storm) },
+        { ...itemOf(b), proposal: 'type', eventType: ref(record) },
         { ...itemOf(a, update), proposal: 'type', eventType: ref(feud) },
         {
           ...itemOf(a, update),
