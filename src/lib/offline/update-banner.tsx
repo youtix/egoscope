@@ -2,21 +2,17 @@
 
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
 
-import { hasUnsentDeviceDrafts } from '@/lib/device-drafts';
+import { hasUnsentDeviceDrafts, watchDeviceDrafts } from '@/lib/device-drafts';
 import { Banner, Button } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
 import { deviceMode } from './online-status';
 import { registerServiceWorker } from './register';
 import { reloadPage } from './reload';
-import { hasServerNewVersion, watchServerVersion } from './server-contact';
+import { hasServerNewVersion, watchServerReach, watchServerVersion } from './server-contact';
 import { applyNewVersion, hasNewVersion, watchForNewVersion } from './update';
 
 import type { ReactNode } from 'react';
-
-// While the reload waits for a draft, how often the banner looks on the device whether the
-// draft reached the server; it asks the server nothing.
-const DRAFT_CHECK_INTERVAL_MS = 1000;
 
 /** The app's worker, null where the browser runs none, and whether a new version waits beside it. */
 type WorkerVersion = Readonly<{ registration: ServiceWorkerRegistration | null; hasNew: boolean }>;
@@ -63,8 +59,9 @@ function isAvailable(worker: WorkerVersion | undefined, isServerBuildNew: boolea
 /**
  * The banner of a new version of the app (IHM-03): it offers to reload, and the reload
  * waits while the device holds a draft not yet saved on the server, so that no draft is
- * lost, and goes on by itself once the draft is saved, which the banner looks for on the
- * device while it is online. The new version is the worker that waits beside the
+ * lost, and goes on by itself once the draft is saved: while the device is online, the
+ * banner looks on the device again at each change of its drafts, made in this tab or in
+ * another, and as the device or the server comes back, never on a timer. The new version is the worker that waits beside the
  * running one, or, where the browser runs no worker, another build than the server ran at
  * the first contact of the page. Home shows it in its system banners, every other screen in
  * the app-wide device pieces.
@@ -98,13 +95,21 @@ export function UpdateBanner(): ReactNode {
   });
 
   useEffect(() => {
-    const timer = waiting
-      ? setInterval(() => {
-          retry();
-        }, DRAFT_CHECK_INTERVAL_MS)
-      : undefined;
+    if (!waiting) {
+      return;
+    }
+    // At each change of the drafts, and as the device comes back online, for a draft saved
+    // meanwhile; the banner asks the server nothing.
+    const lookAgain = () => {
+      retry();
+    };
+    const stopWatchingDrafts = watchDeviceDrafts(lookAgain);
+    const stopWatchingServer = watchServerReach(lookAgain);
+    globalThis.addEventListener('online', lookAgain);
     return () => {
-      clearInterval(timer);
+      stopWatchingDrafts();
+      stopWatchingServer();
+      globalThis.removeEventListener('online', lookAgain);
     };
   }, [waiting]);
 

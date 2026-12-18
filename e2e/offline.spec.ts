@@ -17,6 +17,8 @@ const NOT_KEPT_MESSAGE =
 const SESSION_COOKIE = '__Host-egoscope-session';
 // A screen whose object no longer exists: a type that the app never knew.
 const GONE = '/types/withdrawn-type';
+// The link of the offline page, its way out.
+const GO_TO_HOME = 'Go to Home';
 
 /** Waits until the worker that the app registers by itself is active. */
 async function appWorkerReady(page: Page): Promise<void> {
@@ -33,6 +35,9 @@ async function keptCopies(page: Page): Promise<string[]> {
     return requests.map((request) => new URL(request.url).pathname);
   });
 }
+
+/** The heading of the settings screen, which needs the network. */
+const settingsHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Settings' });
 
 /** The heading of the players screen, which a copy of it shows too. */
 const playersHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Players' });
@@ -195,5 +200,37 @@ test.describe('the app offline', () => {
     await expect.poll(() => shown).toContain(GONE);
     await expect(page).toHaveURL(HOME);
     await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+  });
+
+  test('[TRV-22] [IHM-41] [CL-IHM-06] offline, leads from the page of the last screen that the app could not bring back to Home, which stays', async ({
+    page,
+  }) => {
+    await page.goto(SETTINGS);
+    await expect(settingsHeading(page)).toBeVisible();
+    await appWorkerReady(page);
+    // Opened with the worker in control, Home is kept on the device, then brings back the
+    // screen that the owner left.
+    await page.goto(HOME);
+    await expect(page).toHaveURL(SETTINGS);
+    await expect(settingsHeading(page)).toBeVisible();
+    await expect.poll(async () => keptCopies(page)).toContain(HOME);
+
+    await page.context().setOffline(true);
+    // Home shows its copy, then brings back Settings by a browser navigation, which the
+    // network cannot answer: the test waits for the page it ends on, not for Home's load.
+    await page.goto(HOME, { waitUntil: 'commit' });
+
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Offline');
+    await expect(page.getByText(NOT_KEPT_MESSAGE)).toBeVisible();
+    await expect(page).toHaveURL(SETTINGS);
+
+    await page.getByRole('link', { name: GO_TO_HOME }).click();
+
+    // The banner over a copy, which only the app shows once it runs.
+    await expect(page.getByRole('status').filter({ hasText: /^Offline/u })).toHaveText(
+      OFFLINE_COPY,
+    );
+    await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+    await expect(page).toHaveURL(HOME);
   });
 });

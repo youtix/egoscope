@@ -1,3 +1,4 @@
+export { watchDeviceDrafts } from './changes';
 export type {
   DraftCheck,
   DraftServer,

@@ -281,7 +281,7 @@ describe('the service worker', () => {
     expect(await response?.text()).toBe('the cached page');
   });
 
-  it('[TRV-22] writes the offline page as one heading and one sentence, in the theme of the phone, with no script', async () => {
+  it('[TRV-22] writes the offline page as one heading, one sentence and a link to Home, in the theme of the phone, with no script', async () => {
     const device = deviceCaches(server().network);
     const worker = startWorker(offline, device.caches);
     await worker.install();
@@ -297,8 +297,11 @@ describe('the service worker', () => {
         '<meta name="color-scheme" content="light dark"><title>Offline · Egoscope</title>',
         '<style>body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}',
         'main{max-width:48rem;margin:0 auto;padding:1.5rem 1rem}',
-        'h1{font-size:1.5rem;margin:0 0 .5rem}</style></head>',
-        `<body><main><h1>Offline</h1><p>${OFFLINE_PAGE_MESSAGE}</p></main></body></html>`,
+        'h1{font-size:1.5rem;margin:0 0 .5rem}',
+        'a{display:inline-block;box-sizing:border-box;min-height:2.75rem;padding:.625rem 0;',
+        'color:inherit;font-weight:600;overflow-wrap:anywhere}</style></head>',
+        `<body><main><h1>Offline</h1><p>${OFFLINE_PAGE_MESSAGE}</p>`,
+        '<a href="/">Go to Home</a></main></body></html>',
       ].join(''),
     );
   });
@@ -332,7 +335,9 @@ describe('the service worker', () => {
 
     const reopened = await worker.fetch(navigation('/settings'));
 
-    expect(await reopened?.text()).toContain(`<h1>Offline</h1><p>${NOT_KEPT_MESSAGE}</p>`);
+    expect(await reopened?.text()).toContain(
+      `<h1>Offline</h1><p>${NOT_KEPT_MESSAGE}</p><a href="/">Go to Home</a></main>`,
+    );
     expect(device.keysOf(SCREENS)).toStrictEqual([]);
   });
 

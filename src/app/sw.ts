@@ -63,12 +63,18 @@ const OFFLINE_PAGE_STYLE = [
   'body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}',
   'main{max-width:48rem;margin:0 auto;padding:1.5rem 1rem}',
   'h1{font-size:1.5rem;margin:0 0 .5rem}',
+  // The link to Home: a target of the `touch` spacing of globals.css at least, in the text's
+  // own color in either theme, whose words wrap rather than overflow (IHM-60).
+  'a{display:inline-block;box-sizing:border-box;min-height:2.75rem;padding:.625rem 0;',
+  'color:inherit;font-weight:600;overflow-wrap:anywhere}',
 ].join('');
 
 /**
- * The offline page: one heading and one sentence, in the phone's light or dark theme, with
- * no script and nothing to load (TRV-22): `message` says that the screen has not been
- * loaded yet, or that it is not available offline.
+ * The offline page: one heading, one sentence and a link to Home, in the phone's light or
+ * dark theme, with no script and nothing to load (TRV-22): `message` says that the screen
+ * has not been loaded yet, or that it is not available offline. The link is the way out
+ * where the installed app shows no back button; Home that it opens restores no screen that
+ * failed (IHM-41, CL-IHM-06).
  */
 function offlinePage(message: string): Response {
   const heading = sentence('crossCutting.offlinePageHeading');
@@ -79,7 +85,7 @@ function offlinePage(message: string): Response {
     `<meta name="color-scheme" content="light dark"><title>${title}</title>`,
     `<style>${OFFLINE_PAGE_STYLE}</style></head>`,
     `<body><main><h1>${heading}</h1><p>${message}</p>`,
-    '</main></body></html>',
+    `<a href="${HOME}">${sentence('interface.goToHome')}</a></main></body></html>`,
   ].join('');
   return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
 }
