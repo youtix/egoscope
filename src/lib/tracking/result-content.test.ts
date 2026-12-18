@@ -204,7 +204,8 @@ async function historyEntry(
 describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[SUI-19] [CL-TEL-16] gives the case, its player, events and type, its measurement, baseline, gap, frozen forecast and category, and its profile after it', async () => {
     const { db, playerId, played } = await world();
-    await insertValidCase(db, { playerId, measuredGameId: required(played[2]).id });
+    const valid = await insertValidCase(db, { playerId, measuredGameId: required(played[2]).id });
+    await insertDetectedEvent(db, { playerId, overrides: { caseId: valid.id } });
     const game = required(played[6]);
     const written = await trackedAt(db, playerId, { game, createdAt: game.start - DAY_MS });
     const profile = await insertProfile(db, { playerId });
