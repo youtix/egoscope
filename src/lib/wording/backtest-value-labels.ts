@@ -1,9 +1,9 @@
-// The sets of glossary section 4.1 that the screens of the backtest requests show, in the shape of
-// `VALUE_LABELS`, which takes this table whole: each set by the glossary's type name, with
-// the UI label of each value in the order of its table. Each set joins it in the pull
-// request of the screen that first shows it.
+// The sets of glossary section 4.1 that the backtest screens show (the requests, their imports and
+// the coverage of a player), in the shape of `VALUE_LABELS`, which takes this table whole: each
+// set by the glossary's type name, with the UI label of each value in the order of its table.
+// Each set joins it in the pull request of the screen that first shows it.
 
-/** The sets of glossary section 4.1 of a backtest request, by type name: code value, UI label. */
+/** The sets of glossary section 4.1 of the backtests, by type name: code value, UI label. */
 export const BACKTEST_VALUE_LABELS = {
   BacktestRequestKind: [
     ['initial', 'Initial request'],
@@ -31,5 +31,9 @@ export const BACKTEST_VALUE_LABELS = {
     ['description_quotation_mark', 'Quotation mark in the description'],
     ['no_valid_source', 'No valid source left'],
     ['source_before_public_date', 'Source too far before the public date'],
+  ],
+  PlayerCoverageSituation: [
+    ['unprofiled', 'No backtest yet'],
+    ['profiled', 'Profiled'],
   ],
 } as const;

@@ -1,5 +1,6 @@
 import { err, ok } from '@/lib/result';
 
+import { ownBacktestBlock } from './instances/own-backtest-block';
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
 import { ownJournalEntries } from './instances/own-journal-entries';
 import { ownPlayerToDelete } from './instances/own-player-to-delete';
@@ -23,6 +24,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   string,
   InstanceScenario<JsonValue>
 >([
+  ['own-backtest-block', ownBacktestBlock],
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
   ['own-journal-entries', ownJournalEntries],
   ['own-player-to-delete', ownPlayerToDelete],

@@ -132,6 +132,27 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(db.select({ id: eventSources.id }).from(eventSources)).resolves.toHaveLength(2);
   });
 
+  it('writes the players of the backtest block under the key, and answers what they are', async () => {
+    const seeded = await applySeed(db, { scenarios: ['own-backtest-block'], instance: A });
+
+    expect(seeded).toMatchObject({
+      ok: true,
+      value: {
+        applied: ['own-backtest-block'],
+        written: {
+          'own-backtest-block': {
+            withoutBacktest: { name: 'Corwin Halloway 188785e9f1' },
+            profiled: { name: 'Ivo Brannick 188785e9f1' },
+          },
+        },
+      },
+    });
+    await expect(playerNames(db)).resolves.toStrictEqual([
+      'Corwin Halloway 188785e9f1',
+      'Ivo Brannick 188785e9f1',
+    ]);
+  });
+
   it('refuses an instance that exists under its key, or that the seed names twice, and writes nothing of it', async () => {
     await applySeed(db, { scenarios: [OWN_PROFILED_PLAYER], instance: A });
 
