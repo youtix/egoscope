@@ -187,7 +187,7 @@ async function titleOf(
   }
   const { members } = read;
   // The pass title names the pass's task, which @/lib/wording does not label yet.
-  return members.length > 0 && members.every((member) => member.row.kind === 'tracked_game_result')
+  return members.every((member) => member.row.kind === 'tracked_game_result')
     ? { kind: 'tracked_results', count: members.length }
     : null;
 }

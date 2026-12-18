@@ -267,15 +267,17 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     });
   });
 
-  it('[TEL-23] says the request no longer holds once it is imported or canceled', async () => {
+  it('[TEL-23] says the request and its reminder no longer hold once it is imported or canceled', async () => {
     const event = await referencedEvent();
     const message = await requestMessage('backtest_request_to_do', event.id);
+    const reminder = await requestMessage('deadline_reminder', null, deadlineGame.id);
     await db
       .update(backtestRequests)
       .set({ status: 'canceled', canceledAt: new Date(NOW) })
       .where(eq(backtestRequests.id, requestId));
 
     const canceled = await composeAt(message.id);
+    const canceledReminder = await composeAt(reminder.id);
     await db
       .update(backtestRequests)
       .set({ status: 'imported', canceledAt: null, importedAt: new Date(NOW) })
@@ -284,6 +286,9 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
 
     expect(canceled.ok && canceled.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
     expect(imported.ok && imported.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
+    expect(
+      canceledReminder.ok && canceledReminder.value.facts.map((fact) => fact.holds),
+    ).toStrictEqual([false]);
   });
 
   it('[TEL-09] [CL-TEL-18] writes a moved deadline with the previous one, and says whether the request takes in the type', async () => {
