@@ -280,7 +280,7 @@ describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOU
     });
   });
 
-  it('[SUI-19] [SUI-08] gives no forecast for a case frozen without one', async () => {
+  it('[SUI-19] gives no forecast for a case frozen without one', async () => {
     const { db, playerId, played } = await world();
     const game = required(played[6]);
     const createdAt = game.start - DAY_MS;
@@ -403,11 +403,11 @@ describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOU
       dismissedAt: new Date(T),
     });
     await insertDetectedEvent(db, { playerId, overrides: { createdAt: new Date(createdAt) } });
-    // Rewritten, so that the table stores the first event after the one recorded with it.
-    await db
-      .update(events)
-      .set({ description: 'Rewritten.' })
-      .where(eq(events.id, written.eventId));
+    // Moved off the case and back, as a regrouping can, so that the table stores the first
+    // event after the one recorded with it.
+    for (const caseId of [null, written.caseId]) {
+      await db.update(events).set({ caseId }).where(eq(events.id, written.eventId));
+    }
     await insertProfile(db, { playerId });
 
     const content = await contentOf(db, written);

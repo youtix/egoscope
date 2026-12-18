@@ -142,7 +142,7 @@ describe(
   'what the step after a statistics run has to do',
   { timeout: DATABASE_TEST_TIMEOUT_MS },
   () => {
-    it('[SUI-09] [CL-SUI-03] leaves a case with a measured index to a later run until its forecast is frozen', async () => {
+    it('[SUI-19] [CL-SUI-03] leaves a case with a measured index to a later run until its forecast is frozen', async () => {
       const { db, tracked } = await world();
       const measured = await tracked({}, {});
       await tracked({ ...AT_BASELINE_BUILDING, normalizedGap: null, gapStatus: null }, {});
@@ -182,11 +182,13 @@ describe(
       await entry(status, 0, { gapStatus: 'provisional' });
       const neutral = await recorded({ normalizedGap: 0.2, gapStatus: 'provisional' });
       await entry(neutral, 0, { normalizedGap: 0.3, gapStatus: 'provisional' });
-      // Its latest entry is the latest by instant, then the last written of that instant.
-      const latest = await recorded({});
-      await entry(latest, 2, { normalizedGap: 0.9 });
-      await entry(latest, 2);
-      await entry(latest, 1, { normalizedGap: 0.9 });
+      // Its latest entry is the latest by instant, written before or after an earlier one.
+      const latestFirst = await recorded({});
+      await entry(latestFirst, 2);
+      await entry(latestFirst, 1, { normalizedGap: 0.9 });
+      const latestLast = await recorded({});
+      await entry(latestLast, 1, { normalizedGap: 0.9 });
+      await entry(latestLast, 2);
       const excluded = await recorded({ status: 'excluded', normalizedGap: 0.7 }, FROZEN);
       await entry(excluded, 0);
       const leaving = await recorded({ status: 'excluded' });

@@ -65,7 +65,8 @@ function resultExists(db: Database, kind?: TrackedGameResultRow['kind']) {
 /**
  * Every tracked case with its core case, the calendar mark of its type, whether it has a
  * result, a final one, and an event not dismissed, and the gap of its latest category entry,
- * the latest by instant then by identifier, as the case sheet reads it.
+ * the latest by instant: entries of one instant come from one computation of the case, so
+ * they hold the same gap.
  */
 async function caseStates(db: Database): Promise<readonly CaseState[]> {
   const lastChange = db
@@ -75,7 +76,7 @@ async function caseStates(db: Database): Promise<readonly CaseState[]> {
     })
     .from(caseCategoryChanges)
     .where(eq(caseCategoryChanges.trackedCaseId, trackedCases.id))
-    .orderBy(desc(caseCategoryChanges.changedAt), desc(caseCategoryChanges.id))
+    .orderBy(desc(caseCategoryChanges.changedAt))
     .limit(1)
     .as('last_change');
   const liveEvent = db
