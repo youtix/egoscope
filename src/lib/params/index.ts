@@ -17,6 +17,8 @@ export type {
   ParameterOrigin,
   SpecFile,
 } from './entry';
+export { valueFromForm } from './form-values';
+export type { ValueInput } from './inputs';
 export type { TimeRange } from './kinds';
 export { noteCalculationChange, resetParam, setParam } from './overrides';
 export type {

@@ -32,6 +32,17 @@ const STEP = new RegExp(`, step ${NUMBER}`, 'u');
 const numberOf = (written: string | undefined): number =>
   written === undefined ? NaN : Number(written.replaceAll(',', ''));
 
+/** The bounds and the step that the input of `key` describes, a whole number stepping by 1. */
+function describedBounds(key: OverridableKey) {
+  const { input } = ENTRIES[key].kind;
+  return {
+    kind: input.kind,
+    min: 'min' in input ? input.min : NaN,
+    max: 'max' in input ? input.max : NaN,
+    step: 'step' in input ? input.step : 1,
+  };
+}
+
 /** The order of `left` and `right` by their code units. */
 const byCodeUnits = (left: string, right: string): number => (left < right ? -1 : 1);
 
@@ -93,6 +104,95 @@ describe('the parameter registry', () => {
         return [key, parse(min), parse(max), parse(min - step), parse(max + step)];
       }),
     ).toStrictEqual(bounds.map(({ key, min, max }) => [key, min, max, undefined, undefined]));
+    expect(numeric).toHaveLength(83);
+  });
+
+  it('[TRV-34] [CL-TRV-16] describes the input of a parameter of each kind from the bounds that its kind holds', () => {
+    const keys: readonly OverridableKey[] = [
+      'players.maxActive',
+      'sensitivity.possibleSignalToNoise',
+      'imports.linkCheckEnabled',
+      'backups.weekday',
+      'scheduler.statsUpdateTime',
+      'collection.times',
+      'notifications.quietHours',
+      'notifications.retryIntervalsMinutes',
+      'imports.disallowedSourceDomains',
+      'languageModel.primaryModel',
+      'display.timeZone',
+      'display.researchToolUrl',
+      'quotas.statsSource.requestsPerDay',
+    ];
+
+    expect(keys.map((key) => ENTRIES[key].kind.input)).toStrictEqual([
+      { kind: 'integer', min: 1, max: 100 },
+      { kind: 'decimal', min: 0.5, max: 10, step: 0.1 },
+      { kind: 'toggle' },
+      {
+        kind: 'choice',
+        options: [
+          { code: 'monday', label: 'Monday' },
+          { code: 'tuesday', label: 'Tuesday' },
+          { code: 'wednesday', label: 'Wednesday' },
+          { code: 'thursday', label: 'Thursday' },
+          { code: 'friday', label: 'Friday' },
+          { code: 'saturday', label: 'Saturday' },
+          { code: 'sunday', label: 'Sunday' },
+          { code: 'every_day', label: 'every day' },
+        ],
+      },
+      { kind: 'time_of_day' },
+      { kind: 'times_of_day', minCount: 1, maxCount: 6, gapMinutes: 60 },
+      { kind: 'time_range' },
+      { kind: 'increasing_minutes', maxCount: 10, eachMax: 1440 },
+      { kind: 'domain_list', maxCount: 500 },
+      { kind: 'model_id', maxLength: 200 },
+      { kind: 'time_zone' },
+      { kind: 'optional_https_address', maxLength: 2000 },
+      { kind: 'quota_limit', min: 1, max: Number.MAX_SAFE_INTEGER },
+    ]);
+  });
+
+  it('[TRV-34] [CL-TRV-16] gives every parameter that holds a value the input of its kind', () => {
+    const kinds = OVERRIDABLE_KEYS.map((key) => ENTRIES[key].kind.input.kind);
+    const counts = new Map(
+      [...new Set(kinds)].map((kind) => [kind, kinds.filter((other) => other === kind).length]),
+    );
+
+    // A Map's entries compare in any order.
+    expect(counts).toStrictEqual(
+      new Map([
+        ['integer', 73],
+        ['decimal', 10],
+        ['toggle', 13],
+        ['choice', 2],
+        ['time_of_day', 4],
+        ['times_of_day', 1],
+        ['time_range', 1],
+        ['increasing_minutes', 1],
+        ['domain_list', 1],
+        ['model_id', 2],
+        ['time_zone', 1],
+        ['optional_https_address', 1],
+        ['quota_limit', 20],
+      ]),
+    );
+  });
+
+  it('[TRV-34] [CL-TRV-16] describes each numeric parameter with the bounds and the step that its allowed values state', () => {
+    const numeric = OVERRIDABLE_KEYS.filter((key) => typeof ENTRIES[key].defaultValue === 'number');
+    const stated = numeric.map((key) => {
+      const [, min, max] = BOUNDS.exec(ENTRIES[key].allowed) ?? [];
+      const step = STEP.exec(ENTRIES[key].allowed)?.[1];
+      return {
+        kind: step === undefined ? 'integer' : 'decimal',
+        min: numberOf(min),
+        max: numberOf(max),
+        step: numberOf(step ?? '1'),
+      };
+    });
+
+    expect(numeric.map((key) => describedBounds(key))).toStrictEqual(stated);
     expect(numeric).toHaveLength(83);
   });
 

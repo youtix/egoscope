@@ -8,10 +8,13 @@ import { parameterChanges, parameterOverrides, parameterSnapshots } from '@/lib/
 import { now, toEpochMs } from '@/lib/time';
 
 import { ALL_FACTS, CALCULATION_KEYS, ENTRIES, isOverridable } from './catalog';
+import { formValuesOf } from './form-values';
 import { writeValue } from './relations';
 
-import type { ParameterKey, ParamReader, ParamValue } from './catalog';
+import type { ParamReader, ParamValue } from './catalog';
 import type { EntryFacts, Lot, OverridableKey } from './entry';
+import type { ValueInput } from './inputs';
+import type { SWITCHED_OFF_CRITERION_KEY } from './registry/taxonomy';
 import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
@@ -97,14 +100,27 @@ export type Setting = Readonly<{
   version: number;
   /** When it last changed, or null when it never did. */
   lastChangedAt: EpochMs | null;
+  /** What chooses and bounds the editor of its value (TRV-34, CL-TRV-16). */
+  input: ValueInput;
+  /**
+   * The value in force as the editor's controls hold it, which `valueFromForm` reads back
+   * to the same value; an unset quota limit is an empty text, which it refuses.
+   */
+  formValues: readonly string[];
 }>;
 
 /**
  * One row of the parameters screen (TRV-34, CL-IHM-23): the facts of the registry, and
  * the setting of a parameter that holds a value; none for the per-type criterion switch,
- * which the screen lists read only, with a link to the types where it is set.
+ * which the screen lists read only, with a link to the types where it is set. Its setting
+ * tells the two apart: once `row.setting !== null`, `row.key` is a key that holds a value,
+ * which `setParam` and `valueFromForm` take.
  */
-export type RegistryRow = EntryFacts & Readonly<{ key: ParameterKey; setting: Setting | null }>;
+export type RegistryRow = EntryFacts &
+  (
+    | Readonly<{ key: OverridableKey; setting: Setting }>
+    | Readonly<{ key: typeof SWITCHED_OFF_CRITERION_KEY; setting: null }>
+  );
 
 /** The setting of `key` from its override and the count and last instant of its changes. */
 function settingOf(
@@ -113,7 +129,7 @@ function settingOf(
   changes: Readonly<{ count: number; last: Date | null }> | undefined,
 ): Setting {
   const value = storedValueOf(key, override?.value);
-  const { defaultValue } = ENTRIES[key];
+  const { defaultValue, kind } = ENTRIES[key];
   const last = changes?.last ?? null;
   return {
     value,
@@ -122,6 +138,8 @@ function settingOf(
     defaultWritten: writeValue(key, defaultValue),
     version: override?.rowVersion ?? changes?.count ?? 0,
     lastChangedAt: last === null ? null : toEpochMs(last.getTime()),
+    input: kind.input,
+    formValues: formValuesOf(value),
   };
 }
 
@@ -130,7 +148,9 @@ function settingOf(
  * `activeLot()` of `@/lib/env` gives, in the order of module map section 6, with their
  * value in force, default, version and instant of last change, in two reads (TRV-34,
  * TRV-38): while only Lot 1 runs, the screen shows no Lot 2 parameter; each row says its
- * lot, and the screen where a value edited elsewhere is set (CL-IHM-23).
+ * lot, and the screen where a value edited elsewhere is set (CL-IHM-23). The setting
+ * of each key that holds a value gives the input of its editor and the value as its
+ * controls hold it.
  */
 export async function listRegistry(db: Executor, lot: Lot): Promise<readonly RegistryRow[]> {
   const overrides = await db
@@ -150,11 +170,11 @@ export async function listRegistry(db: Executor, lot: Lot): Promise<readonly Reg
     .groupBy(parameterChanges.parameterKey);
   const overrideOf = new Map(overrides.map((row) => [row.key, row]));
   const changesOf = new Map(changes.map((row) => [row.key, row]));
-  return ALL_FACTS.filter(([, facts]) => facts.lot <= lot).map(([key, facts]) => ({
-    ...facts,
-    key,
-    setting: isOverridable(key) ? settingOf(key, overrideOf.get(key), changesOf.get(key)) : null,
-  }));
+  return ALL_FACTS.filter(([, facts]) => facts.lot <= lot).map(([key, facts]) =>
+    isOverridable(key)
+      ? { ...facts, key, setting: settingOf(key, overrideOf.get(key), changesOf.get(key)) }
+      : { ...facts, key, setting: null },
+  );
 }
 
 /** The last change that affects calculations, and the journal entry that records it (CL-IHM-12). */
