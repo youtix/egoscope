@@ -1,6 +1,6 @@
 import { outdatedPrompts, requestsToDo } from '@/lib/backtests';
 import { getParam } from '@/lib/params';
-import { now } from '@/lib/time';
+import { now, toEpochMs } from '@/lib/time';
 
 import type {
   BacktestRequestKind,
@@ -69,7 +69,7 @@ function deadlineOf(deadline: RequestDeadline): RequestItemDeadline {
   }
   return {
     kind: 'game',
-    scheduledStartAt: deadline.scheduledStartAt,
+    scheduledStartAt: toEpochMs(deadline.scheduledStartAt),
     isStartTimeTbd: deadline.isStartTimeTbd,
   };
 }
