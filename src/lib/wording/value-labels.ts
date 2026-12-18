@@ -5,6 +5,7 @@
 // here. A set joins this table when a screen first shows it, in the pull request of that
 // screen, as a fixed sentence joins its `sentences/` file: the table does not hold all
 // the sets of section 4.1 at once.
+import { ALERT_VALUE_LABELS } from './alert-value-labels';
 import { labelReader } from './states';
 
 import type { FillArgs } from './template';
@@ -150,6 +151,12 @@ export const VALUE_LABELS = {
     ['event_reinstated', 'Event reinstated'],
     ['taxonomy_changed', 'Taxonomy changed'],
   ],
+  ConfidenceStepDownReason: [
+    ['high_dispersion', 'Cases disagree'],
+    ['high_doubtful_share', 'Many doubtful cases'],
+    ['fragile_verdict', 'Fragile verdict'],
+    ['dominant_player', 'One player brings most cases'],
+  ],
 
   // --- Automatic tracking and validation ------------------------------------------
   RecordingTiming: [
@@ -192,6 +199,9 @@ export const VALUE_LABELS = {
     ['entry', 'Entered the counts'],
     ['measured_game_change', 'Measured game changed'],
   ],
+
+  // --- Alert sheets (alert-value-labels.ts) -----------------------------------------
+  ...ALERT_VALUE_LABELS,
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */
