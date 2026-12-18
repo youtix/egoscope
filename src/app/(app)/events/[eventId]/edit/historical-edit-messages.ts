@@ -13,6 +13,7 @@ import type {
   ImportIgnoreReason,
   ImportRefusal,
   ResearchEvent,
+  SourceDropCause,
   TextRuleBreach,
 } from '@/lib/ai-exchange';
 import type { CorrectionFieldErrors, EventRow, TextProblem } from '@/lib/events';
@@ -87,6 +88,14 @@ const DESCRIPTION_REASONS: ReadonlySet<string> = new Set([
   'description_quotation_mark',
 ]);
 
+// The causes for which the import drops a source that concern its publication date, shown
+// beside that date; any other concerns its link (IMP-14).
+const SOURCE_DATE_CAUSES: ReadonlySet<SourceDropCause> = new Set([
+  'publication_date_missing',
+  'publication_date_malformed',
+  'publication_date_in_future',
+]);
+
 /** Where a refusal or a reason to ignore the event shows, but a source's. */
 function placeOf(reason: ImportRefusal['reason'] | ImportIgnoreReason): Located {
   if (TYPE_REASONS.has(reason)) {
@@ -151,7 +160,8 @@ function problemMessage(problem: CorrectionProblem, inputs: MessageInputs): Prob
       return located(problem.reason, placeOf(problem.reason), inputs);
     }
     case 'source_dropped': {
-      return located(problem, sourceAt(problem.position, 'url', inputs), inputs);
+      const part = SOURCE_DATE_CAUSES.has(problem.cause) ? 'date' : 'url';
+      return located(problem, sourceAt(problem.position, part, inputs), inputs);
     }
     case 'too_many_sources': {
       const k = formatCount(problem.maxSourcesPerEvent);

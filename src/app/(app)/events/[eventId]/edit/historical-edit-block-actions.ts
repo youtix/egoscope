@@ -22,9 +22,9 @@ import {
   sourceField,
 } from './historical-edit-fields';
 import { refusalMessage } from './historical-edit-messages';
-import { currentVersion } from './historical-edit-queries';
+import { currentVersion, shownPublicDate } from './historical-edit-queries';
 
-import type { EditState } from './historical-edit-fields';
+import type { DateFields, EditState } from './historical-edit-fields';
 import type { Refusal } from './historical-edit-messages';
 import type { ReadyError, SessionRefusal } from '@/lib/auth';
 import type { Database } from '@/lib/db';
@@ -193,15 +193,40 @@ async function refusedState(
       };
 }
 
+/** Whether a typed date is the one that the form showed, as the owner left it. */
+function isShown(typed: TypedDate, shown: DateFields): boolean {
+  return (
+    typed.on === shown.on &&
+    (typed.time ?? '') === shown.time &&
+    (typed.timeZone ?? '') === shown.zone
+  );
+}
+
+/**
+ * The correction without its public date when the owner left that date as the form shows
+ * it (IMP-32, CL-IMP-31): a field left out keeps its stored value, its offset included,
+ * which the form cannot always name.
+ */
+function leftAsShown(
+  correction: HistoricalCorrection,
+  shown: DateFields | null,
+): HistoricalCorrection {
+  const { publicDate, ...rest } = correction;
+  return publicDate !== undefined && shown !== null && isShown(publicDate, shown)
+    ? rest
+    : correction;
+}
+
 /**
  * Saves the posted correction in one transaction, and opens the event page once it is
  * committed; a refused one answers what the form shows.
  */
 async function save(target: Target, formData: FormData): Promise<EditState> {
   const posted = postedCorrection(formData, target.version);
-  const result = await target.db.transaction(async (tx) =>
-    correctHistorical(tx, target.eventId, posted.correction),
-  );
+  const result = await target.db.transaction(async (tx) => {
+    const shown = await shownPublicDate(tx, target.eventId);
+    return correctHistorical(tx, target.eventId, leftAsShown(posted.correction, shown));
+  });
   if (result.ok) {
     redirect(paths.event(target.eventId));
   }

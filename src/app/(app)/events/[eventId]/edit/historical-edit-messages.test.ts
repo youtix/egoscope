@@ -111,6 +111,24 @@ describe('refusalMessage', () => {
     });
   });
 
+  it.each([
+    ['incomplete_address', 'sources.7.url'],
+    ['home_page', 'sources.7.url'],
+    ['disallowed_domain', 'sources.7.url'],
+    ['publication_date_missing', 'sources.7.date'],
+    ['publication_date_malformed', 'sources.7.date'],
+    ['publication_date_in_future', 'sources.7.date'],
+  ] as const)(
+    '[IMP-14] [IMP-32] shows a source dropped for %s beside the field it concerns, %s',
+    (cause, field) => {
+      const errors = fieldErrorsOf({ kind: 'source_dropped', position: 2, cause });
+
+      expect(Object.keys(errors ?? {})).toStrictEqual([field]);
+      expect(errors?.[field]).toHaveLength(1);
+      expect(errors?.[field]?.[0]).toMatch(/Correct or remove source 2, then save again\.$/u);
+    },
+  );
+
   it('[IMP-32] shows in the summary a problem of a source that the form does not hold', () => {
     const failure = refusalMessage(
       {
