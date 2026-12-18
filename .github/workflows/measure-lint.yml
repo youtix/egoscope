@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [x, y]
+        set: [z1, z2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,29 +52,20 @@ jobs:
           E="node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0"
           echo "runner: $(nproc) cores, $(awk '/MemTotal/{print $2}' /proc/meminfo) kB, idle used $(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print t-a}' /proc/meminfo) kB"
           node_modules/.bin/next typegen > /dev/null
-          P9="'src/lib/[a-b]*', 'src/lib/[c-d]*', 'src/lib/[e-k]*', 'src/lib/[l-o]*', 'src/lib/[p-r]*', 'src/lib/s*', 'src/lib/[t-z]*', 'src/app',"
           cp scripts/lint-parts.ts "$RUNNER_TEMP/p6.ts"
-          python3 - "$P9" <<'PY'
-          import re, sys
-          p = 'scripts/lint-parts.ts'
-          s = open(p).read()
-          s = re.sub(r"(LINT_PARTS: readonly string\[\] = \[).*?\n\];", lambda m: m.group(1) + sys.argv[1] + "\n];", s, count=1, flags=re.S)
-          open('/tmp/p9.ts', 'w').write(s)
+          python3 - <<'PY'
+          import re
+          s = open('scripts/lint-parts.ts').read()
+          s = re.sub(r"(LINT_PARTS: readonly string\[\] = \[).*?\n\];", lambda m: m.group(1) + "'src/lib/[a-o]*', 'src/lib/[p-z]*'\n];", s, count=1, flags=re.S)
+          open('/tmp/p3.ts', 'w').write(s)
           PY
-          grep -n "LINT_PARTS: readonly" -A2 /tmp/p9.ts
-          p6() { cp "$RUNNER_TEMP/p6.ts" scripts/lint-parts.ts; measure "$1" bun scripts/lint-parts.ts --max-warnings 0 $2; grep -E 'Lint peak memory|warning' "$RUNNER_TEMP/$1.log"; }
-          p9() { cp /tmp/p9.ts scripts/lint-parts.ts; measure "$1" bun scripts/lint-parts.ts --max-warnings 0 $2; grep -E 'Lint peak memory|warning' "$RUNNER_TEMP/$1.log"; }
+          cp eslint.config.ts "$RUNNER_TEMP/svc.config.ts"
+          show() { grep -E 'Lint peak memory' "$RUNNER_TEMP/$1.log" | sed -E 's/--ignore-pattern [^ ]* //g'; }
+          full() { cp "$RUNNER_TEMP/svc.config.ts" eslint.config.ts; measure "$1" bun run lint:eslint --max-warnings 0 .; show "$1"; }
+          p6() { cp "$RUNNER_TEMP/svc.config.ts" eslint.config.ts; cp "$RUNNER_TEMP/p6.ts" scripts/lint-parts.ts; measure "$1" bun scripts/lint-parts.ts --max-warnings 0; show "$1"; }
+          p6c() { cp "$RUNNER_TEMP/p6.ts" scripts/lint-parts.ts; use_project; measure "$1" bun scripts/lint-parts.ts --max-warnings 0; show "$1"; }
+          p3() { cp "$RUNNER_TEMP/svc.config.ts" eslint.config.ts; cp /tmp/p3.ts scripts/lint-parts.ts; measure "$1" bun scripts/lint-parts.ts --max-warnings 0; show "$1"; }
           case "$SET" in
-            x)
-              p6 x-p6
-              p9 x-p9
-              p9 x-p9fix --fix
-              git status --short
-              ;;
-            y)
-              p9 y-p9
-              sed -i 's/^const WARNING_SHARE = 0.75;/const WARNING_SHARE = 0.4;/' scripts/lint-heap.ts
-              grep -n '^const WARNING_SHARE' scripts/lint-heap.ts
-              p6 y-p6-annotation-demo
-              ;;
+            z1) full z1-full; p6 z1-p6; p6c z1-p6c; p3 z1-p3 ;;
+            z2) p3 z2-p3; p6c z2-p6c; p6 z2-p6; full z2-full ;;
           esac

@@ -19,7 +19,7 @@ const ESLINT_ERROR = 2;
 const TERMINATED = 143;
 const NOT_STARTED = 127;
 // Loading eslint.config.ts and its plugins, then reading the configuration of every file of
-// the repository once per part, takes some seconds.
+// the repository, takes some seconds.
 const FILE_LISTING_TIMEOUT_MS = 120_000;
 
 /** The files that git tracks, relative to the root. */
@@ -28,65 +28,64 @@ function trackedFiles(): readonly string[] {
   return listing.stdout.split('\0').filter((file) => file !== '');
 }
 
-/** The files of `files` that ESLint, given `ignorePatterns` on its command line, lints. */
-async function lintedBy(
-  files: readonly string[],
-  ignorePatterns: readonly string[],
-): Promise<ReadonlySet<string>> {
-  const eslint = new ESLint({ cwd: ROOT, ignorePatterns: [...ignorePatterns] });
-  const linted = new Set<string>();
+/** The files of `files` that `eslint .` lints: none that it ignores, and only those of a configuration. */
+async function wholeProject(files: readonly string[]): Promise<readonly string[]> {
+  const eslint = new ESLint({ cwd: ROOT });
+  const linted: string[] = [];
   for (const file of files) {
     const absolute = path.join(ROOT, file);
     if (
       !(await eslint.isPathIgnored(absolute)) &&
       (await eslint.calculateConfigForFile(absolute)) !== undefined
     ) {
-      linted.add(file);
+      linted.push(file);
     }
   }
   return linted;
 }
 
 /**
- * The files that a part lints: those that ESLint lints under its ignore patterns, within its
- * path. A path `<folder>/**` holds the files that the ignore pattern `<folder>/` takes away,
- * which ESLint's own matcher says; `.` holds every file.
+ * The files of `whole` that the part with `eslintArguments` lints. A part's ignore patterns
+ * only add to those of eslint.config.ts, and it reads each file's configuration as `eslint .`
+ * does, so it lints none outside `whole`: those that its ignore patterns keep, within its path.
+ * A path `<folder>/**` holds the files that the ignore pattern `<folder>/` takes away, which
+ * ESLint's own matcher says; `.` holds every file.
  */
 async function partFiles(
-  files: readonly string[],
+  whole: readonly string[],
   eslintArguments: readonly string[],
 ): Promise<ReadonlySet<string>> {
   const ignorePatterns = eslintArguments.filter(
     (_, index) => eslintArguments[index - 1] === IGNORE_FLAG,
   );
   const target = eslintArguments.at(-1) ?? '';
-  const linted = await lintedBy(files, ignorePatterns);
-  if (target === '.') {
-    return linted;
-  }
-  const folder = new ESLint({ cwd: ROOT, ignorePatterns: [target.replace(/\*\*$/u, '')] });
-  const inside = new Set<string>();
-  for (const file of linted) {
-    if (await folder.isPathIgnored(path.join(ROOT, file))) {
-      inside.add(file);
+  const part = new ESLint({ cwd: ROOT, ignorePatterns });
+  const folder =
+    target === '.'
+      ? undefined
+      : new ESLint({ cwd: ROOT, ignorePatterns: [target.replace(/\*\*$/u, '')] });
+  const linted = new Set<string>();
+  for (const file of whole) {
+    const absolute = path.join(ROOT, file);
+    const isInPath = folder === undefined || (await folder.isPathIgnored(absolute));
+    if (isInPath && !(await part.isPathIgnored(absolute))) {
+      linted.add(file);
     }
   }
-  return inside;
+  return linted;
 }
 
 describe('the parts of the lint', { timeout: FILE_LISTING_TIMEOUT_MS }, () => {
-  it('lints every file of `eslint .` in exactly one part, and no other file', async () => {
-    const files = trackedFiles();
-    const whole = await lintedBy(files, []);
+  it('lints every file of `eslint .` in exactly one part, and no part lints nothing', async () => {
+    const whole = await wholeProject(trackedFiles());
     const parts = await Promise.all(
-      partArguments(OPTIONS).map(async (eslintArguments) => partFiles(files, eslintArguments)),
+      partArguments(OPTIONS).map(async (eslintArguments) => partFiles(whole, eslintArguments)),
     );
     const timesLinted = (file: string): number => parts.filter((part) => part.has(file)).length;
 
-    expect(whole.size).toBeGreaterThan(0);
-    expect([...whole].filter((file) => timesLinted(file) !== 1)).toStrictEqual([]);
-    expect(parts.flatMap((part) => [...part]).filter((file) => !whole.has(file))).toStrictEqual([]);
-    expect(parts.filter((part) => part.size === 0)).toStrictEqual([]);
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.filter((file) => timesLinted(file) !== 1)).toStrictEqual([]);
+    expect(parts.map((part) => part.size > 0)).toStrictEqual(parts.map(() => true));
   });
 });
 
