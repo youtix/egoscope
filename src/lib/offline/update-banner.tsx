@@ -106,6 +106,9 @@ export function UpdateBanner(): ReactNode {
     const stopWatchingDrafts = watchDeviceDrafts(lookAgain);
     const stopWatchingServer = watchServerReach(lookAgain);
     globalThis.addEventListener('online', lookAgain);
+    // Once more now that the watches are in place, for a draft saved after the look that
+    // made the reload wait and before they began: its change reached no watch.
+    lookAgain();
     return () => {
       stopWatchingDrafts();
       stopWatchingServer();

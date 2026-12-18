@@ -214,6 +214,13 @@ test.describe('the app offline', () => {
     await expect(page).toHaveURL(SETTINGS);
     await expect(settingsHeading(page)).toBeVisible();
     await expect.poll(async () => keptCopies(page)).toContain(HOME);
+    // Settings again, as a document of its own: Home refreshes as it opens once the server
+    // has answered (IHM-04), a refresh that may still be on its way, and one that the cut
+    // network fails turns into a browser navigation, which would interrupt the opening of
+    // Home below. The opening of Settings refreshes nothing, and its departure keeps it as
+    // the last screen.
+    await page.goto(SETTINGS);
+    await expect(settingsHeading(page)).toBeVisible();
 
     await page.context().setOffline(true);
     // Home shows its copy, then brings back Settings by a browser navigation, which the

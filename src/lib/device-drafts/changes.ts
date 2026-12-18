@@ -4,7 +4,10 @@
 // The channel of the announcements, shared by every tab of the app's origin.
 const CHANNEL = 'egoscope-device-drafts';
 
-/** Tells every tab of the app on this device that the device copies of drafts changed. */
+/**
+ * Tells every tab of the app on this device that the device copies of drafts changed
+ * (IHM-03, IHM-42).
+ */
 export function announceDraftsChange(): void {
   const channel = new BroadcastChannel(CHANNEL);
   channel.postMessage(null);

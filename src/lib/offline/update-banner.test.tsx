@@ -320,6 +320,44 @@ describe('UpdateBanner', () => {
     });
   });
 
+  it('[IHM-03] [CL-IHM-10] reloads by itself for a draft saved after its look on the device and before its watch began', async () => {
+    const user = userEvent.setup();
+    const waiting = new FakeWorker('installed');
+    browserWorkers(new FakeRegistration(waiting));
+    const drafts = draftServer();
+    await pasteDraftBeingSent(drafts.server);
+    // The device answers the banner's look once the draft has reached the server: the look
+    // finds it unsent, and the change that saves it comes before the banner watches.
+    let isSaveDue = true;
+    vi.resetModules();
+    vi.doMock(import('@/lib/device-drafts'), async (importOriginal) => {
+      const device = await importOriginal();
+      return {
+        ...device,
+        hasUnsentDeviceDrafts: async () => {
+          const hasUnsent = await device.hasUnsentDeviceDrafts();
+          if (hasUnsent && isSaveDue) {
+            isSaveDue = false;
+            await draftSaved(drafts.accept);
+          }
+          return hasUnsent;
+        },
+      };
+    });
+    onTestFinished(() => {
+      vi.doUnmock('@/lib/device-drafts');
+    });
+    ({ UpdateBanner } = await import('./update-banner'));
+    render(<UpdateBanner />);
+
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
+
+    await waitFor(() => {
+      expect(waiting.posted).toStrictEqual(['apply-new-version']);
+    });
+    expect(isSaveDue).toBe(false);
+  });
+
   it('[IHM-03] [IHM-04] looks on the device no more once the page stops showing a banner that waits for a draft', async () => {
     const user = userEvent.setup();
     const waiting = new FakeWorker('installed');
