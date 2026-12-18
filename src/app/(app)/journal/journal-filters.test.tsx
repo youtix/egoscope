@@ -158,7 +158,7 @@ describe('the list of the journal', () => {
   it('[IHM-49] [IHM-38] names in the summary each refused filter and an unreadable page, and keeps what the owner wrote', () => {
     render(
       <JournalScreenView
-        screen={listOf({ category: 'gossip', from: '2026-02-30', after: 'soon' })}
+        screen={listOf({ category: 'gossip', from: '2026-02-30', to: '2026-03-05', after: 'soon' })}
       />,
     );
     const summary = screen.getByRole('alert');
@@ -175,7 +175,8 @@ describe('the list of the journal', () => {
       'This day does not exist: choose another day.',
       'The page asked for cannot be read: the newest entries are shown.',
     ]);
-    expect(screen.getByLabelText('First day')).toHaveValue('2026-02-30');
+    // A date field holds no day that does not exist; the other day of the period stays.
+    expect(screen.getByLabelText('Last day')).toHaveValue('2026-03-05');
   });
 
   it('[IHM-18] moves to the next page after the last entry shown, with the count shown', () => {

@@ -115,7 +115,7 @@ describe(
       );
 
       expect([...names]).toStrictEqual([
-        [nameKey({ kind: 'player', id: PLAYER_ID }), 'Ansel Varga'],
+        [nameKey({ kind: 'player', id: PLAYER_ID }), { name: 'Ansel Varga' }],
       ]);
     });
 
