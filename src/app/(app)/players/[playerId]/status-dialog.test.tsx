@@ -153,14 +153,12 @@ describe('StatusDialog', () => {
   );
 
   it('[JOU-05] shows a refusal in the summary and keeps the reason chosen', async () => {
-    const action = vi
-      .fn<Action>()
-      .mockResolvedValue({
-        status: 'failed',
-        message: FULL_LIST,
-        fieldErrors: {},
-        version: VERSION,
-      });
+    const action = vi.fn<Action>().mockResolvedValue({
+      status: 'failed',
+      message: FULL_LIST,
+      fieldErrors: {},
+      version: VERSION,
+    });
     const { user, dialog } = await openDialog('reactivate', action);
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Reason' }), 'Other');
 

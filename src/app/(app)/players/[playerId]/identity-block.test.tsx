@@ -258,7 +258,7 @@ describe('IdentityBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ['paused', ['Reactivate', 'Withdraw'], []],
     ['withdrawn', ['Reactivate'], [['Delete player data', 'delete']]],
   ] as const)(
-    '[JOU-27] [CL-IHM-08] offers a %s player the edit of his identity and only the changes his status allows',
+    '[JOU-27] [CL-IHM-08] offers a player whose status is %s the edit of his identity and only the changes that status allows',
     async (status, changes, deletion) => {
       const db = await servedDatabase();
       const player = await insertPlayer(db, { overrides: { status } });
