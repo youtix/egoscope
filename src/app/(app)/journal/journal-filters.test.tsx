@@ -229,24 +229,43 @@ describe('the list of the journal', () => {
     expect(screen.getByText('Run 1.')).toBeVisible();
   });
 
-  it('[IHM-56] says why the journal is empty: nothing written yet, or filters that match nothing and can be cleared', () => {
-    const { unmount } = render(<JournalScreenView screen={listOf({}, [])} />);
+  it.each([
+    ['no filter', {}],
+    ['only the technical details shown', { details: 'on' }],
+  ])(
+    '[IHM-56] says that the app has written no entry yet when the journal is empty with %s',
+    (_, params) => {
+      render(<JournalScreenView screen={listOf(params, [])} />);
 
-    expect(screen.getByRole('heading', { level: 2, name: 'No entries to show' })).toBeVisible();
-    expect(
-      screen.getByText(
-        'The app has written no entry yet: it writes one at each task pass, change and refused login.',
-      ),
-    ).toBeVisible();
-    expect(screen.queryByRole('link', { name: 'Clear the filters' })).not.toBeInTheDocument();
-    unmount();
+      expect(screen.getByRole('heading', { level: 2, name: 'No entries to show' })).toBeVisible();
+      expect(
+        screen.getByText(
+          'The app has written no entry yet: it writes one at each task pass, change and refused login.',
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole('link', { name: 'Clear the filters' })).not.toBeInTheDocument();
+    },
+  );
 
-    render(<JournalScreenView screen={listOf({ details: 'on' }, [])} />);
-    expect(
-      screen.getByText('No entry matches these filters: clear them to see every entry.'),
-    ).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
-  });
+  it.each([
+    ['a category', { category: 'incident' }],
+    ['a first day', { from: '2026-11-01' }],
+    ['a last day', { to: '2026-11-30' }],
+    ['a later page', { after: decodeURIComponent(NEXT_PARAM) }],
+  ])(
+    '[IHM-56] says that the filters match nothing, and offers to clear them, when the journal is empty with %s',
+    (_, params) => {
+      render(<JournalScreenView screen={listOf(params, [])} />);
+
+      expect(
+        screen.getByText('No entry matches these filters: clear them to see every entry.'),
+      ).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Clear the filters' })).toHaveAttribute(
+        'href',
+        '/journal',
+      );
+    },
+  );
 
   it('[IHM-51] shows one entry when the screen is one', () => {
     render(

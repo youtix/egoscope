@@ -330,6 +330,7 @@ describe('the pass of a run in the journal', { timeout: DATABASE_TEST_TIMEOUT_MS
     const collection = await insertRun(db, 'news-collection', { passId: FIRST_PASS, hour: 1 });
     const detection = await insertRun(db, 'detection', { passId: FIRST_PASS, hour: 2 });
     const later = await insertRun(db, 'news-collection', { passId: SECOND_PASS, hour: 3 });
+    const late = await insertRun(db, 'detection', { passId: SECOND_PASS, hour: 6 });
     const task = { task: 'news-collection', trigger: 'scheduled' } as const;
     // A postponement names the run that holds its task back, as the scheduler writes it.
     const heldBack = {
@@ -359,6 +360,7 @@ describe('the pass of a run in the journal', { timeout: DATABASE_TEST_TIMEOUT_MS
         taskRunId: later,
         occurredAt: at(18, 5),
       },
+      { messageKey: 'task_run_source_late', taskRunId: late, occurredAt: at(18, 6) },
     ];
     await db.transaction(async (tx) => {
       for (const entry of entries) {
@@ -369,6 +371,7 @@ describe('the pass of a run in the journal', { timeout: DATABASE_TEST_TIMEOUT_MS
     const page = await list(db, { timeZone: PARIS, pageSize: 10 });
 
     expect(page.entries.map((entry) => [entry.messageKey, entry.passId])).toStrictEqual([
+      ['task_run_source_late', SECOND_PASS],
       ['press_articles_purged', null],
       ['task_run_postponed', null],
       ['task_run_interrupted', SECOND_PASS],

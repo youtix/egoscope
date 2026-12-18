@@ -1,7 +1,8 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, taskRuns } from '@/lib/db';
 import { record } from '@/lib/journal';
+import { setParam } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
@@ -23,6 +24,19 @@ const LAST_OF_17TH = toEpochMs(Date.UTC(2026, 10, 17, 22, 59));
 const FIRST_OF_18TH = toEpochMs(Date.UTC(2026, 10, 17, 23));
 const LAST_OF_18TH = toEpochMs(Date.UTC(2026, 10, 18, 22, 59));
 const FIRST_OF_19TH = toEpochMs(Date.UTC(2026, 10, 18, 23));
+// The smallest page that display.listPageSize allows (IHM-18), and a zone other than its
+// default, in which the owner's 18 November 2026 runs from 05:00 UTC to 04:59 UTC the next day.
+const SMALL_PAGE_SIZE = 10;
+const NEW_YORK = 'America/New_York';
+const NEW_YORK_18TH = Date.UTC(2026, 10, 18, 5);
+// The last minute before the owner's 18th in New York, already the 18th in Paris; the last
+// minute of that day, already the 19th in Paris; and the first minute of the next day.
+const BEFORE_NEW_YORK_18TH = toEpochMs(Date.UTC(2026, 10, 18, 4, 59));
+const LAST_OF_NEW_YORK_18TH = toEpochMs(Date.UTC(2026, 10, 19, 4, 59));
+const AFTER_NEW_YORK_18TH = toEpochMs(Date.UTC(2026, 10, 19, 5));
+// The entries written inside the owner's 18th in New York, one a minute from its start.
+const ENTRIES_OF_THE_DAY = 11;
+const PASS_ID = '6d0c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9a01';
 
 /** A database of its own, closed when the test ends, holding `entries`. */
 async function journalWith(entries: readonly JournalEntryInput[]): Promise<Database> {
@@ -34,6 +48,35 @@ async function journalWith(entries: readonly JournalEntryInput[]): Promise<Datab
     }
   });
   return database.db;
+}
+
+/** Saves `value` as the owner's choice for `key`, its first change. */
+async function choose(
+  db: Database,
+  change: Readonly<
+    { key: 'display.listPageSize'; value: number } | { key: 'display.timeZone'; value: string }
+  >,
+): Promise<void> {
+  const saved = await db.transaction(async (tx) => setParam(tx, { ...change, expectedVersion: 0 }));
+  expect(saved).toMatchObject({ ok: true });
+}
+
+/** Writes a finished run of the pass `PASS_ID` at `instant`, and gives its identifier. */
+async function insertRunOfPass(db: Database, instant: number): Promise<number> {
+  const at = new Date(instant);
+  const [row] = await db
+    .insert(taskRuns)
+    .values({
+      taskKey: 'news-collection',
+      trigger: 'scheduled',
+      dueAt: at,
+      startedAt: at,
+      finishedAt: at,
+      result: 'succeeded',
+      passId: PASS_ID,
+    })
+    .returning({ id: taskRuns.id });
+  return row?.id ?? 0;
 }
 
 /** The list that `screen` is; a test that expects one fails on anything else. */
@@ -94,6 +137,64 @@ describe('the activity journal screen', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       null,
       'Europe/Paris',
     ]);
+  });
+
+  it("[IHM-38] [IHM-18] [IHM-14] pages by the owner's display.listPageSize and reads the period's days in the owner's display.timeZone", async () => {
+    const minute = (index: number) => toEpochMs(NEW_YORK_18TH + index * MINUTE_MS);
+    const db = await journalWith([
+      { messageKey: 'login_refused', occurredAt: BEFORE_NEW_YORK_18TH },
+      ...Array.from({ length: ENTRIES_OF_THE_DAY }, (_, index) => ({
+        messageKey: 'login_refused' as const,
+        occurredAt: minute(index),
+      })),
+      { messageKey: 'login_refused', occurredAt: LAST_OF_NEW_YORK_18TH },
+      { messageKey: 'login_refused', occurredAt: AFTER_NEW_YORK_18TH },
+    ]);
+    await choose(db, { key: 'display.listPageSize', value: SMALL_PAGE_SIZE });
+    await choose(db, { key: 'display.timeZone', value: NEW_YORK });
+    const the18th = { from: '2026-11-18', to: '2026-11-18' };
+
+    const first = asList(await readJournalScreen(db, the18th, 1));
+    const next = first.next ?? { occurredAt: toEpochMs(0), id: 0 };
+    const second = asList(await readJournalScreen(db, { ...the18th, after: cursorParam(next) }, 1));
+
+    expect([first.zone, first.shownCount]).toStrictEqual([NEW_YORK, SMALL_PAGE_SIZE]);
+    expect(instantsOf(first)).toStrictEqual([
+      LAST_OF_NEW_YORK_18TH,
+      ...[10, 9, 8, 7, 6, 5, 4, 3, 2].map((index) => minute(index)),
+    ]);
+    // The entry of the third minute is the fourth written, after the one before the day.
+    expect(first.next).toStrictEqual({ occurredAt: minute(2), id: 4 });
+    expect([instantsOf(second), second.next]).toStrictEqual([[minute(1), minute(0)], null]);
+  });
+
+  it('[IHM-18] [TRV-26] counts every entry shown, each run of a pass included', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    const firstRun = await insertRunOfPass(db, FIRST_OF_18TH);
+    const secondRun = await insertRunOfPass(db, LAST_OF_18TH);
+    await db.transaction(async (tx) => {
+      const task = { task: 'news-collection', trigger: 'scheduled' } as const;
+      await record(tx, {
+        messageKey: 'task_run_succeeded',
+        params: task,
+        taskRunId: firstRun,
+        occurredAt: FIRST_OF_18TH,
+      });
+      await record(tx, {
+        messageKey: 'task_run_succeeded',
+        params: task,
+        taskRunId: secondRun,
+        occurredAt: LAST_OF_18TH,
+      });
+      await record(tx, { messageKey: 'login_refused', occurredAt: FIRST_OF_19TH });
+    });
+
+    const shown = asList(await readJournalScreen(db, {}, 1));
+
+    expect(shown.items.map((item) => item.kind)).toStrictEqual(['entry', 'pass']);
+    expect(shown.shownCount).toBe(3);
   });
 
   it("[IHM-38] filters by category and by the owner's days of the period, both included, in display.timeZone", async () => {
