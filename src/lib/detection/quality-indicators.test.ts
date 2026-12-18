@@ -271,7 +271,7 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
       origin: 'detection' | 'scoping' = 'detection',
     ) => insertEventType(db, { id, status: 'proposed', origin, createdAt, noFitReason: null });
     const factOf = async (
-      kind: 'new_type' | 'validated_type',
+      kind: 'new_type' | 'known_entry',
       {
         typeId,
         modelId,
@@ -304,7 +304,7 @@ describe('the quality indicators of the detection', { timeout: DATABASE_TEST_TIM
     await linkedFact('first-proposal', ALPHA, PERIOD_START + 2 * HOUR_MS);
     await linkedFact('first-proposal', BETA, PERIOD_START + HOUR_MS);
     // A later fact that names the type, answered earlier still, does not create it: it gives no proposal to its model.
-    await factOf('validated_type', {
+    await factOf('known_entry', {
       typeId: 'first-proposal',
       modelId: GAMMA,
       classifiedAt: PERIOD_START,
@@ -400,12 +400,17 @@ describe(
     // before the first game, finds the game it expects, in the case `caseId` if one is given, dismissed at `at`.
     const dismissedAt = async (
       at: number,
-      options: Readonly<{ model: string; reason?: DismissalReason; caseId?: number }>,
+      options: Readonly<{
+        model: string;
+        reason?: DismissalReason;
+        caseId?: number;
+        referenceAt?: number;
+      }>,
     ) => {
-      const { model, reason, caseId } = options;
+      const { model, reason, caseId, referenceAt = firstStart - DAY_MS } = options;
       const event = await detectedBy(model, new Date(NOW), {
         ...(caseId !== undefined && { caseId }),
-        referenceAt: new Date(firstStart - DAY_MS),
+        referenceAt: new Date(referenceAt),
       });
       await dismissal(event.id, at, reason);
       return event;
@@ -440,6 +445,22 @@ describe(
 
       expect(indicatorsOf(rows, BETA)?.dismissals).toStrictEqual([
         { reason: 'not_an_event', beforeTipOff: 2, afterTipOff: 2 },
+      ]);
+    });
+
+    it('[DET-56] [CL-DET-15] places the dismissals of one player against the expected game after the reference instant of each event', async () => {
+      const model = 'Delta/model-two-references';
+      // One day before the first game the expected game is the first; just after its start it is the next one.
+      const beforeFirst = { model, referenceAt: firstStart - DAY_MS };
+      const afterFirst = { model, referenceAt: firstStart + 1 };
+      await dismissedAt(firstStart + HOUR_MS, beforeFirst);
+      await dismissedAt(secondStart + HOUR_MS, afterFirst);
+      await dismissedAt(firstStart + HOUR_MS, afterFirst);
+
+      const rows = await qualityIndicators(db, EVERY_TIME);
+
+      expect(indicatorsOf(rows, model)?.dismissals).toStrictEqual([
+        { reason: 'not_an_event', beforeTipOff: 1, afterTipOff: 2 },
       ]);
     });
 
