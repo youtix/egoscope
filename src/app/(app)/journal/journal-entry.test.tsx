@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
+import { StatusPill } from '@/lib/ui';
 
 import { itemHref, JournalEntry, JournalPass, OneEntry } from './journal-entry';
 
@@ -48,6 +50,22 @@ describe('an entry of the journal', () => {
     expect(screen.getByText(FAILED_CALL)).toBeVisible();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['info', 'Info', 'info'],
+    ['warning', 'Warning', 'warning'],
+    ['incident', 'Incident', 'danger'],
+  ] as const)(
+    '[TRV-43] [IHM-61] writes the level %s and marks it with the tone of its pill',
+    (level, label, tone) => {
+      const { container } = render(<JournalEntry entry={entryOf({ level })} zone={ZONE} />);
+
+      expect(screen.getByText(label)).toBeVisible();
+      expect(container).toContainHTML(
+        renderToStaticMarkup(<StatusPill label={label} tone={tone} />),
+      );
+    },
+  );
 
   it('[IHM-38] links to the screen of the item it is about', () => {
     render(

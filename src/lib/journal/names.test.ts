@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, nextValue } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCase,
@@ -41,9 +41,18 @@ describe(
   'the names of the items that the journal names',
   { timeout: DATABASE_TEST_TIMEOUT_MS },
   () => {
-    it('[TRV-41] [CL-TRV-10] names each live item at display: a player, a type, an event by its type, player and date, a case, a request and an import', async () => {
+    it('[TRV-41] [CL-TRV-10] [IHM-38] names each live item at display: a player, a type, an event by its type, player and date, a case, a request, and an import by its number, leading to its request', async () => {
       const db = await databaseWithPlayer();
+      // An earlier request, of another player, and two numbers of the import sequence already
+      // taken, so that the import's identifier (1), its number (3) and its request's
+      // identifier (2) all differ.
+      await insertPlayer(db, { source: 'p02' });
+      await insertRequest(db, { playerId: leaguePlayerId('p02') });
       const request = await insertRequest(db, { playerId: PLAYER_ID });
+      await db.transaction(async (tx) => {
+        await nextValue(tx, 'import_sequence');
+        await nextValue(tx, 'import_sequence');
+      });
       const imported = await insertImport(db, { request });
       const historical = await insertHistoricalEvent(db, {
         playerId: PLAYER_ID,
@@ -92,6 +101,17 @@ describe(
       const page = await list(db, { timeZone: PARIS, pageSize: 20 });
       const shown = page.entries.map((entry) => entry.text).toReversed();
 
+      expect([imported.id, imported.sequenceNumber, request.id]).toStrictEqual([1, 3, 2]);
+      expect(page.entries.map((entry) => entry.importRequestId)).toStrictEqual([
+        2,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
       expect(shown.map((text) => text.slice(0, text.indexOf('.') + 1))).toStrictEqual([
         'You paused Ansel Varga.',
         'You saved the type Media storm as a proposal.',
@@ -100,7 +120,7 @@ describe(
         'You moved the undated Media storm event of Ansel Varga to another type.',
         'You excluded the case of Ansel Varga for Media storm from the calculations.',
         `You created the backtest request ${request.reference}.`,
-        `You saved import ${String(imported.sequenceNumber)} of the backtest request ${request.reference}.`,
+        `You saved import 3 of the backtest request ${request.reference}.`,
       ]);
     });
 

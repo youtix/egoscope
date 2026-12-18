@@ -115,9 +115,11 @@ function JournalPages({ screen }: ListProps): ReactNode {
  */
 function JournalList({ screen }: ListProps): ReactNode {
   const { address, zone } = screen;
+  const { values } = address;
+  // A category, a day of the period or a later page narrows the list; the technical details
+  // only add to each entry.
   const isFiltered =
-    Object.values(address.values).some((value) => value !== '' && value !== false) ||
-    address.after !== null;
+    values.category !== '' || values.from !== '' || values.to !== '' || address.after !== null;
   return (
     <>
       <PageHeader
