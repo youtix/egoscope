@@ -1,0 +1,93 @@
+# MEASUREMENT ONLY (issue #809): removed before the review.
+name: Measure lint memory
+
+on:
+  push:
+    branches: [fix/f-followups-lint-memory]
+
+permissions: {}
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  measure:
+    name: measure-${{ matrix.set }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [svc, project, threads, fix, others, shard1, shard2, shard3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-project
+      - name: Measure
+        env:
+          SET: ${{ matrix.set }}
+        run: |
+          measure() {
+            label="$1"; shift
+            ( while :; do awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print t-a}' /proc/meminfo; sleep 1; done ) > "$RUNNER_TEMP/$label.mem" &
+            sampler=$!
+            start=$(date +%s)
+            status=0
+            /usr/bin/time -v -o "$RUNNER_TEMP/$label.time" "$@" > "$RUNNER_TEMP/$label.log" 2>&1 || status=$?
+            end=$(date +%s)
+            kill "$sampler"
+            rss=$(sed -n 's/.*Maximum resident set size (kbytes): //p' "$RUNNER_TEMP/$label.time")
+            user=$(sed -n 's/.*User time (seconds): //p' "$RUNNER_TEMP/$label.time")
+            memmax=$(sort -n "$RUNNER_TEMP/$label.mem" | tail -n 1)
+            echo "MEASURE label=$label status=$status maxrss_kb=$rss runner_used_max_kb=$memmax wall_s=$((end - start)) user_s=$user"
+            tail -n 12 "$RUNNER_TEMP/$label.log"
+          }
+          use_project() {
+            sed -i 's|projectService: true,|project: path.join(import.meta.dirname, "tsconfig.json"),|' eslint.config.ts
+            grep -n 'project: path.join(import.meta.dirname, "tsconfig.json")' eslint.config.ts
+          }
+          E="node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0"
+          echo "runner: $(nproc) cores, $(awk '/MemTotal/{print $2}' /proc/meminfo) kB, idle used $(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{print t-a}' /proc/meminfo) kB"
+          node_modules/.bin/next typegen > /dev/null
+          parts() {
+            measure "$1-stats-engine" $E src/lib/stats-engine
+            measure "$1-ui" $E src/lib/ui
+            measure "$1-app" $E src/app
+            measure "$1-lib" $E src/lib
+            measure "$1-rest" $E --ignore-pattern 'src/lib/**' .
+          }
+          case "$SET" in
+            svc)
+              measure svc-full $E .
+              parts svc
+              ;;
+            project)
+              use_project
+              measure project-full $E .
+              parts project
+              ;;
+            threads)
+              measure svc-threads2 $E --concurrency 2 .
+              use_project
+              measure project-threads2 $E --concurrency 2 .
+              ;;
+            fix)
+              measure svc-fix $E --fix .
+              git status --short | head
+              use_project
+              measure project-fix $E --fix .
+              git status --short | head
+              ;;
+            others)
+              measure typecheck bun run typecheck
+              measure knip bun run knip
+              measure build bun run build
+              ;;
+            shard*)
+              n="${SET#shard}"
+              measure "test-shard-$n" bun x --no-install vitest run --shard="$n/3" --coverage --reporter=default --reporter=blob
+              ;;
+          esac
