@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, incidents } from '@/lib/db';
 import { INCIDENT_KINDS } from '@/lib/incidents';
-import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, setOwnerParam } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { SECTIONS_IN_ORDER, todoCount, todoList } from './todo-list';
@@ -54,6 +54,9 @@ describe('the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(async () => {
     const database = await createTestDatabase();
     db = database.db;
+    // One active player and no indicative minimum: the players section stays empty.
+    await insertPlayer(db);
+    await setOwnerParam(db, 'players.indicativeMin', 0);
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
 

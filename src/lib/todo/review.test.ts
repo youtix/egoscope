@@ -14,6 +14,7 @@ import {
   insertRequest,
   MEDIA_STORM,
   profiledPlayer,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
@@ -248,6 +249,8 @@ describe(
       db = database.db;
       const restoreClock = installFakeClock(fixedClock(AT));
       world = await profiledPlayer(db);
+      // His one active player and no indicative minimum: the players section stays empty.
+      await setOwnerParam(db, 'players.indicativeMin', 0);
       return async () => {
         restoreClock();
         await database.close();

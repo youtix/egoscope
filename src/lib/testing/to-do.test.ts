@@ -5,6 +5,8 @@ import { createTestDatabase, incidents } from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { todoCount } from '@/lib/todo';
 
+import { setOwnerParam } from './factories/params';
+import { insertPlayer } from './factories/players';
 import { DATABASE_TEST_TIMEOUT_MS } from './timeouts';
 import { closeTodoItem, openTodoItem } from './to-do';
 
@@ -19,6 +21,9 @@ describe('the to-do items of the end-to-end tests', { timeout: DATABASE_TEST_TIM
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(installFakeClock(fixedClock(AT)));
+    // One active player and no indicative minimum: the players section stays empty.
+    await insertPlayer(db);
+    await setOwnerParam(db, 'players.indicativeMin', 0);
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
 
