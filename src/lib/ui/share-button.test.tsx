@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ShareButton } from './share-button';
 
@@ -163,6 +163,45 @@ describe('ShareButton', () => {
       'Copy refused: copy the prompt with a long press.',
     );
     expect(onOutcome).not.toHaveBeenCalled();
+  });
+
+  it('[BKT-20] [CL-BKT-12] takes a throwing callback for a bug of the screen, not for a failed share', async () => {
+    const user = userEvent.setup();
+    const bug = new Error('The screen could not record the share');
+    const onOutcome = vi.fn<(outcome: ShareOutcome) => void>((outcome) => {
+      if (outcome === 'shared') {
+        throw bug;
+      }
+    });
+    const copy = vi.spyOn(navigator.clipboard, 'writeText');
+    installShareSheet(async () => {
+      await Promise.resolve();
+    });
+    // The throw ends the promise of the press, which nobody awaits, so the test catches that
+    // rejection itself: it takes the listeners of the process for the length of the test
+    // (Vitest's own fails the run on any unhandled rejection), puts one of its own, and gives
+    // the others back when the test ends, whatever its result.
+    const saved = process.listeners('unhandledRejection');
+    const heard = vi.fn<(reason: unknown) => void>();
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', heard);
+    onTestFinished(() => {
+      process.removeListener('unhandledRejection', heard);
+      for (const listener of saved) {
+        process.on('unhandledRejection', listener);
+      }
+    });
+    renderShare(onOutcome);
+
+    await user.click(screen.getByRole('button', { name: 'Share' }));
+
+    await vi.waitFor(() => {
+      expect(heard).toHaveBeenCalledOnce();
+    });
+    expect(heard.mock.calls[0]?.[0]).toBe(bug);
+    expect(onOutcome.mock.calls).toStrictEqual([['shared']]);
+    expect(copy).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('[BKT-20] reports each press, one after the other', async () => {
