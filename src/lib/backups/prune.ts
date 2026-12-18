@@ -260,11 +260,13 @@ async function settle(
  * Deletes what failed attempts left behind (TRV-50, CL-TRV-04), whatever each deletion
  * answers, the next rotation trying again: each incomplete file named as the backup of
  * a failed attempt, and each file, complete or not, of an attempt that failed its
- * verification, which uploaded that file itself. A complete file that another failed
- * attempt names is kept: a listing that failed after a stored upload, or a name taken by
- * a stored backup of the same second. An attempt in progress has no row yet, so its
- * upload is left alone. Returns the listing without the files it meant to delete, so
- * that none of them counts as a backup.
+ * verification, which uploaded that file itself. A file is named by the kind and the
+ * creation instant of its attempt, never by the end of the attempt. A complete file that
+ * another failed attempt names is kept: a listing that failed after a stored upload, or a
+ * name taken by a stored backup of the same second. A file whose name a stored backup
+ * holds is never deleted here, so that no listing it was left out of marks that backup
+ * gone. An attempt in progress has no row yet, so its upload is left alone. Returns the
+ * listing without the files it meant to delete, so that none of them counts as a backup.
  */
 async function removeAbandoned(
   db: Database,
@@ -275,6 +277,8 @@ async function removeAbandoned(
     .select({ kind: backups.kind, startedAt: backups.startedAt, cause: backups.failureCause })
     .from(backups)
     .where(eq(backups.status, 'failed'));
+  const stored = await db.select({ name: backups.objectName }).from(backups).where(STORED);
+  const held = new Set(stored.map((row) => row.name));
   const attempts = failed.map((row) => ({
     name: backupName(row.kind, toEpochMs(row.startedAt.getTime())),
     cause: row.cause,
@@ -285,8 +289,9 @@ async function removeAbandoned(
       .filter((attempt) => attempt.cause === 'verification_failed')
       .map((attempt) => attempt.name),
   );
-  const abandoned = files.filter((file) =>
-    file.complete ? unverified.has(file.name) : named.has(file.name),
+  const abandoned = files.filter(
+    (file) =>
+      !held.has(file.name) && (file.complete ? unverified.has(file.name) : named.has(file.name)),
   );
   for (const file of abandoned) {
     await callStorage(db, async () => access.storage.delete(file.id, access.context));

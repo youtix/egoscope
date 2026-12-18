@@ -104,13 +104,13 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
   const insertFailed = async (
     at: EpochMs,
     cause: 'storage_unreachable' | 'upload_failed' | 'verification_failed',
-    kind: BackupKind = 'weekly',
+    { kind = 'weekly', endedAt = at }: { kind?: BackupKind; endedAt?: EpochMs } = {},
   ) => {
     await db.insert(backups).values({
       kind,
       status: 'failed',
       startedAt: new Date(at),
-      finishedAt: new Date(at),
+      finishedAt: new Date(endedAt),
       failureCause: cause,
     });
   };
@@ -365,30 +365,34 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
     expect(await doubts()).toStrictEqual([new Date(AT), null]);
   });
 
-  it('[TRV-50] [CL-TRV-04] deletes the half-created file of a failed attempt, and leaves alone one whose attempt has not ended, nor counts either as a backup', async () => {
+  it('[TRV-50] [CL-TRV-04] deletes the half-created file of a failed attempt, named by its kind and its start, and leaves alone one whose attempt has not ended, nor counts either as a backup', async () => {
     const failedAt = toEpochMs(daysBefore(1) + 250);
     fake.interruptNextUpload();
-    await upload('weekly', failedAt);
+    await upload('manual', failedAt);
     fake.interruptNextUpload();
-    await upload('manual', AT);
+    await upload('weekly', AT);
     await upload('weekly', daysBefore(2));
-    await insertFailed(failedAt, 'upload_failed');
+    // The upload took two seconds: the attempt ended in a later second than its file's name.
+    await insertFailed(failedAt, 'upload_failed', {
+      kind: 'manual',
+      endedAt: toEpochMs(failedAt + 2000),
+    });
     // A failed attempt of another kind at the same second wrote no file of that name.
-    await insertFailed(AT, 'upload_failed');
+    await insertFailed(AT, 'upload_failed', { kind: 'manual' });
 
     const rotation = await rotate();
 
     expect(rotation).toStrictEqual({ aligned: 1, deleted: 0, inDoubt: false });
     expect(await fileNames()).toStrictEqual([
-      backupName('manual', AT),
+      backupName('weekly', AT),
       backupName('weekly', daysBefore(2)),
     ]);
   });
 
-  it('[TRV-50] [CL-TRV-04] keeps and counts a complete file that a failed attempt names, unless that attempt uploaded it and failed its verification', async () => {
+  it('[TRV-50] [CL-TRV-04] keeps and counts a complete file that a failed attempt names, unless that attempt uploaded it and failed its verification and no stored backup holds its name', async () => {
     // The verification listing failed after a stored upload: the file is complete.
     const unlisted = daysBefore(3);
-    // A second manual run of the same second found the name taken by a stored backup.
+    // A stored backup holds this name, which a failed attempt of the same second and kind names too.
     const taken = daysBefore(2);
     // The listing showed the attempt's own upload short, and its removal could not list.
     const unverified = daysBefore(1);
@@ -397,7 +401,7 @@ describe('the rotation and the backup register', { timeout: DATABASE_TEST_TIMEOU
     await upload('weekly', unverified);
     await insertFailed(unlisted, 'storage_unreachable');
     await insertDone(taken, { kind: 'manual', objectName: backupName('manual', taken) });
-    await insertFailed(taken, 'upload_failed', 'manual');
+    await insertFailed(taken, 'verification_failed', { kind: 'manual' });
     await insertFailed(unverified, 'verification_failed');
 
     const rotation = await rotate();
