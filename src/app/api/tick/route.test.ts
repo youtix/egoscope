@@ -93,11 +93,15 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await runAfterAnswers();
 
     expect(
-      answers.map((answer) => [answer.status, answer.headers.get('www-authenticate')]),
+      answers.map(({ status, headers }) => [
+        status,
+        headers.get('www-authenticate'),
+        headers.get('cache-control'),
+      ]),
     ).toStrictEqual([
-      [401, 'Bearer'],
-      [401, 'Bearer'],
-      [401, 'Bearer'],
+      [401, 'Bearer', 'no-store'],
+      [401, 'Bearer', 'no-store'],
+      [401, 'Bearer', 'no-store'],
     ]);
     expect({
       ticks: fake.writeCount('tick:last'),
@@ -147,13 +151,19 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     getDb.mockResolvedValue({ ok: true, db: database.db });
     const { route, wakePlan } = await load();
 
+    // The Worker names itself, whatever its user agent says.
     const first = await route.POST(
-      request({ authorization: BEARER, 'x-tick-source': 'cloudflare' }),
+      request({
+        authorization: BEARER,
+        'x-tick-source': 'cloudflare',
+        'user-agent': 'Cloudflare-Workers',
+      }),
     );
-    expect({ status: first.status, ticks: await wakePlan.lastTicks() }).toStrictEqual({
-      status: 202,
-      ticks: { ok: true, ticks: null },
-    });
+    expect({
+      status: first.status,
+      cache: first.headers.get('cache-control'),
+      ticks: await wakePlan.lastTicks(),
+    }).toStrictEqual({ status: 202, cache: 'no-store', ticks: { ok: true, ticks: null } });
     await runAfterAnswers();
     moveTo(5);
     const vercel = { authorization: BEARER, 'user-agent': 'vercel-cron/1.0' };

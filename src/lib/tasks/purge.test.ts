@@ -240,12 +240,12 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       entries: [],
     });
     expect({
-      chunk: await purge(contextOf('{"step":7,"deleted":5}')),
+      chunk: await purge(contextOf('{"step":7,"deleted":1}')),
       entries: await purgeEntries(),
       samples: await sampledDays(),
     }).toStrictEqual({
       chunk: { kind: 'done', result: 'succeeded' },
-      entries: [{ taskRunId: runId, params: { count: 5 } }],
+      entries: [{ taskRunId: runId, params: { count: 1 } }],
       samples: ['2026-12-01'],
     });
     await expect(purge(contextOf('{"step":8,"deleted":0}'))).rejects.toThrow(
