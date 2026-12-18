@@ -258,10 +258,7 @@ async function seasonChoices(db: Database, requestId: number): Promise<readonly 
 }
 
 /** The actions of a request to do; a request no longer to do keeps no copy on the device (IHM-27, CL-IHM-15). */
-async function Actions({
-  db,
-  request,
-}: Readonly<{ db: Database; request: RequestDetail }>): Promise<ReactNode> {
+async function actionsOf(db: Database, request: RequestDetail): Promise<ReactNode> {
   if (request.status !== 'to_do') {
     return <NotKeptOffline />;
   }
@@ -301,9 +298,10 @@ export async function RequestBlock({
   if (request === null) {
     notFound();
   }
-  const [facts, refusals] = await Promise.all([
+  const [facts, refusals, actions] = await Promise.all([
     factsOf(db, request, { at, zone }),
     remainingRefusals(db, requestId),
+    actionsOf(db, request),
   ]);
   return (
     <div className="flex flex-col gap-6">
@@ -314,7 +312,7 @@ export async function RequestBlock({
       <HowTo />
       <RemainingRefusals refusals={refusals} />
       <LinkButton href={paths.importResult(requestId)} label={sentence('backtests.pasteResult')} />
-      <Actions db={db} request={request} />
+      {actions}
     </div>
   );
 }

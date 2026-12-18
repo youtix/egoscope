@@ -116,7 +116,7 @@ async function shown(requestId: number) {
 }
 
 describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[IHM-27] [BKT-16] shows the player, the trigger, the kind, the status and the deadline in full with its time remaining', async () => {
+  it('[IHM-27] shows the player, the trigger, the kind, the status and the deadline in full with its time remaining', async () => {
     const db = await served();
     const { player, request } = await leagueRequest(db);
 
@@ -160,7 +160,7 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(facts().at(-1)).toStrictEqual(['Deadline', 'Tuesday 10 November 2026, time TBD']);
   });
 
-  it('[BKT-16] [STA-26] shows no game scheduled with its reason, and alone while the schedule is not read', async () => {
+  it('[IHM-27] [STA-26] shows no game scheduled with its reason, and alone while the schedule is not read', async () => {
     const db = await served();
     await insertLeagueSeason(db, '2026-27');
     const player = await insertPlayer(db);
@@ -171,7 +171,7 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(facts().at(-1)).toStrictEqual(['Deadline', 'No game scheduled: Player without a team']);
   });
 
-  it('[BKT-16] shows no game scheduled alone while the schedule of the season is not read', async () => {
+  it('[IHM-27] shows no game scheduled alone while the schedule of the season is not read', async () => {
     const db = await served();
     const player = await insertPlayer(db);
     const request = await insertRequest(db, { playerId: player.id });

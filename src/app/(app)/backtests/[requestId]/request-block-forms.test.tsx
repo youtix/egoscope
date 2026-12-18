@@ -34,6 +34,9 @@ const CURRENT: EditState = {
   },
 };
 
+/** The Reduce button, as the form now renders it: its state changes the element. */
+const reduceButton = () => screen.getByRole('button', { name: 'Reduce' });
+
 type Sent = Readonly<{ target: RequestTarget; fields: readonly (readonly [string, string])[] }>;
 
 /** An action that answers each attempt with the next of `answers`, and what it received. */
@@ -134,11 +137,10 @@ describe('the actions of a request to do', () => {
   it('[IHM-27] [CL-BKT-09] offers Reduce only once a type or a season is chosen, and says why before', async () => {
     const user = userEvent.setup();
     const { container } = shown();
-    const reduce = screen.getByRole('button', { name: 'Reduce' });
     const season = screen.getByRole('combobox', { name: 'End the periods with a season' });
 
-    expect(reduce).toBeDisabled();
-    expect(reduce).toHaveAccessibleDescription(NOTHING_CHOSEN);
+    expect(reduceButton()).toBeDisabled();
+    expect(reduceButton()).toHaveAccessibleDescription(NOTHING_CHOSEN);
     expect(
       within(season)
         .getAllByRole('option')
@@ -148,27 +150,26 @@ describe('the actions of a request to do', () => {
 
     await user.click(screen.getByRole('checkbox', { name: 'Public feud' }));
 
-    expect(reduce).toBeEnabled();
+    expect(reduceButton()).toBeEnabled();
   });
 
   it('[IHM-27] [CL-BKT-09] withdraws Reduce once the choice is undone, a type or a season', async () => {
     const user = userEvent.setup();
     shown();
-    const reduce = screen.getByRole('button', { name: 'Reduce' });
     const season = screen.getByRole('combobox', { name: 'End the periods with a season' });
     await user.click(screen.getByRole('checkbox', { name: 'Public feud' }));
 
     await user.click(screen.getByRole('checkbox', { name: 'Public feud' }));
 
-    expect(reduce).toBeDisabled();
+    expect(reduceButton()).toBeDisabled();
 
     await user.selectOptions(season, '2024-25');
 
-    expect(reduce).toBeEnabled();
+    expect(reduceButton()).toBeEnabled();
 
     await user.selectOptions(season, '');
 
-    expect(reduce).toBeDisabled();
+    expect(reduceButton()).toBeDisabled();
   });
 
   it('[IHM-27] [BKT-15] sends the types taken out and the season chosen', async () => {
