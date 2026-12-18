@@ -107,6 +107,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A pass sends its alerts one by one when it produces no more than the threshold (default 3); beyond it, every alert of the pass joins the pass's single digest. Urgent messages still leave alone (TEL-21).
   - A pass digest's first line is "Egoscope · " followed by the digest label, the pass's task name and its start date and time; a digest holding only tracked-game results is titled as the TEL-13 example ("Results of n tracked games"); the end-of-quiet-hours digest keeps its own title (TEL-20).
   - Lines come in this order: alerts and alert updates, backtest requests and reminders, tracked-game results, type proposals, incidents; within each kind, the nearest game first, then creation order. The first 10 lines are detailed (TEL-19).
+  - As built: the grouping threshold counts the pass's alerts, urgent ones included; alert updates group like the other messages, neither counting toward the threshold nor leaving alone as the alerts within it do; beyond the threshold the urgent alerts still leave alone; a pass that leaves a single message to group sends it alone, even beyond the threshold, so that a pass of 4 alerts and nothing else, 3 of them urgent, sends 4 messages and no digest of one. "The nearest game first" sorts by the earliest tip-off, a fact with no game after those with one, equal facts in the order they came in. Alerts with alert updates, backtest requests with deadline changes and reminders, and incidents each form one rank, and the export reminder ranks with the incidents. Urgency (TEL-21) holds only during quiet hours. The code is `groupPass`, `digestLines` and `isUrgent` (`src/lib/notifications/restraint.ts`).
 - **Why:** one digest per pass is TEL-19's rule, and the order puts first what may matter before a game.
 - **Owner review:** no
 
@@ -120,6 +121,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Content: first line "Egoscope · " and the catch-up label; the period, from the first failed attempt of the oldest message covered to the moment of sending, with the zone; one line and one link per fact still current after TEL-23's check, at most 10 detailed and the rest summarized with a link to the home screen (TEL-19), a fact whose game has started carrying « après le coup d'envoi »; a last link to the home screen.
   - The messages covered take the status « regroupé », pointing to the catch-up; those no longer current take « abandonné ».
   - The home-screen banner of TEL-36 stays until the catch-up is sent or no message is left « en échec ».
+  - As built: a rate limit counts as a failure like any other, the wait after the n-th failure being the longer of the n-th interval and Telegram's `retry_after`. The catch-up is due at its creation when it has never failed, after a failure one interval later or at the last other success when that success came after the failure, never before now, and during quiet hours at their end, the instant of the quiet-hours digest. The code is `nextAttempt` and `catchUpDueAt` (`src/lib/notifications/restraint.ts`).
 - **Why:** without a probe a quiet day would delay the catch-up indefinitely; quiet hours and urgency keep their meaning.
 - **Owner review:** no
 
@@ -141,6 +143,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - An incident's affected line names the subjects that fit and counts the others: "Affected: {subjects}, and {n} more."
   - A digest keeps whole fact lines: to fit the limit, it drops them from the end and counts them in its line "and {n} more", linked to Home (TEL-19).
   - No text is cut inside a line.
+  - When one event or one section is over the limit on its own, the limit wins: a line can pass 4,096 characters only through a name thousands of characters long, and the caps on the lengths of names close that case at its source; an incident's affected line keeps at least one subject whole. "No text is cut inside a line" stays.
+  - Not in the code on `main`: F-followups-name-lengths, a task to come, caps the lengths of names.
   - The code is `alertMessage`, `digest` and the incident's affected line in `src/lib/notifications/templates/`.
 - **Why:** the edge case gives the method and the transport the number. An alert's remainder is read through its link to the sheet rather than the edge case's « lien vers l'accueil », since the sheet holds every event and section that the alert leaves out.
 - **Owner review:** no
@@ -272,6 +276,18 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The caveats line lists the titles of every caveat of the sheet except "late sheet" and "type not covered", which the message writes on lines of their own: the late mark of TEL-11, and the uncovered type with its supplementary request (ALE-14).
   - The code is the caveats line of `alertMessage` (`src/lib/notifications/templates/alerts.ts`).
 - **Why:** TEL-08 asks for short messages, and a thing said twice is longer and no clearer.
+- **Owner review:** no
+
+## CL-TEL-28 — Incident cycles and their reminders
+
+- **Affects:** TEL-10, TEL-15, H-TEL-03; CL-TEL-08
+- **Problem:** TEL-15 reminds of an incident that lasts and TEL-10 of a request before its deadline, without saying which incidents form one cycle, from when reminders count, or what a request created late gets.
+- **Ruling:**
+  - The subject of an incident cycle is `(kind, cause_key)` as `incidents` stores it, as the Home screen tells incidents apart, so Telegram says the same as the screen.
+  - Reminder k of a cycle is due at its first opening plus k × `notifications.incidentReminderDays` of 24 hours; reminders follow only a start that was sent, and their numbering continues after a reopening within the cycle.
+  - A request created, or whose deadline moved, inside the lead window of TEL-10 is reminded at once.
+  - Not in the code on `main`: AT-notify-reminders (issue #158) builds it.
+- **Why:** one subject for the screen and the message, and a reminder schedule that a reopening does not reset.
 - **Owner review:** no
 
 ## Passed to the glossary

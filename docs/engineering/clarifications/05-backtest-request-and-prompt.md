@@ -260,6 +260,17 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Why:** DSN-18 applies to every event, whatever its type; a rule that names an element for one kind of event lets the AI read it as allowed for the others.
 - **Owner review:** yes — both prompts forbid every element of DSN-18 for every event, beyond the reference text of 05, which names the player's origin, skin color, nationality and religion for racist remarks only.
 
+## CL-BKT-28 — When an event attaches to a request to do
+
+- **Affects:** BKT-03, BKT-04, BKT-07, BKT-30; CL-BKT-08
+- **Problem:** BKT-07 attaches to a request to do a trigger that occurs meanwhile, without saying which detected events count as triggers.
+- **Ruling:**
+  - A detected event attaches to the player's request to do exactly when, without that request, the routing of BKT-30 would have created one: a player who is not profiled (BKT-03), or whose coverage lacks the event's type (BKT-04).
+  - For a profiled player whose coverage includes the type, the event gets its alert sheet alone, and nothing is attached, with or without a request to do.
+  - Not in the code on `main`: BI-backtests-detection (issue #192) builds it.
+- **Why:** CL-BKT-08 step 1 adds the type of every attached event to the request, which would ask again for a type already covered.
+- **Owner review:** no
+
 ## Passed to the glossary
 
 - English key names of format 1.0: root (`format`, `version_format`, `reference_demande`, `joueur.identifiant`, `joueur.nom`, `types_couverts`, `periode_couverte.debut`, `periode_couverte.fin`, `evenements`, `pistes_non_verifiees`, `limites`), event (`type_evenement`, `date_publique`, `description`, `sources`, `contexte`, `retour_de_blessure`, `enjeu_du_match`, `precision`, `confiance`, `non_verifie`), source (`lien`, `media`, `titre`, `date_publication`), lead (`type_evenement`, `periode_approximative`, `description`, `raison`).
