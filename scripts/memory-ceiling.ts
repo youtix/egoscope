@@ -18,7 +18,9 @@
  *   runs out of 2,096 MiB. So the command starts with a `NODE_OPTIONS` that gives each
  *   Node process the heap it has there without a ceiling, `--max-old-space-size=4096`, or
  *   the whole ceiling where that is smaller: the ceiling, not the heap, bounds the command.
- *   The caller's own `NODE_OPTIONS` come after, so that a heap it sets wins.
+ *   The caller's own `NODE_OPTIONS` come after, so that a heap it sets wins, and a command
+ *   that sets its own heap on Node's command line, as `lint:eslint` does with 8,192 MiB,
+ *   keeps it, since Node reads that line after `NODE_OPTIONS`: the ceiling still bounds it.
  * - A probe, the same scope around `true`, finds once per run whether the system grants
  *   the ceiling: macOS, a container and a CI runner without a user manager do not, nor
  *   a systemd older than 243, which refuses `OOMPolicy=`, and the command runs there
