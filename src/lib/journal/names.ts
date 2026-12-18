@@ -14,7 +14,7 @@ type Reader = Database | Transaction;
  * The name of a live object, and for an import the request it belongs to, by which its
  * screen is found (IHM-38).
  */
-export type ReferenceName = Readonly<{ name: string; requestId?: number }>;
+type ReferenceName = Readonly<{ name: string; requestId?: number }>;
 
 /** The names of the live objects that entries name, each under `nameKey` of its reference. */
 export type ReferenceNames = ReadonlyMap<string, ReferenceName>;
