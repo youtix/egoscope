@@ -74,6 +74,10 @@ bun x playwright install chromium   # once, before `bun run e2e`: the browser it
 request's own CI already runs the whole suite on every push, so a remote run of the same commit
 adds nothing once the pull request is open.
 
+`lint` and `lint:fix` run ESLint on the whole project through `lint:eslint`, with a Node heap of 8
+GiB, because the type-aware rules hold the TypeScript program of the whole project in one process,
+which outgrew the 4 GiB or so that Node gives a process by itself (`scripts/lint-heap.ts`).
+
 `check:changed` runs Prettier, ESLint, markdownlint and the structure check on the files that
 differ from `origin/main` (committed, staged, unstaged or untracked; deletions and renames count),
 runs `bun run trace` when a specification, a ruling, a test, the waiver register, the criteria
