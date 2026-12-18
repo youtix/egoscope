@@ -1,5 +1,7 @@
 // The device copies of drafts, in the browser's IndexedDB, which a reload, an app update,
 // an expired session and a network loss leave in place (IHM-42, CL-IHM-10).
+import { announceDraftsChange } from './changes';
+
 import type { DraftTarget, ImportDraftStatus } from './draft-target';
 import type { EpochMs } from '@/lib/time';
 
@@ -95,14 +97,16 @@ export async function listCopies(): Promise<DeviceCopy[]> {
   return copies.filter((copy) => isCopy(copy));
 }
 
-/** Keeps `copy` on the device, replacing the copy of its key (IHM-42). */
+/** Keeps `copy` on the device, replacing the copy of its key, and says so to every tab (IHM-42, IHM-03). */
 export async function putCopy(copy: DeviceCopy): Promise<void> {
   await withStore(COPIES, 'readwrite', (store) => store.put(copy));
+  announceDraftsChange();
 }
 
-/** Deletes the device copy under `key` (IHM-42, CL-DSN-22). */
+/** Deletes the device copy under `key`, and says so to every tab (IHM-42, CL-DSN-22, IHM-03). */
 export async function deleteCopy(key: string): Promise<void> {
   await withStore(COPIES, 'readwrite', (store) => store.delete(key));
+  announceDraftsChange();
 }
 
 /** What the device last received from the server, `undefined` before any contact (CL-DSN-22). */
@@ -123,9 +127,10 @@ export async function putContact(contact: DeviceContact): Promise<void> {
 
 /**
  * Erases this device's copies of every draft, and what it last received from the server,
- * at logout; the server copies stay (DSN-33, CL-IHM-10, CL-DSN-17).
+ * at logout, and says so to every tab; the server copies stay (DSN-33, CL-IHM-10, CL-DSN-17).
  */
 export async function clearDeviceDrafts(): Promise<void> {
   await withStore(COPIES, 'readwrite', (store) => store.clear());
   await withStore(CONTACT, 'readwrite', (store) => store.clear());
+  announceDraftsChange();
 }

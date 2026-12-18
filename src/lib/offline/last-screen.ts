@@ -73,7 +73,9 @@ function isOpeningTheApp(): boolean {
  * shown and its scroll position each time it leaves the foreground, and when it opens on
  * Home again, even after the phone closed it in the background, it shows that screen at
  * that position. A device that holds none, after installation or a logout, stays on Home,
- * and so does one whose last screen's object no longer exists (`LastScreenGone`).
+ * and so does one whose last screen's object no longer exists (`LastScreenGone`), or whose
+ * last restore never reached its screen, so that the link of the offline page leads Home
+ * (TRV-22).
  */
 export function useLastScreen(): void {
   const router = useRouter();
@@ -83,6 +85,10 @@ export function useLastScreen(): void {
   useEffect(() => {
     const last = keptLastScreen();
     if (last !== null && isOpeningTheApp()) {
+      // Taken out as the restore starts, and kept again as the app next leaves the
+      // foreground: a restore that never reaches its screen, such as one that ends on the
+      // offline page, leaves nothing to restore at the next opening, whose Home stays.
+      localStorage.removeItem(LAST_SCREEN_KEY);
       restoring.current = last;
       restored.path = last.path;
       if (last.path !== HOME) {

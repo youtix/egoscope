@@ -11,6 +11,8 @@ const ONLINE_ONLY_SCREEN = '/settings';
 const ICONS = ['/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
 const OFFLINE_PAGE_MESSAGE =
   'This screen has not been loaded on this device yet: connect to the internet to open it.';
+// The link of the offline page, its way out.
+const GO_TO_HOME = 'Go to Home';
 
 /**
  * Waits until the worker that the app-wide device pieces of the authenticated layout
@@ -93,10 +95,14 @@ test.describe('the installable app', () => {
       .toStrictEqual(['/offline-page', SCREEN]);
   });
 
-  test('[TRV-22] shows the offline page, not an error, when the owner opens a screen that no cache holds without connection', async ({
+  test('[TRV-22] shows the offline page and its link to Home, not an error, when the owner opens a screen that no cache holds without connection', async ({
     page,
   }) => {
-    await page.goto(HOME);
+    // Not on Home: Home refreshes as it opens once the server has answered (IHM-04), and a
+    // refresh that the network cut fails over to a browser navigation to Home, which would
+    // interrupt the opening of the screen below. The opening of Settings refreshes nothing.
+    await page.goto(ONLINE_ONLY_SCREEN);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Settings');
     await appWorker(page);
     await page.context().setOffline(true);
 
@@ -104,6 +110,7 @@ test.describe('the installable app', () => {
 
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Offline');
     await expect(page.getByText(OFFLINE_PAGE_MESSAGE)).toBeVisible();
+    await expect(page.getByRole('link', { name: GO_TO_HOME })).toHaveAttribute('href', HOME);
     await expect(page).toHaveTitle('Offline · Egoscope');
     await expect(page).toHaveURL(SCREEN);
   });
