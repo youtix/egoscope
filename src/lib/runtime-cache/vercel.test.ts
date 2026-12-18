@@ -68,7 +68,7 @@ describe('vercelRuntimeCache', () => {
     expect(cache.set).toHaveBeenCalledWith('tick:last', { lastAcceptedAt: 1 }, { ttl: 2_592_000 });
   });
 
-  it('[TRV-12] asks Vercel for the cache in the namespace of the application, apart from the other projects of the team', async () => {
+  it('[CL-TRV-25] asks Vercel for the cache in the namespace of the application, apart from the other projects of the team', async () => {
     useVercelCacheInMemory();
     vi.mocked(getCache).mockClear();
 
