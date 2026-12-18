@@ -42,6 +42,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The zone's name is the one the time module's `formatZoneName` gives the owner's zone: "\<city> time" (Paris time, New York time) or, for a zone without a city, a name such as "UTC-05:00 time"; the glossary gives the exact names.
   - A date without a time shows neither time nor zone ("Wed 18 Nov 2026"); durations and relative times ("in 3 h 20", "12 min ago") show no zone.
   - Telegram messages, which have no screen statement, name the zone after every clock time (CL-TEL-03).
+  - A date field is the browser's own, written in the device's format (`DateInput` of `@/lib/ui`), and the browser's own validation is off: the forms around it, `Form` and `FilterForm`, render with `noValidate`, and the server checks the date in the app's words.
 - **Why:** this names the zone everywhere, as ADR 0010 and TRV-24 require, while keeping the one-column phone layout of IHM-01 readable.
 - **Owner review:** no
 
@@ -58,6 +59,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** IHM-02, IHM-04, IHM-11, IHM-41, nominal scenario step 5, CA-IHM-01
 - **Problem:** IHM-02 starts the installed app on Home, while IHM-41 reopens the last displayed screen at the same position, even after the phone closed the app in the background.
 - **Ruling:** opening the app from its icon or its address shows the last screen displayed on that device, at its scroll position, whenever the device holds one (IHM-41); otherwise Home. A device holds none after installation and after logout (IHM-08); when the last screen's object no longer exists, Home opens. A link, from Telegram or elsewhere, opens its target instead, after login if needed (IHM-11). Home always shows the last known data first, then refreshes (IHM-04). CA-IHM-01, the first opening after installation, shows Home.
+  - As built: a restored last screen whose object is gone opens Home through `LastScreenGone` (`src/lib/offline/last-screen.ts`), which the page of a missing object renders (`src/app/(app)/not-found.tsx`) and which replaces the address with Home when `restored.path` is the current path, the screen that the app restored as it opened; reached by a link, that screen shows itself (CL-IHM-19).
 - **Why:** IHM-41 covers exactly the round trip to the research AI, and IHM-02 then gives the default.
 - **Owner review:** no
 
@@ -98,6 +100,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The server copy lives in a store left out of backups and exports (TRV-51, TRV-52) and out of every journal; the journal may record that a draft was saved or discarded, never its text.
   - Logging out of a device erases that device's copy only; the server copy stays retrievable from its request until the import is saved, the draft discarded or expired (CL-IHM-11). Before logout the app warns when the device holds a draft not yet sent to the server, which would be lost, and says that a draft already on the server stays retrievable.
   - Logging out of all devices erases every device copy and keeps the server copy the same way.
+  - As built: the device erases its data for a session that ended with `logged_out`, `password_changed`, `reset` or `restored`, never `expired`, which keeps the drafts for after the login (IHM-11): `OWNER_ENDINGS` of `src/lib/offline/server-contact.ts` holds those four, and `useRefreshOnReturn` (`refresh-on-return.ts`) calls `clearDeviceData` when `contact.endedByOwner`. The login page's erase step, `src/app/(auth)/log-in/erase/route.ts`, sends Clear-Site-Data and sets the marker cookie `ERASE_DEVICE_DATA_COOKIE` when `ended !== null && ended !== 'expired'`; a browser that ignores Clear-Site-Data is erased by the login page, which finds that cookie (`sent.has(ERASE_DEVICE_DATA_COOKIE)` in `log-in-screen.tsx`) and renders `EraseDeviceData`.
 - **Why:** the draft exists so that another device can resume it (H-IHM-08), and DSN-32 limits where it may live, not that it lives on the server.
 - **Owner review:** no
 
@@ -138,6 +141,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** IHM-57, IHM-59, DSN-33
 - **Problem:** IHM-57 refreshes the kept screens at each connection, and IHM-59 wants a withdrawn event to disappear at the next refresh, which a merge of old and new data would not guarantee.
 - **Ruling:** at every connection — opening the app online, the network's return — the app reloads every kept screen and replaces each copy whole; a copy whose object no longer exists, or that has left IHM-57's list, is deleted. Nothing is merged.
+  - As built:
+    - One copy per screen, at its own address; an address with a query is a view that only the network answers, and offline shows the page that says the screen is not kept: `isKeptScreen` (`src/app/sw-copies.ts`) keeps a screen only when `search === ''`, and `navigate` (`src/app/sw.ts`) answers any other screen without a network with the page of `crossCutting.offlinePageNotKept`.
+    - Only the opening of a kept screen uses its copy: the worker answers from it only when `request.mode === 'navigate' && request.method === 'GET' && isKeptScreen(request.url)`, so a form that a screen submits goes to the network untouched.
+    - Copies are reloaded three at a time at each connection: `inTurns` (`sw-copies.ts`), `COPY_RELOADS_AT_ONCE = 3`.
 - **Why:** replacing whole copies is the only way a withdrawal surely reaches every device at its next connection.
 - **Owner review:** no
 
@@ -161,7 +168,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 - **Affects:** edge case « Objet modifié ailleurs »
 - **Problem:** the app must notice a change made by another device or a scheduled task before saving, but no mechanism is given.
-- **Ruling:** every editable object carries a version that changes at each save; a screen that changes an object sends the version it showed. When the stored version differs, the change is refused, the screen shows the current version with a message saying it was changed elsewhere (another device or a scheduled task), and keeps the owner's input visible so that it can be applied again. This covers every owner action that changes data: edits, dismissals, corrections, exclusions, settings.
+- **Ruling:** every editable object carries a version that changes at each save; a screen that changes an object sends the version it showed. When the stored version differs, the change is refused, the screen shows the current version with a message saying it was changed elsewhere (another device or a scheduled task), and keeps the owner's input visible so that it can be applied again. This covers every owner action that changes data: edits, dismissals, corrections, exclusions, settings. CL-IHM-34 gives the order in which a save is judged, the stale version before any remark on the typed values.
 - **Why:** this is the edge case's behavior made checkable, without locking anything.
 - **Owner review:** no
 
@@ -309,6 +316,77 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Not in the code on `main`: SS-screen-profile-cases (issue #232) builds it.
 - **Why:** the screen shows what is stored, and the case sheet already holds each case's sources.
 - **Owner review:** yes — possible change: storing the count of valid cases at each verdict change, which needs a column and a change of the writer of `@/lib/sensitivity`, so that the history can show it.
+
+## CL-IHM-34 — The order in which a save is judged
+
+- **Affects:** edge case « Objet modifié ailleurs »; CL-IHM-18
+- **Problem:** a save can be stale and wrong at once, and CL-IHM-18 does not say which refusal the owner reads first: a remark on values typed against a version that changed elsewhere would answer a question about a sheet the screen did not show.
+- **Ruling:**
+  - An operation that takes an expected version judges, against the stored state, in this order: the object is gone, then its status, then its version, then the content, a save of the same value included. The first problem found is the one answered, so the "changed elsewhere" notice (CL-IHM-18) comes before any remark on the typed values.
+  - What the reader of a form refuses without reading the database (a form it cannot read, a value outside the fixed bounds of its key) is refused before the operation is called: that is no stale check.
+  - No screen writes a stale check of its own.
+  - As built: `validate` (`src/lib/taxonomy/validate.ts`) refuses a type that is gone (`before === undefined`), then one that is not proposed (`before.status !== 'proposed'`), and reads the content (`refusalOf`) only when `before.rowVersion === validation.expectedVersion`, leaving a stale version to `updateVersioned`, which refuses it as `changed_elsewhere` with the type as it now stands.
+  - Not in the code on `main`: F-followups-stale-first (issue #779), F-followups-taxonomy-2 (issue #780) and, for the Lot 2 operations, F-followups-stale-first-lot2, a task to come, align the other operations.
+- **Why:** the owner first learns that the object he edited is no longer the one he saw; a remark drawn from a version he did not see would have him correct values against the wrong sheet.
+- **Owner review:** yes — should a save judge the object's existence, status and version before the content, so that the "changed elsewhere" notice comes before any remark on the typed values? The other choice checks the typed values first.
+
+## CL-IHM-35 — How numbers are typed in the settings
+
+- **Affects:** IHM-13, TRV-38, TRV-40; CL-IHM-03, CL-TRV-16
+- **Problem:** CL-IHM-03 writes numbers with a decimal point and a comma between thousands, but says nothing of how the owner types one in a setting, where "1,000" could be read as one thousand or as one.
+- **Ruling:**
+  - A number takes a dot; a decimal setting also takes a comma, read as a dot.
+  - A whole number and a quota limit take the dot only, so "1,000" is refused and never read as 1.
+  - Not in the code on `main`: F-followups-params-2 (issue #781) builds it.
+- **Why:** a comma is a decimal separator on many phones' keypads, while in a whole number it can only be a thousands separator, which a misread would turn into a value a thousand times smaller.
+- **Owner review:** yes — should a whole number or a quota limit refuse a comma, so that "1,000" is refused rather than read? The other choice accepts a comma as a thousands separator.
+
+## CL-IHM-36 — A proposed supplement on Home
+
+- **Affects:** IHM-20, BKT-05, BKT-06; CL-IHM-31, CL-BKT-07, CL-BKT-26
+- **Problem:** IHM-20 lists the proposed supplements among what awaits the owner, without saying what their item on Home shows.
+- **Ruling:**
+  - The item carries the player, the kind of proposal (a type his coverage lacks, or an incomplete import), its type or types, for an incomplete import the first uncovered day of each type, and what accepting does (create the supplement, or update the request to do). A proposal that waits for the player's request to do is no item (CL-IHM-31).
+  - It shows neither the trigger of a type proposal (validated, reactivated or broadened) nor a period for it: the player's page shows the proposal where it is accepted.
+  - The item reads what `proposedSupplements` of `@/lib/backtests` gives, a `SupplementProposal` whose `offer.action` is `create` or `update` and which carries no trigger; one whose `offer.action` is `wait` stays off Home.
+  - Not in the code on `main`: UI-todo-requests (issue #217) builds it.
+- **Why:** Home says what to do and where; the detail of a proposal belongs to the player's page, where it is accepted.
+- **Owner review:** yes — should the item of a proposed supplement on Home leave out the trigger and the period of a type proposal? The other choice shows the trigger and the period on Home, which needs a small backtests task.
+
+## CL-IHM-37 — A pass in the journal screen
+
+- **Affects:** IHM-38, TRV-28, TRV-31; CL-TRV-07, CL-TRV-08
+- **Problem:** IHM-38 lists the passes of the scheduled tasks, but a pass writes one entry per run, and nothing says whether the screen shows each entry or groups them.
+- **Ruling:**
+  - A pass is the four run entries that share a pass identifier (`task_run_succeeded`, `task_run_failed`, `task_run_interrupted`, `task_run_source_late`), the pass of their run (`task_runs.pass_id`).
+  - A postponed run and a missed run stay lines of their own.
+  - A pass cut by the end of a page shows again as a pass on the next page.
+  - Not in the code on `main`: SX-journal-screen (issue #132) builds it.
+- **Why:** one line per pass shows what the application did at each wake-up, while a postponement and a miss are facts about an occurrence, not about a pass.
+- **Owner review:** yes — should the journal screen group the run entries of one pass into one line? The other choice shows each run entry as its own line.
+
+## CL-IHM-38 — Exporting the journal
+
+- **Affects:** IHM-38, TRV-49; CL-DSN-14
+- **Problem:** IHM-38 filters the journal by period and allows its export, without saying whether a period may stay open, how the journal pages or where its lines lead.
+- **Ruling:**
+  - The journal's period may have an open bound; the export keeps both days, and its control is unavailable, with its reason, until both are set.
+  - The journal pages by cursor, with a link to the newest entries and no page numbers.
+  - A line about an incident or a run leads to the status screen; one about an article or a message (Lot 2) has no link yet.
+  - Not in the code on `main`: SX-journal-screen (issue #132) builds it.
+- **Why:** an export names the days it covers, so a helper reads a closed period; a cursor keeps pages stable while new entries arrive.
+- **Owner review:** yes — should the export of the journal wait until both days of its period are set? The other choice exports an open period.
+
+## CL-IHM-39 — Offline is also a server that does not answer
+
+- **Affects:** IHM-04, IHM-08, IHM-57, IHM-58, TRV-57; CL-IHM-10, CL-IHM-15
+- **Problem:** IHM-57 shows the kept screens offline, but a phone on a network without internet access, or facing a server that is down, counts as online for its browser, and nothing says what the device then does.
+- **Ruling:** as built:
+  - A contact with `/api/health` that finds no server marks the device offline for every piece that reads the online status, and any answer clears the mark: `contactServer` (`src/lib/offline/server-contact.ts`) calls `recordReach(true)` when the request throws and `recordReach(false)` on any response, and `deviceMode` (`online-status.ts`) is online only when `navigator.onLine && !isServerUnreachable()`.
+  - While the mark is set, each move contacts the server again, and an answer refreshes the screen as a reconnection does (IHM-04, IHM-57): `useRefreshOnReturn` (`refresh-on-return.ts`) calls `refresh('reconnection')` at a change of path when `isServerUnreachable()`.
+  - A session still on the initial password gets a 401 with `ended: null`, and the device erases nothing: the route `src/app/api/health/route.ts` answers `unauthorized(null)` for `choose-password`, which `OWNER_ENDINGS` does not hold (CL-IHM-10).
+- **Why:** the owner sees the same offline screens whatever cut him off, and a session that nothing ended keeps the device's data.
+- **Owner review:** no
 
 ## Passed to the glossary
 
