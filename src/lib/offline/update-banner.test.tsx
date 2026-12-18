@@ -118,14 +118,18 @@ function draftServer() {
   };
 }
 
+/** The import screen of a pasted draft: the owner types on it, then leaves it. */
+type PastingScreen = Readonly<{ type: (text: string) => void; leave: () => void }>;
+
 /**
  * The owner pasting a text on the import screen, which the device sends at once, with the
- * hook of the import screen, `paste`; gives the change of the text that the owner types.
+ * hook of the import screen, `paste`; gives the change of the text that the owner types,
+ * and the owner leaving the screen.
  */
 async function pasteDraftBeingSent(
   server: DraftServer,
   paste: typeof usePasteDraft = usePasteDraft,
-): Promise<(text: string) => void> {
+): Promise<PastingScreen> {
   const view = renderHook(() => paste(IMPORT, server));
   await waitFor(() => {
     expect(view.result.current.ready).toBe(true);
@@ -136,10 +140,15 @@ async function pasteDraftBeingSent(
   await waitFor(async () => {
     expect(await hasUnsentDeviceDrafts()).toBe(true);
   });
-  return (text) => {
-    act(() => {
-      view.result.current.change(text);
-    });
+  return {
+    type: (text) => {
+      act(() => {
+        view.result.current.change(text);
+      });
+    },
+    leave: () => {
+      view.unmount();
+    },
   };
 }
 
@@ -281,7 +290,7 @@ describe('UpdateBanner', () => {
     const user = userEvent.setup();
     const waiting = new FakeWorker('installed');
     browserWorkers(new FakeRegistration(waiting));
-    const type = await pasteDraftBeingSent(draftServer().server);
+    const { type } = await pasteDraftBeingSent(draftServer().server);
     render(<UpdateBanner />);
     await user.click(await screen.findByRole('button', { name: RELOAD }));
     expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
@@ -363,13 +372,15 @@ describe('UpdateBanner', () => {
     const waiting = new FakeWorker('installed');
     browserWorkers(new FakeRegistration(waiting));
     const drafts = draftServer();
-    await pasteDraftBeingSent(drafts.server);
+    const pasting = await pasteDraftBeingSent(drafts.server);
     const view = render(<UpdateBanner />);
     await user.click(await screen.findByRole('button', { name: RELOAD }));
     expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
 
     view.unmount();
     await draftSaved(drafts.accept);
+    // The import screen too, whose own reload as the network returns would outlive the test.
+    pasting.leave();
     connection(true);
     await checkEnded();
 
@@ -430,7 +441,7 @@ describe('UpdateBanner', () => {
       vi.fn(async () => later(() => Response.json({ status: 'ok', version: builds.shift() }))),
     );
     const drafts = draftServer();
-    await pasteDraftBeingSent(drafts.server);
+    const pasting = await pasteDraftBeingSent(drafts.server);
     render(<UpdateBanner />);
     await act(async () => {
       await contactServer();
@@ -441,6 +452,9 @@ describe('UpdateBanner', () => {
     connection(false);
 
     await draftSaved(drafts.accept);
+    // The owner leaves the import screen, whose own reload as the network returns would
+    // outlive the test; only the banner watches the network then.
+    pasting.leave();
     await checkEnded();
 
     expect(reloaded).not.toHaveBeenCalled();
