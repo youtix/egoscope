@@ -263,6 +263,7 @@ describe(
           id: caseManualDecisions.id,
           caseId: caseManualDecisions.caseId,
           status: cases.status,
+          withoutDecision: cases.statusWithoutDecision,
           measuredGameId: cases.measuredGameId,
         })
         .from(caseManualDecisions)
@@ -319,11 +320,25 @@ describe(
         teamOneGameOn(db, '2024-10-31'),
         teamOneGameOn(db, '2024-11-09'),
       ]);
-      const reinstatedCase = { caseId: reverted?.caseId, status: 'measured' };
+      const reinstatedCase = {
+        caseId: reverted?.caseId,
+        status: 'measured',
+        withoutDecision: 'measured',
+      };
       expect(
-        decided.map(({ caseId, status, measuredGameId }) => ({ caseId, status, measuredGameId })),
+        decided.map(({ caseId, status, withoutDecision, measuredGameId }) => ({
+          caseId,
+          status,
+          withoutDecision,
+          measuredGameId,
+        })),
       ).toStrictEqual([
-        { caseId: exclusion?.caseId, status: 'excluded', measuredGameId: excludedGame.gameId },
+        {
+          caseId: exclusion?.caseId,
+          status: 'excluded',
+          withoutDecision: 'measured',
+          measuredGameId: excludedGame.gameId,
+        },
         { ...reinstatedCase, measuredGameId: reinstatedGame.gameId },
         { ...reinstatedCase, measuredGameId: reinstatedGame.gameId },
       ]);
