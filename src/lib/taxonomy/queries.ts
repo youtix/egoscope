@@ -414,6 +414,7 @@ async function latestTransitions(db: Reader): Promise<ReadonlyMap<string, EpochM
     })
     .from(eventTypeStatusChanges)
     .groupBy(eventTypeStatusChanges.eventTypeId);
+  // `max` of a group that has a row is never null: the test of null only satisfies the nullable type.
   return new Map(
     rows.flatMap(({ typeId, changedAt }) =>
       changedAt === null ? [] : [[typeId, instant(changedAt)]],

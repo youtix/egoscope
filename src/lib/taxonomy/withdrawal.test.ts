@@ -220,7 +220,7 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
             toStatus: 'withdrawn',
           },
         ],
-        journal: [{ messageKey: 'type_withdrawn' }],
+        journal: [{ messageKey: 'type_withdrawn', eventTypeId: TYPE }],
         sources: [],
         derivations: [],
         recalculations: [FULL_RECALCULATION],
@@ -362,7 +362,10 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
             toStatus: 'validated',
           },
         ],
-        journal: [{ messageKey: 'type_withdrawn' }, { messageKey: 'type_reactivated' }],
+        journal: [
+          { messageKey: 'type_withdrawn', eventTypeId: TYPE },
+          { messageKey: 'type_reactivated', eventTypeId: TYPE },
+        ],
         sources: [],
         derivations: [],
         recalculations: [FULL_RECALCULATION, FULL_RECALCULATION],
@@ -378,6 +381,9 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
       expect(reactivated.ok).toBe(true);
       expect(written.derivations).toMatchObject([
         { kind: 'full', playerId: null, eventTypeId: BIRTHDAY, cause: 'type_reactivated' },
+      ]);
+      expect(written.journal).toMatchObject([
+        { messageKey: 'type_reactivated', eventTypeId: BIRTHDAY },
       ]);
     });
 
@@ -445,6 +451,24 @@ describe('withdrawing and reactivating a type', { timeout: DATABASE_TEST_TIMEOUT
       const reactivated = await reactivate();
 
       expect(reactivated).toMatchObject({ ok: true, value: { version: { versionNumber: 2 } } });
+    });
+
+    it('[TAX-32] [CL-TAX-11] gives back the version of its own type, whatever other types hold', async () => {
+      const OTHER = 'other-type';
+      const OTHER_VERSION = 4;
+      await insertEventType(db, { id: OTHER, currentVersionNumber: OTHER_VERSION });
+      await put('withdrawn');
+      const [own] = await db
+        .select()
+        .from(typeSheetVersions)
+        .where(eq(typeSheetVersions.eventTypeId, TYPE));
+
+      const reactivated = await reactivate();
+
+      expect(reactivated).toMatchObject({
+        ok: true,
+        value: { version: { id: own?.id, versionNumber: 1 } },
+      });
     });
 
     it('[TAX-32] treats a withdrawn type without a version as a bug, never as a refusal', async () => {
