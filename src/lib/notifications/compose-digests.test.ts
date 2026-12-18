@@ -139,10 +139,12 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     zone = await getParam(db, 'display.timeZone');
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[TEL-20] [TEL-19] [CL-TEL-11] writes one line and one link per grouped message, proposals before incidents, under the quiet-hours title', async () => {
+  it('[TEL-20] [TEL-19] [CL-TEL-11] writes one line and one link per message grouped into it, never one of another digest, proposals before incidents, under the quiet-hours title', async () => {
     const quiet = await digest('quiet_hours_digest');
     const reminder = await exportReminder(quiet.id);
     const { typeId } = await proposal(quiet.id);
+    const otherDigest = await digest('quiet_hours_digest');
+    await proposal(otherDigest.id);
     const expected: DigestData = {
       kind: 'quiet_hours_digest',
       title: { kind: 'quiet_hours', from: '23:00', to: '08:00' },
@@ -254,7 +256,7 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     );
   });
 
-  it('[CL-TEL-12] covers every failed message but the test message, a failed digest through the messages it grouped, over the period from the earliest failure', async () => {
+  it('[CL-TEL-12] covers every failed message but the test message, a failed digest through the messages it grouped, a digest within it too, over the period from the earliest failure', async () => {
     const catchUp = await digest('catch_up');
     const failed = await proposal(null, SECOND_FAILURE);
     const failedDigest = await insertNotificationMessage(db, {
@@ -265,7 +267,10 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
         lastFailureAt: new Date(FIRST_FAILURE),
       },
     });
-    const inside = await proposal(failedDigest.id);
+    const nested = await insertNotificationMessage(db, {
+      overrides: { kind: 'pass_digest', status: 'grouped', groupedIntoMessageId: failedDigest.id },
+    });
+    const inside = await proposal(nested.id);
     await insertNotificationMessage(db, {
       overrides: {
         kind: 'test_message',

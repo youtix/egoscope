@@ -95,11 +95,11 @@ describe('the composition of a message', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   });
 
   it('[TEL-22] [CL-TEL-07] writes the daily cap with the count of its day, not of another, and the start of the next owner day', async () => {
+    await insertNotificationDailyCount(db, { capDay: NEXT_DAY, overrides: { sentCount: 1 } });
     await insertNotificationDailyCount(db, {
       capDay: toIsoDate(CAP_DAY),
       overrides: { sentCount: SENT_TODAY },
     });
-    await insertNotificationDailyCount(db, { capDay: NEXT_DAY, overrides: { sentCount: 1 } });
     const message = await insertNotificationMessage(db, {
       overrides: { kind: 'daily_cap_reached', capDay: CAP_DAY },
     });
