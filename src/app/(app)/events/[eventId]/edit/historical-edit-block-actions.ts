@@ -36,6 +36,7 @@ import type {
   TypedSource,
 } from '@/lib/imports';
 import type { Result } from '@/lib/result';
+import type { Route } from 'next';
 
 // The context indications, which every correction form posts (DSN-07, CL-IHM-21).
 const CONTEXT = z.object({
@@ -145,7 +146,8 @@ function postedCorrection(
  */
 function refusedSession(refusal: ReadyError | SessionRefusal): never {
   if (refusal.kind === 'log-in' || refusal.kind === 'choose-password') {
-    redirect(refusal.redirect);
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- auth writes the target, a login or choose-password address with its query, as a string, which typed routes cannot check, as guardScreen does
+    redirect(refusal.redirect as Route);
   }
   throw new Error(`The server cannot check sessions: ${refusal.kind}.`);
 }

@@ -32,7 +32,10 @@ const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
 
 /** The page of the segment `eventId`. */
 async function pageOf(eventId: string) {
-  return CorrectEventPage({ params: Promise.resolve({ eventId }) });
+  return CorrectEventPage({
+    params: Promise.resolve({ eventId }),
+    searchParams: Promise.resolve({}),
+  });
 }
 
 /** A database of the test's own, which the server reads, behind an open session. */
