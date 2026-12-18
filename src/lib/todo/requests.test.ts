@@ -60,6 +60,17 @@ async function nextGameOf(db: Database, ref: string) {
   return game;
 }
 
+/** The number of statements that one read of the section sends. */
+async function statementsOfRead(db: Database): Promise<number> {
+  const statements: string[] = [];
+  const logQuery = (query: string) => {
+    statements.push(query);
+  };
+  Object.assign(db._.session, { logger: { logQuery } });
+  await requestItems(db, 1);
+  return statements.length;
+}
+
 describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
@@ -328,5 +339,29 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
     expect(inLot1.map((item) => item.id)).toStrictEqual([request.id]);
     expect(reaction).toHaveBeenCalledExactlyOnceWith(db);
     expect(inLot2.map((item) => item.id)).toStrictEqual([request.id, 0]);
+  });
+
+  it('[IHM-20] reads neither the parameter nor the prompts while no request waits, then sends statements in proportion to the requests', async () => {
+    const counts: number[] = [];
+    let nextIndex = 1;
+    async function addRequests(upTo: number) {
+      for (; nextIndex <= upTo; nextIndex += 1) {
+        const player = await insertPlayer(db, {
+          overrides: {
+            id: `0f6c2a4e-8b1d-4c3f-9a7e-${String(nextIndex).padStart(12, '0')}`,
+            displayName: `Invented player ${String(nextIndex)}`,
+          },
+        });
+        await insertRequest(db, { playerId: player.id });
+      }
+    }
+
+    counts.push(await statementsOfRead(db));
+    for (const total of [1, 3, 30]) {
+      await addRequests(total);
+      counts.push(await statementsOfRead(db));
+    }
+
+    expect(counts).toStrictEqual([0, 0, 0, 0]);
   });
 });
