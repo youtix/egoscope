@@ -16,7 +16,7 @@ import { label, sentence, valueLabel } from '@/lib/wording';
 import { factState, hasStarted, instant, messageGameOf, playerOf, present } from './compose-reads';
 
 import type { ComposeContext, ComposeOutcome, FactRow, Reader } from './compose-reads';
-import type { TrackedGameResultData } from './templates/data';
+import type { NewTypeProposalData, TrackedGameResultData } from './templates/data';
 import type { TrackedCase } from '@/lib/tracking';
 
 // What a message reads of the content of a transmitted result (tracking-and-validation.md §5.1).
@@ -161,6 +161,21 @@ const keptText = (text: string): string | null =>
   text === sentence('notifications.textNotKept') ? null : text;
 
 /**
+ * The name and definition a proposal message writes: as stored unless the detection did not
+ * keep them, and for a type with the intimate-subject mark "sensitive event" and no
+ * definition, the type being read in the app only (DSN-35).
+ */
+function proposedTexts(
+  texts: Readonly<{ name: string; definition: string | null; isIntimateSubject: boolean }>,
+): Pick<NewTypeProposalData, 'name' | 'definition'> {
+  if (texts.isIntimateSubject) {
+    return { name: sentence('notifications.sensitiveEvent'), definition: null };
+  }
+  const { name, definition } = texts;
+  return { name: keptText(name), definition: definition === null ? null : keptText(definition) };
+}
+
+/**
  * A type that the detection proposes (TEL-14, CL-TEL-10, DET-16): its name and definition as
  * stored, unless they were not kept, the number of articles behind it and the instant of the
  * proposal. The fact holds while the type is still proposed, neither validated nor rejected.
@@ -176,10 +191,11 @@ export async function composeProposal(
       definition: eventTypes.definition,
       status: eventTypes.status,
       createdAt: eventTypes.createdAt,
+      isIntimateSubject: eventTypes.isIntimateSubject,
     })
     .from(eventTypes)
     .where(eq(eventTypes.id, typeId));
-  const { name, definition, status, createdAt } = present(type, 'event type');
+  const { status, createdAt, ...texts } = present(type, 'event type');
   const [occurrences] = await context.db
     .select({ articles: count() })
     .from(typeOccurrences)
@@ -188,8 +204,7 @@ export async function composeProposal(
   return ok({
     data: {
       kind: 'new_type_proposal',
-      name: keptText(name),
-      definition: definition === null ? null : keptText(definition),
+      ...proposedTexts(texts),
       articleCount: present(occurrences, 'article count').articles,
       proposedAt: instant(createdAt),
       typeUrl,

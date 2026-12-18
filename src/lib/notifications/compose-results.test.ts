@@ -169,13 +169,19 @@ async function measuredData(
 /** A type proposed by the detection, with `articles` articles behind it, and its message. */
 async function proposalMessage(
   db: Database,
-  proposal: Readonly<{ name: string; definition: string | null; articles: number }>,
+  proposal: Readonly<{
+    name: string;
+    definition: string | null;
+    articles: number;
+    isIntimateSubject?: boolean;
+  }>,
 ) {
-  const { name, definition, articles } = proposal;
+  const { name, definition, articles, isIntimateSubject = false } = proposal;
   const type = await insertEventType(db, {
     id: PROPOSED,
     name,
     definition,
+    isIntimateSubject,
     status: 'proposed',
     createdAt: new Date(NOW),
   });
@@ -333,6 +339,22 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
 
       expect(composed.ok && composed.value.text).toBe(
         renderMessage({ ...PROPOSAL, name: null, definition: null, articleCount: 1 }, zone),
+      );
+    });
+
+    it('[DSN-35] [TEL-14] names a proposed type with the intimate-subject mark "sensitive event", without its name or definition', async () => {
+      const message = await proposalMessage(db, {
+        name: 'Tunnel talk',
+        definition: 'Words exchanged in the tunnel before a game.',
+        articles: 3,
+        isIntimateSubject: true,
+      });
+      const sensitive = sentence('notifications.sensitiveEvent');
+
+      const composed = await composeNow(db, message.id);
+
+      expect(composed.ok && composed.value.text).toBe(
+        renderMessage({ ...PROPOSAL, name: sensitive, definition: null }, zone),
       );
     });
 
