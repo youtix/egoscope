@@ -7,8 +7,15 @@ export { todoCount, todoList, SECTIONS_IN_ORDER } from './todo-list';
 export type { TodoItem, TodoList, TodoObjectRef, TodoSection, TodoSectionId } from './todo-list';
 
 // requests.ts: the requests to do (BKT-17, BKT-18)
+export type { RequestItemDeadline, RequestRef, RequestTodoItem } from './requests';
 
 // supplements.ts: the proposed supplementary requests (BKT-05, BKT-06, TAX-20, TAX-24)
+export type {
+  ImportSupplementTodoItem,
+  SupplementOfferItem,
+  SupplementTodoItem,
+  TypeSupplementTodoItem,
+} from './supplements';
 
 // incidents.ts: the open incidents and the hidden count (TRV-45)
 export type { IncidentRef, IncidentTodoItem } from './incidents';
