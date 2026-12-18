@@ -118,9 +118,10 @@ async function followCorrection(
  * Corrects event `eventId` in the caller's transaction `tx`, if its version is still the
  * one the screen showed (CL-IHM-18). It judges, in this order, an event gone (CL-IHM-19), a
  * detected event, a stale version, then the fields and the import's checks, so that a stale
- * correction is refused as changed elsewhere whatever it sends (CL-IHM-18). A historical event takes a validated type, a public
- * date and time, a description, sources (at least one), its context, its research
- * confidence and its unverified note. The import's checks of IMP-11 to IMP-14 run against
+ * correction is refused as changed elsewhere whatever it sends (CL-IHM-18), the fields that
+ * a calendar-derived event may not change included. A historical event takes a validated
+ * type, a public date and time, a description, sources (at least one), its context, its
+ * research confidence and its unverified note. The import's checks of IMP-11 to IMP-14 run against
  * the player's NBA career up to the day of the correction, read causally by the
  * coordinator decision of 2 December on IMP-32: a correction that itself makes the import
  * refuse or ignore the event, or drop one of its sources, is refused with the import's

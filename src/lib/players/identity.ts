@@ -257,9 +257,9 @@ function newNames(before: PlayerDetail, names: readonly string[]): readonly stri
  * named; his day and month of birth, never a year, entered, corrected or removed by the
  * owner, 29 February accepted and an impossible day refused. It judges the player gone first
  * (CL-IHM-19), then a version older than the screen's, then the fields, so that a stale save
- * is refused as changed elsewhere whatever its fields hold (CL-IHM-18). Journals the identity change, and the birthday
- * entered, changed or removed without its value (CL-DSN-21). A team change is not his:
- * the edit action calls `enterTeamChange` after it.
+ * is refused as changed elsewhere whatever its fields hold (CL-IHM-18). Journals the
+ * identity change, and the birthday entered, changed or removed without its value
+ * (CL-DSN-21). A team change is not his: the edit action calls `enterTeamChange` after it.
  */
 export async function updateIdentity(
   tx: Transaction,

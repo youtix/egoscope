@@ -168,8 +168,8 @@ export async function pause(
  * career" and "left the NBA" among them, and a journal entry. Every row of his stays:
  * identity, events, cases, profiles and past requests. Refused, in this order, for a player
  * gone (CL-IHM-19), from withdrawn, or when the screen showed an older version (CL-IHM-18).
- * The withdraw action cancels his requests to
- * do itself (BKT-14), since backtests sits above players.
+ * The withdraw action cancels his requests to do itself (BKT-14), since backtests sits
+ * above players.
  */
 export async function withdraw(
   tx: Transaction,

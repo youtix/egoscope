@@ -526,5 +526,17 @@ describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       );
       await expectUnchanged(calendar);
     });
+
+    it('[CL-IHM-18] [IMP-32] [CL-IHM-21] judges the version of a calendar-derived event before the fields it may not change', async () => {
+      const stale = { ...calendar, rowVersion: calendar.rowVersion + 1 };
+
+      await expect(
+        correct(stale, { playerId, description: 'Another description.', gameStakes: 'high' }),
+      ).resolves.toStrictEqual({
+        ok: false,
+        error: { kind: 'changed_elsewhere', current: calendar },
+      });
+      await expectUnchanged(calendar);
+    });
   });
 });
