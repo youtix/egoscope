@@ -46,7 +46,7 @@ type Refusal =
 // The target that the page bound to the form: an `events` identifier and a row version.
 const TARGET = z.object({
   eventId: z.number().int().positive(),
-  expectedVersion: z.number().int().nonnegative(),
+  expectedVersion: z.number().int(),
 });
 // A field left empty, or absent as an unchosen reason is, reads as an empty text.
 const FIELDS = z.object({ reason: z.string().catch(''), detail: z.string().catch('') });
@@ -55,6 +55,7 @@ const FIELDS = z.object({ reason: z.string().catch(''), detail: z.string().catch
 type Breach = Extract<DeletionRefusal, { kind: 'invalid_detail' }>['breaches'][number];
 
 const NO_LONGER_EXISTS: Refusal = { kind: 'no_longer_exists' };
+const NOT_HISTORICAL: Refusal = { kind: 'not_historical' };
 const UNAVAILABLE: Refusal = { kind: 'unavailable' };
 
 /** What a refusal of the precision says, one sentence per broken rule (DSN-20, DSN-21). */
@@ -117,8 +118,9 @@ function currentOf(event: HistoricalEvent): CurrentEvent {
 
 /**
  * The refusal of a deletion as the form shows it: a stale version comes with the event read
- * again once the transaction is over, since the row it carries holds no sources, or as an
- * event that no longer exists when it went meanwhile.
+ * again once the transaction is over, since the row it carries holds no sources; an event
+ * that went meanwhile no longer exists, and one of another origin, which `deleteHistorical`
+ * judges after the version, is not historical.
  */
 async function shownRefusal(
   db: Database,
@@ -128,9 +130,10 @@ async function shownRefusal(
     return err(refusal);
   }
   const event = await getEvent(db, refusal.current.id);
-  return err(
-    event?.origin === 'historical' ? changedElsewhere(currentOf(event)) : NO_LONGER_EXISTS,
-  );
+  if (event === null) {
+    return err(NO_LONGER_EXISTS);
+  }
+  return err(event.origin === 'historical' ? changedElsewhere(currentOf(event)) : NOT_HISTORICAL);
 }
 
 /**

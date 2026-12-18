@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useMemo } from 'react';
+import { useActionState, useMemo, useRef } from 'react';
 
 import { useOnlineStatus } from '@/lib/offline';
 import {
@@ -84,19 +84,16 @@ export function HistoricalDeletion({
   version,
   reasons,
 }: HistoricalDeletionProps): ReactNode {
-  const [state, dispatch] = useActionState(
-    async (previous: DeletionState, formData: FormData) =>
-      action(
-        {
-          eventId,
-          expectedVersion:
-            previous.status === 'changed_elsewhere' ? previous.current.version : version,
-        },
-        previous,
-        formData,
-      ),
-    IDLE,
-  );
+  // The version that the last "changed elsewhere" notice showed, kept for every later attempt.
+  const shownVersionRef = useRef<number | null>(null);
+  const [state, dispatch] = useActionState(async (previous: DeletionState, formData: FormData) => {
+    if (previous.status === 'changed_elsewhere') {
+      shownVersionRef.current = previous.current.version;
+    }
+    // A row's version only grows: the newer of the page's and the notice's is the one shown.
+    const expectedVersion = Math.max(version, shownVersionRef.current ?? version);
+    return action({ eventId, expectedVersion }, previous, formData);
+  }, IDLE);
   const errors = useMemo(() => fieldErrorsOf(state), [state]);
   const isOffline = useOnlineStatus() === 'offline';
   return (

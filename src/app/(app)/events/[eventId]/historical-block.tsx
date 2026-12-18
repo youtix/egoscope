@@ -61,12 +61,8 @@ export async function HistoricalBlock({
     return null;
   }
   const { db } = database;
-  const trace = await eventTrace(db, id);
-  if (trace === null) {
-    return null;
-  }
-  const event = await getEvent(db, id);
-  if (event?.origin !== 'historical') {
+  const [event, trace] = await Promise.all([getEvent(db, id), eventTrace(db, id)]);
+  if (trace === null || event?.origin !== 'historical') {
     return null;
   }
   const facts = historicalFacts({ event, trace, type: await namedType(db, event) });
