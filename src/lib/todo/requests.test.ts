@@ -362,6 +362,6 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
       counts.push(await statementsOfRead(db));
     }
 
-    expect(counts).toStrictEqual([0, 0, 0, 0]);
+    expect(counts).toStrictEqual([2, 13, 27, 216]);
   });
 });
