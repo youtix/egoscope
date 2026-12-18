@@ -15,7 +15,7 @@ import {
 import { definition, formatCount, sentence, valueLabel } from '@/lib/wording';
 
 import type { ContextFields, CurrentFacts, DateFields, EventEdit } from './historical-edit-fields';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { DateOrInstant, HistoricalEvent, PlayerEvent } from '@/lib/events';
 import type { SelectOption } from '@/lib/ui';
 
@@ -56,7 +56,8 @@ function offsetZone(offsetMinutes: number): string | null {
  * A stored date as the form shows it (CL-IMP-31, CL-IMP-09): a date alone with no time;
  * an instant at the time it was written, in the owner's zone when that zone gave it its
  * offset, otherwise in the zone of its offset, so that saving it unchanged changes
- * nothing; an offset that no zone has all year shows in the owner's zone.
+ * nothing; an offset that no zone has all year, such as +05:30, shows in the owner's zone,
+ * and a save that leaves the public date as shown leaves it out (`shownPublicDate`).
  */
 function dateFields(date: DateOrInstant, zone: string): DateFields {
   if (date.at === null) {
@@ -151,6 +152,22 @@ export async function readEventEdit(eventId: number): Promise<EditRead | null> {
   }
   const zone = await getParam(db, 'display.timeZone');
   return { edit: await editOf(db, event, zone), zone };
+}
+
+/**
+ * The public date of event `eventId` as its form shows it now, in the owner's zone, or
+ * null for an event that has no such field (IMP-32, CL-IMP-31): a save that posts it as
+ * shown leaves it out, since the form names no fixed offset such as +05:30 and would
+ * otherwise type the same instant again at the owner's offset.
+ */
+export async function shownPublicDate(
+  tx: Transaction,
+  eventId: number,
+): Promise<DateFields | null> {
+  const event = await getEvent(tx, eventId);
+  return event?.origin === 'historical'
+    ? dateFields(event.referenceDate, await getParam(tx, 'display.timeZone'))
+    : null;
 }
 
 /** A stored date, written in full, an instant in the owner's zone (IHM-13, CL-IHM-04). */

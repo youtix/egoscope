@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { redirect } from 'next/navigation';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, parameterOverrides } from '@/lib/db';
 import { guardScreen } from '@/lib/navigation';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -54,8 +54,11 @@ async function signedIn(): Promise<Database> {
 }
 
 describe('CorrectEventPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[IMP-32] [CL-IHM-04] guards its own path, states the zone in use and shows the correction of a historical event', async () => {
+  it('[IMP-32] [CL-IHM-04] guards its own path, states the owner’s zone and shows the correction of a historical event', async () => {
     const db = await signedIn();
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
     const { id: playerId } = await insertPlayer(db);
     const imported = await insertImport(db, { request: await insertRequest(db, { playerId }) });
     const event = await insertHistoricalEvent(db, { playerId, originImportId: imported.id });
@@ -64,7 +67,7 @@ describe('CorrectEventPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(guardScreen).toHaveBeenCalledExactlyOnceWith(`/events/${String(event.id)}/edit`);
     expect(screen.getByRole('heading', { level: 1, name: 'Correct an event' })).toBeVisible();
-    expect(screen.getByText('Times in Paris time')).toBeVisible();
+    expect(screen.getByText('Times in New York time')).toBeVisible();
     expect(screen.getByLabelText('Description')).toHaveValue(event.description);
     expect(screen.getByRole('button', { name: 'Save the correction' })).toBeVisible();
   });
@@ -88,12 +91,15 @@ describe('CorrectEventPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
-  it('[CL-IHM-19] shows the generic page for an event that does not exist', async () => {
-    await signedIn();
+  it.each(['999', '2147483647'])(
+    '[CL-IHM-19] shows the generic page for an event %s that does not exist, a valid identifier',
+    async (segment) => {
+      await signedIn();
 
-    await expect(pageOf('999')).rejects.toMatchObject({ digest: NOT_FOUND });
-    expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/events/999/edit');
-  });
+      await expect(pageOf(segment)).rejects.toMatchObject({ digest: NOT_FOUND });
+      expect(guardScreen).toHaveBeenCalledExactlyOnceWith(`/events/${segment}/edit`);
+    },
+  );
 
   it('stops at the redirect of the guard, before it reads anything', async () => {
     // The real guard is async: its redirect rejects the promise it returns.

@@ -50,6 +50,18 @@ async function historical(db: Database, overrides: EventFactoryOptions['override
   return insertHistoricalEvent(db, { playerId, originImportId: imported.id, overrides });
 }
 
+/** A historical event of an owner in New York, written there on 20 November 2024 at 15:30. */
+async function writtenInNewYork(db: Database) {
+  await db
+    .insert(parameterOverrides)
+    .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+  return historical(db, {
+    referenceAt: new Date(PARIS_EVENING),
+    referenceOffsetMinutes: NEW_YORK_OFFSET,
+    referenceDatePrecision: 'exact',
+  });
+}
+
 /** The form's public date of a historical event whose reference instant was written with `offsetMinutes`. */
 async function publicDateOf(offsetMinutes: number) {
   const db = await servedDatabase();
@@ -230,6 +242,19 @@ describe('readEventEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it('[CL-IMP-31] [CL-IHM-04] shows a timed date in the owner’s own zone when that zone gave it its offset', async () => {
+    const db = await servedDatabase();
+    const event = await writtenInNewYork(db);
+
+    const read = await readEventEdit(event.id);
+
+    expect(read?.edit.origin === 'historical' && read.edit.publicDate).toStrictEqual({
+      on: '2024-11-20',
+      time: '15:30',
+      zone: '',
+    });
+  });
+
   it('fails, for the error screen to show, on a server without a database', async () => {
     getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
@@ -285,6 +310,18 @@ describe('currentVersion', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ['Unverified note', 'None'],
       ],
     });
+  });
+
+  it('[CL-IHM-18] [CL-IHM-04] writes a timed date in the owner’s own zone', async () => {
+    const db = await servedDatabase();
+    const event = await writtenInNewYork(db);
+
+    const current = await currentVersion(db, event.id);
+
+    expect(current?.facts[1]).toStrictEqual([
+      'Public date',
+      'Wednesday 20 November 2024, 15:30 New York time',
+    ]);
   });
 
   it('[CL-IHM-18] writes the unverified note of a historical event when it has one', async () => {

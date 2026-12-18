@@ -96,7 +96,7 @@ function DateGroup({
         label={sentence('imports.correctionTime')}
         hint={sentence('imports.correctionTimeHint')}
       >
-        <TextInput defaultValue={value.time} autoComplete="off" inputMode="numeric" />
+        <TextInput defaultValue={value.time} autoComplete="off" />
       </FormField>
       <FormField
         name={names.zone}

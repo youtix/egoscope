@@ -16,6 +16,7 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
 const ADDED_LINK = 'https://daily.example.org/storm';
+const THIRD_LINK = 'https://weekly.example.net/storm';
 const DESCRIPTION = 'A media storm after a heated post-game interview.';
 const TOO_MANY_SOURCES =
   'This change is refused: an event keeps at most 5 sources. Remove one, then save again.';
@@ -144,6 +145,14 @@ describe('HistoricalEditBlock', () => {
     );
   });
 
+  it('[CL-IMP-31] opens on a phone a keyboard that has the colon of a time, not a digits-only pad', () => {
+    render(<HistoricalEditBlock edit={HISTORICAL} action={vi.fn<Action>()} />);
+
+    for (const scope of [group('Public date'), group('Published', group('Source 1'))]) {
+      expect(within(scope).getByLabelText('Time')).not.toHaveAttribute('inputmode');
+    }
+  });
+
   it('[IMP-32] keeps one source at least, and says so', async () => {
     render(<HistoricalEditBlock edit={HISTORICAL} action={vi.fn<Action>()} />);
 
@@ -176,6 +185,23 @@ describe('HistoricalEditBlock', () => {
       'sources.1.date': '2024-11-21',
     });
     expect(posted(action)).not.toHaveProperty(['sources.0.url']);
+  });
+
+  it('[IMP-32] posts each added source under fields of its own, none lost', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>().mockResolvedValue({ status: 'idle', version: 3 });
+    render(<HistoricalEditBlock edit={HISTORICAL} action={action} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add a source' }));
+    await user.click(screen.getByRole('button', { name: 'Add a source' }));
+    await user.type(within(group('Source 2')).getByLabelText('Link'), ADDED_LINK);
+    await user.type(within(group('Source 3')).getByLabelText('Link'), THIRD_LINK);
+    await user.click(screen.getByRole('button', { name: 'Save the correction' }));
+
+    const formData = action.mock.calls[0]?.[1];
+    expect(formData?.getAll('sources.0.url')).toStrictEqual([STORED_LINK]);
+    expect(formData?.getAll('sources.1.url')).toStrictEqual([ADDED_LINK]);
+    expect(formData?.getAll('sources.2.url')).toStrictEqual([THIRD_LINK]);
   });
 
   it('[IMP-32] [CL-IMP-37] shows a refused save in its summary and beside each field', async () => {

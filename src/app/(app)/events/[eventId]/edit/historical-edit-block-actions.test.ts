@@ -1,7 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { ZodError } from 'zod';
 
-import { createTestDatabase, eventCorrections, events, eventSources } from '@/lib/db';
+import {
+  createTestDatabase,
+  eventCorrections,
+  events,
+  eventSources,
+  parameterOverrides,
+} from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarCase,
@@ -36,6 +43,9 @@ const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
 const LATER = toEpochMs(AT + 3_600_000);
 const PLAN = { computedAt: AT, entries: [{ task: 'purge', dueAt: LATER }], probes: [] } as const;
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
+const SECOND_LINK = 'https://daily.example.org/2024/11/20/storm';
+// The offset of India, +05:30, which no zone of the database has all year.
+const INDIA_OFFSET = 330;
 const SESSION = {
   ok: true,
   value: { id: 4, device: 'Phone', openedAt: AT, passwordStatus: 'chosen' },
@@ -130,6 +140,26 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   /** Saves `formData` on `event`, with the state `previous`. */
   async function save(event: Pick<EventRow, 'id'>, previous: EditState, formData: FormData) {
     return loaded.actions.correctEventAction(event.id, previous, formData);
+  }
+
+  /**
+   * The historical event, its reference instant 2024-11-20 15:00 UTC written at +05:30,
+   * which the form shows in the owner's zone: at 16:00 in Paris, at 10:00 in New York.
+   */
+  async function writtenAtIndiaOffset(): Promise<EventRow> {
+    await db
+      .update(events)
+      .set({
+        referenceAt: new Date(Date.UTC(2024, 10, 20, 15)),
+        referenceOffsetMinutes: INDIA_OFFSET,
+        referenceDatePrecision: 'exact',
+      })
+      .where(eq(events.id, historical.id));
+    const row = await stored(historical.id);
+    if (row === undefined) {
+      throw new Error('The historical event is gone.');
+    }
+    return row;
   }
 
   beforeEach(async () => {
@@ -247,6 +277,53 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
+    it('[CL-IMP-31] [CL-IHM-04] reads a time typed without a zone in the owner’s own zone', async () => {
+      await db
+        .insert(parameterOverrides)
+        .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+
+      await expect(
+        save(historical, opened(historical), historicalForm(historical, { publicTime: '14:30' })),
+      ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+
+      await expect(stored(historical.id)).resolves.toMatchObject({
+        referenceDateOn: '2024-11-20',
+        referenceAt: new Date(Date.UTC(2024, 10, 20, 19, 30)),
+        referenceOffsetMinutes: -300,
+      });
+    });
+
+    it('[IMP-32] [CL-IMP-31] [CL-IHM-04] changes nothing when a date written at +05:30 is saved as the form shows it in the owner’s zone', async () => {
+      await db
+        .insert(parameterOverrides)
+        .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+      const written = await writtenAtIndiaOffset();
+
+      await expect(
+        save(written, opened(written), historicalForm(written, { publicTime: '10:00' })),
+      ).rejects.toMatchObject(redirectTo(`/events/${String(written.id)}`));
+
+      await expect(stored(written.id)).resolves.toStrictEqual(written);
+      await expect(db.select().from(eventCorrections)).resolves.toStrictEqual([]);
+    });
+
+    it('[CL-IMP-31] saves a date written at +05:30 whose zone alone the owner changes', async () => {
+      const written = await writtenAtIndiaOffset();
+
+      await expect(
+        save(
+          written,
+          opened(written),
+          historicalForm(written, { publicTime: '16:00', publicZone: 'UTC' }),
+        ),
+      ).rejects.toMatchObject(redirectTo(`/events/${String(written.id)}`));
+
+      await expect(stored(written.id)).resolves.toMatchObject({
+        referenceAt: new Date(Date.UTC(2024, 10, 20, 16)),
+        referenceOffsetMinutes: 0,
+      });
+    });
+
     it('[IMP-32] [CL-IMP-17] saves every corrected field, a new source among them', async () => {
       const added = 'https://daily.example.org/storm';
       const formData = historicalForm(historical, {
@@ -323,6 +400,34 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(state.status === 'failed' && Object.keys(state.fieldErrors)).toStrictEqual([
         'sources.5.date',
       ]);
+    });
+
+    it('[IMP-14] [IMP-32] shows a source added without its publication date beside that date', async () => {
+      const formData = historicalForm(historical);
+      appendSource(formData, 9, { url: SECOND_LINK, outlet: 'Daily', title: 'Storm', date: '' });
+
+      await expect(save(historical, opened(historical), formData)).resolves.toStrictEqual({
+        status: 'failed',
+        message: FIELDS_REFUSED,
+        fieldErrors: {
+          'sources.9.date': [
+            'This change is refused: the publication date is malformed or does not exist. Correct or remove source 2, then save again.',
+          ],
+        },
+        version: historical.rowVersion,
+      });
+      await expect(stored(historical.id)).resolves.toStrictEqual(historical);
+    });
+
+    it.each([
+      ['injuryReturn', 'maybe'],
+      ['gameStakes', 'decisive'],
+      ['researchConfidence', 'certain'],
+    ])('[IMP-32] refuses a forged %s of %s before it reads the event', async (field, value) => {
+      await expect(
+        save(historical, opened(historical), historicalForm(historical, { [field]: value })),
+      ).rejects.toBeInstanceOf(ZodError);
+      await expect(stored(historical.id)).resolves.toStrictEqual(historical);
     });
 
     it('[IMP-32] [DSN-21] shows a field that events refuses beside it', async () => {
