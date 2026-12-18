@@ -9,6 +9,7 @@ import {
   insertHistoricalEvent,
   insertImport,
   insertPlayer,
+  insertPressSource,
   insertRequest,
   leaguePlayerId,
 } from '@/lib/testing';
@@ -116,6 +117,20 @@ describe(
 
       expect([...names]).toStrictEqual([
         [nameKey({ kind: 'player', id: PLAYER_ID }), { name: 'Ansel Varga' }],
+      ]);
+    });
+
+    it('[CL-TRV-10] writes a live item that no lookup names by what it is: a press source', async () => {
+      const db = await databaseWithPlayer();
+      const source = await insertPressSource(db);
+      await db.transaction(async (tx) => {
+        await record(tx, { messageKey: 'press_source_added', pressSourceId: source.id });
+      });
+
+      const page = await list(db, { timeZone: PARIS, pageSize: 1, withTechnicalDetails: false });
+
+      expect(page.entries.map((entry) => entry.text)).toStrictEqual([
+        'You added a press source. It is read at the next collection. What to do: nothing.',
       ]);
     });
 
