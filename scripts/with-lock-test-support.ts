@@ -1,8 +1,9 @@
 /**
  * The process helpers of the tests of the lock wrapper, scripts/with-lock.ts. They start
  * the wrapper as a process of its own, outside CI, on a lock folder that belongs to one
- * test, so that no test touches the real machine-wide lock, and they wait for what can be
- * observed of it: the slots that runs hold and what the wrapper says.
+ * test, so that no test touches the real machine-wide lock, and with a fake `systemd-run`
+ * first on its PATH, so that no test depends on the memory ceiling of the machine. They
+ * wait for what can be observed of it: the slots that runs hold and what the wrapper says.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,6 +32,42 @@ const STATE_OFFSET = 2;
 // The state letters of a process stopped by a signal, and of one that ended unreaped.
 const STOPPED = 'T';
 const ENDED = 'Z';
+// How long the slow fake `systemd-run` stays silent: one second past the probe's limit
+// of 5 seconds (PROBE_TIMEOUT_MS of memory-ceiling.ts), so that without that limit the
+// probe is granted and the test of the limit fails instead of waiting.
+const SLOW_SCOPE_SECONDS = 6;
+/**
+ * The fake `systemd-run` of every run, in a folder of its own whose `calls` file it
+ * writes to. It records its arguments as one line, then, as the real one does, sets the
+ * variables of its `-E` arguments, looks the program up and starts the command in place,
+ * or refuses as a machine without a user manager does when the run's environment has
+ * EGOSCOPE_TEST_SCOPE=refused. With
+ * EGOSCOPE_TEST_SCOPE=slow it answers nothing for SLOW_SCOPE_SECONDS, then grants: it
+ * becomes `sleep` in place, so that the probe's time limit ends it and no orphan keeps
+ * its error output open.
+ */
+const fakeScope = (calls: string): string =>
+  [
+    '#!/bin/sh',
+    String.raw`printf '%s\n' "$*" >> '${calls}'`,
+    'if [ "$EGOSCOPE_TEST_SCOPE" = slow ]; then',
+    `  exec sleep ${String(SLOW_SCOPE_SECONDS)}`,
+    'fi',
+    'if [ "$EGOSCOPE_TEST_SCOPE" = refused ]; then',
+    '  echo "Failed to connect to bus: No medium found" >&2',
+    '  exit 1',
+    'fi',
+    'while [ $# -gt 0 ] && [ "$1" != -- ]; do',
+    '  if [ "$1" = -E ]; then export "$2"; shift; fi',
+    '  shift',
+    'done',
+    'shift',
+    'if ! command -v "$1" > /dev/null; then',
+    '  echo "Failed to find executable $1: No such file or directory" >&2',
+    '  exit 1',
+    'fi',
+    'exec "$@"',
+  ].join('\n');
 
 type Child = ChildProcessWithoutNullStreams;
 type Env = Readonly<Record<string, string>>;
@@ -40,10 +77,14 @@ type Outcome = Readonly<{
   stdout: string;
   stderr: string;
   endedAt: number;
+  /** The arguments of each start of the fake `systemd-run`, one line each. */
+  calls: readonly string[];
 }>;
 type Run = Readonly<{
   child: Child;
   stderr: () => string;
+  /** The arguments of each start of the fake `systemd-run` so far, one line each. */
+  calls: () => readonly string[];
   /** Settles when the wrapper process ends, while its command may still write output. */
   exited: Promise<unknown>;
   /** Settles once the output is complete: the wrapper and its command have both ended. */
@@ -68,14 +109,38 @@ export function lockFolder(): string {
   return folder;
 }
 
-/** Starts the script outside CI and outside any held lock, with `extra` variables. */
+/**
+ * Writes the fake `systemd-run` of one run in a fresh folder, outside the lock folder and
+ * removed when the test ends; returns that folder and the reader of its calls.
+ */
+function scopeFolder(): Readonly<{ bin: string; calls: () => readonly string[] }> {
+  const bin = mkdtempSync(path.join(tmpdir(), 'egoscope-systemd-run-'));
+  onTestFinished(() => {
+    rmSync(bin, { recursive: true, force: true });
+  });
+  const calls = path.join(bin, 'calls');
+  writeFileSync(path.join(bin, 'systemd-run'), `${fakeScope(calls)}\n`, { mode: EXECUTABLE });
+  const read = (): readonly string[] =>
+    existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').slice(0, -1) : [];
+  return { bin, calls: read };
+}
+
+/**
+ * Starts the script outside CI and outside any held lock, with `extra` variables and the
+ * fake `systemd-run` first on its PATH, before the PATH that `extra` may give.
+ */
 export function start(args: readonly string[], folder: string, extra: Env = {}): Run {
+  const scope = scopeFolder();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CI: undefined,
     EGOSCOPE_LOCK_HELD: undefined,
+    EGOSCOPE_LOCK_VERBOSE: undefined,
+    EGOSCOPE_TEST_SCOPE: undefined,
+    NODE_OPTIONS: undefined,
     EGOSCOPE_LOCK_DIR: folder,
     ...extra,
+    PATH: `${scope.bin}:${extra['PATH'] ?? process.env['PATH'] ?? ''}`,
   };
   const child = spawn('bun', [SCRIPT, ...args], { env });
   let stdout = '';
@@ -91,10 +156,11 @@ export function start(args: readonly string[], folder: string, extra: Env = {}):
   });
   const outcome = new Promise<Outcome>((resolve) => {
     child.on('close', (code, signal) => {
-      resolve({ code, signal, stdout, stderr, endedAt: performance.now() });
+      const endedAt = performance.now();
+      resolve({ code, signal, stdout, stderr, endedAt, calls: scope.calls() });
     });
   });
-  return { child, stderr: () => stderr, exited, outcome };
+  return { child, stderr: () => stderr, calls: scope.calls, exited, outcome };
 }
 
 /** Runs the script as `start` does and resolves once its output is complete. */
