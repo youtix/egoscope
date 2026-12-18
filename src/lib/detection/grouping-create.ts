@@ -1,12 +1,14 @@
-// What grouping stores (CL-DET-02, CL-DET-03): a fact with its outcome, and a detected event
-// created from a fact, alone or with its coverage group (DET-17, DET-21, DET-29, DET-30,
-// CL-DET-10, CL-DET-27), for grouping.ts.
+// What grouping reads once and stores (CL-DET-02, CL-DET-03): its settings, a fact with its
+// outcome, and a detected event created from a fact, alone or with its coverage group
+// (DET-17, DET-21, DET-29, DET-30, CL-DET-10, CL-DET-27), for grouping.ts.
 import 'server-only';
 
 import { eq } from 'drizzle-orm';
 
 import { articleAttachments, classificationFacts } from '@/lib/db';
 import { createDetected } from '@/lib/events';
+import { getParams } from '@/lib/params';
+import { validatedSheets } from '@/lib/taxonomy';
 import { formatDate, formatInstant, now, userDay } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
@@ -83,6 +85,27 @@ export type Creation = Readonly<{
   settings: Settings;
   possibleDuplicate: boolean;
 }>;
+
+/**
+ * The settings that one grouping reads once, at its call (CL-IMP-34, CL-DET-27, DET-21):
+ * the validated sheets of the classification with their coverage thresholds, the
+ * correspondence window `imports.duplicateMaxDateGapDays` and the owner's zone
+ * `display.timeZone`, in which a template description is written.
+ */
+export async function settingsOf(tx: Transaction): Promise<Settings> {
+  const validated = await validatedSheets(tx, 'classification');
+  const params = await getParams(tx);
+  return {
+    sheets: new Map(validated.map((sheet) => [sheet.id, sheet])),
+    thresholds: new Map(
+      validated.flatMap(({ id, coverageThreshold }) =>
+        coverageThreshold === null ? [] : [[id, coverageThreshold] as const],
+      ),
+    ),
+    windowDays: params.get('imports.duplicateMaxDateGapDays'),
+    zone: params.get('display.timeZone'),
+  };
+}
 
 /** Stores `fact` in the result of `source` with its outcome, and gives its identifier. */
 export async function storeFact(

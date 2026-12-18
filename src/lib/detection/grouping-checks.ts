@@ -22,13 +22,22 @@ import type { FingerprintSubject } from '@/lib/events';
 import type { ComparedEvent } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
-/** The event that a fact would create, as the checks compare it: its links as its articles give them. */
+/**
+ * The event that a fact would create, as the checks compare it: the article of its result,
+ * its type, and the coverage group it brings to its threshold, if any, whose reference
+ * article dates the event and whose articles all source it (CL-DET-27).
+ */
 type WouldBeEvent = Readonly<{
-  playerId: string;
+  source: Readonly<{ playerId: string; at: EpochMs; link: string }>;
   eventTypeId: string;
-  at: EpochMs;
-  links: readonly string[];
+  group: Readonly<{
+    reference: Readonly<{ at: EpochMs }>;
+    members: readonly Readonly<{ link: string }>[];
+  }> | null;
 }>;
+
+/** A historical event of the player as the correspondence compares it, with its identifier. */
+export type HistoricalEvent = ComparedEvent & Readonly<{ id: number }>;
 
 /**
  * What the player's historical events are to the would-be event (DET-58, CL-DET-10): the
@@ -59,14 +68,15 @@ export async function matchesFingerprint(
 }
 
 /**
- * The player's historical events as the correspondence compares them (IMP-25, CL-IMP-14):
- * each dated as the ledger dates it, by its instant when it has one, otherwise by its date
- * as written, with the cleaned links of its sources.
+ * The player's historical events as the correspondence compares them (DET-58, IMP-25,
+ * CL-IMP-14): each dated as the ledger dates it, by its instant when it has one, otherwise
+ * by its date as written, with the cleaned links of its sources. Grouping reads them once
+ * for a result, whatever the number of its facts.
  */
-async function historicalEvents(
+export async function historicalEvents(
   tx: Transaction,
   playerId: string,
-): Promise<readonly (ComparedEvent & Readonly<{ id: number }>)[]> {
+): Promise<readonly HistoricalEvent[]> {
   const rows = await tx
     .select({
       id: events.id,
@@ -102,26 +112,28 @@ async function historicalEvents(
 }
 
 /**
- * Compares the would-be event, at its reference instant and with its articles' links
- * cleaned, with each historical event of its player, at its public date and with the
- * cleaned links of its sources, by the import's rule (DET-58, IMP-25, CL-IMP-12, CL-IMP-13,
- * CL-DET-10): within `windowDays`, read by the caller from `imports.duplicateMaxDateGapDays`
- * (CL-IMP-34), or through a shared link, one of its type is the same fact, one of another
- * type a possible duplicate. Calendar-derived events are never compared (CL-IMP-29).
+ * Compares the would-be event, at its reference instant, its group's reference article
+ * when it brings one to its threshold, and with the cleaned links of its article and of
+ * every article of its group, with each of the player's `historical` events, at its public
+ * date and with the cleaned links of its sources, by the import's rule (DET-58, IMP-25,
+ * CL-IMP-12, CL-IMP-13, CL-DET-10, CL-DET-27): within `windowDays`, read by the caller from
+ * `imports.duplicateMaxDateGapDays` (CL-IMP-34), or through a shared link, one of its type
+ * is the same fact, one of another type a possible duplicate. Calendar-derived events are
+ * never compared (CL-IMP-29).
  */
-export async function historicalCheck(
-  tx: Transaction,
-  wouldBe: WouldBeEvent,
+export function historicalCheck(
+  historical: readonly HistoricalEvent[],
+  { source, eventTypeId, group }: WouldBeEvent,
   windowDays: number,
-): Promise<HistoricalCheck> {
+): HistoricalCheck {
+  const links = [source.link, ...(group?.members ?? []).map(({ link }) => link)];
   const compared: ComparedEvent = {
-    playerId: wouldBe.playerId,
-    eventTypeId: wouldBe.eventTypeId,
+    playerId: source.playerId,
+    eventTypeId,
     origin: 'detected',
-    referenceDate: { at: wouldBe.at },
-    cleanedUrls: wouldBe.links.map((link) => cleanLink(link)),
+    referenceDate: { at: (group?.reference ?? source).at },
+    cleanedUrls: links.map((link) => cleanLink(link)),
   };
-  const historical = await historicalEvents(tx, wouldBe.playerId);
   const kinds = historical.map((other) => ({
     id: other.id,
     kind: classify(compared, other, windowDays),

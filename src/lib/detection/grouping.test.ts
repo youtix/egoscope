@@ -85,8 +85,8 @@ const ATTACHED = {
   facts: [{ outcome: 'attached', notRelevantReason: null, description: null }],
 } as const;
 
-const designating = (eventId: number): ModelFact => ({
-  ...COLUMNS,
+const designating = (eventId: number, fact = COLUMNS): ModelFact => ({
+  ...fact,
   novelty: 'known_event',
   designatedEventId: eventId,
 });
@@ -232,6 +232,10 @@ describe(
         .where(eq(eventMarks.playerEventId, eventId));
       return rows.map(({ mark }) => mark);
     };
+
+    /** A withdrawal fingerprint of the player and `eventTypeId` at the article of Tuesday 14:00. */
+    const withdrawn = async (eventTypeId: string) =>
+      insertWithdrawalFingerprint(db, { playerId, eventTypeId, reference: TUESDAY_14 });
 
     /** A historical event of the player, of `eventTypeId`, dated `on`. */
     async function historical(on: string, eventTypeId = MEDIA_STORM): Promise<number> {
@@ -383,12 +387,10 @@ describe(
       expect(await marksOf(eventId)).toStrictEqual(['possible_historical_duplicate']);
     });
 
-    it('[CL-DET-21] [CL-COL-16] stores nothing of a result that matches a withdrawal fingerprint', async () => {
-      await insertWithdrawalFingerprint(db, {
-        playerId,
-        eventTypeId: MEDIA_STORM,
-        reference: TUESDAY_14,
-      });
+    it('[CL-DET-21] [CL-COL-16] stores nothing of a result that matches a withdrawal fingerprint, checked before the backtest’s events', async () => {
+      await withdrawn(MEDIA_STORM);
+      // The backtest recorded the same fact the day before: the fingerprint is checked first.
+      const recorded = await historical('2026-11-16');
       const matched = await resultAt(TUESDAY_14);
       expect(await model(matched.resultId, [FEUD_FACT, COLUMNS])).toStrictEqual({
         resultStored: false,
@@ -401,16 +403,12 @@ describe(
         facts: await db.select().from(classificationFacts),
         parts: await db.select().from(articleParts),
         articles: await db.select().from(articles),
-        events: await db.select().from(events),
-      }).toStrictEqual({ results: [], facts: [], parts: [], articles: [], events: [] });
+      }).toStrictEqual({ results: [], facts: [], parts: [], articles: [] });
+      expect(await db.select({ id: events.id }).from(events)).toStrictEqual([{ id: recorded }]);
     });
 
     it('[CL-DET-07] [DET-58] creates the owner’s event though a fingerprint and a historical event match, his choice made', async () => {
-      await insertWithdrawalFingerprint(db, {
-        playerId,
-        eventTypeId: MEDIA_STORM,
-        reference: TUESDAY_14,
-      });
+      await withdrawn(MEDIA_STORM);
       await historical('2026-11-16');
       const owners = await resultAt(TUESDAY_14, { owner: true });
       const grouped = await choose(owners.resultId, { kind: 'new_event' });
@@ -479,15 +477,27 @@ describe(
     it('[CL-DET-21] [CL-COL-16] erases the waiting facts of a group that matches a fingerprint as it meets its threshold', async () => {
       const first = await resultAt(TUESDAY_11, { outletName: 'Outlet A' });
       await model(first.resultId, [FEUD_FACT]);
-      await insertWithdrawalFingerprint(db, { playerId, eventTypeId: FEUD, reference: TUESDAY_14 });
+      await withdrawn(FEUD);
       const meeting = await resultAt(TUESDAY_14, { outletName: 'Outlet B' });
       expect(await model(meeting.resultId, [FEUD_FACT])).toMatchObject({ resultStored: false });
-      expect(
-        await db
-          .select()
-          .from(articles)
-          .where(inArray(articles.id, [first.articleId, meeting.articleId])),
-      ).toStrictEqual([]);
+      expect(await statusOf(first.articleId)).toBeUndefined();
+      expect(await statusOf(meeting.articleId)).toBeUndefined();
+    });
+
+    it('[DET-31] [CL-DET-27] moves a coverage event to the article at which its threshold is now met, no earlier', async () => {
+      const first = await resultAt(TUESDAY_11, { outletName: 'Outlet A' });
+      await model(first.resultId, [FEUD_FACT]);
+      const meetingAt = toEpochMs(TUESDAY_11 + 10 * HOUR_MS);
+      const meeting = await resultAt(meetingAt, { outletName: 'Outlet B' });
+      const eventId = await created(meeting.resultId, [FEUD_FACT]);
+      // Outlet E, five hours before A, meets no threshold alone: the second outlet is A's.
+      const early = await resultAt(toEpochMs(TUESDAY_11 - 5 * HOUR_MS), { outletName: 'Outlet E' });
+      await model(early.resultId, [designating(eventId, FEUD_FACT)]);
+      expect(await eventRow(eventId)).toMatchObject({
+        referenceAt: new Date(TUESDAY_11),
+        referenceDateRule: 'coverage_threshold',
+      });
+      expect(await referenceOf(eventId)).toStrictEqual([first.articleId]);
     });
 
     it('[DET-58] [CL-DET-27] reports the whole group when a backtest recorded its fact', async () => {

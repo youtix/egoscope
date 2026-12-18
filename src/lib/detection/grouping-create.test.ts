@@ -7,6 +7,7 @@ import {
   createTestDatabase,
   eventMarks,
   events,
+  parameterOverrides,
 } from '@/lib/db';
 import { validatedSheets } from '@/lib/taxonomy';
 import {
@@ -21,7 +22,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { createEvent, storeFact, templateDescription } from './grouping-create';
+import { createEvent, settingsOf, storeFact, templateDescription } from './grouping-create';
 
 import type { CoverageGroup, WaitingFact } from './grouping-coverage';
 import type { Fact, ModelFact, ResultSource, Settings } from './grouping-create';
@@ -251,7 +252,7 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
     ]);
   });
 
-  it('[DET-21] gives a missing or refused description way to the template, and marks the event', async () => {
+  it('[DET-21] gives a missing or refused description way to the template in the owner’s zone, and marks the event', async () => {
     const missing = await create(await sourceAt(TUESDAY), modelFact({ description: null }));
     const quoted = await create(
       await sourceAt(TUESDAY, { precision: 'none' }),
@@ -266,6 +267,12 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
     expect(await marksOf(missing)).toStrictEqual(['description_to_review']);
     expect(await marksOf(quoted)).toStrictEqual(['description_to_review']);
+    settings = { ...settings, zone: 'America/Los_Angeles' };
+    const inLosAngeles = await create(await sourceAt(TUESDAY), modelFact({ description: null }));
+    expect(await eventRow(inLosAngeles)).toMatchObject({
+      description:
+        'Media storm, reported by Harbor City Hoops Daily on Tuesday 17 November 2026, 06:00 Los Angeles time',
+    });
   });
 
   it('[DET-21] falls back to the type’s name when the filled template breaks the rules, the event still created', async () => {
@@ -292,6 +299,47 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(await marksOf(eventId)).toStrictEqual(['possible_historical_duplicate']);
   });
 
+  it('[SEN-18] gives a context indication the model left unknown, or did not give, no origin', async () => {
+    const unknownInjury = await create(
+      await sourceAt(TUESDAY),
+      modelFact({ injuryReturn: 'unknown', gameStakes: null }),
+    );
+    const unknownStakes = await create(
+      await sourceAt(TUESDAY),
+      modelFact({ injuryReturn: null, gameStakes: 'unknown' }),
+    );
+    const unknown = { value: 'unknown', origin: null };
+    for (const eventId of [unknownInjury, unknownStakes]) {
+      const row = await eventRow(eventId);
+      expect([
+        { value: row?.injuryReturn, origin: row?.injuryReturnOrigin },
+        { value: row?.gameStakes, origin: row?.gameStakesOrigin },
+      ]).toStrictEqual([unknown, unknown]);
+    }
+  });
+
+  it('[CL-IMP-34] [DET-21] [CL-DET-27] reads the sheets, their thresholds, the window and the owner’s zone at each grouping', async () => {
+    const setParameter = async (
+      parameterKey: 'display.timeZone' | 'imports.duplicateMaxDateGapDays',
+      value: string | number,
+    ) =>
+      db
+        .insert(parameterOverrides)
+        .values({ parameterKey, value })
+        .onConflictDoUpdate({ target: parameterOverrides.parameterKey, set: { value } });
+    await setParameter('imports.duplicateMaxDateGapDays', 5);
+    await setParameter('display.timeZone', 'America/Los_Angeles');
+    const read = await db.transaction(async (tx) => settingsOf(tx));
+    expect({ ...read, sheets: [...read.sheets.values()].map(({ id }) => id) }).toStrictEqual({
+      sheets: [MEDIA_STORM],
+      thresholds: new Map([[MEDIA_STORM, { outlets: 3, days: 2 }]]),
+      windowDays: 5,
+      zone: 'America/Los_Angeles',
+    });
+    await setParameter('imports.duplicateMaxDateGapDays', 0);
+    expect(await db.transaction(async (tx) => settingsOf(tx))).toMatchObject({ windowDays: 0 });
+  });
+
   it('[CL-DET-27] [CL-DET-03] creates a group’s event at its reference article, each article attached once', async () => {
     const first = await sourceAt(TUESDAY, { outletName: 'Outlet A' });
     const early = await waitingOf(first, {
@@ -314,7 +362,9 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
       referenceDateRule: 'coverage_threshold',
       description: 'A third outlet reported the coverage.',
       injuryReturn: 'yes',
+      injuryReturnOrigin: 'classification',
       gameStakes: 'unknown',
+      gameStakesOrigin: null,
       // The superseded fact, of an article already attached, counts for nothing.
       detectionConfidence: 90,
       rowVersion: 1,
@@ -336,6 +386,28 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
     ]);
     expect(await factsOf(early.resultId)).toMatchObject([
       { outcome: 'attached', notRelevantReason: null, description: null },
+    ]);
+  });
+
+  it('[CL-DET-03] [CL-DET-27] attaches the article through the new fact, a waiting fact of the same article superseded', async () => {
+    const shared = await sourceAt(TUESDAY, { outletName: 'Outlet A' });
+    const waiting = await waitingOf(shared, { detectionConfidence: 75, description: null });
+    const reaching = await waitingOf(
+      await sourceAt(toEpochMs(TUESDAY + HOUR_MS), { outletName: 'Outlet B' }),
+      { detectionConfidence: 80, description: 'A second outlet reported it.' },
+    );
+    // A new result of the same part, at the same instant as the waiting fact.
+    const { id: resultId } = await insertClassificationResult(db, { articlePartId: shared.partId });
+    const newcomer = { ...shared, resultId };
+    const group = { reference: reaching, members: [waiting, reaching] };
+    const eventId = await create(newcomer, modelFact(), { group });
+    const [stored] = await factsOf(newcomer.resultId);
+    expect(await attachmentsOf(eventId)).toStrictEqual([
+      { articleId: shared.articleId, classificationFactId: stored?.id, isReference: false },
+      { articleId: reaching.articleId, classificationFactId: reaching.factId, isReference: true },
+    ]);
+    expect(await factsOf(waiting.resultId)).toMatchObject([
+      { id: waiting.factId, outcome: 'superseded', supersededIntoEventId: eventId },
     ]);
   });
 

@@ -15,15 +15,19 @@ import {
   classificationFacts,
   classificationResults,
 } from '@/lib/db';
-import { getParams } from '@/lib/params';
-import { validatedSheets } from '@/lib/taxonomy';
 import { now, toEpochMs } from '@/lib/time';
 
-import { eraseMatchedResults, historicalCheck, recomputeStatuses } from './grouping-checks';
-import { createEvent, storeFact } from './grouping-create';
+import {
+  eraseMatchedResults,
+  historicalCheck,
+  historicalEvents,
+  recomputeStatuses,
+} from './grouping-checks';
+import { createEvent, settingsOf, storeFact } from './grouping-create';
 import { planFacts, withdrawnMatch } from './grouping-plan';
 import { refreshEvent } from './grouping-reference';
 
+import type { HistoricalEvent } from './grouping-checks';
 import type { CoverageGroup } from './grouping-coverage';
 import type { Fact, Outcome, ResultSource, Settings } from './grouping-create';
 import type { GroupingRequest, Planned } from './grouping-plan';
@@ -49,8 +53,16 @@ type Applied = Readonly<{
   eventId: number | null;
 }>;
 
-/** A fact to store, in the result of `source`, under the settings of this grouping. */
-type Storing = Readonly<{ source: ResultSource; fact: Fact; settings: Settings }>;
+/**
+ * A fact to store, in the result of `source`, under the settings of this grouping, with
+ * the player's historical events, read once for the result (DET-58).
+ */
+type Storing = Readonly<{
+  source: ResultSource;
+  fact: Fact;
+  settings: Settings;
+  historical: readonly HistoricalEvent[];
+}>;
 
 const NOT_STORED: Grouped = {
   resultStored: false,
@@ -82,22 +94,6 @@ async function sourceOf(tx: Transaction, resultId: number): Promise<ResultSource
     throw new Error('Grouping groups a result that its caller has just written.');
   }
   return { ...row, at: toEpochMs(row.at.getTime()) };
-}
-
-/** The validated sheets, their coverage thresholds and the two parameters grouping reads (CL-IMP-34). */
-async function settingsOf(tx: Transaction): Promise<Settings> {
-  const validated = await validatedSheets(tx, 'classification');
-  const params = await getParams(tx);
-  return {
-    sheets: new Map(validated.map((sheet) => [sheet.id, sheet])),
-    thresholds: new Map(
-      validated.flatMap(({ id, coverageThreshold }) =>
-        coverageThreshold === null ? [] : [[id, coverageThreshold] as const],
-      ),
-    ),
-    windowDays: params.get('imports.duplicateMaxDateGapDays'),
-    zone: params.get('display.timeZone'),
-  };
 }
 
 /** The outcome of a fact that a backtest already reported, linked to its historical event (DET-58). */
@@ -157,22 +153,16 @@ async function createOrReport(
   storing: Storing,
   group: CoverageGroup<ResultSource> | null,
 ): Promise<Applied> {
-  const { source, fact, settings } = storing;
-  const members = group?.members ?? [];
-  const wouldBe = {
-    playerId: source.playerId,
-    eventTypeId: fact.columns.eventTypeId,
-    at: (group?.reference ?? source).at,
-    links: [source.link, ...members.map(({ link }) => link)],
-  };
-  const check = await historicalCheck(tx, wouldBe, settings.windowDays);
+  const { source, fact, settings, historical } = storing;
+  const wouldBe = { source, eventTypeId: fact.columns.eventTypeId, group };
+  const check = historicalCheck(historical, wouldBe, settings.windowDays);
   const sameFact = fact.origin === 'model' ? check.sameFactAs : null;
   if (sameFact === null) {
     const creation = { ...storing, group, possibleDuplicate: check.possibleDuplicate };
     return { counted: null, eventId: await createEvent(tx, creation) };
   }
   await storeFact(tx, { source, fact }, reported(sameFact, fact));
-  const memberIds = members.map(({ factId }) => factId);
+  const memberIds = (group?.members ?? []).map(({ factId }) => factId);
   await tx
     .update(classificationFacts)
     .set({ notRelevantReason: 'already_reported_by_backtest', matchedHistoricalEventId: sameFact })
@@ -203,6 +193,25 @@ async function apply(tx: Transaction, storing: Storing, { plan }: Planned): Prom
       return createOrReport(tx, storing, plan.group);
     }
   }
+}
+
+/**
+ * Stores each planned fact in its order, with the player's historical events read once for
+ * the result when one of its facts would create an event (DET-58), and says what became
+ * of each.
+ */
+async function applyAll(
+  tx: Transaction,
+  { source, settings }: Pick<Storing, 'source' | 'settings'>,
+  planned: readonly Planned[],
+): Promise<readonly Applied[]> {
+  const isCreating = planned.some(({ plan }) => plan.kind === 'create');
+  const historical = isCreating ? await historicalEvents(tx, source.playerId) : [];
+  const applied: Applied[] = [];
+  for (const each of planned) {
+    applied.push(await apply(tx, { source, fact: each.fact, settings, historical }, each));
+  }
+  return applied;
 }
 
 /** The counts of the facts by what became of them, and the events created (DET-55). */
@@ -245,10 +254,7 @@ export async function groupFacts(tx: Transaction, request: GroupingRequest): Pro
     await eraseMatchedResults(tx, source, earlier);
     return NOT_STORED;
   }
-  const applied: Applied[] = [];
-  for (const each of planned) {
-    applied.push(await apply(tx, { source, fact: each.fact, settings }, each));
-  }
+  const applied = await applyAll(tx, { source, settings }, planned);
   const grouped = planned.flatMap(({ plan }) =>
     plan.kind === 'create' ? (plan.group?.members ?? []) : [],
   );

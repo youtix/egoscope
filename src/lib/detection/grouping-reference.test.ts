@@ -60,6 +60,7 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
   /** An article attached to the event, with its fact and the result that holds it. */
   type Attachment = Readonly<{
     at: EpochMs;
+    precision?: 'exact' | 'approximate';
     outletName?: string;
     origin?: 'model' | 'user';
     confidence?: number | null;
@@ -116,6 +117,7 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
       overrides: {
         outletName: attachment.outletName ?? 'Harbor City Hoops Daily',
         retainedPublishedAt: new Date(attachment.at),
+        retainedPublishedAtPrecision: attachment.precision ?? 'exact',
       },
     });
     const part = await insertArticlePart(db, {
@@ -212,6 +214,18 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
     });
     expect(await referenceArticles(event)).toStrictEqual([earlier]);
     expect(await marksOf(event)).toStrictEqual([]);
+  });
+
+  it('[DET-30] [DET-31] gives the moved reference the precision of its new reference article', async () => {
+    const event = await eventAt(AT_14);
+    await attach(event, { at: AT_14, isReference: true });
+    const earlier = await attach(event, { at: AT_11, precision: 'approximate' });
+    await refresh(event);
+    expect(await stored(event)).toMatchObject({
+      referenceAt: new Date(AT_11),
+      referenceDatePrecision: 'approximate',
+    });
+    expect(await referenceArticles(event)).toStrictEqual([earlier]);
   });
 
   it('[DET-31] never moves the reference later by itself', async () => {
@@ -364,6 +378,30 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
       await attach(event, { at: event.at, hint: '2026-11-13', isReference: true });
       await refresh(event);
       expect(await marksOf(event)).toStrictEqual([{ mark: 'dating_to_verify', status: 'set' }]);
+    });
+
+    it('[CL-DET-06] leaves out a game that starts 1 ms before 00:00 of the hint’s day', async () => {
+      const friday = await gameFrom('2026-11-13');
+      const midnight = gameDayStart(toIsoDate('2026-11-13'));
+      await db
+        .update(games)
+        .set({ scheduledStartAt: new Date(midnight - 1) })
+        .where(eq(games.id, friday.game.id));
+      const event = await eventAt(toEpochMs(Date.UTC(2026, 10, 13, 14, 0)));
+      await attach(event, { at: event.at, hint: '2026-11-13', isReference: true });
+      await refresh(event);
+      expect(await marksOf(event)).toStrictEqual([]);
+    });
+
+    it('[DET-32] judges the mark on the reference date as it moves, before the game', async () => {
+      const monday = await gameFrom('2026-11-16');
+      const start = monday.game.scheduledStartAt;
+      const event = await eventAt(toEpochMs(start + HOUR_MS));
+      await attach(event, { at: event.at, hint: '2026-11-16', isReference: true });
+      await attach(event, { at: toEpochMs(start - HOUR_MS) });
+      await refresh(event);
+      expect(await stored(event)).toMatchObject({ referenceAt: new Date(start - HOUR_MS) });
+      expect(await marksOf(event)).toStrictEqual([]);
     });
 
     it('[DET-32] leaves unmarked an event dated at the very start of the game', async () => {

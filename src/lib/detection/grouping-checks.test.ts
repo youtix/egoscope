@@ -31,11 +31,13 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import {
   eraseMatchedResults,
   historicalCheck,
+  historicalEvents,
   matchesFingerprint,
   recomputeStatuses,
 } from './grouping-checks';
 
 import type { Database } from '@/lib/db';
+import type { EpochMs } from '@/lib/time';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -46,8 +48,18 @@ const MEDIA_STORM = 'media-storm';
 const FEUD = 'public-feud';
 const WINDOW_DAYS = 2;
 const STORM_LINK = 'https://news.example.com/media-storm';
+// A link that no historical source of the file shares.
+const TODAY_LINK = 'https://news.example.test/today';
 const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
 const WAITING = { notRelevantReason: 'below_coverage_threshold' } as const;
+// A fact naming an entry of the list not to propose again, which holds the model's texts alone.
+const KNOWN_ENTRY = {
+  kind: 'known_entry',
+  eventTypeId: FEUD,
+  detectionConfidence: null,
+  description: null,
+  novelty: null,
+} as const;
 // An identifier that no article of the test holds.
 const UNKNOWN_ARTICLE_ID = 999_999;
 
@@ -83,17 +95,29 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
     return event.id;
   }
 
+  /** A coverage group dated at `at`, whose other articles carry `links`. */
+  type Group = Readonly<{
+    reference: Readonly<{ at: EpochMs }>;
+    members: readonly Readonly<{ link: string }>[];
+  }>;
+
+  /** Checks the would-be event of an article at AT carrying `link`, or of its `group`. */
   const check = async (
-    links: readonly string[],
-    { eventTypeId = MEDIA_STORM, windowDays = WINDOW_DAYS } = {},
-  ) =>
-    db.transaction(async (tx) =>
-      historicalCheck(tx, { playerId, eventTypeId, at: AT, links }, windowDays),
-    );
+    link: string,
+    {
+      eventTypeId = MEDIA_STORM,
+      windowDays = WINDOW_DAYS,
+      group = null,
+    }: Readonly<{ eventTypeId?: string; windowDays?: number; group?: Group | null }> = {},
+  ) => {
+    const recorded = await db.transaction(async (tx) => historicalEvents(tx, playerId));
+    const source = { playerId, at: AT, link };
+    return historicalCheck(recorded, { source, eventTypeId, group }, windowDays);
+  };
 
   it('[DET-58] [CA-DET-34] finds a historical event of the type dated the day before as the same fact', async () => {
     const yesterday = await historical('2026-11-19');
-    expect(await check(['https://news.example.test/today'])).toStrictEqual({
+    expect(await check(TODAY_LINK)).toStrictEqual({
       sameFactAs: yesterday,
       possibleDuplicate: false,
     });
@@ -101,11 +125,11 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
 
   it('[DET-58] [CL-DET-10] [CL-IMP-34] reads a historical event of another type within the window as a possible duplicate', async () => {
     await historical('2026-11-18', FEUD);
-    expect(await check(['https://news.example.test/today'])).toStrictEqual({
+    expect(await check(TODAY_LINK)).toStrictEqual({
       sameFactAs: null,
       possibleDuplicate: true,
     });
-    expect(await check(['https://news.example.test/today'], { windowDays: 1 })).toStrictEqual({
+    expect(await check(TODAY_LINK, { windowDays: 1 })).toStrictEqual({
       sameFactAs: null,
       possibleDuplicate: false,
     });
@@ -113,13 +137,13 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
 
   it('[DET-58] [CL-IMP-14] meets a historical event dated long before through a link it shares once cleaned', async () => {
     const shared = await historical('2024-11-20');
-    const sharing = [`${STORM_LINK}?utm_source=feed#comments`];
+    const sharing = `${STORM_LINK}?utm_source=feed#comments`;
     expect(await check(sharing)).toStrictEqual({ sameFactAs: shared, possibleDuplicate: false });
     expect(await check(sharing, { eventTypeId: FEUD })).toStrictEqual({
       sameFactAs: null,
       possibleDuplicate: true,
     });
-    expect(await check(['https://news.example.test/other'])).toStrictEqual({
+    expect(await check(TODAY_LINK)).toStrictEqual({
       sameFactAs: null,
       possibleDuplicate: false,
     });
@@ -137,7 +161,7 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
         referenceDateOn: '2026-11-18',
       },
     });
-    expect(await check([])).toStrictEqual({ sameFactAs: null, possibleDuplicate: false });
+    expect(await check(TODAY_LINK)).toStrictEqual({ sameFactAs: null, possibleDuplicate: false });
     const { id: within } = await insertHistoricalEvent(db, {
       playerId,
       originImportId,
@@ -148,7 +172,7 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
         referenceDateOn: '2026-11-18',
       },
     });
-    expect(await check([])).toStrictEqual({ sameFactAs: within, possibleDuplicate: false });
+    expect(await check(TODAY_LINK)).toStrictEqual({ sameFactAs: within, possibleDuplicate: false });
   });
 
   it('[DET-58] takes the first recorded of two matches, and ignores other players and other origins', async () => {
@@ -156,7 +180,24 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
     await insertDetectedEvent(db, { playerId, overrides: { referenceAt: new Date(AT) } });
     const first = await historical('2026-11-20');
     await historical('2026-11-19');
-    expect(await check([])).toStrictEqual({ sameFactAs: first, possibleDuplicate: false });
+    expect(await check(TODAY_LINK)).toStrictEqual({ sameFactAs: first, possibleDuplicate: false });
+  });
+
+  it('[DET-58] [CL-DET-27] compares a group at its reference article’s instant, through the link of each of its articles', async () => {
+    // Four days after the article: beyond the window from it, the same day as the group's reference.
+    const later = await historical('2026-11-24');
+    const reachingLater = { reference: { at: toEpochMs(AT + 4 * DAY_MS) }, members: [] };
+    expect(await check(TODAY_LINK)).toStrictEqual({ sameFactAs: null, possibleDuplicate: false });
+    expect(await check(TODAY_LINK, { group: reachingLater })).toStrictEqual({
+      sameFactAs: later,
+      possibleDuplicate: false,
+    });
+    // A group dated at the article meets it through the link that another of its articles shares.
+    const members = [{ link: TODAY_LINK }, { link: `${STORM_LINK}?utm_source=feed` }];
+    expect(await check(TODAY_LINK, { group: { reference: { at: AT }, members } })).toStrictEqual({
+      sameFactAs: later,
+      possibleDuplicate: false,
+    });
   });
 
   it('[CL-DET-21] [CL-DSN-06] matches a fingerprint on its day or within the window, never beyond', async () => {
@@ -266,7 +307,7 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
     expect(await statusOf(kept.articleId)).toBe('awaiting_classification');
   });
 
-  it('[CL-COL-16] erases the waiting facts of a matching group, keeping the facts with a role and the pending parts', async () => {
+  it('[CL-COL-16] [DET-36] erases the waiting facts of a matching group, keeping the facts with a role and the pending parts', async () => {
     const matched = await stored();
     const alone = await stored(WAITING);
     const sharing = await stored(WAITING);
@@ -281,22 +322,30 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
       classificationFactId: attachedId,
     });
     const pending = await stored(WAITING, { status: 'pending' });
-    await db.transaction(async (tx) => eraseMatchedResults(tx, matched, [alone, sharing, pending]));
+    // A result whose other fact is linked to a pending type proposal (DET-36).
+    const proposed = await stored(WAITING);
+    const { id: linkedId } = await insertClassificationFact(db, {
+      classificationResultId: proposed.resultId,
+      overrides: { ...KNOWN_ENTRY, outcome: 'linked_to_proposal', notRelevantReason: null },
+    });
+    const earlier = [alone, sharing, pending, proposed];
+    await db.transaction(async (tx) => eraseMatchedResults(tx, matched, earlier));
     expect(
       await remaining({
-        articleIds: [alone.articleId, sharing.articleId, pending.articleId],
-        partIds: [alone.partId, sharing.partId, pending.partId],
-        resultIds: [alone.resultId, sharing.resultId, pending.resultId],
-        factIds: [alone.factId, sharing.factId, attachedId, pending.factId],
+        articleIds: earlier.map(({ articleId }) => articleId),
+        partIds: earlier.map(({ partId }) => partId),
+        resultIds: earlier.map(({ resultId }) => resultId),
+        factIds: [...earlier.map(({ factId }) => factId), attachedId, linkedId],
       }),
     ).toStrictEqual({
-      articles: [sharing.articleId, pending.articleId],
-      parts: [sharing.partId, pending.partId],
-      results: [sharing.resultId],
-      facts: [attachedId],
+      articles: [sharing.articleId, pending.articleId, proposed.articleId],
+      parts: [sharing.partId, pending.partId, proposed.partId],
+      results: [sharing.resultId, proposed.resultId],
+      facts: [attachedId, linkedId],
     });
     expect(await statusOf(sharing.articleId)).toBe('attached');
     expect(await statusOf(pending.articleId)).toBe('awaiting_classification');
+    expect(await statusOf(proposed.articleId)).toBe('linked_to_proposal');
   });
 
   it('[CL-DET-01] recomputes the status of each article, and refuses one that is gone', async () => {
