@@ -10,7 +10,7 @@ import type { Executor, Lot, ParameterKey, RegistryRow, Setting } from '@/lib/pa
 import type { EpochMs } from '@/lib/time';
 
 /** A setting of the screen, with the instant of its last change, or null when it never changed. */
-export type DisplaySetting = ShownSetting & Readonly<{ lastChangedAt: EpochMs | null }>;
+type DisplaySetting = ShownSetting & Readonly<{ lastChangedAt: EpochMs | null }>;
 
 /** What the display settings show (IHM-14, IHM-44, TRV-27). */
 export type DisplaySettings = Readonly<{
