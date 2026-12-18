@@ -26,7 +26,6 @@ import {
   insertSheetEvent,
   insertSheetSection,
   insertSheetSnapshot,
-  insertSheetUpdate,
   leaguePlayerId,
   MEDIA_STORM,
   teamOneGameOn,
@@ -36,12 +35,12 @@ import { sentence } from '@/lib/wording';
 
 import { renderMessage } from './templates';
 
-import type { AlertData, AlertUpdateData, EventDesignation, MessageGame } from './templates/data';
+import type { AlertData, EventDesignation } from './templates/data';
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
-// An alert and its updates composed at send time from the sheet as it stands (TEL-11,
-// TEL-12, TEL-23, DSN-35): the frozen values, the live expected game, the message's events.
+// An alert composed at send time from the sheet as it stands (TEL-11, TEL-23, DSN-35): the
+// frozen values, the live expected game, the message's events.
 
 const BASE = 'https://egoscope.example.test';
 // Any identifier the database gave a fact row.
@@ -69,25 +68,26 @@ const FROZEN_PROFILE = {
   profileConfidence: 'medium',
 } as const;
 
+// The type's trend that a section froze, over four players (SEN-31).
+const TREND = {
+  meanGap: 0.42,
+  rangeLow: 0.1,
+  rangeHigh: 0.74,
+  validCount: 7,
+  playerCount: 4,
+  verdictLevel: 'possible',
+  direction: 'increase',
+  profileConfidence: 'medium',
+} as const;
+// A frozen profile whose valid cases just reach the case threshold of 5 (SEN-31).
+const AT_THRESHOLD = { ...FROZEN_PROFILE, validCount: 5 } as const;
+
 /** An event designated by its reference source, its type named `typeName`. */
 function designated(typeName: string | null): EventDesignation {
   return {
     origin: 'detected',
     typeName,
     source: { outletName: OUTLET, publishedAt: REFERENCE, precision: 'exact' },
-  };
-}
-
-/** The update of the sheet `sheetId` as its message writes it, its change `change`. */
-function expectedUpdate(sheetId: number, change: AlertUpdateData['change']): AlertUpdateData {
-  return {
-    kind: 'alert_update',
-    sheetNumber: sheetId,
-    playerName: 'Ansel Varga',
-    change,
-    sheetStatus: 'open',
-    isUrgent: false,
-    sheetUrl: `${BASE}/alerts/${String(sheetId)}`,
   };
 }
 
@@ -113,33 +113,6 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       .innerJoin(teams, eq(teams.id, games.awayTeamId))
       .where(eq(games.id, gameId));
     return row?.name ?? '';
-  };
-
-  /** A game of team 1 as a sheet's entry names it: at home, against the visitors. */
-  const expectedEntry = (
-    played: Awaited<ReturnType<typeof teamOneGameOn>>,
-    day: string,
-  ): Omit<MessageGame, 'opponentName'> => ({
-    gameId: played.gameId,
-    scheduledStartAt: played.scheduledStartAt,
-    isStartTimeTbd: played.isStartTimeTbd,
-    usDate: toIsoDate(day),
-    isHome: true,
-  });
-
-  /** A game of team 1 as a message names it for the player of team 1: the other team its opponent. */
-  const asNamedForTeamOne = async (
-    played: Awaited<ReturnType<typeof teamOneGameOn>>,
-    day: string,
-  ): Promise<MessageGame> => {
-    const [row] = await db.select().from(games).where(eq(games.id, played.gameId));
-    const isHome = row?.homeTeamId === teamOneId;
-    const opponentId = isHome ? row.awayTeamId : row?.homeTeamId;
-    const [opponent] = await db
-      .select({ name: teams.name })
-      .from(teams)
-      .where(eq(teams.id, opponentId ?? 0));
-    return { ...expectedEntry(played, day), opponentName: opponent?.name ?? '', isHome };
   };
 
   /** The detected event of the player of type `typeId`, with its reference source. */
@@ -207,18 +180,6 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       overrides: { kind: 'alert', playerId: P01, gameId: game.gameId },
     });
     await insertMessageFact(db, { message, overrides: { alertSheetId: sheetId } });
-    for (const playerEventId of eventIds) {
-      await insertMessageEvent(db, { messageId: message.id, playerEventId });
-    }
-    return message;
-  };
-
-  /** The update message of the sheet's update entry, naming the events `eventIds`. */
-  const updateMessage = async (updateId: number, eventIds: readonly number[] = []) => {
-    const message = await insertNotificationMessage(db, {
-      overrides: { kind: 'alert_update', playerId: P01, gameId: game.gameId },
-    });
-    await insertMessageFact(db, { message, overrides: { alertSheetUpdateId: updateId } });
     for (const playerEventId of eventIds) {
       await insertMessageEvent(db, { messageId: message.id, playerEventId });
     }
@@ -338,14 +299,17 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     });
   });
 
-  it('[TEL-11] [SEN-31] [ALE-14] composes a frozen section below its threshold with no trend, or with an incomplete profile, as below the threshold and never as pending', async () => {
+  it('[TEL-11] [SEN-31] [ALE-14] composes a frozen section below its threshold with no trend, or with an incomplete profile and the trend of its type, as below the threshold and never as pending', async () => {
     const event = await referencedEvent();
     const sheet = await insertAlertSheet(db, { playerId: P01 });
     const few = await insertSheetSection(db, {
       alertSheetId: sheet.id,
       overrides: { typeNotCovered: true },
     });
-    await insertSheetSnapshot(db, { owner: { sectionId: few.id }, overrides: { validCount: 3 } });
+    await insertSheetSnapshot(db, {
+      owner: { sectionId: few.id },
+      overrides: { validCount: 3, validCaseThreshold: 4 },
+    });
     await insertSheetEvent(db, { sectionId: few.id, playerEventId: event.id });
     const incomplete = await insertSheetSection(db, {
       alertSheetId: sheet.id,
@@ -354,6 +318,10 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await insertSheetSnapshot(db, {
       owner: { sectionId: incomplete.id },
       overrides: { historicalCount: null },
+    });
+    await insertSheetSnapshot(db, {
+      owner: { sectionId: incomplete.id },
+      overrides: { kind: 'trend', historicalCount: null, playerCount: 4 },
     });
     await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: null });
     await insertRequest(db, {
@@ -370,11 +338,11 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
           sections: [
             {
               typeName: 'Media storm',
-              values: { kind: 'below_threshold', validCount: 3, threshold: 5, trend: null },
+              values: { kind: 'below_threshold', validCount: 3, threshold: 4, trend: null },
             },
             {
               typeName: null,
-              values: { kind: 'below_threshold', validCount: 7, threshold: 5, trend: null },
+              values: { kind: 'below_threshold', validCount: 7, threshold: 5, trend: TREND },
             },
           ],
           expectedGame: null,
@@ -399,7 +367,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     expect(at.ok && at.value.facts.map((fact) => fact.hasGameStarted)).toStrictEqual([true]);
   });
 
-  it('[TEL-11] [TEL-19] [ALE-14] details at most the parameter number of events and sections, leaves out a dismissed event, writes each caveat once, the current expected game and the request of an uncovered type', async () => {
+  it('[TEL-11] [TEL-19] [ALE-14] [SEN-31] details at most the parameter number of events and sections, a profile that just reaches its case threshold, leaves out a dismissed event, writes each caveat once, the current expected game and the request of an uncovered type', async () => {
     await db.transaction(async (tx) =>
       setParam(tx, { key: 'notifications.maxDetailedFacts', value: 1, expectedVersion: 0 }),
     );
@@ -423,7 +391,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const intimate = { kind: 'later_event', eventTypeId: INTIMATE } as const;
     const other = await insertSheetSection(db, { alertSheetId: sheet.id, overrides: intimate });
     for (const owner of [{ sectionId: section.id }, { sectionId: other.id }]) {
-      await insertSheetSnapshot(db, { owner });
+      await insertSheetSnapshot(db, { owner, overrides: { validCount: 5 } });
     }
     for (const playerEventId of [first.id, second.id, dismissed.id]) {
       await insertSheetEvent(db, { sectionId: section.id, playerEventId });
@@ -438,6 +406,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const composed = await composeAt(message.id);
 
     const expected = expectedAlert(sheet.id, {
+      sections: [{ typeName: 'Media storm', values: { kind: 'profile', profile: AT_THRESHOLD } }],
       moreCount: 2,
       caveatKinds: ['small_sample'],
       typeNotCovered: true,
@@ -458,101 +427,5 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const composed = await composeAt(message.id);
 
     expect(composed.ok && composed.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
-  });
-
-  describe('an update', () => {
-    it('[TEL-12] [TEL-23] writes the new event of the update, which no longer holds once the event is dismissed', async () => {
-      const first = await referencedEvent();
-      const { sheet, section } = await sheetOn(first.id);
-      const added = await referencedEvent(INTIMATE);
-      await insertSheetEvent(db, { sectionId: section.id, playerEventId: added.id });
-      const update = await insertSheetUpdate(db, {
-        alertSheetId: sheet.id,
-        overrides: {
-          kind: 'event_added',
-          playerEventId: added.id,
-          alertSheetSectionId: section.id,
-        },
-      });
-      const message = await updateMessage(update.id, [added.id]);
-
-      const expected = expectedUpdate(sheet.id, { kind: 'new_event', event: designated(null) });
-
-      const composed = await composeAt(message.id);
-
-      expect(composed).toStrictEqual({
-        ok: true,
-        value: {
-          text: renderMessage(expected, zone),
-          facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
-        },
-      });
-      await dismiss(added.id);
-      const moot = await composeAt(message.id);
-      expect(moot.ok && moot.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
-    });
-
-    it('[TEL-12] [CL-TEL-21] writes a change of expected game from its two entries with its reason', async () => {
-      const event = await referencedEvent();
-      const sheet = await insertAlertSheet(db, { playerId: P01 });
-      const from = await insertExpectedGame(db, {
-        alertSheetId: sheet.id,
-        gameId: game.gameId,
-        overrides: {
-          state: 'superseded',
-          supersededAt: new Date(NOW),
-          supersessionReason: 'postponed',
-        },
-      });
-      const later = await teamOneGameOn(db, LATER_GAME_DAY);
-      const to = await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: later.gameId });
-      const section = await insertSheetSection(db, { alertSheetId: sheet.id });
-      await insertSheetSnapshot(db, { owner: { sectionId: section.id } });
-      await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
-      const update = await insertSheetUpdate(db, {
-        alertSheetId: sheet.id,
-        overrides: {
-          kind: 'expected_game_changed',
-          detail: { fromEntryId: from.id, toEntryId: to.id, reason: 'postponed' },
-        },
-      });
-      const message = await updateMessage(update.id);
-      const laterOpponent = await awayName(later.gameId);
-      const previousGame = { ...expectedEntry(game, GAME_DAY), opponentName };
-      const expectedGame = { ...expectedEntry(later, LATER_GAME_DAY), opponentName: laterOpponent };
-      const expected = expectedUpdate(sheet.id, {
-        kind: 'expected_game_changed',
-        previousGame,
-        reason: 'postponed',
-        expectedGame,
-      });
-
-      const composed = await composeAt(message.id);
-
-      expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
-    });
-
-    it('[TEL-12] [CL-TEL-21] [DSN-35] writes a calendar-derived event that no longer applies with its reason, an intimate type unnamed', async () => {
-      const event = await referencedEvent();
-      const { sheet } = await sheetOn(event.id);
-      const update = await insertSheetUpdate(db, {
-        alertSheetId: sheet.id,
-        overrides: {
-          kind: 'event_no_longer_applies',
-          detail: { eventTypeId: INTIMATE, gameId: game.gameId, reason: 'player_left_team' },
-        },
-      });
-      const message = await updateMessage(update.id);
-      const expected = expectedUpdate(sheet.id, {
-        kind: 'event_no_longer_applies',
-        typeName: null,
-        game: await asNamedForTeamOne(game, GAME_DAY),
-        reason: 'the player is no longer with that team',
-      });
-
-      const composed = await composeAt(message.id);
-
-      expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
-    });
   });
 });

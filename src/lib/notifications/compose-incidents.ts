@@ -14,7 +14,7 @@ import { err, ok } from '@/lib/result';
 import { toEpochMs } from '@/lib/time';
 import { valueLabel } from '@/lib/wording';
 
-import { factState, instant, messageGame, present, teamNames } from './compose-reads';
+import { factState, instant, messageGame, present, teamName } from './compose-reads';
 
 import type { ComposeContext, ComposeOutcome, FactRow, Reader } from './compose-reads';
 import type { IncidentData, NotifiedIncidentKind } from './templates/data';
@@ -120,12 +120,11 @@ async function classificationOf(
   let nearestPlayer: NonNullable<IncidentData['classification']>['nearestPlayer'] = null;
   if (nearest.kind === 'game') {
     const { game } = nearest;
-    const names = await teamNames(context.db, [game.opponentTeamId]);
     nearestPlayer = {
       playerName: nearest.displayName,
       game: messageGame(
         { ...game, scheduledStartAt: toEpochMs(game.scheduledStartAt) },
-        names.get(game.opponentTeamId) ?? '',
+        await teamName(context.db, game.opponentTeamId),
         game.venue === 'home',
       ),
     };

@@ -1,11 +1,12 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, eventTypes, teamSourceRefs } from '@/lib/db';
+import { createTestDatabase, eventTypes, notificationMessages, teamSourceRefs } from '@/lib/db';
 import { open } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
   insertDetectedTrackedCase,
   insertEventType,
   insertLeagueSeason,
@@ -14,6 +15,7 @@ import {
   insertPlayer,
   insertTrackedGameResult,
   leaguePlayerId,
+  teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -35,6 +37,8 @@ const HOUR_MS = 3_600_000;
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 7));
 const FIRST_FAILURE = toEpochMs(NOW - 5 * HOUR_MS);
 const SECOND_FAILURE = toEpochMs(NOW - 2 * HOUR_MS);
+// The day after the game of team 1 on 10 November, which the tracked cases expect.
+const AFTER_GAME = toEpochMs(Date.UTC(2026, 10, 11, 12));
 const PROPOSAL_LINE = 'New type proposed';
 const EXPORT_LINE = 'Incident — Export reminder';
 const FAILED = { status: 'failed', attemptCount: 1, lastFailureKind: 'temporary' } as const;
@@ -121,9 +125,9 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     return message;
   };
 
-  const composeAt = async (messageId: number) => {
+  const composeAt = async (messageId: number, at: EpochMs = NOW) => {
     const { composeMessage } = await load();
-    return composeMessage(db, messageId, NOW);
+    return composeMessage(db, messageId, at);
   };
 
   beforeEach(async () => {
@@ -191,6 +195,41 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     ]);
   });
 
+  it('[TEL-19] [CL-TEL-11] orders the lines of one kind by their nearest game, those without a game last', async () => {
+    await insertLeagueSeason(db, '2026-27');
+    const quiet = await digest('quiet_hours_digest');
+    const [noGame, later, sooner] = [
+      await proposal(quiet.id),
+      await proposal(quiet.id),
+      await proposal(quiet.id),
+    ];
+    for (const [grouped, day] of [
+      [later, '2026-11-13'],
+      [sooner, '2026-11-10'],
+    ] as const) {
+      const { gameId } = await teamOneGameOn(db, day);
+      await db
+        .update(notificationMessages)
+        .set({ gameId })
+        .where(eq(notificationMessages.id, grouped.message.id));
+    }
+
+    const composed = await composeAt(quiet.id);
+
+    expect(composed.ok && composed.value.text).toBe(
+      renderMessage(
+        {
+          kind: 'quiet_hours_digest',
+          title: { kind: 'quiet_hours', from: '23:00', to: '08:00' },
+          lines: [sooner, later, noGame].map(({ typeId }) => proposalLine(typeId)),
+          moreCount: 0,
+          homeUrl: `${BASE}/`,
+        },
+        zone,
+      ),
+    );
+  });
+
   it('[TEL-19] details at most the parameter number of lines and counts the others', async () => {
     const quiet = await digest('quiet_hours_digest');
     const max = await getParam(db, 'notifications.maxDetailedFacts');
@@ -252,7 +291,7 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     );
   });
 
-  it('[TEL-13] [CL-TEL-11] titles a pass digest of tracked results alone by their number', async () => {
+  it('[TEL-13] [CL-TEL-11] [TEL-19] titles a pass digest of tracked results alone by their number, each line after its tip-off', async () => {
     await insertEventType(db);
     await insertLeagueSeason(db, '2026-27');
     const [teamOne] = await db
@@ -260,6 +299,7 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       .from(teamSourceRefs)
       .where(eq(teamSourceRefs.sourceTeamRef, '1'));
     await insertPlayer(db, { overrides: { currentTeamId: teamOne?.id ?? null } });
+    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     const pass = await digest('pass_digest');
     const caseIds: number[] = [];
     for (let index = 0; index < 2; index += 1) {
@@ -279,16 +319,17 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       caseIds.push(tracked.caseId);
     }
 
-    const composed = await composeAt(pass.id);
+    const composed = await composeAt(pass.id, AFTER_GAME);
 
     expect(composed.ok && composed.value.text).toBe(
       renderMessage(
         {
           kind: 'pass_digest',
           title: { kind: 'tracked_results', count: 2 },
-          lines: caseIds.map((caseId) =>
-            line('Results of 1 tracked game', `${BASE}/cases/${String(caseId)}`),
-          ),
+          lines: caseIds.map((caseId) => ({
+            ...line('Results of 1 tracked game', `${BASE}/cases/${String(caseId)}`),
+            afterTipOff: true,
+          })),
           moreCount: 0,
           homeUrl: `${BASE}/`,
         },

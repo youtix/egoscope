@@ -20,7 +20,7 @@ import {
   messageGameOf,
   playerOf,
   present,
-  teamNames,
+  teamName,
 } from './compose-reads';
 
 import type { ComposeContext, ComposeOutcome, FactRow, Reader } from './compose-reads';
@@ -47,30 +47,30 @@ async function deadlineOf(db: Reader, request: RequestDetail): Promise<MessageGa
   if (nextGame === null || deadline.kind !== 'game') {
     return null;
   }
-  const names = await teamNames(db, [nextGame.opponentTeamId]);
   const tipOff = {
     gameId: nextGame.gameId,
     scheduledStartAt: toEpochMs(deadline.scheduledStartAt),
     isStartTimeTbd: deadline.isStartTimeTbd,
   };
-  return messageGame(tipOff, names.get(nextGame.opponentTeamId) ?? '', nextGame.venue === 'home');
+  const opponentName = await teamName(db, nextGame.opponentTeamId);
+  return messageGame(tipOff, opponentName, nextGame.venue === 'home');
 }
 
 /** The event of a request message, the one its rows hold (TEL-06, §1.5), with its type. */
 async function requestEvent(
   context: ComposeContext,
 ): Promise<Readonly<{ event: EventDesignation; eventTypeId: string }>> {
-  const [eventId = 0] = context.eventIds;
+  const [first] = context.eventIds;
+  const eventId = present(first, 'event');
   const named = await designations(context.db, [eventId]);
-  const event = named.get(eventId);
   const [row] = await context.db
     .select({ eventTypeId: events.eventTypeId })
     .from(events)
     .where(eq(events.id, eventId));
-  if (event === undefined || row === undefined) {
-    throw new Error(`The request message ${String(context.message.id)} names no event.`);
-  }
-  return { event, eventTypeId: row.eventTypeId };
+  return {
+    event: present(named.get(eventId), 'event'),
+    eventTypeId: present(row, 'event').eventTypeId,
+  };
 }
 
 /** The request of a fact read now, with its player's name and team. */
