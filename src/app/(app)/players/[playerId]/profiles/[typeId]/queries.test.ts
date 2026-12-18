@@ -178,7 +178,7 @@ describe('profileScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen?.coverageWarning).toBe('incomplete_profile');
   });
 
-  it('[SEN-36] [CL-IHM-19] opens the archived profile of a withdrawn type and a withdrawn player, with their names', async () => {
+  it('[SEN-19] [CL-IHM-19] opens the archived profile of a withdrawn type and a withdrawn player, with their names', async () => {
     const { db, playerId, name } = await profiledDatabase();
     await db
       .update(eventTypes)
