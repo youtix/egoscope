@@ -441,8 +441,8 @@ describe('the backtest block', () => {
       expect(
         [
           'Public feud over his whole career',
-          'Media storm from Tue 1 Jul 2025 to Fri 20 Nov 2026',
-          'Return from injury from his first NBA game to Fri 20 Nov 2026',
+          'Media storm, uncovered from Tue 1 Jul 2025 to Fri 20 Nov 2026',
+          'Return from injury, uncovered from his first NBA game to Fri 20 Nov 2026',
         ].map((line) => within(section).getByText(line).tagName),
       ).toStrictEqual(['LI', 'LI', 'LI']);
       expect(get).not.toHaveBeenCalled();
