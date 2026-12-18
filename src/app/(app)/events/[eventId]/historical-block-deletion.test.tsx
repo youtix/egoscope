@@ -31,10 +31,15 @@ function shown(...answers: readonly DeletionState[]) {
     await Promise.resolve();
     return answers[sent.length - 1] ?? IDLE;
   });
-  const view = render(
-    <HistoricalDeletion action={action} eventId={EVENT_ID} version={VERSION} reasons={REASONS} />,
+  const at = (version: number) => (
+    <HistoricalDeletion action={action} eventId={EVENT_ID} version={version} reasons={REASONS} />
   );
-  return { ...view, sent };
+  const view = render(at(VERSION));
+  /** The page read again, showing the event at `version`. */
+  const readAgainAt = (version: number) => {
+    view.rerender(at(version));
+  };
+  return { ...view, sent, readAgainAt };
 }
 
 /** Opens Delete and agrees to the first question. */
@@ -164,10 +169,12 @@ describe('the deletion of a historical event', () => {
     expect(screen.queryByText(OFFLINE_REASON)).not.toBeInTheDocument();
   });
 
-  it('[IMP-33] shows the error of a refused precision in the summary and beside its field', async () => {
+  it('[IMP-33] shows the errors of a refused precision in the summary and beside its field, as one text', async () => {
     const user = userEvent.setup();
-    const message = 'Write a short precision: the reason Other requires one.';
-    shown({ status: 'failed', message, fieldErrors: { detail: [message] } });
+    const quoted = 'The precision contains a quotation mark ("): remove it.';
+    const tooLong = 'The precision has 201 characters, more than the maximum of 200: shorten it.';
+    const message = `${quoted} ${tooLong}`;
+    shown({ status: 'failed', message, fieldErrors: { detail: [quoted, tooLong] } });
 
     await user.click(screen.getByRole('radio', { name: 'Other' }));
     await deleteForGood(user);
@@ -262,6 +269,52 @@ describe('the deletion of a historical event', () => {
       expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([
         VERSION,
         VERSION + 1,
+      ]);
+    });
+
+    it('[CL-IHM-18] keeps deleting the version last shown after a later refusal', async () => {
+      const user = userEvent.setup();
+      const message = 'Write a short precision: the reason Other requires one.';
+      const { sent } = shown(changed, {
+        status: 'failed',
+        message,
+        fieldErrors: { detail: [message] },
+      });
+
+      await user.click(screen.getByRole('radio', { name: 'Other' }));
+      await deleteForGood(user);
+      await screen.findByText('This item was changed elsewhere.');
+      await deleteForGood(user);
+      await screen.findAllByText(message);
+      await user.type(screen.getByRole('textbox', { name: 'Precision' }), 'Reported twice');
+      await deleteForGood(user);
+
+      await waitFor(() => {
+        expect(sent).toHaveLength(3);
+      });
+      expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([
+        VERSION,
+        VERSION + 1,
+        VERSION + 1,
+      ]);
+    });
+
+    it('[CL-IHM-18] deletes the version of the page read again after the notice', async () => {
+      const user = userEvent.setup();
+      const { sent, readAgainAt } = shown(changed);
+
+      await user.click(screen.getByRole('radio', { name: 'Duplicate' }));
+      await deleteForGood(user);
+      await screen.findByText('This item was changed elsewhere.');
+      readAgainAt(VERSION + 2);
+      await deleteForGood(user);
+
+      await waitFor(() => {
+        expect(sent).toHaveLength(2);
+      });
+      expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([
+        VERSION,
+        VERSION + 2,
       ]);
     });
   });
