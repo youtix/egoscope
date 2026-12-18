@@ -168,7 +168,8 @@ const hasValue = (content: string, value: string) => content.includes(JSON.strin
 
 /**
  * Every table of the application that keeps a row naming `event` by its identifier, or
- * holding its source link, its description, or its type and its date together (CA-DSN-16).
+ * holding its source link as a value, its description, or its type and its date together
+ * (CA-DSN-16).
  */
 async function tablesDesignating(db: Database, event: EventRow): Promise<readonly string[]> {
   const listed = await db.execute(
@@ -186,14 +187,15 @@ async function tablesDesignating(db: Database, event: EventRow): Promise<readonl
     ),
   );
   const designating = scanned.parse(read).rows.filter(({ name, content }) => {
-    const isNamed = Object.entries(columnsOf.parse(JSON.parse(content))).some(
+    const columns = Object.entries(columnsOf.parse(JSON.parse(content)));
+    const isNamed = columns.some(
       ([column, value]) =>
         value === event.id &&
         (column.endsWith('event_id') || (name === 'events' && column === 'id')),
     );
     return (
       isNamed ||
-      content.includes(WITHDRAWN_URL) ||
+      columns.some(([, value]) => value === WITHDRAWN_URL) ||
       content.includes(WITHDRAWN_DESCRIPTION) ||
       (hasValue(content, event.eventTypeId) && hasValue(content, WITHDRAWN_ON))
     );
