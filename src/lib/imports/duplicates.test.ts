@@ -266,12 +266,13 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
   }
 
   describe('duplicates and possible duplicates', () => {
-    it('[CA-IMP-13] [IMP-26] makes a result event of 15 January the duplicate of the saved one of the 14th', async () => {
+    it('[CA-IMP-13] [IMP-26] [CL-IMP-34] makes a result event of 15 January the duplicate of the saved one of the 14th, and adds it at a window of 0 days', async () => {
       const original = await saved(SAVED_DAY, { links: [LINK] });
+      const results = [result(RESULT_DAY, { links: [OTHER_LINK] })];
 
-      expect(await find([result(RESULT_DAY, { links: [OTHER_LINK] })])).toStrictEqual([
-        savedDuplicate(original),
-      ]);
+      expect(await find(results)).toStrictEqual([savedDuplicate(original)]);
+      await setParameter('imports.duplicateMaxDateGapDays', 0);
+      expect(await find(results)).toStrictEqual([added()]);
     });
 
     it('[IMP-25] makes an event of the same type a duplicate by a common cleaned link, whatever its date', async () => {
@@ -339,6 +340,26 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       ];
 
       expect(await find(results)).toStrictEqual([added(), added(), resultDuplicate(0)]);
+    });
+
+    it('[IMP-26] [IMP-25] [CL-IMP-13] compares the first of each chain with the saved events by the links of its whole chain', async () => {
+      const storm = await saved('2020-05-01', { links: [OTHER_LINK] });
+      const dispute = await saved('2020-05-01', { links: [FOURTH_LINK], eventTypeId: DISPUTE });
+      const results = [
+        // A chain by date whose second event cites the saved storm's link.
+        result('2021-01-13', { links: [LINK] }),
+        result(RESULT_DAY, { links: [OTHER_LINK] }),
+        // A chain by date whose second event cites the saved dispute's link.
+        result('2021-09-30', { links: [THIRD_LINK] }),
+        result('2021-09-29', { links: [FOURTH_LINK] }),
+      ];
+
+      expect(await find(results)).toStrictEqual([
+        savedDuplicate(storm),
+        resultDuplicate(0),
+        added({ possible: [dispute] }),
+        resultDuplicate(2),
+      ]);
     });
 
     it('[IMP-28] [CA-IMP-15] [IMP-26] adds nothing when the same result is pasted again in complement mode', async () => {
@@ -468,6 +489,11 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
         resultDuplicate(0),
       ]);
       expect(await find([merged])).toStrictEqual([savedDuplicate(original)]);
+      // A duplicate left out, on a withdrawn day, then an event far from every fingerprint.
+      expect(await find([result(RESULT_DAY), result('2021-06-01')])).toStrictEqual([
+        savedDuplicate(original),
+        added(),
+      ]);
     });
   });
 

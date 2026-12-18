@@ -230,17 +230,14 @@ function savedDuplicatesOf(
 /**
  * For each event of `typed` that duplicates an earlier one of them (IMP-26, CL-IMP-13), by
  * its index in the result, the index of the event kept, the first of the list, which is
- * never itself such a duplicate. Every typed event takes part, the duplicates of a saved
- * event included, so that a result pasted again finds the same chains (IMP-28).
+ * never itself such a duplicate, from `originals`, the engine's answer by position among
+ * `typed`. Every typed event takes part, the duplicates of a saved event included, so that
+ * a result pasted again finds the same chains (IMP-28).
  */
 function resultDuplicatesOf(
   typed: readonly TypedResult[],
-  windowDays: number,
+  originals: readonly (number | undefined)[],
 ): ReadonlyMap<number, number> {
-  const originals = duplicatesInResult(
-    typed.map((event) => event.compared),
-    windowDays,
-  );
   return new Map(
     typed.flatMap(({ index }, position): [number, number][] => {
       const original = originals[position];
@@ -251,11 +248,30 @@ function resultDuplicatesOf(
 }
 
 /**
+ * The events of `typed`, the first of each chain of the result with the links of its result
+ * duplicates after its own, as the engine builds the kept event and as the save records it,
+ * whose sources join it (IMP-26, CL-IMP-13): it is compared with the saved events by them.
+ */
+function chained(
+  typed: readonly TypedResult[],
+  originals: readonly (number | undefined)[],
+): readonly TypedResult[] {
+  return typed.map((event, position) => {
+    const joined = typed.flatMap((other, at) =>
+      originals[at] === position ? other.compared.cleanedUrls : [],
+    );
+    const cleanedUrls = [...event.compared.cleanedUrls, ...joined];
+    return { ...event, compared: { ...event.compared, cleanedUrls } };
+  });
+}
+
+/**
  * The correspondences of the result `search.results` for its player (IMP-25, IMP-26,
  * CL-IMP-13, CL-IMP-28): each event against the earlier events of the result first, the
  * first of two corresponding events being kept, whatever is saved, so that the same result
- * pasted again adds nothing (IMP-28); then each kept event against his saved historical
- * events, those that a replacement deletes left out; both under the correspondence window
+ * pasted again adds nothing (IMP-28); then the first of each chain, by its own date and the
+ * links of its whole chain, against his saved historical events, those that a replacement
+ * deletes left out; both under the correspondence window
  * `imports.duplicateMaxDateGapDays` (CL-IMP-34), read once here, the withdrawal ledger
  * reading the same key for the fingerprints. A calendar-derived event and another player's
  * event are never candidates (CL-IMP-29). A possible duplicate exists only against a saved
@@ -271,9 +287,14 @@ export async function findDuplicates(
   const windowDays = await getParam(db, 'imports.duplicateMaxDateGapDays');
   const saved = await candidates(db, search);
   const typed = typedResults(search);
-  const resultOriginals = resultDuplicatesOf(typed, windowDays);
-  const savedOriginals = savedDuplicatesOf(typed, saved, windowDays);
-  const kept = typed.filter(
+  const originals = duplicatesInResult(
+    typed.map((event) => event.compared),
+    windowDays,
+  );
+  const resultOriginals = resultDuplicatesOf(typed, originals);
+  const chains = chained(typed, originals);
+  const savedOriginals = savedDuplicatesOf(chains, saved, windowDays);
+  const kept = chains.filter(
     ({ index }) =>
       !resultOriginals.has(index) &&
       (!savedOriginals.has(index) || search.keptAsDistinct.has(index)),
