@@ -102,6 +102,7 @@ describe('reading the journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         text: 'You added Ansel Varga to the followed players. His game statistics are fetched once his stats-source mapping is established. What to do: nothing.',
         objectRef: { kind: 'player', id: PLAYER_ID },
         passId: null,
+        importRequestId: null,
         technicalDetails: null,
       },
     ]);
