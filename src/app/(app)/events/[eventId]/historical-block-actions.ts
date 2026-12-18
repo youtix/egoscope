@@ -31,7 +31,7 @@ export type DeletionTarget = Readonly<{ eventId: number; expectedVersion: number
  * The event as it now stands, which the "changed elsewhere" notice shows in plain values,
  * and its version, which the next attempt sends (CL-IHM-18).
  */
-export type CurrentEvent = Readonly<{
+type CurrentEvent = Readonly<{
   version: number;
   facts: readonly (readonly [term: string, details: string])[];
 }>;
