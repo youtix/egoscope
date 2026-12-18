@@ -74,6 +74,17 @@ const EVERY_TASK = [
   'notification-dispatch',
 ];
 
+// The tasks whose owner computes a due instant from its rows (module map §4).
+const DUE_INSTANT = [
+  'statistics-fetch',
+  'classification-resume',
+  'calendar-derivation',
+  'recalculation',
+  'link-check',
+  'game-tracking',
+  'notification-dispatch',
+];
+
 const keysOf = (tasks: Registry) => tasks.map(({ key }) => key);
 
 /** The parameters in force: `overrides` over the registry's defaults. */
@@ -235,6 +246,50 @@ describe('the task registry', () => {
     ).toStrictEqual([]);
   });
 
+  it('[TRV-25] [TRV-26] schedules each task by its kinds, the seven tasks of a due instant by the one that their owner computes', () => {
+    const tasks = registry(2, HANDLERS);
+
+    expect(
+      tasks.map(({ key, schedules }) => ({ key, kinds: schedules.map(({ kind }) => kind) })),
+    ).toStrictEqual([
+      { key: 'statistics-update', kinds: ['daily'] },
+      { key: 'statistics-fetch', kinds: ['computed'] },
+      { key: 'news-collection', kinds: ['daily'] },
+      { key: 'detection', kinds: ['chained'] },
+      { key: 'classification-resume', kinds: ['computed'] },
+      { key: 'calendar-derivation', kinds: ['chained', 'computed'] },
+      { key: 'recalculation', kinds: ['computed'] },
+      { key: 'link-check', kinds: ['computed'] },
+      { key: 'purge', kinds: ['daily'] },
+      { key: 'backup', kinds: ['weekly'] },
+      { key: 'game-tracking', kinds: ['chained', 'computed'] },
+      { key: 'notification-dispatch', kinds: ['chained', 'computed'] },
+    ]);
+    expect(
+      tasks
+        .filter(({ schedules }) =>
+          schedules.some(
+            (schedule) => schedule.kind === 'computed' && schedule.nextDueAt === nothingDue,
+          ),
+        )
+        .map(({ key }) => key),
+    ).toStrictEqual(DUE_INSTANT);
+  });
+
+  it('[TRV-25] [TRV-26] leaves out each task of a due instant while its owner gives no way to compute that instant', () => {
+    expect(
+      DUE_INSTANT.map((missing) => ({
+        missing,
+        keys: keysOf(registry(2, { ...HANDLERS, [missing]: ran })),
+      })),
+    ).toStrictEqual(
+      DUE_INSTANT.map((missing) => ({
+        missing,
+        keys: EVERY_TASK.filter((key) => key !== missing),
+      })),
+    );
+  });
+
   it("[TRV-25] gives the tasks of a due instant their owner's, and adds nothing that the description does not ask for", () => {
     const anotherDueInstant = answer(null);
     const tasks = registry(1, {
@@ -264,7 +319,7 @@ describe('the task registry', () => {
     expect(keysOf(lot2.registry(undefined, HANDLERS))).toStrictEqual(EVERY_TASK);
   });
 
-  it('[TRV-26] [TRV-31] leaves out a task that its owner has not built, or whose due instant or ready guard is missing, and a chain passes over it', () => {
+  it('[TRV-26] [TRV-31] leaves out a task that its owner has not built, or whose due instant or ready guard is missing', () => {
     const tasks = registry(2, {
       ...HANDLERS,
       'statistics-update': ran,

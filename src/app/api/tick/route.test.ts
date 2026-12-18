@@ -61,6 +61,12 @@ async function load(env = WITH_SECRET) {
 const request = (headers: Readonly<Record<string, string>>, method = 'POST') =>
   new Request('https://egoscope.test/api/tick', { method, headers });
 
+/** Lets every promise already started settle, as a host that has not yet sent the answer would. */
+const settle = async (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
 /** Runs the work that the answers left for after them, as the host does once they are sent. */
 async function runAfterAnswers(): Promise<void> {
   const work = [...after.mock.calls];
@@ -125,6 +131,52 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('[TRV-65] [CA-TRV-21] refuses a header that misses the secret narrowly: another scheme, the secret one character short, one character off or one character long, or two spaces after the scheme, with 401, no query, and each refusal counted', async () => {
+    const stub = noQueryDatabase();
+    getDb.mockResolvedValue({ ok: true, db: stub.db });
+    const { fake, route, wakePlan } = await load();
+    // The secret ends with `c`: the header that is one character off ends with `d`.
+    const nearMisses = [
+      `Basic ${SECRET}`,
+      `Bearer ${SECRET.slice(0, -1)}`,
+      `Bearer ${SECRET.slice(0, -1)}d`,
+      `${BEARER}c`,
+      `Bearer  ${SECRET}`,
+    ];
+
+    const answers: Response[] = [];
+    for (const [minute, authorization] of nearMisses.entries()) {
+      moveTo(minute);
+      answers.push(await route.POST(request({ authorization })));
+    }
+    await runAfterAnswers();
+
+    expect(
+      answers.map(({ status, headers }) => [status, headers.get('www-authenticate')]),
+    ).toStrictEqual(nearMisses.map(() => [401, 'Bearer']));
+    expect({
+      ticks: fake.writeCount('tick:last'),
+      db: getDb.mock.calls.length,
+      queries: stub.attempts(),
+      counted: await wakePlan.drainCounters(),
+    }).toStrictEqual({
+      ticks: 0,
+      db: 0,
+      queries: [],
+      counted: {
+        ok: true,
+        counters: {
+          attempts: nearMisses.map((_, minute) => ({
+            kind: 'refused_trigger',
+            at: AT + minute * MINUTE,
+          })),
+          beyond: [],
+          probeCalls: [],
+        },
+      },
+    });
+  });
+
   it('[TRV-65] refuses every call while the server has no secret, and counts each refusal, or while its configuration is invalid', async () => {
     const withoutSecret = await load({});
     const refused = [await withoutSecret.route.POST(request({ authorization: 'Bearer ' }))];
@@ -159,11 +211,14 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'user-agent': 'Cloudflare-Workers',
       }),
     );
+    // Nothing of the tick starts before the host runs the work left for after the answer.
+    await settle();
     expect({
       status: first.status,
       cache: first.headers.get('cache-control'),
       ticks: await wakePlan.lastTicks(),
-    }).toStrictEqual({ status: 202, cache: 'no-store', ticks: { ok: true, ticks: null } });
+      db: getDb.mock.calls.length,
+    }).toStrictEqual({ status: 202, cache: 'no-store', ticks: { ok: true, ticks: null }, db: 0 });
     await runAfterAnswers();
     moveTo(5);
     const vercel = { authorization: BEARER, 'user-agent': 'vercel-cron/1.0' };
