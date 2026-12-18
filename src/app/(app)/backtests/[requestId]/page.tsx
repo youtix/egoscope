@@ -1,6 +1,11 @@
+import { notFound } from 'next/navigation';
+
 import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
+
+import { PromptBlock } from './prompt-block';
+import { requestIdOf } from './request-id';
 
 import type { ReactNode } from 'react';
 
@@ -12,7 +17,11 @@ export default async function RequestPage({
   params,
 }: Readonly<PageProps<'/backtests/[requestId]'>>): Promise<ReactNode> {
   const { requestId } = await params;
-  await guardScreen(paths.request(Number(requestId)));
+  const id = requestIdOf(requestId);
+  if (id === null) {
+    notFound();
+  }
+  await guardScreen(paths.request(id));
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -22,7 +31,7 @@ export default async function RequestPage({
       />
       {/* --- Slot: request-block.tsx, which the backtest-import area adds --- */}
 
-      {/* --- Slot: prompt-block.tsx, which the backtest-import area adds --- */}
+      <PromptBlock requestId={id} />
 
       {/* --- Slot: attached-events-block.tsx (Lot 2), which the backtest-import area adds --- */}
     </div>

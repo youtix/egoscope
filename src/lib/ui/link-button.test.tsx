@@ -17,17 +17,29 @@ describe('LinkButton', () => {
     expect(screen.getByRole('link', { name: 'Open Home' })).toHaveAttribute('href', '/');
   });
 
-  it('leads to an outside address', () => {
+  it('[IHM-44] leads to an outside address, in a new tab that cannot reach back to the screen', () => {
     render(<LinkButton href={RESEARCH_TOOL} label="Open the research tool" />);
 
-    expect(screen.getByRole('link', { name: 'Open the research tool' })).toHaveAttribute(
-      'href',
-      'https://research.example/new',
-    );
+    const link = screen.getByRole('link', { name: 'Open the research tool' });
+    expect(link).toHaveAttribute('href', 'https://research.example/new');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('[IHM-44] opens a route of the app in the same tab', () => {
+    render(<LinkButton href="/" label="Open Home" />);
+
+    expect(screen.getByRole('link', { name: 'Open Home' })).not.toHaveAttribute('target');
   });
 });
 
 describe('TextLink', () => {
+  it('[IHM-62] opens an outside address in the same tab', () => {
+    render(<TextLink href={RESEARCH_TOOL} label="the source" />);
+
+    expect(screen.getByRole('link', { name: 'the source' })).not.toHaveAttribute('target');
+  });
+
   it('[IHM-62] is a link named by its visible label, inside text', () => {
     render(
       <p>
