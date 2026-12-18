@@ -15,6 +15,7 @@ import {
   ago,
   article,
   COUNTED_DAYS,
+  DAY_MS,
   dayAgo,
   HOUR_MS,
   keptNotRelevantArticles,
@@ -60,6 +61,11 @@ const QUEUE_ITEMS: readonly Readonly<{ title: string; kind: QueueKind; isFailed:
   { title: 'Second guard on the front page again', kind: 'first_classification', isFailed: false },
   { title: 'Second guard misses practice with a sore knee', kind: 'owner_request', isFailed: true },
 ];
+
+// The instants of the article of the item that entered the queue `hours` ago: collected an
+// hour before it entered, and published an hour before that.
+const collectedAt = (hours: number): Date => ago((hours + 1) * HOUR_MS);
+const publishedAt = (hours: number): Date => ago((hours + 2) * HOUR_MS);
 
 // The incident of the language model's quota, which detection calls the classification
 // incident (CL-DET-04), and the cause that the scenario's stop gives it.
@@ -112,15 +118,18 @@ async function openClassificationIncident(db: Database, waitingArticles: number)
 
 /**
  * The classification queue with its open incident (DET-09, DET-11, CL-DET-04, CL-DET-13):
- * for an invented player of its own, two items requested by the owner at distinct instants,
- * one automatic reclassification and one first classification, all eligible, and one item
- * whose classification failed, listed apart; the language model's incident of a limit
- * reached, open, with the four articles waiting. Once applied, it is left as it is and
- * gives null.
+ * for an invented player of its own, followed an hour before the oldest of his articles was
+ * published, two items requested by the owner at distinct instants, one automatic
+ * reclassification and one first classification, all eligible, and one item whose
+ * classification failed, listed apart; the language model's incident of a limit reached,
+ * open, with the four articles waiting. Once applied, it is left as it is and gives null.
  */
 export async function classificationQueueWithIncident(db: Database): Promise<number | null> {
-  const source = await ownSource(db, 'queued');
-  const player = await insertPlayer(db, { source: QUEUE_PLAYER });
+  const source = await ownSource(db, 'queued', collectedAt(1));
+  const player = await insertPlayer(db, {
+    source: QUEUE_PLAYER,
+    overrides: { addedAt: publishedAt(QUEUE_ITEMS.length + 1) },
+  });
   if ((await db.$count(articles, eq(articles.link, story(FIRST_QUEUED)))) > 0) {
     return null;
   }
@@ -128,10 +137,7 @@ export async function classificationQueueWithIncident(db: Database): Promise<num
     const hours = index + 1;
     const queuedAt = ago(hours * HOUR_MS);
     const processingStatus = 'awaiting_classification';
-    const dated = {
-      retainedPublishedAt: ago((hours + 2) * HOUR_MS),
-      firstCollectedAt: ago((hours + 1) * HOUR_MS),
-    };
+    const dated = { retainedPublishedAt: publishedAt(hours), firstCollectedAt: collectedAt(hours) };
     const written = await article(db, { source, title }, { processingStatus, ...dated });
     await insertArticlePart(db, {
       articleId: written.id,
@@ -149,13 +155,17 @@ export async function classificationQueueWithIncident(db: Database): Promise<num
 }
 
 /**
- * A player with exposure counts (DET-06, DET-57, JOU-03): an invented player of
- * its own, followed, with the number of articles that cited him on each of the last three days of
- * the owner's zone, 1, 2 and 3 from the oldest. Once applied, it is left as it is and
- * gives null.
+ * A player with exposure counts (DET-06, DET-57, JOU-03): an invented player of its own,
+ * followed since four days ago, with the number of articles that cited him on each of the
+ * last three days of the owner's zone, 1, 2 and 3 from the oldest. Once applied, it is left
+ * as it is and gives null.
  */
 export async function playerWithExposureCounts(db: Database): Promise<number | null> {
-  const player = await insertPlayer(db, { source: EXPOSURE_PLAYER });
+  const player = await insertPlayer(db, {
+    source: EXPOSURE_PLAYER,
+    // Followed before the first counted day began, whatever the hour of the day.
+    overrides: { addedAt: ago((COUNTED_DAYS + 1) * DAY_MS) },
+  });
   if ((await db.$count(exposureCounts, eq(exposureCounts.playerId, player.id))) > 0) {
     return null;
   }

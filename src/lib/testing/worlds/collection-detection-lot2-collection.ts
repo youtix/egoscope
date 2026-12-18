@@ -216,10 +216,16 @@ export async function pressSourcesInEveryStatus(db: Database): Promise<SourcesBy
 
 /**
  * The working source of the scenario that owns it, written first when none is there: read
- * and bringing articles for a month, so that its articles agree with its dates (COL-40).
+ * an hour ago and bringing articles for a month, its last new article the instant that its
+ * latest article was first collected, `lastNewArticleAt`, so that its articles agree with
+ * its dates (COL-40).
  */
-export async function ownSource(db: Database, which: OwnSource): Promise<SourceRow> {
-  const columns = workingColumns(ago(MONTH_MS), ago(HOUR_MS));
+export async function ownSource(
+  db: Database,
+  which: OwnSource,
+  lastNewArticleAt: Date,
+): Promise<SourceRow> {
+  const columns = { ...workingColumns(ago(MONTH_MS), ago(HOUR_MS)), lastNewArticleAt };
   const { source } = await sourceWritten(db, OWN_SOURCES[which], columns);
   return source;
 }
@@ -265,7 +271,7 @@ const keptTitle = (reason: string): string =>
  * status not relevant, their retention clock started an hour ago. Once applied, it is left as it is and gives null.
  */
 export async function keptNotRelevantArticles(db: Database): Promise<number | null> {
-  const source = await ownSource(db, 'kept');
+  const source = await ownSource(db, 'kept', ago(KEPT_COLLECTED_HOURS_AGO * HOUR_MS));
   const first = eq(articles.link, story(keptTitle('no_followed_player')));
   if ((await db.$count(articles, first)) > 0) {
     return null;
