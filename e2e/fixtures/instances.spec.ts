@@ -36,7 +36,7 @@ test.describe('an instance of its own', () => {
         name: `Wystan Fairlow ${instance.key}`,
         status: 'paused',
       },
-      request: { id: expect.any(Number), reference: expect.stringMatching(/^REQ-2026-\d{4}$/u) },
+      request: { id: expect.any(Number), reference: expect.stringMatching(/^REQ-\d{4}-\d{4}$/u) },
       imported: { id: expect.any(Number), sequenceNumber: expect.any(Number) },
       eventType: { id: 'media-storm', name: 'Media storm' },
       event: {
@@ -60,5 +60,37 @@ test.describe('an instance of its own', () => {
       instance: instance.key,
       names: [OWN_PROFILED_PLAYER],
     });
+  });
+
+  test('seeds the bereavement request to do and the player to delete, each answering its own rows under the key', async ({
+    instance,
+  }) => {
+    const bereavement = await instance.seed('own-bereavement-request-to-do');
+    const toDelete = await instance.seed('own-player-to-delete');
+
+    expect(bereavement).toStrictEqual({
+      player: {
+        id: expect.any(String),
+        name: `Alder Pennick ${instance.key}`,
+        status: 'paused',
+      },
+      request: {
+        id: expect.any(Number),
+        reference: expect.stringMatching(/^REQ-\d{4}-\d{4}$/u),
+        startOn: '2023-10-24',
+        endOn: '2026-11-08',
+      },
+      eventType: { id: 'bereavement', name: 'Death of a loved one' },
+    });
+    expect(toDelete.player).toStrictEqual({
+      id: expect.any(String),
+      name: `Corwin Tallis ${instance.key}`,
+      status: 'paused',
+    });
+    expect(toDelete.historicalEvent.description).toBe(
+      `Every outlet covered the player on the same day, instance ${instance.key}.`,
+    );
+    expect(toDelete.calendarEvent.description).toBe('The player plays on his birthday.');
+    expect(toDelete.requestToDo.reference).not.toBe(toDelete.request.reference);
   });
 });
