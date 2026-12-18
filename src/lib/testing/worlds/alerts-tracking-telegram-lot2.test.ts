@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { get, lateSheets, list } from '@/lib/alerts';
+import { get, lateSheets, list, openSheets } from '@/lib/alerts';
 import {
   alertSheets,
   createTestDatabase,
@@ -58,6 +58,10 @@ const ISSUED_PROFILE = {
   verdictDirection: 'increase',
   validCaseThreshold: 5,
 };
+/** Orders sheet numbers from the lowest. */
+function byNumber(left: number, right: number): number {
+  return left - right;
+}
 const PROFILE_FORECAST = {
   source: 'player_profile',
   level: 'possible',
@@ -431,6 +435,10 @@ describe(
 
       const { open, closed, canceled } = await list(db);
       expect([open.length, closed.length, canceled.length]).toStrictEqual([3, 1, 1]);
+      const openNow = await openSheets(db);
+      expect(openNow.map(({ number }) => number).toSorted(byNumber)).toStrictEqual(
+        open.map(({ number }) => number).toSorted(byNumber),
+      );
       await expect(db.$count(alertSheets)).resolves.toBe(SHEETS.length + 1);
       await expect(messages(db)).resolves.toHaveLength(1);
       await expect(db.$count(games, eq(games.sourceGameRef, 'world-tonight'))).resolves.toBe(1);

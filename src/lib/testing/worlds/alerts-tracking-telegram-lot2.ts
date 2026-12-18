@@ -1,8 +1,8 @@
 // The world of alerts, tracking and Telegram, Lot 2 (module map, testing): the profiled
 // player's alert sheets, open before tonight's game, below the case threshold of a type that
 // his backtest does not cover, closed with its outcome, late and canceled, and the Telegram
-// link in each of its three states. Its validation table and tonight's game sit in the
-// -validation file.
+// link in each of its three states. Its validation table sits in the -validation file, and
+// tonight's game, with what both parts share, in the -shared file.
 import { createHash } from 'node:crypto';
 
 import { eq, sql } from 'drizzle-orm';
@@ -28,11 +28,12 @@ import {
 import { insertEventType, MEDIA_STORM } from '../factories/taxonomy';
 import { firstRow } from '../rows';
 import {
+  CURRENT_SEASON,
   finalTeamGames,
   insertMeasuredTrackedCase,
   scheduleTonight,
   testingSetPlan,
-} from './alerts-tracking-telegram-lot2-validation';
+} from './alerts-tracking-telegram-lot2-shared';
 
 import type { EventRow } from '../factories/events';
 import type { Scenario, World } from '../scenarios';
@@ -48,8 +49,6 @@ import type { EpochMs } from '@/lib/time';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-// The season of the league whose games the profiled player's team 1 plays, which a sheet expects.
-const CURRENT_SEASON = '2026-27';
 // The type that the profiled player's backtest does not cover: a seeded proposal, validated.
 const PLAYER_CONFLICT = 'player-conflict';
 // The invented private chat of the link and of the alert sent to it, never the smoke
