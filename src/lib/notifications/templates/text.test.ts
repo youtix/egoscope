@@ -8,6 +8,7 @@ import {
   designation,
   eventLine,
   firstLine,
+  gameStart,
   gameText,
   link,
   message,
@@ -28,9 +29,19 @@ const utc = (day: number, hour: number, minute = 0): EpochMs =>
 // Monday 16 November 2026, 23:40 in Paris.
 const PUBLISHED_AT = utc(16, 22, 40);
 // Thursday 19 November 2026, 02:00 in Paris: Wednesday evening in the US.
-const THURSDAY_GAME = { scheduledStartAt: utc(19, 1), opponentName: 'Team X' };
+const THURSDAY_GAME = {
+  scheduledStartAt: utc(19, 1),
+  isStartTimeTbd: false,
+  opponentName: 'Team X',
+};
 // Saturday 21 November 2026, 20:00 in Paris, the same date in the US.
-const SATURDAY_GAME = { scheduledStartAt: utc(21, 19), opponentName: 'Team X' };
+const SATURDAY_GAME = {
+  scheduledStartAt: utc(21, 19),
+  isStartTimeTbd: false,
+  opponentName: 'Team X',
+};
+// Wednesday 18 November 2026 in the US, its time to be determined: deemed 00:00 US Eastern time.
+const TBD_GAME = { scheduledStartAt: utc(18, 5), isStartTimeTbd: true, opponentName: 'Team X' };
 const detected = (
   typeName: string | null,
   precision: 'exact' | 'approximate' | 'none' = 'exact',
@@ -45,6 +56,7 @@ const BIRTHDAY: EventDesignation = {
   game: {
     gameId: 7,
     scheduledStartAt: SATURDAY_GAME.scheduledStartAt,
+    isStartTimeTbd: false,
     usDate: toIsoDate('2026-11-21'),
     opponentName: 'Team X',
     isHome: null,
@@ -85,6 +97,14 @@ describe('the pieces of a message', () => {
     );
     expect(gameText(THURSDAY_GAME, LOS_ANGELES)).toBe(
       'Wednesday 18 November 2026, 17:00 Los Angeles time, against Team X',
+    );
+  });
+
+  it('[CL-STA-14] [TEL-04] writes a game whose time is to be determined with its date and "time TBD", never its deemed 00:00', () => {
+    expect(gameText(TBD_GAME, PARIS)).toBe('Wednesday 18 November 2026, time TBD, against Team X');
+    expect(gameStart(TBD_GAME, LOS_ANGELES)).toBe('Wednesday 18 November 2026, time TBD');
+    expect(gameText({ ...TBD_GAME, isStartTimeTbd: false }, PARIS)).toBe(
+      'Wednesday 18 November 2026, 06:00 Paris time, against Team X',
     );
   });
 

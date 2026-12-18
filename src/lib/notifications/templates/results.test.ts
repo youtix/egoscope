@@ -15,6 +15,7 @@ const linesOf = (text: string): readonly string[] => text.split('\n');
 // Wednesday 18 November 2026, 01:30 in Paris: Tuesday evening in the US.
 const WEDNESDAY_GAME = {
   scheduledStartAt: toEpochMs(Date.UTC(2026, 10, 18, 0, 30)),
+  isStartTimeTbd: false,
   usDate: toIsoDate('2026-11-17'),
   opponentName: 'Team X',
 };

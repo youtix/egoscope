@@ -41,6 +41,7 @@ const addressesOf = (data: TemplateData): readonly string[] =>
 const game = (scheduledStartAt: EpochMs, usDate: string): MessageGame => ({
   gameId: 7,
   scheduledStartAt,
+  isStartTimeTbd: false,
   usDate: toIsoDate(usDate),
   opponentName: 'Team X',
   isHome: null,
@@ -111,7 +112,7 @@ const EVERY_KIND: readonly TemplateData[] = [
     teamName: 'Team Z',
     event: EVENT,
     deadline: THURSDAY_GAME,
-    timeRemainingMs: utc(19, 1) - utc(17, 7),
+    composedAt: utc(17, 7),
     tipOffPassed: false,
     isUrgent: false,
     requestUrl: REQUEST_URL,
@@ -121,8 +122,8 @@ const EVERY_KIND: readonly TemplateData[] = [
     playerName: 'Player B',
     event: EVENT,
     deadline: WEDNESDAY_GAME,
-    timeRemainingMs: utc(18, 0, 30) - utc(17, 4, 30),
-    previousDeadlineStartAt: utc(21, 19),
+    composedAt: utc(17, 4, 30),
+    previousDeadline: { scheduledStartAt: utc(21, 19), isStartTimeTbd: false },
     typeNotInRequest: true,
     tipOffPassed: false,
     isUrgent: false,
@@ -461,7 +462,7 @@ const marks = { isLate: flag, isUrgent: flag, typeNotCovered: flag, complementar
 const eventFields = {
   playerName: name,
   event: drawnEvent,
-  timeRemainingMs: fc.option(fc.constant(utc(19, 1) - utc(17, 7))),
+  composedAt: fc.constant(utc(17, 7)),
   tipOffPassed: flag,
   isUrgent: flag,
 };
