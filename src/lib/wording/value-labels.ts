@@ -5,6 +5,7 @@
 // here. A set joins this table when a screen first shows it, in the pull request of that
 // screen, as a fixed sentence joins its `sentences/` file: the table does not hold all
 // the sets of section 4.1 at once.
+import { ALERT_VALUE_LABELS } from './alert-value-labels';
 import { labelReader } from './states';
 
 import type { FillArgs } from './template';
@@ -157,43 +158,6 @@ export const VALUE_LABELS = {
     ['dominant_player', 'One player brings most cases'],
   ],
 
-  // --- Alert sheets ------------------------------------------------------------------
-  CaveatKind: [
-    ['small_sample', 'Small sample'],
-    ['effect_direction', 'Direction of the effect'],
-    ['known_context', 'Known context'],
-    ['several_events', 'Several events'],
-    ['confidence_near_threshold', 'Detection confidence near the threshold'],
-    ['dating_to_verify', 'Dating to verify'],
-    ['incomplete_or_earlier_version', 'Incomplete profile or earlier sheet version'],
-    ['late_sheet', 'Late sheet'],
-    ['type_not_covered', 'Type not covered'],
-    ['confounder_not_separable', 'Criterion switched off for this type'],
-  ],
-  KnownContextReason: [
-    ['high_stakes', 'High-stakes game'],
-    ['injury_return_flagged', 'Return from injury flagged'],
-    ['opponent_strength', 'Opponent strength'],
-  ],
-  ProfileStatusNotice: [
-    ['recalculation_in_progress', 'Recalculation in progress'],
-    ['no_measured_case_yet', 'No measured case for this type yet'],
-  ],
-  ExpectedGameUnknownReason: [
-    ['offseason', 'Offseason'],
-    ['schedule_not_published', 'Schedule not published'],
-    ['stats_source_unavailable', 'Stats source unavailable'],
-    ['player_without_team', 'Player without a team'],
-  ],
-  ExpectedGameChangeReason: [
-    ['postponed', 'Postponed'],
-    ['brought_forward', 'Brought forward'],
-    ['canceled', 'Canceled'],
-    ['player_did_not_play', 'Player did not play'],
-    ['reference_date_moved', 'Reference date moved'],
-  ],
-  ProfileSnapshotState: [['pending', 'Profile being computed']],
-
   // --- Automatic tracking and validation ------------------------------------------
   RecordingTiming: [
     ['recorded_in_time', 'Recorded in time'],
@@ -235,6 +199,9 @@ export const VALUE_LABELS = {
     ['entry', 'Entered the counts'],
     ['measured_game_change', 'Measured game changed'],
   ],
+
+  // --- Alert sheets (alert-value-labels.ts) -----------------------------------------
+  ...ALERT_VALUE_LABELS,
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */
