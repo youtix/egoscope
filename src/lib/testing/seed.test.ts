@@ -26,6 +26,7 @@ const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 const A = '188785e9f1';
 const B = 'd97933a0b4';
 const OWN_PROFILED_PLAYER = 'own-profiled-player';
+const OWN_JOURNAL_ENTRIES = 'own-journal-entries';
 // The candidate types of the scoping that the reference data loads (TAX-15).
 const NINE_CANDIDATE_TYPES = 9;
 
@@ -267,6 +268,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('registers the per-caller scenarios under names that start with own-, and no shared one under such a name', () => {
     expect([...instanceScenarios.keys()]).toStrictEqual([
       'own-bereavement-request-to-do',
+      OWN_JOURNAL_ENTRIES,
       'own-player-to-delete',
       OWN_PROFILED_PLAYER,
     ]);

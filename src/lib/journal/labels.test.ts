@@ -4,14 +4,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { incidents, journalEntries, taskRuns } from '@/lib/db';
+import { valueLabel } from '@/lib/wording';
 
 import {
   BLOCKING_ERROR_WORDS,
-  CATEGORY_LABELS,
   CAUSE_WORDS,
   codesOf,
   INCIDENT_NAMES,
-  LEVEL_LABELS,
   NOTIFICATION_CATEGORY_WORDS,
   SERVICE_LABELS,
   SERVICE_WORDS,
@@ -73,17 +72,17 @@ const inOrder = (codes: Iterable<string>): readonly string[] =>
   [...codes].toSorted((left, right) => left.localeCompare(right, 'en'));
 
 describe('the words of the journal', () => {
-  it('[TRV-41] [TRV-43] labels every category and every level of the journal as glossary section 4.1 does', () => {
-    expect(CATEGORY_LABELS).toStrictEqual(setLabels('JournalEntryCategory'));
-    expect(LEVEL_LABELS).toStrictEqual(setLabels('JournalLevel'));
-    expect(inOrder(CATEGORY_LABELS.keys())).toStrictEqual(
-      inOrder(journalEntries.category.enumValues),
-    );
-    expect(inOrder(LEVEL_LABELS.keys())).toStrictEqual(inOrder(journalEntries.level.enumValues));
-    expect([
-      wordsFor(CATEGORY_LABELS, 'trigger_refused'),
-      wordsFor(LEVEL_LABELS, 'warning'),
-    ]).toStrictEqual(['Refused trigger', 'Warning']);
+  it('[TRV-41] [TRV-43] labels every category and every level that an entry stores through valueLabel, as glossary section 4.1 does', () => {
+    const categories = setLabels('JournalEntryCategory');
+    const levels = setLabels('JournalLevel');
+    expect(
+      journalEntries.category.enumValues.map((code) => valueLabel('JournalEntryCategory', code)),
+    ).toStrictEqual(journalEntries.category.enumValues.map((code) => categories.get(code)));
+    expect(
+      journalEntries.level.enumValues.map((code) => valueLabel('JournalLevel', code)),
+    ).toStrictEqual(journalEntries.level.enumValues.map((code) => levels.get(code)));
+    expect(inOrder(categories.keys())).toStrictEqual(inOrder(journalEntries.category.enumValues));
+    expect(inOrder(levels.keys())).toStrictEqual(inOrder(journalEntries.level.enumValues));
   });
 
   it('[TRV-26] names every scheduled task and every incident kind as glossary section 9 does', () => {

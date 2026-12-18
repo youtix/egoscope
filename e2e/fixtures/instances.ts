@@ -48,6 +48,13 @@ const INSTANCE_SCHEMAS = {
     }),
     eventType: z.strictObject({ id: z.string(), name: z.string() }),
   }),
+  'own-journal-entries': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string() }),
+    firstDay: z.iso.date(),
+    secondDay: z.iso.date(),
+    lateEntry: z.strictObject({ id: z.int(), messageKey: z.string() }),
+    earlyEntry: z.strictObject({ id: z.int(), messageKey: z.string() }),
+  }),
   'own-player-to-delete': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),

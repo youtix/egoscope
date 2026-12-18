@@ -1,18 +1,12 @@
 // The English words of the journal's entries. From the glossary, as it writes them: the
-// category and level labels and the service-role labels (section 4.1), the task names
+// service-role labels (section 4.1; the category and level labels are read by
+// `valueLabel` of `@/lib/wording`), the task names
 // (section 9.1) and the incident names (section 9.2); and, with their first letter in
 // lower case, the labels of the refusals, causes and notification categories that a
 // message names inside a sentence. The journal's own words name the run triggers, the
 // services and the Telegram conversations inside a sentence. Each table lists the codes
 // of its stored set as pairs, code then words; the tests compare them with the glossary.
-import type {
-  IncidentKind,
-  JournalEntryCategory,
-  JournalLevel,
-  ServiceRole,
-  TaskKey,
-  TaskRunTrigger,
-} from './entries';
+import type { IncidentKind, ServiceRole, TaskKey, TaskRunTrigger } from './entries';
 
 /** How a stranger's Telegram update reached the bot: the kind of its conversation (CL-TRV-21). */
 export type ConversationKind = 'private' | 'group' | 'channel';
@@ -42,26 +36,6 @@ export function codesOf<K extends string>(table: Words<K>): [K, ...K[]] {
   }
   return [first, ...rest];
 }
-
-export const CATEGORY_LABELS = words<JournalEntryCategory>([
-  ['task_pass', 'Task'],
-  ['profile_recalculation', 'Recalculation'],
-  ['service_failure', 'Service failure'],
-  ['incident', 'Incident'],
-  ['user_action', 'Your action'],
-  ['import_refused', 'Import refused'],
-  ['parameter_change', 'Parameter change'],
-  ['login_refused', 'Login refused'],
-  ['login_lockout', 'Login locked'],
-  ['telegram_message', 'Telegram message'],
-  ['trigger_refused', 'Refused trigger'],
-]);
-
-export const LEVEL_LABELS = words<JournalLevel>([
-  ['info', 'Info'],
-  ['warning', 'Warning'],
-  ['incident', 'Incident'],
-]);
 
 export const TASK_NAMES = words<TaskKey>([
   ['statistics-update', 'Schedule and statistics update'],
