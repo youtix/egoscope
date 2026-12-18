@@ -84,14 +84,14 @@ async function firstTipOff(db: Database, playerId: string): Promise<Date> {
   return firstRow(rows, 'the first game of the player').tipOff;
 }
 
-/** The instant a day before the first game of the season, from which the player is followed. */
+/** The instant an hour before the day before the first game of the season, from which the player is followed: the late event's reference date, the oldest of his rows, comes after it. */
 async function followedSince(db: Database): Promise<Date> {
   const rows = await db
     .select({ start: min(games.scheduledStartAt) })
     .from(games)
     .where(eq(games.season, SEASON));
   const { start } = firstRow(rows, 'the first game of the season');
-  return new Date(present(start, 'the first game of the season').getTime() - DAY_MS);
+  return new Date(present(start, 'the first game of the season').getTime() - DAY_MS - HOUR_MS);
 }
 
 /** The event that three articles source, each attached by a fact of its own, published an hour apart, the first and earliest giving the event's reference date (DET-27, DET-30). */

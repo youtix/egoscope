@@ -211,8 +211,9 @@ describe(
       );
     });
 
-    it('follows each scenario player before the oldest of his rows', async () => {
-      await load(db, [QUEUE, EVENTS, EXPOSURE]);
+    it('follows each scenario player before the oldest of his rows, whatever season another world stored first', async () => {
+      // The common scenario stores the games of 2024-25, which come before the season of the events.
+      await load(db, ['profiled-player', QUEUE, EVENTS, EXPOSURE]);
 
       const followed = await db
         .select({ id: followedPlayers.id, addedAt: followedPlayers.addedAt })
@@ -222,8 +223,8 @@ describe(
       expect([QUEUED, SOURCED, COUNTED].map((id) => addedAt.get(id))).toStrictEqual([
         // An hour before the oldest queue article was published, seven hours ago.
         ago(8 * HOUR_MS),
-        // A day before the first game of the season, which holds his oldest rows.
-        new Date(FIRST_TIP_OFF - DAY_MS),
+        // An hour before the day before the first game of the season, the date of his oldest row.
+        new Date(FIRST_TIP_OFF - DAY_MS - HOUR_MS),
         // Before the first of the three counted days began, whatever the hour.
         ago(4 * DAY_MS),
       ]);
