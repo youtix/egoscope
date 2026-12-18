@@ -74,7 +74,9 @@ export type MergeRefusal =
  * A saved merge: the survivor as it now stands; the merge version, by its `id`, which
  * `recordProposedSupplements` takes, and its `versionNumber`; the version that was the
  * survivor's before, which `backtests.inheritCoverage` takes; the absorbed identifiers; how
- * many events moved to the survivor and how many were marked to requalify (TAX-26, TAX-27).
+ * many events moved to the survivor, and how many this merge marked to requalify (TAX-26,
+ * TAX-27). A mark that an earlier narrowing set stays and is not counted, so the events of
+ * the survivor left to requalify may be more.
  */
 export type Merged = Readonly<{
   survivor: EventTypeRow;

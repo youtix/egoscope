@@ -85,9 +85,10 @@ const CHECKLIST: readonly ChecklistPoint[] = [
 const COVERS_UNION: MergeCoverage = { coversUnion: true, coversMore: false };
 
 // Each event's type, sheet type, sheet version, mark and whether it is in a case after a
-// merge: the survivor's two, then the press frenzy's three, then the other type's.
+// merge: the survivor's two, the first in a case of its own, then the press frenzy's three,
+// then the other type's.
 const UNION_EVENTS = [
-  [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, null, false],
+  [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, null, true],
   [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, 'to_requalify', false],
   [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, null, false],
   [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, null, false],
@@ -95,13 +96,32 @@ const UNION_EVENTS = [
   [OTHER_TYPE, OTHER_TYPE, FIRST_VERSION, null, false],
 ];
 const REQUALIFIED_EVENTS = [
-  [MEDIA_STORM, MEDIA_STORM, FIRST_VERSION, 'to_requalify', false],
+  [MEDIA_STORM, MEDIA_STORM, FIRST_VERSION, 'to_requalify', true],
   [MEDIA_STORM, MEDIA_STORM, FIRST_VERSION, 'to_requalify', false],
   [MEDIA_STORM, PRESS_FRENZY, FIRST_VERSION, 'to_requalify', false],
   [MEDIA_STORM, PRESS_FRENZY, FIRST_VERSION, 'to_requalify', false],
   [MEDIA_STORM, PRESS_FRENZY, FIRST_VERSION, 'to_requalify', false],
   [OTHER_TYPE, OTHER_TYPE, FIRST_VERSION, null, false],
 ];
+
+// The same events once the tabloid cover, the press frenzy and the other type are merged into
+// the survivor, with one more event, of the tabloid cover, at the end.
+const THREE_MERGED_UNION = [
+  ...UNION_EVENTS.slice(0, -1),
+  [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, null, false],
+  [MEDIA_STORM, MEDIA_STORM, MERGE_VERSION, null, false],
+];
+const THREE_MERGED_REQUALIFIED = [
+  ...REQUALIFIED_EVENTS.slice(0, -1),
+  [MEDIA_STORM, OTHER_TYPE, FIRST_VERSION, 'to_requalify', false],
+  [MEDIA_STORM, TABLOID_COVER, FIRST_VERSION, 'to_requalify', false],
+];
+
+// A proposed type and one withdrawn by an earlier merge, with their statuses.
+const NOT_VALIDATED = [
+  ['rumor-mill', 'proposed'],
+  ['old-feud', 'withdrawn'],
+] as const;
 
 /** The press frenzy, absorbed at the version `expectedVersion`. */
 const frenzyAt = (expectedVersion: number) => ({ typeId: PRESS_FRENZY, expectedVersion });
@@ -173,13 +193,13 @@ describe('the merge of validated types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       }),
     );
 
-  /** A case of the player's press frenzies, measured at no game. */
-  async function insertCase(): Promise<number> {
+  /** A case of the player's events of `eventTypeId`, measured at no game. */
+  async function insertCase(eventTypeId: string): Promise<number> {
     const [written] = await db
       .insert(cases)
       .values({
         playerId,
-        eventTypeId: PRESS_FRENZY,
+        eventTypeId,
         origin: 'historical',
         status: 'not_measurable',
         statusReason: 'no_game_within_window',
@@ -194,17 +214,18 @@ describe('the merge of validated types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   }
 
   /**
-   * The events of the scenario: two of the survivor, one marked to requalify by an earlier
-   * narrowing; three of the press frenzy, one in a case, one dismissed, one marked; one of
-   * another type.
+   * The events of the scenario: two of the survivor, one in a case of the survivor, the other
+   * marked to requalify by an earlier narrowing; three of the press frenzy, one in a case, one
+   * dismissed, one marked; one of another type.
    */
   async function insertEvents(): Promise<void> {
     const ofFrenzy = { eventTypeId: PRESS_FRENZY, sheetEventTypeId: PRESS_FRENZY };
     const dismissal = { detectedStatus: 'dismissed', dismissalReason: 'old_fact' } as const;
     const marked = { typeLinkMark: 'to_requalify' } as const;
-    await insertDetectedEvent(db, { playerId });
+    const ownCaseId = await insertCase(MEDIA_STORM);
+    await insertDetectedEvent(db, { playerId, overrides: { caseId: ownCaseId } });
     await insertDetectedEvent(db, { playerId, overrides: marked });
-    const caseId = await insertCase();
+    const caseId = await insertCase(PRESS_FRENZY);
     await insertDetectedEvent(db, { playerId, overrides: { ...ofFrenzy, caseId } });
     await insertDetectedEvent(db, {
       playerId,
@@ -379,49 +400,72 @@ describe('the merge of validated types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     },
   );
 
-  it('[TAX-27] [TAX-28] merges three types into a fourth with one journal entry and one transition each, and an import then resolves an absorbed identifier to the survivor', async () => {
-    const cover = await insertEventType(db, { id: TABLOID_COVER, name: 'Tabloid cover' });
-    const merging = new Set([MEDIA_STORM, OTHER_TYPE, PRESS_FRENZY, TABLOID_COVER]);
+  it.each([
+    { coverage: COVERS_UNION, links: THREE_MERGED_UNION, marked: 0 },
+    {
+      coverage: { coversUnion: false, coversMore: false },
+      links: THREE_MERGED_REQUALIFIED,
+      marked: 5,
+    },
+  ])(
+    '[TAX-27] [TAX-28] [CL-TAX-08] merges three types into a fourth, union covered $coverage.coversUnion, moving the events of each absorbed type, with one journal entry and one transition each, and an import then resolves an absorbed identifier to the survivor',
+    async ({ coverage, links, marked }) => {
+      const cover = await insertEventType(db, { id: TABLOID_COVER, name: 'Tabloid cover' });
+      const merging = new Set([MEDIA_STORM, OTHER_TYPE, PRESS_FRENZY, TABLOID_COVER]);
+      await insertEvents();
+      await insertDetectedEvent(db, {
+        playerId,
+        overrides: { eventTypeId: TABLOID_COVER, sheetEventTypeId: TABLOID_COVER },
+      });
 
-    const merged = await run({
-      absorbed: [
-        { typeId: TABLOID_COVER, expectedVersion: cover.rowVersion },
-        { typeId: PRESS_FRENZY, expectedVersion: frenzy.rowVersion },
-        { typeId: OTHER_TYPE, expectedVersion: feud.rowVersion },
-      ],
-    });
+      const merged = await run({
+        absorbed: [
+          { typeId: TABLOID_COVER, expectedVersion: cover.rowVersion },
+          { typeId: PRESS_FRENZY, expectedVersion: frenzy.rowVersion },
+          { typeId: OTHER_TYPE, expectedVersion: feud.rowVersion },
+        ],
+        coverage,
+      });
 
-    expect(merged).toMatchObject({
-      ok: true,
-      value: { absorbedTypeIds: [TABLOID_COVER, PRESS_FRENZY, OTHER_TYPE], movedEvents: 0 },
-    });
-    const { types, transitions, journal } = await written();
-    expect(
-      types
-        .filter((type) => merging.has(type.id))
-        .map((type) => [type.id, type.status, type.mergedIntoTypeId]),
-    ).toStrictEqual([
-      [OTHER_TYPE, 'withdrawn', MEDIA_STORM],
-      [MEDIA_STORM, 'validated', null],
-      [PRESS_FRENZY, 'withdrawn', MEDIA_STORM],
-      [TABLOID_COVER, 'withdrawn', MEDIA_STORM],
-    ]);
-    expect(transitions.map((row) => [row.eventTypeId, row.toStatus])).toStrictEqual([
-      [TABLOID_COVER, 'withdrawn'],
-      [PRESS_FRENZY, 'withdrawn'],
-      [OTHER_TYPE, 'withdrawn'],
-    ]);
-    expect(journal.map((row) => [row.messageKey, row.eventTypeId])).toStrictEqual([
-      ['types_merged', MEDIA_STORM],
-      ['types_merged', MEDIA_STORM],
-      ['types_merged', MEDIA_STORM],
-    ]);
-    await expect(resolveTypeId(db, TABLOID_COVER)).resolves.toStrictEqual({
-      kind: 'merged',
-      typeId: TABLOID_COVER,
-      survivor: { id: MEDIA_STORM, name: 'Press attention' },
-    });
-  });
+      expect({ merged, links: await eventLinks() }).toMatchObject({
+        merged: {
+          ok: true,
+          value: {
+            absorbedTypeIds: [TABLOID_COVER, PRESS_FRENZY, OTHER_TYPE],
+            movedEvents: 5,
+            markedToRequalify: marked,
+          },
+        },
+        links,
+      });
+      const { types, transitions, journal } = await written();
+      expect(
+        types
+          .filter((type) => merging.has(type.id))
+          .map((type) => [type.id, type.status, type.mergedIntoTypeId]),
+      ).toStrictEqual([
+        [OTHER_TYPE, 'withdrawn', MEDIA_STORM],
+        [MEDIA_STORM, 'validated', null],
+        [PRESS_FRENZY, 'withdrawn', MEDIA_STORM],
+        [TABLOID_COVER, 'withdrawn', MEDIA_STORM],
+      ]);
+      expect(transitions.map((row) => [row.eventTypeId, row.toStatus])).toStrictEqual([
+        [TABLOID_COVER, 'withdrawn'],
+        [PRESS_FRENZY, 'withdrawn'],
+        [OTHER_TYPE, 'withdrawn'],
+      ]);
+      expect(journal.map((row) => [row.messageKey, row.eventTypeId])).toStrictEqual([
+        ['types_merged', MEDIA_STORM],
+        ['types_merged', MEDIA_STORM],
+        ['types_merged', MEDIA_STORM],
+      ]);
+      await expect(resolveTypeId(db, TABLOID_COVER)).resolves.toStrictEqual({
+        kind: 'merged',
+        typeId: TABLOID_COVER,
+        survivor: { id: MEDIA_STORM, name: 'Press attention' },
+      });
+    },
+  );
 
   it('[TAX-27] refuses a merge without an absorbed type, with the survivor among the absorbed, or with a type given twice, and writes nothing', async () => {
     await expect(attempt({ absorbed: [] })).resolves.toStrictEqual(
@@ -449,12 +493,13 @@ describe('the merge of validated types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await expect(attempt(absorbing('unknown-type'))).resolves.toStrictEqual(
       refused({ kind: 'no_longer_exists', typeId: 'unknown-type' }),
     );
-    await expect(attempt(absorbing('rumor-mill'))).resolves.toStrictEqual(
-      refused({ kind: 'not_validated', typeId: 'rumor-mill', status: 'proposed' }),
-    );
-    await expect(attempt(absorbing('old-feud'))).resolves.toStrictEqual(
-      refused({ kind: 'not_validated', typeId: 'old-feud', status: 'withdrawn' }),
-    );
+    for (const [typeId, status] of NOT_VALIDATED) {
+      const notValidated = refused({ kind: 'not_validated', typeId, status });
+      await expect(attempt(absorbing(typeId))).resolves.toStrictEqual(notValidated);
+      // A survivor that is not validated is refused too, though sent at its current version.
+      const asSurvivor = { survivor: { typeId, expectedVersion: 1 } };
+      await expect(attempt(asSurvivor)).resolves.toStrictEqual(notValidated);
+    }
     await expect(attempt(absorbing(BIRTHDAY))).resolves.toStrictEqual(
       refused({ kind: 'calendar_derived', typeId: BIRTHDAY }),
     );
@@ -473,6 +518,20 @@ describe('the merge of validated types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await expect(
       attempt({ ...unjudged, absorbed: [frenzyAt(frenzy.rowVersion + 1)] }),
     ).resolves.toStrictEqual(refused({ kind: 'changed_elsewhere', current: frenzy }));
+    // A sheet whose only fault is a missing element is not judged either, whichever type is stale.
+    const incomplete = { sheet: { ...SHEET, definition: '' } };
+    await expect(attempt({ ...incomplete, survivor: staleSurvivor })).resolves.toStrictEqual(
+      refused({ kind: 'changed_elsewhere', current: survivor }),
+    );
+    await expect(
+      attempt({
+        ...incomplete,
+        absorbed: [
+          frenzyAt(frenzy.rowVersion),
+          { typeId: OTHER_TYPE, expectedVersion: feud.rowVersion + 1 },
+        ],
+      }),
+    ).resolves.toStrictEqual(refused({ kind: 'changed_elsewhere', current: feud }));
     // A type that is gone is refused before a stale version of the survivor.
     await expect(
       attempt({ survivor: staleSurvivor, ...absorbing('unknown-type') }),
