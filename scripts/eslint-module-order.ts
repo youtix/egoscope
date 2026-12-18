@@ -69,7 +69,7 @@ const LOT_1_DOMAIN = [
   'imports',
 ];
 const LOT_2_DOMAIN = ['collection', 'alerts', 'tracking', 'detection', 'notifications'];
-const COMPOSITION = ['withdrawal', 'todo', 'tasks'];
+const COMPOSITION = ['withdrawal', 'todo', 'tasks', 'screen-parts'];
 const TEST_SUPPORT = 'testing';
 
 /** The modules of src/lib in the allowed order of the module map, section 1.3. */

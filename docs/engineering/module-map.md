@@ -34,7 +34,7 @@ Contents: [0 Find your place](#0-find-your-place) · [1 Layers and flows](#1-lay
 | Layer        | Where                                                                                                                                                                            | What lives there                                                                                                                                                                   | May import                                                 |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | Routes       | `src/app/**`                                                                                                                                                                     | pages (React Server Components), `actions.ts` (Server Actions), `queries.ts` (page-only reads), `schema.ts` (form schemas), view and block components, route handlers (`route.ts`) | any `@/lib/<module>`                                       |
-| Composition  | `src/lib/{withdrawal,todo,tasks}`                                                                                                                                                | use cases that span many modules: event withdrawal, the to-do list, scheduled-task handlers                                                                                        | everything below                                           |
+| Composition  | `src/lib/{withdrawal,todo,tasks,screen-parts}`                                                                                                                                   | use cases that span many modules: event withdrawal, the to-do list, scheduled-task handlers, the display code that several routes share                                            | everything below                                           |
 | Domain       | `src/lib/<domain>` (§2.4, §2.5)                                                                                                                                                  | entities, rules that need the database, read APIs                                                                                                                                  | earlier domain modules (§1.3), machinery, pure core, ports |
 | Machinery    | `src/lib/{env,log,result,time,outbound-addresses,wording,ui,wake-plan,db,journal,params,outbox,incidents,quotas,scheduler,auth,device-drafts,drafts,offline,navigation,backups}` | services every feature uses                                                                                                                                                        | earlier machinery and ports (§1.3)                         |
 | Pure core    | `src/lib/stats-engine`, `src/lib/ai-exchange`                                                                                                                                    | formulas, decision rules, AI exchange contracts and texts                                                                                                                          | nothing in `src/lib`                                       |
@@ -44,7 +44,7 @@ Contents: [0 Find your place](#0-find-your-place) · [1 Layers and flows](#1-lay
 
 ### 1.2 Import rules
 
-1. `src/lib` never imports `src/app`; a route folder never imports another route folder. Code that two routes need goes to `src/lib`. _(lint)_
+1. `src/lib` never imports `src/app`; a route folder never imports another route folder. Code that two routes need goes to `src/lib`; display code among it that reads a domain module's values goes to `screen-parts` (§2.6). _(lint)_
 2. A module is imported only as `@/lib/<module>` (its `index.ts`); no deep import, no relative import across modules. _(lint)_
 3. No import cycle; a module imports only modules listed before it in §1.3. _(lint)_
 4. At most two folder levels below `src/lib`; kebab-case names. Dynamic route segments (`[playerId]`) are camelCase because they become TypeScript properties. _(lint)_
@@ -52,7 +52,7 @@ Contents: [0 Find your place](#0-find-your-place) · [1 Layers and flows](#1-lay
 6. Only port modules make network calls, only `db` opens database connections, only `time` reads the clock, only `env` reads `process.env`. Server-only modules start with `import "server-only"`. _(lint + review)_
 7. A table is written only by the module that owns it (§2, "Owns"), through that module's operations: a Lot 2 eraser deletes the outbox facts of its object through `outbox.deleteFactsOf` (operations.md §1.15). Any module may read any table through `@/lib/db` for lookups and joins; derived values (next game, profile values, coverage, profiled status, case status) are read through their owner's read API. _(review)_
 8. Expected failures are returned as values, never thrown: `Result` in services and actions, each port's own outcome type (with call metadata) at the port boundary; thrown errors mean bugs or infrastructure faults. _(review)_
-9. **Lot boundary** ([ADR 0001](../adr/0001-build-both-lots-in-dependency-ordered-waves.md)): the machinery, the pure core, the Lot 1 ports and the Lot 1 domain modules never import a Lot 2 domain module or a Lot 2 port; the composition modules (`withdrawal`, `todo`, `tasks`) and the routes may, since they come after Lot 2 in §1.3. Lot 2 reactions to Lot 1 work are wired only through the reaction lists of §1.10 and the routes' composed actions (§1.7), behind the lot gate (`navigation.isLotActive(2)`). _(lint, and a test of the Lot 1 build that finds every reaction list empty)_
+9. **Lot boundary** ([ADR 0001](../adr/0001-build-both-lots-in-dependency-ordered-waves.md)): the machinery, the pure core, the Lot 1 ports and the Lot 1 domain modules never import a Lot 2 domain module or a Lot 2 port; the composition modules (`withdrawal`, `todo`, `tasks`, `screen-parts`) and the routes may, since they come after Lot 2 in §1.3. Lot 2 reactions to Lot 1 work are wired only through the reaction lists of §1.10 and the routes' composed actions (§1.7), behind the lot gate (`navigation.isLotActive(2)`). _(lint, and a test of the Lot 1 build that finds every reaction list empty)_
 10. **Database budget** (§1.8): nothing connects to the database at import time or at server start; code reachable from an idle tick or from the Telegram webhook's stranger path opens no database connection. `/api/health` runs the session check of every session-protected handler, `auth.requireSession()`, and nothing else (§3.5): that check reads the session and its account (`sessions`, `accounts`, for the initial-password redirect of §1.4), and at an instance's first check it runs `auth.ensureAccount`, which may create the account or apply a password reset, writing `accounts`, `sessions` and the journal (§3.6). _(review + a test that runs an idle tick against a database stub that fails on any query)_
 
 ### 1.3 Allowed order
@@ -65,7 +65,7 @@ A module may import only modules that appear earlier in this order.
 4. **Machinery:** `wake-plan` → `db` → `journal` → `params` → `outbox` → `incidents` → `quotas` → `scheduler` → `auth` → `device-drafts` → `drafts` → `offline` → `navigation` → `backups`.
 5. **Domain, Lot 1:** `events` → `players` → `games` → `sensitivity` → `calendar-events` → `taxonomy` → `backtests` → `imports`.
 6. **Domain, Lot 2:** `collection` → `alerts` → `tracking` → `detection` → `notifications`.
-7. **Composition:** `withdrawal` → `todo` → `tasks`.
+7. **Composition:** `withdrawal` → `todo` → `tasks` → `screen-parts`.
 8. **Test support:** `testing`, which no production module imports.
 
 Why this domain order: `events` is the lowest domain module — it stores events, and the modules that create or change them trigger the consequences. `sensitivity` reads games and type statuses as data, writes an event's case links through `events.recordCaseLinks`, and calls back none of the modules that call it. `taxonomy` calls `sensitivity` after a merge, split, withdrawal or criterion switch, and `calendar-events` when a calendar-derived type is validated, reactivated or changed. `alerts` sits below `tracking` because tracking closes alert sheets with their outcome; `detection` is the highest Lot 2 producer because dismissal, routing and corrections call `sensitivity`, `alerts`, `tracking` and `backtests`. `wake-plan` sits below `db` because it never touches the database: anything that schedules work can call it.
@@ -515,6 +515,13 @@ The deep-research AI is not a port: the app never calls it (VUE-07, TRV-19). The
 - **Exposes:** `registry`, `runCheckAtOpening`, `checkInstallation`.
 - **Files:** `registry.ts`, `run-check.ts`, `not-yet-implemented.ts`, `installation-check.ts`, one `<task-key>.ts` per task of §4 (`purge.ts` holds the purge step list).
 - **Implements:** TRV-25, TRV-26 and TRV-31 (with `scheduler`). **Depends on:** everything above. **Lot:** foundation (registry), handlers per lot. **Task:** F-tasks (registry, the shared not-yet-implemented handler, the purge machinery steps, each calling the purge operation of its owning module — `journal`, `incidents`, `drafts`, `auth`, `outbox`, `scheduler` and `quotas`, whose foundation tasks run before it (§8) — and the database size sample through `quotas.recordDatabaseSize`, the run check at app opening, the tick route, the barrel's slot for `checkInstallation`), then the area of each handler (§9.2); `installation-check.ts` is the sensitive-crosscutting area's.
+
+#### `screen-parts` — display code that several routes share
+
+- **Does:** holds the display code that two or more routes need and that reads a domain module's values, which `ui`, earlier than the domain modules in §1.3, cannot name: the mapping from the values of a read API to the props of a component of `ui` (the lines of a case list, the entries of a verdict history), the reading of a filter that several screens offer, and small compositions of `ui` components. Values in, props or elements out: no database, no Server Action, no state, no fetch; every text comes from `wording` and every date through `time`. A part joins the module only when two routes need it: code that one route needs stays in that route, and a component that knows nothing of the domain goes to `ui`.
+- **Exposes:** nothing yet; each task that adds a part lists its names here.
+- **Files:** one sub-folder per domain module whose values the parts read (`sensitivity/` first), one kebab-case file per part with its test beside it.
+- **Implements:** rule 1 of §1.2 for display code; no requirement of its own. **Depends on:** `ui`, `wording`, `time`, `navigation`, and the modules whose values its parts show. **Lot:** 1 (+ L2 parts). **Task:** SS-screen-profile-cases creates the folder with the first parts; then each screen task that shares one.
 
 ## 3. Route catalog
 
@@ -981,6 +988,7 @@ Check every item that applies before opening a pull request.
 ```mermaid
 flowchart TB
   subgraph composition["Composition"]
+    screenParts["screen-parts"]
     tasks["tasks"]
     todo["todo"]
     withdrawal["withdrawal"]
