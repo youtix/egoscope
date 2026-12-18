@@ -91,15 +91,17 @@ const classificationLines = (
 ): readonly string[] =>
   linesOf(
     incident({ ...QUOTA_INCIDENT, classification: { ...CLASSIFICATION, ...changes } }, PARIS),
-  ).slice(3, -1);
+  ).slice(4, -1);
 
 describe('the incident messages', () => {
-  it('[TEL-08] [CL-TEL-02] writes an incident and its reminder: nature, since when, what is affected, the consequence, the link', () => {
+  it('[TEL-08] [TEL-15] [CL-TEL-02] writes an incident and its reminder: nature, since when, what is affected, the consequence, what the app does, what the owner can do, the link', () => {
     const expected = [
       '<b>Egoscope · Incident — Press source down</b>',
       'Since Monday 16 November 2026, 07:00 Paris time.',
       'Affected: A national outlet, NBA section.',
       'Articles from this source are no longer collected.',
+      'The app tries this source again at each collection run.',
+      'Check the address of its feed on the sources screen, or deactivate the source.',
       SOURCES_LINK,
     ];
 
@@ -123,6 +125,7 @@ describe('the incident messages', () => {
       '<b>Egoscope · Incident — Task not run</b>',
       'Since Monday 16 November 2026, 07:00 Paris time.',
       'The task did not run, so its work is late.',
+      'The app has started the task without waiting for its next scheduled time.',
       '<a href="https://egoscope.example/journal?entry=9">See the journal</a>',
     ]);
   });
@@ -153,11 +156,48 @@ describe('the incident messages', () => {
     ]);
   });
 
+  it('[TEL-15] says, after the consequence, what the app does meanwhile for every incident and what the owner can do where he can act', () => {
+    const kinds: readonly NotifiedIncidentKind[] = ['press_source_down', ...OTHER_KINDS];
+    const items = (incidentKind: NotifiedIncidentKind) =>
+      linesOf(incident({ ...INCIDENT, incidentKind, subjects: [] }, PARIS)).slice(3, -1);
+
+    expect(kinds.map((kind) => items(kind))).toStrictEqual([
+      [
+        'The app tries this source again at each collection run.',
+        'Check the address of its feed on the sources screen, or deactivate the source.',
+      ],
+      ['The app tries every source again at the next collection run.'],
+      [
+        'The app keeps reading this source at each collection run.',
+        'Check that the address of its feed is still the right one.',
+      ],
+      ['The app keeps trying the source and resumes the updates once it answers.'],
+      [
+        'The app keeps reading the other statistics files and skips this one until it can read its new format.',
+      ],
+      [
+        'The app tries again at the next scheduled backup.',
+        'Check the access to the backup storage and that its space is private.',
+      ],
+      [
+        'The app refuses every login, even with the right password, until the block ends.',
+        'If these login attempts were not yours, change your password once you can sign in.',
+      ],
+    ]);
+    expect(items('task_not_run')).toStrictEqual([
+      'The app has started the task without waiting for its next scheduled time.',
+    ]);
+    expect(
+      linesOf(incident({ ...QUOTA_INCIDENT, classification: null }, PARIS)).slice(3, -1),
+    ).toStrictEqual(['The app waits for the quota to renew, then resumes on its own.']);
+  });
+
   it('[TEL-08] [CL-TEL-04] gives the classification quota incident its waiting articles, nearest player, planned resume and cause', () => {
     expect(linesOf(incident(QUOTA_INCIDENT, PARIS))).toStrictEqual([
       '<b>Egoscope · Incident — Quota reached — Language model</b>',
       'Since Tuesday 17 November 2026, 07:00 Paris time.',
       'The service stops working until this is resolved.',
+      'The app waits for the quota to renew, then resumes on its own.',
       'Waiting articles: 70.',
       'Nearest player: Player C, next game Thursday 19 November 2026, 02:00 Paris time — Wednesday evening in the US, against Team X.',
       'Planned resume: Wednesday 18 November 2026, 07:00 Paris time.',
@@ -225,11 +265,13 @@ describe('the bounds of an incident', () => {
       { ...INCIDENT_END, incidentKind: 'press_source_silent', subjects },
       PARIS,
     );
-    const named = `Affected: ${subjects.slice(0, 12).join('; ')}, and 8 more.`;
+    // The start writes two lines more than the end: what the app does, what the owner can do.
+    const startNamed = `Affected: ${subjects.slice(0, 11).join('; ')}, and 9 more.`;
+    const endNamed = `Affected: ${subjects.slice(0, 12).join('; ')}, and 8 more.`;
 
-    expect([affectedOf(start), affectedOf(end)]).toStrictEqual([named, named]);
+    expect([affectedOf(start), affectedOf(end)]).toStrictEqual([startNamed, endNamed]);
     expect(linesOf(start).at(-1)).toBe(SOURCES_LINK);
-    expect([start.length, end.length]).toStrictEqual([3977, 4004]);
+    expect([start.length, end.length]).toStrictEqual([3800, 4004]);
     // One subject more, with its separator, would pass the limit.
     expect(start.length + 312).toBeGreaterThan(MESSAGE_MAX_LENGTH);
     expect(end.length + 312).toBeGreaterThan(MESSAGE_MAX_LENGTH);
