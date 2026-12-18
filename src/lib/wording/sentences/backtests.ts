@@ -24,5 +24,51 @@ export const backtestsSentences = {
   reductionLeavesNoType:
     'This reduction would leave no type to research. Choose a later season or keep at least one type.',
 
+  // The player backtest block of the player page (BKT-01, BKT-02, BKT-05 to BKT-07, BKT-10,
+  // IMP-24, IMP-31, IHM-56, CL-BKT-26): why a player has no backtest yet, the choice between
+  // "Fill gaps" and "Redo" with its hint, the request list and its columns, the coverage by
+  // type and period, the import history, the remaining refusals, the proposed supplements
+  // with their actions, and what each refused action says, with how to put it right
+  unprofiledReason:
+    'No research result has been imported for him yet, so no past event counts in his profiles. Request a backtest to look for them.',
+  requestKind: 'Kind',
+  fillGaps: 'Fill gaps',
+  redo: 'Redo',
+  requestKindHint:
+    'Fill gaps researches only what his coverage lacks; Redo researches every type over his whole career again.',
+  openTypes: 'Open the types',
+  requestNotCreated: 'No request was created',
+  requestReference: 'Reference',
+  requestTrigger: 'Trigger',
+  requestStatus: 'Status',
+  requestCreatedOn: 'Created on',
+  requestedTypes: 'Requested types',
+  notCovered: 'Not covered',
+  coveredPeriod: 'From {start} to {end}, sheet version {version}',
+  coveredUnderEarlierVersion: 'Covered only under an earlier sheet version',
+  importHistory: 'Import history',
+  importOf: 'Import {n} of {date}, request {reference}',
+  importTally:
+    '{added} added, {duplicates} recognized as duplicates, {ignored} ignored, {refused} refused, {deleted} deleted by replacement',
+  refusalLine: 'Event {position}: {type}, {date}',
+  notProvided: 'not provided',
+  proposedSupplements: 'Proposed supplements',
+  typeSupplement: '{type} over his whole career',
+  uncoveredSince: '{type}, uncovered from {start} to {end}',
+  uncoveredFromFirstGame: '{type}, uncovered from his first NBA game to {end}',
+  supplementWaits: 'Available once the current request is imported or canceled.',
+  acceptSupplement: 'Accept the supplement',
+  supplementNotAccepted: 'The supplement was not accepted',
+  updateRequest: 'Update the request',
+  requestNotUpdated: 'The request was not updated',
+  playerNotFound: 'This player is no longer followed. Open the players list to choose another.',
+  playerWithdrawn:
+    'This player is withdrawn, so nothing can be requested for him. Reactivate him first.',
+  supplementNotProposed:
+    'This supplement is no longer proposed. Reload the page to see what is proposed now.',
+  requestNotToDo:
+    'This request is no longer to do: it was imported or canceled meanwhile. Reload the page to see it as it now stands.',
+  actionUnavailable: 'The app could not do this now. Try again, and if it fails again, try later.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
