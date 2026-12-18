@@ -10,8 +10,14 @@ import type { IsoDate } from '@/lib/time';
 
 type Reader = Database | Transaction;
 
+/**
+ * The name of a live object, and for an import the request it belongs to, by which its
+ * screen is found (IHM-38).
+ */
+export type ReferenceName = Readonly<{ name: string; requestId?: number }>;
+
 /** The names of the live objects that entries name, each under `nameKey` of its reference. */
-export type ReferenceNames = ReadonlyMap<string, string>;
+export type ReferenceNames = ReadonlyMap<string, ReferenceName>;
 
 /** No name at all: every subject then reads by what it is ("a followed player"). */
 export const NO_NAMES: ReferenceNames = new Map();
@@ -20,7 +26,7 @@ export const NO_NAMES: ReferenceNames = new Map();
 export const nameKey = (ref: JournalObjectRef): string => `${ref.kind}:${String(ref.id)}`;
 
 /** One name read: the identifier of its object, then its name. */
-type Named = readonly [id: string | number, name: string];
+type Named = readonly [id: string | number, name: ReferenceName];
 
 /**
  * The lookup of the names of one kind of object: one statement for all its identifiers,
@@ -82,7 +88,7 @@ const LOOKUPS = new Map<ObjectKind, Lookup>([
         .select({ id: followedPlayers.id, name: followedPlayers.displayName })
         .from(followedPlayers)
         .where(inArray(followedPlayers.id, textIds(ids)));
-      return rows.map(({ id, name }) => [id, name]);
+      return rows.map(({ id, name }) => [id, { name }]);
     },
   ],
   [
@@ -92,7 +98,10 @@ const LOOKUPS = new Map<ObjectKind, Lookup>([
         .select({ id: eventTypes.id, name: eventTypes.name })
         .from(eventTypes)
         .where(inArray(eventTypes.id, textIds(ids)));
-      return rows.map(({ id, name }) => [id, sentence('crossCutting.typeNamed', { type: name })]);
+      return rows.map(({ id, name }) => [
+        id,
+        { name: sentence('crossCutting.typeNamed', { type: name }) },
+      ]);
     },
   ],
   [
@@ -111,7 +120,7 @@ const LOOKUPS = new Map<ObjectKind, Lookup>([
         .innerJoin(followedPlayers, eq(followedPlayers.id, events.playerId))
         .innerJoin(eventTypes, eq(eventTypes.id, events.eventTypeId))
         .where(inArray(events.id, numberIds(ids)));
-      return rows.map(({ id, ...event }) => [id, eventName(event, timeZone)]);
+      return rows.map(({ id, ...event }) => [id, { name: eventName(event, timeZone) }]);
     },
   ],
   [
@@ -125,7 +134,7 @@ const LOOKUPS = new Map<ObjectKind, Lookup>([
         .where(inArray(cases.id, numberIds(ids)));
       return rows.map(({ id, player, type }) => [
         id,
-        sentence('crossCutting.caseNamed', { player, type }),
+        { name: sentence('crossCutting.caseNamed', { player, type }) },
       ]);
     },
   ],
@@ -138,7 +147,7 @@ const LOOKUPS = new Map<ObjectKind, Lookup>([
         .where(inArray(backtestRequests.id, numberIds(ids)));
       return rows.map(({ id, reference }) => [
         id,
-        sentence('crossCutting.requestNamed', { reference }),
+        { name: sentence('crossCutting.requestNamed', { reference }) },
       ]);
     },
   ],
@@ -149,14 +158,18 @@ const LOOKUPS = new Map<ObjectKind, Lookup>([
         .select({
           id: imports.id,
           number: imports.sequenceNumber,
+          requestId: imports.backtestRequestId,
           reference: backtestRequests.reference,
         })
         .from(imports)
         .innerJoin(backtestRequests, eq(backtestRequests.id, imports.backtestRequestId))
         .where(inArray(imports.id, numberIds(ids)));
-      return rows.map(({ id, number, reference }) => [
+      return rows.map(({ id, number, requestId, reference }) => [
         id,
-        sentence('crossCutting.importNamed', { number: formatCount(number), reference }),
+        {
+          name: sentence('crossCutting.importNamed', { number: formatCount(number), reference }),
+          requestId,
+        },
       ]);
     },
   ],
@@ -180,7 +193,7 @@ export async function referenceNames(
       idsByKind.set(ref.kind, (idsByKind.get(ref.kind) ?? new Set()).add(ref.id));
     }
   }
-  const names = new Map<string, string>();
+  const names = new Map<string, ReferenceName>();
   for (const [kind, lookup] of LOOKUPS) {
     const ids = idsByKind.get(kind);
     if (ids === undefined) {

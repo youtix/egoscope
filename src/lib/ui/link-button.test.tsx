@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
@@ -24,6 +24,15 @@ describe('LinkButton', () => {
       'href',
       'https://research.example/new',
     );
+  });
+
+  it('[TRV-49] leads to a download of a route handler as a plain link, which the browser follows itself', () => {
+    render(<LinkButton href="/api/exports/journal?from=2026-11-01&to=2026-11-30" label="Export" />);
+    const link = screen.getByRole('link', { name: 'Export' });
+
+    expect(link).toHaveAttribute('href', '/api/exports/journal?from=2026-11-01&to=2026-11-30');
+    // The app's router takes a click on a link to a screen; the browser keeps this one.
+    expect(fireEvent.click(link)).toBe(true);
   });
 });
 

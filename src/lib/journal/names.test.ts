@@ -36,12 +36,6 @@ async function databaseWithPlayer(): Promise<Database> {
   return database.db;
 }
 
-/** The texts of the journal, oldest first. */
-async function texts(db: Database): Promise<readonly string[]> {
-  const page = await list(db, { timeZone: PARIS, pageSize: 20 });
-  return page.entries.map((entry) => entry.text).toReversed();
-}
-
 describe(
   'the names of the items that the journal names',
   { timeout: DATABASE_TEST_TIMEOUT_MS },
@@ -94,7 +88,8 @@ describe(
         await record(tx, { messageKey: 'import_saved', importId: imported.id, occurredAt: at(8) });
       });
 
-      const shown = await texts(db);
+      const page = await list(db, { timeZone: PARIS, pageSize: 20 });
+      const shown = page.entries.map((entry) => entry.text).toReversed();
 
       expect(shown.map((text) => text.slice(0, text.indexOf('.') + 1))).toStrictEqual([
         'You paused Ansel Varga.',

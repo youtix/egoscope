@@ -22,6 +22,8 @@ const PARIS = 'Europe/Paris';
 // Two invented players of the league, followed.
 const PLAYER_ID = leaguePlayerId('p01');
 const OTHER_PLAYER_ID = leaguePlayerId('p02');
+// When the two events were reported: Wednesday 18 November 2026 at noon UTC, the same day in Paris.
+const REPORTED_AT = Date.UTC(2026, 10, 18, 12);
 // Two events of the first player, the first and the second written.
 const ERASED_EVENT = 1;
 const OTHER_EVENT = 2;
@@ -39,8 +41,9 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertEventType(db);
     await insertPlayer(db);
     await insertPlayer(db, { source: 'p02' });
-    await insertDetectedEvent(db, { playerId: PLAYER_ID });
-    await insertDetectedEvent(db, { playerId: PLAYER_ID });
+    const reported = { referenceAt: new Date(REPORTED_AT) };
+    await insertDetectedEvent(db, { playerId: PLAYER_ID, overrides: reported });
+    await insertDetectedEvent(db, { playerId: PLAYER_ID, overrides: reported });
     const [incident] = await db
       .insert(incidents)
       .values({ kind: 'stats_source_unavailable' })
@@ -95,7 +98,7 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         null,
       ],
       [
-        'An event was derived from the calendar. Its case is measured once the game is played and its statistics are in. What to do: nothing.',
+        'The Media storm event of Ansel Varga on Wed 18 Nov 2026 was derived from the calendar. Its case is measured once the game is played and its statistics are in. What to do: nothing.',
         { kind: 'event', id: OTHER_EVENT },
       ],
     ]);

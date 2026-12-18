@@ -61,7 +61,7 @@ function designation(
   names: ReferenceNames,
 ): string {
   if (objectRef !== null) {
-    return names.get(nameKey(objectRef)) ?? LIVE_SUBJECTS[objectRef.kind];
+    return names.get(nameKey(objectRef))?.name ?? LIVE_SUBJECTS[objectRef.kind];
   }
   return subject === 'player'
     ? sentence('crossCutting.deletedPlayer')

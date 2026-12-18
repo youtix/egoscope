@@ -4,12 +4,14 @@ import { journalEntries, journalTechnicalDetails, taskRuns } from '@/lib/db';
 import { formatInstant, toEpochMs } from '@/lib/time';
 import { valueLabel } from '@/lib/wording';
 
-import { referenceNames } from './names';
+import { nameKey, referenceNames } from './names';
 import { entrySubject, renderEntry } from './render';
 import { readDetails } from './technical-details';
 
 import type { JournalMessageKey } from './catalog';
 import type { JournalEntryCategory, JournalLevel } from './entries';
+import type { ReferenceNames } from './names';
+import type { JournalObjectRef } from './references';
 import type { RenderedEntry } from './render';
 import type { StoredTechnicalDetails } from './technical-details';
 import type { Database, Transaction } from '@/lib/db';
@@ -53,6 +55,8 @@ export type JournalEntryView = RenderedEntry &
      * screen shows together as one pass (TRV-26); null for any other entry.
      */
     passId: string | null;
+    /** For an entry that leads to an import, its request, by which the import's screen is found (IHM-38). */
+    importRequestId: number | null;
     /** Only when asked for, and when the entry has some (TRV-44). */
     technicalDetails: StoredTechnicalDetails | null;
   }>;
@@ -119,6 +123,11 @@ function filters(query: Omit<JournalQuery, 'timeZone' | 'pageSize'>): SQL | unde
   );
 }
 
+/** The request of the import that `subject` names, when it names a live import. */
+function requestOf(subject: JournalObjectRef | null, names: ReferenceNames): number | null {
+  return subject?.kind === 'import' ? (names.get(nameKey(subject))?.requestId ?? null) : null;
+}
+
 /**
  * The entries that `reading` asks for, each with its text built at display, and its
  * technical details when asked for, read in the same query (TRV-44, CL-TRV-10).
@@ -149,10 +158,15 @@ async function readEntries(
     .where(reading.where)
     .orderBy(...reading.order)
     .limit(reading.limit);
-  const subjects = rows.map(({ entry }) => entrySubject(entry));
-  const names = await referenceNames(db, subjects, timeZone);
-  return rows.map(({ entry, details, passId }) => ({
+  const read = rows.map((row) => ({ ...row, subject: entrySubject(row.entry) }));
+  const names = await referenceNames(
+    db,
+    read.map(({ subject }) => subject),
+    timeZone,
+  );
+  return read.map(({ entry, details, passId, subject }) => ({
     ...renderEntry(entry, timeZone, names),
+    importRequestId: requestOf(subject, names),
     id: entry.id,
     occurredAt: toEpochMs(entry.occurredAt.getTime()),
     category: entry.category,
