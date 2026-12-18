@@ -52,7 +52,9 @@ test.describe('The backtest block of the player page', () => {
     ).toBeVisible();
 
     const supplements = block.getByRole('region', { name: 'Proposed supplements' });
-    await expect(supplements.getByText(/^Media storm from Tue 1 Jul 2025 to /u)).toBeVisible();
+    await expect(
+      supplements.getByText(/^Media storm, uncovered from Tue 1 Jul 2025 to /u),
+    ).toBeVisible();
     await supplements.getByRole('button', { name: 'Accept the supplement' }).click();
 
     await expect(page).toHaveURL(REQUEST_SCREEN);

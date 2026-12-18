@@ -288,6 +288,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('registers the per-caller scenarios under names that start with own-, and no shared one under such a name', () => {
     expect([...instanceScenarios.keys()]).toStrictEqual([
+      'own-backtest-block',
       'own-bereavement-request-to-do',
       OWN_JOURNAL_ENTRIES,
       'own-player-to-delete',
