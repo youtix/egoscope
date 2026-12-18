@@ -7,9 +7,11 @@ import { and, eq } from 'drizzle-orm';
 import { backtestRequests, backtestRequestTypes } from '@/lib/db';
 import { listByStatus, validatedSheets } from '@/lib/taxonomy';
 
+import { urgentDeadlines } from './detection-reads';
 import { rankedTodo, requestRows } from './request-reads';
 
 import type { Reader, RequestPlayer } from './request-reads';
+import type { EpochMs } from '@/lib/time';
 
 /** The name of every type, whatever its state (TAX-10). */
 export async function typeNames(db: Reader): Promise<ReadonlyMap<string, string>> {
@@ -43,13 +45,13 @@ export type OutdatedPrompt = Readonly<{
 
 /**
  * The requests to do whose prompt rests on an earlier version of the sheet of a requested
- * type, in the order of the to-do list, each with those types and both versions, so that
+ * type, in the order of the to-do list at `at`, each with those types and both versions, so that
  * the owner regenerates the prompt before launching the research (TAX-23, BKT-15). A type
  * a reduction took out of the prompt, a type that is no longer a validated research type
  * and a request that is not to do are left out.
  */
-export async function outdatedPrompts(db: Reader): Promise<readonly OutdatedPrompt[]> {
-  const requests = rankedTodo(await requestRows(db, 'to_do'));
+export async function outdatedPrompts(db: Reader, at: EpochMs): Promise<readonly OutdatedPrompt[]> {
+  const requests = rankedTodo(await requestRows(db, 'to_do'), await urgentDeadlines(db, at));
   const requested = await db
     .select({
       requestId: backtestRequestTypes.backtestRequestId,

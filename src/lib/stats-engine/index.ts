@@ -414,6 +414,18 @@ export type {
 } from './backtest/deadline';
 
 // backtest/urgency.ts
+export {
+  measuredGameTiming,
+  movedDeadline,
+  orderAttachedEvents,
+  urgentEvent,
+} from './backtest/urgency';
+export type {
+  AttachedEventGame,
+  MeasuredGameTiming,
+  UrgencyGame,
+  UrgentEvent,
+} from './backtest/urgency';
 
 // --- correspondence/ -------------------------------------------------------------
 
