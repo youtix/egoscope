@@ -259,9 +259,9 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 
 - **Affects:** JOU-04, JOU-06
 - **Problem:** JOU-06 has the to-do list invite the owner to add players while none is followed, and JOU-04 has it remind him that the list is shorter than the minimum; with no player at all both apply.
-- **Ruling:**
-  - With no player at all, the to-do list shows only the invitation of JOU-06; the reminder of JOU-04 starts with the first player of any status.
-  - Not in the code on `main`: UI-todo-players (issue #255) builds it.
+- **Ruling:** as built:
+  - With no player at all, the to-do list shows only the invitation of JOU-06: `playerItems` (`src/lib/todo/players.ts`) answers `[{ ref: NEW_PLAYER }]` alone when `players.length === 0`, where `followedPlayersWithAbsence` reads every followed player, whatever his status.
+  - The reminder of JOU-04 starts with the first player of any status, a withdrawn one included: from then on `playerItems` gives no invitation, and gives the reminder while fewer players are active than `players.indicativeMin` (`active < indicativeMin` in `reminderItems`), then the mappings to establish and the pause suggestions.
 - **Why:** the invitation already says that the list is empty, and a reminder beside it would say the same thing twice.
 - **Owner review:** yes — should the to-do list show only the invitation while no player is followed, the minimum's reminder starting with the first player?
 
@@ -269,11 +269,11 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 
 - **Affects:** JOU-22
 - **Problem:** JOU-22 says that a declined suggestion comes back only after a new game played and a new prolonged absence, without saying which game counts as new.
-- **Ruling:**
-  - After the owner declines "Suggest pausing", the suggestion stays quiet until a game of that player starts strictly after the decline; a game that started before or at the very moment does not bring it back.
-  - Not in the code on `main`: UI-todo-players (issue #255) builds it.
-- **Why:** the owner declined knowing the games played until then, and only a game after the decline is news.
-- **Owner review:** yes — should only a game that starts strictly after the decline bring a declined pause suggestion back?
+- **Ruling:** as built:
+  - After the owner declines "Suggest pausing", the suggestion stays quiet until he has played a game that started strictly after the decline and his count of consecutive team games missed reaches `players.prolongedAbsenceGames` again; a game that started before the decline or at that very instant, and a game he did not play, do not bring it back.
+  - `isPauseSuggested` (`src/lib/todo/players.ts`) holds `isLongAbsence && statusGates(player.status).pauseSuggestion && hasNoStandingDecline`, where `isLongAbsence` is `gamesMissed !== null && gamesMissed >= threshold`, with `gamesMissed` the stored `consecutive_team_games_missed` and `threshold` the parameter `players.prolongedAbsenceGames`, and `hasNoStandingDecline` is `declinedAt === null || (lastGamePlayedAt !== null && lastGamePlayedAt > declinedAt)`, with `lastGamePlayedAt` the scheduled start of the game that `player_indicators.last_game_played_id` names, his last game played.
+- **Why:** the owner declined knowing the games played until then, and only a game played after the decline is news; JOU-22 asks for a new game played, then a new prolonged absence.
+- **Owner review:** yes — should only a game he played that starts strictly after the decline, followed by a new prolonged absence, bring a declined pause suggestion back?
 
 ## Ruled elsewhere
 
