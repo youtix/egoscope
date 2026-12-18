@@ -114,8 +114,6 @@ async function importedPair(db: Database): Promise<ImportedPair> {
       importId: imported.id,
       outcome: 'added' as const,
       playerEventId: event.id,
-      eventTypeAsRead: MEDIA_STORM,
-      dateAsRead: event.referenceDateOn,
     })),
   );
   await db.insert(importPossibleDuplicates).values({
@@ -463,7 +461,6 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       db
         .select({
           eventCount: sensitivityProfiles.eventCount,
-          validCount: sensitivityProfiles.validCount,
         })
         .from(sensitivityProfiles)
         .where(
@@ -492,8 +489,8 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
         .where(eq(eventCorrections.playerEventId, withdrawn.id)),
       itsCase: await db.select().from(cases).where(eq(cases.id, caseId)),
     }).toStrictEqual({
-      before: [{ eventCount: 7, validCount: 7 }],
-      after: [{ eventCount: 6, validCount: 6 }],
+      before: [{ eventCount: 7 }],
+      after: [{ eventCount: 6 }],
       event: [],
       sources: [],
       corrections: [],
