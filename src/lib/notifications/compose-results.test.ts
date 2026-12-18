@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  cases,
   createTestDatabase,
   events,
   eventTypes,
@@ -26,6 +27,7 @@ import {
   insertTrackedGameResult,
   leaguePlayerId,
   MEDIA_STORM,
+  teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
 import { trackedCase } from '@/lib/tracking';
@@ -46,6 +48,8 @@ const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
 const PROPOSED = 'proposed-tunnel-talk';
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 12));
+// A later game of team 1 than the one the case expects.
+const MEASURED_DAY = '2026-11-13';
 // What a message reads of the profile, its confidence aside.
 const WRITTEN_PROFILE = {
   validCount: 8,
@@ -236,8 +240,10 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
   }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('a tracked game result', () => {
-    it('[TEL-13] [TEL-02] writes the stored result of the case, its game and the absolute link of the case', async () => {
+    it('[TEL-13] [TEL-02] writes the stored result of the case, the game it measured and the absolute link of the case', async () => {
       const { message, caseId } = await resultMessage(db, MEASURED);
+      const { gameId } = await teamOneGameOn(db, MEASURED_DAY);
+      await db.update(cases).set({ measuredGameId: gameId }).where(eq(cases.id, caseId));
       const expected = await measuredData(db, teamOneId, caseId);
 
       await expect(composeNow(db, message.id)).resolves.toStrictEqual({
@@ -247,7 +253,7 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
           facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
         },
       });
-      expect(expected.game).not.toBeNull();
+      expect(expected.game?.usDate).toBe(MEASURED_DAY);
     });
 
     it('[TEL-13] [SUI-19] [CL-SEN-03] writes the label of the reason that replaces a measurement, or of the status for the criteria that excluded the case', async () => {
@@ -284,7 +290,7 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
       );
     });
 
-    it('[TEL-13] [SEN-31] writes a profile below the case threshold with its count, and links the sheet of the event when it is on one', async () => {
+    it('[TEL-13] [SEN-31] writes a profile below the case threshold with its count, none from the threshold on, and links the sheet of the event when it is on one', async () => {
       const { message, caseId, eventId } = await resultMessage(db, {
         ...MEASURED,
         profile: { ...PROFILE, validCount: 4 },
@@ -303,6 +309,21 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
             result: { ...data.result, profile: { ...WRITTEN_PROFILE, validCount: 4 } },
             belowThreshold: { validCount: 4, threshold: 5 },
             targetUrl: `${BASE}/alerts/${String(sheet.id)}`,
+          },
+          zone,
+        ),
+      );
+      const reached = await resultMessage(db, {
+        ...MEASURED,
+        profile: { ...PROFILE, validCount: 5 },
+      });
+      const reachedData = await measuredData(db, teamOneId, reached.caseId);
+      const atThreshold = await composeNow(db, reached.message.id);
+      expect(atThreshold.ok && atThreshold.value.text).toBe(
+        renderMessage(
+          {
+            ...reachedData,
+            result: { ...reachedData.result, profile: { ...WRITTEN_PROFILE, validCount: 5 } },
           },
           zone,
         ),

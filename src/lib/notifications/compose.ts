@@ -83,8 +83,14 @@ const COMPOSERS: ReadonlyMap<NotificationMessageRow['kind'], Composer> = new Map
   ],
 ]);
 
-/** The composer of a message read at `now` with links built on `base`: its data, before its text. */
-function composerAt(db: Reader, now: EpochMs, base: string): ComposeMember {
+/**
+ * The composer of a message read at `now` in the owner's `zone`, with links built on `base`:
+ * its data, before its text.
+ */
+function composerAt(
+  db: Reader,
+  { now, zone, base }: Readonly<{ now: EpochMs; zone: string; base: string }>,
+): ComposeMember {
   const composeAt: ComposeMember = async (messageId) => {
     const [message] = await db
       .select()
@@ -106,7 +112,7 @@ function composerAt(db: Reader, now: EpochMs, base: string): ComposeMember {
     const context: ComposeContext = {
       db,
       now,
-      zone: await getParam(db, 'display.timeZone'),
+      zone,
       message,
       facts,
       eventIds: events.map((row) => row.eventId),
@@ -138,11 +144,11 @@ export async function composeMessage(
   if (!base.ok) {
     return err('app_base_url_missing');
   }
-  const composed = await composerAt(db, now, base.value)(messageId);
+  const zone = await getParam(db, 'display.timeZone');
+  const composed = await composerAt(db, { now, zone, base: base.value })(messageId);
   if (!composed.ok) {
     return composed;
   }
   const { data, facts } = composed.value;
-  const zone = await getParam(db, 'display.timeZone');
   return ok({ text: renderMessage(data, zone), facts });
 }

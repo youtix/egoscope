@@ -121,7 +121,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     zone = await getParam(db, 'display.timeZone');
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[TEL-15] [CL-TEL-04] names the outlets of the sources of a press incident, since the earliest, with the link of the sources', async () => {
+  it('[TEL-15] [CL-TEL-04] names the outlets of the sources of a press incident once each, since the earliest, with the link of the sources', async () => {
     const first = await insertPressSource(db, { overrides: { outletName: FIRST_OUTLET } });
     const second = await insertPressSource(db, { overrides: { outletName: SECOND_OUTLET } });
     const firstDown = await opened({
@@ -134,7 +134,17 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
       pressSourceId: second.id,
       since: EARLIER,
     });
-    const message = await incidentMessage('incident_start', [firstDown, secondDown]);
+    const sameOutlet = await insertPressSource(db, { overrides: { outletName: FIRST_OUTLET } });
+    const sameOutletDown = await opened({
+      kind: 'press_source_down',
+      pressSourceId: sameOutlet.id,
+      since: OPENED,
+    });
+    const message = await incidentMessage('incident_start', [
+      firstDown,
+      secondDown,
+      sameOutletDown,
+    ]);
     const expected: IncidentData = {
       kind: 'incident_start',
       incidentKind: 'press_source_down',
@@ -149,6 +159,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
       value: {
         text: renderMessage(expected, zone),
         facts: [
+          { factId: AN_ID, holds: true, hasGameStarted: false },
           { factId: AN_ID, holds: true, hasGameStarted: false },
           { factId: AN_ID, holds: true, hasGameStarted: false },
         ],
@@ -251,7 +262,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     );
   });
 
-  it('[TEL-15] [TEL-23] writes no queue for a classification incident that ended before its start was sent', async () => {
+  it('[TEL-15] [TEL-23] writes no queue for a classification incident that ended before its start was sent, even while another one is open', async () => {
     const incidentId = await opened({
       kind: 'quota_reached',
       serviceRole: 'language_model',
@@ -263,6 +274,17 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     await db.transaction(async (tx) =>
       close(tx, { kind: 'quota_reached', serviceRole: 'language_model' }),
     );
+    const reopened = await opened({
+      kind: 'quota_reached',
+      serviceRole: 'language_model',
+      quotaCauses: ['limit_reached'],
+      waitingArticles: 0,
+    });
+    await db
+      .insert(classificationIncidentDetails)
+      .values({ incidentId: reopened, cause: 'limit_reached' });
+    const summary = await classificationIncidentSummary(db, await classificationChain(db));
+    expect(summary?.incidentId).toBe(reopened);
     const expected: IncidentData = {
       kind: 'incident_start',
       incidentKind: 'quota_reached',
@@ -322,7 +344,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     });
   });
 
-  it('[TRV-54] [H-TEL-07] writes the export reminder with no export yet and the screen that exports, while its reminder is open', async () => {
+  it('[TRV-54] [H-TEL-07] writes the export reminder with no export yet and the screen that exports, which holds while its reminder is open', async () => {
     const incidentId = await opened({ kind: 'export_reminder' });
     const message = await incidentMessage('export_reminder', [incidentId]);
 
@@ -336,6 +358,9 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
         facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
       },
     });
+    await db.transaction(async (tx) => close(tx, { kind: 'export_reminder' }));
+    const closed = await composeAt(message.id);
+    expect(closed.ok && closed.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
   });
 
   it('[TEL-15] refuses an incident message that has no incident left', async () => {

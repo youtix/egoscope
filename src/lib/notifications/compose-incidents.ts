@@ -73,7 +73,8 @@ async function subjectsOf(db: Reader, rows: readonly IncidentRow[]): Promise<rea
   );
   const roles: string[] = [];
   for (const row of rows) {
-    if (row.kind === 'quota_reached' && row.serviceRole !== null) {
+    // Only a quota incident names a service (operations.md, `incidents.service_role`).
+    if (row.serviceRole !== null) {
       roles.push(valueLabel('ServiceRole', row.serviceRole));
     }
   }
