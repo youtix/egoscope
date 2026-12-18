@@ -24,6 +24,12 @@ const NO_WORD = player(A, [plain('!!!'), ambiguous('Ash')], '...');
 const AMBIGUOUS_ASH = player(A, [plain('Ansel Varga'), ambiguous('Ash')], 'Comets');
 const TWO_AMBIGUOUS = player(A, [ambiguous('Ash'), ambiguous('Flash')]);
 const PLAIN_AND_AMBIGUOUS = player(A, [plain('ash'), ambiguous('Ash')]);
+// The same name marked ambiguous first, then plain in another spelling.
+const AMBIGUOUS_AND_PLAIN = player(A, [ambiguous('Élio'), plain('Elio')]);
+// One ambiguous name in two spellings that differ only by their periods, or their apostrophe.
+const INITIALS_TWICE = player(A, [ambiguous('T.J.'), ambiguous('TJ')]);
+const ELISION_TWICE = player(A, [ambiguous("D'Arcy"), ambiguous('DArcy')]);
+const ACCENTED_TEAM = player(A, [ambiguous('Ash')], 'Hérons');
 const SHARED = [
   player(A, [plain('Dario Castell'), plain('Dario')], 'Comets'),
   player(B, [plain('Dario Lindqvist'), plain('Dario')], 'Otters'),
@@ -56,24 +62,34 @@ const SIDES = fc.oneof(
 const BEFORE = ['', '(', '"', '« ', "l'", 'd’', '-', '...'];
 const AFTER = ['', ',', '.', '!', ')', '"', ' »', "'s", '’s', "'", ':'];
 const ACUTE = '́';
+// What may follow a letter inside a name: nothing, a period or a hyphen ("A.n-sel").
+const INNER_MARKS = ['', '.', '-', '‐'];
 
-/** One letter in either case, accented or not. */
-function written(letter: string, { upper, accent }: Readonly<{ upper: boolean; accent: boolean }>) {
+/** How one letter is written. */
+type Writing = Readonly<{ upper: boolean; accent: boolean; mark: string }>;
+const PLAIN_WRITING: Writing = { upper: false, accent: false, mark: '' };
+
+/** One letter in either case, accented or not, followed by a mark or none. */
+function written(letter: string, { upper, accent, mark }: Writing) {
+  if (letter === ' ') {
+    return letter;
+  }
   const cased = upper ? letter.toUpperCase() : letter;
-  return accent && letter !== ' ' ? `${cased}${ACUTE}`.normalize('NFC') : cased;
+  const accented = accent ? `${cased}${ACUTE}`.normalize('NFC') : cased;
+  return `${accented}${mark}`;
 }
 
-/** `name` written with each letter in either case, some of them accented. */
-const disguised = (name: string) =>
+/** `name` written with each letter in either case, some accented, some followed by one of `marks`. */
+const disguised = (name: string, marks: readonly string[] = ['']) =>
   fc
-    .array(fc.record({ upper: fc.boolean(), accent: fc.boolean() }), {
-      minLength: name.length,
-      maxLength: name.length,
-    })
+    .array(
+      fc.record({ upper: fc.boolean(), accent: fc.boolean(), mark: fc.constantFrom(...marks) }),
+      { minLength: name.length, maxLength: name.length },
+    )
     .map((choices) =>
-      Array.from(name, (letter, index) =>
-        written(letter, choices[index] ?? { upper: false, accent: false }),
-      ).join(''),
+      Array.from(name, (letter, index) => written(letter, choices[index] ?? PLAIN_WRITING)).join(
+        '',
+      ),
     );
 
 describe('matchNames', () => {
@@ -103,11 +119,46 @@ describe('matchNames', () => {
     expect(inTitles(titles, [ASH])).toStrictEqual([[], [A]]);
   });
 
-  it('[DET-03] finds a name whatever the words, the case, the accents and the punctuation around it (fast-check)', () => {
+  it('[DET-03] reads a name alike with or without the punctuation inside it, in the name or in the text', () => {
+    const found = [
+      ...inTitles(
+        ['TJ Marsh scores 40', 'T.J. Marshall scores'],
+        [player(A, [plain('T.J. Marsh')])],
+      ),
+      ...inTitles(
+        ['T.J. Marsh scores 40', "L'agent d'A.J. Marsh"],
+        [player(A, [plain('TJ Marsh')])],
+      ),
+      ...inTitles(["L'agent d'A.J. Pell", "A.J.'s night"], [player(A, [plain('AJ')])]),
+      ...inTitles(['DArcy Pell scores', 'Darcy Pellman'], [player(A, [plain('D’Arcy Pell')])]),
+      ...inTitles(["D'Arcy Pell scores", 'D‘Arcy Pell scores'], [player(A, [plain('DArcy Pell')])]),
+      ...inTitles(['JeanLuc Pell', 'Jean Luc Pell'], [player(A, [plain('Jean-Luc Pell')])]),
+    ];
+
+    expect(found).toStrictEqual([[A], [], [A], [], [A], [A], [A], [], [A], [A], [A], [A]]);
+  });
+
+  it('[DET-03] writes plain the letters that keep their mark once decomposed', () => {
+    const pairs = [
+      ['Søren Varga', 'SOREN VARGA scores'],
+      ['Łukas Varga', 'Lukas Varga scores'],
+      ['Đuro Varga', 'Duro Varga scores'],
+      ['Ælin Varga', 'Aelin Varga scores'],
+      ['Œlie Varga', 'Oelie Varga scores'],
+      ['Elias Strauß', 'Elias Strauss scores'],
+      ['Darı Varga', 'Dari Varga scores'],
+      ['Dʼarcy Varga', "D'Arcy Varga scores"],
+    ] as const;
+    const found = pairs.map(([name, title]) => matchNames([title], [player(A, [plain(name)])]));
+
+    expect(found).toStrictEqual(pairs.map(() => [A]));
+  });
+
+  it('[DET-03] finds a name whatever the words, the case, the accents and the punctuation around it and inside it (fast-check)', () => {
     const around = fc.record({
       before: fillers,
       opening: fc.constantFrom(...BEFORE),
-      name: disguised('ansel varga'),
+      name: disguised('ansel varga', INNER_MARKS),
       closing: fc.constantFrom(...AFTER),
       after: fillers,
     });
@@ -157,9 +208,23 @@ describe('matchNames', () => {
       'Ash leads Redstone',
       'Ash leads RSC',
       'Ash, or Ansel Varga, leads',
+      'Ash leads Cometsville',
+      'Ash and the COMETS’ coach',
     ];
+    const accented = inTitles(['Ash and the Herons', 'Ash and the Heronsville'], [ACCENTED_TEAM]);
 
-    expect(inTitles(titles, [AMBIGUOUS_ASH])).toStrictEqual([[], [A], [A], [], [], [A]]);
+    expect([...inTitles(titles, [AMBIGUOUS_ASH]), ...accented]).toStrictEqual([
+      [],
+      [A],
+      [A],
+      [],
+      [],
+      [A],
+      [],
+      [A],
+      [A],
+      [],
+    ]);
   });
 
   it('[DET-04] [CA-DET-03] counts two ambiguous variants of one player as each other’s clue', () => {
@@ -183,9 +248,12 @@ describe('matchNames', () => {
       ...inTitles(titles, SHARED_AMBIGUOUS_FOR_A),
       ...inTitles(['Dario scores 30'], SHARED_AMBIGUOUS),
       ...inTitles(['Ash is back'], [PLAIN_AND_AMBIGUOUS]),
+      ...inTitles(['Elio is back'], [AMBIGUOUS_AND_PLAIN]),
+      ...inTitles(['TJ is back', 'T.J. is back'], [INITIALS_TWICE]),
+      ...inTitles(['DArcy is back', 'D’Arcy is back'], [ELISION_TWICE]),
     ];
 
-    expect(found).toStrictEqual([[B], [A], [], [A]]);
+    expect(found).toStrictEqual([[B], [A], [], [A], [A], [], [], [], []]);
   });
 
   it('[DET-04] gives the recognized players in the order they are searched', () => {
@@ -208,8 +276,10 @@ describe('isNameCited', () => {
       isNameCited(['Night', 'Clash in Áshville'], 'Ash'),
       isNameCited(['Night', 'The Áŝh returns'], 'Ash'),
       isNameCited(['Ash'], '!!!'),
+      isNameCited(['TJ Marsh'], 'T.J. Marsh'),
+      isNameCited(['T.J. Marsh'], 'TJ Marsh'),
     ];
 
-    expect(cited).toStrictEqual([true, false, true, false]);
+    expect(cited).toStrictEqual([true, false, true, false, true, true]);
   });
 });

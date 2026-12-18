@@ -21,7 +21,8 @@ export type {
 } from './types';
 
 // prefilter.ts: prefilterNew, reprefilterForPlayer, reprefilterForVariant; its name matcher
-// sits in name-matcher.ts, internal to the module
+// sits in name-matcher.ts and its read of the searched names in prefilter-search.ts, both
+// internal to the module
 export { prefilterNew, reprefilterForPlayer, reprefilterForVariant } from './prefilter';
 export type { PrefilterCounters, Reprefiltered } from './prefilter';
 // exposure.ts: exposure, purgeExpiredExposure

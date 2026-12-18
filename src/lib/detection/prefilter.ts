@@ -1,16 +1,13 @@
 // The quota-free prefilter (DET-01 to DET-07): which active players each article to
 // analyze cites, the pending part of each, the exposure counts, and the re-prefilter of
 // the recent kept articles for one player or one variant. The name matcher sits in
-// name-matcher.ts.
+// name-matcher.ts, and the read of the searched names in prefilter-search.ts.
 import 'server-only';
 
 import { and, eq, gte, isNull, ne, or, sql } from 'drizzle-orm';
 
 import { articlesToAnalyze, countPrefilterKept } from '@/lib/collection';
 import { articleParts, articles } from '@/lib/db';
-import { teams } from '@/lib/games';
-import { getParams } from '@/lib/params';
-import { list, variantsOfActivePlayers } from '@/lib/players';
 import { ok } from '@/lib/result';
 import { now, toEpochMs, userDay } from '@/lib/time';
 
@@ -18,19 +15,15 @@ import { deriveArticleStatus } from './article-status';
 import { wakeQueue } from './classification-chain';
 import { countExposure } from './exposure';
 import { isNameCited, matchNames } from './name-matcher';
+import { searchUnderLock } from './prefilter-search';
 
-import type { SearchedPlayer } from './name-matcher';
 import type { QueueEntryKind } from './queue';
 import type { Article, ArticleStatusRefusal } from '@/lib/collection';
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { IsoDate } from '@/lib/time';
 
-/** A connection or the caller's transaction, to read through. */
-type Reader = Database | Transaction;
-
 const DAY_MS = 86_400_000;
-const FIRST_PAGE = 1;
 
 /**
  * What a prefilter run counted, per article, in the units of the detection journal's
@@ -44,57 +37,8 @@ export type PrefilterCounters = Readonly<{
 /** What a re-prefilter did: the number of articles that joined the queue for the player (DET-07). */
 export type Reprefiltered = Readonly<{ articlesQueued: number }>;
 
-/**
- * The players that a prefilter searches, the owner's zone that dates its exposure counts,
- * and the age past which a re-prefilter leaves an article alone (DET-07).
- */
-type Search = Readonly<{ players: readonly SearchedPlayer[]; zone: string; maxAgeDays: number }>;
-
 /** What the prefilter reads of an article. */
 type ArticleText = Pick<Article, 'id' | 'title' | 'excerpt' | 'firstCollectedAt'>;
-
-/** The current team of each active player, read page by page from the follow list (CL-DET-29). */
-async function currentTeamIds(db: Reader): Promise<ReadonlyMap<string, number | null>> {
-  const teamOf = new Map<string, number | null>();
-  let page = FIRST_PAGE;
-  let hasNextPage = true;
-  while (hasNextPage) {
-    const listed = await list(db, { page });
-    for (const player of listed.players) {
-      teamOf.set(player.id, player.currentTeamId);
-    }
-    ({ hasNextPage } = listed);
-    page += 1;
-  }
-  return teamOf;
-}
-
-/**
- * The active players as the prefilter searches them, and no paused or withdrawn one
- * (DET-02, JOU-18, H-DET-01): his display name, his variants with their ambiguous marks
- * (JOU-09), and the name of the team his record holds now, among the current teams
- * (CL-DET-29). With the parameters that the prefilter reads.
- */
-async function searchOf(db: Reader): Promise<Search> {
-  const params = await getParams(db);
-  const names = await variantsOfActivePlayers(db);
-  const teamOf = await currentTeamIds(db);
-  const currentTeams = await teams(db);
-  const teamNames = new Map(currentTeams.map((team) => [team.teamId, team.name]));
-  const players = names.map(({ playerId, displayName, variants }) => {
-    const teamId = teamOf.get(playerId) ?? null;
-    return {
-      playerId,
-      names: [{ text: displayName, isAmbiguous: false }, ...variants],
-      teamName: teamId === null ? null : (teamNames.get(teamId) ?? null),
-    };
-  });
-  return {
-    players,
-    zone: params.get('display.timeZone'),
-    maxAgeDays: params.get('collection.maxArticleAgeDays'),
-  };
-}
 
 /** The texts of an article that the prefilter searches: its title and its excerpt (DET-03). */
 const textsOf = (article: ArticleText): readonly string[] => [article.title, article.excerpt ?? ''];
@@ -116,16 +60,17 @@ function queuedNow(queueEntryKind: QueueEntryKind) {
 }
 
 /**
- * Prefilters one article to analyze in the transaction `tx` (DET-03 to DET-06): a pending
- * part of first classification for each recognized player, one more article in his
- * exposure count and, once kept, in its first source's prefilter counter; then its state.
- * Gives whether it was kept.
+ * Prefilters one article to analyze in the transaction `tx` (DET-02 to DET-06), with the
+ * names read under the prefilter's lock, so that a player or a variant added since the run
+ * began is searched too: a pending part of first classification for each recognized
+ * player, one more article in his exposure count and, once kept, in its first source's
+ * prefilter counter; then its state. Gives whether it was kept.
  */
 async function prefilterArticle(
   tx: Transaction,
   article: ArticleText,
-  search: Search,
 ): Promise<Result<boolean, ArticleStatusRefusal>> {
+  const search = await searchUnderLock(tx);
   const recognized = matchNames(textsOf(article), search.players);
   const isKept = recognized.length > 0;
   if (isKept) {
@@ -152,7 +97,8 @@ async function prefilterArticle(
  * per recognized player and becomes « en attente de classification ». Each recognized
  * player's exposure count gains the article on its first-collection day in
  * `display.timeZone`, and each kept article its first source's prefilter counter, once.
- * One transaction per article; the wake plan is pulled once parts joined the queue
+ * One transaction per article, which reads the names afresh under the prefilter's lock
+ * (DET-07); the wake plan is pulled once parts joined the queue
  * (CL-DET-04). Gives the per-article counters of the run (CL-DET-25), or the refusal of
  * an article's state, the articles before it staying prefiltered.
  */
@@ -160,10 +106,9 @@ export async function prefilterNew(
   db: Database,
 ): Promise<Result<PrefilterCounters, ArticleStatusRefusal>> {
   const received = await articlesToAnalyze(db);
-  const search = await searchOf(db);
   let notPrefilteredIn = 0;
   for (const article of received) {
-    const kept = await db.transaction(async (tx) => prefilterArticle(tx, article, search));
+    const kept = await db.transaction(async (tx) => prefilterArticle(tx, article));
     if (!kept.ok) {
       return kept;
     }
@@ -243,15 +188,17 @@ async function queueFor(
 
 /**
  * Re-prefilters, for the player `playerId` alone, the recent kept articles that
- * `isSelected` keeps, with the names of every active player so that a shared variant follows DET-04,
- * then pulls the wake plan once parts joined the queue.
+ * `isSelected` keeps, with the names of every active player so that a shared variant
+ * follows DET-04, read under the prefilter's lock: an article that a prefilter run holds
+ * is re-read once that run's transaction ends. Then pulls the wake plan once parts joined
+ * the queue.
  */
 async function reprefilter(
   tx: Transaction,
   playerId: string,
   isSelected: (texts: readonly string[]) => boolean,
 ): Promise<Result<Reprefiltered, ArticleStatusRefusal>> {
-  const search = await searchOf(tx);
+  const search = await searchUnderLock(tx);
   const candidates = await candidatesFor(tx, playerId, search.maxAgeDays);
   const recognized = candidates.filter(
     (candidate) =>

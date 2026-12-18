@@ -17,56 +17,87 @@ const WORD_GAP = ' ';
 const TEXT_GAP = ' | ';
 // The marks that the canonical decomposition splits from their letters: accents, cedillas.
 const COMBINING_MARKS = /\p{M}+/gu;
+// The letters that the decomposition leaves whole, each as the press writes it without its
+// mark, and the apostrophe that Unicode counts as a letter, as the plain one.
+const LETTER_FOLDS: readonly (readonly [string, string])[] = [
+  ['ø', 'o'],
+  ['ł', 'l'],
+  ['đ', 'd'],
+  ['æ', 'ae'],
+  ['œ', 'oe'],
+  ['ß', 'ss'],
+  ['ı', 'i'],
+  ['ʼ', '’'],
+];
 // Anything but a letter or a digit ends a word: punctuation, apostrophes, hyphens, spaces.
 const NOT_WORD = /[^\p{L}\p{N}]+/u;
+// The marks that the second reading deletes, so that "T.J." and "TJ" read alike, and
+// "Jean-Luc" and "JeanLuc"; the apostrophes, which the third reading deletes too, so that
+// "D'Arcy" and "DArcy" read alike.
+const PERIODS_AND_HYPHENS = /[.\p{Pd}]/gu;
+const APOSTROPHES = /['‘’]/gu;
+
+/** The words of a reading, split at every character that is neither a letter nor a digit. */
+const wordsOf = (reading: string): Words => reading.split(NOT_WORD).filter((word) => word !== '');
+
+/** The three readings of a text, each as its words. */
+type Words = readonly string[];
+type Readings = readonly [Words, Words, Words];
 
 /**
- * The words of `text`, folded so that case, accents and punctuation never count (DET-03):
- * lowercased, decomposed, its combining marks dropped, then split at every character that
- * is neither a letter nor a digit. An English possessive ("Varga's") and a French elision
- * ("d'Ashgrove") thus leave the name as a word of its own.
+ * The readings of `text`, each a list of words, folded so that case, accents and
+ * punctuation never count (DET-03): lowercased, decomposed, its combining marks dropped and
+ * its other marked letters written plain, then split at every character that is neither a
+ * letter nor a digit; first with every mark as a gap, so that an English possessive
+ * ("Varga's") and a French elision ("d'Ashgrove") leave the name as a word of its own; then
+ * with its periods and hyphens deleted; then with its apostrophes deleted too.
  */
-function words(text: string): readonly string[] {
-  return text
-    .toLowerCase()
-    .normalize('NFKD')
-    .replaceAll(COMBINING_MARKS, '')
-    .split(NOT_WORD)
-    .filter((word) => word !== '');
+function readings(text: string): Readings {
+  let plain = text.toLowerCase().normalize('NFKD').replaceAll(COMBINING_MARKS, '');
+  for (const [letter, written] of LETTER_FOLDS) {
+    plain = plain.split(letter).join(written);
+  }
+  const joined = plain.replaceAll(PERIODS_AND_HYPHENS, '');
+  return [wordsOf(plain), wordsOf(joined), wordsOf(joined.replaceAll(APOSTROPHES, ''))];
 }
 
-/** The folded form of a name, its words between gaps; null for a name that holds no word. */
-function foldedName(text: string): string | null {
-  const found = words(text);
-  return found.length === 0 ? null : `${WORD_GAP}${found.join(WORD_GAP)}${WORD_GAP}`;
+/** Words as a name to find: between gaps, so that only whole words match. */
+const asName = (words: readonly string[]): string =>
+  `${WORD_GAP}${words.join(WORD_GAP)}${WORD_GAP}`;
+
+/**
+ * The name `text` as `haystack` cites it, by its last reading, which tells two names apart
+ * only by their letters (DET-03), when any of its readings is found there as whole words;
+ * null otherwise, and for a name that holds no word.
+ */
+function citedName(haystack: string, text: string): string | null {
+  const [plain, joined, unmarked] = readings(text);
+  return unmarked.length > 0 &&
+    [plain, joined, unmarked].some((words) => haystack.includes(asName(words)))
+    ? asName(unmarked)
+    : null;
 }
 
-/** Whether `haystack` cites `name` as whole words; never a missing name or one that holds no word. */
-function isCited(haystack: string, name: string | null): boolean {
-  const folded = name === null ? null : foldedName(name);
-  return folded !== null && haystack.includes(folded);
-}
-
-/** The folded texts of an article, each word between gaps, the texts apart. */
+/** The folded texts of an article, each reading of each text apart, each word between gaps. */
 function foldedTexts(texts: readonly string[]): string {
-  const folded = texts.map((text) => words(text).join(WORD_GAP));
+  const folded = texts.flatMap((text) => readings(text).map((words) => words.join(WORD_GAP)));
   return `${WORD_GAP}${folded.join(TEXT_GAP)}${WORD_GAP}`;
 }
 
-/** A name of a player that the article cites, by its folded form. */
+/** A name of a player that the article cites, by its last reading. */
 type Citation = Readonly<{ playerId: string; name: string; isAmbiguous: boolean }>;
 
 /**
- * Each folded name of each player that `haystack` cites as whole words, once per player
- * and name: a name that he holds both plainly and marked ambiguous counts as plain, since
+ * Each name of each player that `haystack` cites as whole words, once per player and
+ * name, two names that read alike being one: a name that he holds both plainly and marked ambiguous counts as plain, since
  * in doubt the prefilter keeps the article (DET-05).
  */
 function citationsIn(haystack: string, players: readonly SearchedPlayer[]): readonly Citation[] {
   const cited = new Map<string, Citation>();
   for (const { playerId, names } of players) {
     for (const { text, isAmbiguous } of names) {
-      const name = foldedName(text);
-      if (name === null || !haystack.includes(name)) {
+      const name = citedName(haystack, text);
+      if (name === null) {
         continue;
       }
       const key = `${playerId}${name}`;
@@ -110,7 +141,7 @@ function recognizedBy(
  * (DET-07).
  */
 export function isNameCited(texts: readonly string[], name: string): boolean {
-  return isCited(foldedTexts(texts), name);
+  return citedName(foldedTexts(texts), name) !== null;
 }
 
 /**
@@ -130,7 +161,9 @@ export function matchNames(
   const haystack = foldedTexts(texts);
   const citations = citationsIn(haystack, players);
   const teamsCited = new Set(
-    players.filter(({ teamName }) => isCited(haystack, teamName)).map(({ playerId }) => playerId),
+    players
+      .filter(({ teamName }) => teamName !== null && citedName(haystack, teamName) !== null)
+      .map(({ playerId }) => playerId),
   );
   const clued = new Set(citations.filter((citation) => hasClue(citation, citations, teamsCited)));
   const recognized = new Set(
