@@ -336,7 +336,7 @@ describe('the pass of a run in the journal', { timeout: DATABASE_TEST_TIMEOUT_MS
       taskRunId: collection,
       params: { task: 'detection' },
       occurredAt: at(18, 4),
-    };
+    } as const;
     const counts = { articleCount: 1, excerptCount: 0, traceCount: 0 };
     const entries: readonly JournalEntryInput[] = [
       {

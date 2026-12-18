@@ -17,7 +17,6 @@ import { entryDetailsHref } from './schema';
 import type { JournalEntryScreen } from './queries';
 import type { JournalEntryView, JournalLevel, JournalObjectRef } from '@/lib/journal';
 import type { Tone } from '@/lib/ui';
-import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 // How the level of an entry stands out, its label always written (IHM-61, TRV-43).
@@ -31,8 +30,22 @@ const INSTANT_DETAIL = 'at';
 // The decimals of a measured technical detail that is not a whole number, such as a duration.
 const DETAIL_DECIMALS = 1;
 
+/** The address of a screen that an item leads to. */
+type ItemRoute = ReturnType<
+  (typeof paths)[
+    | 'player'
+    | 'event'
+    | 'typeSheet'
+    | 'request'
+    | 'importResult'
+    | 'case'
+    | 'status'
+    | 'pressSource'
+    | 'alertSheet']
+>;
+
 /** The screen of an item that an entry leads to, from its identifier and the entry. */
-type ItemPath = (id: string | number, entry: JournalEntryView) => Route | null;
+type ItemPath = (id: string | number, entry: JournalEntryView) => ItemRoute | null;
 
 const toStatus: ItemPath = () => paths.status();
 const nowhere: ItemPath = () => null;
@@ -57,7 +70,7 @@ const ITEM_PATHS: Readonly<Record<JournalObjectRef['kind'], ItemPath>> = {
 };
 
 /** The screen of the item that `entry` is about, while it exists and has one (IHM-38). */
-export function itemHref(entry: JournalEntryView): Route | null {
+export function itemHref(entry: JournalEntryView): ItemRoute | null {
   const ref = entry.objectRef;
   return ref === null ? null : ITEM_PATHS[ref.kind](ref.id, entry);
 }
