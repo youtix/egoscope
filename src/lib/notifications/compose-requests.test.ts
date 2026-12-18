@@ -312,14 +312,13 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
   });
 
-  it('[CL-TEL-18] takes the previous deadline from the latest earlier change, and none when no earlier message knew one', async () => {
+  it('[CL-TEL-18] takes the previous deadline from the latest earlier message of the request, a change or the game of the request itself', async () => {
     const event = await referencedEvent();
     const later = await gameOn(LATER_DAY);
-    const first = await requestMessage('deadline_changed', event.id, deadlineGame.id);
+    await requestMessage('backtest_request_to_do', event.id);
     const second = await requestMessage('deadline_changed', event.id, later.id);
     const back = await requestMessage('deadline_changed', event.id, deadlineGame.id);
 
-    const firstText = await composeAt(first.id);
     const secondText = await composeAt(second.id);
     const backText = await composeAt(back.id);
 
@@ -335,12 +334,6 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     } as const;
     const firstStart = toEpochMs(deadlineGame.scheduledStartAt.getTime());
     const laterStart = toEpochMs(later.scheduledStartAt.getTime());
-    expect(firstText.ok && firstText.value.text).toBe(
-      renderMessage(
-        { ...base, deadline: await named(deadlineGame, DEADLINE_DAY), previousDeadline: null },
-        zone,
-      ),
-    );
     expect(secondText.ok && secondText.value.text).toBe(
       renderMessage(
         {
@@ -369,7 +362,7 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     );
   });
 
-  it('[CL-TEL-18] [BKT-07] counts a type that the request lists but no longer asks as outside the request', async () => {
+  it('[CL-TEL-18] [BKT-07] counts a type that the request lists but no longer asks as outside the request, with no previous deadline when no earlier message knew one', async () => {
     await db
       .update(backtestRequestTypes)
       .set({ isRequested: false })

@@ -280,7 +280,10 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
     }
     const message = await alertMessage(sheet.id, [named.id, unsourced.id]);
-    await alertMessage(sheet.id, [other.id]);
+    const stranger = await insertNotificationMessage(db, {
+      overrides: { kind: 'alert', playerId: P01, gameId: game.gameId },
+    });
+    await insertMessageEvent(db, { messageId: stranger.id, playerEventId: other.id });
 
     const composed = await composeAt(message.id);
 
