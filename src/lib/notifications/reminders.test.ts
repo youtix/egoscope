@@ -50,6 +50,8 @@ const OTHER_PASS = '3f1c2b9e-0d4a-4e7b-9c1f-000000000002';
 // An incident that no row holds.
 const UNKNOWN_INCIDENT = 999_999;
 const NOTHING = { playerId: null, game: null, passId: null };
+// The statement that reads the incidents themselves, and not through a subquery.
+const INCIDENTS_READ = 'from "incidents" where';
 const SENT_AT = { status: 'sent', sentAt: new Date(T0), text: 'Sent.', chatId: 7 } as const;
 const SENT = { ...SENT_AT, telegramMessageId: 1 };
 const DISCARDED = { status: 'discarded', discardReason: 'moot' } as const;
@@ -110,15 +112,21 @@ function pinClock(instant: number): FixedClock {
   return clock;
 }
 
-/** Counts the statements that `db` sends from now on. */
-function statementCounter(db: Database): () => number {
+/** Counts the statements that `db` sends from now on, and the incidents that they read. */
+function statementCounter(db: Database) {
   const client: unknown = Reflect.get(db, '$client');
   assert.ok(client instanceof PGlite);
   const query = vi.spyOn(client, 'query');
   onTestFinished(() => {
     query.mockRestore();
   });
-  return () => query.mock.calls.length;
+  // The rows of the reads of the incidents table, from the statement numbered `from` on.
+  const incidentsRead = (from: number) =>
+    query.mock.settledResults.flatMap((result, index) => {
+      const isRead = index >= from && (query.mock.calls[index]?.[0] ?? '').includes(INCIDENTS_READ);
+      return isRead && result.type === 'fulfilled' ? result.value.rows : [];
+    }).length;
+  return Object.assign(() => query.mock.calls.length, { incidentsRead });
 }
 
 describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -339,11 +347,10 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const late = await incident('backup_failed', [after(DAY + GRACE)]);
       const reopenings = [second, otherAgain].map((id) => opened(id, after(DAY + HOUR)));
       const rest = [opened(third, after(2 * DAY + GRACE - 1)), opened(late, after(DAY + GRACE))];
+      const moot = [secondEnd, otherEnd];
+      const expected = { messages: [start([late], after(DAY + GRACE))], moot };
 
-      expect(await incidentFactMessages(db, [...reopenings, ...rest])).toStrictEqual({
-        messages: [start([late], after(DAY + GRACE))],
-        moot: [secondEnd, otherEnd],
-      });
+      expect(await incidentFactMessages(db, [...reopenings, ...rest])).toStrictEqual(expected);
     });
 
     it('[TEL-15] [CL-TEL-08] ends a cycle whose start was sent when its last incident closes, due once the window has passed', async () => {
@@ -355,11 +362,8 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const alone = await incident(kind, [T0, closedAt], 'source_late');
       const groupedIntoMessageId = await digest(SENT);
       await about('incident_start', alone, { status: 'grouped', groupedIntoMessageId });
-      const facts = [
-        closed(first, closedAt),
-        closed(alone, closedAt),
-        closed(last, after(2 * DAY)),
-      ];
+      const lastClosed = closed(last, after(2 * DAY));
+      const facts = [closed(first, closedAt), closed(alone, closedAt), lastClosed];
       const ends = [end(alone, after(DAY + GRACE)), end(last, after(2 * DAY + GRACE))];
 
       expect(await incidentFactMessages(db, facts)).toStrictEqual(only(ends));
@@ -419,11 +423,8 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const otherKind = await incident('press_source_silent', [reopenAt], '1');
       const within = await incident('press_source_down', [reopenAt, closedAt], '1');
       const later = await incident('press_source_down', [anew], '1');
-      const facts = [
-        ...[otherSource, otherKind, within].map((id) => opened(id, reopenAt)),
-        closed(within, closedAt),
-        opened(later, anew),
-      ];
+      const reopenings = [otherSource, otherKind, within].map((id) => opened(id, reopenAt));
+      const facts = [...reopenings, closed(within, closedAt), opened(later, anew)];
 
       const starts = [start([otherSource], reopenAt), start([otherKind], reopenAt)];
       const expected = only([...starts, end(within, anew), start([later], anew)]);
@@ -455,8 +456,10 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const skipped = await incident('backup_failed', [T0, after(PERIOD - HOUR)], 'a');
       await about('incident_start', skipped, SENT);
       const continued = await incident('backup_failed', [T0, after(DAY)], 'b');
-      await incident('backup_failed', [after(DAY + HOUR)], 'b');
+      const reopened = await incident('backup_failed', [after(DAY + HOUR)], 'b');
       await about('incident_start', continued, SENT);
+      // A start of its own, as if the window was narrower then: the cycle keeps one series.
+      await about('incident_start', reopened, SENT);
       // Closed at the very instant of reminder 1, or opened again at it.
       const closedThen = await incident('backup_failed', [T0, after(PERIOD)], 'c');
       await incident('backup_failed', [after(PERIOD + HOUR)], 'c');
@@ -496,8 +499,11 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await dueIncidentReminders(db, after(DAY))).toStrictEqual(daily);
     });
 
-    it('[TEL-15] reads the starts and the reminders of 3 and of 30 incidents in the same 3 statements each', async () => {
+    it('[TEL-15] reads the starts and the reminders of 3 and of 30 incidents in the same 3 statements each, and no incident of another subject', async () => {
       const statements = statementCounter(db);
+      // Closed before the reminders: another cause of the kind, and another kind of a cause.
+      await incident('press_source_down', [T0, after(HOUR)], 'closed');
+      await incident('backup_failed', [T0, after(HOUR)], '0');
       const facts: Fact[] = [];
       const count = async (size: number) => {
         while (facts.length < size) {
@@ -509,11 +515,13 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         const { messages } = await incidentFactMessages(db, facts);
         const between = statements();
         const reminders = await dueIncidentReminders(db, after(PERIOD));
-        return [messages.length, between - before, reminders.length, statements() - between];
+        const read = statements.incidentsRead(before);
+        return [messages.length, between - before, reminders.length, statements() - between, read];
       };
 
+      // Each read gives the incidents of the facts, then those open at the reminders' instant.
       const counts = [...(await count(3)), ...(await count(30))];
-      expect(counts).toStrictEqual([3, 3, 3, 3, 30, 3, 30, 3]);
+      expect(counts).toStrictEqual([3, 3, 3, 3, 6, 30, 3, 30, 3, 60]);
     });
   });
 
@@ -566,14 +574,11 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const later = all.filter(({ createdAt }) => createdAt > T0);
       const replayed = [opened(first, T0, PASS), opened(again, T0, PASS)];
       const facts = [{ incidentId: again }];
+      const anew = { ...message, facts, dueAt: after(DAY + HOUR) };
+      const ofPass = { ...message, passId: PASS, dueAt: T0 };
+      const expectedAgain = only([anew, ofPass, { ...ofPass, facts }]);
 
-      expect(await incidentFactMessages(db, [...later, ...replayed])).toStrictEqual(
-        only([
-          { ...message, facts, dueAt: after(DAY + HOUR) },
-          { ...message, passId: PASS, dueAt: T0 },
-          { ...message, facts, passId: PASS, dueAt: T0 },
-        ]),
-      );
+      expect(await incidentFactMessages(db, [...later, ...replayed])).toStrictEqual(expectedAgain);
     });
   });
 });
