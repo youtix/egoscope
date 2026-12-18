@@ -27,13 +27,14 @@ export type TypeProposalTodoItem = Readonly<{
  */
 export async function typeProposalItems(db: Reader): Promise<readonly TypeProposalTodoItem[]> {
   const groups = await listByStatus(db);
-  return groups
+  const proposed = groups
     .filter((group) => group.status === 'proposed')
     .flatMap((group) => group.types)
-    .map((type) => ({
+    .map((type): TypeProposalTodoItem => ({
       ref: { kind: 'type_sheet', id: type.id },
       name: type.name,
       origin: type.origin,
-      proposedAt: type.createdAt,
+      proposedAt: type.statusSince,
     }));
+  return proposed.toSorted((older, newer) => older.proposedAt - newer.proposedAt);
 }
