@@ -24,7 +24,7 @@ export type GuideStepAccess =
   Readonly<{ kind: 'open'; href: GuideHref }> | Readonly<{ kind: 'inactive'; reason: string }>;
 
 /** The screens that a step leads to: the fixed ones, and a player, a request or a profile by its identifier. */
-export type GuideHref =
+type GuideHref =
   | Route
   | Route<`/players/${string}`>
   | Route<`/backtests/${string}`>
