@@ -107,6 +107,11 @@ describe('paths', () => {
     expect(paths.journal(1042)).toBe('/journal?entry=1042');
   });
 
+  it('[IHM-14] [CL-IHM-05] opens the display settings with a zone to preselect, encoded', () => {
+    expect(paths.display('America/New_York')).toBe('/settings/display?zone=America%2FNew_York');
+    expect(paths.display('Etc/GMT+5')).toBe('/settings/display?zone=Etc%2FGMT%2B5');
+  });
+
   it('[IHM-10] encodes the path the login page returns to, query string included', () => {
     expect(paths.logIn('/journal?entry=8')).toBe('/log-in?next=%2Fjournal%3Fentry%3D8');
   });

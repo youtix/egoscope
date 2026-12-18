@@ -22,6 +22,7 @@ export type { ParsedTimestamp, TimestampResult } from './parse-timestamp';
 export { isSameTimeZone } from './same-zone';
 export { parseTimeOfDay } from './time-of-day';
 export type { TimeOfDayResult } from './time-of-day';
+export { listTimeZones } from './zone-list';
 export {
   canonicalTimeZone,
   endOfDayPacific,

@@ -256,6 +256,19 @@ for (const colorScheme of THEMES) {
       await expect(fields.getByText('The sample is saved.')).toBeVisible();
     });
 
+    test('tells the choice of a list as it is made, before the form is sent', async ({ page }) => {
+      const fields = page.getByRole('region', { name: 'Fields' });
+      await expect(
+        fields.getByText('Chosen zone, before the form is sent: Europe/Paris'),
+      ).toBeVisible();
+
+      await fields.getByRole('combobox', { name: 'Time zone' }).selectOption('New York time');
+
+      await expect(
+        fields.getByText('Chosen zone, before the form is sent: America/New_York'),
+      ).toBeVisible();
+    });
+
     test('[IHM-61] shows a submit button that waits for its action, deaf to presses', async ({
       page,
     }) => {
