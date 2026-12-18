@@ -17,15 +17,16 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 }));
 
 // The block reads the database and has its own test (first-launch.test.tsx): the page owns
-// that it shows the block.
+// that it shows the block. The stand-in answers at once, since a component that awaits cannot render in jsdom.
+// @ts-expect-error -- the real component is async, its stand-in is not
 vi.mock(import('./first-launch'), () => ({
   FirstLaunch: () => <p>The first-launch block</p>,
 }));
 
-/** The error that `redirect()` throws for `path`, which the guard's rejection carries. */
-function redirection(path: string): Error {
+/** The error that `redirect()` throws to the login page that returns to Home, which the guard's rejection carries. */
+function redirection(): Error {
   try {
-    redirect(path);
+    redirect('/log-in?next=%2F');
   } catch (error) {
     assert.ok(error instanceof Error);
     return error;
@@ -62,7 +63,7 @@ describe('HomePage', () => {
 
   it('[IHM-10] sends a device without a session to the login page, which returns to Home', async () => {
     // The real guard redirects from an async function, so it rejects and never throws at once.
-    vi.mocked(guardScreen).mockRejectedValue(redirection('/log-in?next=%2F'));
+    vi.mocked(guardScreen).mockRejectedValue(redirection());
 
     await expect(HomePage()).rejects.toMatchObject({
       digest: 'NEXT_REDIRECT;replace;/log-in?next=%2F;307;',

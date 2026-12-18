@@ -37,10 +37,10 @@ vi.mock(import('next/cache'), async (importOriginal) => ({
 const VIEWED_AT = toEpochMs(Date.UTC(2026, 10, 4, 9));
 const NEVER_SAVED = 0;
 
-/** The error that `redirect()` throws for `path`, which the guard's rejection carries. */
-function redirection(path: string): Error {
+/** The error that `redirect()` throws to the login page that returns to Home, which the guard's rejection carries. */
+function redirection(): Error {
   try {
-    redirect(path);
+    redirect('/log-in?next=%2F');
   } catch (error) {
     assert.ok(error instanceof Error);
     return error;
@@ -134,7 +134,7 @@ describe('hideGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[IHM-10] sends a device without a session to the login page and stores nothing', async () => {
     const db = await servedDatabase();
     // The real guard redirects from an async function: its answer is a rejection.
-    vi.mocked(guardScreen).mockRejectedValue(redirection('/log-in?next=%2F'));
+    vi.mocked(guardScreen).mockRejectedValue(redirection());
 
     await expect(hideGuideAction(NEVER_SAVED)).rejects.toMatchObject({
       digest: 'NEXT_REDIRECT;replace;/log-in?next=%2F;307;',
