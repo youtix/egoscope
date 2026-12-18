@@ -144,7 +144,11 @@ export function listHref(values: FilterValues, after?: JournalCursor): Route {
 
 /** The address of one entry, with its technical details shown (IHM-51, TRV-44). */
 export function entryDetailsHref(id: number): Route {
-  return `${paths.journal(id)}&${PARAMS.details}=${TICKED}`;
+  const params = new URLSearchParams([
+    [PARAMS.entry, String(id)],
+    [PARAMS.details, TICKED],
+  ]);
+  return `/journal?${params.toString()}`;
 }
 
 /**
@@ -152,7 +156,10 @@ export function entryDetailsHref(id: number): Route {
  * details when they are shown (TRV-49, TRV-44); none while a day of the period is open,
  * since the export needs both.
  */
-export function exportHref(period: DatePeriod, hasDetails: boolean): Route | null {
+export function exportHref(
+  period: DatePeriod,
+  hasDetails: boolean,
+): Route<`/api/exports/journal?${string}`> | null {
   if (period.from === null || period.to === null) {
     return null;
   }
