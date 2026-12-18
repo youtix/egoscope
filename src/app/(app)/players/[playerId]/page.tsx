@@ -4,13 +4,15 @@ import { sentence } from '@/lib/wording';
 
 import { BacktestBlock } from './backtest-block';
 import { EventsBlock } from './events-block';
+import { IdentityBlock } from './identity-block';
 import { ProfilesBlock } from './profiles-block';
+import { zoneStatement } from './zone-statement';
 
 import type { ReactNode } from 'react';
 
 /**
- * The placeholder of a screen of module map section 3.3, until its task replaces it:
- * /players/[playerId].
+ * The player page, /players/[playerId] (IHM-22, JOU-27): the zone in use, his identity
+ * block with the actions his status allows, then the blocks of the other areas.
  */
 export default async function PlayerPage({
   params,
@@ -19,12 +21,8 @@ export default async function PlayerPage({
   await guardScreen(paths.player(playerId));
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={sentence('interface.playerPage')}
-        // --- Slot: the statement of the zone in use, "Times in Paris time" (CL-IHM-04),
-        // a description that this page's area writes
-      />
-      {/* --- Slot: identity-block.tsx, which the players-taxonomy area adds --- */}
+      <PageHeader title={sentence('interface.playerPage')} description={await zoneStatement()} />
+      <IdentityBlock playerId={playerId} />
 
       {/* --- Slot: games-block.tsx, which the statistics-sensitivity area adds --- */}
 
