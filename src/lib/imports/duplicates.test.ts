@@ -346,6 +346,8 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       const storm = await saved('2020-05-01', { links: [OTHER_LINK] });
       const dispute = await saved('2020-05-01', { links: [FOURTH_LINK], eventTypeId: DISPUTE });
       const results = [
+        // Its position among the typed events is then one less than its index in the result.
+        result(SAVED_DAY, { eventTypeId: null }),
         // A chain by date whose second event cites the saved storm's link.
         result('2021-01-13', { links: [LINK] }),
         result(RESULT_DAY, { links: [OTHER_LINK] }),
@@ -355,10 +357,11 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       ];
 
       expect(await find(results)).toStrictEqual([
+        { kind: 'awaiting_type' },
         savedDuplicate(storm),
-        resultDuplicate(0),
+        resultDuplicate(1),
         added({ possible: [dispute] }),
-        resultDuplicate(2),
+        resultDuplicate(3),
       ]);
     });
 
