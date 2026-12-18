@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   backtestRequests,
+  backtestRequestTypes,
   createTestDatabase,
   games,
   notificationMessages,
@@ -316,9 +317,11 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     const later = await gameOn(LATER_DAY);
     const first = await requestMessage('deadline_changed', event.id, deadlineGame.id);
     const second = await requestMessage('deadline_changed', event.id, later.id);
+    const back = await requestMessage('deadline_changed', event.id, deadlineGame.id);
 
     const firstText = await composeAt(first.id);
     const secondText = await composeAt(second.id);
+    const backText = await composeAt(back.id);
 
     const base = {
       kind: 'deadline_changed',
@@ -331,6 +334,7 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
       requestUrl: `${BASE}/backtests/${String(requestId)}`,
     } as const;
     const firstStart = toEpochMs(deadlineGame.scheduledStartAt.getTime());
+    const laterStart = toEpochMs(later.scheduledStartAt.getTime());
     expect(firstText.ok && firstText.value.text).toBe(
       renderMessage(
         { ...base, deadline: await named(deadlineGame, DEADLINE_DAY), previousDeadline: null },
@@ -350,6 +354,44 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
         zone,
       ),
     );
+    expect(backText.ok && backText.value.text).toBe(
+      renderMessage(
+        {
+          ...base,
+          deadline: await named(deadlineGame, DEADLINE_DAY),
+          previousDeadline: {
+            scheduledStartAt: laterStart,
+            isStartTimeTbd: later.isStartTimeTbd,
+          },
+        },
+        zone,
+      ),
+    );
+  });
+
+  it('[CL-TEL-18] [BKT-07] counts a type that the request lists but no longer asks as outside the request', async () => {
+    await db
+      .update(backtestRequestTypes)
+      .set({ isRequested: false })
+      .where(eq(backtestRequestTypes.backtestRequestId, requestId));
+    const event = await referencedEvent();
+    const message = await requestMessage('deadline_changed', event.id, deadlineGame.id);
+    const expected: DeadlineChangedData = {
+      kind: 'deadline_changed',
+      playerName: 'Ansel Varga',
+      event: EVENT,
+      deadline: await named(deadlineGame, DEADLINE_DAY),
+      composedAt: NOW,
+      previousDeadline: null,
+      typeNotInRequest: true,
+      tipOffPassed: false,
+      isUrgent: false,
+      requestUrl: `${BASE}/backtests/${String(requestId)}`,
+    };
+
+    const composed = await composeAt(message.id);
+
+    expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
   });
 
   it('[TEL-10] writes the reminder before the deadline game with its lead time', async () => {
