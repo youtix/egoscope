@@ -306,7 +306,7 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     });
   });
 
-  it('[TEL-11] [SEN-31] [ALE-14] composes a frozen section below its threshold with no trend, or with an incomplete profile and the trend of its type, as below the threshold and never as pending', async () => {
+  it('[TEL-11] [SEN-31] [ALE-14] composes a frozen section below its threshold with no trend or a partial one, or with an incomplete profile and the trend of its type, as below the threshold and never as pending', async () => {
     const event = await referencedEvent();
     const sheet = await insertAlertSheet(db, { playerId: P01 });
     const few = await insertSheetSection(db, {
@@ -316,6 +316,11 @@ describe('the composition of an alert', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await insertSheetSnapshot(db, {
       owner: { sectionId: few.id },
       overrides: { validCount: 3, validCaseThreshold: 4 },
+    });
+    // A trend of its type without its player count, which no message writes.
+    await insertSheetSnapshot(db, {
+      owner: { sectionId: few.id },
+      overrides: { kind: 'trend', playerCount: null },
     });
     await insertSheetEvent(db, { sectionId: few.id, playerEventId: event.id });
     const incomplete = await insertSheetSection(db, {
