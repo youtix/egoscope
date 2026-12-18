@@ -107,7 +107,7 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       restoreClock();
       await database.close();
     };
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('getType', () => {
     it('[TAX-10] [TAX-13] gives the sheet, the state, the reasons, the marks and the dated transitions', async () => {
@@ -198,14 +198,34 @@ describe('the reads of one type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     it('[TAX-03] [CL-TAX-16] gives no source to a type that is not a proposal, whatever rows it holds', async () => {
-      await db
-        .insert(typeIllustrationSources)
-        .values({ ...storedSource(1, 'https://press.example/stale'), eventTypeId: MEDIA_STORM });
-
-      expect(await getType(db, MEDIA_STORM)).toMatchObject({
-        status: 'validated',
-        illustrationSources: [],
+      await insertEventType(db, {
+        id: 'tattoo-reveal',
+        name: 'Tattoo reveal',
+        status: 'rejected',
+        rejectionReason: 'not_datable',
       });
+      await insertEventType(db, {
+        id: 'trade-request',
+        name: 'Trade request',
+        status: 'withdrawn',
+        withdrawalReasonKind: 'entered',
+        withdrawalReason: 'Too rare to measure.',
+      });
+      const typeIds = [MEDIA_STORM, 'tattoo-reveal', 'trade-request'];
+      await db.insert(typeIllustrationSources).values(
+        typeIds.map((eventTypeId) => ({
+          ...storedSource(1, 'https://press.example/stale'),
+          eventTypeId,
+        })),
+      );
+
+      const details = await Promise.all(typeIds.map(async (typeId) => getType(db, typeId)));
+
+      expect(details).toMatchObject([
+        { status: 'validated', illustrationSources: [] },
+        { status: 'rejected', illustrationSources: [] },
+        { status: 'withdrawn', illustrationSources: [] },
+      ]);
     });
 
     it('[TAX-03] reads the sources of a proposal in one more statement than the page of a validated type', async () => {

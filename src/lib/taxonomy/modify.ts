@@ -168,14 +168,18 @@ export const changeContent = (type: EventTypeRow): SheetChangeContent => ({
 /**
  * Saves the edited sheet of `before` if its version is still the one shown, the
  * calendar mark and the switched-off criterion as they were, the version number moved on
- * by a substantive change (CL-TAX-06, CL-TAX-20).
+ * by a substantive change (CL-TAX-06, CL-TAX-20). `isStale` says that the version shown is
+ * no longer the row's, as `modify` judged it once.
  */
-async function saveSheet(tx: Transaction, before: EventTypeRow, modification: SheetModification) {
+async function saveSheet(
+  tx: Transaction,
+  { before, isStale }: Readonly<{ before: EventTypeRow; isStale: boolean }>,
+  modification: SheetModification,
+) {
   const current = VERSION_NUMBER.parse(before.currentVersionNumber);
   const isSubstantive = modification.qualification.kind === 'substantive';
   // A stale save binds none of the owner's input: its values were never judged, and the
   // versioned save refuses it with the row as it stands.
-  const isStale = before.rowVersion !== modification.expectedVersion;
   return updateVersioned(tx, eventTypes, {
     where: eq(eventTypes.id, before.id),
     expectedVersion: modification.expectedVersion,
@@ -328,14 +332,12 @@ export async function modify(
   if (before.status !== 'validated') {
     return err({ kind: 'not_validated', status: before.status });
   }
-  const fields =
-    before.rowVersion === modification.expectedVersion
-      ? await modificationErrors(tx, before, modification)
-      : undefined;
+  const isStale = before.rowVersion !== modification.expectedVersion;
+  const fields = isStale ? undefined : await modificationErrors(tx, before, modification);
   if (fields !== undefined) {
     return err({ kind: 'invalid_fields', fields });
   }
-  const saved = await saveSheet(tx, before, modification);
+  const saved = await saveSheet(tx, { before, isStale }, modification);
   return saved.ok
     ? ok(await applyModification(tx, { before, after: saved.value }, modification))
     : err(saved.error);

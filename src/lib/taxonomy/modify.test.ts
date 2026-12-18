@@ -135,7 +135,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     await insertPlayer(db);
     await insertEventType(db, { switchedOffCriterion: 'opponent_strength' });
     await insertEventType(db, { id: OTHER_TYPE, name: 'Locker room feud' });
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves `change` of `typeId` in a transaction of its own, the edited sheet by default. */
   const save = async (typeId: string, change: Partial<SheetModification> = {}) =>
