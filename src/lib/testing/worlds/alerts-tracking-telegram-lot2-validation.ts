@@ -1,63 +1,52 @@
 // The validation part of the world of alerts, tracking and Telegram, Lot 2 (module map,
-// testing): tracked cases measured in every part of the validation table, and the games and
-// the writer of a measured tracked case that the sheets of the world share.
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
+// testing): tracked cases measured in every part of the validation table.
+import { eq } from 'drizzle-orm';
 
-import { cases, games, teamSourceRefs } from '@/lib/db';
-import { addDays, gameDay, localOccurrenceInstant, now, toEpochMs } from '@/lib/time';
+import { caseManualDecisions, cases, caseTriggeredCriteria } from '@/lib/db';
+import { toEpochMs } from '@/lib/time';
 
-import { insertDetectedEvent } from '../factories/events';
-import { insertLeagueSeason } from '../factories/games';
 import { insertPlayer } from '../factories/players';
 import { insertEventType } from '../factories/taxonomy';
-import {
-  insertAwaitingCase,
-  insertCategoryChange,
-  insertForecastVersion,
-  insertTrackedCase,
-  insertTrackedDecision,
-} from '../factories/tracking';
+import { insertTrackedDecision } from '../factories/tracking';
 import { firstRow } from '../rows';
+import {
+  finalTeamGames,
+  insertMeasuredTrackedCase,
+  testingSetPlan,
+} from './alerts-tracking-telegram-lot2-shared';
 
-import type { EventRow } from '../factories/events';
 import type { World } from '../scenarios';
-import type { Database, events } from '@/lib/db';
+import type {
+  ForecastColumns,
+  LeagueGame,
+  MeasuredCasePlan,
+} from './alerts-tracking-telegram-lot2-shared';
+import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
-import type { ForecastVersionRow, TrackedCaseRow } from '@/lib/tracking';
+import type { TrackedCaseRow } from '@/lib/tracking';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-// Tonight's game, which the league's schedule does not hold: at 19:30, US Eastern, in the
-// season whose final games the profiled player's sheets expect.
-const CURRENT_SEASON = '2026-27';
-const TONIGHT_GAME_REF = 'world-tonight';
-const TIP_OFF_TIME = '19:30';
-const US_EASTERN = 'America/New_York';
-// A case's measurement: a final gap of 0.5 above a final baseline of nine games, of mean 12.4
-// and deviation 3.1, the values that the closed sheet of the factories shows (SEN-03, SEN-09).
-const GAP = 0.5;
-const BASELINE_MEAN = 12.4;
-const BASELINE_DEVIATION = 3.1;
-const BASELINE_GAMES = 9;
-// The forecasts a case may carry (SUI-08): the player's profile, a possible increase of 0.42
-// over seven cases, of medium confidence; the general trend, a probable increase of 0.3 over
-// twelve cases, of high confidence; and no forecast.
-type ForecastColumns = Pick<
-  ForecastVersionRow,
-  'source' | 'level' | 'direction' | 'announcedMeanGap' | 'caseCount' | 'profileConfidence'
->;
-const PROFILE_GAP = 0.42;
-const PROFILE_CASES = 7;
+// The gaps that give the category of a case whose forecast is an increase, at the default
+// threshold of 0.25 (SUI-22): 0.1 is neutral and -0.5 refutes it, as 0.5 confirms it.
+const NEUTRAL_GAP = 0.1;
+const REFUTING_GAP = -0.5;
+// The owner's manual decisions on a followed case (SEN-17): an exclusion for unusual stakes,
+// and the reinstatement that a wrong indication of context calls for.
+const EXCLUSION = {
+  kind: 'exclude',
+  exclusionReason: 'unusual_stakes',
+  previousStatus: 'measured',
+} as const;
+const REINSTATEMENT = {
+  kind: 'reinstate',
+  reinstatementReason: 'incorrect_context_indication',
+  previousStatus: 'excluded',
+} as const;
+// The forecasts a case may carry besides the player's profile (SUI-08): the general trend, a
+// probable increase of 0.3 over twelve cases, of high confidence; and no forecast.
 const TREND_GAP = 0.3;
 const TREND_CASES = 12;
-const PROFILE_FORECAST: ForecastColumns = {
-  source: 'player_profile',
-  level: 'possible',
-  direction: 'increase',
-  announcedMeanGap: PROFILE_GAP,
-  caseCount: PROFILE_CASES,
-  profileConfidence: 'medium',
-};
 const TREND_FORECAST: ForecastColumns = {
   source: 'general_trend',
   level: 'probable',
@@ -75,147 +64,6 @@ const NO_FORECAST: ForecastColumns = {
   profileConfidence: null,
 };
 
-/** A final game of the invented league, with its season and its scheduled start. */
-export type LeagueGame = Readonly<{ id: number; season: string; startAt: EpochMs }>;
-
-/**
- * The final regular-season games of `season` that the team of the league `teamRef` plays,
- * the earliest first, once the season is written (STA-04): a game that a scenario schedules
- * is never among them.
- */
-export async function finalTeamGames(
-  db: Database,
-  season: string,
-  teamRef: string,
-): Promise<readonly LeagueGame[]> {
-  await insertLeagueSeason(db, season);
-  const team = db
-    .select({ id: teamSourceRefs.teamId })
-    .from(teamSourceRefs)
-    .where(eq(teamSourceRefs.sourceTeamRef, teamRef));
-  const playsIn = or(inArray(games.homeTeamId, team), inArray(games.awayTeamId, team));
-  const rows = await db
-    .select({ id: games.id, start: games.scheduledStartAt })
-    .from(games)
-    .where(and(eq(games.season, season), eq(games.status, 'final'), playsIn))
-    .orderBy(asc(games.scheduledStartAt));
-  return rows.map(({ id, start }) => ({ id, season, startAt: toEpochMs(start.getTime()) }));
-}
-
-/** What `insertMeasuredTrackedCase` writes. */
-export type MeasuredCasePlan = Readonly<{
-  playerId: string;
-  game: LeagueGame;
-  /** The creation of the case, the instant its detected event became public. */
-  createdAt: EpochMs;
-  /** The forecast version in force from the case's creation, none when the case has none. */
-  version: ForecastColumns | null;
-  state: 'frozen' | 'late' | 'none';
-  forecast: ForecastColumns;
-  frozenAt: EpochMs;
-  category: NonNullable<TrackedCaseRow['category']>;
-  /** The case's columns that a decision rules, an exclusion say. */
-  ruled?: Partial<typeof cases.$inferInsert>;
-  /** The columns of its detected event to write otherwise, a description say. */
-  event?: Partial<typeof events.$inferInsert>;
-}>;
-
-/** What `insertMeasuredTrackedCase` wrote. */
-export type MeasuredTrackedCase = Readonly<{ tracked: TrackedCaseRow; event: EventRow }>;
-
-/** The measurement of a case at `game`, a final gap of 0.5 over a final baseline of its season. */
-function measurementAt(game: LeagueGame) {
-  return {
-    status: 'measured',
-    statusReason: null,
-    measuredGameId: game.id,
-    performanceIndex: BASELINE_MEAN + GAP * BASELINE_DEVIATION,
-    baselineSeason: game.season,
-    baselinePhase: 'regular_season',
-    baselineGameCount: BASELINE_GAMES,
-    baselineMean: BASELINE_MEAN,
-    baselineStandardDeviation: BASELINE_DEVIATION,
-    baselineStatus: 'final',
-    baselineIsPartial: false,
-    normalizedGap: GAP,
-    gapStatus: 'final',
-    computedAt: new Date(game.startAt + DAY_MS),
-  } as const;
-}
-
-/** The tracked case's columns of its frozen forecast and its category. */
-function frozenColumns(plan: MeasuredCasePlan) {
-  const { forecast } = plan;
-  return {
-    forecastState: plan.state,
-    forecastSource: forecast.source,
-    forecastLevel: forecast.level,
-    forecastDirection: forecast.direction,
-    announcedMeanGap: forecast.announcedMeanGap,
-    forecastCaseCount: forecast.caseCount,
-    forecastProfileConfidence: forecast.profileConfidence,
-    forecastFrozenAt: new Date(plan.frozenAt),
-    category: plan.category,
-  };
-}
-
-/**
- * Writes a media storm of the player detected at `createdAt` with its tracked case, measured
- * at `game` the day after it (SUI-01, SUI-06, SUI-08, SUI-21): a final gap of 0.5, the
- * forecast version given from its creation, the forecast frozen in `state` at `frozenAt`,
- * and its category, changed when it was measured.
- */
-export async function insertMeasuredTrackedCase(
-  db: Database,
-  plan: MeasuredCasePlan,
-): Promise<MeasuredTrackedCase> {
-  const { playerId, game, createdAt } = plan;
-  const created = new Date(createdAt);
-  const measurement = measurementAt(game);
-  const measured = await insertAwaitingCase(db, {
-    playerId,
-    overrides: { ...measurement, referenceInstantAt: created, createdAt: created, ...plan.ruled },
-  });
-  const event = await insertDetectedEvent(db, {
-    playerId,
-    overrides: { caseId: measured.id, referenceAt: created, createdAt: created, ...plan.event },
-  });
-  const tracked = await insertTrackedCase(db, {
-    caseId: measured.id,
-    overrides: frozenColumns(plan),
-  });
-  if (plan.version !== null) {
-    await insertForecastVersion(db, {
-      trackedCaseId: tracked.id,
-      overrides: { effectiveAt: created, ...plan.version },
-    });
-  }
-  await insertCategoryChange(db, {
-    trackedCaseId: tracked.id,
-    overrides: {
-      changedAt: measurement.computedAt,
-      category: plan.category,
-      normalizedGap: GAP,
-      gapStatus: 'final',
-    },
-  });
-  return { tracked, event };
-}
-
-/** A case of the testing set: created the day before its game, the player's profile frozen at tip-off, confirmed. */
-export function testingSetPlan(playerId: string, game: LeagueGame): MeasuredCasePlan {
-  return {
-    playerId,
-    game,
-    createdAt: toEpochMs(game.startAt - DAY_MS),
-    version: PROFILE_FORECAST,
-    state: 'frozen',
-    forecast: PROFILE_FORECAST,
-    frozenAt: game.startAt,
-    category: 'confirmed',
-  };
-}
-
 // The parts of the table in the order of their games among the sixth player's final games of
 // 2024-25 with team 1, the game whose start the measured-game change replaced among them.
 const GAME_ORDER = [
@@ -225,6 +73,7 @@ const GAME_ORDER = [
   'excludedAfterTipOff',
   'replacedGame',
   'measuredGameChanged',
+  'reinstatedAfterTipOff',
 ] as const;
 type GamePart = (typeof GAME_ORDER)[number];
 
@@ -240,6 +89,7 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
       state: 'late',
       forecast: TREND_FORECAST,
       frozenAt: toEpochMs(game('lateForecast').startAt + DAY_MS),
+      gap: REFUTING_GAP,
       category: 'refuted',
     },
     recordedAfterTipOff: {
@@ -252,6 +102,7 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
     },
     excludedAfterTipOff: {
       ...of('excludedAfterTipOff'),
+      gap: NEUTRAL_GAP,
       category: 'neutral',
       ruled: { status: 'excluded', statusWithoutDecision: 'measured' },
     },
@@ -260,18 +111,99 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
       createdAt: toEpochMs(replaced.startAt - DAY_MS),
       frozenAt: replaced.startAt,
     },
+    reinstatedAfterTipOff: {
+      ...of('reinstatedAfterTipOff'),
+      ruled: { statusWithoutDecision: 'measured' },
+    },
   } satisfies Record<string, MeasuredCasePlan>;
 }
 
+// The sixth player's cases that the owner's decisions touch.
+type Written = Readonly<
+  Record<'excludedAfterTipOff' | 'measuredGameChanged' | 'reinstatedAfterTipOff', TrackedCaseRow>
+>;
+type ManualDecision = typeof EXCLUSION | typeof REINSTATEMENT;
+
 /**
- * A validation table with cases in every part (SUI-06, SUI-17, SUI-23 to SUI-25, CL-SUI-02,
- * CL-SUI-11, CL-SUI-19): media storms of the sixth invented player, followed, each measured
- * at one of his first six final games of 2024-25 with team 1, one in the testing set, one with
- * a late forecast of the general trend, one recorded two hours after tip-off without forecast,
- * one excluded by a decision the day after its game, and one whose measured game a decision
- * moved, an hour after the start of the game it replaced, his fifth, to his sixth, which had
- * not started; and the archived row of the eighth player, withdrawn, his case of 2025-26 with
- * team 4 in the testing set. Writes nothing once the sixth player has cases.
+ * Records the owner's manual decision on the case of `on.tracked`, measured at `on.game`
+ * (SEN-17), with the decision of the tracked case that it makes, an exit or an entry, at
+ * `decidedAt` (SUI-17); gives the identifier of the first and the row of the second.
+ */
+async function decideOn(
+  db: Database,
+  on: Readonly<{ tracked: TrackedCaseRow; game: LeagueGame }>,
+  decision: Readonly<{ manual: ManualDecision; decidedAt: EpochMs }>,
+) {
+  const decidedAt = new Date(decision.decidedAt);
+  const manual = await db
+    .insert(caseManualDecisions)
+    .values({
+      caseId: on.tracked.caseId,
+      measuredGameId: on.game.id,
+      decidedAt,
+      ...decision.manual,
+    })
+    .returning({ id: caseManualDecisions.id });
+  const isExit = decision.manual.kind === 'exclude';
+  const tracked = await insertTrackedDecision(db, {
+    trackedCaseId: on.tracked.id,
+    overrides: {
+      kind: isExit ? 'case_excluded' : 'case_reinstated',
+      effect: isExit ? 'exit' : 'entry',
+      decidedAt,
+    },
+  });
+  return { manualId: firstRow(manual, 'the manual decision').id, tracked };
+}
+
+/**
+ * The owner's decisions on the sixth player's cases, each after the tip-off of the game it
+ * names (SEN-11, SEN-17, SUI-17, CL-SUI-10, CL-SUI-19): the exclusion of one case the day after
+ * its game, with the manual criterion that it gives the case; the move of another's measured
+ * game, an hour after the start of the game it replaced, to a game that had not started; and,
+ * on a third case, an exclusion two days after its game, then its reinstatement, recorded last
+ * but decided a day earlier, so that the case stands by an entry that is not its latest instant.
+ */
+async function decide(db: Database, written: Written, game: (part: GamePart) => LeagueGame) {
+  const excluded = { tracked: written.excludedAfterTipOff, game: game('excludedAfterTipOff') };
+  const exclusion = await decideOn(db, excluded, {
+    manual: EXCLUSION,
+    decidedAt: toEpochMs(excluded.game.startAt + DAY_MS),
+  });
+  await db.insert(caseTriggeredCriteria).values({
+    caseId: excluded.tracked.caseId,
+    criterion: 'manual',
+    triggeringValues: { decisionId: exclusion.manualId },
+  });
+  const replacedStart = game('replacedGame').startAt;
+  const change = await insertTrackedDecision(db, {
+    trackedCaseId: written.measuredGameChanged.id,
+    overrides: {
+      kind: 'reference_date_corrected',
+      effect: 'measured_game_change',
+      decidedAt: new Date(replacedStart + HOUR_MS),
+      replacedGameStartAt: new Date(replacedStart),
+    },
+  });
+  const reinstated = {
+    tracked: written.reinstatedAfterTipOff,
+    game: game('reinstatedAfterTipOff'),
+  };
+  const at = (days: number) => toEpochMs(reinstated.game.startAt + days * DAY_MS);
+  const reverted = await decideOn(db, reinstated, { manual: EXCLUSION, decidedAt: at(2) });
+  const reinstatement = await decideOn(db, reinstated, { manual: REINSTATEMENT, decidedAt: at(1) });
+  return [exclusion.tracked, change, reverted.tracked, reinstatement.tracked];
+}
+
+/**
+ * A validation table with cases in every part (SUI-06, SUI-17, SUI-22 to SUI-25, CL-SUI-02,
+ * CL-SUI-10, CL-SUI-11, CL-SUI-19): media storms of the sixth invented player, followed, each
+ * measured at one of his first seven final games of 2024-25 with team 1, one in the testing set,
+ * one with a late forecast of the general trend that it refutes, one recorded two hours after
+ * tip-off without forecast, one excluded after its game, neutral, one whose measured game moved,
+ * his fifth replaced by his sixth, and one excluded then reinstated after its game, as `decide`
+ * says; and the archived row of the eighth player, withdrawn, his case of 2025-26 with team 4
+ * in the testing set. Writes nothing once the sixth player has cases.
  */
 async function validationTable(db: Database): Promise<unknown> {
   await insertEventType(db);
@@ -295,71 +227,10 @@ async function validationTable(db: Database): Promise<unknown> {
     recordedAfterTipOff: await write(plans.recordedAfterTipOff),
     excludedAfterTipOff: await write(plans.excludedAfterTipOff),
     measuredGameChanged: await write(plans.measuredGameChanged),
-    archived: await write(testingSetPlan(withdrawn.id, teamFour)),
+    reinstatedAfterTipOff: await write(plans.reinstatedAfterTipOff),
   };
-  const replacedStart = game('replacedGame').startAt;
-  const decisions = [
-    await insertTrackedDecision(db, {
-      trackedCaseId: written.excludedAfterTipOff.id,
-      overrides: { decidedAt: new Date(plans.excludedAfterTipOff.game.startAt + DAY_MS) },
-    }),
-    await insertTrackedDecision(db, {
-      trackedCaseId: written.measuredGameChanged.id,
-      overrides: {
-        kind: 'reference_date_corrected',
-        effect: 'measured_game_change',
-        decidedAt: new Date(replacedStart + HOUR_MS),
-        replacedGameStartAt: new Date(replacedStart),
-      },
-    }),
-  ];
-  return { ...written, decisions };
-}
-
-/** The 19:30 US Eastern tip-off of the clock's game day, or of the next one once it has come. */
-function tonightTipOff(): EpochMs {
-  const at = now();
-  const today = gameDay(at);
-  const tonight = localOccurrenceInstant(today, TIP_OFF_TIME, US_EASTERN);
-  return tonight > at
-    ? tonight
-    : localOccurrenceInstant(addDays(today, 1), TIP_OFF_TIME, US_EASTERN);
-}
-
-/** The team of the league whose source identifier is `ref`. */
-async function teamOf(db: Database, ref: string): Promise<number> {
-  const rows = await db
-    .select({ id: teamSourceRefs.teamId })
-    .from(teamSourceRefs)
-    .where(eq(teamSourceRefs.sourceTeamRef, ref));
-  return firstRow(rows, `team ${ref}`).id;
-}
-
-/**
- * Schedules tonight's game of team 1 at home against team 2, its tip-off the 19:30 US Eastern of
- * the clock's game day, or of the next one once it has come (STA-31), and gives its identifier.
- */
-export async function scheduleTonight(db: Database): Promise<number> {
-  await insertLeagueSeason(db, CURRENT_SEASON);
-  const tipOff = tonightTipOff();
-  const fetchedAt = new Date(now());
-  const rows = await db
-    .insert(games)
-    .values({
-      statsSource: 'sportsdataverse_espn',
-      sourceGameRef: TONIGHT_GAME_REF,
-      season: CURRENT_SEASON,
-      phase: 'regular_season',
-      status: 'scheduled',
-      scheduledStartAt: new Date(tipOff),
-      gameDayOn: gameDay(tipOff),
-      homeTeamId: await teamOf(db, '1'),
-      awayTeamId: await teamOf(db, '2'),
-      lastFetchedAt: fetchedAt,
-      scheduleChangedAt: fetchedAt,
-    })
-    .returning({ id: games.id });
-  return firstRow(rows, 'tonight’s game').id;
+  const archived = await write(testingSetPlan(withdrawn.id, teamFour));
+  return { ...written, archived, decisions: await decide(db, written, game) };
 }
 
 /** The validation part of the world of alerts, tracking and Telegram, Lot 2 (SUI-23): `validation-table`. */
