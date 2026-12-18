@@ -71,7 +71,9 @@ type TrackedColumns = Partial<typeof trackedCases.$inferInsert>;
 /**
  * A database of the test's own at the clock, with the media storm, the season, the first
  * invented player and his lines, and an untracked case written first, so that no case's
- * identifier is its tracked case's; the first game he played.
+ * identifier is its tracked case's, of the second invented player; a writer of tracked cases
+ * of the first, each measured at his next game, with its detected event and a frozen
+ * forecast unless said otherwise.
  */
 async function world() {
   onTestFinished(installFakeClock(fixedClock(T)));
@@ -82,22 +84,23 @@ async function world() {
   await insertLeagueSeason(db, SEASON);
   const { id: playerId } = await insertPlayer(db, { source: 'p01' });
   await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
-  await insertAwaitingCase(db, { playerId, overrides: { origin: 'historical' } });
-  const [first] = await db
+  const other = await insertPlayer(db, { source: 'p02' });
+  await insertAwaitingCase(db, { playerId: other.id, overrides: { origin: 'historical' } });
+  const played = await db
     .select({ id: games.id })
     .from(boxScores)
     .innerJoin(games, eq(games.id, boxScores.gameId))
     .where(eq(boxScores.playerId, playerId))
-    .orderBy(asc(games.scheduledStartAt))
-    .limit(1);
-  const gameId = required(first).id;
-  /** A tracked case of the player with its detected event, measured with a frozen forecast unless said otherwise. */
+    .orderBy(asc(games.scheduledStartAt));
+  let used = 0;
   const tracked = async (row: CaseColumns = {}, forecast: TrackedColumns = FROZEN) => {
-    const overrides = { ...MEASURED, measuredGameId: gameId, ...row };
+    const game = required(played[used]);
+    used += 1;
+    const overrides = { ...MEASURED, measuredGameId: game.id, ...row };
     const { id: caseId } = await insertAwaitingCase(db, { playerId, overrides });
     await insertDetectedEvent(db, { playerId, overrides: { caseId } });
-    const written = await insertTrackedCase(db, { caseId, overrides: forecast });
-    return written.id;
+    const trackedCase = await insertTrackedCase(db, { caseId, overrides: forecast });
+    return trackedCase.id;
   };
   return { db, playerId, tracked };
 }

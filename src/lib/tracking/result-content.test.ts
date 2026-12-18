@@ -97,8 +97,9 @@ type Verdict = Readonly<{
 
 /**
  * A database of the test's own at `at`, with the media storm, the seasons given, the first
- * invented player and his lines of the first season, and an untracked case written first, so
- * that no case's identifier is its tracked case's; his games with a line, in order.
+ * invented player and his lines of the first season, and an untracked case of the second
+ * written first, so that no case's identifier is its tracked case's; his games with a line,
+ * in order.
  */
 async function world(at = T, seasons: readonly string[] = [SEASON]) {
   onTestFinished(installFakeClock(fixedClock(at)));
@@ -111,7 +112,11 @@ async function world(at = T, seasons: readonly string[] = [SEASON]) {
   }
   const { id: playerId } = await insertPlayer(db, { source: 'p01' });
   await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
-  await insertAwaitingCase(db, { playerId, overrides: { origin: 'historical' } });
+  const other = await insertPlayer(db, { source: 'p02' });
+  const untracked = await insertAwaitingCase(db, {
+    playerId: other.id,
+    overrides: { origin: 'historical' },
+  });
   const rows = await db
     .select({ id: games.id, start: games.scheduledStartAt })
     .from(boxScores)
@@ -119,7 +124,7 @@ async function world(at = T, seasons: readonly string[] = [SEASON]) {
     .where(eq(boxScores.playerId, playerId))
     .orderBy(asc(games.scheduledStartAt));
   const played: readonly Game[] = rows.map(({ id, start }) => ({ id, start: start.getTime() }));
-  return { db, playerId, played };
+  return { db, playerId, played, untrackedId: untracked.id };
 }
 
 /** The columns of a case measured at `game` as `MEASURED` says. */
@@ -352,16 +357,15 @@ describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOU
   });
 
   it('[SUI-19] gives the criteria that excluded a case, each once and in their order, as its reason', async () => {
-    const { db, playerId, played } = await world();
+    const { db, playerId, played, untrackedId } = await world();
     const game = required(played[6]);
     const excluded = { ...measuredAt(game), status: 'excluded' } as const;
     const createdAt = game.start - DAY_MS;
     const written = await trackedAt(db, playerId, { game, createdAt, row: excluded });
-    const other = await insertAwaitingCase(db, { playerId });
     const criteria = [
       { caseId: written.caseId, criterion: 'unusual_stakes', condition: 'flagged' },
       { caseId: written.caseId, criterion: 'injury_return', condition: 'flagged' },
-      { caseId: other.id, criterion: 'manual', condition: null },
+      { caseId: untrackedId, criterion: 'manual', condition: null },
       { caseId: written.caseId, criterion: 'injury_return', condition: 'calculated' },
     ] as const;
     await db
@@ -415,7 +419,7 @@ describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOU
     const game = required(played[6]);
     const written = await trackedAt(db, playerId, { game, createdAt: game.start - DAY_MS });
     await insertProfile(db, { playerId });
-    const other = await insertPlayer(db, { source: 'p02' });
+    const other = await insertPlayer(db, { source: 'p03' });
     await insertImport(db, { request: await insertRequest(db, { playerId: other.id }) });
     const before = await contentOf(db, written);
     const calendar = await contentOf(db, written, { isCalendarType: true });

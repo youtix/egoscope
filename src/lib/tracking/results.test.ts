@@ -109,9 +109,9 @@ async function playedBy(db: Database, playerId: string) {
 
 /**
  * A database of the test's own at the clock, with the media storm, the season, the first
- * invented player and his lines, and an untracked case written first, so that no case's
- * identifier is its tracked case's; a writer of his tracked cases, measured at his first
- * game with their detected event and a frozen forecast unless said otherwise.
+ * invented player and his lines, and an untracked case of the second written first, so that
+ * no case's identifier is its tracked case's; a writer of his tracked cases, each measured at
+ * his next game, with its detected event and a frozen forecast unless said otherwise.
  */
 async function world() {
   onTestFinished(installFakeClock(fixedClock(T)));
@@ -122,13 +122,17 @@ async function world() {
   await insertLeagueSeason(db, SEASON);
   const { id: playerId } = await insertPlayer(db, { source: 'p01' });
   await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
-  await insertAwaitingCase(db, { playerId, overrides: { origin: 'historical' } });
-  const [first] = await playedBy(db, playerId);
+  const other = await insertPlayer(db, { source: 'p02' });
+  await insertAwaitingCase(db, { playerId: other.id, overrides: { origin: 'historical' } });
+  const played = await playedBy(db, playerId);
+  let used = 0;
   const tracked = async (
     row: CaseColumns = {},
     forecast: Partial<typeof trackedCases.$inferInsert> = FROZEN,
   ) => {
-    const overrides = { ...MEASURED, measuredGameId: required(first).id, ...row };
+    const game = required(played[used]);
+    used += 1;
+    const overrides = { ...MEASURED, measuredGameId: game.id, ...row };
     const { id: caseId } = await insertAwaitingCase(db, { playerId, overrides });
     const event = await insertDetectedEvent(db, { playerId, overrides: { caseId } });
     const { id } = await insertTrackedCase(db, { caseId, overrides: forecast });
