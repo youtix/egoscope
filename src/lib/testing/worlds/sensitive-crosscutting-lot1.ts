@@ -145,8 +145,12 @@ export async function validatedBereavementType(db: Database): Promise<EventTypeR
  * 15 November, a day without games; then a run that ended `source_late` at the cut-off,
  * 20:00 Paris, after five hourly probes that saw no refresh after the games of 16 November,
  * a day on which the league plays (CL-TRV-23); then a failed run for 17 November, the last
- * run, so that the last run and the last success are two rows. They are written as the task runs table keeps them. Once
- * applied, it is left as it is.
+ * run, so that the last run and the last success are two rows. They are written as the
+ * task runs table keeps them. It loads no season: the games that make 16 November a
+ * competition day are the league's, which the journey that loads this scenario loads
+ * itself (`insertLeagueSeason(db, '2026-27')` sets `games.minBaselineGames` too, a
+ * parameter that the parameters journey reads, so no scenario sets it for another).
+ * Once applied, it is left as it is.
  */
 export async function noStatisticsUpdateForThreeDays(db: Database): Promise<void> {
   const lastSuccessAt = new Date(STATISTICS_UPDATED_AT);

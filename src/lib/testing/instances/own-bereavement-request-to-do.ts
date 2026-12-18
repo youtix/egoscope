@@ -54,7 +54,10 @@ async function write(db: Database, key: InstanceKey): Promise<OwnBereavementRequ
  * A per-caller scenario (TRV-76, DSN-26): a paused player with an initial request to do
  * over the validated bereavement type, which a journey that pastes a fixture result may
  * import, and so withdraw its event, without touching any other journey or device. His
- * player is paused, so that an instance takes no place under `players.maxActive`.
+ * player is paused, so that an instance takes no place under `players.maxActive`. His
+ * mapping is still to establish and he follows no team yet: the withdrawal reads neither,
+ * and a team (CL-JOU-20) would need a league season, whose loading sets a parameter that
+ * the parameters journey reads, which `own-player-to-delete` alone does for its journey.
  */
 export const ownBereavementRequestToDo: InstanceScenario<OwnBereavementRequestToDo> = {
   exists: isWritten,
