@@ -187,6 +187,30 @@ function fromDate(eventOn: IsoDate, nowGameDayOn: IsoDate, params: EngineParams)
   };
 }
 
+/**
+ * Where the walk of an event that is not calendar-derived starts (SEN-02, SEN-03, CL-SEN-04):
+ * from its date when it is known in advance, from its reference instant otherwise.
+ */
+function walkStartOf(
+  event: Exclude<AttachmentEvent, Readonly<{ kind: 'calendar_derived' }>>,
+  context: AttachmentContext,
+  params: EngineParams,
+): WalkStart {
+  return event.kind === 'known_in_advance'
+    ? fromDate(event.eventOn, context.nowGameDayOn, params)
+    : fromInstant(event, context.now, params);
+}
+
+/**
+ * The games a walk from `start` looks at (SEN-03, CL-STA-09): his team games after it, in
+ * the fixed order of scheduled start, then id.
+ */
+function candidatesOf(start: WalkStart, games: readonly AttachmentGame[]): AttachmentGame[] {
+  return games
+    .filter((game) => start.isCandidate(game))
+    .toSorted((left, right) => byScheduledStart(left.game, right.game));
+}
+
 /** The end at a game he played, the measured game (SEN-03). */
 function attachedTo(game: AttachmentGame): AttachmentEnd {
   return { status: 'attached', measuredGameId: game.game.id };
@@ -218,9 +242,7 @@ function unknownEnd(game: AttachmentGame, now: EpochMs): AttachmentEnd {
  * measurable once the window has passed, and awaits a game before.
  */
 function walk(start: WalkStart, { games, now }: AttachmentContext): Walk {
-  const candidates = games
-    .filter((game) => start.isCandidate(game))
-    .toSorted((left, right) => byScheduledStart(left.game, right.game));
+  const candidates = candidatesOf(start, games);
   const absences: GameId[] = [];
   const ended = (end: AttachmentEnd, measuredGame?: AttachmentGame): Walk => ({
     end,
@@ -336,11 +358,25 @@ export function attachToMeasuredGame(
       precedence: null,
     };
   }
-  const start =
-    event.kind === 'known_in_advance'
-      ? fromDate(event.eventOn, context.nowGameDayOn, params)
-      : fromInstant(event, context.now, params);
+  const start = walkStartOf(event, context, params);
   return event.sources === null
     ? attachmentOf(start, walk(start, context), null)
     : withPrecedence(event.sources, start, { context, params });
+}
+
+/**
+ * His expected game after `event` (STA-27, CL-SEN-05 step 6, CL-DET-15): the first of his
+ * team games that its walk looks at, a final game he did not play included; for a
+ * calendar-derived event, its derived game; null while none of `context.games` is one.
+ * It is the core's expected game, which the dismissal of a case is judged against; the one
+ * that tracking and alert sheets show passes over a game he did not play (SUI-18, ALE-23).
+ */
+export function firstCandidateOf(
+  event: AttachmentEvent,
+  context: AttachmentContext,
+  params: EngineParams,
+): AttachmentGame | null {
+  return event.kind === 'calendar_derived'
+    ? event.derivedGame
+    : (candidatesOf(walkStartOf(event, context, params), context.games)[0] ?? null);
 }

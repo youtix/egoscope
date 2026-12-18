@@ -7,11 +7,13 @@
 // keeps, with its origin and its decisions, is the sensitivity module's
 // (events-and-cases.md, 2.5): the caller answers it for each case.
 
+import { dismissalExitsOf } from './case-counting';
 import { evaluateCases } from './evaluate-cases';
 import { casesByView, hasProfiles, hasTallyEvent } from './evaluate-trend';
 import { profileViewValues } from './profile-view';
 
 import type { EngineParams, EventTypeId } from '../types';
+import type { DismissedCase } from './case-counting';
 import type {
   CaseEvaluation,
   EvaluatedCase,
@@ -27,30 +29,37 @@ export type PlayerProfile = Readonly<{
   views: readonly ProfileViewValues[];
 }>;
 
-/** A player's evaluation: his cases, in the order of their earliest events, and his profiles. */
+/**
+ * A player's evaluation (SEN-05, SEN-48, CL-SEN-05, CL-VUE-03): his cases, those that count
+ * and those measured apart, in the order of their earliest events; his profiles; and his
+ * cases all of whose events are dismissed, measured apart or kept, in the same order.
+ */
 export type PlayerEvaluation = Readonly<{
   cases: readonly EvaluatedCase[];
   profiles: readonly PlayerProfile[];
+  dismissedCases: readonly DismissedCase[];
 }>;
 
 /**
- * The profile of `type`, null when it has none (SEN-19, CL-SEN-26): a validated or a
- * withdrawn type has one while its tally holds an event, the events that left it
- * included, and, while the birthday type is validated, a player without a recorded
- * birthday has one with an empty tally. It is archived when the player or the type is
- * withdrawn, and computed in full in each view all the same, each view reading the cases
- * of the type that a manual decision rules (SEN-27).
+ * The profile of `type`, null when it has none (SEN-19, SEN-33, SEN-48, CL-SEN-26): a
+ * validated or a withdrawn type has one while its tally holds an event, the events that
+ * left it included, each of its dismissed events among them, and, while the birthday type
+ * is validated, a player without a recorded birthday has one with an empty tally. It is
+ * archived when the player or the type is withdrawn, and computed in full in each view all
+ * the same, from the cases that count, each view reading the cases of the type that a
+ * manual decision rules (SEN-27).
  */
 function profileOf(
   type: EvaluationType,
-  evaluations: readonly CaseEvaluation[],
-  input: Readonly<{ player: PlayerEvaluationInput['player']; params: EngineParams }>,
+  counted: readonly CaseEvaluation[],
+  input: Pick<PlayerEvaluationInput, 'player' | 'events'> & Readonly<{ params: EngineParams }>,
 ): PlayerProfile | null {
   const { player } = input;
-  const ofType = evaluations.filter(({ evaluated }) => evaluated.eventTypeId === type.eventTypeId);
+  const ofType = counted.filter(({ evaluated }) => evaluated.eventTypeId === type.eventTypeId);
+  const exitReasons = [...type.exitReasons, ...dismissalExitsOf(input.events, type.eventTypeId)];
   const isBirthdayUnrecorded =
     !player.hasBirthday && type.calendarDerivation === 'birthday' && type.status === 'validated';
-  const hasTally = hasTallyEvent(ofType, type.exitReasons) || isBirthdayUnrecorded;
+  const hasTally = hasTallyEvent(ofType, exitReasons) || isBirthdayUnrecorded;
   if (!hasTally || !hasProfiles(type.status)) {
     return null;
   }
@@ -61,10 +70,17 @@ function profileOf(
   return {
     eventTypeId: type.eventTypeId,
     isArchived: player.isWithdrawn || type.status === 'withdrawn',
-    views: casesByView(cases, type.exitReasons).map((part) =>
+    views: casesByView(cases, exitReasons).map((part) =>
       profileViewValues({ ...part, manuallyDecidedCases }, input.params),
     ),
   };
+}
+
+/** The case of `evaluation` when all of its events are dismissed (SEN-48, CL-DET-15). */
+function dismissedCaseOf({ counting, evaluated }: CaseEvaluation): readonly DismissedCase[] {
+  return counting === 'counted'
+    ? []
+    : [{ counting, eventTypeId: evaluated.eventTypeId, eventIds: evaluated.eventIds }];
 }
 
 /**
@@ -80,16 +96,25 @@ function profileOf(
  * withdrawn type then gets its profile in the views all cases, historical cases only and
  * tracked cases only, in the order of `types`, while its tally holds an event, archived
  * when the player or the type is withdrawn; a proposed or rejected type has none.
+ * A dismissed event (SEN-48, DET-44, CL-VUE-03, CL-DET-15) stays in its case, out of every
+ * calculation, and leaves its type's tally as an exit `dismissed`: a case that keeps an
+ * event not dismissed counts from those events; a case all of whose events are dismissed
+ * counts in no profile, and is named in `dismissedCases`, measured apart among his cases
+ * when the last dismissal came at or after its expected game's scheduled start, kept and
+ * among none of them otherwise.
  */
 export function evaluatePlayer(
   input: PlayerEvaluationInput,
   params: EngineParams,
 ): PlayerEvaluation {
   const evaluations = evaluateCases(input, params);
+  const counted = evaluations.filter(({ counting }) => counting === 'counted');
+  const setting = { player: input.player, events: input.events, params };
   return {
-    cases: evaluations.map(({ evaluated }) => evaluated),
-    profiles: input.types.flatMap(
-      (type) => profileOf(type, evaluations, { player: input.player, params }) ?? [],
-    ),
+    cases: evaluations
+      .filter(({ counting }) => counting !== 'kept')
+      .map(({ evaluated }) => evaluated),
+    profiles: input.types.flatMap((type) => profileOf(type, counted, setting) ?? []),
+    dismissedCases: evaluations.flatMap((evaluation) => dismissedCaseOf(evaluation)),
   };
 }
