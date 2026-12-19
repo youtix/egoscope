@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { nextDueAt as calendarDerivationDueAt } from '@/lib/calendar-events';
 import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
 import { storedValueOf } from '@/lib/params';
 import { nextDueAt as recalculationDueAt } from '@/lib/sensitivity';
 import { toEpochMs } from '@/lib/time';
 
+import { runCalendarDerivation } from './calendar-derivation';
 import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
@@ -341,6 +343,11 @@ describe('the task registry', () => {
   it("[TRV-26] runs the tasks whose owner gave their handlers, each with its owner's due instant, every other handler being still the shared placeholder", () => {
     // The built tasks, in the order of `TASKS`, each with the due instants of its computed schedules.
     const built = [
+      {
+        key: 'calendar-derivation',
+        run: runCalendarDerivation,
+        dueInstants: [calendarDerivationDueAt],
+      },
       { key: 'recalculation', run: runRecalculation, dueInstants: [recalculationDueAt] },
       { key: 'link-check', run: runLinkCheck, dueInstants: [linkCheckDueAt] },
       { key: 'purge', run: purge, dueInstants: [] },
