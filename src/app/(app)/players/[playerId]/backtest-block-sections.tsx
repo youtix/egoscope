@@ -1,5 +1,5 @@
 import { paths } from '@/lib/navigation';
-import { formatDate, userDay } from '@/lib/time';
+import { formatDate, toIsoDate, userDay } from '@/lib/time';
 import { GlossaryTerm, StatusPill, Table, TextLink } from '@/lib/ui';
 import { definition, formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
@@ -67,8 +67,8 @@ export function RequestsSection({
 /** A covered period with the sheet version it was researched under (BKT-10, TAX-23). */
 const periodText = (period: CoveragePeriod): string =>
   sentence('backtests.coveredPeriod', {
-    start: formatDate(period.startOn),
-    end: formatDate(period.endOn),
+    start: formatDate(toIsoDate(period.startOn)),
+    end: formatDate(toIsoDate(period.endOn)),
     version: formatCount(period.sheetVersionNumber),
   });
 
@@ -209,7 +209,7 @@ function uncoveredText({ eventType, firstUncoveredOn }: UncoveredType, today: Is
     ? sentence('backtests.uncoveredFromFirstGame', { type: eventType.name, end })
     : sentence('backtests.uncoveredSince', {
         type: eventType.name,
-        start: formatDate(firstUncoveredOn),
+        start: formatDate(toIsoDate(firstUncoveredOn)),
         end,
       });
 }

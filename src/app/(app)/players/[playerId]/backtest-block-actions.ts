@@ -19,12 +19,13 @@ import type {
   SupplementRefusal,
 } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
+import type { Route } from 'next';
 
 /**
  * The request as it now stands, which the "changed elsewhere" notice shows in plain values,
  * and its version, which the next attempt sends (CL-IHM-18).
  */
-export type CurrentRequest = Readonly<{
+type CurrentRequest = Readonly<{
   version: number;
   facts: readonly (readonly [term: string, details: string])[];
 }>;
@@ -163,7 +164,11 @@ function changedElsewhereState(request: RequestDetail): BlockActionState {
 async function sessionDatabase(playerId: string): Promise<Database | null> {
   const session = await requireSession(paths.player(playerId));
   if (!session.ok) {
-    return 'redirect' in session.error ? redirect(session.error.redirect) : null;
+    if ('redirect' in session.error) {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- auth writes the login or choose-password address as a string, which typed routes cannot check, as the screen guard says
+      redirect(session.error.redirect as Route);
+    }
+    return null;
   }
   const database = await getDb();
   return database.ok ? database.db : null;
