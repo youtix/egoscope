@@ -16,7 +16,7 @@ test.describe('the request page', () => {
     expect(answer.status(), 'The seed control refused the scenario').toBe(200);
   });
 
-  test('[IHM-27] [BKT-14] [BKT-15] shows a request of its own, updates it, reduces it to a season, and cancels it with a reason', async ({
+  test('[IHM-27] [BKT-14] [BKT-15] [CL-BKT-09] shows a request of its own, updates it, reduces it to a season, and cancels it with a reason', async ({
     page,
     instance,
   }) => {
@@ -26,7 +26,8 @@ test.describe('the request page', () => {
 
     await expect(page.getByText('Times in Paris time')).toBeVisible();
     await expect(page.getByRole('link', { name: player.name })).toBeVisible();
-    await expect(page.getByText(request.reference)).toBeVisible();
+    // The prompt below also names the reference, inside its whole text.
+    await expect(page.getByText(request.reference, { exact: true })).toBeVisible();
     await expect(page.getByText('To do', { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Paste result' })).toHaveAttribute(
       'href',
@@ -46,6 +47,8 @@ test.describe('the request page', () => {
     await page.getByRole('button', { name: 'Reduce' }).click();
     await expect(page.getByText(REDUCED)).toBeVisible();
     await expect(page.getByText(new RegExp(` to ${end}$`, 'u'))).toBeVisible();
+    // The reduced request offers its own choices: none is made yet.
+    await expect(page.getByRole('button', { name: 'Reduce' })).toBeDisabled();
 
     await page.context().setOffline(true);
     await expect(page.getByRole('button', { name: 'Update' })).toBeDisabled();

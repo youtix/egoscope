@@ -388,6 +388,34 @@ describe('the actions of the request block', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
   });
 
+  it.each([
+    ['reduction', reduceRequest, { [removedTypeField(FEUD)]: 'on' }],
+    ['cancellation', cancelRequest, { [REASON_FIELD]: 'Done by hand.' }],
+  ] as const)(
+    '[CL-IHM-18] refuses a %s of a version that changed elsewhere, and changes nothing',
+    async (_edit, edit, fields) => {
+      const { db, request } = await servedRequest();
+      await updateRequest(targetOf(request));
+      vi.mocked(refresh).mockClear();
+
+      await expect(edit(targetOf(request), formOf(fields))).resolves.toMatchObject({
+        status: 'changed_elsewhere',
+        current: { version: request.rowVersion + 1 },
+      });
+
+      await expect(stored(db, request)).resolves.toMatchObject({
+        status: 'to_do',
+        rowVersion: request.rowVersion + 1,
+        reason: null,
+      });
+      await expect(typesOf(db, request)).resolves.toMatchObject([
+        { id: MEDIA_STORM, isRequested: true },
+        { id: FEUD, isRequested: true },
+      ]);
+      expect(refresh).not.toHaveBeenCalled();
+    },
+  );
+
   it('[CL-IHM-19] says that the request no longer exists when it went after the edit was refused', async () => {
     const { request } = await servedRequest();
     vi.mocked(get).mockResolvedValueOnce(null);

@@ -80,12 +80,18 @@ function withoutGame(detail: RequestDetail | null, reason: NoNextGameReason): Re
 
 type Fact = readonly [string | null, string | null];
 
-/** The facts of the page, each as its label and the text of its value, in their order. */
+/**
+ * The facts of the page, each as its label and the text of its value, in their order: the
+ * label alone of a glossary term, without its definition.
+ */
 function facts(): readonly Fact[] {
   const values = screen.queryAllByRole('definition');
   return screen
     .queryAllByRole('term')
-    .map((term, index): Fact => [term.textContent, values[index]?.textContent ?? null]);
+    .map((term, index): Fact => [
+      term.firstChild?.textContent ?? null,
+      values[index]?.textContent ?? null,
+    ]);
 }
 
 /** A database of the test's own, which `getDb()` gives the block, read at `at`. */
@@ -190,7 +196,7 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(facts().at(-1)).toStrictEqual(['Time remaining', 'in 3 days']);
   });
 
-  it('[IHM-27] [STA-26] shows no game scheduled with its reason, and alone while the schedule is not read', async () => {
+  it('[IHM-27] [STA-26] shows no game scheduled with its reason', async () => {
     const db = await served();
     await insertLeagueSeason(db, '2026-27');
     const player = await insertPlayer(db);
@@ -222,14 +228,46 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
-  it('[IHM-27] shows no game scheduled alone while the schedule of the season is not read', async () => {
+  it('[IHM-27] [CL-STA-28] says that the deadline is not known yet while the schedule of the season is not read, never that no game is scheduled', async () => {
     const db = await served();
     const player = await insertPlayer(db);
     const request = await insertRequest(db, { playerId: player.id });
 
     await shown(request.id);
 
-    expect(facts().at(-1)).toStrictEqual(['Deadline', 'No game scheduled']);
+    expect(facts().at(-1)).toStrictEqual([
+      'Deadline',
+      'Not known yet: the schedule of the season is not read. It shows after the next statistics update.',
+    ]);
+  });
+
+  it('[IHM-27] says that the deadline is not known when the schedule finds no player, never that no game is scheduled', async () => {
+    const db = await served();
+    const player = await insertPlayer(db);
+    const request = await insertRequest(db, { playerId: player.id });
+    // The player went between the read of the request and the read of the schedule.
+    vi.mocked(get).mockImplementationOnce(async (database, id, at) => {
+      const detail = await get(database, id, at);
+      return detail === null ? null : { ...detail, deadline: { kind: 'player_not_found' } };
+    });
+
+    await shown(request.id);
+
+    expect(facts().at(-1)).toStrictEqual([
+      'Deadline',
+      'Not known: the player of this request could not be found. Reload the screen to see the request as it stands.',
+    ]);
+  });
+
+  it('[IHM-15] renders the label of the player as the glossary term that opens its definition', async () => {
+    const db = await served();
+    const { request } = await leagueRequest(db);
+
+    await shown(request.id);
+
+    const button = screen.getByRole('button', { name: 'Player' });
+    const opened = screen.getByText('An NBA player you put on the follow list.', { exact: true });
+    expect(button).toHaveAttribute('popovertarget', opened.id);
   });
 
   it('[IHM-27] [CL-BKT-05] [TAX-23] lists the requested types with their periods, flags an earlier sheet version, and calls for Update', async () => {

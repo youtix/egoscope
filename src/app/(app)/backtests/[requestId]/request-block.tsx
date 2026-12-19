@@ -76,17 +76,33 @@ function noGameReason(reason: NoNextGameReason): string {
 }
 
 /**
+ * What the deadline says when it names no game: "No game scheduled" with its reason
+ * (STA-26), or why the schedule could not tell, which is no claim that no game is
+ * scheduled (CL-STA-28).
+ */
+function noGameText(deadline: Exclude<RequestDeadline, Readonly<{ kind: 'game' }>>): string {
+  switch (deadline.kind) {
+    case 'no_game_scheduled': {
+      return `${sentence('statistics.noGameScheduled')}: ${noGameReason(deadline.reason)}`;
+    }
+    case 'schedule_not_read': {
+      return sentence('backtests.requestScheduleNotRead');
+    }
+    case 'player_not_found': {
+      return sentence('backtests.requestPlayerNotFound');
+    }
+  }
+}
+
+/**
  * The deadline of a request to do and its time remaining (BKT-16, CL-BKT-24): the next
  * game in full in the owner's zone, "time TBD" and whole days for a time to be determined,
- * no time remaining once it started; or "No game scheduled" with its reason, which a
- * schedule not read yet leaves out (STA-26).
+ * no time remaining once it started; or, without a game, what `noGameText` says.
  */
 function deadlineFacts(deadline: RequestDeadline, at: EpochMs, zone: string): DefinitionItem[] {
   const term = sentence('backtests.requestDeadline');
   if (deadline.kind !== 'game') {
-    const reason = deadline.kind === 'no_game_scheduled' ? noGameReason(deadline.reason) : null;
-    const none = sentence('statistics.noGameScheduled');
-    return [{ term, details: reason === null ? none : `${none}: ${reason}` }];
+    return [{ term, details: noGameText(deadline) }];
   }
   const game = {
     scheduledStartAt: toEpochMs(deadline.scheduledStartAt),
@@ -162,7 +178,8 @@ async function factsOf(
 ): Promise<readonly DefinitionItem[]> {
   return [
     {
-      term: sentence('backtests.requestPlayer'),
+      term: <GlossaryTerm term="followedPlayer" />,
+      key: 'player',
       details: (
         <TextLink href={paths.player(request.player.id)} label={request.player.displayName} />
       ),

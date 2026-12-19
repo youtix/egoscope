@@ -47,13 +47,16 @@ export const backtestsSentences = {
   // periods, the four steps of the research, its remaining refusals and its actions, Update,
   // Reduce and Cancel request, with their answers (IHM-27, BKT-14, BKT-15, BKT-16, TAX-23,
   // IMP-24, CL-BKT-24, CL-IHM-18)
-  requestPlayer: 'Player',
   requestReference: 'Reference',
   requestTrigger: 'Trigger',
   requestKind: 'Kind',
   requestStatus: 'Status',
   requestDeadline: 'Deadline',
   requestTimeRemaining: 'Time remaining',
+  requestScheduleNotRead:
+    'Not known yet: the schedule of the season is not read. It shows after the next statistics update.',
+  requestPlayerNotFound:
+    'Not known: the player of this request could not be found. Reload the screen to see the request as it stands.',
   requestCanceledOn: 'Canceled on',
   requestReason: 'Reason',
   requestNoReason: 'No reason given',

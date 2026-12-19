@@ -77,7 +77,8 @@ function formMessage(state: EditState, errors: FieldErrors): string | undefined 
 /**
  * The state of the form of an edit: its answer, its dispatch, and the errors and message
  * that it shows. After a refusal for a change made elsewhere, the next attempt sends the
- * version that the notice shows (CL-IHM-18).
+ * version that the notice shows, or the page's when the page shows a later one since
+ * (CL-IHM-18).
  */
 function useEdit({ requestId, version, action }: FormProps): Edit {
   const [state, dispatch] = useActionState(
@@ -86,7 +87,9 @@ function useEdit({ requestId, version, action }: FormProps): Edit {
         {
           requestId,
           expectedVersion:
-            previous.status === 'changed_elsewhere' ? previous.current.version : version,
+            previous.status === 'changed_elsewhere'
+              ? Math.max(previous.current.version, version)
+              : version,
         },
         formData,
       ),
@@ -153,12 +156,20 @@ type ReduceFormProps = FormProps &
  * Reduce: requested types taken out of the prompt and, among the seasons offered, a season
  * whose end ends the periods; offered only once a type or a season is chosen, since a
  * reduction that changes nothing would still produce the prompt again (BKT-15, CL-BKT-09).
+ * A new version of the request, such as the one a reduction saved, offers its own types
+ * and seasons: its choices start afresh, and Reduce waits for one again.
  */
 function ReduceForm({ types, seasons, ...props }: ReduceFormProps): ReactNode {
   const { state, dispatch, errors, message } = useEdit(props);
-  const [hasChoice, setHasChoice] = useState(false);
+  const { version } = props;
+  // Whether the owner chose a type or a season in the form of this version.
+  const [choice, setChoice] = useState<Readonly<{ version: number; isChosen: boolean }>>({
+    version,
+    isChosen: false,
+  });
+  const hasChoice = choice.version === version && choice.isChosen;
   const noteChoice = (event: SyntheticEvent<HTMLDivElement>): void => {
-    setHasChoice(isChosen(event.currentTarget));
+    setChoice({ version, isChosen: isChosen(event.currentTarget) });
   };
   return (
     <Form
@@ -168,7 +179,7 @@ function ReduceForm({ types, seasons, ...props }: ReduceFormProps): ReactNode {
       errorSummaryTitle={sentence('backtests.requestNotReduced')}
     >
       <Answer state={state} />
-      <div className="flex flex-col gap-6" onChange={noteChoice}>
+      <div key={version} className="flex flex-col gap-6" onChange={noteChoice}>
         <fieldset className="flex flex-col gap-2">
           <legend className="font-semibold">{sentence('backtests.requestReduceTypes')}</legend>
           {types.map((type) => (

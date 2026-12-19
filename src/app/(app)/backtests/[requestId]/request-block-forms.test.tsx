@@ -59,30 +59,44 @@ type Answers = Readonly<{
   cancel?: readonly EditState[];
 }>;
 
-/** The actions of a request to do, each answering with its `answers`. */
+/** What the page gives the actions: the version of the request, its types and its seasons. */
+type PageRender = Readonly<{
+  version?: number;
+  types?: readonly (typeof TYPES)[number][];
+  seasons?: readonly (typeof SEASONS)[number][];
+}>;
+
+/**
+ * The actions of a request to do, each answering with its `answers`, and `again`, which
+ * renders them as the page renders them again, after a save, with its new props.
+ */
 function shown(
   answers: Answers = {},
-  {
-    isOutdated = false,
-    seasons = SEASONS,
-  }: { isOutdated?: boolean; seasons?: typeof SEASONS | [] } = {},
+  { isOutdated = false, ...page }: PageRender & { isOutdated?: boolean } = {},
 ) {
   const update = actionOf(answers.update ?? []);
   const reduce = actionOf(answers.reduce ?? []);
   const cancel = actionOf(answers.cancel ?? []);
-  const view = render(
+  const actions = ({ version = VERSION, types = TYPES, seasons = SEASONS }: PageRender) => (
     <RequestActions
       requestId={REQUEST_ID}
-      version={VERSION}
+      version={version}
       isOutdated={isOutdated}
-      types={TYPES}
+      types={types}
       seasons={seasons}
       update={update.action}
       reduce={reduce.action}
       cancel={cancel.action}
-    />,
+    />
   );
-  return { ...view, sent: { update: update.sent, reduce: reduce.sent, cancel: cancel.sent } };
+  const view = render(actions(page));
+  return {
+    ...view,
+    again: (props: PageRender) => {
+      view.rerender(actions(props));
+    },
+    sent: { update: update.sent, reduce: reduce.sent, cancel: cancel.sent },
+  };
 }
 
 /** The device losing or finding its connection, as the browser says it. */
@@ -169,6 +183,41 @@ describe('the actions of a request to do', () => {
 
     await user.selectOptions(season, '');
 
+    expect(reduceButton()).toBeDisabled();
+  });
+
+  it.each([
+    { choice: 'a season', control: 'combobox', page: { seasons: [] } },
+    { choice: 'a type', control: 'checkbox', page: { types: [TYPES[0]] } },
+  ] as const)(
+    '[IHM-27] [CL-BKT-09] withdraws Reduce once a reduction to $choice is saved and the page shows the request again',
+    async ({ control, page }) => {
+      const user = userEvent.setup();
+      const { again } = shown({ reduce: [{ status: 'succeeded', message: 'Request reduced.' }] });
+      await (control === 'combobox'
+        ? user.selectOptions(screen.getByRole('combobox'), '2024-25')
+        : user.click(screen.getByRole('checkbox', { name: 'Public feud' })));
+      await user.click(reduceButton());
+      expect(await screen.findByText('Request reduced.')).toBeVisible();
+
+      again({ version: VERSION + 1, ...page });
+
+      expect(reduceButton()).toBeDisabled();
+      expect(reduceButton()).toHaveAccessibleDescription(NOTHING_CHOSEN);
+      expect(screen.getByText('Request reduced.')).toBeVisible();
+    },
+  );
+
+  it('[IHM-27] [CL-BKT-09] starts the choice afresh on a new version, a season still offered set back to the current ends', async () => {
+    const user = userEvent.setup();
+    const { again } = shown();
+    await user.selectOptions(screen.getByRole('combobox'), '2024-25');
+    await user.click(screen.getByRole('checkbox', { name: 'Media storm' }));
+
+    again({ version: VERSION + 1 });
+
+    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: 'Media storm' })).not.toBeChecked();
     expect(reduceButton()).toBeDisabled();
   });
 
@@ -327,6 +376,21 @@ describe('the actions of a request to do', () => {
 
     await waitFor(() => {
       expect(sent.reduce.map((attempt) => attempt.target)).toStrictEqual([target(), target(5)]);
+    });
+  });
+
+  it('[CL-IHM-18] sends the version of the page when it shows a later one than the notice', async () => {
+    const user = userEvent.setup();
+    const { again, sent } = shown({ update: [CURRENT] });
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+    expect(await screen.findByText('Changed elsewhere')).toBeVisible();
+
+    // Another form saved meanwhile, and the page shows the request again at version 6.
+    again({ version: 6 });
+    await user.click(screen.getByRole('button', { name: 'Update' }));
+
+    await waitFor(() => {
+      expect(sent.update.map((attempt) => attempt.target)).toStrictEqual([target(), target(6)]);
     });
   });
 });
