@@ -50,10 +50,11 @@ describe('the kill priority', () => {
 
 describe('the kill priority of the lock wrapper', { timeout: WRAPPER_TEST_TIMEOUT_MS }, () => {
   it.each([
-    ['a whole-project command', PRINT_PRIORITY],
-    ['a commit lint', ['--commit-lint', ...PRINT_PRIORITY]],
-  ])('is raised before %s starts', async (_kind, command) => {
-    const file = priorityHolding('200\n');
+    ['a whole-project command', '200\n', PRINT_PRIORITY],
+    ['a commit lint', '200\n', ['--commit-lint', ...PRINT_PRIORITY]],
+    ['a command, from a longer value', '-1000\n', PRINT_PRIORITY],
+  ])('is raised before %s starts, from %j', async (_kind, current, command) => {
+    const file = priorityHolding(current);
 
     const outcome = await withLock(command, lockFolder(), { [FILE_VARIABLE]: file });
 

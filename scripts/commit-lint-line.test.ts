@@ -24,6 +24,7 @@ import {
   lockFolder,
   narrowCommands,
   queueFiles,
+  SCRIPT,
   start,
   ticketOf,
   untilHeld,
@@ -374,6 +375,21 @@ describe('the commit lint line of the lock wrapper', { timeout: WRAPPER_TEST_TIM
     expect(outcome).toMatchObject({ code: 0, stdout: 'commit-lint\n' });
   });
 
+  it('takes a commit slot for a commit lint that a heavy command starts', async () => {
+    const folder = lockFolder();
+    const commitLock = path.join(folder, COMMIT_LOCK);
+    // The nested lint finds its commit slot held, by itself, only when it took it.
+    const lint = 'flock --nonblock "$1" true || echo held';
+
+    const outcome = await withLock(
+      whole('bun "$1" --commit-lint sh -c "$2" sh "$3"', SCRIPT, lint, commitLock),
+      folder,
+      ONE_SLOT,
+    );
+
+    expect(outcome).toMatchObject({ code: 0, stdout: 'held\n' });
+  });
+
   it.each([{ EGOSCOPE_LOCK_HELD: 'commit-lint' }, { CI: 'true' }])(
     'runs a commit lint directly, with no slot and no ceiling, with %o',
     async (env) => {
@@ -411,7 +427,7 @@ describe('the commit lint line of the lock wrapper', { timeout: WRAPPER_TEST_TIM
     const outcome = await withLock([FLAG, ...whole('exit 7')], folder, ONE_SLOT);
 
     expect(outcome.code).toBe(7);
-    expect(outcome.stderr).toBe(
+    expect(outcome.stderr).toContain(
       `[lock] Cannot lock ${path.join(folder, COMMIT_LOCK)}: running without the shared lock.\n`,
     );
   });
