@@ -380,7 +380,7 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
-  it('[ALE-26] [CL-SUI-22] closes a shared sheet when its last case leaves awaiting its game with its events dismissed', async () => {
+  it('[ALE-26] [CL-SUI-22] closes a shared sheet when its last case leaves awaiting its game with its events dismissed, due nothing else', async () => {
     const { db, playerId, tracked } = await world();
     const statisticsPending = {
       status: 'awaiting_game',
@@ -396,12 +396,21 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await run(db);
     const before = await sheetStatuses(db);
     await db.update(events).set(DISMISSED).where(eq(events.id, last.eventId));
-    await recompute(db, last.caseId, MEASURED);
+    // Not measurable at its game, it gets no category, and no result with its event dismissed.
+    const unavailable = {
+      status: 'not_measurable',
+      statusReason: 'box_score_unavailable',
+    } as const;
+    await recompute(db, last.caseId, {
+      ...unavailable,
+      baselineStatus: null,
+      performanceIndex: null,
+    });
 
     const progress = await run(db, NEXT_PASS);
 
     expect(before).toStrictEqual([{ id: shared, status: 'open' }]);
-    expect(progress).toStrictEqual({ kind: 'done', categoryChanges: 1, results: 0 });
+    expect(progress).toStrictEqual({ kind: 'done', categoryChanges: 0, results: 0 });
     await expect(sheetStatuses(db)).resolves.toStrictEqual([{ id: shared, status: 'closed' }]);
   });
 
