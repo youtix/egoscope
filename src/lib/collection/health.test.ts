@@ -38,8 +38,6 @@ const HEALTH_MESSAGES = new Set([
   'press_source_articles_again',
 ]);
 
-/** The outcome of a successful read of the source `pressSourceId`. */
-const read = (pressSourceId: number): SourceOutcome => ({ pressSourceId, outcome: 'success' });
 /** How a journal entry leads to the source `id`. */
 const subject = (id: number) => ({ kind: 'pressSource', id });
 /** The instant `days` days of 24 hours before Monday's first run. */
@@ -122,10 +120,6 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .from(incidents)
       .leftJoin(pressSourceIncidents, eq(pressSourceIncidents.incidentId, incidents.id))
       .orderBy(asc(incidents.id));
-  const kindsAndStatuses = async () => {
-    const rows = await incidentRows();
-    return rows.map(({ kind, status }) => [kind, status]);
-  };
   const healthEntries = async () => {
     const page = await list(db, { timeZone: PARIS, pageSize: 50 });
     return page.entries
@@ -216,23 +210,28 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
       ]);
     });
 
-    it('[COL-41] counts the failed runs that `collection.failedRunsBeforeDown` sets', async () => {
-      await setOwnerParam(db, 'collection.failedRunsBeforeDown', 3);
+    it('[COL-41] [CA-TRV-13] counts the failed runs that `collection.failedRunsBeforeDown` sets, and journals the whole streak once the owner lowers it below the streak', async () => {
+      await setOwnerParam(db, 'collection.failedRunsBeforeDown', 4);
       const id = await source();
       await failingRun(MONDAY_AFTERNOON, id);
       await failingRun(MONDAY_EVENING, id);
+      await failingRun(TUESDAY_AFTERNOON, id);
       expect(await stateOf(id)).toMatchObject({ healthStatus: 'never_read' });
 
-      await failingRun(TUESDAY_AFTERNOON, id);
-      expect(await stateOf(id)).toMatchObject({ healthStatus: 'down' });
+      await setOwnerParam(db, 'collection.failedRunsBeforeDown', 2);
+      await failingRun(toEpochMs(MONDAY_EVENING + DAY_MS), id);
+      expect(await stateOf(id)).toMatchObject({ healthStatus: 'down', consecutiveFailedRuns: 4 });
       expect(await healthEntries()).toMatchObject([
         {
-          text: 'The feed of a press source could not be read in 3 collection runs in a row. Its articles have not been collected since Mon 23 Nov 2026, 16:30, and it is still read at each collection. What to do: open the list of press sources and check its address; if the outlet changed it, replace it.',
+          text: 'The feed of a press source could not be read in 4 collection runs in a row. Its articles have not been collected since Mon 23 Nov 2026, 16:30, and it is still read at each collection. What to do: open the list of press sources and check its address; if the outlet changed it, replace it.',
         },
       ]);
     });
 
-    it('[COL-43] [CA-COL-17] works again at a read that brings articles, closes the incident and journals the interruption from the first failed run', async () => {
+    it('[COL-43] [CA-COL-17] works again at a read that brings articles, closes the incident and journals the interruption from the first failed run, changing no other source', async () => {
+      // The first row of the table, so that a read of another source that lost its filter reads it.
+      const decoy = await source();
+      const untouched = await stateOf(decoy);
       const id = await source();
       await failingRun(MONDAY_AFTERNOON, id);
       await failingRun(MONDAY_EVENING, id);
@@ -263,6 +262,7 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
           objectRef: subject(id),
         },
       ]);
+      expect(await stateOf(decoy)).toStrictEqual(untouched);
     });
 
     it('[CL-COL-06] [COL-41] goes down from silent, which closes the silent-source warning', async () => {
@@ -274,9 +274,9 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
       expect(await incidentRows()).toMatchObject([{ kind: 'press_source_silent', status: 'open' }]);
 
       await failingRun(MONDAY_EVENING, id);
-      expect(await kindsAndStatuses()).toStrictEqual([
-        ['press_source_silent', 'closed'],
-        ['press_source_down', 'open'],
+      expect(await states()).toStrictEqual([
+        ['press_source_silent', 'closed', null],
+        ['press_source_down', 'open', id],
       ]);
     });
 
@@ -338,7 +338,7 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
       await failingRun(MONDAY_AFTERNOON, first, second);
       current = MONDAY_EVENING;
       await succeed(first, true);
-      await finish([read(first), failed(second)]);
+      await finish([{ pressSourceId: first, outcome: 'success' }, failed(second)]);
 
       expect(await incidentRows()).toMatchObject([
         {
@@ -474,7 +474,7 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
         health: 'working',
         interruptionStartedAt: daysBefore(5),
       });
-      expect(await kindsAndStatuses()).toStrictEqual([['press_source_silent', 'closed']]);
+      expect(await states()).toStrictEqual([['press_source_silent', 'closed', id]]);
       expect(await healthEntries()).toMatchObject([
         { messageKey: 'press_source_went_silent' },
         {
@@ -521,9 +521,9 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
         healthStatus: 'silent',
         healthStatusChangedAt: new Date(TUESDAY_AFTERNOON),
       });
-      expect(await kindsAndStatuses()).toStrictEqual([
-        ['press_source_down', 'closed'],
-        ['press_source_silent', 'open'],
+      expect(await states()).toStrictEqual([
+        ['press_source_down', 'closed', id],
+        ['press_source_silent', 'open', id],
       ]);
       expect(await messageKeys()).toStrictEqual([
         'press_source_went_down',

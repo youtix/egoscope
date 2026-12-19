@@ -53,7 +53,10 @@ export type SourceOutcome =
   | Readonly<{ pressSourceId: number; outcome: 'success' }>
   | Readonly<{ pressSourceId: number; outcome: 'failure'; readAt: EpochMs }>;
 
-/** The end of a run of the pass `passId`: the outcome of every source it read. */
+/**
+ * The end of a run of the pass `passId`: the outcome of every source it read, one per source
+ * (the last, for a source that a resumed run read again), since each outcome counts once.
+ */
 export type RunEnd = Readonly<{ outcomes: readonly SourceOutcome[]; passId: string }>;
 
 /** The source `pressSourceId`, locked for its change; an unknown one is a bug of the run. */
