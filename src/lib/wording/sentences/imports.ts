@@ -51,5 +51,49 @@ export const importsSentences = {
   discardFailedTitle: 'The draft was not discarded',
   loadingDraft: 'Loading the draft',
 
+  // The historical block of the event page: its title and labels, the words of the {field}
+  // of a text warning, the marks of its sources, and the deletion with its reason, its
+  // precision, the reminder about the game that followed, its two questions and its
+  // refusals (IMP-17, IMP-19, IMP-23, IMP-31, IMP-33, CA-IMP-20, CL-IMP-02)
+  importDetails: 'Import details',
+  unverifiedNote: 'Not verified',
+  originImport: 'Origin import',
+  importNumber: 'Import no. {n}',
+  sourceImports: 'Imports that added sources',
+  importWarnings: 'Import warnings',
+  otherEvent: 'another event',
+  warningFieldDescription: 'description',
+  warningFieldUnverifiedNote: 'unverified note',
+  warningFieldContextDetail: 'context detail',
+  linkCheck: 'Link check',
+  spotCheck: 'Spot check',
+  sourceMark: 'Source {n}: {mark}',
+  deleteEvent: 'Delete',
+  deletionReason: 'Reason',
+  deletionReminder: 'An event is never deleted because of the game that followed it.',
+  deletionDetail: 'Precision',
+  deletionDetailHint: 'Required for the reason Other: say in a few words why.',
+  deleteEventTitle: 'Delete this event?',
+  deleteEventDescription:
+    "The event leaves the counts, and the player's profiles of its type are calculated again. Its case goes with it when it holds no other event. The import history keeps a trace of the deletion.",
+  deleteEventContinue: 'Continue deleting',
+  keepEvent: 'Keep the event',
+  deleteEventSecondTitle: 'Delete this event for good?',
+  deleteEventSecondDescription:
+    'A deleted event cannot be brought back: only a new import can add it again.',
+  deleteEventForGood: 'Delete the event for good',
+  eventNotDeleted: 'The event was not deleted',
+  eventDeleted: 'The event is deleted.',
+  deletionReasonMissing: 'Choose a reason for the deletion from the list.',
+  deletionDetailMissing: 'Write a short precision: the reason Other requires one.',
+  deletionDetailTooLong:
+    'The precision has {length} characters, more than the maximum of {max}: shorten it.',
+  deletionDetailQuotationMark: 'The precision contains a quotation mark ({character}): remove it.',
+  eventNotHistorical:
+    'Only an event that an import brought can be deleted here: open the event page again to see what it offers.',
+  eventGone:
+    "This event no longer exists: it was deleted or withdrawn elsewhere. Open the player's page to see his events.",
+  deletionUnavailable: 'The event cannot be deleted right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
