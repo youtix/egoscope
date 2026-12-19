@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, isNull, ne, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
@@ -17,7 +17,7 @@ import { installFakeClock, toEpochMs } from '@/lib/time';
 import { finishRun, raiseFeedTooShort, recordReadSuccess } from './health';
 
 import type { GapTest, SourceOutcome } from './health';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
 const PASS_ID = '00000000-0000-4000-8000-0000000000a1';
@@ -57,6 +57,21 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
     onTestFinished(database.close);
   }, DATABASE_TEST_TIMEOUT_MS);
 
+  /**
+   * Runs `work` in a transaction, then fails when a fact of an incident left the pass of the
+   * run, so that every opening and closing of a test proves its pass (TEL-19).
+   */
+  const inPass = async <T>(work: (tx: Transaction) => Promise<T>): Promise<T> => {
+    const result = await db.transaction(work);
+    const strays = await db.$count(
+      outboxFacts,
+      or(isNull(outboxFacts.passId), ne(outboxFacts.passId, PASS_ID)),
+    );
+    if (strays > 0) {
+      throw new Error('A fact of an incident left the pass of its run.');
+    }
+    return result;
+  };
   const source = async (overrides: Partial<typeof pressSources.$inferInsert> = {}) => {
     const row = await insertPressSource(db, { overrides });
     return row.id;
@@ -66,7 +81,7 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
     hasNewArticle: boolean,
     gapTest: GapTest = 'not_run',
   ) =>
-    db.transaction(async (tx) =>
+    inPass(async (tx) =>
       recordReadSuccess(tx, { pressSourceId, hasNewArticle, gapTest, passId: PASS_ID }),
     );
   /** The health of the source `pressSourceId` after a successful read. */
@@ -82,7 +97,7 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
   /** Ends at `current` plus a run's length a run whose reads gave `outcomes`. */
   const finish = async (outcomes: readonly SourceOutcome[]) => {
     current = toEpochMs(current + RUN_LENGTH_MS);
-    await db.transaction(async (tx) => finishRun(tx, { outcomes, passId: PASS_ID }));
+    await inPass(async (tx) => finishRun(tx, { outcomes, passId: PASS_ID }));
   };
   /** A run at `at` in which every source of `ids` fails. */
   const failingRun = async (at: EpochMs, ...ids: readonly number[]) => {
@@ -118,12 +133,6 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .map(({ messageKey, level, text, objectRef }) => ({ messageKey, level, text, objectRef }))
       .toReversed();
   };
-  const facts = async () =>
-    db
-      .select({ kind: outboxFacts.kind, passId: outboxFacts.passId })
-      .from(outboxFacts)
-      .where(inArray(outboxFacts.kind, ['incident_opened', 'incident_closed']))
-      .orderBy(asc(outboxFacts.id));
   const states = async () => {
     const rows = await incidentRows();
     return rows.map(({ kind, status, linkedTo }) => [kind, status, linkedTo]);
@@ -254,16 +263,12 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
           objectRef: subject(id),
         },
       ]);
-      expect(await facts()).toStrictEqual([
-        { kind: 'incident_opened', passId: PASS_ID },
-        { kind: 'incident_closed', passId: PASS_ID },
-      ]);
     });
 
     it('[CL-COL-06] [COL-41] goes down from silent, which closes the silent-source warning', async () => {
       const id = await source({ healthStatus: 'silent' });
-      await db.transaction(async (tx) =>
-        open(tx, { kind: 'press_source_silent', pressSourceId: id }),
+      await inPass(async (tx) =>
+        open(tx, { kind: 'press_source_silent', pressSourceId: id }, PASS_ID),
       );
       await failingRun(MONDAY_AFTERNOON, id);
       expect(await incidentRows()).toMatchObject([{ kind: 'press_source_silent', status: 'open' }]);
@@ -277,8 +282,8 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
     it('[COL-41] links no second incident when the cause of its down incident is already open', async () => {
       const id = await source();
-      await db.transaction(async (tx) =>
-        open(tx, { kind: 'press_source_down', pressSourceId: id }),
+      await inPass(async (tx) =>
+        open(tx, { kind: 'press_source_down', pressSourceId: id }, PASS_ID),
       );
       await failingRun(MONDAY_AFTERNOON, id);
       await failingRun(MONDAY_EVENING, id);
@@ -402,6 +407,8 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
       expect(await stateOf(early)).toMatchObject({
         healthStatus: 'working',
         healthStatusChangedAt: new Date(daysBefore(10)),
+        firstSuccessfulReadAt: new Date(daysBefore(10)),
+        lastSuccessfulReadAt: new Date(MONDAY_AFTERNOON),
       });
       expect(await incidentRows()).toStrictEqual([]);
     });
@@ -533,7 +540,7 @@ describe('the health of the press sources', { timeout: DATABASE_TEST_TIMEOUT_MS 
         firstSuccessfulReadAt: new Date(MONDAY_AFTERNOON),
       });
       const raise = async () =>
-        db.transaction(async (tx) => raiseFeedTooShort(tx, { pressSourceId: id, passId: PASS_ID }));
+        inPass(async (tx) => raiseFeedTooShort(tx, { pressSourceId: id, passId: PASS_ID }));
 
       await raise();
       await raise();

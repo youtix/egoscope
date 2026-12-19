@@ -249,11 +249,18 @@ async function countFailure(
       failureStreakStartedAt: sql`coalesce(${pressSources.failureStreakStartedAt}, ${streakStart}::timestamptz)`,
     })
     .where(eq(pressSources.id, failure.pressSourceId))
-    .returning();
+    .returning({
+      failedRuns: pressSources.consecutiveFailedRuns,
+      health: pressSources.healthStatus,
+      // Set by the same statement, so never null here.
+      streakStartedAt: sql<Date>`${pressSources.failureStreakStartedAt}`.mapWith(
+        pressSources.failureStreakStartedAt,
+      ),
+    });
   if (source === undefined) {
     throw new Error(`No press source has the id ${String(failure.pressSourceId)}.`);
   }
-  if (source.consecutiveFailedRuns < threshold || source.healthStatus === 'down') {
+  if (source.failedRuns < threshold || source.health === 'down') {
     return;
   }
   const { pressSourceId } = failure;
@@ -266,7 +273,7 @@ async function countFailure(
   await record(tx, {
     messageKey: 'press_source_went_down',
     pressSourceId,
-    params: { since: failure.readAt, runCount: source.consecutiveFailedRuns },
+    params: { since: toEpochMs(source.streakStartedAt.getTime()), runCount: source.failedRuns },
   });
 }
 
