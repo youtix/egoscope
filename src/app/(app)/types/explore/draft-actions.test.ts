@@ -88,4 +88,26 @@ describe('the exploration draft actions', { timeout: DATABASE_TEST_TIMEOUT_MS },
       ZodError,
     );
   });
+
+  it('[IHM-42] refuses an upload or a discard that no device sends, writing nothing', async () => {
+    const upload = {
+      target: GENERAL,
+      text: 'A general response.',
+      updatedAt: SAVED_AT,
+      knownWithdrawnEventCount: null,
+    };
+
+    await expect(
+      saveDraftCopy({ ...upload, target: { kind: 'exploration_response', eventTypeId: '' } }),
+    ).rejects.toThrow(ZodError);
+    // @ts-expect-error: a forged upload, whose instant is no instant
+    await expect(saveDraftCopy({ ...upload, updatedAt: -1 })).rejects.toThrow(ZodError);
+    await expect(saveDraftCopy({ ...upload, knownWithdrawnEventCount: 0.5 })).rejects.toThrow(
+      ZodError,
+    );
+    await expect(discardDraftCopy({ kind: 'research_result', requestId: 0 })).rejects.toThrow(
+      ZodError,
+    );
+    expect(await db.select().from(drafts)).toStrictEqual([]);
+  });
 });

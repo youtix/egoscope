@@ -4,6 +4,7 @@ import type { ProposedTypeElement } from '@/lib/ai-exchange';
 import type { Closeness, CopiedElement } from '@/lib/taxonomy';
 import type { DefinitionItem } from '@/lib/ui';
 import type { SentenceKey } from '@/lib/wording';
+import type { ReactNode } from 'react';
 
 /** The texts and marks of a sheet that the preview compares, a missing one null or undefined. */
 type ComparedSheet = Readonly<{
@@ -89,8 +90,11 @@ function markText(sheet: ComparedSheet): Readonly<{ known: string; difficulty: s
   };
 }
 
-/** The facts of a sheet in the order of TAX-01, each written, "None" when it is missing. */
-export function sheetFacts(sheet: ComparedSheet): readonly DefinitionItem[] {
+/**
+ * The facts of a sheet in the order of TAX-01, each written, "None" when it is missing; the
+ * dating rule under `datingRule`, the term as the screen writes it (IHM-15).
+ */
+export function sheetFacts(sheet: ComparedSheet, datingRule: ReactNode): readonly DefinitionItem[] {
   const none = sentence('taxonomy.valueNone');
   const marks = markText(sheet);
   return [
@@ -104,7 +108,11 @@ export function sheetFacts(sheet: ComparedSheet): readonly DefinitionItem[] {
       term: sentence('taxonomy.fieldExclusionCriteria'),
       details: textOr(sheet.exclusionCriteria, none),
     },
-    { term: sentence('taxonomy.fieldDatingRule'), details: textOr(sheet.datingRule, none) },
+    {
+      term: datingRule,
+      key: sentence('taxonomy.fieldDatingRule'),
+      details: textOr(sheet.datingRule, none),
+    },
     { term: sentence('taxonomy.fieldKnownInAdvance'), details: marks.known },
     { term: sentence('taxonomy.fieldExample'), details: textOr(sheet.genericExample, none) },
     { term: sentence('taxonomy.fieldDocumentationDifficulty'), details: marks.difficulty },

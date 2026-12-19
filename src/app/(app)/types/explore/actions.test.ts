@@ -14,6 +14,7 @@ import {
   setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import cutAnswer from '@data/fixtures/ai-exchange/exploration/cut-answer.json';
 import researchResult from '@data/fixtures/ai-exchange/exploration/research-result.json';
 import fixture from '@data/fixtures/taxonomy/exploration-types.json';
 
@@ -127,6 +128,10 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
   async function draftTargets() {
     const rows = await db.select({ id: drafts.explorationEventTypeId }).from(drafts);
     return rows.map(({ id }) => id);
+  }
+  async function typeCount() {
+    const rows = await db.select({ id: eventTypes.id }).from(eventTypes);
+    return rows.length;
   }
   async function explored() {
     const rows = await db
@@ -272,6 +277,21 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
           'The JSON is not valid around proposed type 2. Ask the AI to send the whole response again as strict JSON: straight quotation marks, no comment, no citation marker and no comma after the last item of a list.',
       });
       expect(await explored()).toStrictEqual([]);
+    });
+
+    it('[CA-TAX-07] [TAX-17] refuses a cut answer with what is wrong, writing no type at all', async () => {
+      const before = await typeCount();
+
+      const state = await confirm(null, cutAnswer.pasted.join('\n'), tickField(1));
+
+      expect([state.step, await typeCount()]).toStrictEqual([
+        {
+          kind: 'refused',
+          message:
+            'The text stops before the end of the response: proposed type 3 is cut off. Copy the whole answer again, or ask the AI for fewer types.',
+        },
+        before,
+      ]);
     });
 
     it('[IMP-02] [CL-IMP-27] refuses a response over the size limit, creating nothing', async () => {
@@ -449,11 +469,21 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
         { ...previewed, target: MEDIA_STORM },
         picked,
       );
+      const nothingChosenGone = await submitResponse(
+        { ...previewed, target: 'vanished' },
+        pasteOf(THREE_TYPES),
+      );
 
-      expect(checkedGone.step).toStrictEqual({ kind: 'refused', message: GONE });
-      expect(checkedValidated.step).toStrictEqual({ kind: 'refused', message: NOT_PROPOSED });
-      expect(confirmedGone.step).toStrictEqual({ kind: 'refused', message: GONE });
-      expect(confirmedValidated.step).toStrictEqual({ kind: 'refused', message: NOT_PROPOSED });
+      expect(
+        [checkedGone, checkedValidated, confirmedGone, confirmedValidated, nothingChosenGone].map(
+          ({ step }) => step,
+        ),
+      ).toStrictEqual(
+        [GONE, NOT_PROPOSED, GONE, NOT_PROPOSED, GONE].map((message) => ({
+          kind: 'refused',
+          message,
+        })),
+      );
       expect(await explored()).toStrictEqual([]);
     });
 
