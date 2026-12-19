@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, sensitivityProfiles } from '@/lib/db';
+import { createTestDatabase, eventTypes, sensitivityProfiles } from '@/lib/db';
 import { setUiSetting } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -215,9 +215,16 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     it('[CA-IHM-13] says "no validated type" even while a request waits for its prompt to be copied', async () => {
       const db = await database();
-      await insertEventType(db, { status: 'proposed' });
-      await insertPlayer(db);
+      await typeAndPlayer(db);
       await insertRequest(db, { playerId: FIRST_PLAYER });
+      await db
+        .update(eventTypes)
+        .set({
+          status: 'withdrawn',
+          withdrawalReasonKind: 'entered',
+          withdrawalReason: 'Out of scope.',
+        })
+        .where(eq(eventTypes.id, MEDIA_STORM));
 
       expect(await accessOf(db, 'request-backtest')).toStrictEqual({
         kind: 'inactive',
