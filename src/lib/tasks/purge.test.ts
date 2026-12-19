@@ -11,12 +11,19 @@ import {
   loginFailures,
   outboxFacts,
   parameterOverrides,
+  profileValueVersions,
   quotaUsage,
   sessions,
   taskRuns,
 } from '@/lib/db';
 import { record } from '@/lib/journal';
-import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
+  insertTrend,
+  insertValueVersion,
+  MEDIA_STORM,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { purge } from './purge';
@@ -95,6 +102,9 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .from(taskRuns)
       .where(eq(taskRuns.taskKey, 'backup'));
     const usage = await db.select().from(quotaUsage);
+    const versions = await db
+      .select({ effectiveAt: profileValueVersions.effectiveAt })
+      .from(profileValueVersions);
     return {
       journal: journal.map(({ at }) => at),
       incidents: incidentRows.map(({ causeKey }) => causeKey),
@@ -104,6 +114,7 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       outbox: facts.map(({ lot2SubjectId }) => lot2SubjectId),
       runs: backups.map(({ finishedAt }) => finishedAt),
       usage: usage.map(({ periodStartAt }) => periodStartAt),
+      versions: versions.map(({ effectiveAt }) => effectiveAt),
       samples: await sampledDays(),
       oldMinutes: await db.$count(
         databaseActivityMinutes,
@@ -175,9 +186,21 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await db
       .insert(databaseActivityMinutes)
       .values({ minuteAt: new Date(Date.UTC(2026, 9, 31, 23, 59)), instanceId: 'instance-a' });
+    // A trend of the historical-only view with two versions and no waiting tracked case: the
+    // older version goes, the newer stays.
+    await insertEventType(db);
+    const trend = await insertTrend(db, { eventTypeId: MEDIA_STORM, view: 'historical_only' });
+    await insertValueVersion(db, {
+      subject: { trendId: trend.id },
+      effectiveAt: toEpochMs(AT - 2 * DAY),
+    });
+    await insertValueVersion(db, {
+      subject: { trendId: trend.id },
+      effectiveAt: toEpochMs(AT - DAY),
+    });
   }
 
-  it("[TRV-48] [TRV-25] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {
+  it("[TRV-48] [TRV-25] [CL-SEN-18] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {
     await seedEveryArea();
     const { execute, registry } = await load();
 
@@ -185,7 +208,7 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const runs = await purgeRuns();
     expect(runs).toStrictEqual([{ id: runs[0]?.id, result: 'succeeded' }]);
-    expect(await purgeEntries()).toStrictEqual([{ taskRunId: runs[0]?.id, params: { count: 10 } }]);
+    expect(await purgeEntries()).toStrictEqual([{ taskRunId: runs[0]?.id, params: { count: 11 } }]);
     expect(await kept()).toStrictEqual({
       journal: [daysBefore(29)],
       incidents: ['purge'],
@@ -195,6 +218,7 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       outbox: [2],
       runs: [daysBefore(29)],
       usage: [daysBefore(29)],
+      versions: [daysBefore(1)],
       samples: ['2026-11-01', '2026-12-01'],
       oldMinutes: 0,
     });
@@ -240,7 +264,7 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       entries: [],
     });
     expect({
-      chunk: await purge(contextOf('{"step":7,"deleted":1}')),
+      chunk: await purge(contextOf('{"step":8,"deleted":1}')),
       entries: await purgeEntries(),
       samples: await sampledDays(),
     }).toStrictEqual({
@@ -248,8 +272,8 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       entries: [{ taskRunId: runId, params: { count: 1 } }],
       samples: ['2026-12-01'],
     });
-    await expect(purge(contextOf('{"step":8,"deleted":0}'))).rejects.toThrow(
-      'The purge has no step 8 to resume from.',
+    await expect(purge(contextOf('{"step":9,"deleted":0}'))).rejects.toThrow(
+      'The purge has no step 9 to resume from.',
     );
   });
 });
