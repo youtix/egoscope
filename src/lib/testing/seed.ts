@@ -3,6 +3,7 @@ import { err, ok } from '@/lib/result';
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
 import { ownPlayerToDelete } from './instances/own-player-to-delete';
 import { ownProfiledPlayer } from './instances/own-profiled-player';
+import { ownRequestToDo } from './instances/own-request-to-do';
 import { loadReferenceData, scenarios, underSeedLock } from './scenarios';
 
 import type { InstanceKey, InstanceScenario, JsonValue } from './instance-scenario';
@@ -23,6 +24,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
   ['own-player-to-delete', ownPlayerToDelete],
   ['own-profiled-player', ownProfiledPlayer],
+  ['own-request-to-do', ownRequestToDo],
 ]);
 
 /** What `/api/test/seed` asks: the scenarios to apply, and the key of the test's instance. */
