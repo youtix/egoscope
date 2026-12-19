@@ -64,6 +64,7 @@ function secretsPattern(): RegExp | undefined {
           .map((value) => value.reveal()),
         ...passwordsOf(env.env.DATABASE_URL),
         ...passwordsOf(env.env.DATABASE_URL_UNPOOLED),
+        ...passwordsOf(env.env.PREVIOUS_DATABASE_URL_UNPOOLED),
       ])
     : new Set<string>();
   if (values.size === 0) {

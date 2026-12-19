@@ -112,6 +112,9 @@ export type { FingerprintMatch, FingerprintSubject } from './ledger';
 export { BACKUP_HOLD_MARGIN_MS, purgeExpiredFingerprints } from './ledger-purge';
 export type { FingerprintPurge } from './ledger-purge';
 
+// ledger-copy.ts: copyLedger (F-restore)
+export { copyLedger } from './ledger-copy';
+
 // erase.ts
 export { eraseEvent, scrubPlayerFromCorrections } from './erase';
 export type { ErasedEvent, ErasureVariant } from './erase';

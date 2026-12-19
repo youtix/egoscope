@@ -117,10 +117,12 @@ function common(stamp: readonly [number, number], entry: Omit<Written, 'offset' 
 }
 
 /**
- * Reads `stream` to its end, a part at a time, and cancels it when the reader stops early.
+ * Reads `stream` to its end, a part at a time, and cancels it when the reader stops early
+ * (TRV-52, TRV-53): the archive's writer reads its compressed parts so, and the restore its
+ * inflated ones.
  * @yields {Uint8Array} Each part of the stream.
  */
-async function* partsOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+export async function* partsOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   const reader = stream.getReader();
   let isDone = false;
   try {

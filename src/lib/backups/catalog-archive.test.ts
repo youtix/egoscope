@@ -278,7 +278,7 @@ function seededFacts(entries: readonly ReadEntry[]) {
     backupKind: manifest.backupKind,
     withdrawnEventCount: manifest.withdrawnEventCount,
     tracesSequence: manifest.identitySequences['dedupTraces'],
-    traces: rowsOf(entries, 'dedup_traces').length,
+    traceDigests: rowsOf(entries, 'dedup_traces').map((row) => row['linkSha256']),
     pastOnePage: (tableOf(entries, 'database_size_samples')?.rows ?? 0) > PAGE_SIZE,
     selfReference: rowsOf(entries, 'task_runs').some((row) => row['parentRunId'] !== null),
     cutCycle: rowsOf(entries, 'backtest_requests').some((row) => row['triggerImportId'] !== null),
@@ -335,7 +335,8 @@ describe('the archive read from the catalog', { timeout: DATABASE_TEST_TIMEOUT_M
       backupKind: 'before_update',
       withdrawnEventCount: 3,
       tracesSequence: 3,
-      traces: 2,
+      // A bytea column read through the catalog's own builder, in the one form of rowLine.
+      traceDigests: [String.raw`\x${'b2'.repeat(32)}`, String.raw`\x${'c3'.repeat(32)}`],
       pastOnePage: true,
       selfReference: true,
       cutCycle: true,

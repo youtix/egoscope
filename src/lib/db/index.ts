@@ -1,4 +1,4 @@
-export { getDb, getDirectDb } from './database';
+export { getDb, getDirectDb, getPreviousDirectDb } from './database';
 export { migrateDatabase, migrationCounts, reasonOf } from './migrate-database';
 export { ping } from './ping';
 export {
