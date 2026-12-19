@@ -312,7 +312,11 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     const first = await run(db);
     const before = await resultsOf(db, written.id);
     const factsBefore = await factsOf(db);
-    const reinstated = { detectedStatus: 'detected', dismissalReason: null, dismissedAt: null };
+    const reinstated = {
+      detectedStatus: 'detected',
+      dismissalReason: null,
+      dismissedAt: null,
+    } as const;
     await db.update(events).set(reinstated).where(eq(events.id, written.eventId));
     const progress = await run(db, NEXT_PASS);
     const [result] = await resultsOf(db, written.id);
