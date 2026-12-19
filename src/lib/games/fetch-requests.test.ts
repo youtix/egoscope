@@ -272,6 +272,45 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
+  it('[STA-40] [TRV-25] [STA-36] records several needs in one statement, raising a pending unit that keeps its retry, and pulls the wake plan once to their earliest next attempt', async () => {
+    await enqueue('season_games', PAST_SEASON, 4);
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(NOW + HOUR) })
+      .where(eq(fetchQueueItems.season, PAST_SEASON));
+    await loaded.wakePlan.writePlan(PLAN);
+    const statements: string[] = [];
+    Object.assign(db._.session, {
+      logger: {
+        logQuery: (query: string) => {
+          statements.push(query);
+        },
+      },
+    });
+    const need = { ...SEASON_FILE, priority: 3 } as const;
+
+    await expect(
+      loaded.requests.request(db, [
+        { ...need, kind: 'season_games', season: PAST_SEASON },
+        { ...need, kind: 'season_box_scores', season: LAST_SEASON },
+      ]),
+    ).resolves.toBe(NOW);
+    expect(statements).toHaveLength(1);
+    await expect(planEntries()).resolves.toStrictEqual([
+      { task: 'purge', dueAt: FAR },
+      { task: 'statistics-fetch', dueAt: NOW },
+    ]);
+    await expect(units()).resolves.toMatchObject([
+      {
+        kind: 'season_games',
+        season: PAST_SEASON,
+        priority: 3,
+        nextAttemptAt: new Date(NOW + HOUR),
+      },
+      { kind: 'season_box_scores', season: LAST_SEASON, priority: 3, nextAttemptAt: new Date(NOW) },
+    ]);
+  });
+
   it('[JOU-13] [STA-36] requests, for a player file that names a team not stored yet, the games of the season it read, its unit having none', async () => {
     await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
     const pending = await units();

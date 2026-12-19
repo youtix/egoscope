@@ -28,6 +28,8 @@ const REQUESTS_PER_DAY = 25;
 const USED_BEFORE_THE_RESERVE = 22;
 // 20 requests used today leave 2.5 of the 22.5: two files today.
 const USED_TODAY = 20;
+// A download of the size of the largest file, which a file of the estimate is taken at.
+const LARGEST_FILE_BYTES = 17_900_000;
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
   trigger: 'scheduled',
@@ -198,6 +200,25 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     // Six units: two today, the four others on the next UTC day.
     await expect(loaded.progress.fetchProgress(db)).resolves.toStrictEqual(
       progress(0, 3, NEXT_UTC_DAY + DAY),
+    );
+  });
+
+  it('[STA-41] [CL-STA-15] [CL-TRV-12] gives today only what its megabytes used leave of the megabytes a day', async () => {
+    await enter('quotas.statsSource.megabytesPerDay', 50);
+    await withQuota(
+      db,
+      { service: 'statsSource', estimate: { requests: 1 }, priority: false },
+      async () => {
+        await Promise.resolve();
+        const call = { httpRequests: 1, bytesReceived: LARGEST_FILE_BYTES, fileRequests: 1 };
+        return { ok: true, value: null, call } as const;
+      },
+    );
+    await loaded.history.requestInstallationRead(db);
+
+    // 45 MB outside the reserve, 17.9 used: 1.5 files today, then 2 a day for the 4.5 others.
+    await expect(loaded.progress.fetchProgress(db)).resolves.toStrictEqual(
+      progress(0, 3, TODAY + 4 * DAY),
     );
   });
 
