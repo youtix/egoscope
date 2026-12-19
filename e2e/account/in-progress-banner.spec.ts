@@ -29,10 +29,21 @@ export function inProgressBanner(): void {
       await expect(banner).toContainText(second.player.name);
 
       const later = page.getByRole('button', { name: 'Later' });
-      await expect(
-        later,
-        `The banner offers "Later" as a button. Buttons: ${JSON.stringify(await page.getByRole('button').allInnerTexts())}; statuses: ${JSON.stringify(await page.getByRole('status').allInnerTexts())}`,
-      ).toBeEnabled();
+      try {
+        await expect(later).toBeEnabled({ timeout: 5000 });
+      } catch (error) {
+        const buttons = await page
+          .getByRole('button')
+          .evaluateAll((all) => all.map((button) => button.outerHTML));
+        const statuses = await page
+          .getByRole('status')
+          .evaluateAll((all) => all.map((status) => status.outerHTML));
+        const snapshot = await page.getByRole('main').ariaSnapshot();
+        throw new Error(
+          `The banner offers no enabled "Later" button.\nButtons: ${JSON.stringify(buttons)}\nStatuses: ${JSON.stringify(statuses)}\nPage: ${snapshot}`,
+          { cause: error },
+        );
+      }
       await later.click();
 
       await expect(
