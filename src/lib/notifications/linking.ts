@@ -39,13 +39,23 @@ export type LinkingStart = Readonly<{
   expiresAt: EpochMs;
 }>;
 
-/** A `/start <code>` that a chat sent the bot (TEL-29). */
-export type LinkRequest = Readonly<{ chat: Chat; code: string }>;
+/**
+ * The claim of the update that carried a `/start <code>`, which the confirmation's transaction
+ * runs first at its instant `at` (TEL-31): `claimed` when the update is handled now, or
+ * `already_handled`, a redelivery that changes nothing.
+ */
+export type UpdateClaim = (tx: Transaction, at: EpochMs) => Promise<'claimed' | 'already_handled'>;
+
+/** A `/start <code>` that a chat sent the bot (TEL-29), with the claim of its update, if any. */
+export type LinkRequest = Readonly<{ chat: Chat; code: string; claim?: UpdateClaim }>;
 
 /** Why a chat was not linked (TEL-29, TEL-31). */
 export type LinkRefusal = Readonly<{
   kind: 'not_private_chat' | 'unknown_code' | 'used_code' | 'expired_code';
 }>;
+
+/** An update already handled, which the confirmation left as it found everything (TEL-31). */
+type AlreadyHandled = Readonly<{ kind: 'already_handled' }>;
 
 /** A link confirmed: the chat it replaced, which got the last notice, if any (TEL-30). */
 export type LinkConfirmed = Readonly<{ replacedChat: number | null }>;
@@ -64,7 +74,9 @@ const CODE_BYTES = 32;
 const BASE64URL = 'base64url';
 const MS_PER_MINUTE = 60_000;
 const NOT_LINKED: UnlinkRefusal = { kind: 'not_linked' };
-const BROKEN_LINK = { kind: 'telegram_link_broken' } as const;
+const ALREADY_HANDLED: AlreadyHandled = { kind: 'already_handled' };
+/** The incident of a broken link (TEL-37), which a link closes. */
+export const BROKEN_LINK = { kind: 'telegram_link_broken' } as const;
 const DISCARDED = { status: 'discarded', discardReason: 'unlinked' } as const;
 
 // The category of the message kinds that have one (notifications domain model §4).
@@ -83,13 +95,13 @@ const categoryOf = (kind: MessageKind) =>
 const digestOf = (code: string): Uint8Array => createHash('sha256').update(code).digest();
 
 /** The link row, held for the change that follows; none before the first link. */
-async function lockLink(tx: Transaction): Promise<TelegramLinkRow | undefined> {
+export async function lockLink(tx: Transaction): Promise<TelegramLinkRow | undefined> {
   const [current] = await tx.select().from(telegramLinks).for('update');
   return current;
 }
 
 /** Writes the link's new state at `at`, its row created if missing, its version moved (CL-IHM-18). */
-async function saveLink(tx: Transaction, state: LinkState, at: EpochMs): Promise<void> {
+export async function saveLink(tx: Transaction, state: LinkState, at: EpochMs): Promise<void> {
   const values = { ...state, statusChangedAt: new Date(at) };
   const rowVersion = sql`${telegramLinks.rowVersion} + 1`;
   await tx
@@ -262,14 +274,20 @@ async function checkAndLink(tx: Transaction, { chat, code }: LinkRequest, at: Ep
  * within the master switch, the daily cap and the quota (TEL-16, CL-TEL-07), while the
  * pending messages go to the new one (CL-TEL-20). A group or a channel, or an
  * unknown, used or expired code, is refused with its reason and journaled without the
- * code, and nobody gets a reply (TEL-31, CL-TEL-06, CL-TEL-23).
+ * code, and nobody gets a reply (TEL-31, CL-TEL-06, CL-TEL-23). The claim of the update, when
+ * the request carries one, runs first in the same transaction: on an update already handled
+ * nothing else runs, and the answer says so (TEL-31).
  */
 export async function confirmChatLink(
   db: Database,
   bot: BotCall,
   request: LinkRequest,
-): Promise<Result<LinkConfirmed, LinkRefusal>> {
-  const checked = await db.transaction(async (tx) => checkAndLink(tx, request, now()));
+): Promise<Result<LinkConfirmed, LinkRefusal | AlreadyHandled>> {
+  const checked = await db.transaction(async (tx) => {
+    const at = now();
+    const claim = await request.claim?.(tx, at);
+    return claim === 'already_handled' ? err(ALREADY_HANDLED) : checkAndLink(tx, request, at);
+  });
   if (!checked.ok) {
     return checked;
   }

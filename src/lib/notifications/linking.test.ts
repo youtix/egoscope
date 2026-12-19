@@ -23,8 +23,9 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import type { UpdateClaim } from './linking';
 import type { BotCall } from './queries';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { Chat, FakeTelegram } from '@/lib/telegram';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
@@ -90,6 +91,12 @@ const filterOf = (chat: Chat | null, code: string | null) => ({
     pendingCode: code === null ? null : hmac(code),
   },
 });
+
+/** A claim of the update 9, which it records on the link row. */
+async function claimNinth(tx: Transaction) {
+  await tx.update(telegramLinks).set({ lastUpdateId: 9 }).where(eq(telegramLinks.id, 1));
+  return 'claimed' as const;
+}
 
 /** The module and the wake plan, over a fresh fake of the runtime cache. */
 async function load({ secret = true } = {}) {
@@ -422,6 +429,31 @@ describe('the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(logged).not.toStrictEqual([]);
       expect(stored).not.toContain(code);
       expect(logged.join('\n')).not.toContain(code);
+    });
+
+    it('[TEL-31] runs nothing after a claim that finds its update already handled, and says so', async () => {
+      fake.deliver(OWNER, '/start');
+      const { code } = await start();
+      const claimUpdate = vi.fn<UpdateClaim>().mockResolvedValue('already_handled');
+      const request = { chat: OWNER, code, claim: claimUpdate };
+
+      const answer = await loaded.notifications.confirmChatLink(db, bot, request);
+      expect(answer).toStrictEqual(refusal('already_handled'));
+      expect(claimUpdate).toHaveBeenCalledWith(expect.anything(), NOW);
+      expect(await codes()).toMatchObject([{ usedAt: null }]);
+      expect(await link()).toMatchObject([{ status: 'awaiting_confirmation', chatId: null }]);
+      expect([fake.inbox(OWNER.id), await journal(['telegram_linked'])]).toStrictEqual([[], []]);
+    });
+
+    it('[TEL-31] commits the claim, run first, with the refusal of a code', async () => {
+      const chat: Chat = { id: -100_700_000_303, type: 'group' };
+      await start();
+
+      const request = { chat, code: '', claim: claimNinth };
+      const answer = await loaded.notifications.confirmChatLink(db, bot, request);
+      expect(answer).toStrictEqual(refusal('not_private_chat'));
+      expect(await link()).toMatchObject([{ lastUpdateId: 9 }]);
+      expect(await journal(['telegram_link_code_refused'])).toHaveLength(1);
     });
   });
 

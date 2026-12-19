@@ -20,13 +20,23 @@ export const MY_CHAT_MEMBER = 'my_chat_member';
 const START = /^\/start(?:@\w{1,32})? (?<code>[\w-]{1,64})$/u;
 const NOT_AN_UPDATE: UpdateParse = { ok: false, error: { kind: 'not_an_update' } };
 
+/** The Bot API's name of the bot's membership after a change of it. */
+export const NEW_CHAT_MEMBER = 'new_chat_member';
+// The new status of the bot once the person of a chat blocked it (TEL-37).
+const KICKED = 'kicked';
+
 const chat = z.object({ id: z.int(), type: z.enum(CHAT_TYPES) });
+// The new status of the bot's membership, none when it cannot be read.
+const membership = z.object({ status: z.string() }).optional().catch(undefined);
 // An update of the two kinds the webhook asks for; a part that cannot be read leaves
 // the update without its chat, still counted by its identifier.
 const update = z.object({
   [UPDATE_ID]: z.int().nonnegative(),
   message: z.object({ chat, text: z.string().optional() }).optional().catch(undefined),
-  [MY_CHAT_MEMBER]: z.object({ chat }).optional().catch(undefined),
+  [MY_CHAT_MEMBER]: z
+    .object({ chat, [NEW_CHAT_MEMBER]: membership })
+    .optional()
+    .catch(undefined),
 });
 
 type Update = z.infer<typeof update>;
@@ -34,21 +44,31 @@ type Update = z.infer<typeof update>;
 /** The link code of a `/start <code>`, or none for any other text. */
 const linkCodeOf = (text = ''): string | undefined => START.exec(text)?.groups?.['code'];
 
+/** The chat whose person blocked the bot, when the change of membership says so (TEL-37). */
+const blockerOf = (member: Update[typeof MY_CHAT_MEMBER]): Chat | undefined =>
+  member?.[NEW_CHAT_MEMBER]?.status === KICKED ? member.chat : undefined;
+
 function inboundOf(body: Update): InboundUpdate {
   const updateId = body[UPDATE_ID];
   const { message } = body;
+  const member = body[MY_CHAT_MEMBER];
   const linkCode = linkCodeOf(message?.text);
   if (message !== undefined && linkCode !== undefined) {
     return { kind: 'start', updateId, chat: message.chat, linkCode };
   }
-  const named: Chat | undefined = message?.chat ?? body[MY_CHAT_MEMBER]?.chat;
+  const blocker = blockerOf(member);
+  if (blocker !== undefined) {
+    return { kind: 'blocked', updateId, chat: blocker };
+  }
+  const named: Chat | undefined = message?.chat ?? member?.chat;
   return { kind: 'other', updateId, chat: named ?? null };
 }
 
 /**
- * Reads a body that Telegram sent as an update (TEL-29, TEL-31): a `/start` with a link
- * code, from whatever chat it comes, or anything else with the chat it names, each with
- * its `update_id`; a body without an `update_id` is `not_an_update`.
+ * Reads a body that Telegram sent as an update (TEL-29, TEL-31, TEL-37): a `/start` with a
+ * link code, from whatever chat it comes; the bot blocked, a change of its membership to
+ * `kicked` in a chat it can read; or anything else with the chat it names, each with its
+ * `update_id`; a body without an `update_id` is `not_an_update`.
  */
 export function parseUpdate(body: unknown): UpdateParse {
   const parsed = update.safeParse(body);

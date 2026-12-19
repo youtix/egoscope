@@ -68,12 +68,14 @@ export type ChatType = (typeof CHAT_TYPES)[number];
 export type Chat = Readonly<{ id: number; type: ChatType }>;
 
 /**
- * An update that Telegram delivers, by webhook or by polling (TEL-29, TEL-31): a `/start`
- * that carries a one-time link code, or anything else, such as a message without a code
- * or a change of the bot's membership, with its chat when it names one.
+ * An update that Telegram delivers, by webhook or by polling (TEL-29, TEL-31, TEL-37): a
+ * `/start` that carries a one-time link code; the bot blocked by the person of a chat, which
+ * a change of the bot's membership to `kicked` says; or anything else, such as a message
+ * without a code or another change of membership, with its chat when it names one.
  */
 export type InboundUpdate =
   | Readonly<{ kind: 'start'; updateId: number; chat: Chat; linkCode: string }>
+  | Readonly<{ kind: 'blocked'; updateId: number; chat: Chat }>
   | Readonly<{ kind: 'other'; updateId: number; chat: Chat | null }>;
 
 /** What a webhook body holds: an update, or a body that is none. */
