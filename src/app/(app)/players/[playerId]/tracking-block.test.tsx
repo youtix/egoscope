@@ -276,11 +276,12 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertTrackedCase(db, { caseId: trade.id });
     // A type of which he has a profile with no valid tracked case: its count, no mean gap.
     const game = await teamOneGameOn(db, '2026-11-10');
-    await insertCalendarCase(db, {
+    const birthday = await insertCalendarCase(db, {
       playerId: PLAYER,
       derivedGameId: game.gameId,
       createdAt: toEpochMs(CREATED - 2 * HOUR_MS),
     });
+    await insertTrackedCase(db, { caseId: birthday.case.id });
     await insertProfile(db, { playerId: PLAYER, eventTypeId: BIRTHDAY, view: 'tracked_only' });
     await insertProfile(db, { playerId: PLAYER });
     await insertProfile(db, { playerId: PLAYER, view: 'tracked_only' });
