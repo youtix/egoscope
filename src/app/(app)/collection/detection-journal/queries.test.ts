@@ -129,7 +129,10 @@ describe('readDetectionJournal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[DET-56] [DET-25] [CA-DET-33] gives the quality indicators and the bands of the period once both of its days are chosen', async () => {
     const db = await openDatabase();
     await insertEventType(db);
-    const player = await insertUnmappedPlayer(db, { status: 'paused' });
+    const player = await insertUnmappedPlayer(db, {
+      displayName: 'Orvel Tamsin',
+      status: 'paused',
+    });
     const inDay = { createdAt: new Date(DAY_START), detectionConfidence: 77 };
     await insertDetectedEvent(db, { playerId: player.id, overrides: inDay });
     await insertDetectedEvent(db, {
