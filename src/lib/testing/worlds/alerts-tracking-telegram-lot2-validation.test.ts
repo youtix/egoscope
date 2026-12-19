@@ -12,7 +12,7 @@ import {
   teamSourceRefs,
   trackedCaseDecisions,
 } from '@/lib/db';
-import { caseCategory, decisionStanding } from '@/lib/stats-engine';
+import { caseCategory, decisionStanding, normalizedGap as gapOver } from '@/lib/stats-engine';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { trackedCase, trackedCasesOfPlayer } from '@/lib/tracking';
 
@@ -43,6 +43,12 @@ const START = {
   measuredGameChanged: toEpochMs(Date.UTC(2024, 10, 7, 0, 30)),
   reinstatedAfterTipOff: toEpochMs(Date.UTC(2024, 10, 10, 0, 30)),
 };
+// The digits that a computed index or gap is compared to, beyond the error of a float.
+const DIGITS = 1e6;
+/** `value` rounded to the millionth. */
+function rounded(value: number): number {
+  return Math.round(value * DIGITS) / DIGITS;
+}
 const TEAM_FOUR_TIP_OFF = toEpochMs(Date.UTC(2025, 9, 21, 23, 30));
 const PROFILE_FORECAST = {
   source: 'player_profile',
@@ -401,6 +407,35 @@ describe(
           .from(cases)
           .where(eq(cases.status, 'excluded')),
       ).resolves.toStrictEqual([{ status: 'measured' }]);
+    });
+
+    it('[SEN-08] gives each case the performance index whose gap over its baseline it stores', async () => {
+      await seedTable();
+
+      const measures = await db
+        .select({
+          index: cases.performanceIndex,
+          mean: cases.baselineMean,
+          standardDeviation: cases.baselineStandardDeviation,
+          gap: cases.normalizedGap,
+        })
+        .from(cases)
+        .where(eq(cases.playerId, P06))
+        .orderBy(asc(cases.id));
+      expect(measures.map(({ index }) => rounded(index ?? NaN))).toStrictEqual([
+        13.95, 10.85, 13.95, 12.71, 13.95, 13.95,
+      ]);
+      expect(
+        measures.map(({ index, mean, standardDeviation }) =>
+          rounded(
+            gapOver(index ?? NaN, {
+              status: 'final',
+              mean: mean ?? NaN,
+              standardDeviation: standardDeviation ?? NaN,
+            }).normalizedGap,
+          ),
+        ),
+      ).toStrictEqual([0.5, -0.5, 0.5, 0.1, 0.5, 0.5]);
     });
 
     it('[CL-SUI-11] [SUI-23] loads the archived row of a withdrawn player, his case of 2025-26 with team 4 in the testing set', async () => {
