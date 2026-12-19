@@ -3,11 +3,13 @@
 // pass runs once its lot is active and its owner's handlers are complete.
 import { activeLot } from '@/lib/env';
 import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
+import { nextDueAt as recalculationDueAt } from '@/lib/sensitivity';
 import { localOccurrenceInstant, userDay } from '@/lib/time';
 
 import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
+import { runRecalculation } from './recalculation';
 
 import type { Lot } from '@/lib/env';
 import type { ParamReader } from '@/lib/params';
@@ -192,7 +194,7 @@ export const PRODUCTION_HANDLERS: HandlerTable = {
   detection: NOT_BUILT,
   'classification-resume': NOT_BUILT,
   'calendar-derivation': NOT_BUILT,
-  recalculation: NOT_BUILT,
+  recalculation: { run: runRecalculation, nextDueAt: recalculationDueAt },
   'link-check': { run: runLinkCheck, nextDueAt: linkCheckDueAt },
   purge: { run: purge },
   backup: NOT_BUILT,

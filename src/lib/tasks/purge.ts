@@ -13,6 +13,7 @@ import { purgeConsumed } from '@/lib/outbox';
 import { getParams } from '@/lib/params';
 import { purgeExpired as purgeQuotas, recordDatabaseSize } from '@/lib/quotas';
 import { purgeExpired as purgeRuns } from '@/lib/scheduler';
+import { purgeValueVersions } from '@/lib/sensitivity';
 import { userDay } from '@/lib/time';
 
 import type { Transaction } from '@/lib/db';
@@ -24,6 +25,8 @@ type Retention = Readonly<{ now: EpochMs; retentionDays: number; timeZone: strin
 
 /** One step of the purge, in its transaction: the number of rows it deleted. */
 type PurgeStep = (tx: Transaction, retention: Retention) => Promise<number>;
+
+const purgeVersions: PurgeStep = async (tx, retention) => purgeValueVersions(tx, retention.now);
 
 /**
  * The day's database size sample (TRV-07, TRV-08), which opens or closes the volume
@@ -50,6 +53,8 @@ const STEPS: readonly PurgeStep[] = [
   purgeRuns,
   // Quota-usage periods and size samples past the retention, older activity minutes.
   purgeQuotas,
+  // Profile value versions that no waiting tracked case needs (CL-SEN-18).
+  purgeVersions,
   sampleDatabaseSize,
 ];
 
