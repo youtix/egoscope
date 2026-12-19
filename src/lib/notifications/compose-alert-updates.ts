@@ -73,8 +73,9 @@ async function changeOf(
       reason: valueLabel('DerivationDropReason', detail.reason),
     };
   }
-  // an added event, the only other entry that sends a message, named only when the
-  // message's rows hold it (notifications domain model §1.5)
+  // an added event, the only other entry that sends a message: the event of its entry, which
+  // the message's rows hold too, since a merge repoints both (alert-sheets §1.9,
+  // notifications domain model §1.5, §1.8)
   const eventId = present(update.playerEventId, 'added event');
   const named = await designations(context.db, [eventId]);
   return { kind: 'new_event', event: present(named.get(eventId), 'added event') };

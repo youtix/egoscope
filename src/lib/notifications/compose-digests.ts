@@ -15,9 +15,16 @@ import { instant, present } from './compose-reads';
 import { digestLines } from './restraint';
 import { renderMessage } from './templates';
 
-import type { ComposeContext, ComposeOutcome, Composition, Reader } from './compose-reads';
+import type {
+  ComposeContext,
+  ComposeOutcome,
+  ComposeRefusal,
+  Composition,
+  Reader,
+} from './compose-reads';
 import type { DigestData, DigestLine, ServiceMessageData } from './templates/data';
 import type { NotificationMessageRow } from './types';
+import type { Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
 
 /** Composes the message `messageId` now, as `composeMessage` does: a digest's member. */
@@ -114,19 +121,25 @@ async function tipOffs(
   return new Map(rows.map((row) => [row.id, instant(row.startAt)]));
 }
 
-/** Each member composed now; one that cannot be composed has no line (TEL-23). */
+/**
+ * Each member composed now; one that cannot be composed has no line (TEL-23), but an alert
+ * whose profile values are not in its sheet yet holds the whole digest back, which the
+ * delivery asks for again, rather than leave with the alert unsent (TEL-11, CL-TEL-13).
+ */
 async function composeMembers(
   members: readonly NotificationMessageRow[],
   composeMember: ComposeMember,
-): Promise<readonly Member[]> {
+): Promise<Result<readonly Member[], ComposeRefusal>> {
   const composed: Member[] = [];
   for (const row of members) {
     const outcome = await composeMember(row.id);
     if (outcome.ok) {
       composed.push({ row, composition: outcome.value });
+    } else if (outcome.error === 'profile_pending') {
+      return outcome;
     }
   }
-  return composed;
+  return ok(composed);
 }
 
 /**
@@ -136,13 +149,12 @@ async function composeMembers(
  */
 async function linesOf(
   context: ComposeContext,
-  members: readonly NotificationMessageRow[],
-  composeMember: ComposeMember,
-): Promise<
-  Readonly<{ lines: readonly DigestLine[]; moreCount: number; members: readonly Member[] }>
-> {
-  const composed = await composeMembers(members, composeMember);
-  const starts = await tipOffs(context.db, members);
+  composed: readonly Member[],
+): Promise<Readonly<{ lines: readonly DigestLine[]; moreCount: number }>> {
+  const starts = await tipOffs(
+    context.db,
+    composed.map((member) => member.row),
+  );
   const holding: Readonly<{
     member: Member;
     kind: LineKind;
@@ -164,7 +176,7 @@ async function linesOf(
     afterTipOff: composition.facts.some((fact) => fact.hasGameStarted),
     url: composition.url,
   }));
-  return { lines, moreCount, members: composed };
+  return { lines, moreCount };
 }
 
 /** The title of a digest (CL-TEL-11, CL-TEL-12), or null when none can be written. */
@@ -215,7 +227,8 @@ async function coveredBy(
  * A pass digest, the quiet-hours digest or the catch-up (TEL-19, TEL-20, CL-TEL-11,
  * CL-TEL-12): the messages it groups, or for the catch-up the failed messages, the test
  * message aside, each digest among them read through the messages it grouped. The digest
- * keeps none of their text: each is composed now, and its facts are the digest's.
+ * keeps none of their text: each is composed now, and its facts are the digest's. An alert
+ * among them whose profile values are not in yet refuses the digest (`profile_pending`).
  */
 export async function composeDigest(
   context: ComposeContext,
@@ -224,7 +237,12 @@ export async function composeDigest(
 ): Promise<ComposeOutcome> {
   const covered = await coveredBy(context, kind);
   const leaves = await expand(context.db, covered);
-  const { lines, moreCount, members } = await linesOf(context, leaves, composeMember);
+  const composed = await composeMembers(leaves, composeMember);
+  if (!composed.ok) {
+    return composed;
+  }
+  const members = composed.value;
+  const { lines, moreCount } = await linesOf(context, members);
   const title = await titleOf(context, kind, { members, covered });
   if (title === null) {
     return err('task_name_unavailable');

@@ -1,4 +1,4 @@
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -46,6 +46,8 @@ import type { EpochMs } from '@/lib/time';
 // the request as it stands, its deadline now and the time left from the composition.
 
 const BASE = 'https://egoscope.example.test';
+// The composition only reads (TEL-02): each one runs in a transaction that refuses any write.
+const READ_ONLY = { accessMode: 'read only' } as const;
 // Any identifier the database gave a fact row.
 const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
@@ -173,7 +175,7 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
 
   const composeAt = async (messageId: number, at: EpochMs = NOW) => {
     const { composeMessage } = await load();
-    return composeMessage(db, messageId, at);
+    return db.transaction(async (tx) => composeMessage(tx, messageId, at), READ_ONLY);
   };
 
   beforeEach(async () => {
@@ -321,6 +323,50 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     const composed = await composeAt(message.id);
 
     expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
+  });
+
+  it('[BKT-18] [CL-BKT-24] [CL-STA-14] [CL-TEL-18] writes a deadline, a moved one and the previous one whose time is to be determined with their day and "time TBD", the time left in days', async () => {
+    const event = await referencedEvent(FEUD);
+    const later = await gameOn(LATER_DAY);
+    await db
+      .update(games)
+      .set({ isStartTimeTbd: true })
+      .where(inArray(games.id, [deadlineGame.id, later.id]));
+    const toDo = await requestMessage('backtest_request_to_do', event.id);
+    const moved = await requestMessage('deadline_changed', event.id, later.id);
+    const deadline = await named(await gameOn(DEADLINE_DAY), DEADLINE_DAY);
+    const expectedToDo: BacktestRequestToDoData = {
+      kind: 'backtest_request_to_do',
+      playerName: 'Ansel Varga',
+      teamName: teamOneName,
+      event: { ...EVENT, typeName: 'Locker-room feud' },
+      deadline,
+      composedAt: NOW,
+      tipOffPassed: false,
+      isUrgent: false,
+      requestUrl: `${BASE}/backtests/${String(requestId)}`,
+    };
+    const expectedMove: DeadlineChangedData = {
+      kind: 'deadline_changed',
+      playerName: 'Ansel Varga',
+      event: { ...EVENT, typeName: 'Locker-room feud' },
+      deadline: await named(await gameOn(LATER_DAY), LATER_DAY),
+      composedAt: NOW,
+      previousDeadline: { scheduledStartAt: deadline.scheduledStartAt, isStartTimeTbd: true },
+      typeNotInRequest: true,
+      tipOffPassed: false,
+      isUrgent: false,
+      requestUrl: expectedToDo.requestUrl,
+    };
+
+    const composedToDo = await composeAt(toDo.id);
+    const composedMove = await composeAt(moved.id);
+
+    expect(deadline.isStartTimeTbd).toBe(true);
+    expect(composedToDo.ok && composedToDo.value.text).toBe(renderMessage(expectedToDo, zone));
+    expect(composedToDo.ok && composedToDo.value.text).toContain(', time TBD, against ');
+    expect(composedToDo.ok && composedToDo.value.text).toContain(', in 2 days.');
+    expect(composedMove.ok && composedMove.value.text).toBe(renderMessage(expectedMove, zone));
   });
 
   it('[CL-TEL-18] takes the previous deadline from the latest earlier message of the request, a change or the game of the request itself', async () => {

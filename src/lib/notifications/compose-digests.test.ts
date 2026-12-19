@@ -6,6 +6,7 @@ import { open } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertAlertSheet,
   insertBoxScores,
   insertDetectedTrackedCase,
   insertEventType,
@@ -13,6 +14,7 @@ import {
   insertMessageFact,
   insertNotificationMessage,
   insertPlayer,
+  insertSheetSection,
   insertTrackedGameResult,
   leaguePlayerId,
   teamOneGameOn,
@@ -30,6 +32,8 @@ import type { EpochMs } from '@/lib/time';
 // still holds, nothing of them stored before the send.
 
 const BASE = 'https://egoscope.example.test';
+// The composition only reads (TEL-02): each one runs in a transaction that refuses any write.
+const READ_ONLY = { accessMode: 'read only' } as const;
 // Any identifier the database gave a fact row.
 const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
@@ -127,7 +131,7 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
 
   const composeAt = async (messageId: number, at: EpochMs = NOW) => {
     const { composeMessage } = await load();
-    return composeMessage(db, messageId, at);
+    return db.transaction(async (tx) => composeMessage(tx, messageId, at), READ_ONLY);
   };
 
   beforeEach(async () => {
@@ -335,6 +339,46 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
             ...line('Results of 1 tracked game', `${BASE}/cases/${String(caseId)}`),
             afterTipOff: true,
           })),
+          moreCount: 0,
+          homeUrl: `${BASE}/`,
+        },
+        zone,
+      ),
+    );
+  });
+
+  it('[TEL-11] [CL-TEL-13] [TEL-23] refuses a digest that groups an alert whose profile values are not in its sheet yet, while a member whose fact is gone only loses its line', async () => {
+    const quiet = await digest('quiet_hours_digest');
+    await proposal(quiet.id);
+    await insertPlayer(db);
+    await insertEventType(db);
+    const sheet = await insertAlertSheet(db, { playerId: P01 });
+    await insertSheetSection(db, {
+      alertSheetId: sheet.id,
+      overrides: { profileState: 'pending', frozenAt: null },
+    });
+    const alert = await insertNotificationMessage(db, {
+      overrides: { kind: 'alert', status: 'grouped', groupedIntoMessageId: quiet.id },
+    });
+    await insertMessageFact(db, { message: alert, overrides: { alertSheetId: sheet.id } });
+    const other = await digest('quiet_hours_digest');
+    const kept = await proposal(other.id);
+    await insertNotificationMessage(db, {
+      overrides: { kind: 'alert', status: 'grouped', groupedIntoMessageId: other.id },
+    });
+
+    const withoutFact = await composeAt(other.id);
+
+    await expect(composeAt(quiet.id)).resolves.toStrictEqual({
+      ok: false,
+      error: 'profile_pending',
+    });
+    expect(withoutFact.ok && withoutFact.value.text).toBe(
+      renderMessage(
+        {
+          kind: 'quiet_hours_digest',
+          title: { kind: 'quiet_hours', from: '23:00', to: '08:00' },
+          lines: [proposalLine(kept.typeId)],
           moreCount: 0,
           homeUrl: `${BASE}/`,
         },

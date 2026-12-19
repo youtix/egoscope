@@ -1,7 +1,7 @@
 // The composition of the incident messages and of the export reminder (TEL-15, TEL-23,
 // TRV-54, CL-TEL-04, CL-TEL-08, CL-DET-05): the incidents of the message's facts as stored,
-// open or closed, what they affect, and for the classification incident the queue as the
-// detection counts it now.
+// open or closed, the cycle each belongs to, what they affect, and for the classification
+// incident the queue as the detection counts it now.
 
 import { asc, eq, inArray } from 'drizzle-orm';
 
@@ -14,6 +14,7 @@ import { err, ok } from '@/lib/result';
 import { toEpochMs } from '@/lib/time';
 import { valueLabel } from '@/lib/wording';
 
+import { cycleOf, doesEndCycle, PRESS_KINDS } from './compose-incident-cycles';
 import { factState, instant, messageGame, present, teamName } from './compose-reads';
 
 import type { ComposeContext, ComposeOutcome, FactRow, Reader } from './compose-reads';
@@ -30,12 +31,6 @@ const UNNOTIFIED: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
   'database_volume_warning',
   'telegram_link_broken',
   'export_reminder',
-]);
-
-// The incidents of one press source, whose `cause_key` is the source's identifier (operations.md §1.3).
-const PRESS_KINDS: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
-  'press_source_down',
-  'press_source_silent',
 ]);
 
 function isNotified(kind: IncidentKind): kind is NotifiedIncidentKind {
@@ -101,11 +96,13 @@ async function urlOf(context: ComposeContext, row: IncidentRow): Promise<string>
 /**
  * The classification incident's content (CL-TEL-04, CL-DET-05, DET-11): the articles waiting
  * to be classified, the nearest player with his game, the planned resumption and the cause,
- * as the detection reads them now; none for another incident or once it closed.
+ * as the detection reads them now; none for another incident, or once none of the incidents
+ * `current` that the message covers is the open one.
  */
 async function classificationOf(
   context: ComposeContext,
   row: IncidentRow,
+  current: ReadonlySet<number>,
 ): Promise<IncidentData['classification']> {
   if (row.kind !== 'quota_reached' || row.serviceRole !== 'language_model') {
     return null;
@@ -114,7 +111,7 @@ async function classificationOf(
     context.db,
     await classificationChain(context.db),
   );
-  if (summary?.incidentId !== row.id) {
+  if (summary === null || !current.has(summary.incidentId)) {
     return null;
   }
   const { nearest } = summary;
@@ -161,10 +158,12 @@ function earliestOpening(rows: readonly IncidentRow[]): EpochMs {
 }
 
 /**
- * The start of incidents, or their reminder (TEL-15, CL-TEL-04, CL-DET-05): their nature,
- * since when, what they affect and the classification queue's state. Each fact holds while
- * its incident is open: one that ended before its start was sent makes the start moot
- * (TEL-23). No incident has a game.
+ * The start of incidents, or their reminder (TEL-15, CL-TEL-04, CL-TEL-08, CL-DET-05): their
+ * nature, since when, what they affect and the classification queue's state. A start holds
+ * while its incident is open: one that ended before the start was sent makes it moot (TEL-23,
+ * §1.7). A reminder holds while an incident of its cycle is open, the first one or a later one
+ * that reopened it within the recurrence window, and its queue is that of the open one. No
+ * incident has a game.
  */
 export async function composeIncident(
   context: ComposeContext,
@@ -177,6 +176,19 @@ export async function composeIncident(
   }
   const openRows = await listOpen(context.db);
   const open = new Set(openRows.map((incident) => incident.id));
+  const covered = new Set<number>();
+  const holding = new Map<number, boolean>();
+  for (const row of rows) {
+    const { members } =
+      kind === 'incident_start' ? { members: [row] } : await cycleOf(context.db, row);
+    for (const member of members) {
+      covered.add(member.id);
+    }
+    holding.set(
+      row.id,
+      members.some((member) => open.has(member.id)),
+    );
+  }
   const url = await urlOf(context, found.first);
   return ok({
     data: {
@@ -184,17 +196,21 @@ export async function composeIncident(
       incidentKind: found.kind,
       subjects: await subjectsOf(context.db, rows),
       since: earliestOpening(rows),
-      classification: await classificationOf(context, found.first),
+      classification: await classificationOf(context, found.first, covered),
       url,
     },
     url,
-    facts: context.facts.map((fact) => factState(fact, open.has(fact.incidentId ?? 0), false)),
+    facts: context.facts.map((fact) =>
+      factState(fact, holding.get(present(fact.incidentId, 'incident')) === true, false),
+    ),
   });
 }
 
 /**
- * The end of an incident whose start was sent (TEL-15, CL-TEL-08): its nature, what it
- * affected, when it started and when it ended. The fact holds once the incident is closed.
+ * The end of an incident cycle whose start was sent (TEL-15, CL-TEL-08): its nature, what it
+ * affected, and the whole interruption, from the first start of its cycle to the closing of
+ * the fact's incident. The fact holds once every incident of the cycle is closed and none of
+ * its kind and subject reopened the cycle after it (domain model §1.7, §2.2).
  */
 export async function composeIncidentEnd(
   context: ComposeContext,
@@ -202,20 +218,21 @@ export async function composeIncidentEnd(
 ): Promise<ComposeOutcome> {
   const rows = await incidentsOf(context, [fact]);
   const found = present(firstOf(rows), 'incident');
-  const { first } = found;
-  const closedAt = first.closedAt === null ? null : instant(first.closedAt);
-  const url = await urlOf(context, first);
+  const closing = found.first;
+  const cycle = await cycleOf(context.db, closing);
+  const closedAt = closing.closedAt === null ? null : instant(closing.closedAt);
+  const url = await urlOf(context, closing);
   return ok({
     data: {
       kind: 'incident_end',
       incidentKind: found.kind,
       subjects: await subjectsOf(context.db, rows),
-      startedAt: instant(first.openedAt),
+      startedAt: instant(cycle.first.openedAt),
       endedAt: closedAt ?? context.now,
       url,
     },
     url,
-    facts: [factState(fact, first.status === 'closed', false)],
+    facts: [factState(fact, doesEndCycle(cycle, closing), false)],
   });
 }
 

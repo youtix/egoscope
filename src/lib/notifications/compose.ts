@@ -132,8 +132,9 @@ function composerAt(
  * intimate subject (DSN-35, CA-DSN-19); its links are absolute (TEL-07). Each fact says
  * whether it still holds and whether its game has started, for the send's check (TEL-23).
  * A message that no longer exists, a fact gone, a deployment without APP_BASE_URL, an alert
- * whose profile values are not in yet, and a pass digest whose task has no label yet are
- * refused as values. It only reads; inside a transaction, pass it as `db`.
+ * whose profile values are not in yet or a digest that groups one, and a pass digest whose
+ * task has no label yet are refused as values. It only reads; inside a transaction, pass it
+ * as `db`.
  */
 export async function composeMessage(
   db: Reader,

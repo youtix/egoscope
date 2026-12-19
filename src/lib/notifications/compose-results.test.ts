@@ -43,6 +43,8 @@ import type { Database } from '@/lib/db';
 // as its type stands.
 
 const BASE = 'https://egoscope.example.test';
+// The composition only reads (TEL-02): each one runs in a transaction that refuses any write.
+const READ_ONLY = { accessMode: 'read only' } as const;
 // Any identifier the database gave a fact row.
 const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
@@ -90,7 +92,7 @@ async function load() {
 /** The message `messageId` composed now. */
 async function composeNow(db: Database, messageId: number) {
   const { composeMessage } = await load();
-  return composeMessage(db, messageId, NOW);
+  return db.transaction(async (tx) => composeMessage(tx, messageId, NOW), READ_ONLY);
 }
 
 /** A tracked case of the player with a result of `content`, and its message. */
@@ -240,10 +242,11 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
   }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('a tracked game result', () => {
-    it('[TEL-13] [TEL-02] writes the stored result of the case, the game it measured and the absolute link of the case', async () => {
+    it('[TEL-13] [TEL-02] [CL-STA-14] writes the stored result of the case, the game it measured with its time-TBD flag and the absolute link of the case', async () => {
       const { message, caseId } = await resultMessage(db, MEASURED);
       const { gameId } = await teamOneGameOn(db, MEASURED_DAY);
       await db.update(cases).set({ measuredGameId: gameId }).where(eq(cases.id, caseId));
+      await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, gameId));
       const expected = await measuredData(db, teamOneId, caseId);
 
       await expect(composeNow(db, message.id)).resolves.toStrictEqual({
@@ -254,6 +257,7 @@ describe('the composition of a result or a proposal', { timeout: DATABASE_TEST_T
         },
       });
       expect(expected.game?.usDate).toBe(MEASURED_DAY);
+      expect(expected.game?.isStartTimeTbd).toBe(true);
     });
 
     it('[TEL-13] [SUI-19] [CL-SEN-03] writes the label of the reason that replaces a measurement, or of the status for the criteria that excluded the case', async () => {

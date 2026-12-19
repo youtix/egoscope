@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   classificationIncidentDetails,
   createTestDatabase,
+  games,
   journalEntries,
   teams,
   teamSourceRefs,
@@ -37,6 +38,8 @@ import type { EpochMs } from '@/lib/time';
 // and the classification queue as the detection counts it now.
 
 const BASE = 'https://egoscope.example.test';
+// The composition only reads (TEL-02): each one runs in a transaction that refuses any write.
+const READ_ONLY = { accessMode: 'read only' } as const;
 // Any identifier the database gave a fact row.
 const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
@@ -107,7 +110,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
 
   const composeAt = async (messageId: number, at: EpochMs = NOW) => {
     const { composeMessage } = await load();
-    return composeMessage(db, messageId, at);
+    return db.transaction(async (tx) => composeMessage(tx, messageId, at), READ_ONLY);
   };
 
   beforeEach(async () => {
@@ -180,7 +183,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     expect(composed.ok && composed.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
   });
 
-  it('[TEL-15] [CL-TEL-04] [CL-DET-05] [DET-11] writes the classification incident with the waiting articles, the nearest player and his game, the planned resumption and the cause', async () => {
+  it('[TEL-15] [CL-TEL-04] [CL-DET-05] [DET-11] [CL-STA-14] writes the classification incident with the waiting articles, the nearest player and his game with its time-TBD flag, the planned resumption and the cause', async () => {
     await insertEventType(db);
     await insertLeagueSeason(db, '2026-27');
     const [teamOne] = await db
@@ -202,6 +205,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     const message = await incidentMessage('incident_start', [incidentId]);
     const chain = await classificationChain(db);
     const { summary, game } = nearestGameOf(await classificationIncidentSummary(db, chain));
+    await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, game.gameId));
     const [opponent] = await db
       .select({ name: teams.name })
       .from(teams)
@@ -218,7 +222,7 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
           game: {
             gameId: game.gameId,
             scheduledStartAt: toEpochMs(game.scheduledStartAt),
-            isStartTimeTbd: game.isStartTimeTbd,
+            isStartTimeTbd: true,
             usDate: gameDay(toEpochMs(game.scheduledStartAt)),
             opponentName: opponent?.name ?? '',
             isHome: game.venue === 'home',

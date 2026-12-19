@@ -87,13 +87,14 @@ describe('the shared reads of the composition', () => {
       expect(none.size).toBe(0);
     });
 
-    it('[TEL-06] [CL-TEL-21] [DSN-35] designates a calendar-derived event by its type and derived game, its type unnamed once marked intimate', async () => {
+    it('[TEL-06] [CL-TEL-21] [DSN-35] [CL-STA-14] designates a calendar-derived event by its type and derived game, with the time-TBD flag the game holds, its type unnamed once marked intimate', async () => {
       const game = await teamOneGameOn(db, GAME_DAY);
       const { event } = await insertCalendarCase(db, {
         playerId: P01,
         derivedGameId: game.gameId,
         createdAt: NOW,
       });
+      await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, game.gameId));
       const [row] = await db.select().from(games).where(eq(games.id, game.gameId));
       const isHome = row?.homeTeamId === teamOneId;
       const [opponent] = await db
@@ -103,7 +104,7 @@ describe('the shared reads of the composition', () => {
       const derivedGame = {
         gameId: game.gameId,
         scheduledStartAt: game.scheduledStartAt,
-        isStartTimeTbd: game.isStartTimeTbd,
+        isStartTimeTbd: true,
         usDate: toIsoDate(GAME_DAY),
         opponentName: opponent?.name ?? '',
         isHome,

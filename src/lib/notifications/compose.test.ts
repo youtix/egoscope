@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, notificationMessages } from '@/lib/db';
@@ -18,6 +19,10 @@ import type { Database } from '@/lib/db';
 // its links absolute on the deployment's address, the service messages, and the refusals.
 
 const BASE = 'https://egoscope.example.test';
+// A transaction that refuses any write, in which the composition must run (TEL-02).
+const READ_ONLY = { accessMode: 'read only' } as const;
+// What the database answers a write in a transaction that refuses any.
+const READ_ONLY_REFUSAL: unknown = expect.stringContaining('read-only transaction');
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 12));
 // The day after the cap day, at whose start the sending resumes.
 const NEXT_DAY = toIsoDate('2026-11-09');
@@ -149,13 +154,25 @@ describe('the composition of a message', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     }
   });
 
-  it('[TEL-02] reads nothing but the message: the composition writes no row', async () => {
+  it('[TEL-02] reads nothing but the message: the composition runs in a transaction that refuses any write, which refuses a write indeed', async () => {
     const message = await insertNotificationMessage(db);
-    const before = await db.select().from(notificationMessages);
+    const capped = await insertNotificationMessage(db, {
+      overrides: { kind: 'daily_cap_reached', capDay: CAP_DAY },
+    });
     const { composeMessage } = await load();
+    const readOnly = async (messageId: number) =>
+      db.transaction(async (tx) => composeMessage(tx, messageId, NOW), READ_ONLY);
+    const write = async () =>
+      db.transaction(
+        async (tx) =>
+          tx.delete(notificationMessages).where(eq(notificationMessages.id, message.id)),
+        READ_ONLY,
+      );
 
-    await composeMessage(db, message.id, NOW);
-
-    await expect(db.select().from(notificationMessages)).resolves.toStrictEqual(before);
+    await expect(readOnly(message.id)).resolves.toMatchObject({ ok: true });
+    await expect(readOnly(capped.id)).resolves.toMatchObject({ ok: true });
+    await expect(write()).rejects.toMatchObject({
+      cause: { message: READ_ONLY_REFUSAL },
+    });
   });
 });

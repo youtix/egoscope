@@ -40,6 +40,8 @@ import type { EpochMs } from '@/lib/time';
 // TEL-23, CL-TEL-21, DSN-35): the update entry, the live expected games, the message's events.
 
 const BASE = 'https://egoscope.example.test';
+// The composition only reads (TEL-02): each one runs in a transaction that refuses any write.
+const READ_ONLY = { accessMode: 'read only' } as const;
 // Any identifier the database gave a fact row.
 const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
@@ -197,7 +199,7 @@ describe('the composition of an alert update', { timeout: DATABASE_TEST_TIMEOUT_
 
   const composeAt = async (messageId: number, at: EpochMs = NOW) => {
     const { composeMessage } = await load();
-    return composeMessage(db, messageId, at);
+    return db.transaction(async (tx) => composeMessage(tx, messageId, at), READ_ONLY);
   };
 
   beforeEach(async () => {
@@ -250,7 +252,7 @@ describe('the composition of an alert update', { timeout: DATABASE_TEST_TIMEOUT_
     expect(moot.ok && moot.value.facts.map((fact) => fact.holds)).toStrictEqual([false]);
   });
 
-  it('[TEL-12] [CL-TEL-21] writes a change of expected game from its two entries with its reason', async () => {
+  it('[TEL-12] [CL-TEL-21] [CL-STA-14] writes a change of expected game from its two entries with its reason, the start and time-TBD flag of each game as its entry recorded them', async () => {
     const event = await referencedEvent();
     const sheet = await insertAlertSheet(db, { playerId: P01 });
     const from = await insertExpectedGame(db, {
@@ -260,10 +262,12 @@ describe('the composition of an alert update', { timeout: DATABASE_TEST_TIMEOUT_
         state: 'superseded',
         supersededAt: new Date(NOW),
         supersessionReason: 'postponed',
+        isStartTimeTbd: true,
       },
     });
     const later = await teamOneGameOn(db, LATER_GAME_DAY);
     const to = await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: later.gameId });
+    await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, later.gameId));
     const section = await insertSheetSection(db, { alertSheetId: sheet.id });
     await insertSheetSnapshot(db, { owner: { sectionId: section.id } });
     await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
@@ -276,7 +280,7 @@ describe('the composition of an alert update', { timeout: DATABASE_TEST_TIMEOUT_
     });
     const message = await updateMessage(update.id);
     const laterOpponent = await awayName(later.gameId);
-    const previousGame = { ...expectedEntry(game, GAME_DAY), opponentName };
+    const previousGame = { ...expectedEntry(game, GAME_DAY), opponentName, isStartTimeTbd: true };
     const expectedGame = { ...expectedEntry(later, LATER_GAME_DAY), opponentName: laterOpponent };
     const expected = expectedUpdate(sheet.id, {
       kind: 'expected_game_changed',
