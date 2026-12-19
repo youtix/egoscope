@@ -35,8 +35,12 @@ export { checkLinkNow, pollingProbeState, pollUpdates, probeUpdates } from './po
 export type { PollingProbeOutcome, PollReport } from './polling';
 // compose.ts: the composition of each message kind (no operation of its own exposed)
 // restraint.ts: the restraint rules of the sending (no operation of its own exposed)
-// dispatch.ts: dispatch
-// delivery.ts: sendTest, deliver, nextDueAt, purgeExpired
+// dispatch.ts: dispatch, with discardRefused and nextDueAt from its siblings dispatch-*.ts
+export { dispatch } from './dispatch';
+export type { DispatchContext, DispatchOutcome } from './dispatch';
+export { discardRefused } from './dispatch-discards';
+export { nextDueAt } from './dispatch-due';
+// delivery.ts: sendTest, deliver, purgeExpired
 // event-messages.ts: discardPendingFor, deleteMessagesAbout, countSentAbout
 export { discardPendingFor } from './event-messages';
 export type { DiscardCause, DiscardTarget } from './event-messages';
@@ -65,4 +69,5 @@ export type {
   WebhookVariable,
 } from './webhook';
 // erase.ts: eraseEventData, erasePlayerData
-// templates.ts and reminders.ts are internal to the module: nothing of them is exported here.
+// templates.ts, reminders.ts, switches.ts and the other dispatch-*.ts files are internal to the
+// module: nothing of them is exported here.

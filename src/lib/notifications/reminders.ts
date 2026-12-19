@@ -7,11 +7,12 @@
 import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 
 import { requestsToDo } from '@/lib/backtests';
-import { notificationMessageFacts, telegramLinks } from '@/lib/db';
+import { notificationMessageFacts } from '@/lib/db';
 import { getParams } from '@/lib/params';
 import { toEpochMs } from '@/lib/time';
 
 import { doesEndCycle, readCycles, wasSent } from './incident-cycles';
+import { canNotify, keepHeard } from './switches';
 
 import type { Cycle, FactRow, IncidentRow } from './incident-cycles';
 import type { NotificationMessageRow } from './types';
@@ -64,23 +65,9 @@ type CycleRead = Awaited<ReturnType<typeof readCycles>>;
 type Planned = Readonly<{ group: string | null; message: MessageDescriptor }>;
 /** What the messages of a batch of incident facts are planned from. */
 type Context = Readonly<{ read: CycleRead; params: ParamReader; isOn: boolean }>;
-type Category = 'notifications.category.backtestRequests' | 'notifications.category.incidents';
 
 // What a message names when it is about no player, no game and no pass, and covers no cycle.
 const ABOUT_NOTHING = { playerId: null, game: null, passId: null, startedAt: null };
-
-/**
- * Whether a message of `category` may be created: the chat linked, and the master switch and
- * the category on (domain model §2.2, TEL-24, TEL-25, TEL-30).
- */
-async function canNotify(db: Reader, params: ParamReader, category: Category): Promise<boolean> {
-  if (!params.get('notifications.enabled') || !params.get(category)) {
-    return false;
-  }
-  const { status } = telegramLinks;
-  const links = await db.select({ status }).from(telegramLinks).where(eq(status, 'linked'));
-  return links.length > 0;
-}
 
 /** The deadline reminder of a request born of a detection whose deadline is a game (TEL-10). */
 function reminderOf(request: RequestSummary, leadMs: number) {
@@ -99,12 +86,14 @@ function reminderOf(request: RequestSummary, leadMs: number) {
     game: { gameId, tipOff },
     dueAt: toEpochMs(tipOff - leadMs),
   };
-  return [{ requestId: request.id, key: `${String(request.id)}:${String(gameId)}`, message }];
+  const key = `${String(request.id)}:${String(gameId)}`;
+  return [{ requestId: request.id, key, message, createdAt: request.createdAt }];
 }
 
 /**
  * The deadline reminders not given yet, due or not, of the requests to do at `at`, while they
- * may be created, their sub-option on (TEL-10, TEL-24).
+ * may be created, their sub-option on (TEL-10, TEL-24), but one due at `at` that came due
+ * while a switch it needs was off, which is never given (TEL-25, CL-TEL-20).
  */
 async function unremindedDeadlines(
   db: Reader,
@@ -127,7 +116,12 @@ async function unremindedDeadlines(
   const reminded = new Set(
     given.map((fact) => `${String(fact.backtestRequestId)}:${String(fact.deadlineGameId)}`),
   );
-  return reminders.filter(({ key }) => !reminded.has(key)).map(({ message }) => message);
+  const open = reminders.filter(({ key }) => !reminded.has(key));
+  // Due at its instant, or at once for a request created inside the lead (CL-TEL-28).
+  const heard = await keepHeard({ db, params }, open, ({ message: { kind, dueAt }, createdAt }) =>
+    dueAt <= at ? { kind, at: Math.max(dueAt, createdAt) } : null,
+  );
+  return heard.map(({ message }) => message);
 }
 
 /**
@@ -182,7 +176,8 @@ function cycleReminder(
 
 /**
  * The reminders at `at` of the cycles open then, by the instants of their incidents and not
- * by their status, whose start was sent, the category "incidents" being on (TEL-15, TEL-24).
+ * by their status, whose start was sent, the category "incidents" being on (TEL-15, TEL-24);
+ * a reminder due that fell while a switch it needs was off is none (TEL-25, CL-TEL-20).
  */
 async function openCycleReminders(db: Reader, params: ParamReader, at: EpochMs) {
   if (!(await canNotify(db, params, 'notifications.category.incidents'))) {
@@ -194,9 +189,15 @@ async function openCycleReminders(db: Reader, params: ParamReader, at: EpochMs) 
     params,
   );
   const periodMs = params.get('notifications.incidentReminderDays') * DAY_MS;
-  return cycles
+  const reminders = cycles
     .filter((cycle) => isOpenAt(cycle, at) && wasStartSent(facts, cycle))
     .map((cycle) => cycleReminder(cycle, { facts, periodMs }, at));
+  const heard = await keepHeard(
+    { db, params },
+    reminders,
+    ({ due }) => due && { ...due, at: due.dueAt },
+  );
+  return reminders.map((one) => (heard.includes(one) ? one : { due: null, nextAt: one.nextAt }));
 }
 
 /**
@@ -321,10 +322,12 @@ export async function incidentFactMessages(
     const row = read.rows.find(({ id }) => id === fact.incidentId);
     return row === undefined ? [] : [messagesOf(fact, row, { read, params, isOn })];
   });
-  return {
-    messages: grouped(results.flatMap(({ planned }) => planned)),
-    moot: [...new Set(results.flatMap(({ moot }) => moot))],
-  };
+  const messages = grouped(results.flatMap(({ planned }) => planned));
+  // An export reminder whose opening fell while a switch was off is never given (TEL-25).
+  const heard = await keepHeard({ db, params }, messages, ({ kind, dueAt }) =>
+    kind === 'export_reminder' ? { kind, at: dueAt } : null,
+  );
+  return { messages: heard, moot: [...new Set(results.flatMap(({ moot }) => moot))] };
 }
 
 /**

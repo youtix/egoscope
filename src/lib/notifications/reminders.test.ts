@@ -274,7 +274,7 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await nextReminderAt(db, at)).toBeNull();
     });
 
-    it('[TEL-10] reads the reminders of 3 and of 30 requests in the same 3 statements beyond requestsToDo, and no reminder given of another request', async () => {
+    it('[TEL-10] reads the reminders of 3 and of 30 requests in the same 4 statements beyond requestsToDo, and no reminder given of another request', async () => {
       pinClock(NOW);
       const { team, game } = await league();
       const at = toEpochMs(game.tipOff - HOUR);
@@ -296,7 +296,7 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         return [reminders.length, statements() - before - 2 * ofRead, given];
       };
 
-      expect([...(await count(0, 3)), ...(await count(3, 30))]).toStrictEqual([3, 3, 0, 30, 3, 0]);
+      expect([...(await count(0, 3)), ...(await count(3, 30))]).toStrictEqual([3, 4, 0, 30, 4, 0]);
     });
   });
 
@@ -494,7 +494,7 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await dueIncidentReminders(db, after(DAY))).toStrictEqual(daily);
     });
 
-    it('[TEL-15] reads the starts and the reminders of 3 and of 30 incidents in the same 4 statements each, and no incident or message of another subject', async () => {
+    it('[TEL-15] reads the starts of 3 and of 30 incidents in the same 4 statements and their reminders in the same 5, and no incident or message of another subject', async () => {
       const statements = statementCounter(db);
       // Closed before the reminders, with their messages: another cause of the kind, and
       // another kind of a cause.
@@ -519,7 +519,7 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       // Each read gives the incidents of the facts, then those open at the reminders' instant,
       // and the messages about them.
       const counts = [...(await count(3)), ...(await count(30))];
-      expect(counts).toStrictEqual([3, 4, 3, 4, [6, 6], 30, 4, 30, 4, [60, 60]]);
+      expect(counts).toStrictEqual([3, 4, 3, 5, [6, 6], 30, 4, 30, 5, [60, 60]]);
     });
   });
 
