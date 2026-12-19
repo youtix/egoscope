@@ -23,10 +23,11 @@ export type Announcement = Readonly<{ lines: readonly string[]; reminder: string
 
 /**
  * The announcement of a change of the owner's zone to `zone`, before it is saved (TRV-27,
- * CA-TRV-40, CL-IHM-05): each scheduled task keeps its clock times, now named in the new
- * zone, "Data purge at 04:00 New York time", from the values in force of `schedules`; and
- * while Lot 2 is active, the collection times followed by detection, both named (CL-TRV-09),
- * with the reminder that they set the share of tracked cases recorded before tip-off.
+ * CA-TRV-40, CL-IHM-05): each scheduled task, named by its label of glossary section 9.1,
+ * keeps its clock times, now named in the new zone, "Data purge at 04:00 New York time",
+ * from the values in force of `schedules`; and while Lot 2 is active, both collection times
+ * (CL-TRV-09), then the detection that follows each, with the reminder that they set the
+ * share of tracked cases recorded before tip-off.
  */
 export function announcement(schedules: WrittenSchedules, zone: string): Announcement {
   const name = formatZoneName(zone);
@@ -47,6 +48,7 @@ export function announcement(schedules: WrittenSchedules, zone: string): Announc
       backup !== undefined &&
       sentence('interface.backupSchedule', { day, time: backup, zone: name }),
     times !== undefined && sentence('interface.collectionSchedule', { times, zone: name }),
+    times !== undefined && sentence('interface.detectionSchedule'),
   ];
   return {
     lines: lines.filter((line) => line !== false),

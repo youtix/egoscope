@@ -5,12 +5,15 @@ import { listRegistry, storedValueOf } from '@/lib/params';
 import { SCHEDULE_KEYS } from './announcement';
 
 import type { ScheduleKey, WrittenSchedules } from './announcement';
-import type { ShownSetting } from './form-fields';
+import type { StandingSetting } from './form-fields';
 import type { Executor, Lot, ParameterKey, RegistryRow, Setting } from '@/lib/params';
 import type { EpochMs } from '@/lib/time';
 
-/** A setting of the screen, with the instant of its last change, or null when it never changed. */
-type DisplaySetting = ShownSetting & Readonly<{ lastChangedAt: EpochMs | null }>;
+/**
+ * A setting of the screen, written as the registry writes it, with the instant of its last
+ * change, or null when it never changed.
+ */
+type DisplaySetting = StandingSetting & Readonly<{ lastChangedAt: EpochMs | null }>;
 
 /** What the display settings show (IHM-14, IHM-44, TRV-27). */
 export type DisplaySettings = Readonly<{
@@ -36,6 +39,7 @@ function displaySetting(
   return {
     value: storedValueOf(key, setting.value),
     version: setting.version,
+    written: setting.written,
     lastChangedAt: setting.lastChangedAt,
   };
 }
@@ -47,7 +51,7 @@ const settingsOf = (rows: readonly RegistryRow[]): ReadonlyMap<ParameterKey, Set
 /**
  * The display settings of `lot`, the active lot, in the two reads of the registry (IHM-14,
  * IHM-44, TRV-27): the owner's zone and the research tool address, each with the version a
- * save sends back (CL-IHM-18) and its last change; and the clock times that the zone moves,
+ * save sends back (CL-IHM-18), its written form and its last change; and the clock times that the zone moves,
  * every one read from its parameter, written for people, those of Lot 2 only while it runs.
  */
 export async function displaySettings(db: Executor, lot: Lot): Promise<DisplaySettings> {

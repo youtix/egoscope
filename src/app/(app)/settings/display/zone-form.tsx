@@ -89,7 +89,7 @@ export function ZoneForm({
             items={[
               {
                 term: sentence('interface.timeZone'),
-                details: formatZoneName(state.current.value),
+                details: state.current.written,
               },
             ]}
           />

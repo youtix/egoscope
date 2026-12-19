@@ -89,14 +89,14 @@ describe('AddressForm', () => {
 
   it.each([
     ['an address', 'https://research.example/elsewhere', 'https://research.example/elsewhere'],
-    ['no address', '', 'No address'],
+    ['no address', '', 'none'],
   ])(
     "[CL-IHM-18] shows %s changed elsewhere beside the owner's kept input, and sends its version next",
     async (_, current, shown) => {
       const user = userEvent.setup();
       const action = vi
         .fn<Action>()
-        .mockResolvedValueOnce({ current: { value: current, version: 5 } })
+        .mockResolvedValueOnce({ current: { value: current, version: 5, written: shown } })
         .mockResolvedValueOnce({ saved: true });
       renderForm(action, 'https://research.example/before');
       const field = screen.getByRole('textbox', { name: LABEL });

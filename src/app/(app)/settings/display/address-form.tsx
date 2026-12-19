@@ -25,10 +25,6 @@ export type AddressFormProps = Readonly<{
   address: ShownSetting;
 }>;
 
-/** An address as the notice of a change made elsewhere shows it: "No address" when it is empty. */
-const shownAddress = (address: string): string =>
-  address === '' ? sentence('interface.noAddress') : address;
-
 /**
  * The research tool address (IHM-44): optional, empty at first, no tool preset, suggested
  * or named (Q-02). An empty field clears it; a value outside the bounds is refused with
@@ -59,7 +55,7 @@ export function AddressForm({ action, address }: AddressFormProps): ReactNode {
             items={[
               {
                 term: sentence('interface.researchToolAddress'),
-                details: shownAddress(state.current.value),
+                details: state.current.written,
               },
             ]}
           />

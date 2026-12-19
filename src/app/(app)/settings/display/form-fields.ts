@@ -11,6 +11,13 @@ export const VERSION_FIELD = 'version';
 export type ShownSetting = Readonly<{ value: string; version: number }>;
 
 /**
+ * A setting as it now stands, changed elsewhere since the screen showed it, with its value
+ * written as the registry writes it, as the journal entry of that change does: a zone by
+ * its name, an empty address as "none" (CL-IHM-18, TRV-35).
+ */
+export type StandingSetting = ShownSetting & Readonly<{ written: string }>;
+
+/**
  * What a form of the display settings shows after a save: the error of its field or a
  * message on the whole save; that it was saved; or the setting as it now stands, changed
  * elsewhere since the screen showed it, whose version the next save sends (CL-IHM-18).
@@ -19,7 +26,7 @@ export type SaveState = Readonly<{
   errors?: FieldErrors;
   message?: string;
   saved?: boolean;
-  current?: ShownSetting;
+  current?: StandingSetting;
 }>;
 
 /** The state of a form before its first save. */

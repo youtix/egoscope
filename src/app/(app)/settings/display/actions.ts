@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { activeLot } from '@/lib/env';
 import { paths } from '@/lib/navigation';
 import { setParam } from '@/lib/params';
 import { isTimeZone } from '@/lib/time';
@@ -12,11 +13,18 @@ import { sentence } from '@/lib/wording';
 
 import { ADDRESS_FIELD, ZONE_FIELD } from './form-fields';
 import { addressInputOf, zoneInputOf } from './form-input';
+import { displaySettings } from './queries';
 
 import type { SaveState } from './form-fields';
 import type { ParamChange } from '@/lib/params';
 
 type DisplayKey = 'display.timeZone' | 'display.researchToolUrl';
+
+/** The setting of the screen that each key saves. */
+const SETTING_OF = {
+  'display.timeZone': 'zone',
+  'display.researchToolUrl': 'address',
+} as const satisfies Readonly<Record<DisplayKey, 'zone' | 'address'>>;
 
 /**
  * The answer to a save that cannot be made now: the database does not answer, or the form
@@ -41,7 +49,9 @@ async function requireOwner(): Promise<void> {
  * Saves `change` through the parameters (TRV-35, CL-IHM-18), which journal it and, for the
  * zone, drop the wake plan: saved, the screen reads its settings again; refused, the form
  * keeps the owner's input and shows why, in the field `field` for a value outside the
- * bounds, with the bounds (CL-TRV-16), or beside the setting as it now stands.
+ * bounds, with the bounds (CL-TRV-16), or beside the setting as it now stands, read in the
+ * same transaction, whose lock keeps it as the refusal found it, and written as the registry
+ * writes it, as the journal entry of that change does.
  */
 async function save<K extends DisplayKey>(
   change: ParamChange<K>,
@@ -51,15 +61,22 @@ async function save<K extends DisplayKey>(
   if (!database.ok) {
     return notSaved();
   }
-  const saved = await database.db.transaction(async (tx) => setParam(tx, change));
-  if (saved.ok) {
+  const state = await database.db.transaction(async (tx): Promise<SaveState> => {
+    const saved = await setParam(tx, change);
+    if (saved.ok) {
+      return { saved: true };
+    }
+    if (saved.error.kind !== 'changed_elsewhere') {
+      return { errors: { [field]: saved.error.explanation } };
+    }
+    const settings = await displaySettings(tx, activeLot());
+    const { value, version, written } = settings[SETTING_OF[change.key]];
+    return { current: { value, version, written } };
+  });
+  if (state.saved === true) {
     refresh();
-    return { saved: true };
   }
-  const refusal = saved.error;
-  return refusal.kind === 'changed_elsewhere'
-    ? { current: refusal.current }
-    : { errors: { [field]: refusal.explanation } };
+  return state;
 }
 
 /**

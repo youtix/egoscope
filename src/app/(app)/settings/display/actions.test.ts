@@ -132,7 +132,9 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
 
       const state = await saveTimeZone(NOTHING_SENT, form({ zone: 'Asia/Tokyo', version: '0' }));
 
-      expect(state).toStrictEqual({ current: { value: 'America/New_York', version: 1 } });
+      expect(state).toStrictEqual({
+        current: { value: 'America/New_York', version: 1, written: 'New York time' },
+      });
       expect(await getParam(db, 'display.timeZone')).toBe('America/New_York');
       expect(harness.refresh).not.toHaveBeenCalled();
     });
@@ -188,7 +190,9 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
         form({ zone: 'Asia/Tokyo', version: LARGEST_VERSION }),
       );
 
-      expect(state).toStrictEqual({ current: { value: 'Europe/Paris', version: 0 } });
+      expect(state).toStrictEqual({
+        current: { value: 'Europe/Paris', version: 0, written: 'Paris time' },
+      });
     });
 
     it('[IHM-14] says that the setting cannot be saved while the database does not answer', async () => {
@@ -263,8 +267,24 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
       );
 
       expect(state).toStrictEqual({
-        current: { value: 'https://research.example/elsewhere', version: 1 },
+        current: {
+          value: 'https://research.example/elsewhere',
+          version: 1,
+          written: 'https://research.example/elsewhere',
+        },
       });
+    });
+
+    it('[CL-IHM-18] writes an empty address that stands as the registry writes it, none', async () => {
+      const { saveResearchToolAddress } = await load();
+
+      const state = await saveResearchToolAddress(
+        NOTHING_SENT,
+        form({ address: 'https://research.example/here', version: LARGEST_VERSION }),
+      );
+
+      expect(state).toStrictEqual({ current: { value: '', version: 0, written: 'none' } });
+      expect(await getParam(db, 'display.researchToolUrl')).toBe('');
     });
 
     it.each([

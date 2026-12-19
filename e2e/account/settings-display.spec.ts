@@ -46,7 +46,7 @@ export function settingsDisplay(): void {
         name: 'Change the time zone to New York time?',
       });
       await expect(announcement.getByRole('listitem')).toHaveText([
-        'Statistics update from 15:00, with its cut-off at 20:00 New York time',
+        'Schedule and statistics update from 15:00, with its cut-off at 20:00 New York time',
         'Data purge at 04:00 New York time',
         'Backup Monday at 05:00 New York time',
       ]);

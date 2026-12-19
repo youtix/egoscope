@@ -8,19 +8,22 @@ export const interfaceSettingsSentences = {
   // The display settings, /settings/display (IHM-14, IHM-44, TRV-27, CL-IHM-05): the time
   // zone, each zone of its list by its name and identifier, the button that opens the
   // announcement and why it is unavailable; the announcement, its line for each local-time
-  // schedule in the new zone and, in Lot 2, the reminder of CA-TRV-40 (CL-TRV-09); the
-  // saves, their refusals and the last change; the research tool address (no tool named,
-  // Q-02); and Home's offer to adopt the device's zone, with its two actions
+  // schedule in the new zone, each task named by its label of glossary section 9.1, and, in
+  // Lot 2, the reminder of CA-TRV-40 (CL-TRV-09); the saves, their refusals and the last
+  // change; the research tool address (no tool named, Q-02); and Home's offer to adopt the
+  // device's zone, with its two actions
   timeZone: 'Time zone',
   zoneOption: '{name}, zone {zone}',
   changeTimeZone: 'Change the time zone',
   zoneUnchanged: 'Choose another zone to change it.',
   timeZoneChangeTitle: 'Change the time zone to {zone}?',
   timeZoneChangeDescription: 'The scheduled tasks move with the zone and keep their clock times:',
-  statisticsUpdateSchedule: 'Statistics update from {start}, with its cut-off at {cutoff} {zone}',
+  statisticsUpdateSchedule:
+    'Schedule and statistics update from {start}, with its cut-off at {cutoff} {zone}',
   purgeSchedule: 'Data purge at {time} {zone}',
   backupSchedule: 'Backup {day} at {time} {zone}',
-  collectionSchedule: 'Collection and detection at {times} {zone}',
+  collectionSchedule: 'News collection at {times} {zone}',
+  detectionSchedule: 'Event detection after each news collection',
   collectionTimesReminder:
     'The collection times set the share of tracked cases recorded before tip-off.',
   saveTimeZone: 'Save the new time zone',
@@ -37,7 +40,6 @@ export const interfaceSettingsSentences = {
   saveResearchToolAddress: 'Save the address',
   researchToolAddressNotSaved: 'The research tool address was not saved',
   researchToolAddressSaved: 'Research tool address saved',
-  noAddress: 'No address',
   timeZoneOffer: 'This device is set to {zone}, and the app shows times in {setting}.',
   switchToZone: 'Switch to {zone}',
   keepZone: 'Keep {zone}',

@@ -39,7 +39,10 @@ vi.mock(import('./actions'), () => ({
 const SAVED_AT = toEpochMs(Date.UTC(2026, 10, 18, 9, 30));
 const NO_PARAMS = Promise.resolve({});
 const NEW_YORK = 'New York time, zone America/New_York';
-const COLLECTION_LINE = 'Collection and detection at 16:30 and 23:00 New York time';
+const COLLECTION_LINES = [
+  'News collection at 16:30 and 23:00 New York time',
+  'Event detection after each news collection',
+];
 const REMINDER = 'The collection times set the share of tracked cases recorded before tip-off.';
 
 /** The page, loaded afresh for `lot`, the active lot. */
@@ -164,7 +167,7 @@ describe('DisplayPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toStrictEqual([
-      'Statistics update from 15:00, with its cut-off at 20:00 New York time',
+      'Schedule and statistics update from 15:00, with its cut-off at 20:00 New York time',
       'Data purge at 04:00 New York time',
       'Backup Monday at 05:00 New York time',
     ]);
@@ -177,7 +180,12 @@ describe('DisplayPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const dialog = await announceNewYork();
 
-    expect(within(dialog).getAllByRole('listitem').at(-1)).toHaveTextContent(COLLECTION_LINE);
+    expect(
+      within(dialog)
+        .getAllByRole('listitem')
+        .slice(-2)
+        .map((item) => item.textContent),
+    ).toStrictEqual(COLLECTION_LINES);
     expect(within(dialog).getByText(REMINDER)).toBeVisible();
   });
 

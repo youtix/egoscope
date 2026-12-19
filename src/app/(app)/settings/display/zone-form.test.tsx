@@ -26,7 +26,7 @@ const LOT_1: WrittenSchedules = {
   'backups.time': '05:00',
 };
 const LOT_1_IN_NEW_YORK = [
-  'Statistics update from 15:00, with its cut-off at 20:00 New York time',
+  'Schedule and statistics update from 15:00, with its cut-off at 20:00 New York time',
   'Data purge at 04:00 New York time',
   'Backup Monday at 05:00 New York time',
 ];
@@ -145,7 +145,8 @@ describe('ZoneForm', () => {
         .map((item) => item.textContent),
     ).toStrictEqual([
       ...LOT_1_IN_NEW_YORK,
-      'Collection and detection at 16:30 and 23:00 New York time',
+      'News collection at 16:30 and 23:00 New York time',
+      'Event detection after each news collection',
     ]);
     expect(within(dialog).getByText(REMINDER)).toBeInTheDocument();
   });
@@ -194,7 +195,9 @@ describe('ZoneForm', () => {
     const user = userEvent.setup();
     const action = vi
       .fn<Action>()
-      .mockResolvedValueOnce({ current: { value: 'Asia/Tokyo', version: 4 } })
+      .mockResolvedValueOnce({
+        current: { value: 'Asia/Tokyo', version: 4, written: 'Tokyo time' },
+      })
       .mockResolvedValueOnce({ saved: true });
     renderForm(action);
     await announceNewYork(user);
@@ -221,7 +224,9 @@ describe('ZoneForm', () => {
     const user = userEvent.setup();
     const action = vi
       .fn<Action>()
-      .mockResolvedValueOnce({ current: { value: 'Asia/Tokyo', version: 4 } })
+      .mockResolvedValueOnce({
+        current: { value: 'Asia/Tokyo', version: 4, written: 'Tokyo time' },
+      })
       .mockResolvedValueOnce({ errors: { zone: 'Choose a time zone from the list.' } })
       .mockResolvedValueOnce({ saved: true });
     renderForm(action);
@@ -250,9 +255,9 @@ describe('ZoneForm', () => {
 
   it('[CL-IHM-18] opens no announcement for the zone that now stands, changed elsewhere', async () => {
     const user = userEvent.setup();
-    const action = vi
-      .fn<Action>()
-      .mockResolvedValue({ current: { value: 'America/New_York', version: 4 } });
+    const action = vi.fn<Action>().mockResolvedValue({
+      current: { value: 'America/New_York', version: 4, written: 'New York time' },
+    });
     renderForm(action);
     await announceNewYork(user);
 

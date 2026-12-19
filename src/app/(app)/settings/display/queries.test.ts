@@ -35,8 +35,8 @@ describe('displaySettings', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[IHM-14] [IHM-44] [TRV-27] reads Paris time, no address and the default clock times of Lot 1', async () => {
     expect(await displaySettings(db, 1)).toStrictEqual({
-      zone: { value: 'Europe/Paris', version: 0, lastChangedAt: null },
-      address: { value: '', version: 0, lastChangedAt: null },
+      zone: { value: 'Europe/Paris', version: 0, written: 'Paris time', lastChangedAt: null },
+      address: { value: '', version: 0, written: 'none', lastChangedAt: null },
       schedules: {
         'scheduler.statsUpdateTime': '15:00',
         'scheduler.statsUpdateCutoff': '20:00',
@@ -96,8 +96,18 @@ describe('displaySettings', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { zone, address } = await displaySettings(db, 1);
 
     expect({ zone, address }).toStrictEqual({
-      zone: { value: 'America/New_York', version: 1, lastChangedAt: SAVED_AT },
-      address: { value: 'https://research.example/start', version: 1, lastChangedAt: SAVED_AT },
+      zone: {
+        value: 'America/New_York',
+        version: 1,
+        written: 'New York time',
+        lastChangedAt: SAVED_AT,
+      },
+      address: {
+        value: 'https://research.example/start',
+        version: 1,
+        written: 'https://research.example/start',
+        lastChangedAt: SAVED_AT,
+      },
     });
   });
 

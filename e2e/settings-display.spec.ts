@@ -20,7 +20,7 @@ test.describe('the display settings', () => {
       name: 'Change the time zone to Tokyo time?',
     });
     await expect(announcement.getByRole('listitem')).toHaveText([
-      /^Statistics update from \d{2}:\d{2}, with its cut-off at \d{2}:\d{2} Tokyo time$/u,
+      /^Schedule and statistics update from \d{2}:\d{2}, with its cut-off at \d{2}:\d{2} Tokyo time$/u,
       /^Data purge at \d{2}:\d{2} Tokyo time$/u,
       /^Backup .+ at \d{2}:\d{2} Tokyo time$/u,
     ]);

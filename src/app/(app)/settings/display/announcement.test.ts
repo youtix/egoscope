@@ -19,7 +19,7 @@ describe('announcement', () => {
   it('[TRV-27] [CL-IHM-04] names each clock time of Lot 1 in the new zone, without the reminder of Lot 2', () => {
     expect(announcement(LOT_1, 'America/New_York')).toStrictEqual({
       lines: [
-        'Statistics update from 15:00, with its cut-off at 20:00 New York time',
+        'Schedule and statistics update from 15:00, with its cut-off at 20:00 New York time',
         'Data purge at 04:00 New York time',
         'Backup Monday at 05:00 New York time',
       ],
@@ -30,10 +30,11 @@ describe('announcement', () => {
   it('[CA-TRV-40] [CL-TRV-09] names both collection times in the new zone, and recalls what they set', () => {
     expect(announcement(LOT_2, 'America/New_York')).toStrictEqual({
       lines: [
-        'Statistics update from 15:00, with its cut-off at 20:00 New York time',
+        'Schedule and statistics update from 15:00, with its cut-off at 20:00 New York time',
         'Data purge at 04:00 New York time',
         'Backup Monday at 05:00 New York time',
-        'Collection and detection at 16:30 and 23:00 New York time',
+        'News collection at 16:30 and 23:00 New York time',
+        'Event detection after each news collection',
       ],
       reminder: REMINDER,
     });
@@ -50,16 +51,21 @@ describe('announcement', () => {
     };
 
     expect(announcement(changed, 'Etc/GMT+5').lines).toStrictEqual([
-      'Statistics update from 14:00, with its cut-off at 21:30 UTC-05:00 time',
+      'Schedule and statistics update from 14:00, with its cut-off at 21:30 UTC-05:00 time',
       'Data purge at 03:15 UTC-05:00 time',
       'Backup every day at 06:45 UTC-05:00 time',
-      'Collection and detection at 07:00 UTC-05:00 time',
+      'News collection at 07:00 UTC-05:00 time',
+      'Event detection after each news collection',
     ]);
   });
 
   it.each([
-    ['the start of the statistics update', 'scheduler.statsUpdateTime', 'Statistics update'],
-    ['its cut-off', 'scheduler.statsUpdateCutoff', 'Statistics update'],
+    [
+      'the start of the statistics update',
+      'scheduler.statsUpdateTime',
+      'Schedule and statistics update',
+    ],
+    ['its cut-off', 'scheduler.statsUpdateCutoff', 'Schedule and statistics update'],
     ['the time of the purge', 'scheduler.purgeTime', 'Data purge'],
     ['the day of the backup', 'backups.weekday', 'Backup'],
     ['the time of the backup', 'backups.time', 'Backup'],
@@ -68,7 +74,7 @@ describe('announcement', () => {
 
     const { lines } = announcement(others, 'Europe/Paris');
 
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines.filter((line) => line.startsWith(task))).toStrictEqual([]);
   });
 });
