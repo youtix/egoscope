@@ -40,7 +40,7 @@ export type RequestTodoItem = Readonly<{
   reference: string;
   player: RequestPlayer;
   trigger: BacktestRequestTrigger;
-  kind: BacktestRequestKind;
+  requestKind: BacktestRequestKind;
   deadline: RequestItemDeadline;
   isDeadlineSoon: boolean;
   lastCopiedAt: EpochMs | null;
@@ -98,7 +98,7 @@ async function toDoItems(db: Reader): Promise<readonly RequestTodoItem[]> {
     reference: request.reference,
     player: request.player,
     trigger: request.trigger,
-    kind: request.kind,
+    requestKind: request.kind,
     deadline: deadlineOf(request.deadline),
     isDeadlineSoon: isSoon(request.deadline, at, hours),
     lastCopiedAt: request.lastCopiedAt,

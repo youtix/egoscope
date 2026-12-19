@@ -153,7 +153,7 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
         reference: older.reference,
         player: { id: leaguePlayerId('p02'), displayName: 'Dario Castell' },
         trigger: 'type_validated',
-        kind: 'supplement',
+        requestKind: 'supplement',
         deadline: {
           kind: 'game',
           scheduledStartAt: gameOfTeam2.scheduledStartAt.getTime(),
@@ -169,7 +169,7 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
         reference: withoutTeam.reference,
         player: { id: noTeamPlayer.id, displayName: noTeamPlayer.displayName },
         trigger: 'manual_action',
-        kind: 'full_redo',
+        requestKind: 'full_redo',
         deadline: { kind: 'no_game_scheduled', reason: 'player_without_team' },
         isDeadlineSoon: false,
         lastCopiedAt: null,
@@ -181,7 +181,7 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
         reference: newer.reference,
         player: { id: leaguePlayerId('p01'), displayName: 'Ansel Varga' },
         trigger: 'manual_action',
-        kind: 'initial',
+        requestKind: 'initial',
         deadline: {
           kind: 'game',
           scheduledStartAt: gameOfTeam1.scheduledStartAt.getTime(),
@@ -193,6 +193,55 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
       },
     ]);
     expect(items.map((item) => item.ref.id)).toStrictEqual([older.id, withoutTeam.id, newer.id]);
+  });
+
+  it('[BKT-17] [CL-IHM-16] lists requests created at one instant by ascending identifier, whatever their players, and after an older request', async () => {
+    const sameInstant = { createdAt: ago(2 * DAY) };
+    const first = await insertRequest(db, {
+      playerId: await followId('p03'),
+      overrides: sameInstant,
+    });
+    const second = await insertRequest(db, {
+      playerId: await followId('p01'),
+      overrides: sameInstant,
+    });
+    const third = await insertRequest(db, {
+      playerId: await followId('p02'),
+      overrides: sameInstant,
+    });
+    const older = await insertRequest(db, {
+      playerId: await followId('p04'),
+      overrides: { createdAt: ago(4 * DAY) },
+    });
+
+    const items = await requestItems(db, 1);
+
+    expect(items.map((item) => item.id)).toStrictEqual([older.id, first.id, second.id, third.id]);
+    expect(first.id).toBeLessThan(second.id);
+    expect(second.id).toBeLessThan(third.id);
+  });
+
+  it('[IHM-20] reads the clock once for a read, so that the deadline soon mark compares with the instant that the requests were read at', async () => {
+    const game = await nextGameOf(db, '1');
+    const startAt = game.scheduledStartAt.getTime();
+    await insertRequest(db, { playerId: await followId('p01', '1') });
+    const firstRead = startAt - DEFAULT_SOON_HOURS * HOUR;
+    let reads = 0;
+    const restore = installFakeClock({
+      now: () => {
+        const at = toEpochMs(firstRead + reads * HOUR);
+        reads += 1;
+        return at;
+      },
+    });
+    try {
+      const [item] = await requestItems(db, 1);
+
+      expect(item?.isDeadlineSoon).toBe(false);
+      expect(reads).toBe(1);
+    } finally {
+      restore();
+    }
   });
 
   it('[IHM-20] [BKT-16] carries the refusal of the schedule read as the deadline and never marks it soon', async () => {
