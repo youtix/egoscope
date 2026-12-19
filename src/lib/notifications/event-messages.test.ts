@@ -243,6 +243,20 @@ describe('the discard as moot', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(world.journal()).resolves.toStrictEqual([]);
   });
 
+  it('[TEL-38] [CL-TEL-12] leaves a pending pass digest, quiet-hours digest and catch-up as they are', async () => {
+    const world = await seeded();
+    const ids = [
+      await world.message({ kind: 'pass_digest' }, []),
+      await world.message({ kind: 'quiet_hours_digest', status: 'deferred' }, []),
+      await world.message({ kind: 'catch_up', ...FAILED }, []),
+    ];
+    const before = await world.messages();
+
+    await discard(world.db, ids);
+
+    await expect(world.messages()).resolves.toStrictEqual(before);
+  });
+
   it('sends no statement for no message, and no write when none of them is pending', async () => {
     const world = await seeded();
     const id = await world.message({ kind: 'alert', ...SENT }, []);

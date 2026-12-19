@@ -230,10 +230,11 @@ describe(
       await expect(world.rows()).resolves.toStrictEqual([...before, ...added]);
     });
 
-    it('[CL-TEL-31] changes nothing for an unknown sheet or a sheet with no pending message', async () => {
+    it('[CL-TEL-31] [CL-TEL-12] changes nothing for an unknown sheet or a sheet with no pending message, a failed catch-up included', async () => {
       const world = await sheets();
       await world.about({ kind: 'alert', ...SENT }, { alertSheetId: world.s });
       await world.about({ kind: 'alert_update' }, world.update(5));
+      await world.about({ kind: 'catch_up', ...FAILED });
       const before = await world.rows();
 
       await world.joinSheet();
@@ -253,10 +254,15 @@ describe(
       });
 
       const firstInsert = statements.findIndex(({ query }) => query.startsWith('insert '));
-      const [lock, ...others] = statements.slice(0, firstInsert).map(({ query }) => query);
-      expect(others).toStrictEqual([]);
-      expect(lock).toMatch(/^select "id", "kind", "status" from "notification_messages" where /u);
-      expect(lock).toMatch(/ order by "notification_messages"\."id" asc for update$/u);
+      const { s } = world;
+      expect(statements.slice(0, firstInsert)).toStrictEqual([
+        {
+          // The sheet's messages, the messages that grouped one of them, the pending catch-up.
+          query:
+            'select "id", "kind", "status" from "notification_messages" where ("notification_messages"."id" in (select "notification_message_facts"."message_id" from "notification_message_facts" left join "alert_sheet_updates" on "alert_sheet_updates"."id" = "notification_message_facts"."alert_sheet_update_id" where ("notification_message_facts"."alert_sheet_id" = $1 or "alert_sheet_updates"."alert_sheet_id" = $2)) or "notification_messages"."id" in (select "grouped_into_message_id" from "notification_messages" where "notification_messages"."id" in (select "notification_message_facts"."message_id" from "notification_message_facts" left join "alert_sheet_updates" on "alert_sheet_updates"."id" = "notification_message_facts"."alert_sheet_update_id" where ("notification_message_facts"."alert_sheet_id" = $3 or "alert_sheet_updates"."alert_sheet_id" = $4))) or ("notification_messages"."kind" = $5 and "notification_messages"."status" in ($6, $7, $8))) order by "notification_messages"."id" asc for update',
+          params: [s, s, s, s, 'catch_up', 'to_send', 'deferred', 'failed'],
+        },
+      ]);
     });
   },
 );
@@ -409,11 +415,18 @@ describe('the regrouping reaction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
   it('[CL-SUI-16] changes nothing for an emptied case with no result fact', async () => {
     const world = await merges();
     const m5 = await world.result(world.ck);
+    // A fact of another kind about the emptied case is no result fact.
+    const alert = await world.message({ kind: 'alert' }, []);
+    const message = { id: alert, kind: 'alert' } as const;
+    await insertMessageFact(world.db, { message, overrides: { caseId: world.ca } });
     const before = await world.messages();
 
     await expect(world.regroup(world.ca, world.ck)).resolves.toStrictEqual(ok(undefined));
 
-    await expect(world.facts()).resolves.toStrictEqual([{ messageId: m5, caseId: world.ck }]);
+    await expect(world.facts()).resolves.toStrictEqual([
+      { messageId: m5, caseId: world.ck },
+      { messageId: alert, caseId: world.ca },
+    ]);
     await expect(world.messages()).resolves.toStrictEqual(before);
   });
 });

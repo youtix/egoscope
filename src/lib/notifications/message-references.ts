@@ -28,12 +28,10 @@ export type MergeRefusal =
   Readonly<{ kind: 'same_event' }> | Readonly<{ kind: 'event_not_found'; eventId: PlayerEventId }>;
 
 type MessageStatus = NotificationMessageRow['status'];
-type MessageKind = NotificationMessageRow['kind'];
 
 // The statuses of a message that may still go out (domain model §2.2).
 const PENDING: ReadonlySet<MessageStatus> = new Set(['to_send', 'deferred', 'failed']);
 const PENDING_LIST = [...PENDING];
-const DIGEST_KINDS: MessageKind[] = ['pass_digest', 'quiet_hours_digest'];
 const CATCH_UP = 'catch_up';
 const RESULT = 'tracked_game_result';
 
@@ -56,16 +54,17 @@ async function lockSheetMessages(tx: Transaction, sheetId: number) {
     .select({ id: messages.groupedIntoMessageId })
     .from(messages)
     .where(inArray(messages.id, ofSheet));
-  const ofDigestKind = inArray(messages.kind, DIGEST_KINDS);
+  // The catch-up covers every failed message, of this sheet or not (CL-TEL-12).
   const pendingCatchUp = and(eq(messages.kind, CATCH_UP), inArray(messages.status, PENDING_LIST));
-  const ofSheetMessage = or(
+  const candidates = or(
     inArray(messages.id, ofSheet),
-    and(ofDigestKind, inArray(messages.id, grouping)),
+    inArray(messages.id, grouping),
+    pendingCatchUp,
   );
   return tx
     .select({ id: messages.id, kind: messages.kind, status: messages.status })
     .from(messages)
-    .where(or(ofSheetMessage, pendingCatchUp))
+    .where(candidates)
     .orderBy(asc(messages.id))
     .for('update');
 }
