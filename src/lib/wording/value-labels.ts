@@ -2,11 +2,22 @@
 // (the sets that `states.ts` reads are the ones named `…Status`), by the glossary's type
 // name, with the UI label of each value in the order of its table. A value whose UI label
 // the glossary leaves out ("—", or a note in parentheses) is never shown, so it has none
-// here. A set joins this table when a screen first shows it, in the pull request of that
-// screen, as a fixed sentence joins its `sentences/` file: the table does not hold all
-// the sets of section 4.1 at once.
+// here. A set that a screen first shows joins the file of its area
+// (`<area>-value-labels.ts`), in the pull request of that screen, and `VALUE_LABELS` takes
+// each area file whole. The sets written in this file are those that came before the area
+// files, and a later task may move them. An area that has no file yet gets one in the same
+// way, with its import and its spread. The table does not hold all the sets of section 4.1
+// at once.
 import { ALERT_VALUE_LABELS } from './alert-value-labels';
+import { BACKTEST_VALUE_LABELS } from './backtest-value-labels';
+import { DETECTION_VALUE_LABELS } from './detection-value-labels';
+import { IMPORT_VALUE_LABELS } from './import-value-labels';
+import { JOURNAL_VALUE_LABELS } from './journal-value-labels';
+import { NOTIFICATION_VALUE_LABELS } from './notification-value-labels';
+import { PLAYER_VALUE_LABELS } from './player-value-labels';
 import { labelReader } from './states';
+import { TAXONOMY_VALUE_LABELS } from './taxonomy-value-labels';
+import { TRACKING_VALUE_LABELS } from './tracking-value-labels';
 
 import type { FillArgs } from './template';
 
@@ -200,8 +211,16 @@ export const VALUE_LABELS = {
     ['measured_game_change', 'Measured game changed'],
   ],
 
-  // --- Alert sheets (alert-value-labels.ts) -----------------------------------------
+  // --- Area files (<area>-value-labels.ts), in the order of their names ---------------
   ...ALERT_VALUE_LABELS,
+  ...BACKTEST_VALUE_LABELS,
+  ...DETECTION_VALUE_LABELS,
+  ...IMPORT_VALUE_LABELS,
+  ...JOURNAL_VALUE_LABELS,
+  ...NOTIFICATION_VALUE_LABELS,
+  ...PLAYER_VALUE_LABELS,
+  ...TAXONOMY_VALUE_LABELS,
+  ...TRACKING_VALUE_LABELS,
 } as const;
 
 /** A set of glossary section 4.1 that a screen shows, by its type name: `'EventTypeOrigin'`. */
