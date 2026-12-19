@@ -43,6 +43,8 @@ const OFF_SEASON: Partial<FileFacts> = {
   wasPublished: false,
 };
 const PAGE_SIZE = 20;
+// The SQL state of a refused CHECK constraint.
+const CHECK_VIOLATION = '23514';
 const NO_REFERENCE = { incidentId: null, taskRunId: null };
 const FAILED_CALL = {
   messageKey: 'service_call_failed',
@@ -167,6 +169,24 @@ describe('the journal of the failed calls of the stats source', { timeout: TIMEO
       'service_call_failed',
       'incident_opened',
     ]);
+  });
+
+  it('[TRV-41] writes the entry in the transaction of the settlement: a settlement that rolls back leaves none', async () => {
+    const { id } = await addUnit();
+    // A second outage in a row that lost its start: the check on `failing_since` refuses the wait.
+    const lostStart: Unit = {
+      ...(await unitOf(id)),
+      waitReason: 'outage',
+      attempts: 1,
+      failingSince: null,
+    };
+
+    await expect(
+      settleUnit(db, { unit: lostStart, answer: { kind: 'outage' }, file: FILE }),
+    ).rejects.toMatchObject({
+      cause: { code: CHECK_VIOLATION, constraint: 'fetch_queue_items_failing_since_check' },
+    });
+    expect(await stored()).toStrictEqual([]);
   });
 
   it('[TRV-41] [CL-TRV-10] shows the entry in the journal as the sentence of the catalog, naming the stats source', async () => {

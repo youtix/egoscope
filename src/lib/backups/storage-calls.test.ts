@@ -13,6 +13,7 @@ import { list } from '@/lib/journal';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { pruneBackups } from './prune';
 import { callStorage } from './storage-calls';
 
 import type { StorageCallAccess } from './storage-calls';
@@ -111,7 +112,7 @@ describe('a call to the backup storage', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     },
   );
 
-  it('[TRV-41] writes the entry after the quota guard recorded the call, and journals each failed call', async () => {
+  it('[TRV-41] journals each failed call, and the quota guard counts the call once', async () => {
     fake.failNext('list', UNAVAILABLE);
     await listed();
     const counted = await db
@@ -126,6 +127,23 @@ describe('a call to the backup storage', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       'service_call_failed',
       'service_call_failed',
     ]);
+  });
+
+  it('[TRV-41] journals the failed listing of a rotation before the incident that it opens', async () => {
+    fake.failNext('list', UNAVAILABLE);
+
+    const rotation = await pruneBackups(db, { ...backup });
+
+    expect(rotation).toStrictEqual({ aligned: 0, deleted: 0, inDoubt: false });
+    const entries = await stored();
+    expect(entries.map((entry) => entry.messageKey)).toStrictEqual([
+      'service_call_failed',
+      'incident_opened',
+    ]);
+    expect(entries[0]).toStrictEqual({
+      ...FAILED_CALL,
+      details: { service: 'backup_storage', errorCode: 'unavailable' },
+    });
   });
 
   it('[TRV-41] [CL-TRV-10] shows the entry in the journal as the sentence of the catalog, naming the backup storage', async () => {
@@ -194,7 +212,7 @@ describe('a call to the backup storage', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       returns: { ok: false, error: { kind: 'deferred', availableAt: null } },
     },
   ])('[TRV-41] writes no entry for $what', async ({ run, returns }) => {
-    expect(await run()).toMatchObject(returns);
+    expect(await run()).toStrictEqual(returns);
     const entries = await stored();
     expect(entries.filter((entry) => entry.messageKey === FAILED_CALL.messageKey)).toStrictEqual(
       [],
