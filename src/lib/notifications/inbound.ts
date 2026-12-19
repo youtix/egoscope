@@ -6,7 +6,7 @@
 
 import { createHmac } from 'node:crypto';
 
-import { isNull, lt, lte, or } from 'drizzle-orm';
+import { isNull, lt, lte, sql } from 'drizzle-orm';
 
 import { getDb, telegramLinks } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
@@ -54,11 +54,10 @@ const conversationOf = (type: ChatType) => (type === 'supergroup' ? 'group' : ty
 function claimOf(updateId: number): UpdateClaim {
   return async (tx, at) => {
     const handled = { lastUpdateId: updateId, lastUpdateAt: new Date(at) };
-    const fresh = or(
-      isNull(telegramLinks.lastUpdateId),
-      lt(telegramLinks.lastUpdateId, updateId),
-      lte(telegramLinks.lastUpdateAt, new Date(at - REDELIVERY_WINDOW_MS)),
-    );
+    const first = isNull(telegramLinks.lastUpdateId);
+    const later = lt(telegramLinks.lastUpdateId, updateId);
+    const newSequence = lte(telegramLinks.lastUpdateAt, new Date(at - REDELIVERY_WINDOW_MS));
+    const fresh = sql`(${first} or ${later} or ${newSequence})`;
     const claimed = await tx
       .insert(telegramLinks)
       .values({ id: LINK_ID, statusChangedAt: new Date(at), ...handled })
