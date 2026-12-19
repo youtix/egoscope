@@ -20,11 +20,13 @@ export type {
   NewExposureCountRow,
 } from './types';
 
-// prefilter.ts: prefilterNew, reprefilterForPlayer, reprefilterForVariant; its name matcher
-// sits in name-matcher.ts and its read of the searched names in prefilter-search.ts, both
-// internal to the module
-export { prefilterNew, reprefilterForPlayer, reprefilterForVariant } from './prefilter';
-export type { PrefilterCounters, Reprefiltered } from './prefilter';
+// prefilter.ts: prefilterNew, reprefilterForPlayer, reprefilterForVariant; the re-prefilter
+// sits in reprefilter.ts, split for its size, its name matcher in name-matcher.ts and its
+// read of the searched names in prefilter-search.ts, the last two internal to the module
+export { prefilterNew } from './prefilter';
+export type { PrefilterCounters } from './prefilter';
+export { reprefilterForPlayer, reprefilterForVariant } from './reprefilter';
+export type { Reprefiltered } from './reprefilter';
 // exposure.ts: exposure, purgeExpiredExposure
 export { exposure, purgeExpiredExposure } from './exposure';
 // queue.ts: processQueue (not built yet), nextDueAt, and queue, moved from queries.ts;

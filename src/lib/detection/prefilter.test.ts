@@ -26,15 +26,16 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
-import { prefilterNew, reprefilterForPlayer, reprefilterForVariant } from './prefilter';
+import { prefilterNew } from './prefilter';
+import { reprefilterForPlayer } from './reprefilter';
 
 import type * as PrefilterModule from './prefilter';
-import type { Database, Transaction } from '@/lib/db';
+import type * as ReprefilterModule from './reprefilter';
+import type { Database } from '@/lib/db';
 import type { OverridableKey, ParamChange } from '@/lib/params';
 import type * as WakePlanModule from '@/lib/wake-plan';
 
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 // 9 December 2026 at 03:00 UTC: still 8 December in New York, the owner's zone.
 const NOW = toEpochMs(Date.UTC(2026, 11, 9, 3));
 const ZONE = 'America/New_York';
@@ -50,11 +51,6 @@ const OTHER_CASTELL = leaguePlayerId('p03');
 const PAUSED = leaguePlayerId('p05');
 const WITHDRAWN = leaguePlayerId('p06');
 const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
-const CLOSED = {
-  ...CLASSIFIED,
-  status: 'closed',
-  notRelevantReason: 'no_followed_player',
-} as const;
 const SEASON = { season: '2025-26', statsSource: 'sportsdataverse_espn' } as const;
 const PLAN = {
   computedAt: NOW,
@@ -76,29 +72,12 @@ const queuedPart = (playerId: string, queueEntryKind: string) => ({
   cycleAttempts: 0,
 });
 const firstClassification = (playerId: string) => queuedPart(playerId, 'first_classification');
-const VARGA_RECLASSIFIED = queuedPart(VARGA, 'automatic_reclassification');
 
 /** The prefilter counters of the source, yesterday then today. */
 const keptOn = (yesterday: number, today: number) => [
   { day: YESTERDAY, kept: yesterday },
   { day: TODAY, kept: today },
 ];
-
-/** `tx` as it is, with the name of each method called on it noted in `calls`, in order. */
-function recordingCalls(tx: Transaction, calls: string[]): Transaction {
-  return new Proxy(tx, {
-    get(target, property) {
-      const member: unknown = Reflect.get(target, property, target);
-      if (typeof member !== 'function') {
-        return member;
-      }
-      return (...args: readonly unknown[]) => {
-        calls.push(String(property));
-        return Reflect.apply(member, target, args) as unknown;
-      };
-    },
-  });
-}
 
 describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -286,6 +265,22 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(requests).toStrictEqual([]);
   });
 
+  it('[DET-57] [CL-DET-14] counts an article that the prefilter reads the day after its first collection on its first-collection day in the owner’s zone', async () => {
+    // First collected on 7 December at 16:00 in New York, prefiltered on 8 December.
+    const late = await article('Ansel Varga scores 30', {
+      retainedPublishedAt: ago(30 * HOUR_MS),
+      firstCollectedAt: ago(30 * HOUR_MS),
+    });
+
+    await prefilterNew(db);
+
+    await expect(partsOf(late)).resolves.toStrictEqual([firstClassification(VARGA)]);
+    await expect(counts()).resolves.toStrictEqual({
+      exposure: [{ playerId: VARGA, day: YESTERDAY, articles: 1 }],
+      kept: keptOn(1, 0),
+    });
+  });
+
   it('[CL-DET-01] gives the refusal of an article’s state as a value, the articles before it staying prefiltered', async () => {
     const first = await article('Ansel Varga scores', {
       retainedPublishedAt: ago(2 * HOUR_MS),
@@ -376,128 +371,16 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       [{ playerId: CASTELL }],
     ]);
   });
-
-  it('[DET-07] takes the prefilter’s lock before a re-prefilter reads any article or name, so that it re-reads the articles of a prefilter that holds the lock', async () => {
-    await leftYesterday('Ansel Varga shines again');
-    const calls: string[] = [];
-
-    const queued = await db.transaction(async (tx) =>
-      reprefilterForPlayer(recordingCalls(tx, calls), VARGA),
-    );
-
-    // The lock is the one raw statement before the reads: no module that it reads runs one.
-    expect(queued).toStrictEqual({ ok: true, value: { articlesQueued: 1 } });
-    expect([calls[0], calls.includes('select')]).toStrictEqual(['execute', true]);
-  });
-
-  it('[DET-07] [CA-DET-05] [CL-DET-14] re-prefilters for a new variant only the articles that cite it, queuing them for the player and stopping their clock', async () => {
-    // Cited in its excerpt alone, which a re-prefilter reads too (DET-03).
-    const nickname = await leftYesterday('A night to remember', { excerpt: 'Ash shines again.' });
-    const fullName = await leftYesterday('Ansel Varga shines again');
-    await variant(VARGA, 'Ash');
-
-    const reprefiltered = await db.transaction(async (tx) =>
-      reprefilterForVariant(tx, VARGA, 'Ash'),
-    );
-
-    expect(reprefiltered).toStrictEqual({ ok: true, value: { articlesQueued: 1 } });
-    expect([await partsOf(nickname), await partsOf(fullName)]).toStrictEqual([
-      [VARGA_RECLASSIFIED],
-      [],
-    ]);
-    await expect(stateOf(nickname)).resolves.toStrictEqual({
-      status: 'awaiting_classification',
-      reasons: [],
-      clock: null,
-    });
-    await expect(counts()).resolves.toStrictEqual({
-      exposure: [{ playerId: VARGA, day: YESTERDAY, articles: 1 }],
-      kept: keptOn(1, 0),
-    });
-  });
-
-  it('[DET-07] re-reads only kept articles already prefiltered whose retained instant is within collection.maxArticleAgeDays, and none he has a live part of', async () => {
-    await save({ key: 'collection.maxArticleAgeDays', value: 3, expectedVersion: 0 });
-    const oldest = ago(3 * DAY_MS);
-    // First collected on the owner's day, which is not yet that day in UTC: its count's day.
-    const atLimit = await leftYesterday('Ansel Varga at the limit', {
-      retainedPublishedAt: oldest,
-      firstCollectedAt: ago(2 * HOUR_MS),
-    });
-    const tooOld = await leftYesterday('Ansel Varga too old', {
-      retainedPublishedAt: new Date(oldest.getTime() - 1),
-    });
-    const toAnalyze = await article('Ansel Varga, still to analyze');
-    const classified = await leftYesterday('Ansel Varga, classified');
-    await insertArticlePart(db, { articleId: classified, playerId: VARGA, overrides: CLASSIFIED });
-
-    await expect(forPlayer(VARGA)).resolves.toStrictEqual({
-      ok: true,
-      value: { articlesQueued: 1 },
-    });
-    expect([
-      await partsOf(atLimit),
-      await partsOf(tooOld),
-      await partsOf(toAnalyze),
-      await partsOf(classified),
-    ]).toMatchObject([[VARGA_RECLASSIFIED], [], [], [{ status: 'classified' }]]);
-    await expect(counts()).resolves.toMatchObject({
-      exposure: [{ playerId: VARGA, day: TODAY, articles: 1 }],
-    });
-  });
-
-  it('[DET-07] [DET-57] [CL-DET-14] [CL-DET-23] reopens a reactivated player’s closed part with no new count, and counts an article kept for another player in his exposure only', async () => {
-    const closed = await leftYesterday('Ansel Varga, before his pause');
-    await insertArticlePart(db, {
-      articleId: closed,
-      playerId: VARGA,
-      overrides: { ...CLOSED, cycleAttempts: 1, recognizedAt: ago(30 * HOUR_MS) },
-    });
-    await insertArticlePart(db, { articleId: closed, playerId: CASTELL, overrides: CLOSED });
-    // Kept by no prefilter: the owner gave it to another player.
-    const rescued = await leftYesterday('Ansel Varga, rescued for another player');
-    await insertArticlePart(db, {
-      articleId: rescued,
-      playerId: ASHGROVE,
-      overrides: { ...CLASSIFIED, recognizedBy: 'owner' },
-    });
-    const keptForOther = await leftYesterday('Ansel Varga and Dario Castell');
-    await insertArticlePart(db, {
-      articleId: keptForOther,
-      playerId: CASTELL,
-      overrides: CLASSIFIED,
-    });
-    const counted = await article('Ansel Varga, prefiltered today');
-    await prefilterNew(db);
-
-    await expect(forPlayer(VARGA)).resolves.toStrictEqual({
-      ok: true,
-      value: { articlesQueued: 3 },
-    });
-    expect([
-      await partsOf(closed),
-      await partsOf(keptForOther),
-      await partsOf(counted),
-    ]).toMatchObject([
-      [VARGA_RECLASSIFIED, { playerId: CASTELL, status: 'closed' }],
-      [VARGA_RECLASSIFIED, { playerId: CASTELL, status: 'classified' }],
-      [firstClassification(VARGA)],
-    ]);
-    await expect(stateOf(closed)).resolves.toMatchObject({ status: 'awaiting_classification' });
-    await expect(counts()).resolves.toStrictEqual({
-      exposure: [
-        { playerId: VARGA, day: YESTERDAY, articles: 2 },
-        { playerId: VARGA, day: TODAY, articles: 1 },
-      ],
-      kept: keptOn(1, 1),
-    });
-  });
 });
 
 describe('the wake of the queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let pressSourceId: number;
-  let loaded: Readonly<{ prefilter: typeof PrefilterModule; wakePlan: typeof WakePlanModule }>;
+  let loaded: Readonly<{
+    prefilter: typeof PrefilterModule;
+    reprefilter: typeof ReprefilterModule;
+    wakePlan: typeof WakePlanModule;
+  }>;
 
   const entries = async () => {
     const reading = await loaded.wakePlan.readPlan(NOW);
@@ -506,7 +389,7 @@ describe('the wake of the queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   /** Re-prefilters for the first player, which queues the kept article that cites him. */
   const queueOne = async () =>
-    db.transaction(async (tx) => loaded.prefilter.reprefilterForPlayer(tx, VARGA));
+    db.transaction(async (tx) => loaded.reprefilter.reprefilterForPlayer(tx, VARGA));
 
   beforeEach(async () => {
     vi.stubGlobal(RUNTIME_CACHE_FAKE, undefined);
@@ -516,6 +399,7 @@ describe('the wake of the queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_prefilter');
     loaded = {
       prefilter: await import('./prefilter'),
+      reprefilter: await import('./reprefilter'),
       wakePlan: await import('@/lib/wake-plan'),
     };
     const database = await createTestDatabase();
@@ -540,7 +424,7 @@ describe('the wake of the queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const woken = await entries();
     await loaded.wakePlan.writePlan(PLAN);
     const none = await db.transaction(async (tx) =>
-      loaded.prefilter.reprefilterForVariant(tx, VARGA, 'Varga Ansel'),
+      loaded.reprefilter.reprefilterForVariant(tx, VARGA, 'Varga Ansel'),
     );
 
     expect([queued, none]).toStrictEqual([{ ok: true, value: { articlesQueued: 1 } }, QUEUED_NONE]);
@@ -558,6 +442,32 @@ describe('the wake of the queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await loaded.prefilter.prefilterNew(db);
 
     expect(untouched).toStrictEqual(PLAN.entries);
+    await expect(entries()).resolves.toStrictEqual([
+      ...PLAN.entries,
+      { task: 'classification-resume', dueAt: NOW },
+    ]);
+  });
+
+  it('[DET-06] [DET-10] [CL-DET-01] pulls the wake plan for the parts that a run queued before an article’s state refused it', async () => {
+    await insertArticle(db, {
+      pressSourceId,
+      overrides: {
+        title: 'Ansel Varga again',
+        retainedPublishedAt: new Date(NOW - HOUR_MS),
+        firstCollectedAt: new Date(NOW - HOUR_MS),
+      },
+    });
+    // A part left classified with neither a reason nor a fact: a state with no reason to show.
+    const { id: broken } = await insertArticle(db, {
+      pressSourceId,
+      overrides: { title: 'Nothing to report' },
+    });
+    await insertArticlePart(db, { articleId: broken, playerId: VARGA, overrides: CLASSIFIED });
+
+    await expect(loaded.prefilter.prefilterNew(db)).resolves.toStrictEqual({
+      ok: false,
+      error: 'reason_missing',
+    });
     await expect(entries()).resolves.toStrictEqual([
       ...PLAN.entries,
       { task: 'classification-resume', dueAt: NOW },

@@ -8,6 +8,7 @@ import type { SearchedName, SearchedPlayer } from './name-matcher';
 // Invented players: A and B share the first name "Dario", which each may mark ambiguous.
 const A = 'player-a';
 const B = 'player-b';
+const C = 'player-c';
 const plain = (text: string): SearchedName => ({ text, isAmbiguous: false });
 const ambiguous = (text: string): SearchedName => ({ text, isAmbiguous: true });
 const player = (
@@ -42,7 +43,12 @@ const SHARED_AMBIGUOUS_FOR_A = [
   player(B, [plain('Dario')], 'Otters'),
 ];
 const SHARED_AMBIGUOUS = [player(A, [ambiguous('Dario')]), player(B, [ambiguous('Dario')])];
-const IN_ORDER = [player(A, [plain('Dario')]), player(B, [plain('Ansel')])];
+// A and C share "Dario", which B, searched between them, does not hold.
+const IN_ORDER = [
+  player(A, [plain('Dario')]),
+  player(B, [plain('Ansel')]),
+  player(C, [plain('Dario')]),
+];
 
 /** The players among `players` recognized in each title, an article holding no excerpt. */
 const inTitles = (titles: readonly string[], players: readonly SearchedPlayer[]) =>
@@ -293,8 +299,8 @@ describe('matchNames', () => {
     ];
 
     expect(found).toStrictEqual([
-      [A, B],
-      [B, A],
+      [A, B, C],
+      [C, B, A],
     ]);
   });
 });
