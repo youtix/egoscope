@@ -95,18 +95,27 @@ async function world(): Promise<Database> {
   return db;
 }
 
-/** The context of a run of the task `recalculation`, whose budget ends at `endsAt`. */
+/**
+ * The context of the running run of the task `recalculation`, which the first call records
+ * (a task has one running run at a time), whose budget ends at `endsAt`.
+ */
 async function contextOf(db: Database, endsAt: EpochMs): Promise<TaskContext> {
-  const [run] = await db
-    .insert(taskRuns)
-    .values({
-      taskKey: 'recalculation',
-      trigger: 'scheduled',
-      dueAt: new Date(T),
-      startedAt: new Date(T),
-      passId: PASS,
-    })
-    .returning({ id: taskRuns.id });
+  const [running] = await db
+    .select({ id: taskRuns.id })
+    .from(taskRuns)
+    .where(eq(taskRuns.taskKey, 'recalculation'));
+  const [run] = running
+    ? [running]
+    : await db
+        .insert(taskRuns)
+        .values({
+          taskKey: 'recalculation',
+          trigger: 'scheduled',
+          dueAt: new Date(T),
+          startedAt: new Date(T),
+          passId: PASS,
+        })
+        .returning({ id: taskRuns.id });
   return {
     db,
     now: T,
