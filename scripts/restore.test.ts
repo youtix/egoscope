@@ -63,7 +63,7 @@ type Outcome = Readonly<{ status: number | null; lines: readonly string[] }>;
 function run(args: readonly string[], variables: Readonly<Record<string, string>> = {}): Outcome {
   const result = spawnSync(
     'bun',
-    ['--no-env-file', '--conditions=react-server', 'scripts/restore.ts', ...args],
+    ['--no-env-file', '--tsconfig-override=tsconfig.commands.json', 'scripts/restore.ts', ...args],
     { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ...variables } },
   );
   return { status: result.status, lines: `${result.stdout}${result.stderr}`.split('\n') };
@@ -122,7 +122,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(status).toBe(1);
     expect(lines).toContain(
-      'Usage: bun --no-env-file --conditions=react-server scripts/restore.ts <file> | --backup <name>',
+      'Usage: bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file> | --backup <name>',
     );
   });
 

@@ -34,7 +34,7 @@ import { zip } from './zip';
 import type { BackupKind } from './archive';
 import type { LedgerReapplied, RestoreSteps } from './restore';
 import type { Database } from '@/lib/db';
-import type { EpochMs } from '@/lib/time';
+import type { EpochMs, FixedClock } from '@/lib/time';
 
 // Tuesday 1 December 2026, 09:00 UTC, the restore's instant; the archive, a day older.
 const NOW = toEpochMs(Date.UTC(2026, 11, 1, 9));
@@ -447,11 +447,16 @@ describe('restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 });
 
 describe('restoreSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  // A second restore, a day later, and the start of the fingerprint horizon then.
+  const SECOND_AT = toEpochMs(NOW + DAY);
+  const SECOND_HORIZON = toEpochMs(SECOND_AT - HORIZON_DAYS * DAY);
+  let clock: FixedClock;
   let source: Database;
   let target: Database;
 
   beforeEach(async () => {
-    onTestFinished(installFakeClock(fixedClock(NOW)));
+    clock = fixedClock(NOW);
+    onTestFinished(installFakeClock(clock));
     const made = await createTestDatabase();
     onTestFinished(made.close);
     const restored = await createTestDatabase();
@@ -466,19 +471,19 @@ describe('restoreSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it.each([
-    ['older than the fingerprint horizon', HORIZON_START - 1, true],
-    ['made as the horizon starts', HORIZON_START, false],
+    ['older than the fingerprint horizon', SECOND_HORIZON - 1, true],
+    ['made as the horizon starts', SECOND_HORIZON, false],
   ])('[TRV-53] [CL-TRV-06] gives the last restore, of a backup %s', async (_when, at, older) => {
     await restore(target, await packed(source, 'manual', toEpochMs(NOW - 2 * DAY)), steps());
-    installFakeClock(fixedClock(toEpochMs(NOW + DAY)));
+    clock.advance(DAY);
     await restore(target, await packed(source, 'weekly', toEpochMs(at)), steps());
 
     await expect(restoreSummary(target)).resolves.toMatchObject({
-      restoredAt: NOW + DAY,
+      restoredAt: SECOND_AT,
       backupCreatedAt: at,
       sourceKind: 'backup',
       olderThanHorizon: older,
-      horizonStart: NOW + DAY - HORIZON_DAYS * DAY,
+      horizonStart: SECOND_HORIZON,
     });
   });
 });

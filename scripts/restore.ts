@@ -2,8 +2,10 @@
  * The restore command (TRV-53, CA-TRV-16, CL-TRV-05, CL-TRV-06, operations.md §2.5), which a
  * developer runs by hand (ADR 0014), never the application:
  *
- *   bun --no-env-file --conditions=react-server scripts/restore.ts <file>
- *   bun --no-env-file --conditions=react-server scripts/restore.ts --backup <name>
+ *   bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file>
+ *   bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts --backup <name>
+ *
+ * (tsconfig.commands.json says why it resolves modules as the unit tests do.)
  *
  * It restores a full export, or a backup that is a local file or that it downloads from the
  * backup storage by name, into the database of DATABASE_URL_UNPOOLED: the current database,
@@ -53,7 +55,7 @@ import type { Secret } from '@/lib/env';
 import type { Result } from '@/lib/result';
 
 const USAGE =
-  'Usage: bun --no-env-file --conditions=react-server scripts/restore.ts <file> | --backup <name>';
+  'Usage: bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file> | --backup <name>';
 // How long the download of a backup may take.
 const DOWNLOAD_MS = 600_000;
 
