@@ -69,10 +69,10 @@ async function hasResearchType(db: Database): Promise<boolean> {
 }
 
 /**
- * A request to do whose prompt was copied, an imported request, and a request to do whose
- * prompt is not copied yet, each with its identifier (IHM-53): the first two are the ways
- * in which the owner went through the request step, the third is the request that waits for
- * its prompt to be copied.
+ * A request to do whose prompt was copied, an imported request, and any request to do, each
+ * with its identifier (IHM-53): the first two are the ways in which the owner went through
+ * the request step; when neither exists, the third is a request to do whose prompt waits to
+ * be copied.
  */
 async function requestsOfGuide(db: Database) {
   const [copied] = await db
@@ -85,12 +85,12 @@ async function requestsOfGuide(db: Database) {
     .from(backtestRequests)
     .where(eq(backtestRequests.status, 'imported'))
     .limit(1);
-  const [uncopied] = await db
+  const [toDo] = await db
     .select({ id: backtestRequests.id })
     .from(backtestRequests)
-    .where(and(eq(backtestRequests.status, 'to_do'), isNull(backtestRequests.lastCopiedAt)))
+    .where(eq(backtestRequests.status, 'to_do'))
     .limit(1);
-  return { copied, imported, uncopied };
+  return { copied, imported, toDo };
 }
 
 /** The screen of the first profile of a player who is not withdrawn, if any profile exists. */
@@ -173,7 +173,7 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
     firstProfile(db),
     getUiSetting(db, 'firstProfileViewedAt'),
   ]);
-  const { copied, imported, uncopied } = requests;
+  const { copied, imported, toDo } = requests;
   const requestId = copied?.id ?? imported?.id;
   return [
     {
@@ -198,13 +198,13 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
       key: 'request-backtest',
       label: sentence('interface.guideRequestBacktest'),
       done: requestId !== undefined,
-      access: requestAccess(hasType, playerId, requestId === undefined ? uncopied?.id : undefined),
+      access: requestAccess(hasType, playerId, requestId === undefined ? toDo?.id : undefined),
     },
     {
       key: 'save-result',
       label: sentence('interface.guideSaveResult'),
       done: imported !== undefined,
-      access: saveResultAccess(requestId, uncopied !== undefined),
+      access: saveResultAccess(requestId, toDo !== undefined),
     },
     {
       key: 'view-profile',
