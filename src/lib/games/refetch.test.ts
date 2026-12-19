@@ -1,0 +1,261 @@
+import { and, asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import {
+  boxScores,
+  createTestDatabase,
+  fetchQueueItems,
+  games,
+  statCorrections,
+  taskRuns,
+} from '@/lib/db';
+import { err, ok } from '@/lib/result';
+import { createFakeStatsSource } from '@/lib/stats-source';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertPlayer,
+  insertUnmappedPlayer,
+  leaguePlayerId,
+} from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import type { FetchQueueHooks } from './types';
+import type { Database } from '@/lib/db';
+import type { FakeStatsSource, SeasonRequest, StatsSource } from '@/lib/stats-source';
+
+const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+// The budget of a run on a clock that moves a second at each reading: 600 readings.
+const TICKING_RUN_MS = 10 * MINUTE;
+const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
+// The run of the statistics fetch that reads the queue, started when it was due.
+const RUNNING = {
+  trigger: 'scheduled',
+  dueAt: new Date(NOW),
+  startedAt: new Date(NOW),
+  passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
+} as const;
+const P01 = leaguePlayerId('p01');
+const P08 = leaguePlayerId('p08');
+// An identifier that no stored game has.
+const GONE_GAME = 999_999;
+/** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
+async function accepted() {
+  await Promise.resolve();
+  return ok(undefined);
+}
+const QUIET: FetchQueueHooks = {
+  onCasesChanged: async () => accepted(),
+  onTeamHistoryChanged: async () => accepted(),
+  onHistoryStored: async () => accepted(),
+};
+
+/** The two units of a manual refetch of `season` at level 5: its games, then its box scores. */
+const refetched = (season: string) =>
+  (['season_games', 'season_box_scores'] as const).map((kind) => ({
+    kind,
+    season,
+    gameId: null,
+    isManualRefetch: true,
+    priority: 5,
+  }));
+
+/** One season read that the source was asked: its operation, season and the version it was sent. */
+type Call = Readonly<{ operation: string; season: string; knownVersion: string | null }>;
+
+/** The source, the season reads of games and box scores it is asked recorded in `calls`. */
+function recorded(fake: StatsSource, calls: Call[]): StatsSource {
+  const note = (operation: string, { season, knownVersion }: SeasonRequest): void => {
+    calls.push({ operation, season, knownVersion });
+  };
+  return {
+    ...fake,
+    getSeasonGames: async (ctx, request) => {
+      note('games', request);
+      return fake.getSeasonGames(ctx, request);
+    },
+    getSeasonBoxScores: async (ctx, request) => {
+      note('box_scores', request);
+      return fake.getSeasonBoxScores(ctx, request);
+    },
+  };
+}
+
+/** The refetch, the history requests and the fetch queue of a server configured by `variables`. */
+async function load(variables: Readonly<Record<string, string>> = {}) {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache,stats-source');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_refetch');
+  for (const [name, value] of Object.entries(variables)) {
+    vi.stubEnv(name, value);
+  }
+  return {
+    refetch: await import('./refetch'),
+    history: await import('./history'),
+    queue: await import('./fetch-queue'),
+  };
+}
+
+describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let clock: ReturnType<typeof fixedClock>;
+  let fake: FakeStatsSource;
+  let calls: Call[];
+  let loaded: Awaited<ReturnType<typeof load>>;
+  let taskRunId: number;
+
+  beforeEach(async () => {
+    vi.stubGlobal(PROCESS_FAKE, undefined);
+    clock = fixedClock(NOW);
+    onTestFinished(installFakeClock(clock));
+    loaded = await load();
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+    fake = createFakeStatsSource();
+    calls = [];
+    const runs = await db
+      .insert(taskRuns)
+      .values({ taskKey: 'statistics-fetch', ...RUNNING })
+      .returning({ id: taskRuns.id });
+    taskRunId = runs[0]?.id ?? 0;
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** Drains the queue on a clock that moves a second at each reading, so that a run that spins ends. */
+  const run = async () => {
+    const restore = installFakeClock({
+      now: () => {
+        clock.advance(SECOND);
+        return clock.now();
+      },
+    });
+    const ctx = {
+      db,
+      source: recorded(fake, calls),
+      deadline: toEpochMs(clock.now() + TICKING_RUN_MS),
+      signal: new AbortController().signal,
+      taskRunId,
+    };
+    const outcome = await loaded.queue.processFetchQueue(ctx, QUIET);
+    restore();
+    return outcome;
+  };
+  /** The installation read, queued and read: every covered season's games, teams and directory. */
+  const install = async () => {
+    await loaded.history.requestInstallationRead(db);
+    await run();
+  };
+  const units = async () =>
+    db
+      .select({
+        kind: fetchQueueItems.kind,
+        season: fetchQueueItems.season,
+        gameId: fetchQueueItems.gameId,
+        isManualRefetch: fetchQueueItems.isManualRefetch,
+        priority: fetchQueueItems.priority,
+      })
+      .from(fetchQueueItems)
+      .orderBy(asc(fetchQueueItems.id));
+  it('[STA-44] queues a manual refetch of one game’s box scores at the level of its need, and refuses a game that is gone', async () => {
+    await install();
+    const [game] = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(eq(games.season, '2025-26'))
+      .limit(1);
+    const gameId = game?.id ?? 0;
+
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'game', gameId, priority: 3 }),
+    ).resolves.toStrictEqual(ok(clock.now()));
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'game', gameId: GONE_GAME, priority: 3 }),
+    ).resolves.toStrictEqual(err({ kind: 'game_not_found' }));
+    await expect(units()).resolves.toStrictEqual([
+      {
+        kind: 'season_box_scores',
+        season: '2025-26',
+        gameId,
+        isManualRefetch: true,
+        priority: 3,
+      },
+    ]);
+  });
+
+  it('[STA-44] [STA-34] [CL-TRV-14] reads a stored season again whole, sending no stored version, every difference traced as a manual refetch', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p01' });
+    await loaded.history.requestHistory(db, { playerId: P01, pendingCaseDays: [] });
+    await run();
+    const [line] = await db
+      .select({ gameId: boxScores.gameId, ref: games.sourceGameRef, assists: boxScores.assists })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(and(eq(boxScores.playerId, P01), eq(games.season, '2024-25')))
+      .orderBy(asc(games.id))
+      .limit(1);
+    const assists = line?.assists ?? 0;
+    fake.correctBoxScore({
+      game: line?.ref ?? '',
+      player: 'p01',
+      counts: { assists: assists + 1 },
+    });
+    calls.length = 0;
+
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'season', season: '2024-25', priority: 5 }),
+    ).resolves.toStrictEqual(ok(clock.now()));
+    await expect(units()).resolves.toStrictEqual(refetched('2024-25'));
+    await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
+    expect(calls).toStrictEqual([
+      { operation: 'games', season: '2024-25', knownVersion: null },
+      { operation: 'box_scores', season: '2024-25', knownVersion: null },
+    ]);
+    await expect(
+      db
+        .select({
+          gameId: statCorrections.gameId,
+          element: statCorrections.element,
+          oldValue: statCorrections.oldValue,
+          newValue: statCorrections.newValue,
+          origin: statCorrections.origin,
+        })
+        .from(statCorrections),
+    ).resolves.toStrictEqual([
+      {
+        gameId: line?.gameId,
+        element: 'assists',
+        oldValue: assists,
+        newValue: assists + 1,
+        origin: 'manual_refetch',
+      },
+    ]);
+  });
+
+  it('[STA-44] refetches every season of a player’s history, stored or not, and none for a player whose mapping is not established', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p08' });
+    const unmapped = await insertUnmappedPlayer(db, { displayName: 'Orrin Tamsby' });
+
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'history', playerId: P08, priority: 5 }),
+    ).resolves.toStrictEqual(ok(clock.now()));
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'history', playerId: unmapped.id, priority: 5 }),
+    ).resolves.toStrictEqual(ok(null));
+    await expect(units()).resolves.toStrictEqual([
+      ...refetched('2026-27'),
+      ...refetched('2025-26'),
+    ]);
+  });
+
+  it('answers that the statistics source is not configured for a history, queueing nothing', async () => {
+    const broken = await load({ LOG_LEVEL: 'INFO' });
+
+    await expect(
+      broken.refetch.requestRefetch(db, { kind: 'history', playerId: P01, priority: 5 }),
+    ).resolves.toStrictEqual({ ok: false, error: { kind: 'not_configured' } });
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+});

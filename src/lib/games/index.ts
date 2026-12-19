@@ -95,6 +95,14 @@ export type { FetchQueueContext } from './fetch-lease';
 // daily-update.ts: planDailyUpdate, publicationProbe, dailyUpdateState, lastUpdateAt
 
 // history.ts: requestHistory, seasonsComplete
+export { requestHistory, requestInstallationRead, seasonsComplete } from './history';
+export type { HistoryRequest, RequestedSeason, SeasonCounts, SourceNotConfigured } from './history';
+//   refetch.ts, split from fetch-queue.ts: requestRefetch
+export { requestRefetch } from './refetch';
+export type { RefetchNeed, RefetchRefusal, RefetchScope } from './refetch';
+//   fetch-progress.ts, split from fetch-queue.ts: fetchProgress
+export { fetchProgress } from './fetch-progress';
+export type { FetchProgress } from './fetch-progress';
 
 // outage.ts: no export planned (the retries and the incident of the fetch queue)
 
