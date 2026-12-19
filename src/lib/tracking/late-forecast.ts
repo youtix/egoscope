@@ -14,8 +14,9 @@ import { getType } from '@/lib/taxonomy';
 import { required } from './stored-values';
 
 import type { NewTrackedCaseRow } from './types';
+import type { RecordedHistory } from './version-change';
 import type { Transaction } from '@/lib/db';
-import type { Forecast, ForecastHistory } from '@/lib/stats-engine';
+import type { Forecast } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** A player and an event type, whose historical data a forecast reads. */
@@ -23,7 +24,7 @@ type Pair = Readonly<{ playerId: string; eventTypeId: string }>;
 
 /** What one run reads once: the historical-only history of a pair, and whether a type is researched. */
 export type RunReads = Readonly<{
-  historyOf: (pair: Pair) => Promise<ForecastHistory>;
+  historyOf: (pair: Pair) => Promise<RecordedHistory>;
   isResearched: (eventTypeId: string) => Promise<boolean>;
 }>;
 

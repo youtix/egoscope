@@ -7,7 +7,6 @@ import {
   forecastVersions,
   games,
   profileValueVersions,
-  taskRuns,
   trackedCases,
 } from '@/lib/db';
 import {
@@ -37,13 +36,12 @@ import type { CaseStatusReason } from '@/lib/sensitivity';
 import type { FixedClock } from '@/lib/time';
 
 const P01 = leaguePlayerId('p01');
+const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 // His game of 10 November, at 19:30 in New York, and his case, detected two days before.
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 11, 0, 30));
 const CREATED = toEpochMs(TIP_OFF - 2 * DAY_MS);
-// The pass of the game-tracking runs that the tests record.
-const RUN_PASS_ID = '00000000-0000-4000-8000-000000000774';
 // The case threshold of the pair's calculations (SEN-31).
 const THRESHOLD = 6;
 // Values of a historical-only profile or trend, as a recalculation writes them.
@@ -153,19 +151,33 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
     }
     return { caseId: written.case.id, trackedCaseId: tracked.id };
   };
-  /** A version of the pair's historical-only profile, or of the type's trend, effective at `at`. */
+  /**
+   * A version of the pair's historical-only profile, or of the type's trend, effective at `at`,
+   * written by a job at that instant, or at `jobAt` for the one version of a replacement, which
+   * first removes every other version of the list.
+   */
   const addValues = async (
     subject: 'pair' | 'trend',
     values: typeof INCONCLUSIVE | typeof POSSIBLE | typeof PROBABLE_DECREASE,
-    at: number,
-  ) =>
-    db.insert(profileValueVersions).values({
+    at: number | Readonly<{ at: number; jobAt: number }>,
+  ) => {
+    const [owner, ownerId] =
+      subject === 'pair'
+        ? [profileValueVersions.sensitivityProfileId, profileId]
+        : [profileValueVersions.generalTrendId, trendId];
+    const { at: effectiveAt, jobAt } = typeof at === 'number' ? { at, jobAt: at } : at;
+    if (typeof at !== 'number') {
+      await db.delete(profileValueVersions).where(eq(owner, ownerId));
+    }
+    await db.insert(profileValueVersions).values({
       ...(subject === 'pair'
         ? { sensitivityProfileId: profileId, validCaseThreshold: THRESHOLD }
         : { generalTrendId: trendId }),
       ...values,
-      effectiveAt: new Date(at),
+      effectiveAt: new Date(effectiveAt),
+      recordedAt: new Date(jobAt),
     });
+  };
   /** The state file 08 gives his case, `MEASURED` by default, at his game of 10 November. */
   const caseNow = async (caseId: number, state: Partial<typeof cases.$inferInsert> = MEASURED) =>
     db
@@ -189,20 +201,6 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       return [effectiveAt, forecast === null ? 'none' : Object.values(forecast).join(' ')];
     });
   };
-  /** A run of `taskKey`, game-tracking by default, that started at `at` and ended with `result`. */
-  const recordRun = async (
-    at: number,
-    { taskKey = 'game-tracking', result = 'succeeded' }: Partial<typeof taskRuns.$inferInsert> = {},
-  ) =>
-    db.insert(taskRuns).values({
-      taskKey,
-      trigger: 'scheduled',
-      dueAt: new Date(at),
-      passId: RUN_PASS_ID,
-      startedAt: new Date(at),
-      finishedAt: new Date(at + 60_000),
-      result,
-    });
   /** The stored forecast of a tracked case. */
   const freezeOf = async (trackedCaseId: number) => {
     const [row] = await db.select().from(trackedCases).where(eq(trackedCases.id, trackedCaseId));
@@ -272,10 +270,10 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       const { trackedCaseId } = await trackedCaseAt(CREATED);
       await addValues('pair', POSSIBLE, CREATED + HOUR_MS);
       await runAt(CREATED + 2 * HOUR_MS);
-      await db
-        .delete(profileValueVersions)
-        .where(eq(profileValueVersions.sensitivityProfileId, profileId));
-      await addValues('pair', PROBABLE_DECREASE, CREATED - DAY_MS);
+      await addValues('pair', PROBABLE_DECREASE, {
+        at: CREATED - DAY_MS,
+        jobAt: CREATED + 2 * HOUR_MS + 30 * MINUTE_MS,
+      });
 
       await expect(runAt(CREATED + 3 * HOUR_MS)).resolves.toStrictEqual({
         ...NO_REFRESH,
@@ -288,57 +286,61 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       ]);
     });
 
-    it('[CL-SEN-18] [CL-SUI-03] keeps the versions of a case whose expected game has started and adds one at the job’s instant when a replacement changes its forecast', async () => {
+    it('[CL-SEN-18] [SUI-09] freezes no value that a replacement computed after the start, whatever the runs before it', async () => {
+      await addValues('trend', INCONCLUSIVE, CREATED - DAY_MS);
       const { caseId, trackedCaseId } = await trackedCaseAt(CREATED);
-      await addValues('pair', POSSIBLE, CREATED + HOUR_MS);
-      await runAt(CREATED + 2 * HOUR_MS);
+      await runAt(CREATED + HOUR_MS);
       await caseNow(caseId, PENDING);
-      await db
-        .delete(profileValueVersions)
-        .where(eq(profileValueVersions.sensitivityProfileId, profileId));
-      await addValues('pair', PROBABLE_DECREASE, CREATED - DAY_MS);
-      const jobAt = TIP_OFF + 5 * HOUR_MS;
+      // Another tracked case of the type, created an hour before the start, dates the trend's
+      // one version from its creation; the job ran two hours after the start.
+      const jobAt = TIP_OFF + 2 * HOUR_MS;
+      await addValues('trend', POSSIBLE, { at: TIP_OFF - HOUR_MS, jobAt });
+      await caseNow(caseId);
 
-      await runAt(jobAt);
-      await expect(runAt(jobAt + HOUR_MS)).resolves.toStrictEqual(NO_REFRESH);
+      await expect(runAt(TIP_OFF + 3 * HOUR_MS)).resolves.toStrictEqual({
+        ...NO_REFRESH,
+        versionsAdded: 1,
+        frozenWithoutForecast: 1,
+      });
 
       await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([
         [CREATED, 'none'],
-        [CREATED + HOUR_MS, PROFILE_POSSIBLE],
-        [jobAt, PROFILE_PROBABLE_DECREASE],
+        [jobAt, TREND_POSSIBLE],
       ]);
+      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
+        forecastState: 'none',
+        forecastSource: 'none',
+        forecastFrozenAt: TIP_OFF,
+      });
     });
 
-    it.each([
-      ['dates at the job’s instant', {}, TIP_OFF + 3 * HOUR_MS],
-      ['without a succeeded run since, takes at its instant', { result: 'failed' }, null],
-      [
-        'without a game-tracking run since, takes at its instant',
-        { taskKey: 'recalculation' },
-        null,
-      ],
-    ] as const)(
-      '[CL-SEN-18] [SUI-09] %s a version that a replacement dated before a run after the start',
-      async (_what, run, datedAt) => {
-        await addValues('trend', INCONCLUSIVE, CREATED - DAY_MS);
-        const { caseId, trackedCaseId } = await trackedCaseAt(CREATED);
-        await runAt(CREATED + HOUR_MS);
-        await caseNow(caseId, PENDING);
-        await runAt(TIP_OFF + HOUR_MS);
-        await recordRun(TIP_OFF + HOUR_MS, run);
-        await db
-          .delete(profileValueVersions)
-          .where(eq(profileValueVersions.generalTrendId, trendId));
-        await addValues('trend', POSSIBLE, TIP_OFF - HOUR_MS);
+    it('[CL-SEN-18] [SUI-09] derives again the versions of a case whose game had not started at the replacement’s job, from a run after the start', async () => {
+      const { caseId, trackedCaseId } = await trackedCaseAt(CREATED);
+      await addValues('pair', POSSIBLE, CREATED + HOUR_MS);
+      await runAt(CREATED + 2 * HOUR_MS);
+      await addValues('pair', PROBABLE_DECREASE, {
+        at: CREATED,
+        jobAt: TIP_OFF - 2 * MINUTE_MS,
+      });
+      await caseNow(caseId);
 
-        await runAt(TIP_OFF + 3 * HOUR_MS);
+      await expect(runAt(TIP_OFF + 3 * MINUTE_MS)).resolves.toStrictEqual({
+        ...NO_REFRESH,
+        versionsAdded: 1,
+        versionsRemoved: 2,
+        frozen: 1,
+      });
 
-        await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([
-          [CREATED, 'none'],
-          [datedAt ?? TIP_OFF - HOUR_MS, TREND_POSSIBLE],
-        ]);
-      },
-    );
+      await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([
+        [CREATED, PROFILE_PROBABLE_DECREASE],
+      ]);
+      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
+        forecastState: 'frozen',
+        forecastSource: 'player_profile',
+        forecastLevel: 'probable',
+        forecastDirection: 'decrease',
+      });
+    });
 
     it('[SUI-09] reads the stored versions by instant, not in the order they were written', async () => {
       const { caseId, trackedCaseId } = await trackedCaseAt(CREATED, { withVersion: false });

@@ -27,6 +27,7 @@ const COLUMNS = [
   'profile_value_versions.verdict_direction text',
   'profile_value_versions.profile_confidence text NOT NULL',
   'profile_value_versions.valid_case_threshold smallint',
+  'profile_value_versions.recorded_at timestamp with time zone',
   'verdict_history_entries.id integer NOT NULL GENERATED ALWAYS AS IDENTITY',
   'verdict_history_entries.sensitivity_profile_id integer',
   'verdict_history_entries.general_trend_id integer',

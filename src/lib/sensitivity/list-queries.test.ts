@@ -37,6 +37,9 @@ import type { LeaguePlayer, PlayerWithEveryStatus, TrendWithHistory } from '@/li
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
+// A job after AT that writes a version dated back before its instant (CL-SEN-18).
+const REPLACED_AT = toEpochMs(AT + HOUR_MS);
 const ANY_NUMBER: unknown = expect.any(Number);
 // The instants of the world: its cases imported, then completed on 1 July 2025.
 const IMPORTED_AT = gameDayStart(toIsoDate('2025-06-03'));
@@ -249,6 +252,29 @@ describe(
       ).resolves.toStrictEqual([]);
     });
 
+    it('[CL-SEN-18] gives each version the instant of the job that wrote it, its effective instant when none was kept', async () => {
+      const { db, player } = world;
+      const subject = { playerId: leaguePlayerId('p01'), eventTypeId: MEDIA_STORM };
+      const sensitivityProfileId = player.profiles.historicalOnly.id;
+      // A version that a job at REPLACED_AT dated a minute after AT, which the other tests
+      // read before.
+      const effectiveAt = toEpochMs(AT + MINUTE_MS);
+      await db.insert(profileValueVersions).values({
+        ...PROBABLE_VERSION,
+        sensitivityProfileId,
+        effectiveAt: new Date(effectiveAt),
+        recordedAt: new Date(REPLACED_AT),
+      });
+
+      const versions = await profileValueVersionsUntil(db, subject, REPLACED_AT);
+
+      expect(versions.map(({ effectiveAt: at, recordedAt }) => [at, recordedAt])).toStrictEqual([
+        [IMPORTED_AT, IMPORTED_AT],
+        [COMPLETED_AT, COMPLETED_AT],
+        [effectiveAt, REPLACED_AT],
+      ]);
+    });
+
     it('[SUI-08] [CL-SEN-16] gives a possible or probable version with its direction and mean gap, and refuses one stored without a mean gap', async () => {
       const { db, player } = world;
       const subject = { playerId: leaguePlayerId('p01'), eventTypeId: MEDIA_STORM };
@@ -261,6 +287,7 @@ describe(
       await expect(profileValueVersionsUntil(db, subject, AT)).resolves.toContainEqual({
         id: probable?.id,
         effectiveAt: AT,
+        recordedAt: AT,
         validCount: 12,
         meanGap: 0.4,
         verdictLevel: 'probable',

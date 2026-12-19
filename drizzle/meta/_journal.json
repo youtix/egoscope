@@ -120,6 +120,13 @@
       "when": 1796828364752,
       "tag": "0016_expected_game_start_time_tbd",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797687857953,
+      "tag": "0017_value_version_recorded_at",
+      "breakpoints": true
     }
   ]
 }

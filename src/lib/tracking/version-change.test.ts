@@ -6,11 +6,37 @@ import { versionChange, versionsAfter } from './version-change';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 // The start of his game, and the creation of his case two days before.
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 11, 0, 30));
 const CREATED = toEpochMs(TIP_OFF - 2 * DAY_MS);
 // A job an hour after the start.
 const JOB_AT = toEpochMs(TIP_OFF + HOUR_MS);
+// The case threshold of the pair's calculations (SEN-31).
+const THRESHOLD = 6;
+// Values of a historical-only profile or trend, as a recalculation writes them.
+const INCONCLUSIVE = {
+  validCount: 4,
+  meanGap: 0.1,
+  verdictLevel: 'inconclusive',
+  verdictDirection: null,
+  profileConfidence: 'low',
+} as const;
+const POSSIBLE_VALUES = {
+  validCount: 6,
+  meanGap: 0.85,
+  verdictLevel: 'possible',
+  verdictDirection: 'increase',
+  profileConfidence: 'medium',
+} as const;
+const PROBABLE_VALUES = {
+  validCount: 12,
+  meanGap: -0.4,
+  verdictLevel: 'probable',
+  verdictDirection: 'decrease',
+  profileConfidence: 'high',
+} as const;
+// The forecasts that those values give, from the pair's profile or the type's trend.
 const POSSIBLE = {
   source: 'player_profile',
   level: 'possible',
@@ -19,13 +45,42 @@ const POSSIBLE = {
   caseCount: 6,
   profileConfidence: 'medium',
 } as const;
+const TREND_POSSIBLE = { ...POSSIBLE, source: 'general_trend' } as const;
+const PROBABLE = {
+  source: 'player_profile',
+  level: 'probable',
+  direction: 'decrease',
+  announcedMeanGap: -0.4,
+  caseCount: 12,
+  profileConfidence: 'high',
+} as const;
 // Version 1 without forecast at the creation, and the possible profile an hour later, as stored.
 const FIRST = { id: 1, effectiveAt: CREATED, forecast: null };
 const SECOND = { id: 2, effectiveAt: toEpochMs(CREATED + HOUR_MS), forecast: POSSIBLE };
 const STORED = [FIRST, SECOND];
 // A job before the game, and one after its start, for a case whose game starts at the tip-off.
-const BEFORE = { startAt: TIP_OFF, at: CREATED, inForce: null, seenAt: null };
-const AFTER = { startAt: TIP_OFF, at: JOB_AT, inForce: POSSIBLE, seenAt: null };
+const BEFORE = { createdAt: CREATED, startAt: TIP_OFF, at: toEpochMs(TIP_OFF - HOUR_MS) };
+const AFTER = { createdAt: CREATED, startAt: TIP_OFF, at: JOB_AT };
+
+type Values = typeof INCONCLUSIVE | typeof POSSIBLE_VALUES | typeof PROBABLE_VALUES;
+/** A value version of `values` effective at `at`, written by a job at `recordedAt`, `at` unless a replacement dated it back. */
+type Written = Readonly<{ values: Values; at: number; recordedAt?: number }>;
+
+/** The versions of a list, each with its identifier, instants and values. */
+const listOf = (written: readonly Written[]) =>
+  written.map(({ values, at, recordedAt = at }, index) => ({
+    id: index + 1,
+    effectiveAt: toEpochMs(at),
+    recordedAt: toEpochMs(recordedAt),
+    ...values,
+  }));
+/** A history of the pair's profile, at the case threshold, and of the type's trend. */
+const historyOf = (pair: readonly Written[], trend: readonly Written[] = []) => ({
+  pairVersions: listOf(pair).map((version) => ({ ...version, validCaseThreshold: THRESHOLD })),
+  trendVersions: listOf(trend),
+});
+// The history that gives the stored versions: the possible profile an hour after the creation.
+const POSSIBLE_HISTORY = historyOf([{ values: POSSIBLE_VALUES, at: CREATED + HOUR_MS }]);
 
 describe('the change of a tracked case’s forecast versions', () => {
   it.each([
@@ -36,81 +91,154 @@ describe('the change of a tracked case’s forecast versions', () => {
     ['case count', { caseCount: 7 }],
     ['confidence', { profileConfidence: 'high' }],
   ] as const)(
-    '[CL-SEN-18] [SUI-09] tells a replacement that changes only the %s of a version, before and after the start',
+    '[CL-SEN-18] [SUI-09] tells a stored version that differs from the history only by its %s',
     (_field, changed) => {
-      const forecast = { ...POSSIBLE, ...changed };
-      const replaced = { effectiveAt: toEpochMs(CREATED + HOUR_MS), forecast };
-      const derived = [FIRST, replaced];
+      const stale = { ...SECOND, forecast: { ...POSSIBLE, ...changed } };
 
-      expect(versionChange(STORED, derived, BEFORE)).toStrictEqual({
-        removed: [SECOND],
-        added: [replaced],
-      });
-      expect(versionChange(STORED, derived, { ...AFTER, inForce: forecast })).toStrictEqual({
-        removed: [],
-        added: [{ effectiveAt: JOB_AT, forecast }],
+      expect(versionChange([FIRST, stale], POSSIBLE_HISTORY, BEFORE)).toStrictEqual({
+        removed: [stale],
+        added: [{ effectiveAt: SECOND.effectiveAt, forecast: POSSIBLE }],
       });
     },
   );
 
-  it('[CL-SEN-18] [SUI-09] tells a replacement that moves only the instant of a version', () => {
-    const moved = { effectiveAt: toEpochMs(CREATED + 2 * HOUR_MS), forecast: POSSIBLE };
+  it('[CL-SEN-18] [SUI-09] tells a stored version that differs from the history only by its instant', () => {
+    const moved = { ...SECOND, effectiveAt: toEpochMs(CREATED + 2 * HOUR_MS) };
 
-    expect(versionChange(STORED, [FIRST, moved], BEFORE)).toStrictEqual({
-      removed: [SECOND],
-      added: [moved],
+    expect(versionChange([FIRST, moved], POSSIBLE_HISTORY, BEFORE)).toStrictEqual({
+      removed: [moved],
+      added: [{ effectiveAt: SECOND.effectiveAt, forecast: POSSIBLE }],
     });
   });
 
-  it('[SUI-09] [CL-SUI-03] keeps the stored versions that the history still gives and adds only the new ones, before the start as after it', () => {
-    const later = { effectiveAt: toEpochMs(TIP_OFF + 2 * HOUR_MS), forecast: null };
-    const derived = [FIRST, { effectiveAt: SECOND.effectiveAt, forecast: POSSIBLE }, later];
+  it('[SUI-09] [CL-SUI-03] keeps the stored versions that the history still gives and adds only the new ones before the start', () => {
+    const later = { values: INCONCLUSIVE, at: TIP_OFF - 2 * HOUR_MS };
+    const history = historyOf([{ values: POSSIBLE_VALUES, at: CREATED + HOUR_MS }, later]);
 
-    expect(versionChange(STORED, derived, BEFORE)).toStrictEqual({ removed: [], added: [later] });
-    expect(versionChange(STORED, derived, AFTER)).toStrictEqual({ removed: [], added: [later] });
-    expect(versionChange(STORED, STORED, AFTER)).toStrictEqual({ removed: [], added: [] });
-  });
-
-  it('[CL-SEN-18] [CL-SUI-03] keeps the versions of a started case after a replacement, adding one at the job’s instant only when the forecast in force changes', () => {
-    const replaced = [{ effectiveAt: CREATED, forecast: { ...POSSIBLE, caseCount: 7 } }];
-
-    expect(versionChange(STORED, replaced, AFTER)).toStrictEqual({ removed: [], added: [] });
-    expect(versionChange(STORED, replaced, { ...AFTER, inForce: null })).toStrictEqual({
+    expect(versionChange(STORED, history, BEFORE)).toStrictEqual({
       removed: [],
-      added: [{ effectiveAt: JOB_AT, forecast: null }],
+      added: [{ effectiveAt: later.at, forecast: null }],
+    });
+    expect(versionChange(STORED, POSSIBLE_HISTORY, BEFORE)).toStrictEqual({
+      removed: [],
+      added: [],
     });
   });
 
-  it('[CL-SEN-18] [SUI-09] takes at its own instant, once the game has started, only a version effective after the last succeeded run and the last stored version', () => {
-    const late = { effectiveAt: toEpochMs(TIP_OFF - HOUR_MS), forecast: POSSIBLE };
-    const seenAt = (at: number | null) =>
-      versionChange([FIRST], [FIRST, late], {
-        ...AFTER,
-        seenAt: at === null ? null : toEpochMs(at),
+  it('[CL-SEN-18] [SUI-09] derives again from a replacement the versions of a case whose game has not started', () => {
+    const replaced = { values: PROBABLE_VALUES, at: CREATED - DAY_MS, recordedAt: BEFORE.at };
+
+    expect(versionChange(STORED, historyOf([replaced]), BEFORE)).toStrictEqual({
+      removed: STORED,
+      added: [{ effectiveAt: CREATED, forecast: PROBABLE }],
+    });
+  });
+
+  it('[SUI-09] [CA-SUI-05] gives a started case each change appended before or after the start at its own instant', () => {
+    const turned = { values: POSSIBLE_VALUES, at: TIP_OFF - HOUR_MS };
+    const fell = { values: INCONCLUSIVE, at: TIP_OFF + 30 * MINUTE_MS };
+    const history = historyOf([{ values: INCONCLUSIVE, at: CREATED - DAY_MS }, turned, fell]);
+
+    expect(versionChange([FIRST], history, AFTER)).toStrictEqual({
+      removed: [],
+      added: [
+        { effectiveAt: turned.at, forecast: POSSIBLE },
+        { effectiveAt: fell.at, forecast: null },
+      ],
+    });
+  });
+
+  it('[SUI-09] [CL-SUI-03] gives a started case only the changes after its last stored version', () => {
+    const history = historyOf([
+      { values: INCONCLUSIVE, at: CREATED - DAY_MS },
+      { values: POSSIBLE_VALUES, at: CREATED + HOUR_MS },
+      { values: PROBABLE_VALUES, at: TIP_OFF - HOUR_MS },
+    ]);
+
+    expect(versionChange(STORED, history, AFTER)).toStrictEqual({
+      removed: [],
+      added: [{ effectiveAt: toEpochMs(TIP_OFF - HOUR_MS), forecast: PROBABLE }],
+    });
+  });
+
+  it('[CL-SEN-18] [SUI-09] dates at its job’s instant a replacement written after the start, only when it changes the forecast', () => {
+    const jobAt = TIP_OFF + 30 * MINUTE_MS;
+    const replaced = (values: Values) =>
+      historyOf([], [{ values, at: TIP_OFF - HOUR_MS, recordedAt: jobAt }]);
+
+    expect(versionChange([FIRST], replaced(POSSIBLE_VALUES), AFTER)).toStrictEqual({
+      removed: [],
+      added: [{ effectiveAt: jobAt, forecast: TREND_POSSIBLE }],
+    });
+    expect(versionChange([FIRST], replaced(INCONCLUSIVE), AFTER)).toStrictEqual({
+      removed: [],
+      added: [],
+    });
+  });
+
+  it('[CL-SEN-18] [SUI-09] dates at its job’s instant a replacement written at the start itself', () => {
+    const replaced = { values: PROBABLE_VALUES, at: CREATED, recordedAt: TIP_OFF };
+
+    expect(versionChange(STORED, historyOf([replaced]), AFTER)).toStrictEqual({
+      removed: [],
+      added: [{ effectiveAt: TIP_OFF, forecast: PROBABLE }],
+    });
+  });
+
+  it('[CL-SEN-18] derives again the versions of a started case from a replacement written before the start', () => {
+    const replaced = { values: PROBABLE_VALUES, at: CREATED, recordedAt: TIP_OFF - 2 * MINUTE_MS };
+
+    expect(versionChange(STORED, historyOf([replaced]), AFTER)).toStrictEqual({
+      removed: STORED,
+      added: [{ effectiveAt: CREATED, forecast: PROBABLE }],
+    });
+  });
+
+  it.each([
+    ['after the start', TIP_OFF + 30 * MINUTE_MS],
+    ['at the start', TIP_OFF],
+  ])(
+    '[CL-SEN-18] keeps the versions of a started case whose other list was written from %s, a replacement before it aside',
+    (_when, trendAt) => {
+      const replaced = {
+        values: PROBABLE_VALUES,
+        at: CREATED,
+        recordedAt: TIP_OFF - 2 * MINUTE_MS,
+      };
+      const history = historyOf([replaced], [{ values: INCONCLUSIVE, at: trendAt }]);
+
+      expect(versionChange(STORED, history, AFTER)).toStrictEqual({
+        removed: [],
+        added: [{ effectiveAt: trendAt, forecast: PROBABLE }],
       });
+    },
+  );
 
-    expect(seenAt(TIP_OFF - HOUR_MS)).toStrictEqual({
+  it('[SUI-09] [CL-SEN-18] keeps the versions of a started case whose earlier value versions the daily purge removed', () => {
+    // The possible profile of the stored versions is purged, the probable one appended before
+    // the start kept.
+    const appended = { values: PROBABLE_VALUES, at: TIP_OFF - HOUR_MS };
+
+    expect(versionChange(STORED, historyOf([appended]), AFTER)).toStrictEqual({
       removed: [],
-      added: [{ effectiveAt: JOB_AT, forecast: POSSIBLE }],
+      added: [{ effectiveAt: appended.at, forecast: PROBABLE }],
     });
-    expect(seenAt(TIP_OFF - HOUR_MS - 1)).toStrictEqual({ removed: [], added: [late] });
-    expect(seenAt(CREATED - HOUR_MS)).toStrictEqual({ removed: [], added: [late] });
-    expect(seenAt(null)).toStrictEqual({ removed: [], added: [late] });
   });
 
   it('[CL-SUI-17] [CL-SUI-18] gives a case that has no version none once its game has started, and all those of the history before', () => {
-    const derived = [{ effectiveAt: CREATED, forecast: POSSIBLE }];
+    const history = historyOf([{ values: POSSIBLE_VALUES, at: CREATED - DAY_MS }]);
+    const all = [{ effectiveAt: CREATED, forecast: POSSIBLE }];
 
-    expect(versionChange([], derived, AFTER)).toStrictEqual({ removed: [], added: [] });
-    expect(versionChange([], derived, { ...AFTER, startAt: toEpochMs(JOB_AT + 1) })).toStrictEqual({
+    expect(versionChange([], history, AFTER)).toStrictEqual({ removed: [], added: [] });
+    expect(versionChange([], history, { ...AFTER, startAt: toEpochMs(JOB_AT + 1) })).toStrictEqual({
       removed: [],
-      added: derived,
+      added: all,
     });
-    expect(versionChange([], derived, { ...AFTER, startAt: null })).toStrictEqual({
+    expect(versionChange([], history, { ...AFTER, startAt: null })).toStrictEqual({
       removed: [],
-      added: derived,
+      added: all,
     });
-    expect(versionChange([], derived, { ...AFTER, startAt: JOB_AT })).toStrictEqual({
+    expect(versionChange([], history, { ...AFTER, startAt: JOB_AT })).toStrictEqual({
       removed: [],
       added: [],
     });

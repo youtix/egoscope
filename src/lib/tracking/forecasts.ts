@@ -3,15 +3,10 @@
 // freeze once its measured game is established, then the late forecast of `late-forecast.ts`
 // (SUI-08 to SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18).
 
-import { and, asc, eq, inArray, isNull, max } from 'drizzle-orm';
+import { asc, eq, inArray, isNull } from 'drizzle-orm';
 
-import { cases, forecastVersions, taskRuns, trackedCases } from '@/lib/db';
-import {
-  forecastAt,
-  frozenForecast,
-  isAwaitingLateForecast,
-  forecastVersions as versionsOfHistory,
-} from '@/lib/stats-engine';
+import { cases, forecastVersions, trackedCases } from '@/lib/db';
+import { frozenForecast, isAwaitingLateForecast } from '@/lib/stats-engine';
 import { now, toEpochMs } from '@/lib/time';
 
 import { versionRow } from './create';
@@ -120,19 +115,6 @@ export function startOf(games: CaseGames): EpochMs | null {
   return (games.measuredGame ?? games.expectedGame)?.scheduledStartAt ?? null;
 }
 
-/**
- * The start of the last game-tracking run that succeeded, which brought every unfrozen case up
- * to the history in force then (CL-SEN-18, CL-SUI-03), null before the first.
- */
-async function lastSucceededStart(tx: Transaction): Promise<EpochMs | null> {
-  const [row] = await tx
-    .select({ at: max(taskRuns.startedAt) })
-    .from(taskRuns)
-    .where(and(eq(taskRuns.taskKey, 'game-tracking'), eq(taskRuns.result, 'succeeded')));
-  const { at } = required(row);
-  return at === null ? null : instantOf(at);
-}
-
 /** Writes the changes of the cases' versions in two statements, the rows that go first (SUI-09). */
 async function writeChanges(
   tx: Transaction,
@@ -160,19 +142,18 @@ type FollowedCase = Readonly<{
   versions: readonly ForecastVersion[];
 }>;
 
-/** What a run brings the cases up to: its reads, its instant and the start of the last succeeded run. */
-type FollowRun = Readonly<{ reads: RunReads; at: EpochMs; seenAt: EpochMs | null }>;
+/** What a run brings the cases up to: its reads and its instant. */
+type FollowRun = Readonly<{ reads: RunReads; at: EpochMs }>;
 
 /** One unfrozen case, its `stored` versions brought up to the history in force at the run (SUI-09, CL-SEN-18). */
 async function followOne(
   one: UnfrozenCase,
   { stored, games }: Readonly<{ stored: readonly StoredForecastVersion[]; games: CaseGames }>,
-  { reads, at, seenAt }: FollowRun,
+  { reads, at }: FollowRun,
 ): Promise<FollowedCase> {
   const history = await reads.historyOf(one);
-  const derived = versionsOfHistory(history, instantOf(one.createdAt));
-  const timing = { startAt: startOf(games), at, inForce: forecastAt(history, at), seenAt };
-  const change = versionChange(stored, derived, timing);
+  const timing = { createdAt: instantOf(one.createdAt), startAt: startOf(games), at };
+  const change = versionChange(stored, history, timing);
   return { one, games, change, versions: versionsAfter(stored, change) };
 }
 
@@ -186,7 +167,7 @@ async function followAll(
   if (unfrozen.length === 0) {
     return [];
   }
-  const run = { reads, at, seenAt: await lastSucceededStart(tx) };
+  const run = { reads, at };
   const games = await gamesOfCases(
     tx,
     unfrozen.map(({ tracked, playerId, measuredGameId }) => ({
@@ -287,11 +268,13 @@ function countOf(followed: readonly FollowedCase[], kind: keyof VersionChange): 
  * Refreshes, in the caller's transaction, the forecasts of the tracked cases at the instant of
  * the job (SUI-08 to SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18). Every
  * unfrozen case's versions follow the historical-only profile of its pair and trend of its type,
- * each version at the instant of the change that gave it, whatever the timing of the run: while
- * its game has not started, or none is known, they are derived again from its creation instant,
- * which also replaces them after a full recalculation has replaced the values by one version;
- * once that game has started, they stay, and only a later change, or after a replacement one
- * version at the job's instant, is added. A case whose measured game is first established is
+ * each value version judged at the instant of the job that wrote it, whatever the timing of the
+ * run: while its game has not started, or none is known, they are derived again from its
+ * creation instant, which also replaces them after a full recalculation has replaced the values
+ * by one version; once that game has started, they are derived again only for a replacement
+ * whose job came before the start, and otherwise stay, a later change being added at its own
+ * instant and a replacement whose job came at the start or after at that job's instant, so that
+ * no value computed after the start reaches an instant before it. A case whose measured game is
  * then frozen against its scheduled start, and every case that awaits a late forecast gets it
  * once its pair's data is ready. Gives the counts of what it wrote.
  */
