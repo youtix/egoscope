@@ -448,6 +448,19 @@ describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       ]);
       await expectUnchanged(historical);
     });
+
+    it('[CL-IHM-18] [CL-IHM-34] [IMP-32] refuses a stale correction as changed elsewhere whatever values it sends, writing nothing', async () => {
+      const stale = { ...historical, rowVersion: historical.rowVersion + 1 };
+
+      await expect(
+        // @ts-expect-error -- context indications that the columns refuse, sent stale on purpose.
+        correct(stale, { injuryReturn: 'perhaps', gameStakes: 'huge' }),
+      ).resolves.toStrictEqual({
+        ok: false,
+        error: { kind: 'changed_elsewhere', current: historical },
+      });
+      await expectUnchanged(historical);
+    });
   });
 
   describe('of a calendar-derived event', () => {

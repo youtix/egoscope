@@ -17,6 +17,7 @@ import type { PlayerStatus } from './queries';
 import type { StatusChange } from './status';
 import type { Database, Transaction } from '@/lib/db';
 import type { FixedClock } from '@/lib/time';
+import type { SQL } from 'drizzle-orm';
 
 const START = toEpochMs(Date.UTC(2026, 10, 23, 9, 0));
 const HOUR = 3_600_000;
@@ -150,6 +151,31 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .orderBy(asc(journalEntries.id));
   }
 
+  /**
+   * Creates the role `lock_watcher`, free to read and write every table, turns on row level
+   * security on `table`, then runs `setup`.
+   */
+  async function createLockWatcher(table: string, ...setup: readonly SQL[]) {
+    for (const statement of [
+      sql`create role lock_watcher`,
+      sql`grant usage on schema public to lock_watcher`,
+      sql`grant all on all tables in schema public to lock_watcher`,
+      sql`grant all on all sequences in schema public to lock_watcher`,
+      sql.raw(`alter table ${table} enable row level security`),
+      ...setup,
+    ]) {
+      await db.execute(statement);
+    }
+  }
+
+  /** Runs `operation` in a transaction of its own, as the role `lock_watcher`. */
+  async function asLockWatcher<T>(operation: (tx: Transaction) => Promise<T>) {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`set local role lock_watcher`);
+      return operation(tx);
+    });
+  }
+
   /** The number of rows of every table of the application, by table. */
   async function rowCounts(): Promise<ReadonlyMap<string, number>> {
     const listed = await db.execute(
@@ -276,20 +302,15 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await follow(ARDEN, 'paused');
     // A role under a policy that hides the active players from any statement run before the
     // transaction holds an advisory lock: a count made before the lock would find none.
-    await db.execute(sql`create role lock_watcher`);
-    await db.execute(sql`grant usage on schema public to lock_watcher`);
-    await db.execute(sql`grant all on all tables in schema public to lock_watcher`);
-    await db.execute(sql`grant all on all sequences in schema public to lock_watcher`);
-    await db.execute(sql`alter table followed_players enable row level security`);
-    await db.execute(
+    await createLockWatcher(
+      'followed_players',
       sql`create policy active_rows_under_lock on followed_players using (status <> 'active' or exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and granted))`,
     );
 
-    const outcome = await db.transaction(async (tx) => {
-      await tx.execute(sql`set local role lock_watcher`);
-      const before = await tx.$count(followedPlayers);
-      return { before, reactivated: await reactivate(tx, ARDEN, { expectedVersion: 1 }) };
-    });
+    const outcome = await asLockWatcher(async (tx) => ({
+      before: await tx.$count(followedPlayers),
+      reactivated: await reactivate(tx, ARDEN, { expectedVersion: 1 }),
+    }));
 
     expect(outcome).toStrictEqual({ before: 1, reactivated: FULL_LIST });
   });
@@ -303,33 +324,61 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await follow(ARDEN, 'paused');
     // The other reactivation of Arden commits between this one's first check and its lock:
     // a policy plays it at the first read made under the lock, that of the maximum.
-    await db.execute(sql`create role lock_watcher`);
-    await db.execute(sql`grant usage on schema public to lock_watcher`);
-    await db.execute(sql`grant all on all tables in schema public to lock_watcher`);
-    await db.execute(sql`grant all on all sequences in schema public to lock_watcher`);
-    await db.execute(
+    await createLockWatcher(
+      'parameter_overrides',
       sql.raw(`create function reactivate_arden_elsewhere() returns boolean language plpgsql as $$
         begin
           update followed_players set status = 'active', row_version = row_version + 1
             where id = '${ARDEN}' and status = 'paused';
           return true;
         end $$`),
-    );
-    await db.execute(
       sql`insert into parameter_overrides (parameter_key, value) values ('players.maxActive', ${String(DEFAULT_MAX_ACTIVE)}::jsonb)`,
-    );
-    await db.execute(sql`alter table parameter_overrides enable row level security`);
-    await db.execute(
       sql`create policy reactivated_elsewhere on parameter_overrides using (reactivate_arden_elsewhere())`,
     );
 
-    const reactivated = await db.transaction(async (tx) => {
-      await tx.execute(sql`set local role lock_watcher`);
-      return reactivate(tx, ARDEN, { expectedVersion: 1 });
-    });
+    const reactivated = await asLockWatcher(async (tx) =>
+      reactivate(tx, ARDEN, { expectedVersion: 1 }),
+    );
 
     expect(reactivated).toStrictEqual(notAllowed('active', 'active'));
     expect(await journal()).toStrictEqual([]);
+  });
+
+  it('[CL-IHM-18] [JOU-15] [JOU-20] [JOU-22] reads the player under a row lock before judging a change of his status, and throws when the write then misses him', async () => {
+    const statuses = ['active', 'active', 'paused', 'active', 'active'] as const;
+    for (const [n, status] of statuses.entries()) {
+      await follow(idOf(n), status);
+    }
+    // A policy that shows a player only to a transaction holding a row lock on the table, and
+    // one under which the fifth player's row is never updated: a write that misses him locked
+    // and judged.
+    await createLockWatcher(
+      'followed_players',
+      sql`create policy rows_under_row_lock on followed_players using (exists (select 1 from pg_locks where locktype = 'relation' and relation = 'followed_players'::regclass and mode = 'RowShareLock' and pid = pg_backend_pid() and granted))`,
+      sql`create policy arden_kept on followed_players as restrictive for update using (display_name <> 'Player 004')`,
+    );
+
+    const outcomes = [
+      await asLockWatcher(async (tx) => pause(tx, idOf(0), { expectedVersion: 1 })),
+      await asLockWatcher(async (tx) => withdraw(tx, idOf(1), { expectedVersion: 1 })),
+      await asLockWatcher(async (tx) => reactivate(tx, idOf(2), { expectedVersion: 1 })),
+      await asLockWatcher(async (tx) => declinePauseSuggestion(tx, idOf(3), 1)),
+    ];
+    const missed = 'The followed player locked for his change could not be written.';
+    const missedPause = asLockWatcher(async (tx) => pause(tx, idOf(4), { expectedVersion: 1 }));
+    await expect(missedPause).rejects.toThrow(missed);
+    const missedDecline = asLockWatcher(async (tx) => declinePauseSuggestion(tx, idOf(4), 1));
+    await expect(missedDecline).rejects.toThrow(missed);
+
+    expect(outcomes).toStrictEqual([DONE, DONE, DONE, DONE]);
+    expect(await db.select().from(followedPlayers).orderBy(asc(followedPlayers.id))).toMatchObject([
+      { status: 'paused', rowVersion: 2 },
+      { status: 'withdrawn', rowVersion: 2 },
+      { status: 'active', rowVersion: 2 },
+      { status: 'active', pauseSuggestionDeclinedAt: new Date(START), rowVersion: 2 },
+      { status: 'active', pauseSuggestionDeclinedAt: null, rowVersion: 1 },
+    ]);
+    expect(await journal()).toHaveLength(outcomes.length);
   });
 
   it('[JOU-20] [JOU-15] creates no backtest request and no derivation request: a reactivation writes its status change and journal entry only', async () => {
@@ -380,14 +429,17 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
     });
   });
 
-  it('[CL-IHM-18] [CL-IHM-19] refuses every write sent with a stale version, with the player as he now stands, and one for a player gone', async () => {
+  it('[CL-IHM-18] [CL-IHM-19] refuses every write sent with a stale version, whatever reason it sends, with the player as he now stands, and one for a player gone', async () => {
     await follow(ARDEN, 'active', 4);
     await follow(BRAM, 'paused', 2);
 
     const stale = [
-      await run(pause, ARDEN, { expectedVersion: 3 }),
-      await run(withdraw, ARDEN, { expectedVersion: 3 }),
-      await run(reactivate, BRAM, { expectedVersion: 1 }),
+      // @ts-expect-error -- a reason that the column refuses, sent stale on purpose.
+      await run(pause, ARDEN, { expectedVersion: 3, reason: 'not_a_reason' }),
+      // @ts-expect-error -- a reason that the column refuses, sent stale on purpose.
+      await run(withdraw, ARDEN, { expectedVersion: 3, reason: 'not_a_reason' }),
+      // @ts-expect-error -- a reason that the column refuses, sent stale on purpose.
+      await run(reactivate, BRAM, { expectedVersion: 1, reason: 'not_a_reason' }),
       await db.transaction(async (tx) => declinePauseSuggestion(tx, ARDEN, 3)),
     ];
     const gone = [

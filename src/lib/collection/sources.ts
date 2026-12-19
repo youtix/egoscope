@@ -1,12 +1,12 @@
-// The press sources that the owner manages (COL-01 to COL-10): the addition after a trial
-// read (source-trial.ts) behind the attestation; the edit, whose address change needs a new
-// trial (COL-08, CL-COL-19); deactivation periods, reactivation and the terminal
-// withdrawal, each journaled in the transaction of the change (TRV-41).
+// The press sources that the owner manages (COL-01 to COL-08): the addition after a trial
+// read (source-trial.ts) behind the attestation, and the edit, whose address change needs a
+// new trial (COL-08, CL-COL-19), each journaled in the transaction of the change (TRV-41).
+// Their activation and withdrawal are in source-activation.ts.
 import 'server-only';
 
-import { and, eq, isNull, max, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 
-import { pressSourceDeactivations, pressSources, updateVersioned } from '@/lib/db';
+import { pressSources, updateVersioned } from '@/lib/db';
 import { record } from '@/lib/journal';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
@@ -39,10 +39,6 @@ const SOURCE_FIELDS: readonly SourceField[] = [
 ];
 // Serializes the registrations of an address, so that two at once never pass COL-07 both.
 const ADDRESS_LOCK = 'egoscope.collection.feed-addresses';
-// The shortest deactivation period, the precision of an instant: a reactivation at the
-// instant of its deactivation, or after a clock that stepped back, closes the period this
-// long after it opened, since `press_source_deactivations` ends a period after its start.
-const SHORTEST_PERIOD_MS = 1;
 
 /** A field of a source that the owner enters. */
 export type SourceField =
@@ -80,16 +76,10 @@ export type SourceEdit = Readonly<{
 }>;
 
 /** Why a source keeps its version. */
-type VersionRefusal = ChangedElsewhere<PressSourceRow> | NoLongerExists | SourceWithdrawn;
+export type VersionRefusal = ChangedElsewhere<PressSourceRow> | NoLongerExists | SourceWithdrawn;
 
 /** Why an edit is not saved. */
 export type EditRefusal = InvalidTrial | InvalidFields | AlreadyRegistered | VersionRefusal;
-
-/** A deactivation (`active: false`) or a reactivation of a source, with the version the screen showed. */
-export type ActivationChange = Readonly<{ active: boolean; expectedVersion: number }>;
-
-/** Why an activation change is not made: a refusal of the version, or a period already open. */
-export type ActivationRefusal = VersionRefusal | Readonly<{ kind: 'deactivation_open' }>;
 
 /** What the owner entered of a source's settings: an addition attests, an edit sets a silence period. */
 type EnteredSettings = Readonly<{
@@ -102,6 +92,11 @@ type EnteredSettings = Readonly<{
 
 /** The address columns of a source: its address, its comparison key and no proposed address. */
 type AddressColumns = Readonly<{ feedUrl: string; feedUrlKey: string; proposedFeedUrl: null }>;
+
+/** The columns that an edit writes: its settings, checked, and those of a new address. */
+type EditedColumns = Settings &
+  Readonly<{ silencePeriodDays: number | null }> &
+  Partial<AddressColumns>;
 
 /** The settings of a source, checked. */
 type Settings = Readonly<{
@@ -227,8 +222,8 @@ export async function addSource(
   return ok(source);
 }
 
-/** The source `sourceId`, locked for the change, or why it cannot change. */
-async function lockedSource(
+/** The source `sourceId`, locked for the change, or why it cannot change (COL-10, CL-IHM-19). */
+export async function lockedSource(
   tx: Transaction,
   sourceId: number,
 ): Promise<Result<PressSourceRow, NoLongerExists | SourceWithdrawn>> {
@@ -245,36 +240,15 @@ async function lockedSource(
 }
 
 /**
- * The address columns that an edit of the source `sourceId`, locked for it, writes: none
- * without a trial, those of the trial's address when no other source holds it (COL-07,
- * COL-08); or why the source cannot be edited.
+ * The columns that `edit` of the source `sourceId`, locked for it, writes: its settings,
+ * checked, and the address of its trial when no other source holds it; or the first of
+ * these that is refused (COL-07, COL-08).
  */
-async function editedAddress(
-  tx: Transaction,
-  sourceId: number,
-  trial: Trial | null,
-): Promise<Result<AddressColumns | null, NoLongerExists | SourceWithdrawn | AlreadyRegistered>> {
-  const locked = await lockedSource(tx, sourceId);
-  if (!locked.ok) {
-    return locked;
-  }
-  return trial === null ? ok(null) : freeAddress(tx, trial, sourceId);
-}
-
-/**
- * Edits a source in the caller's transaction `tx` (COL-08): its outlet name, language,
- * outlet zone and own silence period, null for the default. A new address comes only with
- * the successful trial of that address that the device passed back, and is refused when it
- * is that of another active or deactivated source (COL-07); it clears the address that a
- * permanent redirect proposed (CL-COL-19). The articles already collected are untouched.
- * A save sent with an older version is `changed_elsewhere`, with the source as it stands
- * (CL-IHM-18); a withdrawn source is not edited. Journaled as `press_source_edited`.
- */
-export async function editSource(
+async function editedColumns(
   tx: Transaction,
   sourceId: number,
   edit: SourceEdit,
-): Promise<Result<PressSourceRow, EditRefusal>> {
+): Promise<Result<EditedColumns, InvalidFields | InvalidTrial | AlreadyRegistered>> {
   const settings = checkedSettings(edit);
   if (!settings.ok) {
     return settings;
@@ -283,150 +257,46 @@ export async function editSource(
   if (trial !== null && !trial.ok) {
     return trial;
   }
-  const address = await editedAddress(tx, sourceId, trial?.value ?? null);
-  if (!address.ok) {
-    return address;
+  const address = trial === null ? ok(null) : await freeAddress(tx, trial.value, sourceId);
+  return address.ok
+    ? ok({ ...settings.value, silencePeriodDays: edit.silencePeriodDays, ...address.value })
+    : address;
+}
+
+/**
+ * Edits a source in the caller's transaction `tx` (COL-08): its outlet name, language,
+ * outlet zone and own silence period, null for the default. A new address comes only with
+ * the successful trial of that address that the device passed back, and is refused when it
+ * is that of another active or deactivated source (COL-07); it clears the address that a
+ * permanent redirect proposed (CL-COL-19). The articles already collected are untouched.
+ * It judges, in this order, a source gone or withdrawn, which is not edited (COL-10); then a
+ * version older than the stored one, `changed_elsewhere` with the source as it stands;
+ * then the settings, the trial and the new address (CL-IHM-18, CL-IHM-34). Journaled as
+ * `press_source_edited`.
+ */
+export async function editSource(
+  tx: Transaction,
+  sourceId: number,
+  edit: SourceEdit,
+): Promise<Result<PressSourceRow, EditRefusal>> {
+  const locked = await lockedSource(tx, sourceId);
+  if (!locked.ok) {
+    return locked;
+  }
+  if (locked.value.rowVersion !== edit.expectedVersion) {
+    return err(changedElsewhere(locked.value));
+  }
+  const columns = await editedColumns(tx, sourceId, edit);
+  if (!columns.ok) {
+    return columns;
   }
   const saved = await updateVersioned(tx, pressSources, {
     where: eq(pressSources.id, sourceId),
     expectedVersion: edit.expectedVersion,
-    set: { ...settings.value, silencePeriodDays: edit.silencePeriodDays, ...address.value },
+    set: columns.value,
   });
   if (saved.ok) {
     await record(tx, { messageKey: 'press_source_edited', pressSourceId: sourceId });
-  }
-  return saved;
-}
-
-/**
- * Closes the open deactivation period of the source `sourceId`, locked for the change, now,
- * or the shortest period after it opened when the clock reads no later instant (COL-09).
- */
-async function closeOpenPeriod(tx: Transaction, sourceId: number): Promise<void> {
-  const [open] = await tx
-    .select({ id: pressSourceDeactivations.id, at: pressSourceDeactivations.deactivatedAt })
-    .from(pressSourceDeactivations)
-    .where(
-      and(
-        eq(pressSourceDeactivations.pressSourceId, sourceId),
-        isNull(pressSourceDeactivations.reactivatedAt),
-      ),
-    );
-  if (open === undefined) {
-    return;
-  }
-  const reactivatedAt = Math.max(now(), open.at.getTime() + SHORTEST_PERIOD_MS);
-  await tx
-    .update(pressSourceDeactivations)
-    .set({ reactivatedAt: new Date(reactivatedAt) })
-    .where(eq(pressSourceDeactivations.id, open.id));
-}
-
-/**
- * The instant at which a deactivation of the source `sourceId` opens its period: now, or the
- * end of its last period when the clock reads no later instant, so that no two periods of a
- * source overlap (COL-09).
- */
-async function periodStart(tx: Transaction, sourceId: number): Promise<number> {
-  const last = await tx
-    .select({ at: max(pressSourceDeactivations.reactivatedAt) })
-    .from(pressSourceDeactivations)
-    .where(eq(pressSourceDeactivations.pressSourceId, sourceId));
-  const ends = last.map((row) => row.at).filter((at) => at !== null);
-  return Math.max(now(), ...ends.map((at) => at.getTime()));
-}
-
-/**
- * Closes the open deactivation period of the source `sourceId` when it is reactivated, or
- * opens one when it is deactivated; false when a deactivation finds one open (COL-09).
- */
-async function hasMovedPeriod(
-  tx: Transaction,
-  sourceId: number,
-  isActive: boolean,
-): Promise<boolean> {
-  if (isActive) {
-    await closeOpenPeriod(tx, sourceId);
-    return true;
-  }
-  const at = new Date(await periodStart(tx, sourceId));
-  const opened = await tx
-    .insert(pressSourceDeactivations)
-    .values({ pressSourceId: sourceId, deactivatedAt: at })
-    .onConflictDoNothing({
-      target: pressSourceDeactivations.pressSourceId,
-      where: isNull(pressSourceDeactivations.reactivatedAt),
-    })
-    .returning({ id: pressSourceDeactivations.id });
-  return opened.length > 0;
-}
-
-/**
- * Deactivates (`active: false`) or reactivates a source in the caller's transaction `tx`
- * (COL-09, variant B): a deactivation opens a deactivation period, at most one open per
- * source, refused as `deactivation_open` when one already is; a reactivation closes it. A
- * source already in the state asked is returned as it is. A save sent with an older version
- * is `changed_elsewhere` (CL-IHM-18), and a withdrawn source is never reactivated (COL-10).
- * Journaled as `press_source_deactivated` or `press_source_activated`.
- */
-export async function setSourceActivation(
-  tx: Transaction,
-  sourceId: number,
-  change: ActivationChange,
-): Promise<Result<PressSourceRow, ActivationRefusal>> {
-  const locked = await lockedSource(tx, sourceId);
-  if (!locked.ok) {
-    return locked;
-  }
-  const source = locked.value;
-  if (source.rowVersion !== change.expectedVersion) {
-    return err(changedElsewhere(source));
-  }
-  if ((source.activationStatus === 'active') === change.active) {
-    return ok(source);
-  }
-  if (!(await hasMovedPeriod(tx, sourceId, change.active))) {
-    return err({ kind: 'deactivation_open' });
-  }
-  const saved = await updateVersioned(tx, pressSources, {
-    where: eq(pressSources.id, sourceId),
-    expectedVersion: change.expectedVersion,
-    set: { activationStatus: change.active ? 'active' : 'deactivated' },
-  });
-  // Always a save, so no test tells this check or the version above from `true` and
-  // `source.rowVersion`: the version was compared on the row locked for the change.
-  if (saved.ok) {
-    await record(tx, {
-      messageKey: change.active ? 'press_source_activated' : 'press_source_deactivated',
-      pressSourceId: sourceId,
-    });
-  }
-  return saved;
-}
-
-/**
- * Withdraws a source for good in the caller's transaction `tx` (COL-10, variant B): it is
- * no longer read, can never be reactivated, and frees its address for a new source; its
- * articles, an attached one with its outlet and link included, are untouched and follow the
- * ordinary rules (CL-COL-15). A save sent with an older version is `changed_elsewhere`
- * (CL-IHM-18). Journaled as `press_source_withdrawn`.
- */
-export async function withdrawSource(
-  tx: Transaction,
-  sourceId: number,
-  change: Readonly<{ expectedVersion: number }>,
-): Promise<Result<PressSourceRow, VersionRefusal>> {
-  const locked = await lockedSource(tx, sourceId);
-  if (!locked.ok) {
-    return locked;
-  }
-  const saved = await updateVersioned(tx, pressSources, {
-    where: eq(pressSources.id, sourceId),
-    expectedVersion: change.expectedVersion,
-    set: { activationStatus: 'withdrawn', withdrawnAt: new Date(now()) },
-  });
-  if (saved.ok) {
-    await record(tx, { messageKey: 'press_source_withdrawn', pressSourceId: sourceId });
   }
   return saved;
 }

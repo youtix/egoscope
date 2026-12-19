@@ -189,9 +189,6 @@ async function dismiss(
   event: EventRow,
   dismissal: NewDismissal,
 ): Promise<Result<StatusSaved, DetectedStatusRefusal>> {
-  if (event.detectedStatus === 'dismissed') {
-    return err({ kind: 'status_unchanged', detectedStatus: 'dismissed' });
-  }
   const comment = await commentOf(tx, dismissal);
   if (!comment.ok) {
     return comment;
@@ -206,20 +203,30 @@ async function dismiss(
 }
 
 /** Reinstates a dismissed event, its earlier dismissals kept in its history (DET-45). */
-async function reinstate(
-  tx: Transaction,
+async function reinstate(tx: Transaction, event: EventRow): Promise<StatusSaved> {
+  return moveTo(tx, event, {
+    detectedStatus: 'detected',
+    dismissalReason: null,
+    dismissalComment: null,
+  });
+}
+
+/**
+ * The refusal of a dismissal of a dismissed event, or of a reinstatement of an event that
+ * is not dismissed: the kind of change is the operation, so this judges the event's
+ * status, not the content of the change (DET-43, DET-45, CL-IHM-34).
+ */
+function unchangedStatus(
   event: EventRow,
-): Promise<Result<StatusSaved, DetectedStatusRefusal>> {
-  if (event.detectedStatus !== 'dismissed') {
-    return err({ kind: 'status_unchanged', detectedStatus: 'detected' });
+  kind: DetectedStatusChange['kind'],
+): DetectedStatusRefusal | undefined {
+  const isDismissed = event.detectedStatus === 'dismissed';
+  if (kind === 'dismiss' && isDismissed) {
+    return { kind: 'status_unchanged', detectedStatus: 'dismissed' };
   }
-  return ok(
-    await moveTo(tx, event, {
-      detectedStatus: 'detected',
-      dismissalReason: null,
-      dismissalComment: null,
-    }),
-  );
+  return kind === 'reinstate' && !isDismissed
+    ? { kind: 'status_unchanged', detectedStatus: 'detected' }
+    : undefined;
 }
 
 /**
@@ -263,6 +270,9 @@ async function changeMark(
  * instant: a lifted mark is never set again, "dating to verify" above all (CL-DET-06),
  * and "possible duplicate of a historical event" is lifted when the owner states that it
  * is not the same fact (CL-DET-10). A change that does nothing leaves the version as it is.
+ * It judges the event gone, then its origin and its status, then its version, then the
+ * comment and the mark, so a stale change is never refused for its content (CL-IHM-18,
+ * CL-IHM-19, CL-IHM-34).
  */
 export async function setDetectedStatus(
   tx: Transaction,
@@ -273,18 +283,22 @@ export async function setDetectedStatus(
   if (event === undefined) {
     return err(NO_LONGER_EXISTS);
   }
-  if (event.rowVersion !== change.expectedVersion) {
-    return err(changedElsewhere(event));
-  }
   if (event.origin !== 'detected') {
     return err(NOT_DETECTED);
+  }
+  const unchanged = unchangedStatus(event, change.kind);
+  if (unchanged !== undefined) {
+    return err(unchanged);
+  }
+  if (event.rowVersion !== change.expectedVersion) {
+    return err(changedElsewhere(event));
   }
   if (change.kind === 'dismiss') {
     return dismiss(tx, event, change.dismissal);
   }
-  return change.kind === 'reinstate'
-    ? reinstate(tx, event)
-    : ok(await changeMark(tx, event, change));
+  return ok(
+    change.kind === 'reinstate' ? await reinstate(tx, event) : await changeMark(tx, event, change),
+  );
 }
 
 /** Whether `reference` is the reference date, precision and rule that `event` holds. */

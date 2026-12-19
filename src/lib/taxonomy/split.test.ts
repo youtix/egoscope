@@ -444,15 +444,18 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     it.each([
       ['no sheet', []],
       ['one sheet', [confirmedSheet(HIRED)]],
-    ])('[TAX-29] refuses %s, fewer than two, before reading the type', async (_, sheets) => {
-      expect(await answerAlone(async () => split('unknown-type', { sheets }))).toStrictEqual({
-        ok: false,
-        error: { kind: 'too_few_sheets' },
-      });
-    });
+    ])(
+      '[TAX-29] [CL-IHM-34] refuses %s, fewer than two, on a validated research type at the version shown',
+      async (_, sheets) => {
+        expect(await answerAlone(async () => split(COACHING_CHANGE, { sheets }))).toStrictEqual({
+          ok: false,
+          error: { kind: 'too_few_sheets' },
+        });
+      },
+    );
 
     it('[TAX-29] refuses a type that is gone', async () => {
-      expect(await answerAlone(async () => split('unknown-type'))).toStrictEqual({
+      expect(await answerAlone(async () => split('unknown-type', { sheets: [] }))).toStrictEqual({
         ok: false,
         error: { kind: 'no_longer_exists' },
       });
@@ -465,7 +468,7 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ] as const)('[TAX-29] refuses a %s type', async (status, columns) => {
       await insertEventType(db, { id: OTHER_TYPE, name: 'Contract dispute', status, ...columns });
 
-      expect(await answerAlone(async () => split(OTHER_TYPE))).toStrictEqual({
+      expect(await answerAlone(async () => split(OTHER_TYPE, { sheets: [] }))).toStrictEqual({
         ok: false,
         error: { kind: 'not_validated', status },
       });
@@ -479,30 +482,31 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         status: 'proposed',
       });
 
-      expect(await answerAlone(async () => split(BIRTHDAY))).toStrictEqual({
+      expect(await answerAlone(async () => split(BIRTHDAY, { sheets: [] }))).toStrictEqual({
         ok: false,
         error: { kind: 'calendar_derived' },
       });
-      expect(await answerAlone(async () => split('former-team'))).toStrictEqual({
+      expect(await answerAlone(async () => split('former-team', { sheets: [] }))).toStrictEqual({
         ok: false,
         error: { kind: 'not_validated', status: 'proposed' },
       });
     });
 
-    // Each sheet but the valid one fails one judgment alone, which must wait for the version.
+    // Each list but the valid one fails one judgment alone, which must wait for the version.
     it.each([
-      ['valid sheets', FIRED, RESEARCH_CHECKLIST],
-      ['invalid fields', { ...FIRED, name: ' ' }, RESEARCH_CHECKLIST],
-      ['an incomplete sheet', { name: FIRED.name }, RESEARCH_CHECKLIST],
-      ['an unconfirmed checklist', FIRED, []],
+      ['valid sheets', SPLIT.sheets],
+      ['invalid fields', [confirmedSheet(HIRED), confirmedSheet({ ...FIRED, name: ' ' })]],
+      ['an incomplete sheet', [confirmedSheet(HIRED), confirmedSheet({ name: FIRED.name })]],
+      ['an unconfirmed checklist', [confirmedSheet(HIRED), { sheet: FIRED, confirmed: [] }]],
+      ['one sheet', [confirmedSheet(HIRED)]],
     ] as const)(
       '[TAX-29] [CL-IHM-18] refuses a version that moved on with the type as it now stands, whatever the sheets say: %s',
-      async (_, sheet, confirmed) => {
+      async (_, sheets) => {
         const moved = { rowVersion: SPLIT.expectedVersion + 1 };
         await db.update(eventTypes).set(moved).where(eq(eventTypes.id, COACHING_CHANGE));
         const current = await typeOf(COACHING_CHANGE);
 
-        expect(await answerAlone(async () => withSecond(sheet, confirmed))).toStrictEqual({
+        expect(await answerAlone(async () => split(COACHING_CHANGE, { sheets }))).toStrictEqual({
           ok: false,
           error: { kind: 'changed_elsewhere', current },
         });
