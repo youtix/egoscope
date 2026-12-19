@@ -5,6 +5,7 @@ import { formatCount, formatDecimal } from '@/lib/wording';
 
 import { MINUTES_PER_DAY, MINUTES_PER_HOUR, NO_UNIT, noun } from './units';
 
+import type { ValueInput } from './inputs';
 import type { Unit } from './units';
 
 /**
@@ -20,12 +21,16 @@ export type ValueKind<V> = Readonly<{
   write(value: V): string;
   /** The allowed values, as the settings screen and a refusal state them: "1 to 90 days". */
   allowed: string;
+  /** What chooses and bounds the control of a value, built from the same bounds (CL-TRV-16). */
+  input: ValueInput;
 }>;
 
 // How far from a whole number of steps a double may fall and still be one.
 const STEP_TOLERANCE = 1e-9;
 const DECIMAL_BASE = 10;
 const URL_MAX_LENGTH = 2000;
+// The least quota limit, once entered (TRV-03).
+const QUOTA_MIN = 1;
 // Any one code point, a lone surrogate included, newlines too.
 const CODE_POINT = /./gsu;
 // A lowercase domain name of at least two labels, without scheme, port or path: the
@@ -59,6 +64,7 @@ export function integer(min: number, max: number, unit: Unit = NO_UNIT): ValueKi
         : undefined,
     write: (value) => withUnit(formatCount(value), value, unit),
     allowed: `${formatCount(min)} to ${formatCount(max)}${unit.many}`,
+    input: { kind: 'integer', min, max },
   };
 }
 
@@ -92,6 +98,7 @@ export function decimal(
     },
     write: (value) => withUnit(write(value), value, unit),
     allowed: `${write(bounds.min)} to ${write(bounds.max)}${unit.many}, step ${write(bounds.step)}`,
+    input: { kind: 'decimal', min: bounds.min, max: bounds.max, step: bounds.step },
   };
 }
 
@@ -101,6 +108,7 @@ export function toggle(): ValueKind<boolean> {
     parse: (value) => (typeof value === 'boolean' ? value : undefined),
     write: (value) => (value ? 'on' : 'off'),
     allowed: 'on / off',
+    input: { kind: 'toggle' },
   };
 }
 
@@ -113,6 +121,7 @@ export function choice<const C extends string>(
     parse: (value) => options.find(([code]) => code === value)?.[0],
     write: (value) => labels.get(value) ?? value,
     allowed: options.map(([, label]) => label).join(' / '),
+    input: { kind: 'choice', options: options.map(([code, label]) => ({ code, label })) },
   };
 }
 
@@ -139,6 +148,7 @@ export function timeOfDay(allowed: string): ValueKind<string> {
     parse: (value) => (isTimeOfDay(value) ? value : undefined),
     write: (value) => value,
     allowed,
+    input: { kind: 'time_of_day' },
   };
 }
 
@@ -174,6 +184,12 @@ export function timesOfDay(
     },
     write: (value) => listed(value),
     allowed: `${formatCount(bounds.min)} to ${formatCount(bounds.max)} distinct times of day, at least ${formatCount(bounds.gapMinutes)} minutes apart`,
+    input: {
+      kind: 'times_of_day',
+      minCount: bounds.min,
+      maxCount: bounds.max,
+      gapMinutes: bounds.gapMinutes,
+    },
   };
 }
 
@@ -191,6 +207,7 @@ export function timeRange(): ValueKind<TimeRange> {
     },
     write: (value) => (value.start === value.end ? 'none' : `${value.start} to ${value.end}`),
     allowed: 'any start and end; equal means none; may span midnight',
+    input: { kind: 'time_range' },
   };
 }
 
@@ -211,6 +228,7 @@ export function increasingMinutes(
     },
     write: (value) => `${listed(value.map((minute) => formatCount(minute)))} minutes`,
     allowed: `1 to ${formatCount(bounds.maxCount)} values, strictly increasing, each 1 to ${formatCount(bounds.eachMax)} minutes`,
+    input: { kind: 'increasing_minutes', maxCount: bounds.maxCount, eachMax: bounds.eachMax },
   };
 }
 
@@ -231,6 +249,7 @@ export function domainList(max: number): ValueKind<readonly string[]> {
     },
     write: (value) => withUnit(formatCount(value.length), value.length, unit),
     allowed: `0 to ${formatCount(max)} domain names, lowercase, without scheme or path`,
+    input: { kind: 'domain_list', maxCount: max },
   };
 }
 
@@ -248,6 +267,7 @@ export function modelId(maxLength: number): ValueKind<string> {
         : undefined,
     write: (value) => value,
     allowed: `a model identifier, without spaces, of at most ${formatCount(maxLength)} characters`,
+    input: { kind: 'model_id', maxLength },
   };
 }
 
@@ -260,6 +280,7 @@ export function timeZone(): ValueKind<string> {
     },
     write: (value) => formatZoneName(value),
     allowed: 'any zone of the IANA time-zone database',
+    input: { kind: 'time_zone' },
   };
 }
 
@@ -274,16 +295,17 @@ export function optionalHttpsAddress(): ValueKind<string> {
     },
     write: (value) => (value === '' ? 'none' : value),
     allowed: `empty, or an https address of at most ${formatCount(URL_MAX_LENGTH)} characters`,
+    input: { kind: 'optional_https_address', maxLength: URL_MAX_LENGTH },
   };
 }
 
 /** A quota limit: unset until the owner enters it, then a whole number of at least 1 (TRV-03). */
 export function quotaLimit(unit: Unit): ValueKind<number | null> {
-  const limit = integer(1, Number.MAX_SAFE_INTEGER, unit);
+  const limit = integer(QUOTA_MIN, Number.MAX_SAFE_INTEGER, unit);
   return {
     parse: (value) => limit.parse(value),
     write: (value) => (value === null ? 'not set' : limit.write(value)),
-    allowed:
-      'empty until entered, then an integer of at least 1; an unset limit fails the installation check',
+    allowed: `empty until entered, then an integer of at least ${formatCount(QUOTA_MIN)}; an unset limit fails the installation check`,
+    input: { kind: 'quota_limit', min: QUOTA_MIN, max: Number.MAX_SAFE_INTEGER },
   };
 }

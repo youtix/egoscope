@@ -20,8 +20,10 @@ import {
   snapshotCalculationParams,
   valueAt,
 } from './accessors';
+import { valueFromForm } from './form-values';
 import { resetParam, setParam } from './overrides';
 
+import type { RegistryRow } from './accessors';
 import type { ParamValue } from './catalog';
 import type { OverridableKey } from './entry';
 import type { Database } from '@/lib/db';
@@ -41,6 +43,9 @@ const ENGINE_DEFAULTS = Object.fromEntries(
     )
     .toSorted(([left], [right]) => (left < right ? -1 : 1)),
 );
+
+/** The key of `row` once its setting says that it holds a value, else null. */
+const keyWithValue = (row: RegistryRow) => (row.setting === null ? null : row.key);
 
 /** The instant `hours` after the start. */
 const at = (hours: number): EpochMs => toEpochMs(START + hours * HOUR);
@@ -168,6 +173,8 @@ describe('the values of the parameters', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
         defaultWritten: '90 days',
         version: 1,
         lastChangedAt: at(1),
+        input: { kind: 'integer', min: 7, max: 365 },
+        formValues: ['120'],
       },
     });
     expect(zone?.setting).toStrictEqual({
@@ -177,6 +184,8 @@ describe('the values of the parameters', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       defaultWritten: 'Paris time',
       version: 0,
       lastChangedAt: null,
+      input: { kind: 'time_zone' },
+      formValues: ['Europe/Paris'],
     });
   });
 
@@ -196,6 +205,27 @@ describe('the values of the parameters', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       editedOn: '/types',
       setting: null,
     });
+  });
+
+  it('[TRV-34] [TRV-35] tells by its setting a key that holds a value, whose form values read back to the value in force', async () => {
+    await save('collection.times', ['07:00', '16:30', '23:00'], 0);
+    const rows = await listRegistry(db, 2);
+    // An unset quota limit is an empty text, which a form cannot send back: it is only reset.
+    const withValue = rows
+      .flatMap((row) => (row.setting === null ? [] : [row]))
+      .filter(({ setting }) => setting.value !== null);
+
+    expectTypeOf(keyWithValue).returns.toEqualTypeOf<OverridableKey | null>();
+    expect(rows.filter((row) => keyWithValue(row) === null).map(({ key }) => key)).toStrictEqual([
+      SWITCH,
+    ]);
+    expect(withValue.map((row) => valueFromForm(row.key, row.setting.formValues))).toStrictEqual(
+      withValue.map((row) => ({ ok: true, value: row.setting.value })),
+    );
+    expect(withValue).toHaveLength(110);
+    expect(
+      withValue.find(({ key }) => key === 'collection.times')?.setting.formValues,
+    ).toStrictEqual(['07:00, 16:30, 23:00']);
   });
 
   it('[TRV-35] [CL-TRV-17] [CL-IHM-12] moves the date of the last change only when a Calc parameter changes', async () => {
