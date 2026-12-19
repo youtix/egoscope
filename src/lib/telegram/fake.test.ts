@@ -235,7 +235,7 @@ describe('createFakeTelegram', () => {
     });
   });
 
-  it('[TEL-31] keeps pending an update that it failed to deliver to the webhook, counts it, keeps it for polling once the webhook is deleted and drops it at a registration', async () => {
+  it('keeps pending an update that it failed to deliver to the webhook, counts it, keeps it for polling once the webhook is deleted and drops it at a registration', async () => {
     restores.push(installFakeClock(fixedClock(AT)));
     const fake = createFakeTelegram();
     await fake.setWebhook(open(), WEBHOOK);
@@ -266,7 +266,7 @@ describe('createFakeTelegram', () => {
     });
   });
 
-  it('[TEL-31] keeps an update once when a delivery fails while no webhook is registered, since polling already holds it', async () => {
+  it('keeps an update once when a delivery fails while no webhook is registered, since polling already holds it', async () => {
     const fake = createFakeTelegram();
     const update = fake.deliver(OWNER, 'Waiting for polling');
     fake.failWebhookDelivery('Connection refused', update);

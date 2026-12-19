@@ -109,19 +109,22 @@ async function poll(db: Database, { bot, ctx }: BotCall, cause: PollingCause): R
   return ok({ mode: 'polling', cause });
 }
 
-/** Registers `target` unless its delivery error counts, as read before anything changes. */
-async function register(db: Database, call: BotCall, target: Endpoint): Registered {
-  const { bot, ctx } = call;
-  const info = await callBot(db, 0, async () => bot.getWebhookInfo(ctx));
-  if (!info.ok) {
-    return info;
+/**
+ * Registers this installation's webhook unless the configuration lacks a variable or its
+ * delivery error counts, judged on `info`, which Telegram gave before anything changed.
+ */
+async function register(db: Database, call: BotCall, info: WebhookInfo): Registered {
+  const target = endpoint();
+  if (!target.ok) {
+    return poll(db, call, { kind: 'variable_missing', variable: target.error });
   }
-  const failing = countingError(info.value, target.url);
+  const failing = countingError(info, target.value.url);
   if (failing !== null) {
     return poll(db, call, { kind: 'delivery_error', ...failing });
   }
   // The secret is revealed only to pass it on to Telegram, which returns it with every update.
-  const registration = { url: target.url, secretToken: target.secret.reveal() };
+  const registration = { url: target.value.url, secretToken: target.value.secret.reveal() };
+  const { bot, ctx } = call;
   const answer = await callBot(db, 0, async () => bot.setWebhook(ctx, registration));
   if (!answer.ok) {
     return answer;
@@ -135,14 +138,15 @@ async function register(db: Database, call: BotCall, target: Endpoint): Register
 
 /**
  * Registers the bot's webhook, which the installation check runs (TEL-31, TRV-47): reads first
- * what Telegram holds, since a new registration may forget its delivery error; polls when
- * Telegram fails to deliver to this installation's webhook (a last error and at least one
- * pending update), refuses the webhook, or the configuration lacks APP_BASE_URL or
- * TELEGRAM_WEBHOOK_SECRET, deleting the webhook then; registers it otherwise, at APP_BASE_URL
- * followed by `/api/telegram/webhook` with the secret token. Every call goes through the quota
- * of Telegram. Stores only the mode that Telegram confirmed, on the link row, created as not
- * linked when missing, without moving `row_version`; a call that gives no answer, or no bot,
- * changes nothing and is answered as such.
+ * what Telegram holds, on every path, since a new registration may forget its delivery error,
+ * and a read that gives no answer changes nothing; then polls when the configuration lacks
+ * APP_BASE_URL or TELEGRAM_WEBHOOK_SECRET, when Telegram fails to deliver to this installation's
+ * webhook (a last error and at least one pending update) or when it refuses the webhook,
+ * deleting the webhook then; registers it otherwise, at APP_BASE_URL followed by
+ * `/api/telegram/webhook` with the secret token. Every call goes through the quota of Telegram.
+ * Stores only the mode that Telegram confirmed, on the link row, created as not linked when
+ * missing, without moving `row_version`; a call that gives no answer, or no bot, changes nothing
+ * and is answered as such.
  */
 export async function registerWebhook(
   db: Database,
@@ -153,10 +157,8 @@ export async function registerWebhook(
     return err(access.error);
   }
   const call = { bot: access.bot, ctx };
-  const target = endpoint();
-  return target.ok
-    ? register(db, call, target.value)
-    : poll(db, call, { kind: 'variable_missing', variable: target.error });
+  const info = await callBot(db, 0, async () => access.bot.getWebhookInfo(ctx));
+  return info.ok ? register(db, call, info.value) : info;
 }
 
 /** The stored inbound mode, the column's default while no link row exists (TEL-31). */

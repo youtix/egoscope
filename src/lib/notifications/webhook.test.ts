@@ -11,6 +11,11 @@ import type { CallContext, Chat, FakeTelegram, TelegramAccess } from '@/lib/tele
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const NOW = toEpochMs(Date.UTC(2026, 10, 21, 9));
 const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+// The present link row: linked three days before the call, its last send and update the day before.
+const LINKED_AT = NOW - 3 * DAY_MS;
+const LAST_ACTIVITY_AT = NOW - DAY_MS;
+const LAST_UPDATE_ID = 815_000_042;
 // The deadline of the calls to the fake bot: a day, past every instant that a test moves to.
 const CALL_BUDGET_MS = 86_400_000;
 // The delay that Telegram asks for after a call: half a minute.
@@ -24,6 +29,7 @@ const OWNER: Chat = { id: 700_000_101, type: 'private' };
 const DELIVERY_FAILURE = 'Connection refused';
 const REFUSAL = 'Bad Request: bad webhook: Failed to resolve host';
 const WEBHOOK = { ok: true, value: { mode: 'webhook' } } as const;
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 
 async function load({ base = APP_BASE_URL, secret = SECRET } = {}) {
   vi.resetModules();
@@ -31,7 +37,17 @@ async function load({ base = APP_BASE_URL, secret = SECRET } = {}) {
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_telegram_webhook');
   vi.stubEnv('APP_BASE_URL', base);
   vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', secret);
-  return { notifications: await import('.'), telegram: await import('@/lib/telegram') };
+  const notifications = await import('.');
+  const telegram = await import('@/lib/telegram');
+  const { logger } = await import('@/lib/log');
+  const spies = LOG_LEVELS.map((level) =>
+    vi.spyOn(logger, level).mockImplementation(() => undefined),
+  );
+  return {
+    notifications,
+    telegram,
+    logged: () => JSON.stringify(spies.map((spy) => spy.mock.calls)),
+  };
 }
 
 const polling = (cause: Readonly<Record<string, unknown>>) => ({
@@ -64,8 +80,19 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await fake.setWebhook(ctx, { url, secretToken });
     fake.failWebhookDelivery(DELIVERY_FAILURE, fake.deliver(OWNER, 'Undelivered'));
   };
+  /** A linked row whose every column differs from what a registration would write. */
   const linkWithMode = async (inboundMode: 'webhook' | 'polling') =>
-    insertTelegramLink(db, { overrides: { inboundMode, rowVersion: 4 } });
+    insertTelegramLink(db, {
+      overrides: {
+        inboundMode,
+        rowVersion: 4,
+        statusChangedAt: new Date(LINKED_AT),
+        linkedAt: new Date(LINKED_AT),
+        lastSuccessfulSendAt: new Date(LAST_ACTIVITY_AT),
+        lastUpdateId: LAST_UPDATE_ID,
+        lastUpdateAt: new Date(LAST_ACTIVITY_AT),
+      },
+    });
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
@@ -83,7 +110,7 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('registerWebhook', () => {
-    it("[TEL-31] [TRV-47] registers this installation's webhook with the secret token and the port's settings, and stores the webhook mode without moving row_version", async () => {
+    it("[TRV-47] registers this installation's webhook with the secret token and the port's settings, and stores the webhook mode without moving row_version", async () => {
       const link = await linkWithMode('polling');
 
       expect(await register()).toStrictEqual(WEBHOOK);
@@ -98,7 +125,8 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect([
         fake.verifyWebhookSecret(SECRET),
         fake.verifyWebhookSecret(OTHER_SECRET),
-      ]).toStrictEqual([true, false]);
+        loaded.logged().includes(SECRET),
+      ]).toStrictEqual([true, false, false]);
       expect(await links()).toStrictEqual([{ ...link, inboundMode: 'webhook' }]);
     });
 
@@ -162,20 +190,32 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     it.each([
-      ['APP_BASE_URL', { base: '' }],
-      ['TELEGRAM_WEBHOOK_SECRET', { secret: '' }],
+      ['APP_BASE_URL', 'APP_BASE_URL', { base: '' }],
+      ['TELEGRAM_WEBHOOK_SECRET', 'TELEGRAM_WEBHOOK_SECRET', { secret: '' }],
+      ['either variable', 'APP_BASE_URL', { base: '', secret: '' }],
     ] as const)(
-      '[TRV-47] deletes the webhook and polls without %s, naming the variable and never a value',
-      async (variable, missing) => {
-        loaded = await load(missing);
-        await fake.setWebhook(ctx, { url: ADDRESS, secretToken: SECRET });
+      '[TRV-47] reads the webhook first without %s, changing nothing when the read fails, then deletes the webhook and polls, naming %s before a delivery error and never a value',
+      async (_missing, variable, environment) => {
+        loaded = await load(environment);
+        await failDeliveryTo(ADDRESS, SECRET);
         const link = await linkWithMode('webhook');
-        const answer = await register();
+        fake.failNext('getWebhookInfo', [{ kind: 'unreachable' }]);
+        const unread = { answer: await register(), webhook: await held(), links: await links() };
+        const read = { answer: await register(), webhook: await held(), links: await links() };
 
-        expect(answer).toStrictEqual(polling({ kind: 'variable_missing', variable }));
-        expect(JSON.stringify(answer)).not.toContain(SECRET);
-        expect(await held()).toMatchObject({ url: null });
-        expect(await links()).toStrictEqual([{ ...link, inboundMode: 'polling' }]);
+        expect([unread.answer, read.answer]).toStrictEqual([
+          failed('unreachable'),
+          polling({ kind: 'variable_missing', variable }),
+        ]);
+        expect([unread.webhook, read.webhook]).toMatchObject([
+          { url: ADDRESS, pendingUpdates: 1 },
+          { url: null, pendingUpdates: 1 },
+        ]);
+        expect([unread.links, read.links]).toStrictEqual([
+          [link],
+          [{ ...link, inboundMode: 'polling' }],
+        ]);
+        expect(JSON.stringify(read.answer) + loaded.logged()).not.toContain(SECRET);
       },
     );
 
@@ -186,15 +226,40 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await links()).toStrictEqual([]);
     });
 
-    it('[TRV-47] answers a failed read of the webhook and leaves the mode and the webhook as they were, creating no row', async () => {
+    it('[TRV-47] answers a failed read or registration and leaves the mode and the webhook as they were, creating the row only once Telegram confirms the webhook', async () => {
       fake.failNext('getWebhookInfo', [{ kind: 'unreachable' }]);
       fake.failNext('setWebhook', [{ kind: 'unauthorized' }]);
 
-      expect(await register()).toStrictEqual(failed('unreachable'));
-      expect(await held()).toMatchObject({ url: null });
-      expect(await register()).toStrictEqual(failed('unauthorized'));
-      expect(await held()).toMatchObject({ url: null });
-      expect(await links()).toStrictEqual([]);
+      const unread = { answer: await register(), webhook: await held() };
+      const unregistered = {
+        answer: await register(),
+        webhook: await held(),
+        links: await links(),
+      };
+      setClock(NOW + MINUTE_MS);
+      const registered = await register();
+
+      expect([unread.answer, unregistered.answer, registered]).toStrictEqual([
+        failed('unreachable'),
+        failed('unauthorized'),
+        WEBHOOK,
+      ]);
+      expect([unread.webhook, unregistered.webhook]).toMatchObject([{ url: null }, { url: null }]);
+      expect(unregistered.links).toStrictEqual([]);
+      expect(await links()).toStrictEqual([
+        {
+          id: 1,
+          status: 'not_linked',
+          statusChangedAt: new Date(NOW + MINUTE_MS),
+          chatId: null,
+          linkedAt: null,
+          lastSuccessfulSendAt: null,
+          inboundMode: 'webhook',
+          lastUpdateId: null,
+          lastUpdateAt: null,
+          rowVersion: 1,
+        },
+      ]);
     });
 
     it('[TRV-47] keeps the polling mode when the registration fails', async () => {
