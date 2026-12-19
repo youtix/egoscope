@@ -92,7 +92,10 @@ export type TrackedGameResult = Readonly<{
   noBacktestYet: boolean;
 }>;
 
-/** What a result is built from: its kind, the core case and its tracked case as stored, and its category. */
+/**
+ * What a result is built from: its kind, the core case and its tracked case as stored, and
+ * its category.
+ */
 type ResultSource = Readonly<{
   kind: TrackedGameResultRow['kind'];
   row: CaseRow;
@@ -108,7 +111,10 @@ type ResultSource = Readonly<{
  */
 export const LIVE_EVENT = or(isNull(events.detectedStatus), ne(events.detectedStatus, 'dismissed'));
 
-/** The case's events not dismissed, the earliest recorded first (CL-VUE-03, events-and-cases.md §2.5). */
+/**
+ * The case's events not dismissed, the earliest recorded first (CL-VUE-03,
+ * events-and-cases.md §2.5).
+ */
 async function liveEventIds(tx: Transaction, caseId: number): Promise<readonly number[]> {
   const rows = await tx
     .select({ id: events.id })

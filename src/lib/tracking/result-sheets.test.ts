@@ -24,6 +24,8 @@ import type { Database } from '@/lib/db';
 // 1 July 2025 at noon UTC, after the season of the cases: the clock of the tests.
 const T = toEpochMs(Date.UTC(2025, 6, 1, 12));
 const SEASON = '2024-25';
+// The type of the later section of a sheet, another than that of its initial section.
+const LATER_TYPE = 'press-conference';
 // A case measured with a final gap of 0.5.
 const MEASURED = {
   status: 'measured',
@@ -46,12 +48,26 @@ const DISMISSED = {
   dismissedAt: new Date(T),
 } as const;
 
-/** A sheet of the player holding the events given, in one section. */
-async function sheetWith(db: Database, playerId: string, eventIds: readonly number[]) {
+/**
+ * A sheet of the player holding the events given in its initial section, followed by the
+ * section of a later event of another type when `later` is set.
+ */
+async function sheetWith(
+  db: Database,
+  {
+    playerId,
+    eventIds,
+    later = false,
+  }: Readonly<{ playerId: string; eventIds: readonly number[]; later?: boolean }>,
+) {
   const sheet = await insertAlertSheet(db, { playerId, overrides: { producedAt: new Date(T) } });
   const section = await insertSheetSection(db, { alertSheetId: sheet.id });
   for (const playerEventId of eventIds) {
     await insertSheetEvent(db, { sectionId: section.id, playerEventId });
+  }
+  if (later) {
+    const overrides = { kind: 'later_event', eventTypeId: LATER_TYPE } as const;
+    await insertSheetSection(db, { alertSheetId: sheet.id, overrides });
   }
   return sheet.id;
 }
@@ -66,6 +82,7 @@ describe(
       onTestFinished(created.close);
       const { db } = created;
       await insertEventType(db);
+      await insertEventType(db, { id: LATER_TYPE, name: LATER_TYPE });
       await insertLeagueSeason(db, SEASON);
       const { id: playerId } = await insertPlayer(db, { source: 'p01' });
       await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
@@ -91,10 +108,15 @@ describe(
       });
       const ofOther = await insertDetectedEvent(db, { playerId, overrides: { caseId: other } });
       const alsoOfOther = await insertDetectedEvent(db, { playerId, overrides: { caseId: other } });
-      const otherSheet = await sheetWith(db, playerId, [ofOther.id]);
-      const liveSheet = await sheetWith(db, playerId, [live.id]);
+      // The other case's sheet has a later section, so that no section written after it has
+      // the identifier of its own sheet: a section's sheet is never read as the section.
+      const otherSheet = await sheetWith(db, { playerId, eventIds: [ofOther.id], later: true });
+      const liveSheet = await sheetWith(db, { playerId, eventIds: [live.id] });
       // A sheet that the case's dismissed event shares with the other case, measured too.
-      const sharedSheet = await sheetWith(db, playerId, [dismissed.id, alsoOfOther.id]);
+      const sharedSheet = await sheetWith(db, {
+        playerId,
+        eventIds: [dismissed.id, alsoOfOther.id],
+      });
 
       await db.transaction(async (tx) => closeSheetsOfCase(tx, caseId));
 

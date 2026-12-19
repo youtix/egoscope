@@ -37,6 +37,8 @@ import type { Database } from '@/lib/db';
 // 1 July 2025 at noon UTC, after the season of the cases: the clock of the tests.
 const T = toEpochMs(Date.UTC(2025, 6, 1, 12));
 const SEASON = '2024-25';
+// The type of the later section of a sheet, another than that of its initial section.
+const LATER_TYPE = 'press-conference';
 const HOUR_MS = 3_600_000;
 // A measured case: a final gap of 0.5, above the category threshold of 0.25.
 const MEASURED = {
@@ -93,6 +95,7 @@ async function world() {
   onTestFinished(created.close);
   const { db } = created;
   await insertEventType(db);
+  await insertEventType(db, { id: LATER_TYPE, name: LATER_TYPE });
   await insertLeagueSeason(db, SEASON);
   const { id: playerId } = await insertPlayer(db, { source: 'p01' });
   await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
@@ -123,10 +126,19 @@ async function caseOf(db: Database, id: number): Promise<number> {
   return required(row).caseId;
 }
 
-/** Puts the events of the tracked case `id` on a sheet of its own, open unless said otherwise. */
+/**
+ * Puts the events of the tracked case `id` in the initial section of a sheet of its own,
+ * open unless said otherwise, followed by the section of a later event of another type when
+ * `later` is set.
+ */
 async function onSheet(
   db: Database,
-  { playerId, id, status = 'open' }: Readonly<{ playerId: string; id: number; status?: Status }>,
+  {
+    playerId,
+    id,
+    status = 'open',
+    later = false,
+  }: Readonly<{ playerId: string; id: number; status?: Status; later?: boolean }>,
 ) {
   const caseId = await caseOf(db, id);
   const caseEvents = await db
@@ -137,6 +149,10 @@ async function onSheet(
   const section = await insertSheetSection(db, { alertSheetId: sheet.id });
   for (const event of caseEvents) {
     await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
+  }
+  if (later) {
+    const overrides = { kind: 'later_event', eventTypeId: LATER_TYPE } as const;
+    await insertSheetSection(db, { alertSheetId: sheet.id, overrides });
   }
   await db.update(alertSheets).set({ status }).where(eq(alertSheets.id, sheet.id));
 }
@@ -327,7 +343,9 @@ describe(
         return id;
       };
       const open = await done();
-      await onSheet(db, { playerId, id: open });
+      // A later section on the first sheet, so that no section written after it has the
+      // identifier of its own sheet: a section's sheet is never read as the section.
+      await onSheet(db, { playerId, id: open, later: true });
       const dismissed = await done();
       await db
         .update(events)

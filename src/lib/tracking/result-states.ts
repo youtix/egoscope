@@ -68,9 +68,9 @@ function resultExists(db: Database, kind?: TrackedGameResultRow['kind']) {
 
 /**
  * Every tracked case with its core case, the calendar mark of its type, whether it has a
- * result, a final one, an event not dismissed and an event on an open sheet, and the gap of its latest category entry,
- * the latest by instant: entries of one instant come from one computation of the case, so
- * they hold the same gap.
+ * result, a final one, an event not dismissed and an event on an open sheet, and the gap of
+ * its latest category entry, the latest by instant: entries of one instant come from one
+ * computation of the case, so they hold the same gap.
  */
 async function caseStates(db: Database): Promise<readonly CaseState[]> {
   const lastChange = db
@@ -114,7 +114,10 @@ function isWaitingForForecast({ row, tracked }: CaseState): boolean {
   return row.measuredGameId !== null && tracked.forecastState === null;
 }
 
-/** The category the case has now: one while it is measured, from its gap and its forecast (SUI-22). */
+/**
+ * The category the case has now: one while it is measured, from its gap and its forecast
+ * (SUI-22).
+ */
 function categoryOf({ row, tracked }: CaseState, params: EngineParams): CaseCategory | null {
   return row.status === 'measured'
     ? caseCategory(tracked.forecastDirection, required(row.normalizedGap), params)

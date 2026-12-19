@@ -101,7 +101,10 @@ async function transmit(tx: Transaction, due: DueCase, settings: Settings): Prom
   return resultId;
 }
 
-/** The category step, the result step, then the sheets step, of one case, in its own transaction (CL-SUI-22). */
+/**
+ * The category step, the result step, then the sheets step, of one case, in its own
+ * transaction (CL-SUI-22).
+ */
 async function handleCase(db: Database, due: DueCase, settings: Settings): Promise<Work> {
   return db.transaction(async (tx) => {
     if (due.hasCategoryChange) {
@@ -120,9 +123,10 @@ async function handleCase(db: Database, due: DueCase, settings: Settings): Promi
  * dated by the case's computation; each that left awaiting its game, or that awaits it with
  * its baseline building and its index measured, gets its final or indicative result, the
  * first one with the `tracked_result_ready` fact of the pass; each that left awaiting its game
- * then gets the closure of the open sheets of its events, dismissed ones included. A case of measured index waits for its frozen forecast, a case whose events
- * are all dismissed gets no result, and a rerun finds nothing left (TRV-29). One transaction
- * per case, the budget checked before each.
+ * then gets the closure of the open sheets of its events, dismissed ones included. A case
+ * with a measured game waits for the forecast that its start froze, a case whose events are
+ * all dismissed gets no result, and a rerun finds nothing left (TRV-29). One transaction per
+ * case, the budget checked before each.
  */
 export async function runAfterStatsUpdate(db: Database, run: ResultsRun): Promise<ResultsProgress> {
   const settings = { params: await paramsInForce(db), passId: run.passId };

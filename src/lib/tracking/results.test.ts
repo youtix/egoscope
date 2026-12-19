@@ -380,7 +380,7 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
-  it('[ALE-26] [CL-SUI-22] closes a shared sheet when its last case leaves awaiting its game with its events dismissed, due nothing else', async () => {
+  it('[ALE-26] [CL-SUI-22] closes a shared sheet once its last case leaves awaiting its game, its events dismissed, at a run where its cases are due nothing but their sheets', async () => {
     const { db, playerId, tracked } = await world();
     const statisticsPending = {
       status: 'awaiting_game',
