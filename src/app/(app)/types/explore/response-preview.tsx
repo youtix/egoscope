@@ -15,22 +15,38 @@ export type ResponsePreviewProps = Readonly<{
   proposal: TargetProposal | null;
   /** The names of the boxes to show ticked, those of a refused confirmation. */
   chosen: readonly string[];
+  /**
+   * Whether the screen shows a sheet above the preview, in the notice of a proposal changed
+   * meanwhile (CL-IHM-18): that sheet's "Dating rule" then opens the definition (IHM-15).
+   */
+  isSheetAbove: boolean;
 }>;
 
-/** Texts of the response or of the wording, one per item of a list. */
+/** Texts of the response or of the wording, one per item of a list, each text once. */
 function TextList({ texts }: Readonly<{ texts: readonly string[] }>): ReactNode {
   return (
     <ul className="flex flex-col gap-1">
-      {texts.map((text) => (
+      {[...new Set(texts)].map((text) => (
         <li key={text}>{text}</li>
       ))}
     </ul>
   );
 }
 
+/**
+ * The term "Dating rule" of a sheet (IHM-15): on the first sheet of the screen it opens the
+ * term's definition, on every later one it is plain.
+ */
+const datingRule = (isFirstSheet: boolean): ReactNode => (
+  <GlossaryTerm term="datingRule" plain={!isFirstSheet} />
+);
+
 /** The sheet of a proposal as it stands, for its column of the preview and the notice of CL-IHM-18. */
-export function ProposalSheet({ proposal }: Readonly<{ proposal: TargetProposal }>): ReactNode {
-  return <DefinitionList items={sheetFacts(proposal.sheet)} />;
+export function ProposalSheet({
+  proposal,
+  isFirstSheet,
+}: Readonly<{ proposal: TargetProposal; isFirstSheet: boolean }>): ReactNode {
+  return <DefinitionList items={sheetFacts(proposal.sheet, datingRule(isFirstSheet))} />;
 }
 
 const proposedTypeTitle = (position: number): string =>
@@ -186,10 +202,17 @@ type TypeCardProps = Readonly<{
   position: number;
   isTargeted: boolean;
   chosen: readonly string[];
+  isFirstSheet: boolean;
 }>;
 
 /** One proposed type of the preview: its box, sheet, missing elements, duplicates and sources (TAX-17). */
-function ProposedTypeCard({ type, position, isTargeted, chosen }: TypeCardProps): ReactNode {
+function ProposedTypeCard({
+  type,
+  position,
+  isTargeted,
+  chosen,
+  isFirstSheet,
+}: TypeCardProps): ReactNode {
   const { proposedType } = type;
   const title = proposedTypeTitle(position);
   const tick = tickField(position);
@@ -206,7 +229,7 @@ function ProposedTypeCard({ type, position, isTargeted, chosen }: TypeCardProps)
         ) : (
           <p>{sentence('taxonomy.exploreNoName')}</p>
         )}
-        <DefinitionList items={sheetFacts(proposedType)} />
+        <DefinitionList items={sheetFacts(proposedType, datingRule(isFirstSheet))} />
         <Missing proposedType={proposedType} />
         {overlaps.length > 0 && (
           <DefinitionList
@@ -236,7 +259,12 @@ function ProposedTypeCard({ type, position, isTargeted, chosen }: TypeCardProps)
  * stands, with the boxes of the elements it may take over. It creates nothing: the boxes
  * go with the form around it.
  */
-export function ResponsePreview({ preview, proposal, chosen }: ResponsePreviewProps): ReactNode {
+export function ResponsePreview({
+  preview,
+  proposal,
+  chosen,
+  isSheetAbove,
+}: ResponsePreviewProps): ReactNode {
   const { proposedTypes, warnings } = preview;
   return (
     <div className="flex flex-col gap-6">
@@ -258,7 +286,7 @@ export function ResponsePreview({ preview, proposal, chosen }: ResponsePreviewPr
               <h3 className="text-lg font-semibold">
                 <GlossaryTerm term="typeProposal" />
               </h3>
-              <ProposalSheet proposal={proposal} />
+              <ProposalSheet proposal={proposal} isFirstSheet={!isSheetAbove} />
             </Card>
           </section>
         )}
@@ -271,6 +299,7 @@ export function ResponsePreview({ preview, proposal, chosen }: ResponsePreviewPr
               position={index + 1}
               isTargeted={proposal !== null}
               chosen={chosen}
+              isFirstSheet={!isSheetAbove && proposal === null && index === 0}
             />
           ))}
         </div>

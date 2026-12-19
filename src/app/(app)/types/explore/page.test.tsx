@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { eq, TransactionRollbackError } from 'drizzle-orm';
@@ -10,7 +10,7 @@ import { requireSession } from '@/lib/auth';
 import { createTestDatabase, eventTypes } from '@/lib/db';
 import { draftKey } from '@/lib/device-drafts';
 import { guardScreen } from '@/lib/navigation';
-import { seedCandidateTypes } from '@/lib/taxonomy';
+import { reject, seedCandidateTypes } from '@/lib/taxonomy';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { assertNoBettingWords, definition } from '@/lib/wording';
@@ -237,6 +237,79 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
+  it('[TAX-16] answers a refused targeted choice with that choice, the values that its form returns to', async () => {
+    const user = userEvent.setup();
+    const idea = 'A rival mocks the player in the press.';
+
+    await generate(user, async () => {
+      await user.click(screen.getByRole('radio', { name: 'Targeted' }));
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: /What to deepen/u }),
+        'Public humiliation',
+      );
+      await user.type(screen.getByRole('textbox', { name: /Idea, in one sentence/u }), idea);
+      await db.transaction(async (tx) =>
+        reject(tx, 'public-humiliation', { reason: 'not_clean', expectedVersion: 1 }),
+      );
+    });
+
+    const aim = screen.getByRole('combobox', { name: /What to deepen/u });
+    await waitFor(() => {
+      expect(aim).toHaveAccessibleDescription(
+        /This type is no longer a proposal: choose another one, or deepen an idea\./u,
+      );
+    });
+    const ideaField = screen.getByRole<HTMLInputElement>('textbox', {
+      name: /Idea, in one sentence/u,
+    });
+    act(() => {
+      ideaField.form?.reset();
+    });
+    expect(screen.getByRole('radio', { name: 'Targeted' })).toBeChecked();
+    expect(ideaField).toHaveValue(idea);
+  });
+
+  it('[TAX-16] [IHM-31] [CL-DSN-17] gives a prompt without betting words in each targeted mode, with the draft and the response form of its target', async () => {
+    const user = userEvent.setup();
+    await generate(user);
+    await user.click(await screen.findByRole('textbox', { name: 'Pasted text' }));
+    await user.paste(TWO_TYPES);
+    await screen.findByText(/^Draft saved at /u);
+    const aim = screen.getByRole('combobox', { name: /What to deepen/u });
+    const prompt = async (): Promise<string> => {
+      const region = await screen.findByRole('region', { name: 'Prompt' });
+      return region.textContent;
+    };
+
+    await user.click(screen.getByRole('radio', { name: 'Targeted' }));
+    await user.selectOptions(aim, 'Public humiliation');
+    await user.click(screen.getByRole('button', { name: 'Generate the prompt' }));
+    await waitFor(async () => {
+      expect(await prompt()).toContain('Public humiliation');
+    });
+    const onProposal = await prompt();
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Pasted text' })).toHaveValue('');
+    });
+    await pasteAndCheck(user, TWO_TYPES);
+    await screen.findByRole('region', { name: 'Public humiliation' });
+    await user.selectOptions(aim, 'An idea of my own');
+    await user.type(
+      screen.getByRole('textbox', { name: /Idea, in one sentence/u }),
+      'A player mocks a rival in the press.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Generate the prompt' }));
+    await waitFor(async () => {
+      expect(await prompt()).toContain('A player mocks a rival in the press.');
+    });
+
+    assertNoBettingWords(onProposal);
+    assertNoBettingWords(await prompt());
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'Pasted text' })).toHaveValue(TWO_TYPES);
+    });
+  });
+
   it('[TAX-17] [CA-TAX-08] [IHM-42] keeps the pasted response as the draft, previews it and creates only the ticked type', async () => {
     const user = userEvent.setup();
     await generate(user);
@@ -315,7 +388,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       await screen.findByText('The chosen elements were copied into the proposal.'),
     ).toBeVisible();
-    expect(screen.getByText('0 proposals created')).toBeVisible();
+    expect(screen.queryByText('0 proposals created')).not.toBeInTheDocument();
     const [target] = await db
       .select({ definition: eventTypes.definition })
       .from(eventTypes)

@@ -123,6 +123,25 @@ const boxesIn = (element: HTMLElement): readonly (readonly [string, boolean])[] 
     .queryAllByRole('checkbox')
     .map((box) => [box.getAttribute('name') ?? '', box.matches(':checked')]);
 
+// A proposed type whose sheet is complete, with no possible overlap.
+const COMPLETE: ProposedType = {
+  ...FEUD,
+  exclusionCriteria: 'A dispute that stays inside the locker room.',
+  genericExample: 'Player A and player B trade words in the press.',
+  possibleOverlaps: [],
+  missingElements: [],
+};
+const ALONE: PreviewedType = {
+  proposedType: COMPLETE,
+  possibleDuplicates: [],
+  illustrationSources: { kept: [], warnings: [] },
+};
+const ASSUMED = 'Format or version missing: version 1.0 assumed';
+
+/** The terms "Dating rule" in `element` that open the definition, the first of the screen. */
+const definedDatingRules = (element: HTMLElement): number =>
+  within(element).queryAllByRole('button', { name: 'Dating rule' }).length;
+
 const FEUD_TEXTS = [
   'A proposal with missing elements can be created, but validated only once its sheet is complete.',
   'Conflict between players covers an argument during a game.',
@@ -146,7 +165,14 @@ const NAMELESS_TEXTS = [
 
 describe('ResponsePreview', () => {
   it('[TAX-17] [CL-TAX-04] [CL-TAX-05] shows each proposed type with its box, missing elements, duplicates side by side and sources', async () => {
-    render(<ResponsePreview preview={PREVIEW} proposal={null} chosen={[tickField(1)]} />);
+    render(
+      <ResponsePreview
+        preview={PREVIEW}
+        proposal={null}
+        chosen={[tickField(1)]}
+        isSheetAbove={false}
+      />,
+    );
 
     expect(
       shownIn(document.body, ['Preview', 'Format or version missing: version 1.0 assumed']),
@@ -176,6 +202,7 @@ describe('ResponsePreview', () => {
         preview={PREVIEW}
         proposal={PROPOSAL}
         chosen={[pickField(1, 'definition')]}
+        isSheetAbove={false}
       />,
     );
 
@@ -201,7 +228,12 @@ describe('ResponsePreview', () => {
 
   it('[TAX-17] says that the AI proposed no type', async () => {
     render(
-      <ResponsePreview preview={{ proposedTypes: [], warnings: [] }} proposal={null} chosen={[]} />,
+      <ResponsePreview
+        preview={{ proposedTypes: [], warnings: [] }}
+        proposal={null}
+        chosen={[]}
+        isSheetAbove={false}
+      />,
     );
 
     expect(
@@ -213,5 +245,64 @@ describe('ResponsePreview', () => {
       'The AI proposed no type, so there is nothing to create. Generate the prompt again to run another exploration.',
     ]);
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[TAX-17] shows a complete type without the note of an incomplete one or overlaps, and each warning once', async () => {
+    render(
+      <ResponsePreview
+        preview={{
+          proposedTypes: [ALONE],
+          warnings: [
+            { kind: 'format_or_version_missing', message: ASSUMED },
+            { kind: 'format_or_version_missing', message: ASSUMED },
+          ],
+        }}
+        proposal={null}
+        chosen={[]}
+        isSheetAbove={false}
+      />,
+    );
+
+    const complete = screen.getByRole('region', { name: 'Proposed type 1' });
+    expect(
+      shownIn(complete, [
+        'Missing elements',
+        'None',
+        'A proposal with missing elements can be created, but validated only once its sheet is complete.',
+        'Possible overlaps',
+      ]),
+    ).toStrictEqual(['Missing elements', 'None']);
+    expect(screen.getAllByText(ASSUMED)).toHaveLength(1);
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[IHM-15] opens the definition of the dating rule at the first sheet of the screen only', async () => {
+    const { rerender } = render(
+      <ResponsePreview preview={PREVIEW} proposal={null} chosen={[]} isSheetAbove={false} />,
+    );
+    const general = [
+      definedDatingRules(screen.getByRole('region', { name: 'Proposed type 1' })),
+      definedDatingRules(screen.getByRole('region', { name: 'Proposed type 2' })),
+    ];
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+
+    rerender(
+      <ResponsePreview preview={PREVIEW} proposal={PROPOSAL} chosen={[]} isSheetAbove={false} />,
+    );
+    const targeted = [
+      definedDatingRules(screen.getByRole('region', { name: 'Public humiliation' })),
+      definedDatingRules(screen.getByRole('region', { name: 'Proposed type 1' })),
+    ];
+    rerender(<ResponsePreview preview={PREVIEW} proposal={PROPOSAL} chosen={[]} isSheetAbove />);
+
+    const datingRules = screen
+      .getAllByRole('term')
+      .filter((term) => term.textContent === 'Dating rule');
+    expect([
+      general,
+      targeted,
+      definedDatingRules(document.body),
+      datingRules.length,
+    ]).toStrictEqual([[1, 0], [1, 0], 0, 3]);
   });
 });

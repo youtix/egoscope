@@ -4,6 +4,9 @@ import { closenessLabel, copiedLabel, missingLabels, sheetFacts, textOr } from '
 
 import type { ReactNode } from 'react';
 
+// The term of the dating rule as a screen writes it: its first occurrence opens its definition.
+const DATING_RULE = 'The dating rule, as the screen writes it';
+
 describe('the labels of the exploration preview', () => {
   it('[CL-TAX-05] says what makes two types possible duplicates', () => {
     expect([
@@ -32,15 +35,18 @@ describe('the labels of the exploration preview', () => {
     ]);
   });
 
-  it('[TAX-01] writes every fact of a sheet, "None" for one that is missing', () => {
-    const facts = sheetFacts({
-      name: 'Locker room feud',
-      definition: 'A public dispute.',
-      inclusionCriteria: null,
-      knownInAdvance: true,
-      documentationDifficulty: 'hard',
-    });
-    const blank = sheetFacts({ knownInAdvance: false, documentationDifficulty: null });
+  it('[TAX-01] [IHM-15] writes every fact of a sheet, "None" for one that is missing, the dating rule under the term given', () => {
+    const facts = sheetFacts(
+      {
+        name: 'Locker room feud',
+        definition: 'A public dispute.',
+        inclusionCriteria: null,
+        knownInAdvance: true,
+        documentationDifficulty: 'hard',
+      },
+      DATING_RULE,
+    );
+    const blank = sheetFacts({ knownInAdvance: false, documentationDifficulty: null }, DATING_RULE);
 
     expect(facts.map(({ details }): ReactNode => details)).toStrictEqual([
       'Locker room feud',
@@ -62,7 +68,8 @@ describe('the labels of the exploration preview', () => {
       'None',
       'None',
     ]);
-    expect(sheetFacts({}).at(5)?.details).toBe('None');
+    expect(facts.at(4)).toStrictEqual({ term: DATING_RULE, key: 'Dating rule', details: 'None' });
+    expect(sheetFacts({}, DATING_RULE).at(5)?.details).toBe('None');
     expect([textOr('', 'None'), textOr(undefined, 'None')]).toStrictEqual(['', 'None']);
   });
 });

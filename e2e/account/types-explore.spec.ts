@@ -2,31 +2,18 @@
 // of an idea shares (CL-DSN-17), so it runs on the account server: the paste kept as the
 // draft through a reload, the refusal of a research result, the preview and the creation of
 // the ticked type, and the abandon of a preview. Both journeys leave no general draft.
+import completeResponse from '@data/fixtures/ai-exchange/exploration/complete-response.json';
+import researchResult from '@data/fixtures/ai-exchange/exploration/research-result.json';
+
 import { expect, test } from '../fixtures/test';
 import { logInAsOwner } from './account-state';
 
 import type { Page } from '@playwright/test';
 
-// An exploration response of two invented types, the second without a name, written as an
-// AI writes it, its keys in snake case.
-const RESPONSE = [
-  '{"format": "egoscope-exploration", "format_version": "1.0", "proposed_types": [',
-  '  {"name": "Courtside ejection appeal",',
-  '   "definition": "The player appeals in public an ejection that the referees gave him.",',
-  '   "inclusion_criteria": "A national outlet reports the appeal.",',
-  '   "exclusion_criteria": "An appeal that the team files without a word in public.",',
-  '   "dating_rule": "The day the appeal is first reported.",',
-  '   "known_in_advance": false,',
-  '   "generic_example": "Player A of team X appeals his ejection after a game.",',
-  '   "documentation_difficulty": "medium"},',
-  '  {"definition": "A type that the AI left without a name."}',
-  ']}',
-].join('\n');
-// A research result, which the exploration screen refuses (CA-TAX-17).
-const RESEARCH_RESULT = [
-  '{"format": "egoscope-backtest", "format_version": "1.0",',
-  ' "request_reference": "REQ-2026-0007", "covered_types": ["media-storm"], "events": []}',
-].join('\n');
+// The exploration response of the fixtures, two invented types, as an AI writes it, and a
+// research result, which the exploration screen refuses (CA-TAX-17).
+const RESPONSE = JSON.stringify(completeResponse, null, 2);
+const RESEARCH_RESULT = researchResult.pasted.join('\n');
 
 /** Opens the exploration screen, chooses general mode or an idea, and generates the prompt. */
 async function generate(page: Page, idea?: string): Promise<void> {
@@ -65,16 +52,14 @@ export function typesExplore(): void {
 
       await page.getByRole('button', { name: 'Check the response' }).click();
       const first = page.getByRole('region', { name: 'Proposed type 1' });
-      await expect(first.getByText('Courtside ejection appeal').first()).toBeVisible();
+      await expect(first.getByText('Trade request made public').first()).toBeVisible();
       const second = page.getByRole('region', { name: 'Proposed type 2' });
-      await expect(
-        second.getByText('This type has no name, so it cannot become a proposal.'),
-      ).toBeVisible();
+      await expect(second.getByText('Left off the all-star roster').first()).toBeVisible();
       await first.getByRole('checkbox', { name: 'Create a proposal from this type' }).check();
       await page.getByRole('button', { name: 'Create the ticked proposals' }).click();
 
       await expect(page.getByText('1 proposal created')).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Courtside ejection appeal' })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Trade request made public' })).toBeVisible();
       await expect(field).toHaveValue('');
       await page.reload();
       await generate(page);

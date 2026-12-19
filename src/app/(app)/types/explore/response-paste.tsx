@@ -61,14 +61,20 @@ function refusalOf(
   return { errorSummaryTitle: sentence('taxonomy.exploreCreateFailedTitle'), message: failure };
 }
 
-/** What a confirmation saved: the proposals created, with a link to each, and the elements copied (TAX-17). */
+/**
+ * What a confirmation saved (TAX-17): the proposals created, if any, with a link to each,
+ * and whether the chosen elements were copied into the targeted proposal.
+ */
 function Created({
   step,
 }: Readonly<{ step: Extract<ResponseStep, { kind: 'created' }> }>): ReactNode {
   const k = formatCount(step.created.length);
   return (
     <div className="flex flex-col gap-2">
-      <Notice tone="success" message={sentence('taxonomy.exploreCreated', { k })} />
+      <Notice
+        tone="success"
+        message={step.created.length > 0 ? sentence('taxonomy.exploreCreated', { k }) : undefined}
+      />
       <ul className="flex flex-col gap-1">
         {step.created.map((type) => (
           <li key={type.href}>
@@ -76,7 +82,10 @@ function Created({
           </li>
         ))}
       </ul>
-      {step.copied && <p>{sentence('taxonomy.exploreElementsCopied')}</p>}
+      <Notice
+        tone="success"
+        message={step.copied ? sentence('taxonomy.exploreElementsCopied') : undefined}
+      />
     </div>
   );
 }
@@ -174,18 +183,24 @@ function Previewed({
   step,
 }: Readonly<{ step: Extract<ResponseStep, { kind: 'preview' }> }>): ReactNode {
   const { proposal } = step;
+  const above = step.isChangedElsewhere ? proposal : null;
   return (
     <>
-      {step.isChangedElsewhere && proposal !== null && (
+      {above !== null && (
         <ChangedElsewhereNotice
           title={sentence('interface.changedElsewhereTitle')}
           message={sentence('interface.changedElsewhereMessage')}
           currentVersionTitle={sentence('interface.currentVersionTitle')}
         >
-          <ProposalSheet proposal={proposal} />
+          <ProposalSheet proposal={above} isFirstSheet />
         </ChangedElsewhereNotice>
       )}
-      <ResponsePreview preview={step.preview} proposal={proposal} chosen={step.chosen} />
+      <ResponsePreview
+        preview={step.preview}
+        proposal={proposal}
+        chosen={step.chosen}
+        isSheetAbove={above !== null}
+      />
     </>
   );
 }
