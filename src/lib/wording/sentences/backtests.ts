@@ -175,7 +175,6 @@ export const backtestsSentences = {
   inProgress: 'Backtest in progress: {player} — prompt copied {when}',
   inProgressWithOthers:
     'Backtest in progress: {player} — prompt copied {when} — {k} other {k|request|requests} in progress',
-  pasteResult: 'Paste result',
   later: 'Later',
   bannerNotHidden: 'The banner was not hidden',
   bannerNotHiddenNow: 'The app cannot hide the banner right now: try again in a few minutes.',

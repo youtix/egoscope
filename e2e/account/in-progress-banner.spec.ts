@@ -68,9 +68,16 @@ export function inProgressBanner(): void {
       await expect(page.getByRole('status').filter({ hasText: /^Offline/u })).toBeVisible();
       await expect(bannerOf(page)).toContainText(second.player.name);
       await expect(bannerOf(page).getByRole('link', { name: 'Paste result' })).toBeVisible();
+      // "Later" needs the server, so the copy of Home says it is unavailable, and why.
+      const later = bannerOf(page).getByRole('button', { name: 'Later' });
+      await expect(later).toBeDisabled();
+      await expect(later).toHaveAccessibleDescription(
+        'Unavailable offline: connect to the internet to do this.',
+      );
 
       await page.context().setOffline(false);
       await expect(page.getByText(/^Offline/u)).toBeHidden();
+      await expect(later).toBeEnabled();
     });
 
     test('[IHM-40] [CL-IHM-13] hides the banner on every device with "Later"', async ({
