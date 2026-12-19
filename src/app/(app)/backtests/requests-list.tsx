@@ -123,7 +123,7 @@ function RequestItem({
 }
 
 /** What the list shows instead of requests of `status`: what is missing and how a request is born (IHM-56). */
-function EmptyRequests({ status }: Readonly<{ status: BacktestRequestStatus }>): ReactNode {
+function EmptyStatus({ status }: Readonly<{ status: BacktestRequestStatus }>): ReactNode {
   switch (status) {
     case 'to_do': {
       return (
@@ -160,6 +160,29 @@ function pageHref(query: RequestsQuery, page: number): Route {
     [PARAMS.page]: String(page),
   });
   return `/backtests?${params.toString()}`;
+}
+
+/**
+ * What the list shows when it has no request to show (IHM-56, IHM-18): on the first page,
+ * why the status is empty and how a request is born; on a later page, that the page is
+ * past the last request, with the way back to the first page.
+ */
+function EmptyRequests({ query }: Readonly<{ query: RequestsQuery }>): ReactNode {
+  if (query.page > FIRST_PAGE) {
+    return (
+      <EmptyState
+        title={sentence('backtests.pageWithoutRequest')}
+        reason={sentence('backtests.pageWithoutRequestReason')}
+        action={
+          <LinkButton
+            href={pageHref(query, FIRST_PAGE)}
+            label={sentence('backtests.goToFirstPage')}
+          />
+        }
+      />
+    );
+  }
+  return <EmptyStatus status={query.status} />;
 }
 
 /** The move to the page before and the page after, where there are any (IHM-18). */
@@ -217,7 +240,7 @@ export function RequestsList({ page }: Readonly<{ page: RequestsPage }>): ReactN
           key: String(request.id),
           content: <RequestItem request={request} zone={zone} at={at} />,
         }))}
-        emptyState={<EmptyRequests status={query.status} />}
+        emptyState={<EmptyRequests query={query} />}
         pagination={(query.page > FIRST_PAGE || page.hasNextPage) && <RequestPages page={page} />}
       />
     </>

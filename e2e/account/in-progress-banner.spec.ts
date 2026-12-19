@@ -15,6 +15,22 @@ import type { Page } from '@playwright/test';
 const bannerOf = (page: Page) =>
   page.getByRole('status').filter({ hasText: 'Backtest in progress' });
 
+/** Waits until the worker that the app registers by itself is active. */
+async function appWorkerReady(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+}
+
+/** The paths of the screens of which the device keeps a copy. */
+async function keptCopies(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const copies = await globalThis.caches.open('egoscope-screens');
+    const requests = await copies.keys();
+    return requests.map((request) => new URL(request.url).pathname);
+  });
+}
+
 /** Declares the journey of the banner, in journey-order.spec.ts. */
 export function inProgressBanner(): void {
   test.describe('the backtest in progress banner', () => {
@@ -31,6 +47,30 @@ export function inProgressBanner(): void {
       await banner.getByRole('link', { name: 'Paste result' }).click();
 
       await expect(page).toHaveURL(`/backtests/${String(second.request.id)}/import`);
+    });
+
+    test('[IHM-40] [IHM-57] [IHM-58] shows the banner offline from the copy of Home that the device keeps', async ({
+      page,
+      instance,
+    }) => {
+      const { second } = await instance.seed('own-copied-requests');
+      await logInAsOwner(page);
+      await expect(bannerOf(page)).toContainText(second.player.name);
+      await appWorkerReady(page);
+      // Opened with the worker in control, Home is kept on the device with its banner.
+      await page.goto('/');
+      await expect(bannerOf(page)).toContainText(second.player.name);
+      await expect.poll(async () => keptCopies(page)).toContain('/');
+
+      await page.context().setOffline(true);
+      await page.goto('/');
+
+      await expect(page.getByRole('status').filter({ hasText: /^Offline/u })).toBeVisible();
+      await expect(bannerOf(page)).toContainText(second.player.name);
+      await expect(bannerOf(page).getByRole('link', { name: 'Paste result' })).toBeVisible();
+
+      await page.context().setOffline(false);
+      await expect(page.getByText(/^Offline/u)).toBeHidden();
     });
 
     test('[IHM-40] [CL-IHM-13] hides the banner on every device with "Later"', async ({

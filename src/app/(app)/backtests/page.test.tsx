@@ -92,6 +92,35 @@ describe('BacktestRequestsPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.queryByRole('link', { name: 'Corwin Ashgrove' })).not.toBeInTheDocument();
   });
 
+  it('[IHM-18] [IHM-56] says that a page past the last one is empty, and links to the first page of the status', async () => {
+    signedIn();
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    await insertEventType(database.db);
+    await insertPlayer(database.db, { source: 'p09' });
+    await insertRequest(database.db, {
+      playerId: leaguePlayerId('p09'),
+      overrides: { status: 'imported', importedAt: new Date(NOW) },
+    });
+    getDb.mockResolvedValue({ ok: true, db: database.db });
+
+    render(
+      await BacktestRequestsPage({
+        params: NO_PARAMS,
+        searchParams: Promise.resolve({ status: 'imported', page: '9' }),
+      }),
+    );
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'This page has no request' }),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to the first page' })).toHaveAttribute(
+      'href',
+      '/backtests?status=imported&page=1',
+    );
+    expect(screen.queryByRole('link', { name: 'Soren Vail' })).not.toBeInTheDocument();
+  });
+
   it('[IHM-56] shows the empty state of the requests to do when there is none', async () => {
     signedIn();
     const database = await createTestDatabase();
@@ -115,7 +144,8 @@ describe('BacktestRequestsPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[IHM-10] sends a device without a session to the login page, which returns to the requests, and reads nothing', async () => {
     getDb.mockClear();
-    vi.mocked(guardScreen).mockImplementation(() => {
+    vi.mocked(guardScreen).mockImplementation(async () => {
+      await Promise.resolve();
       redirect('/log-in?next=%2Fbacktests');
     });
 

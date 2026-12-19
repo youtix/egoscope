@@ -237,6 +237,31 @@ describe('RequestsList', () => {
     });
   });
 
+  describe('past the last page', () => {
+    it('[IHM-18] [IHM-56] says that the page is empty, not that no request exists, and links to page 1 of the status', () => {
+      render(
+        <RequestsList page={pageOf({ query: { status: 'imported', page: 3 }, requests: [] })} />,
+      );
+
+      expect(
+        screen.getByRole('heading', { level: 2, name: 'This page has no request' }),
+      ).toBeVisible();
+      expect(screen.getByText('The requests of this status end before this page.')).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Go to the first page' })).toHaveAttribute(
+        'href',
+        '/backtests?status=imported&page=1',
+      );
+      expect(screen.queryByText('No request imported')).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Open the players' })).not.toBeInTheDocument();
+    });
+
+    it('[IHM-56] keeps the first page of an empty status as the empty state of the status', () => {
+      render(<RequestsList page={pageOf({ requests: [] })} />);
+
+      expect(screen.queryByRole('link', { name: 'Go to the first page' })).not.toBeInTheDocument();
+    });
+  });
+
   describe('the pages', () => {
     it('[IHM-18] shows no move on a single page, and only the next page on the first of several', () => {
       const { unmount } = render(<RequestsList page={pageOf()} />);
@@ -287,6 +312,7 @@ describe('RequestsList', () => {
     const states = [
       pageOf(),
       pageOf({ requests: [] }),
+      pageOf({ query: { status: 'to_do', page: 3 }, requests: [] }),
       pageOf({ query: { status: 'imported', page: 2 }, hasNextPage: true }),
     ];
     for (const page of states) {

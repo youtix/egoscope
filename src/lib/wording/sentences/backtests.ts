@@ -165,6 +165,9 @@ export const backtestsSentences = {
   noRequestCanceled: 'No request canceled',
   noRequestCanceledReason: 'A request is canceled from its screen, when you no longer need it.',
   openPlayers: 'Open the players',
+  pageWithoutRequest: 'This page has no request',
+  pageWithoutRequestReason: 'The requests of this status end before this page.',
+  goToFirstPage: 'Go to the first page',
 
   // The "Backtest in progress" banner of Home: its message, its two actions, and what its
   // "Later" says when it was refused or when the setting changed meanwhile (IHM-40,
