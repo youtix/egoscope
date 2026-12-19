@@ -1,13 +1,15 @@
 /**
- * The line in which the runs of scripts/with-lock.ts wait for a slot of the heavy-script
- * lock: first come, first served, on the wrapper's monotonic clock. The mutual exclusion
- * stays `flock` on each slot's lock file; the queue only decides which waiter tries.
+ * A line in which the runs of scripts/with-lock.ts wait for a slot of the lock: first
+ * come, first served, on the wrapper's monotonic clock. The mutual exclusion stays `flock`
+ * on each slot's lock file; the queue only decides which waiter tries. The heavy scripts
+ * and the commit lints (scripts/commit-lint-line.ts) each have a line of their own.
  *
- * - The ticket. Each waiter has one JSON file in the folder `egoscope-heavy-queue`
- *   beside the lock files, named `<pid>-<arrival rounded to the millisecond>.json`. It
- *   holds the waiter's pid, `arrivedAt` (when it first registered), `polls` (raised at
- *   every poll), `polledAt` (when it last polled), `slots` (the lock files it may take,
- *   in its order of trial), and its `command` and `cwd`. The owner writes the ticket
+ * - The ticket. Each waiter has one JSON file in the folder of its line beside the lock
+ *   files, `egoscope-heavy-queue` for the heavy scripts, named `<pid>-<arrival rounded to
+ *   the millisecond>.json`. It holds the waiter's pid, `arrivedAt` (when it first
+ *   registered), `polls` (raised at every poll), `polledAt` (when it last polled), `slots`
+ *   (the lock files it may take, in its order of trial), and its `command` and `cwd`.
+ *   The caller names the folder of the line. The owner writes the ticket
  *   whole at every poll, to `<name>.tmp` first, then renames it over the ticket, so that
  *   a reader never sees half a ticket. It registers before its first attempt, and
  *   leaves the line once it holds a slot, or on any other way out of its wait.
@@ -113,7 +115,8 @@ export type Place = Readonly<{
   leave: () => void;
 }>;
 
-const QUEUE_FOLDER = 'egoscope-heavy-queue';
+/** The folder of the heavy line, beside the lock files. */
+export const QUEUE_FOLDER = 'egoscope-heavy-queue';
 const TICKET_EXTENSION = '.json';
 const TEMPORARY_EXTENSION = '.tmp';
 const FROZEN_TICKET_SECONDS = 20;
@@ -302,15 +305,16 @@ function hasWrittenTicket(folder: string, file: string, ticket: Ticket): boolean
 }
 
 /**
- * Registers a waiter in the line of the lock folder `lockFolder`, under its arrival: the
- * place it polls at every attempt and leaves once it holds a slot or stops waiting.
+ * Registers a waiter in the line of the lock folder `lockFolder` whose tickets the folder
+ * `line.queue` beside the lock files holds, under its arrival: the place it polls at every
+ * attempt and leaves once it holds a slot or stops waiting.
  */
 export function joinQueue(
   lockFolder: string,
   own: Omit<Ticket, 'polls' | 'polledAt'>,
-  delays: Delays,
+  line: Delays & Readonly<{ queue: string }>,
 ): Place {
-  const folder = path.join(lockFolder, QUEUE_FOLDER);
+  const folder = path.join(lockFolder, line.queue);
   const name = `${String(own.pid)}-${String(Math.round(own.arrivedAt))}${TICKET_EXTENSION}`;
   const file = path.join(folder, name);
   let polls = 0;
@@ -325,7 +329,7 @@ export function joinQueue(
         hasToldUnplaced = true;
         console.error(`[lock] Cannot join the queue in ${folder}: waiting without a place in it.`);
       }
-      const turn = takeTurn({ found: readLine(folder), own: ticket, sightings, now }, delays);
+      const turn = takeTurn({ found: readLine(folder), own: ticket, sightings, now }, line);
       sightings = turn.sightings;
       for (const staleName of turn.stale) {
         remove(path.join(folder, staleName));

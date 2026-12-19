@@ -343,7 +343,7 @@ describe('with-lock', { timeout: 30_000 }, () => {
   it('writes the time of each poll in its ticket, so a waiter keeps its ticket past the limit', () => {
     const folder = lockFolder();
     const own = { pid: process.pid, arrivedAt: 1000, slots: [LOCK], command: 'x', cwd: '/w' };
-    const place = joinQueue(folder, own, { frozenMs: 20_000, limitMs: 10_000 });
+    const place = joinQueue(folder, own, { frozenMs: 20_000, limitMs: 10_000, queue: QUEUE });
     place.poll(1000);
     const turn = place.poll(16_000);
     const read = queueFiles(folder).map((name) =>

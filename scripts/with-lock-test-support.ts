@@ -25,8 +25,14 @@ export const LOCK_2 = 'egoscope-heavy-2.lock';
 const UNTIL_POLL_MS = 50;
 // The mode of a stand-in program: executable.
 const EXECUTABLE = 0o755;
-/** The folder of the line, beside the lock files. */
+/** The folder of the heavy line, beside the lock files. */
 export const QUEUE = 'egoscope-heavy-queue';
+/** The first two slots of the commit lints, and the folder of their line. */
+export const COMMIT_LOCK = 'egoscope-commit-lint-1.lock';
+export const COMMIT_LOCK_2 = 'egoscope-commit-lint-2.lock';
+export const COMMIT_QUEUE = 'egoscope-commit-lint-queue';
+/** The kill priority that the fresh file of each run holds, below the wrapper's. */
+const START_PRIORITY = '0\n';
 // Where the state letter of /proc/<pid>/stat starts, after the command name's parenthesis.
 const STATE_OFFSET = 2;
 // The state letters of a process stopped by a signal, and of one that ended unreaped.
@@ -111,18 +117,21 @@ export function lockFolder(): string {
 
 /**
  * Writes the fake `systemd-run` of one run in a fresh folder, outside the lock folder and
- * removed when the test ends; returns that folder and the reader of its calls.
+ * removed when the test ends, with a file of the kill priority beside it, so that no run
+ * raises the real one; returns that folder, the file and the reader of its calls.
  */
-function scopeFolder(): Readonly<{ bin: string; calls: () => readonly string[] }> {
+function scopeFolder(): Readonly<{ bin: string; oomFile: string; calls: () => readonly string[] }> {
   const bin = mkdtempSync(path.join(tmpdir(), 'egoscope-systemd-run-'));
   onTestFinished(() => {
     rmSync(bin, { recursive: true, force: true });
   });
   const calls = path.join(bin, 'calls');
   writeFileSync(path.join(bin, 'systemd-run'), `${fakeScope(calls)}\n`, { mode: EXECUTABLE });
+  const oomFile = path.join(bin, 'oom_score_adj');
+  writeFileSync(oomFile, START_PRIORITY);
   const read = (): readonly string[] =>
     existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').slice(0, -1) : [];
-  return { bin, calls: read };
+  return { bin, oomFile, calls: read };
 }
 
 /**
@@ -136,9 +145,12 @@ export function start(args: readonly string[], folder: string, extra: Env = {}):
     CI: undefined,
     EGOSCOPE_LOCK_HELD: undefined,
     EGOSCOPE_LOCK_VERBOSE: undefined,
+    EGOSCOPE_LOCK_COMMIT_SLOTS: undefined,
+    EGOSCOPE_LOCK_COMMIT_WAIT_SECONDS: undefined,
     EGOSCOPE_TEST_SCOPE: undefined,
     NODE_OPTIONS: undefined,
     EGOSCOPE_LOCK_DIR: folder,
+    EGOSCOPE_LOCK_OOM_FILE: scope.oomFile,
     ...extra,
     PATH: `${scope.bin}:${extra['PATH'] ?? process.env['PATH'] ?? ''}`,
   };
@@ -232,21 +244,21 @@ export function narrowCommands(): typeof whole {
   return (...words) => [eslint(), ...whole(...words)];
 }
 
-/** The files in the line of `folder`: none when there is no line. */
-export function queueFiles(folder: string): string[] {
-  const queue = path.join(folder, QUEUE);
+/** The files in the line `line` of `folder`, the heavy one by default: none when there is no line. */
+export function queueFiles(folder: string, line = QUEUE): string[] {
+  const queue = path.join(folder, line);
   return existsSync(queue) ? readdirSync(queue) : [];
 }
 
-/** The ticket of `run` in the line of `folder`, if it is there. */
-export function ticketOf(folder: string, run: Run): Ticket | undefined {
-  const name = queueFiles(folder).find(
+/** The ticket of `run` in the line `line` of `folder`, the heavy one by default, if it is there. */
+export function ticketOf(folder: string, run: Run, line = QUEUE): Ticket | undefined {
+  const name = queueFiles(folder, line).find(
     (file) => file.startsWith(`${String(run.child.pid)}-`) && file.endsWith('.json'),
   );
   try {
     return name === undefined
       ? undefined
-      : parseTicket(readFileSync(path.join(folder, QUEUE, name), 'utf8'));
+      : parseTicket(readFileSync(path.join(folder, line, name), 'utf8'));
   } catch {
     // The run left the line between the listing and the read.
     return undefined;

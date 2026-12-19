@@ -109,7 +109,12 @@ Once it holds its slot, the command runs under a memory ceiling of its own where
 quarter for a narrow one, without swap, so that a command that runs away is ended alone with status
 137 and a line that says so; the cure is to find what grows, never a larger ceiling. Each Node
 process under it gets the 4 GiB V8 heap it has without a ceiling on a machine of 16 GB, or the whole
-ceiling where that is smaller.
+ceiling where that is smaller. The pre-commit hook's ESLint run takes turns on a line of its own,
+one slot per 5 GiB of installed memory and at least one, under the ceiling of a narrow command, and
+never waits behind a heavy script; a lint that has waited five minutes fails the commit with a
+sentence that says the machine is busy, and the commit can be made again a few minutes later. On
+Linux the wrapper raises the out-of-memory kill priority of every command it starts, so that the
+system ends one of them before anything else.
 
 ## Layout
 
