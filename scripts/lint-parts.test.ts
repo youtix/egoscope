@@ -96,14 +96,12 @@ describe('the arguments of the parts', () => {
       'src/lib/[e-o]*',
       'src/lib/[p-s]*',
       'src/lib/[t-z]*',
-      'src/app',
     ]);
     expect(partArguments(['--max-warnings', '0', '--fix'])).toStrictEqual([
       ['--max-warnings', '0', '--fix', 'src/lib/[a-d]*/**'],
       ['--max-warnings', '0', '--fix', 'src/lib/[e-o]*/**'],
       ['--max-warnings', '0', '--fix', 'src/lib/[p-s]*/**'],
       ['--max-warnings', '0', '--fix', 'src/lib/[t-z]*/**'],
-      ['--max-warnings', '0', '--fix', 'src/app/**'],
       [
         '--max-warnings',
         '0',
@@ -116,8 +114,6 @@ describe('the arguments of the parts', () => {
         'src/lib/[p-s]*/',
         '--ignore-pattern',
         'src/lib/[t-z]*/',
-        '--ignore-pattern',
-        'src/app/',
         '.',
       ],
     ]);

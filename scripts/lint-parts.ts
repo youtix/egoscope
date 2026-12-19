@@ -4,7 +4,7 @@
  *   bun scripts/lint-parts.ts [ESLint options...]
  *
  * - The type-aware rules make each ESLint process hold the types of every file it lints and
- *   of what they import: one process over the whole project peaked at 5.9 GiB on a GitHub
+ *   of what they import: one process over the whole project peaked at 5.7 to 6.3 GiB on a GitHub
  *   runner in December 2026, and grew with every file. A part gives its memory back when it
  *   ends, so the peak of the lint is that of its largest part, which grows with that part
  *   alone (README.md, "the lint's memory").
@@ -23,13 +23,14 @@ import { constants } from 'node:os';
 import { HEAP_SCRIPT } from './lint-heap';
 
 // The folders of the parts before the last: the modules of src/lib by the first letter of
-// their name, in ranges of a few hundred files each, then the routes.
+// their name, in ranges of a few hundred files each. The last part, the rest of the project
+// with src/app, peaked under the largest of them; a part of its own for src/app saved no
+// memory and cost time (README.md, "the lint's memory").
 export const LINT_PARTS: readonly string[] = [
   'src/lib/[a-d]*',
   'src/lib/[e-o]*',
   'src/lib/[p-s]*',
   'src/lib/[t-z]*',
-  'src/app',
 ];
 
 // The exit code of a process that a signal ended is 128 plus the signal's number.
