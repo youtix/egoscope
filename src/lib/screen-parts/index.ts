@@ -1,0 +1,34 @@
+// The public API of the display code that several routes share (module map, section 2.6):
+// values in, props or elements of `@/lib/ui` out, every text from `@/lib/wording`; no
+// database, no Server Action, no state, no fetch. One sub-folder per domain module whose
+// values the parts read, which they import as types only, since client components import
+// this barrel. Each task adds its group of exports here, one commented group per part.
+
+// --- taxonomy: the fields of a type sheet and the clean-and-datable checklist ---
+export { ChecklistFields } from './taxonomy/checklist-fields';
+export type { ChecklistFieldsProps } from './taxonomy/checklist-fields';
+export { invalidSheetErrors, sheetRefusalErrors } from './taxonomy/sheet-errors';
+export type { SheetFieldErrors, SheetRefusal } from './taxonomy/sheet-errors';
+export { SheetFields } from './taxonomy/sheet-fields';
+export type { SheetFieldsProps } from './taxonomy/sheet-fields';
+export {
+  checklistFieldName,
+  parseConfirmedPoints,
+  parseModifiedSheet,
+  parseProposalSheet,
+  parseSwitchedOffCriterion,
+  sheetFieldNames,
+  sheetPrefix,
+} from './taxonomy/sheet-form-data';
+export type {
+  SheetDefaults,
+  SheetField,
+  SheetFieldNames,
+  SheetParseRefusal,
+} from './taxonomy/sheet-form-data';
+export {
+  checklistPointSentence,
+  documentationDifficultyOptions,
+  sheetFieldLabel,
+  switchedOffCriterionOptions,
+} from './taxonomy/sheet-labels';

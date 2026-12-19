@@ -273,5 +273,8 @@ export const interfaceSentences = {
   guideNowHidden: 'The guide is hidden on every device.',
   guideStillShown: 'The guide is shown on every device.',
 
+  // the words that FormField shows beside the label of a required field (IHM-61, IHM-62)
+  requiredMark: '(required)',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
