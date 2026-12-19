@@ -19,7 +19,11 @@ import {
 import { record } from '@/lib/journal';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertAwaitingCase,
   insertEventType,
+  insertLeagueSeason,
+  insertPlayer,
+  insertTrackedCase,
   insertTrend,
   insertValueVersion,
   MEDIA_STORM,
@@ -39,6 +43,7 @@ const AT = toEpochMs(Date.UTC(2026, 11, 2, 3));
 const daysBefore = (days: number) => new Date(AT - days * DAY);
 const RETENTION_DAYS = 30;
 const PASS = '00000000-0000-4000-8000-000000000003';
+const SEASON = '2024-25';
 
 /** A pass of the scheduler over the registry of the application, on the process's fake cache. */
 async function load() {
@@ -186,8 +191,9 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await db
       .insert(databaseActivityMinutes)
       .values({ minuteAt: new Date(Date.UTC(2026, 9, 31, 23, 59)), instanceId: 'instance-a' });
-    // A trend of the historical-only view with two versions and no waiting tracked case: the
-    // older version goes, the newer stays.
+    // A trend of the historical-only view with two versions and a tracked case, created between
+    // them, whose measured game started long before the purge: it no longer waits, so the
+    // older version goes and the newer stays.
     await insertEventType(db);
     const trend = await insertTrend(db, { eventTypeId: MEDIA_STORM, view: 'historical_only' });
     await insertValueVersion(db, {
@@ -198,6 +204,19 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       subject: { trendId: trend.id },
       effectiveAt: toEpochMs(AT - DAY),
     });
+    const gameIds = await insertLeagueSeason(db, SEASON);
+    const gameId = gameIds.values().next().value;
+    expect(gameId).toBeGreaterThan(0);
+    const player = await insertPlayer(db, { source: 'p01' });
+    const waiting = await insertAwaitingCase(db, {
+      playerId: player.id,
+      overrides: {
+        measuredGameId: gameId,
+        createdAt: new Date(AT - 1.5 * DAY),
+        referenceInstantAt: new Date(AT - 1.5 * DAY),
+      },
+    });
+    await insertTrackedCase(db, { caseId: waiting.id });
   }
 
   it("[TRV-48] [TRV-25] [CL-SEN-18] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {

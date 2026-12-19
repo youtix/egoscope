@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -52,6 +52,8 @@ const T = toEpochMs(Date.UTC(2025, 6, 1, 12));
 const CUT = T;
 const LATER = toEpochMs(T + 3_600_000);
 const DAY_MS = 86_400_000;
+// The step of the clock that an on-demand pass reads: 25 reads end the pass's budget of 240 s.
+const CLOCK_STEP_MS = 10_000;
 const SEASON = '2024-25';
 const PERIOD = [{ eventTypeId: MEDIA_STORM, startOn: '2023-10-24', endOn: '2025-06-02' }];
 const STORM_COUNT = 2;
@@ -103,7 +105,7 @@ async function contextOf(db: Database, endsAt: EpochMs): Promise<TaskContext> {
   const [running] = await db
     .select({ id: taskRuns.id })
     .from(taskRuns)
-    .where(eq(taskRuns.taskKey, 'recalculation'));
+    .where(and(eq(taskRuns.taskKey, 'recalculation'), isNull(taskRuns.finishedAt)));
   const [run] = running
     ? [running]
     : await db
@@ -125,6 +127,22 @@ async function contextOf(db: Database, endsAt: EpochMs): Promise<TaskContext> {
     trigger: 'scheduled',
     runId: run?.id ?? 0,
   };
+}
+
+/**
+ * An earlier run of the task, finished, so that the ids of the task runs and those of the
+ * recalculation jobs no longer coincide on a fresh database: the next run is the second.
+ */
+async function earlierRun(db: Database): Promise<void> {
+  await db.insert(taskRuns).values({
+    taskKey: 'recalculation',
+    trigger: 'scheduled',
+    dueAt: new Date(T),
+    startedAt: new Date(T),
+    finishedAt: new Date(T),
+    result: 'succeeded',
+    passId: PASS,
+  });
 }
 
 /** The recalculation that the owner asks for, recorded as the actions record it. */
@@ -169,9 +187,12 @@ describe('the recalculation task handler', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
   it("[CL-SEN-16] [SEN-36] [TRV-30] answers more with the runner's own cursor when the budget cuts the job, the job still running, then succeeded at the chunk that ends it", async () => {
     const db = await world();
+    await earlierRun(db);
     const jobId = await requested(db);
+    const context = await contextOf(db, CUT);
+    expect(context.runId).not.toBe(jobId);
 
-    await expect(runRecalculation(await contextOf(db, CUT))).resolves.toStrictEqual({
+    await expect(runRecalculation(context)).resolves.toStrictEqual({
       kind: 'more',
       cursor: String(jobId),
     });
@@ -184,8 +205,10 @@ describe('the recalculation task handler', { timeout: DATABASE_TEST_TIMEOUT_MS }
       kind: 'done',
       result: 'succeeded',
     });
-    await expect(jobsOf(db)).resolves.toStrictEqual([]);
-    await expect(endsOf(db)).resolves.toStrictEqual([{ cause: 'recalculation', profileCount: 1 }]);
+    expect({ jobs: await jobsOf(db), ends: await endsOf(db) }).toStrictEqual({
+      jobs: [],
+      ends: [{ cause: 'recalculation', profileCount: 1 }],
+    });
   });
 
   it('[CL-SEN-16] [TRV-30] ends the run as failed when the statistics source is not configured, the job as it was and still due, and the next chunk does the same unit again', async () => {
@@ -241,6 +264,17 @@ describe('the recalculation task handler', { timeout: DATABASE_TEST_TIMEOUT_MS }
     const db = await world();
     await requested(db);
     const before = await jobsOf(db);
+    // A clock that moves on at each read, so that a pass whose chunks never end runs out of
+    // its budget and the test fails instead of hanging.
+    let reading: number = T;
+    onTestFinished(
+      installFakeClock({
+        now: () => {
+          reading += CLOCK_STEP_MS;
+          return toEpochMs(reading);
+        },
+      }),
+    );
     scheduled.after.mockClear();
     vi.resetModules();
     vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
