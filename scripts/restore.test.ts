@@ -45,6 +45,8 @@ vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
 });
 
 const ROOT = path.join(import.meta.dirname, '..');
+// The command, by its full path, which no tool reads as a path relative to this folder.
+const COMMAND = path.join(import.meta.dirname, 'restore.ts');
 // Tuesday 1 December 2026, 09:00 UTC: the instant of the export, and of the recalculations.
 const T = toEpochMs(Date.UTC(2026, 11, 1, 9));
 const LATER = toEpochMs(T + 3_600_000);
@@ -63,7 +65,7 @@ type Outcome = Readonly<{ status: number | null; lines: readonly string[] }>;
 function run(args: readonly string[], variables: Readonly<Record<string, string>> = {}): Outcome {
   const result = spawnSync(
     'bun',
-    ['--no-env-file', '--tsconfig-override=tsconfig.commands.json', 'scripts/restore.ts', ...args],
+    ['--no-env-file', '--tsconfig-override=tsconfig.commands.json', COMMAND, ...args],
     { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ...variables } },
   );
   return { status: result.status, lines: `${result.stdout}${result.stderr}`.split('\n') };
