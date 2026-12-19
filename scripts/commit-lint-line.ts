@@ -37,7 +37,7 @@ type Failing<T> = Readonly<({ ok: true } & T) | { ok: false; error: string }>;
 /** The times of a wait: now, its start and its limit, in milliseconds. */
 type Timing = Readonly<{ now: number; waitStart: number; limitMs: number }>;
 /** What to tell a waiter at a poll, and whether it gives up. */
-export type Verdict = Readonly<{ giveUp: boolean; message: string }>;
+type Verdict = Readonly<{ giveUp: boolean; message: string }>;
 /** How the runs of one class wait in their line. */
 export type LineRule = Readonly<{
   /** The value of EGOSCOPE_LOCK_HELD that the hold shells of its slots give the command. */
