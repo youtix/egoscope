@@ -54,12 +54,12 @@ const NO_GAPS: CalculationValues['gaps'] = {
   rangeHigh: null,
 };
 const TALLY: CalculationValues['tally'] = {
-  eventCount: 7,
-  caseCount: 7,
+  eventCount: 9,
+  caseCount: 9,
   groupedEventCount: 0,
   awaitingCount: 0,
   validCount: 7,
-  excludedCount: 0,
+  excludedCount: 2,
   manuallyExcludedCount: 0,
   notMeasurableCount: 0,
   coOccurringCount: 0,
@@ -72,7 +72,8 @@ const TALLY: CalculationValues['tally'] = {
 };
 
 /**
- * The values of a profile of seven historical valid cases: a probable increase of high
+ * The values of a profile of nine cases, seven of them historical valid cases and two
+ * excluded, so that no count of the cases passes for that of the valid ones: a probable increase of high
  * confidence, of mean +0.80 from +0.12 to +1.48, five cases above zero, two below and one
  * on a low-confidence event, under a threshold of five cases, with `more` over them.
  */
@@ -211,9 +212,11 @@ describe('ProfileSummaryView', () => {
     renderProfile();
 
     expect(factsOf(['Player', 'Type'])).toStrictEqual(['Darnell Quayle', 'Media storm']);
-    expect(
-      missing(['probable, increase', 'High', '+0.80', 'from +0.12 to +1.48', '7 valid cases']),
-    ).toStrictEqual([]);
+    expect(missing(['probable, increase', 'High', '+0.80', 'from +0.12 to +1.48'])).toStrictEqual(
+      [],
+    );
+    // The verdict writes its own count of the valid cases, and so does the mean gap.
+    expect(screen.getAllByText('7 valid cases')).toHaveLength(2);
     expect(missing(['Fragile', 'Why lower', TREND_TITLE])).toHaveLength(3);
     await expectSoundScreen();
   });
@@ -256,18 +259,29 @@ describe('ProfileSummaryView', () => {
     expect(screen.getByText('7 valid cases: 7 historical')).toBeVisible();
   });
 
-  it('[SEN-31] [IHM-24] writes below the threshold the case threshold that the calculation of the profile applied', async () => {
+  it('[SEN-31] [IHM-24] writes below the threshold the case threshold that the calculation of the profile applied, and gives a verdict to a profile that reaches it', async () => {
+    // Five valid cases under a threshold of six, then four under a threshold of four: no
+    // fixed threshold puts both on the right side.
     const values = valuesOf(
       { verdict: { level: 'inconclusive', direction: null }, validCaseThreshold: 6 },
-      { caseCount: 6, validCount: 4, historicalValidCount: 4, excludedCount: 2 },
+      { caseCount: 7, validCount: 5, historicalValidCount: 5, excludedCount: 2 },
     );
-    renderProfile(profileOf({ notices: ['below_threshold'] }, values));
+    const { unmount } = renderProfile(profileOf({ notices: ['below_threshold'] }, values));
 
     expect(
-      screen.getByText('inconclusive for this player (4 valid cases of the 6 needed)'),
+      screen.getByText('inconclusive for this player (5 valid cases of the 6 needed)'),
     ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument();
     expect(factsOf(['Case threshold'])).toStrictEqual(['6']);
     await expectSoundScreen();
+    unmount();
+    const reached = valuesOf(
+      { validCaseThreshold: 4 },
+      { validCount: 4, historicalValidCount: 4, aboveZeroCount: 3, belowZeroCount: 1 },
+    );
+    renderProfile(profileOf({}, reached));
+    expect(screen.getByRole('button', { name: 'Verdict' })).toBeVisible();
+    expect(screen.queryByText(/inconclusive for this player/u)).not.toBeInTheDocument();
   });
 
   it('[SEN-31] [SEN-38] [IHM-45] puts no verdict on a profile below the threshold, not even the one its checks would give with the excluded cases', async () => {
@@ -325,10 +339,11 @@ describe('ProfileSummaryView', () => {
         'possible, increase',
         'Medium',
         '+0.31',
-        '63 valid cases',
         'The general trend describes all observed players, not any one of them.',
       ].filter((text) => trend.queryAllByText(text).length === 0),
     ).toStrictEqual([]);
+    // The trend's verdict and its mean gap each write the trend's valid cases, not its cases.
+    expect(trend.getAllByText('63 valid cases')).toHaveLength(2);
     await expectSoundScreen();
   });
 
@@ -345,9 +360,14 @@ describe('ProfileSummaryView', () => {
     ]);
     unmount();
     renderProfile(profileOf({ trend: trendOf() }));
+    const laterTrend = within(screen.getByRole('region', { name: TREND_TITLE }));
     expect(
       ['Verdict', 'Range'].map((name) => screen.getAllByRole('button', { name }).length),
     ).toStrictEqual([1, 1]);
+    // The player's labels come first on the screen: the trend's are plain.
+    expect(
+      ['Verdict', 'Range'].map((name) => laterTrend.queryByRole('button', { name })),
+    ).toStrictEqual([null, null]);
     expect(screen.queryByText(/inconclusive for this player/u)).not.toBeInTheDocument();
     await expectSoundScreen();
   });

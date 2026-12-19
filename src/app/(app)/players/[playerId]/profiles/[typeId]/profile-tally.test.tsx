@@ -11,19 +11,20 @@ import type { CalculationValues } from '@/lib/sensitivity';
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 
-// Twelve events of seven valid cases, two grouped into a case, one awaiting its game, two
-// excluded, one of them by the owner, one not measurable.
+// Seventeen events of thirteen cases, four grouped into a case: one awaiting its game, seven
+// valid, three excluded, one of them by the owner, and two not measurable; five co-occurring
+// and six whose gap is provisional. Every count differs, so that no fact shows another's.
 const TALLY: CalculationValues['tally'] = {
-  eventCount: 12,
-  caseCount: 11,
-  groupedEventCount: 2,
+  eventCount: 17,
+  caseCount: 13,
+  groupedEventCount: 4,
   awaitingCount: 1,
   validCount: 7,
-  excludedCount: 2,
+  excludedCount: 3,
   manuallyExcludedCount: 1,
-  notMeasurableCount: 1,
-  coOccurringCount: 1,
-  provisionalGapCount: 1,
+  notMeasurableCount: 2,
+  coOccurringCount: 5,
+  provisionalGapCount: 6,
   historicalValidCount: 7,
   trackedValidCount: 0,
   lowResearchConfidenceCount: 0,
@@ -32,10 +33,10 @@ const TALLY: CalculationValues['tally'] = {
 };
 const REASONS: CalculationValues['reasons'] = {
   awaitingGame: Object.fromEntries([['game_not_played_yet', 1]]),
-  notMeasurable: Object.fromEntries([['box_score_suspect', 1]]),
+  notMeasurable: Object.fromEntries([['box_score_suspect', 2]]),
   excluded: Object.fromEntries([
     ['manual', 1],
-    ['unusual_stakes', 1],
+    ['unusual_stakes', 2],
   ]),
 };
 
@@ -99,10 +100,10 @@ describe('ProfileTally', () => {
         'Provisional',
         'Not measurable',
       ].map((label) => factOf(label)),
-    ).toStrictEqual(['12', '11', '2', '7', '1', '1', '1 Box score suspect 1']);
+    ).toStrictEqual(['17', '13', '4', '7', '5', '6', '2 Box score suspect 2']);
     expect(
       ['Awaiting game', 'Excluded (doubtful case)'].map((label) => reasonsOf(label)),
-    ).toStrictEqual([['Game not played yet 1'], ['Unusual stakes 1', 'Excluded by you 1']]);
+    ).toStrictEqual([['Game not played yet 1'], ['Unusual stakes 2', 'Excluded by you 1']]);
     expect(screen.getByRole('button', { name: 'Excluded (doubtful case)' })).toBeVisible();
     await expectSoundTally();
   });
@@ -114,9 +115,12 @@ describe('ProfileTally', () => {
           tally: TALLY,
           reasons: REASONS,
           exits: Object.fromEntries([
-            ['no_longer_derived', 1],
-            ['dismissed', 2],
-            ['replaced_at_import', 1],
+            ['no_longer_derived', 6],
+            ['erased', 5],
+            ['replaced_at_import', 4],
+            ['deleted', 3],
+            ['merged', 2],
+            ['dismissed', 1],
           ]),
         }}
       />,
@@ -124,9 +128,12 @@ describe('ProfileTally', () => {
 
     expect(labels().at(-1)).toBe('Left the tally');
     expect(reasonsOf('Left the tally')).toStrictEqual([
-      'Dismissed 2',
-      'Replaced at import 1',
-      'No longer derived from the calendar 1',
+      'Dismissed 1',
+      'Merged with another event 2',
+      'Deleted 3',
+      'Replaced at import 4',
+      'Erased by requalification 5',
+      'No longer derived from the calendar 6',
     ]);
     await expectSoundTally();
   });
@@ -138,7 +145,7 @@ describe('ProfileTally', () => {
     expect(screen.getByRole('heading', { name: 'Tally' })).toBeVisible();
     expect(screen.queryByText('Left the tally')).not.toBeInTheDocument();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
-    expect(factOf('Excluded (doubtful case)')).toBe('2');
+    expect(factOf('Excluded (doubtful case)')).toBe('3');
     await expectSoundTally();
   });
 });
