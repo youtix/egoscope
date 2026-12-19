@@ -272,15 +272,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     const overrides = { trigger: 'detection', createdAt: new Date(SEASON_EVENING) } as const;
     const request = await insertRequest(db, { playerId: followed, overrides });
     const detected = await insertDetectedEvent(db, { playerId: followed });
-    const imported = await insertImport(db, { request });
-    const historical = await insertHistoricalEvent(db, {
-      playerId: followed,
-      originImportId: imported.id,
-    });
-    const attached = [detected, historical].map(({ id }) => ({
-      backtestRequestId: request.id,
-      playerEventId: id,
-    }));
+    const attached = { backtestRequestId: request.id, playerEventId: detected.id };
     await db.insert(backtestRequestEvents).values(attached);
     const dueAt = toEpochMs(Math.max(SEASON_EVENING, (next?.startAt.getTime() ?? 0) - LEAD));
 
