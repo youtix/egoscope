@@ -7,7 +7,7 @@ import { backupKey, decrypt, encrypt } from './encryption';
 import { compactInstant } from './prune';
 import { callStorage, causeOf, confirmGone, privateSpace, removeNamed } from './storage-calls';
 
-import type { BackupFailureCause, StorageAccess } from './storage-calls';
+import type { BackupFailureCause, StorageAccess, StorageCallAccess } from './storage-calls';
 import type { StoredFile } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
 import type { Secret } from '@/lib/env';
@@ -51,10 +51,10 @@ function probeOf(key: Secret): Probe {
 async function write(
   db: Database,
   probe: Probe,
-  access: StorageAccess,
+  access: StorageCallAccess,
 ): Promise<Result<StoredFile, StorageCheckFailure>> {
   const upload = async () => access.storage.upload(probe.name, probe.bytes, access.context);
-  const written = await callStorage(db, upload, probe.bytes.byteLength);
+  const written = await callStorage(db, { ...access, bytes: probe.bytes.byteLength }, upload);
   if (!written.ok) {
     await removeNamed(db, probe.name, access);
     return err(failed('write', causeOf(written.error, 'upload_failed')));
@@ -99,9 +99,11 @@ async function readAtMost(
 async function readBack(
   db: Database,
   { file, probe }: Readonly<{ file: StoredFile; probe: Probe }>,
-  access: StorageAccess,
+  access: StorageCallAccess,
 ): Promise<StorageCheckFailure | null> {
-  const read = await callStorage(db, async () => access.storage.download(file.id, access.context));
+  const read = await callStorage(db, access, async () =>
+    access.storage.download(file.id, access.context),
+  );
   if (!read.ok) {
     return failed('read', causeOf(read.error, 'storage_unreachable'));
   }
@@ -119,9 +121,11 @@ async function readBack(
 async function remove(
   db: Database,
   file: StoredFile,
-  access: StorageAccess,
+  access: StorageCallAccess,
 ): Promise<StorageCheckFailure | null> {
-  const deleted = await callStorage(db, async () => access.storage.delete(file.id, access.context));
+  const deleted = await callStorage(db, access, async () =>
+    access.storage.delete(file.id, access.context),
+  );
   if (!deleted.ok) {
     return failed('delete', causeOf(deleted.error, 'storage_unreachable'));
   }
@@ -138,10 +142,14 @@ async function remove(
  * encrypted test object, reads it back and decrypts it, deletes it and verifies that no
  * listing and no address returns it. Each failed step comes with the cause a backup
  * would fail for; the test object is deleted even when reading it back fails. Writes
- * nothing into the backup register and journals nothing: the installation check
- * journals its results.
+ * nothing into the backup register and journals nothing, not even a failed call: the
+ * owner reads the answer at once and no work is kept to be tried again, so the entry
+ * "service call failed", which says it is, would be false of it (TRV-41, TRV-42); the
+ * installation check journals its results. Its calls pass through `callStorage` with
+ * the writer off (`recording: 'counted_only'`) and are still counted by the quota guard.
  */
-export async function checkStorage(db: Database, access: StorageAccess): Promise<StorageCheck> {
+export async function checkStorage(db: Database, request: StorageAccess): Promise<StorageCheck> {
+  const access: StorageCallAccess = { ...request, recording: 'counted_only' };
   const key = backupKey();
   if (key === null) {
     return failed('key', 'missing_key');

@@ -33,7 +33,7 @@ async function verified(
   db: Database,
   attempt: Readonly<{ name: string; size: number }> & StorageAccess,
 ): Promise<Result<StoredFile, BackupFailureCause>> {
-  const listed = await callStorage(db, async () => attempt.storage.list(attempt.context));
+  const listed = await callStorage(db, attempt, async () => attempt.storage.list(attempt.context));
   if (!listed.ok) {
     return err(causeOf(listed.error, 'storage_unreachable'));
   }
@@ -66,10 +66,8 @@ export async function storeBackup(
     return err(unfit.cause);
   }
   const bytes = encrypt(await file.archive(), key);
-  const upload = await callStorage(
-    db,
-    async () => file.storage.upload(file.name, bytes, file.context),
-    bytes.byteLength,
+  const upload = await callStorage(db, { ...file, bytes: bytes.byteLength }, async () =>
+    file.storage.upload(file.name, bytes, file.context),
   );
   if (!upload.ok) {
     await removeNamed(db, file.name, file);

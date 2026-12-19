@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { record } from '@/lib/journal';
 import { withQuota } from '@/lib/quotas';
 import { err, ok } from '@/lib/result';
 
@@ -25,19 +26,70 @@ type StorageFailure = BackupStorageError | Deferred;
 /** The storage and the bounds of the calls an operation makes to it. */
 export type StorageAccess = Readonly<{ storage: BackupStorage; context: CallContext }>;
 
+/**
+ * What a storage call records in the application's tables beside the call itself, when it
+ * is not the usual. `counted_only`: the quota guard counts the call, and a failed one is not
+ * journaled, since the call answers the owner at once and keeps no work to try again (TRV-41,
+ * TRV-42); `checkStorage` sets it for the round trip of the installation check. A later value
+ * will turn the quota guard off too, for a call that reads and writes no table of the
+ * application.
+ */
+type StorageRecording = 'counted_only';
+
+/**
+ * The access of a storage call inside the module, where `recording` says what the call
+ * records. Absent, the call is counted and a failed call is journaled (TRV-41): a caller
+ * that says nothing journals, so that a new caller cannot forget the entry. The public
+ * requests (`BackupRequest`, `RotationRequest`) are built on `StorageAccess` and never set it.
+ */
+export type StorageCallAccess = StorageAccess & Readonly<{ recording?: StorageRecording }>;
+
+/** A storage call's access, with the bytes of the file it sends, when it sends one. */
+type StorageCallOptions = StorageCallAccess & Readonly<{ bytes?: number }>;
+
 // What one call is expected to use: one request, and the bytes of a file it sends.
 const ONE_REQUEST = 1;
+
+/**
+ * Whether `error` is a failed call of the backup storage (TRV-41): the service could not be
+ * reached or failed, or refused the token the app sent. Another refusal is no failure: a
+ * missing configuration refuses before any request, a missing file or container and the
+ * provider's rate limit are answers of the service (the quota guard records the limit), and
+ * a file above the size limit is refused before it is sent.
+ */
+function isFailedCall(error: BackupStorageError): boolean {
+  return (
+    error.kind === 'unavailable' ||
+    (error.kind === 'unauthorized' && error.cause === 'token_rejected')
+  );
+}
+
+/** Journals a failed call of the backup storage in a transaction of its own, which holds no data (TRV-41, TRV-44). */
+async function journalFailedCall(db: Database, error: BackupStorageError): Promise<void> {
+  await db.transaction(async (tx) =>
+    record(tx, {
+      messageKey: 'service_call_failed',
+      params: { service: 'backup_storage' },
+      technicalDetails: { service: 'backup_storage', errorCode: error.kind },
+    }),
+  );
+}
 
 /**
  * `call` made through the quota guard of the backup storage, outside any transaction
  * (TRV-04): its value, or the error that the port answered, or the deferral of a
  * call that a refusal holds back or of a file of `bytes` above the size limit, which
- * is never made (CL-TRV-28).
+ * is never made (CL-TRV-28). Every call of the backups to the storage passes here. A
+ * call that failed (`unavailable`, or `unauthorized` with the cause `token_rejected`) is
+ * journaled once as `service_call_failed`, in a transaction of its own after the quota guard
+ * recorded the call, and its failure is returned unchanged (TRV-41, TRV-44). The writer is
+ * off for an access whose `recording` is `counted_only`, which is the round trip of the
+ * installation check alone (TRV-42).
  */
 export async function callStorage<T>(
   db: Database,
+  { bytes, recording }: StorageCallOptions,
   call: () => Promise<BackupStorageOutcome<T>>,
-  bytes?: number,
 ): Promise<Result<T, StorageFailure>> {
   const estimate =
     bytes === undefined ? { requests: ONE_REQUEST } : { requests: ONE_REQUEST, bytes };
@@ -50,7 +102,13 @@ export async function callStorage<T>(
     return guarded;
   }
   const outcome = guarded.value;
-  return outcome.ok ? ok(outcome.value) : err(outcome.error);
+  if (outcome.ok) {
+    return ok(outcome.value);
+  }
+  if (recording === undefined && isFailedCall(outcome.error)) {
+    await journalFailedCall(db, outcome.error);
+  }
+  return err(outcome.error);
 }
 
 /**
@@ -78,15 +136,17 @@ export type SpaceFailure = Readonly<{ step: 'container' | 'privacy'; cause: Back
  */
 export async function privateSpace(
   db: Database,
-  access: StorageAccess,
+  access: StorageCallAccess,
 ): Promise<SpaceFailure | null> {
-  const container = await callStorage(db, async () =>
+  const container = await callStorage(db, access, async () =>
     access.storage.ensureContainer(access.context),
   );
   if (!container.ok) {
     return { step: 'container', cause: causeOf(container.error, 'storage_unreachable') };
   }
-  const health = await callStorage(db, async () => access.storage.checkHealth(access.context));
+  const health = await callStorage(db, access, async () =>
+    access.storage.checkHealth(access.context),
+  );
   if (!health.ok) {
     return { step: 'privacy', cause: causeOf(health.error, 'storage_unreachable') };
   }
@@ -103,8 +163,14 @@ async function discard(stream: ReadableStream<Uint8Array>): Promise<void> {
 }
 
 /** Whether the address of `id` answers that no file is there, the stream of one found being closed. */
-async function isUnreachable(db: Database, id: string, access: StorageAccess): Promise<boolean> {
-  const read = await callStorage(db, async () => access.storage.download(id, access.context));
+async function isUnreachable(
+  db: Database,
+  id: string,
+  access: StorageCallAccess,
+): Promise<boolean> {
+  const read = await callStorage(db, access, async () =>
+    access.storage.download(id, access.context),
+  );
   if (read.ok) {
     await discard(read.value);
     return false;
@@ -120,9 +186,9 @@ async function isUnreachable(db: Database, id: string, access: StorageAccess): P
 export async function confirmGone(
   db: Database,
   ids: readonly string[],
-  access: StorageAccess,
+  access: StorageCallAccess,
 ): Promise<Result<ReadonlySet<string>, StorageFailure>> {
-  const listed = await callStorage(db, async () => access.storage.list(access.context));
+  const listed = await callStorage(db, access, async () => access.storage.list(access.context));
   if (!listed.ok) {
     return listed;
   }
@@ -145,11 +211,11 @@ export async function confirmGone(
 export async function removeNamed(
   db: Database,
   name: string,
-  access: StorageAccess,
+  access: StorageCallAccess,
 ): Promise<void> {
-  const listed = await callStorage(db, async () => access.storage.list(access.context));
+  const listed = await callStorage(db, access, async () => access.storage.list(access.context));
   const files = listed.ok ? listed.value.filter((file) => file.name === name) : [];
   for (const file of files) {
-    await callStorage(db, async () => access.storage.delete(file.id, access.context));
+    await callStorage(db, access, async () => access.storage.delete(file.id, access.context));
   }
 }
