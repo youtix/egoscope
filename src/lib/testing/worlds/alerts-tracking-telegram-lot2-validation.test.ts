@@ -12,7 +12,12 @@ import {
   teamSourceRefs,
   trackedCaseDecisions,
 } from '@/lib/db';
-import { caseCategory, decisionStanding, normalizedGap as gapOver } from '@/lib/stats-engine';
+import {
+  applyManualDecisions,
+  caseCategory,
+  decisionStanding,
+  normalizedGap as gapOver,
+} from '@/lib/stats-engine';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { trackedCase, trackedCasesOfPlayer } from '@/lib/tracking';
 
@@ -268,6 +273,9 @@ describe(
         .select({
           id: caseManualDecisions.id,
           caseId: caseManualDecisions.caseId,
+          kind: caseManualDecisions.kind,
+          decidedAt: caseManualDecisions.decidedAt,
+          decisionGameId: caseManualDecisions.measuredGameId,
           status: cases.status,
           withoutDecision: cases.statusWithoutDecision,
           measuredGameId: cases.measuredGameId,
@@ -330,27 +338,48 @@ describe(
         caseId: reverted?.caseId,
         status: 'measured',
         withoutDecision: 'measured',
+        measuredGameId: reinstatedGame.gameId,
+        decisionGameId: reinstatedGame.gameId,
       };
-      expect(
-        decided.map(({ caseId, status, withoutDecision, measuredGameId }) => ({
-          caseId,
-          status,
-          withoutDecision,
-          measuredGameId,
-        })),
-      ).toStrictEqual([
+      expect(decided).toMatchObject([
         {
           caseId: exclusion?.caseId,
           status: 'excluded',
           withoutDecision: 'measured',
           measuredGameId: excludedGame.gameId,
+          decisionGameId: excludedGame.gameId,
         },
-        { ...reinstatedCase, measuredGameId: reinstatedGame.gameId },
-        { ...reinstatedCase, measuredGameId: reinstatedGame.gameId },
+        reinstatedCase,
+        reinstatedCase,
       ]);
+      // The engine applies a decision to a case only on the game it was made on (CL-SEN-12): each
+      // stored status is the one that the case's decisions give its status without decision.
+      const ruling = (caseId: number | undefined) => {
+        const own = decided.filter((decision) => decision.caseId === caseId);
+        return applyManualDecisions(
+          {
+            status: own[0]?.withoutDecision ?? 'not_measurable',
+            measuredGameId: own[0]?.measuredGameId ?? null,
+          },
+          own.map(({ id, kind, decidedAt, decisionGameId }) => ({
+            id,
+            kind,
+            decidedAt: toEpochMs(decidedAt.getTime()),
+            measuredGameId: decisionGameId,
+          })),
+        );
+      };
+      expect(ruling(exclusion?.caseId)).toMatchObject({
+        status: 'excluded',
+        decision: { id: exclusion?.id, kind: 'exclude' },
+      });
+      expect(ruling(reverted?.caseId)).toMatchObject({
+        status: 'measured',
+        decision: { id: decided[2]?.id, kind: 'reinstate' },
+      });
     });
 
-    it('measures each case at its game, a final gap over a final baseline, its detected event public at its creation', async () => {
+    it('[CL-SUI-19] measures each case at its game, a final gap over a final baseline, dated at its detected event’s publication, the one whose game moved by its corrected reference date', async () => {
       await seedTable();
 
       const game = await teamOneGameOn(db, '2024-10-22');
@@ -377,30 +406,46 @@ describe(
         normalizedGap: 0.5,
         gapStatus: 'final',
         referenceInstantOrigin: 'known_instant',
-        referenceInstantAt: new Date(game.scheduledStartAt - DAY_MS),
         computedAt: new Date(game.scheduledStartAt + DAY_MS),
       });
       expect(measured?.performanceIndex).toBeCloseTo(13.95);
-      const caseIds = db.select({ id: cases.id }).from(cases).where(eq(cases.playerId, P06));
+      // Each case created when its event became public, the day before its game but for the one
+      // recorded two hours after tip-off, and dated then but for two: the one recorded after
+      // tip-off, dated the day before its game, and the one whose game moved, its reference date
+      // corrected half an hour into the game it replaced, which made his next game the measured one.
+      const created = [
+        START.testingSet - DAY_MS,
+        START.lateForecast - DAY_MS,
+        START.recordedAfterTipOff + 2 * HOUR_MS,
+        START.excludedAfterTipOff - DAY_MS,
+        START.replacedGame - DAY_MS,
+        START.reinstatedAfterTipOff - DAY_MS,
+      ];
+      const references = created
+        .with(2, START.recordedAfterTipOff - DAY_MS)
+        .with(4, START.replacedGame + HOUR_MS / 2);
       await expect(
         db
           .select({
+            referenceInstantAt: cases.referenceInstantAt,
+            createdAt: cases.createdAt,
             origin: events.origin,
             referenceAt: events.referenceAt,
-            createdAt: events.createdAt,
+            eventCreatedAt: events.createdAt,
           })
-          .from(events)
-          .where(inArray(events.caseId, caseIds))
-          .orderBy(asc(events.id))
-          .limit(1),
-      ).resolves.toStrictEqual([
-        {
+          .from(cases)
+          .innerJoin(events, eq(events.caseId, cases.id))
+          .where(eq(cases.playerId, P06))
+          .orderBy(asc(cases.id)),
+      ).resolves.toStrictEqual(
+        created.map((at, index) => ({
+          referenceInstantAt: new Date(references[index] ?? NaN),
+          createdAt: new Date(at),
           origin: 'detected',
-          referenceAt: new Date(game.scheduledStartAt - DAY_MS),
-          createdAt: new Date(game.scheduledStartAt - DAY_MS),
-        },
-      ]);
-      await expect(db.$count(events, inArray(events.caseId, caseIds))).resolves.toBe(6);
+          referenceAt: new Date(references[index] ?? NaN),
+          eventCreatedAt: new Date(at),
+        })),
+      );
       await expect(
         db
           .select({ status: cases.statusWithoutDecision })

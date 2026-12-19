@@ -31,6 +31,9 @@ const DAY_MS = 86_400_000;
 // threshold of 0.25 (SUI-22): 0.1 is neutral and -0.5 refutes it, as 0.5 confirms it.
 const NEUTRAL_GAP = 0.1;
 const REFUTING_GAP = -0.5;
+// The reference date of the case whose measured game moved, as the owner corrected it (CL-SUI-19):
+// half an hour into the game it replaced, so that his next game is the first to start after it.
+const CORRECTED_REFERENCE_AFTER_START_MS = HOUR_MS / 2;
 // The owner's manual decisions on a followed case (SEN-17): an exclusion for unusual stakes,
 // and the reinstatement that a wrong indication of context calls for.
 const EXCLUSION = {
@@ -77,6 +80,11 @@ const GAME_ORDER = [
 ] as const;
 type GamePart = (typeof GAME_ORDER)[number];
 
+/** The columns that date a case at `at` rather than at its creation, on it and on its detected event. */
+function datedAt(at: number) {
+  return { ruled: { referenceInstantAt: new Date(at) }, event: { referenceAt: new Date(at) } };
+}
+
 /** The plans of the sixth player's cases, one per part of the table, each at its part's game. */
 function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
   const of = (part: GamePart) => testingSetPlan(playerId, game(part));
@@ -95,6 +103,7 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
     recordedAfterTipOff: {
       ...of('recordedAfterTipOff'),
       createdAt: toEpochMs(game('recordedAfterTipOff').startAt + 2 * HOUR_MS),
+      ...datedAt(game('recordedAfterTipOff').startAt - DAY_MS),
       version: null,
       state: 'none',
       forecast: NO_FORECAST,
@@ -110,6 +119,7 @@ function followedPlans(playerId: string, game: (part: GamePart) => LeagueGame) {
       ...of('measuredGameChanged'),
       createdAt: toEpochMs(replaced.startAt - DAY_MS),
       frozenAt: replaced.startAt,
+      ...datedAt(replaced.startAt + CORRECTED_REFERENCE_AFTER_START_MS),
     },
     reinstatedAfterTipOff: {
       ...of('reinstatedAfterTipOff'),
@@ -201,8 +211,8 @@ async function decide(db: Database, written: Written, game: (part: GamePart) => 
  * measured at one of his first seven final games of 2024-25 with team 1, one in the testing set,
  * one with a late forecast of the general trend that it refutes, one recorded two hours after
  * tip-off without forecast, one excluded after its game, neutral, one whose measured game moved,
- * his fifth replaced by his sixth, and one excluded then reinstated after its game, as `decide`
- * says; and the archived row of the eighth player, withdrawn, his case of 2025-26 with team 4
+ * his fifth replaced by his sixth once its reference date was corrected into the fifth, and one
+ * excluded then reinstated after its game, as `decide` says; and the archived row of the eighth player, withdrawn, his case of 2025-26 with team 4
  * in the testing set. Writes nothing once the sixth player has cases.
  */
 async function validationTable(db: Database): Promise<unknown> {
