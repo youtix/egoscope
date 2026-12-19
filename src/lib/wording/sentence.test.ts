@@ -11,6 +11,7 @@ import { crossCuttingSentences } from './sentences/cross-cutting';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
 import { interfaceSentences } from './sentences/interface';
+import { interfaceSettingsSentences } from './sentences/interface-settings';
 import { notificationsSentences } from './sentences/notifications';
 import { overviewSentences } from './sentences/overview';
 import { playersSentences } from './sentences/players';
@@ -22,7 +23,8 @@ import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
 const SENTENCES_FOLDER = path.join(import.meta.dirname, 'sentences');
-// The names of the module map, section 2.1: one file per spec file, 00 to 14.
+// The names of the module map, section 2.1: one file per spec file, 00 to 14, and a second
+// file for 12, whose sentences pass the cap of one file.
 const SPEC_FILES = [
   'alerts.ts',
   'backtests.ts',
@@ -30,6 +32,7 @@ const SPEC_FILES = [
   'cross-cutting.ts',
   'detection.ts',
   'imports.ts',
+  'interface-settings.ts',
   'interface.ts',
   'notifications.ts',
   'overview.ts',
@@ -58,7 +61,7 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
   alerts: alertsSentences,
   tracking: trackingSentences,
   notifications: notificationsSentences,
-  interface: interfaceSentences,
+  interface: { ...interfaceSentences, ...interfaceSettingsSentences },
   sensitiveData: sensitiveDataSentences,
   crossCutting: crossCuttingSentences,
 };
@@ -248,6 +251,14 @@ describe('fixed sentences', () => {
 
     expect(files).toStrictEqual(SPEC_FILES);
     expect(withoutSlot).toStrictEqual([]);
+  });
+
+  it('keeps each name of 12 Interface and access in one of its two files, so that neither replaces the other', () => {
+    const settingsNames = new Set(Object.keys(interfaceSettingsSentences));
+
+    expect(Object.keys(interfaceSentences).filter((name) => settingsNames.has(name))).toStrictEqual(
+      [],
+    );
   });
 
   it('[VUE-08] fills every placeholder of every fixed sentence, and leaves no brace to reach a screen', () => {

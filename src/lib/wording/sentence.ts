@@ -1,6 +1,7 @@
 // The fixed sentences of the specs, one file per spec file under sentences/ (module
 // map, wording), read by a key that names the file and the sentence:
-// `sensitivity.generalTrendReminder`.
+// `sensitivity.generalTrendReminder`; a spec file whose sentences pass the cap of a file
+// continues in a second file, read under the same keys.
 import { alertsSentences } from './sentences/alerts';
 import { backtestsSentences } from './sentences/backtests';
 import { collectionSentences } from './sentences/collection';
@@ -8,6 +9,7 @@ import { crossCuttingSentences } from './sentences/cross-cutting';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
 import { interfaceSentences } from './sentences/interface';
+import { interfaceSettingsSentences } from './sentences/interface-settings';
 import { notificationsSentences } from './sentences/notifications';
 import { overviewSentences } from './sentences/overview';
 import { playersSentences } from './sentences/players';
@@ -34,7 +36,7 @@ const SENTENCES = {
   alerts: alertsSentences,
   tracking: trackingSentences,
   notifications: notificationsSentences,
-  interface: interfaceSentences,
+  interface: { ...interfaceSentences, ...interfaceSettingsSentences },
   sensitiveData: sensitiveDataSentences,
   crossCutting: crossCuttingSentences,
 } as const;
