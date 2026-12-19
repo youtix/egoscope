@@ -134,6 +134,32 @@ describe('useLastScreen', () => {
     expect(scrollTo).toHaveBeenCalledOnce();
   });
 
+  it('[IHM-41] [CL-IHM-06] [TRV-22] restores nothing at the next opening when the restore never reached its screen, and keeps the screen again as the app leaves', () => {
+    localStorage.setItem(LAST_SCREEN_KEY, JSON.stringify({ path: PLAYER, scrollY: SCROLLED_Y }));
+    opened('navigate');
+    const { unmount } = renderHook(() => {
+      useLastScreen();
+    });
+    expect(replace).toHaveBeenCalledExactlyOnceWith(PLAYER, { scroll: false });
+    expect(kept()).toBeNull();
+
+    // The restore ends on the offline page, which runs no script; its link opens Home.
+    unmount();
+    const { rerender } = renderHook(() => {
+      useLastScreen();
+    });
+
+    expect(replace).toHaveBeenCalledOnce();
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    show('/more');
+    vi.stubGlobal('scrollY', 120);
+    rerender();
+    visibility('hidden');
+
+    expect(kept()).toStrictEqual({ path: '/more', scrollY: 120 });
+  });
+
   it('[IHM-41] [CL-IHM-06] reopened on Home that it left, scrolls Home back where it was', () => {
     localStorage.setItem(LAST_SCREEN_KEY, JSON.stringify({ path: '/', scrollY: 300 }));
     opened('navigate');

@@ -4,7 +4,12 @@ import axe from 'axe-core';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { hasUnsentDeviceDrafts, usePasteDraft } from '@/lib/device-drafts';
+import {
+  clearDeviceDrafts,
+  hasUnsentDeviceDrafts,
+  usePasteDraft,
+  watchDeviceDrafts,
+} from '@/lib/device-drafts';
 
 import type * as ServerContact from './server-contact';
 import type * as Banner from './update-banner';
@@ -19,7 +24,6 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const NEW_VERSION = 'New version available';
 const RELOAD = 'Reload the app';
 const WAITS_FOR_DRAFT = 'The app reloads once your draft is saved.';
-const DRAFT_CHECK_INTERVAL_MS = 1000;
 const IMPORT: DraftTarget = { kind: 'research_result', requestId: 1 };
 const PASTED = 'EVENT 1: the Redwater Foxes forward changes agents.';
 
@@ -114,9 +118,19 @@ function draftServer() {
   };
 }
 
-/** The owner pasting a text on the import screen, which the device sends at once. */
-async function pasteDraftBeingSent(server: DraftServer): Promise<void> {
-  const view = renderHook(() => usePasteDraft(IMPORT, server));
+/** The import screen of a pasted draft: the owner types on it, then leaves it. */
+type PastingScreen = Readonly<{ type: (text: string) => void; leave: () => void }>;
+
+/**
+ * The owner pasting a text on the import screen, which the device sends at once, with the
+ * hook of the import screen, `paste`; gives the change of the text that the owner types,
+ * and the owner leaving the screen.
+ */
+async function pasteDraftBeingSent(
+  server: DraftServer,
+  paste: typeof usePasteDraft = usePasteDraft,
+): Promise<PastingScreen> {
+  const view = renderHook(() => paste(IMPORT, server));
   await waitFor(() => {
     expect(view.result.current.ready).toBe(true);
   });
@@ -126,17 +140,23 @@ async function pasteDraftBeingSent(server: DraftServer): Promise<void> {
   await waitFor(async () => {
     expect(await hasUnsentDeviceDrafts()).toBe(true);
   });
+  return {
+    type: (text) => {
+      act(() => {
+        view.result.current.change(text);
+      });
+    },
+    leave: () => {
+      view.unmount();
+    },
+  };
 }
 
-/**
- * The checks of the banner coming at the pace that the test sets, from the next one on:
- * Testing Library waits by the DOM alone meanwhile, and Vitest's `vi.waitFor` moves the
- * checks on as it waits.
- */
-function pacedDraftChecks(): void {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  onTestFinished(() => {
-    vi.useRealTimers();
+/** The browser saying that the device lost or found its connection. */
+function connection(isOnline: boolean): void {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(isOnline);
+  act(() => {
+    globalThis.dispatchEvent(new Event(isOnline ? 'online' : 'offline'));
   });
 }
 
@@ -148,15 +168,8 @@ async function draftSaved(accept: () => void): Promise<void> {
   });
 }
 
-/** The banner looking on the device, at its next check, whether the draft is saved. */
-async function nextDraftCheck(): Promise<void> {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(DRAFT_CHECK_INTERVAL_MS);
-  });
-}
-
 /**
- * Lets a check that the banner started end, with all that follows it: its read of the
+ * Lets a look that the banner started end, with all that follows it: its read of the
  * drafts, which the device answers before a read that starts later, then the reload.
  */
 async function checkEnded(): Promise<void> {
@@ -249,7 +262,6 @@ describe('UpdateBanner', () => {
     await pasteDraftBeingSent(drafts.server);
     render(<UpdateBanner />);
     const reload = await screen.findByRole('button', { name: RELOAD });
-    pacedDraftChecks();
 
     await user.click(reload);
 
@@ -257,56 +269,102 @@ describe('UpdateBanner', () => {
     expect(screen.getByRole('button', { name: RELOAD })).toHaveAccessibleDescription(
       WAITS_FOR_DRAFT,
     );
-    await nextDraftCheck();
-    expect(waiting.posted).toStrictEqual([]);
 
     await draftSaved(drafts.accept);
 
-    // The banner stops waiting, asks the new version to take over, and asks it nothing more
-    // at its later checks.
-    await vi.waitFor(() => {
-      expect(screen.queryByText(WAITS_FOR_DRAFT)).not.toBeInTheDocument();
+    // The banner stops waiting and asks the new version to take over, with no timer.
+    await waitFor(() => {
+      expect(waiting.posted).toStrictEqual(['apply-new-version']);
     });
-    await nextDraftCheck();
-    await nextDraftCheck();
+    expect(screen.queryByText(WAITS_FOR_DRAFT)).not.toBeInTheDocument();
+
+    // A later change of the drafts asks it nothing more.
+    await act(async () => {
+      await clearDeviceDrafts();
+    });
     await checkEnded();
     expect(waiting.posted).toStrictEqual(['apply-new-version']);
   });
 
-  it('[IHM-03] [CL-IHM-10] looks on the device once a second whether the draft it waits for is saved', async () => {
+  it('[IHM-03] [CL-IHM-10] reloads nothing while the draft stays unsent, even after a change of the drafts', async () => {
+    const user = userEvent.setup();
+    const waiting = new FakeWorker('installed');
+    browserWorkers(new FakeRegistration(waiting));
+    const { type } = await pasteDraftBeingSent(draftServer().server);
+    render(<UpdateBanner />);
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
+    expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
+
+    const changes = vi.fn<() => void>();
+    onTestFinished(watchDeviceDrafts(changes));
+
+    type(`${PASTED} More.`);
+    await waitFor(() => {
+      expect(changes).toHaveBeenCalledOnce();
+    });
+    await checkEnded();
+
+    expect(waiting.posted).toStrictEqual([]);
+    expect(reloaded).not.toHaveBeenCalled();
+    expect(screen.getByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
+  });
+
+  it('[IHM-03] [CL-IHM-10] reloads by itself once a draft pasted in another tab of the app is saved there', async () => {
+    const user = userEvent.setup();
+    const waiting = new FakeWorker('installed');
+    browserWorkers(new FakeRegistration(waiting));
+    // Another tab of the app on the device: modules of its own, the device's drafts shared.
+    vi.resetModules();
+    const otherTab = await import('@/lib/device-drafts');
+    const drafts = draftServer();
+    await pasteDraftBeingSent(drafts.server, otherTab.usePasteDraft);
+    render(<UpdateBanner />);
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
+    expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
+
+    await draftSaved(drafts.accept);
+
+    await waitFor(() => {
+      expect(waiting.posted).toStrictEqual(['apply-new-version']);
+    });
+  });
+
+  it('[IHM-03] [CL-IHM-10] reloads by itself for a draft saved after its look on the device and before its watch began', async () => {
     const user = userEvent.setup();
     const waiting = new FakeWorker('installed');
     browserWorkers(new FakeRegistration(waiting));
     const drafts = draftServer();
     await pasteDraftBeingSent(drafts.server);
+    // The device answers the banner's look once the draft has reached the server: the look
+    // finds it unsent, and the change that saves it comes before the banner watches.
+    let isSaveDue = true;
+    vi.resetModules();
+    vi.doMock(import('@/lib/device-drafts'), async (importOriginal) => {
+      const device = await importOriginal();
+      return {
+        ...device,
+        hasUnsentDeviceDrafts: async () => {
+          const hasUnsent = await device.hasUnsentDeviceDrafts();
+          if (hasUnsent && isSaveDue) {
+            isSaveDue = false;
+            await draftSaved(drafts.accept);
+          }
+          return hasUnsent;
+        },
+      };
+    });
+    onTestFinished(() => {
+      vi.doUnmock('@/lib/device-drafts');
+    });
+    ({ UpdateBanner } = await import('./update-banner'));
     render(<UpdateBanner />);
-    const reload = await screen.findByRole('button', { name: RELOAD });
-    pacedDraftChecks();
-    await user.click(reload);
-    expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
 
-    // The draft is saved before the first check, without moving the checks on.
-    drafts.accept();
-    await act(async () => {
-      while (await hasUnsentDeviceDrafts()) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
-      }
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
+
+    await waitFor(() => {
+      expect(waiting.posted).toStrictEqual(['apply-new-version']);
     });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(DRAFT_CHECK_INTERVAL_MS - 1);
-    });
-    await checkEnded();
-
-    expect(waiting.posted).toStrictEqual([]);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    await checkEnded();
-
-    expect(waiting.posted).toStrictEqual(['apply-new-version']);
+    expect(isSaveDue).toBe(false);
   });
 
   it('[IHM-03] [IHM-04] looks on the device no more once the page stops showing a banner that waits for a draft', async () => {
@@ -314,17 +372,16 @@ describe('UpdateBanner', () => {
     const waiting = new FakeWorker('installed');
     browserWorkers(new FakeRegistration(waiting));
     const drafts = draftServer();
-    await pasteDraftBeingSent(drafts.server);
+    const pasting = await pasteDraftBeingSent(drafts.server);
     const view = render(<UpdateBanner />);
-    const reload = await screen.findByRole('button', { name: RELOAD });
-    pacedDraftChecks();
-    await user.click(reload);
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
     expect(await screen.findByText(WAITS_FOR_DRAFT)).toBeInTheDocument();
 
     view.unmount();
     await draftSaved(drafts.accept);
-    await nextDraftCheck();
-    await nextDraftCheck();
+    // The import screen too, whose own reload as the network returns would outlive the test.
+    pasting.leave();
+    connection(true);
     await checkEnded();
 
     expect(waiting.posted).toStrictEqual([]);
@@ -384,27 +441,27 @@ describe('UpdateBanner', () => {
       vi.fn(async () => later(() => Response.json({ status: 'ok', version: builds.shift() }))),
     );
     const drafts = draftServer();
-    await pasteDraftBeingSent(drafts.server);
+    const pasting = await pasteDraftBeingSent(drafts.server);
     render(<UpdateBanner />);
     await act(async () => {
       await contactServer();
       await contactServer();
     });
-    const reload = await screen.findByRole('button', { name: RELOAD });
-    pacedDraftChecks();
-    await user.click(reload);
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
     await screen.findByText(WAITS_FOR_DRAFT);
-    const isOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    connection(false);
 
     await draftSaved(drafts.accept);
-    await nextDraftCheck();
+    // The owner leaves the import screen, whose own reload as the network returns would
+    // outlive the test; only the banner watches the network then.
+    pasting.leave();
     await checkEnded();
 
     expect(reloaded).not.toHaveBeenCalled();
 
-    isOnline.mockReturnValue(true);
+    connection(true);
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(reloaded).toHaveBeenCalledOnce();
     });
   });
@@ -419,9 +476,7 @@ describe('UpdateBanner', () => {
       await contactServer();
       await contactServer();
     });
-    const reload = await screen.findByRole('button', { name: RELOAD });
-    pacedDraftChecks();
-    await user.click(reload);
+    await user.click(await screen.findByRole('button', { name: RELOAD }));
     await screen.findByText(WAITS_FOR_DRAFT);
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     await act(async () => {
@@ -429,7 +484,6 @@ describe('UpdateBanner', () => {
     });
 
     await draftSaved(drafts.accept);
-    await nextDraftCheck();
     await checkEnded();
 
     expect(reloaded).not.toHaveBeenCalled();
@@ -439,15 +493,25 @@ describe('UpdateBanner', () => {
       await contactServer();
     });
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(reloaded).toHaveBeenCalledOnce();
     });
+
+    // Once no reload waits, the server's return asks nothing more.
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await act(async () => {
+      await contactServer();
+    });
+    serverBuilds('dpl_build2');
+    await act(async () => {
+      await contactServer();
+    });
+    await checkEnded();
+    expect(reloaded).toHaveBeenCalledOnce();
   });
 
   it('[IHM-03] [IHM-04] looks on the device for nothing, and reloads nothing, while no reload waits', async () => {
     serverBuilds('dpl_build1', 'dpl_build2');
-    // From the first render on, so that a check started as the banner shows itself is seen.
-    pacedDraftChecks();
     render(<UpdateBanner />);
     await act(async () => {
       await contactServer();
@@ -455,8 +519,9 @@ describe('UpdateBanner', () => {
     });
     await screen.findByRole('button', { name: RELOAD });
 
-    await nextDraftCheck();
-    await nextDraftCheck();
+    await act(async () => {
+      await clearDeviceDrafts();
+    });
     await checkEnded();
 
     expect(reloaded).not.toHaveBeenCalled();
