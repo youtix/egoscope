@@ -24,6 +24,7 @@ vi.mock(import('next/server'), async (importOriginal) => ({
 }));
 
 // The derivation itself runs as it is; the mock only lets a test see its calls and refuse once.
+// @ts-expect-error -- a mock holds one instance of the generic `processDerivations`, whose error type it can only state as unknown.
 vi.mock(import('@/lib/calendar-events'), async (importOriginal) => {
   const original = await importOriginal();
   return { ...original, processDerivations: vi.fn(original.processDerivations) };
@@ -221,7 +222,7 @@ describe('the calendar derivation task', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     // run, as it would if the handler answered `more` for a request that is done, spends its
     // budget and the test fails on what the run recorded, instead of the pass never ending.
     beforeEach(() => {
-      let at = AT;
+      let at: number = AT;
       return installFakeClock({
         now: () => {
           at += SECOND;
