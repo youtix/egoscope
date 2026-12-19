@@ -21,7 +21,8 @@ import type { DatedArticle, WaitingFact } from './grouping-coverage';
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 // Tuesday 10 November 2026, 12:00 UTC: the first article of every window.
 const T0 = toEpochMs(Date.UTC(2026, 10, 10, 12, 0));
 const NOW = toEpochMs(Date.UTC(2026, 10, 20, 9, 0));
@@ -133,6 +134,14 @@ describe('the coverage threshold', () => {
     expect(coverageGroup([far], newcomer, TWO_IN_TWO)).toBeNull();
     const group = coverageGroup([waiting(article(3, 'Outlet A', -2))], newcomer, TWO_IN_TWO);
     expect(group?.reference).toBe(newcomer);
+  });
+
+  it('[CL-DET-27] waits when only facts beyond D days of the newcomer reach the threshold together', () => {
+    // Two outlets three days before, an hour apart: a pair that a lowered threshold leaves waiting.
+    const first = waiting(article(1, 'Outlet A', -3));
+    const second = waiting({ ...article(2, 'Outlet B', -3), at: toEpochMs(at(-3) + HOUR_MS) });
+    const newcomer = article(3, 'Outlet C', 0);
+    expect(coverageGroup([first, second], newcomer, TWO_IN_TWO)).toBeNull();
   });
 });
 

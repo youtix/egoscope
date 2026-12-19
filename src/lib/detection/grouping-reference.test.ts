@@ -284,6 +284,19 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(await referenceArticles(event)).toStrictEqual([earliest]);
   });
 
+  it('[DET-30] [CL-DET-27] dates by the earliest article an event created without its threshold, though its type has one', async () => {
+    // An owner's event skips the coverage wait: its articles, of one outlet, never meet two.
+    const event = await eventAt(AT_14);
+    await attach(event, { at: AT_14, outletName: 'Outlet A', isReference: true });
+    const earliest = await attach(event, { at: AT_11, outletName: 'Outlet A' });
+    await refresh(event, TWO_IN_TWO);
+    expect(await stored(event)).toMatchObject({
+      referenceAt: new Date(AT_11),
+      referenceDateRule: 'earliest_source',
+    });
+    expect(await referenceArticles(event)).toStrictEqual([earliest]);
+  });
+
   it('[CL-DET-07] keeps the highest confidence of the model’s facts, the origin following them', async () => {
     const mixed = await eventAt(AT_14, { confidence: 70 });
     await attach(mixed, { at: AT_14, confidence: 70, isReference: true });
@@ -300,6 +313,14 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(await stored(owners)).toMatchObject({
       detectionConfidence: null,
       classificationOrigin: 'user',
+    });
+    // A model's fact without a confidence gives none, never a zero.
+    const unrated = await eventAt(AT_14, { confidence: 60 });
+    await attach(unrated, { at: AT_14, isReference: true });
+    await refresh(unrated);
+    expect(await stored(unrated)).toMatchObject({
+      detectionConfidence: null,
+      classificationOrigin: 'model',
     });
   });
 

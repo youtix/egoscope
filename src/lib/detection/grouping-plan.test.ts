@@ -211,7 +211,8 @@ describe('the plan of a result’s facts', { timeout: DATABASE_TEST_TIMEOUT_MS }
   });
 
   it('[CL-DET-27] makes a fact of a threshold type wait, or bring its group, each waiting fact joining one group', async () => {
-    const waitingId = await waitingAt(toEpochMs(T - DAY_MS));
+    // Five days before, within the seven days of the sheet: read only when its D days are.
+    const waitingId = await waitingAt(toEpochMs(T - 5 * DAY_MS));
     const feud = { ...COLUMNS, eventTypeId: FEUD };
     const planned = await plan({
       origin: 'model',

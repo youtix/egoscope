@@ -50,6 +50,8 @@ const WINDOW_DAYS = 2;
 const STORM_LINK = 'https://news.example.com/media-storm';
 // A link that no historical source of the file shares.
 const TODAY_LINK = 'https://news.example.test/today';
+// The link of a source of another historical event than the default one.
+const OTHER_LINK = 'https://news.example.com/older-storm';
 const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
 const WAITING = { notRelevantReason: 'below_coverage_threshold' } as const;
 // A fact naming an entry of the list not to propose again, which holds the model's texts alone.
@@ -145,6 +147,25 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
     });
     expect(await check(TODAY_LINK)).toStrictEqual({
       sameFactAs: null,
+      possibleDuplicate: false,
+    });
+  });
+
+  it('[DET-58] [CL-IMP-14] gives each historical event the links of its own sources alone', async () => {
+    // A feud whose source carries the article's link, and a storm of long ago with another link.
+    await historical('2024-11-20', FEUD);
+    const { id: olderStorm } = await insertHistoricalEvent(db, {
+      playerId,
+      originImportId,
+      overrides: { referenceDateOn: '2023-03-01' },
+    });
+    await insertEventSource(db, {
+      playerEventId: olderStorm,
+      overrides: { url: OTHER_LINK, cleanedUrl: OTHER_LINK },
+    });
+    expect(await check(STORM_LINK)).toStrictEqual({ sameFactAs: null, possibleDuplicate: true });
+    expect(await check(OTHER_LINK)).toStrictEqual({
+      sameFactAs: olderStorm,
       possibleDuplicate: false,
     });
   });
@@ -287,20 +308,27 @@ describe('the checks before an event is created', { timeout: DATABASE_TEST_TIMEO
     const { id: newResultId } = await insertClassificationResult(db, {
       articlePartId: kept.partId,
     });
+    // A classified part with no result, of an article that no erasure reaches.
+    const { id: bystanderArticleId } = await insertArticle(db, { pressSourceId });
+    const { id: bystanderPartId } = await insertArticlePart(db, {
+      articleId: bystanderArticleId,
+      playerId,
+      overrides: CLASSIFIED,
+    });
     await db.transaction(async (tx) => {
       await eraseMatchedResults(tx, matched, []);
       await eraseMatchedResults(tx, { ...kept, resultId: newResultId }, []);
     });
     expect(
       await remaining({
-        articleIds: [matched.articleId, kept.articleId],
-        partIds: [matched.partId, kept.partId],
+        articleIds: [matched.articleId, kept.articleId, bystanderArticleId],
+        partIds: [matched.partId, kept.partId, bystanderPartId],
         resultIds: [matched.resultId, kept.resultId, newResultId],
         factIds: [matched.factId, kept.factId],
       }),
     ).toStrictEqual({
-      articles: [kept.articleId],
-      parts: [kept.partId],
+      articles: [kept.articleId, bystanderArticleId],
+      parts: [kept.partId, bystanderPartId],
       results: [kept.resultId],
       facts: [kept.factId],
     });

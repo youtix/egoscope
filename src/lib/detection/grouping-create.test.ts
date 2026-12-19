@@ -34,8 +34,12 @@ const HOUR_MS = 3_600_000;
 const NOW = toEpochMs(Date.UTC(2026, 10, 20, 18, 0));
 const TUESDAY = toEpochMs(Date.UTC(2026, 10, 17, 14, 0));
 const PARIS = 'Europe/Paris';
+// Monday 16 November 2026, 23:30 UTC, which is Tuesday 00:30 in Paris.
+const MONDAY_LATE_UTC = toEpochMs(Date.UTC(2026, 10, 16, 23, 30));
 const OUTLET = 'Harbor City Hoops Daily';
 const MEDIA_STORM = 'media-storm';
+// The version of the media storm's sheet in force: a sheet modified since its validation.
+const SHEET_VERSION = 2;
 const DESCRIPTION = 'The guard drew wide coverage after his record night.';
 const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
 const OWNER_RESULT = {
@@ -91,6 +95,18 @@ describe('the description of a new event', () => {
       'Media storm, reported by Harbor City Hoops Daily, date unknown',
     );
   });
+
+  it('[DET-21] writes the day of an approximate date in the owner’s zone, not in UTC', () => {
+    // Monday 16 November 2026, 23:30 UTC: already Tuesday in Paris.
+    const lateMonday = {
+      outletName: OUTLET,
+      at: MONDAY_LATE_UTC,
+      precision: 'approximate',
+    } as const;
+    expect(templateDescription('Media storm', lateMonday, PARIS)).toBe(
+      'Media storm, reported by Harbor City Hoops Daily no later than Tuesday 17 November 2026',
+    );
+  });
 });
 
 describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -103,7 +119,11 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
     const database = await createTestDatabase();
     onTestFinished(database.close);
     ({ db } = database);
-    await insertEventType(db, { coverageThresholdOutlets: 3, coverageThresholdDays: 2 });
+    await insertEventType(db, {
+      coverageThresholdOutlets: 3,
+      coverageThresholdDays: 2,
+      currentVersionNumber: SHEET_VERSION,
+    });
     ({ id: playerId } = await insertPlayer(db));
     const sheets = await validatedSheets(db, 'classification');
     settings = {
@@ -230,7 +250,7 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
       origin: 'detected',
       eventTypeId: MEDIA_STORM,
       sheetEventTypeId: MEDIA_STORM,
-      sheetVersionNumber: 1,
+      sheetVersionNumber: SHEET_VERSION,
       referenceAt: new Date(TUESDAY),
       referenceDatePrecision: 'approximate',
       referenceDateRule: 'earliest_source',
@@ -280,6 +300,16 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
     const eventId = await create(source, modelFact({ description: null }));
     expect(await eventRow(eventId)).toMatchObject({ description: 'Media storm' });
     expect(await marksOf(eventId)).toStrictEqual(['description_to_review']);
+  });
+
+  it('[CL-DET-07] creates the event of a model’s fact without a confidence with none, never a zero', async () => {
+    const eventId = await create(await sourceAt(TUESDAY), modelFact({ detectionConfidence: null }));
+    // Created as its refresh would leave it: the refresh changes nothing, so the version stays.
+    expect(await eventRow(eventId)).toMatchObject({
+      detectionConfidence: null,
+      classificationOrigin: 'model',
+      rowVersion: 1,
+    });
   });
 
   it('[CL-DET-07] creates the owner’s event with the template, no confidence, no mark and an unknown context', async () => {
@@ -346,7 +376,10 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
       detectionConfidence: 75,
       description: 'A first outlet reported it.',
     });
-    const again = await waitingOf(first, { detectionConfidence: 95, description: null });
+    const again = await waitingOf(first, {
+      detectionConfidence: 95,
+      description: 'Again reported.',
+    });
     const newcomer = await sourceAt(toEpochMs(TUESDAY + 6 * HOUR_MS), { outletName: 'Outlet C' });
     const reaching = await waitingOf(
       await sourceAt(toEpochMs(TUESDAY + 12 * HOUR_MS), { outletName: 'Outlet B' }),
@@ -391,7 +424,10 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
 
   it('[CL-DET-03] [CL-DET-27] attaches the article through the new fact, a waiting fact of the same article superseded', async () => {
     const shared = await sourceAt(TUESDAY, { outletName: 'Outlet A' });
-    const waiting = await waitingOf(shared, { detectionConfidence: 75, description: null });
+    const waiting = await waitingOf(shared, {
+      detectionConfidence: 75,
+      description: 'The same outlet reported it first.',
+    });
     const reaching = await waitingOf(
       await sourceAt(toEpochMs(TUESDAY + HOUR_MS), { outletName: 'Outlet B' }),
       { detectionConfidence: 80, description: 'A second outlet reported it.' },
@@ -407,7 +443,12 @@ describe('the creation of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS
       { articleId: reaching.articleId, classificationFactId: reaching.factId, isReference: true },
     ]);
     expect(await factsOf(waiting.resultId)).toMatchObject([
-      { id: waiting.factId, outcome: 'superseded', supersededIntoEventId: eventId },
+      {
+        id: waiting.factId,
+        outcome: 'superseded',
+        supersededIntoEventId: eventId,
+        description: null,
+      },
     ]);
   });
 
