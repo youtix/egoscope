@@ -61,6 +61,8 @@ const PARIS_OFFSET_MINUTES = 60;
 // The number of events and of corrected ones of CA-IMP-16.
 const IMPORTED = 20;
 const CORRECTED = 2;
+// The first of a run of days, each far from the saved days of the tests around it.
+const RUN_START = toIsoDate('2021-02-01');
 
 /** A public date with a time, written on `on` in the offset `offsetMinutes`. */
 function atInstant(on: string, at: number, offsetMinutes: number): ExchangeDate {
@@ -217,7 +219,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       links.map(async (cleanedUrl, index) =>
         insertEventSource(db, {
           playerEventId: id,
-          overrides: { position: index + 1, url: cleanedUrl, cleanedUrl },
+          overrides: { position: index + 1, url: `${cleanedUrl}?utm_source=feed`, cleanedUrl },
         }),
       ),
     );
@@ -288,7 +290,8 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
     it('[IMP-25] [IMP-26] [CL-IMP-34] sets every correspondence by the window, at 2, 0 then 7 days', async () => {
       const original = await saved(SAVED_DAY);
       const dispute = await saved('2021-06-01', { eventTypeId: DISPUTE });
-      // 3 days after the saved storm; 2 days after the saved dispute; 6 days after the second.
+      const farDispute = await saved('2021-05-28', { eventTypeId: DISPUTE });
+      // 3 days after the saved storm; 2 and 6 days after the disputes; 6 days after the second.
       const results = [result('2021-01-17'), result('2021-06-03'), result('2021-06-09')];
 
       expect(await find(results)).toStrictEqual([added(), added({ possible: [dispute] }), added()]);
@@ -297,7 +300,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       await setParameter('imports.duplicateMaxDateGapDays', 7);
       expect(await find(results)).toStrictEqual([
         savedDuplicate(original),
-        added({ possible: [dispute] }),
+        added({ possible: [dispute, farDispute] }),
         resultDuplicate(1),
       ]);
     });
@@ -421,9 +424,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
 
     it('[IMP-25] sends as many statements for thirty result events as for one', async () => {
       await saved(SAVED_DAY, { links: [LINK] });
-      const days = Array.from({ length: LONG_RESULT }, (_, at) =>
-        addDays(toIsoDate('2022-01-01'), at * 10),
-      );
+      const days = Array.from({ length: LONG_RESULT }, (_, at) => addDays(RUN_START, at * 10));
       const one: string[] = [];
       recordStatements(db, one);
       await find([result(SAVED_DAY, { eventTypeId: DISPUTE })]);
@@ -480,6 +481,8 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
 
     it('[CL-IMP-28] checks the type after a merge, a duplicate kept as distinct, and never a duplicate left out', async () => {
       const original = await saved(SAVED_DAY);
+      // An event of the dispute, a type merged into the storm since, keeps its sheet (CL-IMP-21).
+      await db.update(events).set({ sheetEventTypeId: DISPUTE }).where(eq(events.id, original));
       await insertWithdrawalFingerprint(db, subject(SAVED_DAY));
       const merged: ResultEvent = {
         event: accepted({ kind: 'date', on: SAVED_DAY }, [], 'absorbed-type'),
@@ -502,9 +505,7 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
 
   describe('the scope of a replacement', () => {
     it('[CA-IMP-16] [IMP-29] counts 20 deletions, 2 of them corrected by hand, and no detected event', async () => {
-      const days = Array.from({ length: IMPORTED }, (_, at) =>
-        addDays(toIsoDate('2021-02-01'), at),
-      );
+      const days = Array.from({ length: IMPORTED }, (_, at) => addDays(RUN_START, at));
       const ids = await Promise.all(days.map(async (day) => saved(day)));
       await correct(ids[3] ?? 0, 2);
       await correct(ids[17] ?? 0);
