@@ -426,6 +426,17 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       expect(await explored()).toStrictEqual([{ name: 'Locker room feud', status: 'proposed' }]);
     });
 
+    it('[CL-IHM-18] sends a targeted confirmation that carries no version as stale, creating nothing', async () => {
+      const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
+      const digest = previewed.previewed?.digest ?? '';
+      const unseen = { ...previewed, previewed: { digest, expectedVersion: null } };
+
+      const state = await submitResponse(unseen, pasteOf(THREE_TYPES, pickField(1, 'name')));
+
+      expect(state.step).toMatchObject({ kind: 'preview', isChangedElsewhere: true });
+      expect(await explored()).toStrictEqual([]);
+    });
+
     it('[TAX-16] [TAX-17] refuses a targeted proposal that is gone or no longer proposed, at the check and at the confirmation', async () => {
       await insertEventType(db);
       const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));

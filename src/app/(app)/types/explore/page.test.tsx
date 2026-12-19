@@ -13,7 +13,7 @@ import { guardScreen } from '@/lib/navigation';
 import { seedCandidateTypes } from '@/lib/taxonomy';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
-import { assertNoBettingWords } from '@/lib/wording';
+import { assertNoBettingWords, definition } from '@/lib/wording';
 import researchResult from '@data/fixtures/ai-exchange/exploration/research-result.json';
 import fixture from '@data/fixtures/taxonomy/exploration-types.json';
 
@@ -201,8 +201,17 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
+  it('[IHM-15] gives the exploration prompt its definition at the title of the screen', async () => {
+    render(await ExploreNewTypesPage());
+
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(within(heading).getByRole('button', { name: 'Explore new types' })).toBeVisible();
+    expect(screen.getByText(definition('explorationPrompt').text)).toBeInTheDocument();
+  });
+
   it('[IHM-10] goes where the guard sends a device without a session', async () => {
-    vi.mocked(guardScreen).mockImplementation(() => {
+    vi.mocked(guardScreen).mockImplementation(async () => {
+      await Promise.resolve();
       redirect('/log-in?next=%2Ftypes%2Fexplore');
     });
 
