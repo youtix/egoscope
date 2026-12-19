@@ -7,6 +7,7 @@ import { toEpochMs } from '@/lib/time';
 
 import RequestPage from './page';
 import { PromptBlock } from './prompt-block';
+import { RequestBlock, requestZoneStatement } from './request-block';
 
 import type { ReactElement, ReactNode } from 'react';
 
@@ -18,6 +19,14 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 }));
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
+// The block reads its request on a database of its own (request-block.test.tsx).
+vi.mock(import('./request-block'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requestZoneStatement: vi.fn(async () => {
+    await Promise.resolve();
+    return 'Times in Paris time';
+  }),
+}));
 
 const AT = toEpochMs(Date.UTC(2026, 10, 23, 9));
 const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
@@ -26,16 +35,15 @@ const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const pageOf = async (requestId: string) =>
   RequestPage({ params: Promise.resolve({ requestId }), searchParams: Promise.resolve({}) });
 
-/** Whether `child` is a prompt block, which this test does not render: the block reads the request on its own database, which prompt-block.test.tsx proves. */
-function isPromptBlock(child: ReactNode): child is ReactElement<{ requestId: number }> {
-  return isValidElement(child) && child.type === PromptBlock;
-}
-
-/** The props of the prompt blocks among the children of the page. */
-function promptBlocksOf(page: ReactNode): readonly { requestId: number }[] {
-  return isValidElement<{ children: readonly ReactNode[] }>(page)
-    ? page.props.children.filter(isPromptBlock).map((block) => block.props)
-    : [];
+/** The elements among `node` and its descendants, depth first. */
+function elementsOf(node: ReactNode): readonly ReactElement<Record<string, unknown>>[] {
+  if (Array.isArray(node)) {
+    return node.flatMap((child: ReactNode) => elementsOf(child));
+  }
+  if (!isValidElement<Record<string, unknown> & { children?: ReactNode }>(node)) {
+    return [];
+  }
+  return [node, ...elementsOf(node.props.children)];
 }
 
 /** A device with an open session. */
@@ -49,13 +57,21 @@ function signedIn(): void {
 }
 
 describe('RequestPage', () => {
-  it('[IHM-27] checks the session with the path of the request, then shows its prompt block', async () => {
+  it('[IHM-27] [CL-IHM-04] checks the session with the path of the request, states the zone, then shows its request block and its prompt block', async () => {
     signedIn();
 
-    const page = await pageOf('12');
+    const elements = elementsOf(await pageOf('12'));
 
     expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/backtests/12');
-    expect(promptBlocksOf(page)).toStrictEqual([{ requestId: 12 }]);
+    expect(
+      elements.filter((element) => element.type === RequestBlock).map((block) => block.props),
+    ).toStrictEqual([{ requestId: 12 }]);
+    expect(
+      elements.filter((element) => element.type === PromptBlock).map((block) => block.props),
+    ).toStrictEqual([{ requestId: 12 }]);
+    expect(elements.flatMap((element) => element.props['description'] ?? [])).toStrictEqual([
+      'Times in Paris time',
+    ]);
   });
 
   it('[CL-IHM-19] is a missing page for an address that names no request, before any guard or read', async () => {
@@ -65,6 +81,7 @@ describe('RequestPage', () => {
 
     expect(guardScreen).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();
+    expect(requestZoneStatement).not.toHaveBeenCalled();
   });
 
   it('stops at the redirect of the guard, before it reads anything', async () => {
@@ -78,5 +95,6 @@ describe('RequestPage', () => {
       digest: 'NEXT_REDIRECT;replace;/log-in?next=%2Fbacktests%2F7;307;',
     });
     expect(getDb).not.toHaveBeenCalled();
+    expect(requestZoneStatement).not.toHaveBeenCalled();
   });
 });
