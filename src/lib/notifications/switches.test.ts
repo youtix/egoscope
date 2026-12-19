@@ -182,7 +182,8 @@ describe('the switches', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     /** Follows `source` on the team and writes a request to do for him, born of a detection. */
     const add = async (source: LeaguePlayer) => {
       await insertPlayer(db, { source, overrides: { currentTeamId: next.team } });
-      const overrides = { trigger: 'detection' } as const;
+      // Created at the clock's instant, which the database's own clock would not give.
+      const overrides = { trigger: 'detection', createdAt: new Date(clock.now()) } as const;
       return insertRequest(db, { playerId: leaguePlayerId(source), overrides });
     };
     return { dueAt: next.startAt.getTime() - LEAD, add };
