@@ -77,6 +77,10 @@ const INSTANCE_SCHEMAS = {
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string(), promptText: z.string() }),
   }),
+  'own-request-to-edit': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    request: z.strictObject({ id: z.int(), reference: z.string() }),
+  }),
 };
 
 // What each per-caller scenario answers, by name, and the schema of each answer as a plain

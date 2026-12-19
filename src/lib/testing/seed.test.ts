@@ -272,6 +272,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-player-to-delete',
       OWN_PROFILED_PLAYER,
       'own-request-to-do',
+      'own-request-to-edit',
     ]);
     expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);
   });
