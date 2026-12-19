@@ -159,8 +159,12 @@ async function eraseLockedEvent(
     requests.map(({ id }) => id),
   );
   await eraseDetailsAbout(tx, { playerEventId: event.id });
-  // The row is locked, so `eraseEvent` finds it, and its case is the one read with it.
-  await eraseEvent(tx, event.id, { kind: variant.kind });
+  // The row is locked, so `eraseEvent` finds it, and its case is the one read with it: a row
+  // gone by now was deleted by an eraser of the list, a bug that rolls the transaction back.
+  const erasedRow = await eraseEvent(tx, event.id, { kind: variant.kind });
+  if (!erasedRow.ok) {
+    throw new Error(`An event eraser deleted the row of event ${String(event.id)}.`);
+  }
   await eraseCaseData(tx, event.caseId, variant.kind);
   return ok(undefined);
 }

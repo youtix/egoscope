@@ -132,7 +132,8 @@ function addDeleted(
 
 /**
  * The internal form of `deleteSentMessagesAbout`, over the Telegram deletions `deletions`:
- * for each, its committed step in a transaction of its own, then its deletion step.
+ * for each, its committed step in a transaction of its own, then its deletion step
+ * (sensitive-data.md section 2.1, steps 2 and 3; CL-TEL-09).
  */
 export async function deleteSentMessagesWith(
   db: Database,
@@ -244,7 +245,10 @@ export async function deleteSentMessagesAbout(
  * Telegram request: its caller ran its own Telegram step first, but for a restore. A
  * refusal, an event that is gone or a sent message that the caller's step did not read,
  * leaves the caller to roll `tx` back, and in the second case to start again at its
- * committed step (CL-TEL-09).
+ * committed step (CL-TEL-09). A caller that erases several events in one transaction locks
+ * all their event rows, in ascending id, before it erases the first: this erasure locks a
+ * case row, and a case row held while waiting for an event row would deadlock with a
+ * one-event erasure of the same case (sensitive-data.md section 2.1, lock order).
  */
 export async function eraseEventWithScope(
   tx: Transaction,

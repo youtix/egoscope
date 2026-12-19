@@ -133,6 +133,28 @@ async function historicalEvent(db: Database): Promise<EventRow> {
   return withdrawn;
 }
 
+/**
+ * A media storm of the first invented player's import, written on 10 February 2025 and
+ * placed at the instant 14 February 2025 at noon UTC: its fingerprint is that instant, so a
+ * subject built from the written date would not be the one recorded.
+ */
+async function historicalEventWithTime(db: Database): Promise<EventRow> {
+  await insertEventType(db);
+  const player = await insertPlayer(db);
+  const request = await insertRequest(db, { playerId: player.id });
+  const imported = await insertImport(db, { request });
+  return insertHistoricalEvent(db, {
+    playerId: player.id,
+    originImportId: imported.id,
+    overrides: {
+      referenceDateOn: '2025-02-10',
+      referenceAt: new Date(Date.UTC(2025, 1, 14, 12)),
+      referenceOffsetMinutes: 0,
+      referenceDatePrecision: 'exact',
+    },
+  });
+}
+
 /** A media storm detected for the first invented player, with no Lot 2 row. */
 async function detectedEvent(db: Database): Promise<EventRow> {
   await insertEventType(db);
@@ -195,7 +217,7 @@ async function tablesDesignating(db: Database, event: EventRow): Promise<readonl
     );
     return (
       isNamed ||
-      columns.some(([, value]) => value === WITHDRAWN_URL) ||
+      hasValue(content, WITHDRAWN_URL) ||
       content.includes(WITHDRAWN_DESCRIPTION) ||
       (hasValue(content, event.eventTypeId) && hasValue(content, WITHDRAWN_ON))
     );
@@ -494,11 +516,12 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
   );
 
   it.each([
-    { origin: 'historical', write: historicalEvent },
-    { origin: 'calendar-derived', write: calendarEvent },
-    { origin: 'detected', write: detectedEvent },
+    { origin: 'historical event dated to the day', write: historicalEvent },
+    { origin: 'historical event with a time', write: historicalEventWithTime },
+    { origin: 'calendar-derived event', write: calendarEvent },
+    { origin: 'detected event', write: detectedEvent },
   ])(
-    '[DSN-26] [DSN-29] [CL-DSN-09] [CL-TRV-10] withdraws a $origin event alike: no tally exit, its fingerprint, the counter, an entry naming nothing, the full recalculation',
+    '[DSN-26] [DSN-29] [CL-DSN-09] [CL-TRV-10] withdraws a $origin alike: no tally exit, its fingerprint, the counter, an entry naming nothing, the full recalculation',
     async ({ write }) => {
       const db = await database();
       const event = await write(db);

@@ -212,18 +212,66 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect(await stateOf(db, event)).toStrictEqual(WITHDRAWN);
   });
 
-  it('[DSN-27] [CL-DSN-16] leaves everything as it was when an event eraser stops, and the event for a new withdrawal', async () => {
+  // An eraser that throws, and one that deletes the event row, a bug that `eraseEvent` finds.
+  const STOPPING: readonly Readonly<{
+    kind: string;
+    eraser: EventEraser;
+    message: (eventId: number) => string;
+  }>[] = [
+    {
+      kind: 'throws',
+      eraser: async () => failingWith(new Error('The eraser stopped.')),
+      message: () => 'The eraser stopped.',
+    },
+    {
+      kind: 'deletes the event row',
+      eraser: async (tx, eventId) => {
+        await tx.delete(events).where(eq(events.id, eventId));
+        return ok(undefined);
+      },
+      message: (eventId) => `An event eraser deleted the row of event ${String(eventId)}.`,
+    },
+  ];
+
+  it.each(STOPPING)(
+    '[DSN-27] [CL-DSN-16] leaves everything as it was when an event eraser $kind, and the event for a new withdrawal',
+    async ({ eraser, message }) => {
+      const db = await database();
+      const event = await historicalEvent(db);
+
+      await expect(
+        withdrawWith(db, event.id, { ...NO_LISTS, eventErasers: [eraser] }),
+      ).rejects.toThrow(message(event.id));
+
+      expect(await stateOf(db, event)).toStrictEqual(UNTOUCHED);
+      await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(ok(NOTHING_DELETED));
+    },
+  );
+
+  it('[CL-TRV-10] [CL-TEL-09] refuses an event that is gone after one Telegram step, with no restart, and writes nothing', async () => {
     const db = await database();
     const event = await historicalEvent(db);
-    const failure = new Error('The eraser stopped.');
-    const stopping: EventEraser = async () => failingWith(failure);
+    await withdrawWith(db, event.id, NO_LISTS);
+    const calls: unknown[] = [];
+    // A restart would run the committed step a second time, which stops the test at once.
+    const onlyOnce: TelegramDeletion = {
+      discardPending: async (_tx, eventId) => {
+        calls.push(eventId);
+        return calls.length === 1 ? later([FIRST]) : failingWith(new Error('Started again.'));
+      },
+      deleteSent: async () => later(NOTHING_DELETED),
+    };
 
-    await expect(
-      withdrawWith(db, event.id, { ...NO_LISTS, eventErasers: [stopping] }),
-    ).rejects.toBe(failure);
+    const refused = await withdrawWith(db, event.id, {
+      ...NO_LISTS,
+      telegramDeletions: [onlyOnce],
+    });
 
-    expect(await stateOf(db, event)).toStrictEqual(UNTOUCHED);
-    await expect(withdrawEvent(db, event.id)).resolves.toStrictEqual(ok(NOTHING_DELETED));
+    expect({ refused, calls, state: await stateOf(db, event) }).toStrictEqual({
+      refused: err({ kind: 'no_longer_exists' }),
+      calls: [event.id],
+      state: WITHDRAWN,
+    });
   });
 
   it('[CL-TEL-09] gives the sent messages that the Telegram step read and its outcome, and erases nothing', async () => {
@@ -242,7 +290,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   });
 
   it.each(['1', '2'])(
-    '[DSN-26] [CL-DSN-16] [CL-TEL-09] withdraws, refuses a gone event and erases by split through the public operations with the lot at %s, whose lists run no Telegram deletion and no Lot 2 eraser',
+    '[DSN-26] [CL-DSN-16] [CL-TEL-09] withdraws and erases by split through the public operations with the lot at %s, whose lists run no Telegram deletion and no Lot 2 eraser',
     async (lot) => {
       vi.stubEnv('EGOSCOPE_LOT', lot);
       vi.resetModules();
@@ -258,7 +306,6 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       expect({
         deleted: await withdrawal.deleteSentMessagesAbout(db, event.id),
         withdrawn: await withdrawal.withdrawEvent(db, event.id),
-        again: await withdrawal.withdrawEvent(db, event.id),
         erased: await db.transaction(async (tx) =>
           withdrawal.eraseEventWithScope(tx, split.id, {
             kind: 'split_erasure',
@@ -269,7 +316,6 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       }).toStrictEqual({
         deleted: { sentMessageIds: [], outcome: NOTHING_DELETED },
         withdrawn: ok(NOTHING_DELETED),
-        again: err({ kind: 'no_longer_exists' }),
         erased: ok(undefined),
         left: [],
       });
