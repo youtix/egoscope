@@ -16,7 +16,7 @@ import type { TypeRef } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
 
 /** The route's Server Actions that the screen's forms call. */
-export type ExploreActions = Readonly<{
+type ExploreActions = Readonly<{
   generatePrompt: (previous: PromptState, formData: FormData) => Promise<PromptState>;
   submitResponse: (previous: ResponseState, formData: FormData) => Promise<ResponseState>;
   drafts: DraftServer;
