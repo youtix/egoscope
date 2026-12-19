@@ -2,8 +2,10 @@
 // built or not, and the handlers that its owner gives. A task enters the registry that a
 // pass runs once its lot is active and its owner's handlers are complete.
 import { activeLot } from '@/lib/env';
+import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
 import { localOccurrenceInstant, userDay } from '@/lib/time';
 
+import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
 
@@ -191,7 +193,7 @@ export const PRODUCTION_HANDLERS: HandlerTable = {
   'classification-resume': NOT_BUILT,
   'calendar-derivation': NOT_BUILT,
   recalculation: NOT_BUILT,
-  'link-check': NOT_BUILT,
+  'link-check': { run: runLinkCheck, nextDueAt: linkCheckDueAt },
   purge: { run: purge },
   backup: NOT_BUILT,
   'game-tracking': NOT_BUILT,

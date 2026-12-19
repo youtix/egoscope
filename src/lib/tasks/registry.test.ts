@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
 import { storedValueOf } from '@/lib/params';
 import { toEpochMs } from '@/lib/time';
 
+import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
 import { PRODUCTION_HANDLERS, registry, TASKS } from './registry';
@@ -334,14 +336,25 @@ describe('the task registry', () => {
     );
   });
 
-  it('[TRV-26] runs only the purge among the tasks of the application, every other handler being still the shared placeholder', () => {
+  it('[TRV-26] runs the tasks whose owner gave their handlers, each with its owner due instant, every other handler being still the shared placeholder', () => {
+    // The built tasks, in the order of `TASKS`: each owner's handler and computed due instants.
+    const built = [
+      { key: 'link-check', run: runLinkCheck, dueInstants: [linkCheckDueAt] },
+      { key: 'purge', run: purge, dueInstants: [] },
+    ];
     expect(
       Object.entries(PRODUCTION_HANDLERS)
         .filter(([, handlers]) => handlers.run === notYetImplemented)
         .map(([key]) => key),
-    ).toStrictEqual(EVERY_TASK.filter((key) => key !== 'purge'));
-    const tasks = registry(2);
-    expect(keysOf(tasks)).toStrictEqual(['purge']);
-    expect(tasks[0]?.run).toBe(purge);
+    ).toStrictEqual(EVERY_TASK.filter((key) => built.every((task) => task.key !== key)));
+    expect(
+      registry(2).map(({ key, run, schedules }) => ({
+        key,
+        run,
+        dueInstants: schedules.flatMap((schedule) =>
+          schedule.kind === 'computed' ? [schedule.nextDueAt] : [],
+        ),
+      })),
+    ).toStrictEqual(built);
   });
 });
