@@ -2,12 +2,16 @@ import { activeLot } from '@/lib/env';
 
 import { incidentsSection } from './incidents';
 import { playerItems } from './players';
+import { requestItems } from './requests';
 import { reviewItems } from './review';
+import { supplementItems } from './supplements';
 import { typeProposalItems } from './type-proposals';
 
 import type { IncidentRef, IncidentTodoItem } from './incidents';
 import type { NewPlayerRef, PlayerEditRef, PlayerRef, PlayersTodoItem } from './players';
+import type { RequestRef, RequestTodoItem } from './requests';
 import type { CaseRef, ReviewTodoItem, TypeReviewRef } from './review';
+import type { SupplementTodoItem } from './supplements';
 import type { TypeProposalTodoItem, TypeSheetRef } from './type-proposals';
 import type { Database, Transaction } from '@/lib/db';
 import type { Lot } from '@/lib/env';
@@ -32,10 +36,23 @@ export type TodoSectionId = (typeof SECTIONS_IN_ORDER)[number];
 
 /** The object an item opens, which a screen turns into a link; each section adds its own. */
 export type TodoObjectRef =
-  IncidentRef | NewPlayerRef | PlayerRef | PlayerEditRef | TypeSheetRef | TypeReviewRef | CaseRef;
+  | RequestRef
+  | IncidentRef
+  | NewPlayerRef
+  | PlayerRef
+  | PlayerEditRef
+  | TypeSheetRef
+  | TypeReviewRef
+  | CaseRef;
 
 /** One entry of the to-do list; each section adds its own kind of item. */
-export type TodoItem = IncidentTodoItem | PlayersTodoItem | TypeProposalTodoItem | ReviewTodoItem;
+export type TodoItem =
+  | RequestTodoItem
+  | SupplementTodoItem
+  | IncidentTodoItem
+  | PlayersTodoItem
+  | TypeProposalTodoItem
+  | ReviewTodoItem;
 
 /** A section with something to show: its items, and the incidents hidden from it (IHM-20). */
 export type TodoSection = Readonly<{
@@ -52,22 +69,15 @@ export type TodoList = Readonly<{
 
 type SectionContent = Readonly<{ items: readonly TodoItem[]; hiddenCount: number }>;
 
-// A section that no source fills yet, which its owner replaces by its own line.
-const emptySection = (section: TodoSectionId): TodoSection => ({
-  section,
-  items: [],
-  hiddenCount: 0,
-});
-
 const isShown = (section: SectionContent): boolean =>
   section.items.length > 0 || section.hiddenCount > 0;
 
-// One line per section, in the order of `SECTIONS_IN_ORDER`; an owner replaces its line.
+// One line per section, in the order of `SECTIONS_IN_ORDER`.
 async function allSections(db: Reader, lot: Lot): Promise<readonly TodoSection[]> {
   return [
-    emptySection('requests_to_do'),
+    { section: 'requests_to_do', items: await requestItems(db, lot), hiddenCount: 0 },
 
-    emptySection('proposed_supplements'),
+    { section: 'proposed_supplements', items: await supplementItems(db), hiddenCount: 0 },
 
     { section: 'incidents', ...(await incidentsSection(db, lot)) },
 

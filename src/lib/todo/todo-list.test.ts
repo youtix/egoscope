@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createTestDatabase, incidents } from '@/lib/db';
 import { INCIDENT_KINDS } from '@/lib/incidents';
-import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, setOwnerParam } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
+  insertImport,
+  insertPlayer,
+  insertRequest,
+  setOwnerParam,
+} from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { SECTIONS_IN_ORDER, todoCount, todoList } from './todo-list';
@@ -255,5 +262,28 @@ describe('the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       new Map(incidentsIn(items).map((item) => [item.incidentKind, item.consequence])),
     ).toStrictEqual(new Map(CONSEQUENCES));
+  });
+
+  it('[IHM-20] puts the requests to do and the proposed supplements first, in that order, and counts each item', async () => {
+    await insertEventType(db);
+    await insertEventType(db, { id: 'public-feud', name: 'Public feud' });
+    // The followed player is profiled, so that the feud, validated since, is proposed to him.
+    const profiled = await insertPlayer(db);
+    await insertImport(db, { request: await insertRequest(db, { playerId: profiled.id }) });
+    const waiting = await insertPlayer(db, { source: 'p02' });
+    await insertRequest(db, { playerId: waiting.id });
+    await db
+      .insert(incidents)
+      .values({ kind: 'backup_failed', causeKey: 'x', openedAt: hoursBefore(1) });
+
+    const list = await todoList(db, 1);
+
+    expect(list.sections.map((section) => [section.section, section.items.length])).toStrictEqual([
+      ['requests_to_do', 1],
+      ['proposed_supplements', 1],
+      ['incidents', 1],
+    ]);
+    expect(list.count).toBe(3);
+    expect(await todoCount(db, 1)).toBe(3);
   });
 });
