@@ -5,6 +5,7 @@ import {
   alertSheetEvents,
   alertSheets,
   alertSheetSections,
+  alertSheetSnapshots,
   alertSheetUpdates,
   articleAttachments,
   articleParts,
@@ -190,17 +191,17 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         articleId: articleParts.articleId,
         playerId: articleParts.playerId,
         status: articleParts.status,
+        queueEntryKind: articleParts.queueEntryKind,
+        queuedAt: articleParts.queuedAt,
       })
       .from(articleParts)
       .orderBy(asc(articleParts.id));
+    // Each part is classified, so that it waits in no queue.
+    const classified = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
     expect(parts).toStrictEqual([
-      { articleId: written.firstArticle.id, playerId: written.player.id, status: 'classified' },
-      { articleId: written.sharedArticle.id, playerId: written.player.id, status: 'classified' },
-      {
-        articleId: written.sharedArticle.id,
-        playerId: written.otherPlayer.id,
-        status: 'classified',
-      },
+      { articleId: written.firstArticle.id, playerId: written.player.id, ...classified },
+      { articleId: written.sharedArticle.id, playerId: written.player.id, ...classified },
+      { articleId: written.sharedArticle.id, playerId: written.otherPlayer.id, ...classified },
     ]);
     const results = await db.select().from(classificationResults);
     expect(results.map(({ modelId }) => modelId)).toStrictEqual([
@@ -225,11 +226,20 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(sheetEvents).toMatchObject([{ playerEventId: written.event.id }]);
     const sections = await db.select().from(alertSheetSections);
     expect(sections).toMatchObject([{ alertSheetId: written.alertSheet.id }]);
+    const snapshots = await db.select().from(alertSheetSnapshots);
+    expect(snapshots).toMatchObject([
+      { alertSheetSectionId: sections[0]?.id, alertSheetOutcomeId: null },
+    ]);
     const [sheet] = await db.select().from(alertSheets);
     expect(sheet).toMatchObject({ id: written.alertSheet.id, playerId: written.player.id });
     const updates = await db.select().from(alertSheetUpdates);
     expect(updates).toMatchObject([
-      { alertSheetId: written.alertSheet.id, kind: 'event_added', playerEventId: written.event.id },
+      {
+        alertSheetId: written.alertSheet.id,
+        kind: 'event_added',
+        playerEventId: written.event.id,
+        alertSheetSectionId: sections[0]?.id,
+      },
     ]);
   });
 
@@ -243,6 +253,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       caseId: written.trackedCase.caseId,
       detectionConfidence: 88,
       createdAt: new Date(AT),
+      referenceAt: new Date(AT),
     });
     const [other] = await db.select().from(events).where(eq(events.id, written.otherEvent.id));
     expect(other).toMatchObject({
@@ -276,6 +287,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         kind: 'alert',
         status: 'sent',
         playerId: written.player.id,
+        createdAt: new Date(AT - OLD_HOURS * HOUR_MS),
         sentAt: new Date(AT - OLD_HOURS * HOUR_MS),
         chatId: 700_000_001,
         telegramMessageId: written.oldMessage.telegramMessageId,
@@ -286,6 +298,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         kind: 'alert_update',
         status: 'sent',
         playerId: written.player.id,
+        createdAt: new Date(AT - HOUR_MS),
         sentAt: new Date(AT - HOUR_MS),
         chatId: 700_000_001,
         telegramMessageId: written.recentMessage.telegramMessageId,
