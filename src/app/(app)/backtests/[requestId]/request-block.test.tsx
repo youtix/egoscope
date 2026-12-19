@@ -374,7 +374,10 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Reason', 'Research done by hand.'],
     ]);
     expect(screen.getByRole('link', { name: 'Paste result' })).toBeInTheDocument();
-    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toStrictEqual([]);
+    // No action: the one button is the glossary term of the player's label.
+    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toStrictEqual([
+      'Player',
+    ]);
     expect(screen.getByText('Not kept offline')).toBeInTheDocument();
   });
 
