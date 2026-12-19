@@ -276,10 +276,11 @@ describe('the input of a type’s trend', { timeout: DATABASE_TEST_TIMEOUT_MS },
       playerId: P01,
       overrides: { caseId: pending.dismissed, ...dismissal, dismissedAt: new Date(NOW) },
     });
-    // A case of another validated type of his on the same game, and of a withdrawn one of p07's.
+    // His historical case of another validated type on the same game, and p07's of a withdrawn one.
     const rumor = await caseOf(db, { playerId: P01, measuredGameId: g1, eventTypeId: TRADE_RUMOR });
     const ofRumor = { caseId: rumor, eventTypeId: TRADE_RUMOR, sheetEventTypeId: TRADE_RUMOR };
-    await insertDetectedEvent(db, { playerId: P01, overrides: ofRumor });
+    const originImportId = world.imports[P01] ?? 0;
+    await insertHistoricalEvent(db, { playerId: P01, originImportId, overrides: ofRumor });
     await caseOf(db, { playerId: P07, measuredGameId: g1, eventTypeId: CONTRACT });
     await db.insert(caseTriggeredCriteria).values([
       { caseId: ids.excluded, criterion: 'opponent_strength', triggeringValues: {} },

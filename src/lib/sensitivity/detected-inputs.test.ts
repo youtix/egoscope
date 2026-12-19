@@ -219,6 +219,17 @@ async function linksOf(db: Database, eventIds: readonly number[]) {
   return rows.filter(({ id }) => eventIds.includes(id));
 }
 
+/** The owner's exclusion of the case `caseId` on the game `measuredGameId`, decided at `at` (SEN-17). */
+const exclusionOn = (caseId: number, measuredGameId: number | undefined, at: number) =>
+  ({
+    caseId,
+    kind: 'exclude',
+    exclusionReason: 'opponent_strength',
+    previousStatus: 'measured',
+    measuredGameId: measuredGameId ?? 0,
+    decidedAt: new Date(at),
+  }) as const;
+
 /** The key of a case of the media storm that holds `eventId` alone, before its walk reaches a game. */
 const keyOf = (eventId: number) =>
   ({ eventTypeId: MEDIA_STORM, measuredGameId: null, eventIds: [eventId] }) as const;
@@ -291,14 +302,7 @@ describe('the detected events of a player’s input', { timeout: DATABASE_TEST_T
     const withCase = await routed(db, LATE_EVENING);
     const decided = await db
       .insert(caseManualDecisions)
-      .values({
-        caseId: withCase.caseId,
-        kind: 'exclude',
-        exclusionReason: 'opponent_strength',
-        previousStatus: 'measured',
-        measuredGameId: game?.id ?? 0,
-        decidedAt: new Date(NEXT_MORNING),
-      })
+      .values(exclusionOn(withCase.caseId, game?.id, NEXT_MORNING))
       .returning({ id: caseManualDecisions.id });
     const without = await detected(db, LATE_EVENING);
 
@@ -379,9 +383,10 @@ describe('the dismissed events of a type’s trend', { timeout: DATABASE_TEST_TI
 });
 
 describe('a detected case through the recalculation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[SEN-45] [CL-SEN-05] [CL-SEN-12] [CL-SEN-17] keeps a case pending with "dating to verify" and out of the profile while its mark is set, then attaches it from its reference date, and again from an earlier one', async () => {
+  it('[SEN-45] [CL-SEN-05] [CL-SEN-12] [CL-SEN-17] keeps a case pending with "dating to verify" and out of the profile while its mark is set, then attaches it from its reference date, and again from an earlier one, where the exclusion made on the later game no longer applies', async () => {
     const db = await database();
     const [, earlier, later] = await gamesOf(db);
+    const [earlierId, laterId] = [earlier?.id, later?.id];
     const beforeLater = (later?.tipOff ?? 0) - 2 * HOUR_MS;
     const { eventId, caseId } = await routed(db, beforeLater);
     await insertEventMark(db, { playerEventId: eventId });
@@ -391,6 +396,8 @@ describe('a detected case through the recalculation', { timeout: DATABASE_TEST_T
     await changeAt(db, { eventId, at: T }, LIFT_DATING_MARK);
     await recalculate(db, 'event_corrected_or_removed');
     const lifted = await caseOf(db, caseId);
+    await db.insert(caseManualDecisions).values(exclusionOn(caseId, laterId, T));
+    await recalculate(db, 'manual_decision');
     // The owner gives an earlier source (DET-48): its instant becomes the reference date.
     const beforeEarlier = (earlier?.tipOff ?? 0) - 2 * HOUR_MS;
     await db
@@ -403,16 +410,17 @@ describe('a detected case through the recalculation', { timeout: DATABASE_TEST_T
     expect(marked.rows).toMatchObject([{ ...pending, measuredGameId: null }]);
     expect(marked.profiles).toStrictEqual([counts({ caseCount: 1, awaitingCount: 1 })]);
     expect(lifted).toMatchObject([
-      { status: 'measured', measuredGameId: later?.id, referenceInstantAt: beforeLater },
+      { status: 'measured', measuredGameId: laterId, referenceInstantAt: beforeLater },
     ]);
     await expect(caseOf(db, caseId)).resolves.toMatchObject([
-      { status: 'measured', measuredGameId: earlier?.id, referenceInstantAt: beforeEarlier },
+      { status: 'measured', measuredGameId: earlierId, referenceInstantAt: beforeEarlier },
     ]);
-    const corrected = 'event_corrected_or_removed';
+    const [corrected, decided] = ['event_corrected_or_removed', 'manual_decision'];
     await expect(historyOf(db, caseId)).resolves.toStrictEqual([
       { ...pending, measuredGameId: null, cause: 'new_cases' },
-      { status: 'measured', statusReason: null, measuredGameId: later?.id, cause: corrected },
-      { status: 'measured', statusReason: null, measuredGameId: earlier?.id, cause: corrected },
+      { status: 'measured', statusReason: null, measuredGameId: laterId, cause: corrected },
+      { status: 'excluded', statusReason: null, measuredGameId: laterId, cause: decided },
+      { status: 'measured', statusReason: null, measuredGameId: earlierId, cause: corrected },
     ]);
   });
 
