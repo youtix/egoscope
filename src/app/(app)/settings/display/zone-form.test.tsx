@@ -253,6 +253,40 @@ describe('ZoneForm', () => {
     ]);
   });
 
+  it('[CL-IHM-18] shows the zone changed elsewhere a second time in place of the first, and sends its version next', async () => {
+    const user = userEvent.setup();
+    const action = vi
+      .fn<Action>()
+      .mockResolvedValueOnce({
+        current: { value: 'Asia/Tokyo', version: 4, written: 'Tokyo time' },
+      })
+      .mockResolvedValueOnce({
+        current: { value: 'Europe/Berlin', version: 6, written: 'Berlin time' },
+      })
+      .mockResolvedValueOnce({ saved: true });
+    renderForm(action);
+    await announceNewYork(user);
+    await user.click(screen.getByRole('button', { name: 'Save the new time zone' }));
+    await screen.findByText('Tokyo time');
+
+    await user.click(screen.getByRole('button', { name: CHANGE }));
+    await user.click(await screen.findByRole('button', { name: 'Save the new time zone' }));
+
+    await screen.findByText('Berlin time');
+    expect(within(screen.getByRole('alert')).getByText('Berlin time')).toBeInTheDocument();
+    expect(screen.queryByText('Tokyo time')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: CHANGE }));
+    await user.click(await screen.findByRole('button', { name: 'Save the new time zone' }));
+
+    await screen.findByText('Time zone saved');
+    expect(sent(action)).toStrictEqual([
+      { zone: 'America/New_York', version: String(SHOWN_VERSION) },
+      { zone: 'America/New_York', version: '4' },
+      { zone: 'America/New_York', version: '6' },
+    ]);
+  });
+
   it('[CL-IHM-18] opens no announcement for the zone that now stands, changed elsewhere', async () => {
     const user = userEvent.setup();
     const action = vi.fn<Action>().mockResolvedValue({

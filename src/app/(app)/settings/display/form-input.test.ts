@@ -44,6 +44,15 @@ describe('zoneInputOf', () => {
     });
   });
 
+  it('reads an empty zone as sent, so that the action refuses it in its field', () => {
+    const sent = form([
+      ['zone', ''],
+      ['version', '5'],
+    ]);
+
+    expect(zoneInputOf(sent)).toStrictEqual({ zone: '', version: 5 });
+  });
+
   it('reads the first value of a field that the form holds twice', () => {
     const sent = form([
       ['zone', 'Asia/Tokyo'],

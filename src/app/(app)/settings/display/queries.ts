@@ -51,8 +51,9 @@ const settingsOf = (rows: readonly RegistryRow[]): ReadonlyMap<ParameterKey, Set
 /**
  * The display settings of `lot`, the active lot, in the two reads of the registry (IHM-14,
  * IHM-44, TRV-27): the owner's zone and the research tool address, each with the version a
- * save sends back (CL-IHM-18), its written form and its last change; and the clock times that the zone moves,
- * every one read from its parameter, written for people, those of Lot 2 only while it runs.
+ * save sends back (CL-IHM-18), its written form and its last change; and the clock times
+ * that the zone moves, every one read from its parameter, written for people, those of Lot 2
+ * only while it runs.
  */
 export async function displaySettings(db: Executor, lot: Lot): Promise<DisplaySettings> {
   const rows = await listRegistry(db, lot);
