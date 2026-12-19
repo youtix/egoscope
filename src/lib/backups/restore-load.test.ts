@@ -113,12 +113,16 @@ describe('the load of a restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it("[TRV-53] [CL-TRV-06] continues each counter and identity sequence from the largest of the values kept and the backup's", async () => {
+    // The counters that the load wrote, the backup's.
     await db.insert(sequenceCounters).values([
-      { name: 'import_sequence', lastValue: 5 },
+      { name: 'import_sequence', lastValue: 8 },
       { name: 'request_reference_2026', lastValue: 9 },
     ]);
     const kept = [
-      { counters: named(['import_sequence', 3]), identities: { teams: 5, backups: 2 } },
+      {
+        counters: named(['import_sequence', 3], ['request_reference_2026', 12]),
+        identities: { teams: 5, backups: 2 },
+      },
       {
         counters: named(['import_sequence', 7], ['request_reference_2025', 1]),
         identities: { teams: 2 },
@@ -134,9 +138,9 @@ describe('the load of a restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         .from(sequenceCounters)
         .orderBy(asc(sequenceCounters.name)),
     ).resolves.toStrictEqual([
-      { name: 'import_sequence', value: 7 },
+      { name: 'import_sequence', value: 8 },
       { name: 'request_reference_2025', value: 1 },
-      { name: 'request_reference_2026', value: 9 },
+      { name: 'request_reference_2026', value: 12 },
     ]);
     const next = [
       await nextId(db, 'teams'),
