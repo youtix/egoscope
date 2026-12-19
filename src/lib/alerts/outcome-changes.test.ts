@@ -108,8 +108,13 @@ describe('the later changes of the outcomes', { timeout: DATABASE_TEST_TIMEOUT_M
     return { sheetId, eventId };
   }
 
-  /** A case measured at the first game, categorized confirmed, as its outcomes store it. */
+  /**
+   * A case measured at the first game, categorized confirmed, as its outcomes store it. An
+   * untracked case is written first, so that the identifier of the tracked case differs from
+   * its case's: a read that joins on the wrong column finds no category.
+   */
   async function confirmedCase(): Promise<number> {
+    await caseAt(1);
     const caseId = await caseAt(0);
     await insertTrackedCase(db, { caseId, overrides: { category: 'confirmed' } });
     return caseId;

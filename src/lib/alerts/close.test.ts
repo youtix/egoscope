@@ -60,6 +60,12 @@ const MEASURED = {
 } as const;
 const NOT_MEASURABLE = { status: 'not_measurable', statusReason: 'no_game_within_window' } as const;
 const CLOSED = { from: 'open', to: 'closed' };
+// The columns of an event the owner dismissed, whatever its case.
+const DISMISSED = {
+  detectedStatus: 'dismissed',
+  dismissalReason: 'not_an_event',
+  dismissedAt: new Date(AT),
+} as const;
 
 /** The instant `hours` after the instant `start` (epoch milliseconds), as a column takes it. */
 const after = (start: number, hours: number): Date => new Date(start + hours * HOUR_MS);
@@ -195,12 +201,10 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         computedAt,
       })
       .where(eq(sensitivityProfiles.playerId, playerId));
-    const shared = await caseAt(0, { baselineStandardDeviation: 4.125 });
-    await insertTrackedCase(db, { caseId: shared, overrides: { category: 'confirmed' } });
-    const first = await eventOn(shared);
-    const second = await eventOn(shared);
     // A trade request measured with a provisional gap, which no tracked case categorizes
-    // and no profile holds.
+    // and no profile holds. It is written first, so that the identifier of the shared
+    // case's tracked row differs from its case's: a read that joins on the wrong column
+    // finds no category.
     const ofType = { eventTypeId: TRADE_REQUEST };
     const untracked = await caseAt(1, {
       ...ofType,
@@ -210,13 +214,13 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       baselineStandardDeviation: 2.5,
       baselineStatus: 'provisional',
     });
+    const shared = await caseAt(0, { baselineStandardDeviation: 4.125 });
+    await insertTrackedCase(db, { caseId: shared, overrides: { category: 'confirmed' } });
+    const first = await eventOn(shared);
+    const second = await eventOn(shared);
     const third = await eventOn(untracked, ofType);
     // A dismissed event whose case awaits its game neither keeps the sheet open nor gets an outcome.
-    const dismissed = await eventOn(await caseAt(null), {
-      detectedStatus: 'dismissed',
-      dismissalReason: 'not_an_event',
-      dismissedAt: new Date(AT),
-    });
+    const dismissed = await eventOn(await caseAt(null), DISMISSED);
     // The sheet-event rows in the reverse order of their events: the sheet shows the
     // outcome of the earliest-recorded event, never that of the first row.
     const sheetId = await sheetOf([dismissed, third, second, first]);
@@ -337,13 +341,15 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[ALE-26] [CL-ALE-06] keeps open a sheet with a case awaiting its game or an event without a case, leaves a canceled sheet unchanged, and refuses an unknown sheet', async () => {
+  it('[ALE-26] [CL-ALE-06] keeps open a sheet with a case awaiting its game, an event without a case or only dismissed events, leaves a canceled sheet unchanged, and refuses an unknown sheet', async () => {
     const awaiting = await sheetOf([
       await eventOn(await caseAt(0)),
       await eventOn(await caseAt(null)),
     ]);
     const caseless = await sheetOf([await eventOn(await caseAt(1)), await eventOn(null)]);
-    const canceled = await sheetOf([await eventOn(await caseAt(2))], {
+    // An open row whose events are all dismissed would close with no outcome to give.
+    const allDismissed = await sheetOf([await eventOn(await caseAt(2), DISMISSED)]);
+    const canceled = await sheetOf([await eventOn(await caseAt(3))], {
       status: 'canceled',
       cancellationReason: 'all_events_dismissed',
     });
@@ -352,11 +358,13 @@ describe('closing an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const results = [
       await close(db, awaiting),
       await close(db, caseless),
+      await close(db, allDismissed),
       await close(db, canceled),
       await close(db, canceled + 1),
     ];
 
     expect(results).toStrictEqual([
+      { ok: true, value: 'open' },
       { ok: true, value: 'open' },
       { ok: true, value: 'open' },
       { ok: true, value: 'canceled' },
