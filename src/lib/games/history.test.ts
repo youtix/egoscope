@@ -37,7 +37,7 @@ const RUNNING = {
   startedAt: new Date(NOW),
   passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
 } as const;
-const SOURCE = 'sportsdataverse_espn';
+const SOURCE = 'sportsdataverse_espn' as const;
 const P01 = leaguePlayerId('p01');
 const P06 = leaguePlayerId('p06');
 // Between the 2023-24 Finals and the first game of 2024-25, whose season the stored spans do
