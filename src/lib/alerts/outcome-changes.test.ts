@@ -114,7 +114,7 @@ describe('the later changes of the outcomes', { timeout: DATABASE_TEST_TIMEOUT_M
    * its case's: a read that joins on the wrong column finds no category.
    */
   async function confirmedCase(): Promise<number> {
-    await caseAt(1);
+    await caseAt(2);
     const caseId = await caseAt(0);
     await insertTrackedCase(db, { caseId, overrides: { category: 'confirmed' } });
     return caseId;

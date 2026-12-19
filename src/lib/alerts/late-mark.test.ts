@@ -179,7 +179,9 @@ describe('the late mark of a closure', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
         result: { ok: true, value: 'closed' },
         marks: { status: 'closed', isLate },
         caveats,
+        // The entry of the first closure's outcome, then the two of this closure.
         entries: [
+          { kind: 'outcome_recorded', playerEventId: dismissed, detail: {} },
           { kind: 'outcome_recorded', playerEventId: later, detail: {} },
           {
             kind: 'status_changed',
