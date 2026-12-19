@@ -57,8 +57,13 @@ export function inProgressBanner(): void {
       await logInAsOwner(page);
       await expect(bannerOf(page)).toContainText(second.player.name);
       await appWorkerReady(page);
-      // Opened with the worker in control, Home is kept on the device with its banner.
-      await page.goto('/');
+      // Opened with the worker in control, Home is kept on the device with its banner. The
+      // login left Home open, and the refresh that Home makes as it opens (IHM-04) may still
+      // be on its way: one that the opening below aborts turns into a browser navigation to
+      // Home, which interrupts that opening, so the test opens Home again until one holds.
+      await expect(async () => {
+        await page.goto('/');
+      }).toPass();
       await expect(bannerOf(page)).toContainText(second.player.name);
       await expect.poll(async () => keptCopies(page)).toContain('/');
 

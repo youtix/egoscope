@@ -9,7 +9,7 @@ const itemOf = (page: Page, name: string): Locator =>
 // The state of a first start, without any request, is checked in e2e/first-start/: on this
 // shared server, these tests find by name the players of the instance that they seeded.
 test.describe('Backtest requests', () => {
-  test('[IHM-26] [BKT-01] lists the requests to do first, newest first, each with its reference, trigger and deadline', async ({
+  test('[IHM-26] [BKT-01] [IHM-18] [IHM-17] lists the requests to do first, newest first, each with its reference, trigger and deadline, shows another status on demand, and opens a request from the name of its player', async ({
     page,
     instance,
   }) => {
@@ -33,26 +33,6 @@ test.describe('Backtest requests', () => {
       .filter({ hasText: instance.key })
       .allTextContents();
     expect(names).toStrictEqual([second.player.name, first.player.name]);
-  });
-
-  test('[IHM-26] [IHM-17] opens a request from the name of its player', async ({
-    page,
-    instance,
-  }) => {
-    const { first } = await instance.seed('own-copied-requests');
-    await page.goto('/backtests');
-
-    await page.getByRole('link', { name: first.player.name, exact: true }).click();
-
-    await expect(page).toHaveURL(`/backtests/${String(first.request.id)}`);
-  });
-
-  test('[IHM-26] [IHM-18] shows the requests of another status on demand, which hold none of those to do', async ({
-    page,
-    instance,
-  }) => {
-    const { first } = await instance.seed('own-copied-requests');
-    await page.goto('/backtests');
 
     await page.getByRole('combobox', { name: 'Status' }).selectOption({ label: 'Imported' });
     await page.getByRole('button', { name: 'Show the requests' }).click();
@@ -60,5 +40,10 @@ test.describe('Backtest requests', () => {
     await expect(page).toHaveURL(/[?&]status=imported(?:&|$)/u);
     await expect(page.getByRole('combobox', { name: 'Status' })).toHaveValue('imported');
     await expect(page.getByRole('link', { name: first.player.name, exact: true })).toHaveCount(0);
+
+    await page.goto('/backtests');
+    await page.getByRole('link', { name: first.player.name, exact: true }).click();
+
+    await expect(page).toHaveURL(`/backtests/${String(first.request.id)}`);
   });
 });
