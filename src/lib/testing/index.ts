@@ -238,3 +238,12 @@ export {
   STATISTICS_UPDATED_AT,
   validatedBereavementType,
 } from './worlds/sensitive-crosscutting-lot1';
+// instances/own-lot2-event-everywhere.ts
+export { ownLot2EventEverywhere } from './instances/own-lot2-event-everywhere';
+export type { OwnLot2EventEverywhere } from './instances/own-lot2-event-everywhere';
+// worlds/sensitive-crosscutting-lot2.ts
+export {
+  NEWS_COLLECTED_AT,
+  noNewsCollectionForThreeDays,
+  sensitiveCrosscuttingLot2,
+} from './worlds/sensitive-crosscutting-lot2';

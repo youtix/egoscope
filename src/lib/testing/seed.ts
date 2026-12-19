@@ -2,6 +2,7 @@ import { err, ok } from '@/lib/result';
 
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
 import { ownJournalEntries } from './instances/own-journal-entries';
+import { ownLot2EventEverywhere } from './instances/own-lot2-event-everywhere';
 import { ownPlayerToDelete } from './instances/own-player-to-delete';
 import { ownProfiledPlayer } from './instances/own-profiled-player';
 import { ownRequestToDo } from './instances/own-request-to-do';
@@ -25,6 +26,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
 >([
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
   ['own-journal-entries', ownJournalEntries],
+  ['own-lot2-event-everywhere', ownLot2EventEverywhere],
   ['own-player-to-delete', ownPlayerToDelete],
   ['own-profiled-player', ownProfiledPlayer],
   ['own-request-to-do', ownRequestToDo],

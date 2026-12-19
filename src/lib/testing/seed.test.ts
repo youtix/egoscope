@@ -269,6 +269,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect([...instanceScenarios.keys()]).toStrictEqual([
       'own-bereavement-request-to-do',
       OWN_JOURNAL_ENTRIES,
+      'own-lot2-event-everywhere',
       'own-player-to-delete',
       OWN_PROFILED_PLAYER,
       'own-request-to-do',

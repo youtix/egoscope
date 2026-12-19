@@ -53,6 +53,7 @@ const WORLD_SCENARIO_NAMES = [
   'sensitive-crosscutting-no-statistics-update-for-three-days',
   'sensitive-crosscutting-database-at-85-percent',
   'sensitive-crosscutting-every-quota-limit-entered',
+  'sensitive-crosscutting-no-news-collection-for-three-days',
   'press-sources-in-every-status',
   'collection-runs-with-a-failed-source',
   'classification-queue-with-incident',

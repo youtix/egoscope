@@ -23,6 +23,7 @@ import { alertsTrackingTelegramLot2 } from './worlds/alerts-tracking-telegram-lo
 import { alertsTrackingTelegramLot2Validation } from './worlds/alerts-tracking-telegram-lot2-validation';
 import { collectionDetectionLot2 } from './worlds/collection-detection-lot2';
 import { sensitiveCrosscuttingLot1 } from './worlds/sensitive-crosscutting-lot1';
+import { sensitiveCrosscuttingLot2 } from './worlds/sensitive-crosscutting-lot2';
 import { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1';
 
 import type { ImportRow, RequestRow } from './factories/backtests';
@@ -224,7 +225,7 @@ const WORLDS: readonly World[] = [
   // interface, Lot 1: worlds/interface-lot1.ts
   // interface, Lot 2: worlds/interface-lot2.ts
   sensitiveCrosscuttingLot1,
-  // sensitive-crosscutting, Lot 2: worlds/sensitive-crosscutting-lot2.ts
+  sensitiveCrosscuttingLot2,
 ];
 
 /** Every named scenario of every world, which `/api/test/seed` applies by name (TRV-76). */
