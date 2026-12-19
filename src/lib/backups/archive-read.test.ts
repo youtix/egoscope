@@ -24,6 +24,9 @@ const END_DIRECTORY_OFFSET = 16;
 const CENTRAL_COMPRESSED_SIZE = 20;
 const CENTRAL_LOCAL_OFFSET = 42;
 const LOCAL_HEADER_BYTES = 30;
+const LOCAL_FILE_HEADER = 0x04_03_4b_50;
+// The bytes of a signature.
+const SIGNATURE_BYTES = 4;
 // One more row than a batch holds, each long enough for the file to inflate in several parts.
 const ROWS = 1001;
 const PADDING = 'x'.repeat(200);
@@ -167,6 +170,16 @@ function firstCentralHeader(bytes: Uint8Array): number {
   return view.getUint32(bytes.byteLength - END_RECORD_BYTES + END_DIRECTORY_OFFSET, true);
 }
 
+/**
+ * `bytes` whose first entry points at the signature of a local header written just before
+ * the end record, which leaves no room for the rest of that header.
+ */
+function cutLocalHeader(bytes: Uint8Array): Uint8Array {
+  const at = bytes.byteLength - END_RECORD_BYTES - SIGNATURE_BYTES;
+  const marked = patched(bytes, at, LOCAL_FILE_HEADER);
+  return patched(marked, firstCentralHeader(marked) + CENTRAL_LOCAL_OFFSET, at);
+}
+
 /** `bytes` with the first byte of the data of `name` set so that its deflate stream is invalid. */
 function corrupted(bytes: Uint8Array, name: string): Uint8Array {
   const header = Buffer.from(bytes).indexOf(Buffer.from(name, 'utf8'));
@@ -279,6 +292,7 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           bytes.byteLength - LOCAL_HEADER_BYTES + 1,
         ),
     ],
+    ['whose entry points at a local header that its end cuts', cutLocalHeader],
     [
       'whose entry runs past its end',
       (bytes: Uint8Array) =>
