@@ -147,7 +147,7 @@ describe('FirstLaunch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('[IHM-53] reads the steps only for a guide that shows', async () => {
+  it('reads the steps only for a guide that shows', async () => {
     const db = await servedDatabase();
     await db.transaction(async (tx) =>
       setUiSetting(tx, { key: 'onboardingGuideHidden', value: true, expectedVersion: NEVER_SAVED }),
@@ -176,7 +176,7 @@ describe('FirstLaunch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(hideGuideAction).toHaveBeenCalledExactlyOnceWith(1);
   });
 
-  it('[IHM-53] fails, for the error screen, when no database is configured', async () => {
+  it('fails, for the error screen, when no database is configured', async () => {
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
     await expect(FirstLaunch()).rejects.toThrow(

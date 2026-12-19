@@ -69,8 +69,10 @@ async function hasResearchType(db: Database): Promise<boolean> {
 }
 
 /**
- * A request to do whose prompt was copied, and an imported request, each with its
- * identifier (IHM-53): the two ways in which the owner went through the request step.
+ * A request to do whose prompt was copied, an imported request, and a request to do whose
+ * prompt is not copied yet, each with its identifier (IHM-53): the first two are the ways
+ * in which the owner went through the request step, the third is the request that waits for
+ * its prompt to be copied.
  */
 async function requestsOfGuide(db: Database) {
   const [copied] = await db
@@ -83,7 +85,12 @@ async function requestsOfGuide(db: Database) {
     .from(backtestRequests)
     .where(eq(backtestRequests.status, 'imported'))
     .limit(1);
-  return { copied, imported };
+  const [uncopied] = await db
+    .select({ id: backtestRequests.id })
+    .from(backtestRequests)
+    .where(and(eq(backtestRequests.status, 'to_do'), isNull(backtestRequests.lastCopiedAt)))
+    .limit(1);
+  return { copied, imported, uncopied };
 }
 
 /** The screen of the first profile of a player who is not withdrawn, if any profile exists. */
@@ -98,14 +105,56 @@ async function firstProfile(db: Database): Promise<GuideHref | undefined> {
   return profile === undefined ? undefined : paths.profile(profile.playerId, profile.typeId);
 }
 
-/** Where "Request a backtest and copy the prompt" leads, or why it cannot yet (IHM-55, CA-IHM-13). */
-function requestAccess(hasType: boolean, playerId: string | undefined): GuideStepAccess {
+/**
+ * Where "Request a backtest and copy the prompt" leads, or why it cannot yet (IHM-55,
+ * CA-IHM-13): to the request that still waits for its prompt to be copied when there is one,
+ * else to the first player's page, where a backtest is requested.
+ */
+function requestAccess(
+  hasType: boolean,
+  playerId: string | undefined,
+  waitingRequestId: number | undefined,
+): GuideStepAccess {
   if (!hasType) {
     return inactive(sentence('interface.noValidatedType'));
+  }
+  if (waitingRequestId !== undefined) {
+    return open(paths.request(waitingRequestId));
   }
   return playerId === undefined
     ? inactive(sentence('interface.guideNoPlayer'))
     : open(paths.player(playerId));
+}
+
+/**
+ * Where "Paste and save the result" leads, or why it cannot yet (IHM-53): to its request once
+ * the prompt was copied or the result is saved, else it says whether a request waits for its
+ * prompt to be copied or no request was made.
+ */
+function saveResultAccess(
+  requestId: number | undefined,
+  hasWaitingRequest: boolean,
+): GuideStepAccess {
+  if (requestId !== undefined) {
+    return open(paths.request(requestId));
+  }
+  return inactive(
+    sentence(hasWaitingRequest ? 'interface.guidePromptNotCopied' : 'interface.guideNoRequest'),
+  );
+}
+
+/**
+ * Where "Look at the first profile" leads, or why it cannot yet (IHM-53): a saved result
+ * writes no profile at once, a scheduled calculation does, so the reason says which of the
+ * two the owner waits for.
+ */
+function profileAccess(profile: GuideHref | undefined, isResultSaved: boolean): GuideStepAccess {
+  if (profile !== undefined) {
+    return open(profile);
+  }
+  return inactive(
+    sentence(isResultSaved ? 'interface.guideProfilePending' : 'interface.guideNoProfile'),
+  );
 }
 
 /**
@@ -124,7 +173,7 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
     firstProfile(db),
     getUiSetting(db, 'firstProfileViewedAt'),
   ]);
-  const { copied, imported } = requests;
+  const { copied, imported, uncopied } = requests;
   const requestId = copied?.id ?? imported?.id;
   return [
     {
@@ -149,23 +198,19 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
       key: 'request-backtest',
       label: sentence('interface.guideRequestBacktest'),
       done: requestId !== undefined,
-      access: requestAccess(hasType, playerId),
+      access: requestAccess(hasType, playerId, requestId === undefined ? uncopied?.id : undefined),
     },
     {
       key: 'save-result',
       label: sentence('interface.guideSaveResult'),
       done: imported !== undefined,
-      access:
-        requestId === undefined
-          ? inactive(sentence('interface.guideNoRequest'))
-          : open(paths.request(requestId)),
+      access: saveResultAccess(requestId, uncopied !== undefined),
     },
     {
       key: 'view-profile',
       label: sentence('interface.guideViewProfile'),
       done: firstViewed.value !== null,
-      access:
-        profile === undefined ? inactive(sentence('interface.guideNoProfile')) : open(profile),
+      access: profileAccess(profile, imported !== undefined),
     },
     // --- Slot: the two steps of Lot 2, "Link Telegram" and "Check the press sources" (IHM-53),
     // which UI-home-lot2 adds, each shown only while EGOSCOPE_LOT is 2 ---

@@ -19,7 +19,7 @@ export type HideGuideState = Readonly<{
 }>;
 
 /**
- * Hides the getting-started guide on every device, "Hide the guide" (IHM-53, CL-IHM-13): it
+ * Hides the getting-started guide on every device, "Hide the guide" (IHM-53, CL-IHM-18): it
  * stores the setting `onboardingGuideHidden` with `expectedVersion`, the version of the
  * interface settings that the screen showed. A save sent with a stale version is refused
  * with the setting as it now stands, for the notice of CL-IHM-18, and the guide stays. The

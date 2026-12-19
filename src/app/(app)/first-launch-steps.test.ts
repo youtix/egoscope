@@ -175,6 +175,56 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
+    it('[IHM-53] opens the request that waits for its prompt to be copied, where the prompt is copied', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      const waiting = await insertRequest(db, { playerId: FIRST_PLAYER });
+
+      expect(await accessOf(db, 'request-backtest')).toStrictEqual({
+        kind: 'open',
+        href: `/backtests/${String(waiting.id)}`,
+      });
+    });
+
+    it('[IHM-53] opens the first player rather than a request, once a prompt was copied', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      await insertPlayer(db, { source: 'p02' });
+      await insertRequest(db, { playerId: SECOND_PLAYER });
+      await insertRequest(db, { playerId: FIRST_PLAYER, overrides: { lastCopiedAt: COPIED_AT } });
+
+      const step = await stepOf(db, 'request-backtest');
+
+      expect(step.done).toBe(true);
+      expect(step.access).toStrictEqual({ kind: 'open', href: `/players/${FIRST_PLAYER}` });
+    });
+
+    it('[IHM-53] opens the first player when the only request was canceled', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      await insertRequest(db, {
+        playerId: FIRST_PLAYER,
+        overrides: { status: 'canceled', canceledAt: COPIED_AT },
+      });
+
+      expect(await accessOf(db, 'request-backtest')).toStrictEqual({
+        kind: 'open',
+        href: `/players/${FIRST_PLAYER}`,
+      });
+    });
+
+    it('[CA-IHM-13] says "no validated type" even while a request waits for its prompt to be copied', async () => {
+      const db = await database();
+      await insertEventType(db, { status: 'proposed' });
+      await insertPlayer(db);
+      await insertRequest(db, { playerId: FIRST_PLAYER });
+
+      expect(await accessOf(db, 'request-backtest')).toStrictEqual({
+        kind: 'inactive',
+        reason: 'no validated type',
+      });
+    });
+
     it('[IHM-53] is not checked by a request to do whose prompt was not copied', async () => {
       const db = await database();
       await typeAndPlayer(db);
@@ -215,7 +265,7 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   describe('"Paste and save the result"', () => {
-    it('[IHM-53] stays inactive with a request whose prompt was not copied', async () => {
+    it('[IHM-53] stays inactive with a request whose prompt was not copied, and says that the prompt is to copy', async () => {
       const db = await database();
       await typeAndPlayer(db);
       await insertRequest(db, { playerId: FIRST_PLAYER });
@@ -224,6 +274,20 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       expect(step.done).toBe(false);
       expect(step.access).toStrictEqual({
+        kind: 'inactive',
+        reason: 'the prompt of your request is not copied yet: copy it first',
+      });
+    });
+
+    it('[IHM-53] says that there is no request when the only request was canceled', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      await insertRequest(db, {
+        playerId: FIRST_PLAYER,
+        overrides: { status: 'canceled', canceledAt: COPIED_AT },
+      });
+
+      expect(await accessOf(db, 'save-result')).toStrictEqual({
         kind: 'inactive',
         reason: 'no request yet: request a backtest and copy the prompt first',
       });
@@ -362,6 +426,34 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await accessOf(db, 'view-profile')).toStrictEqual({
         kind: 'open',
         href: `/players/${SECOND_PLAYER}/profiles/${MEDIA_STORM}`,
+      });
+    });
+
+    it('[IHM-53] says that the profile is still to be calculated once the result is saved', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      await insertRequest(db, {
+        playerId: FIRST_PLAYER,
+        overrides: { status: 'imported', importedAt: COPIED_AT },
+      });
+
+      const profile = await stepOf(db, 'view-profile');
+
+      expect(await doneOf(db, 'save-result')).toBe(true);
+      expect(profile.access).toStrictEqual({
+        kind: 'inactive',
+        reason: 'no profile yet: it appears once your saved result has been calculated',
+      });
+    });
+
+    it('[IHM-53] asks for the result to be saved first while a request only has its prompt copied', async () => {
+      const db = await database();
+      await typeAndPlayer(db);
+      await insertRequest(db, { playerId: FIRST_PLAYER, overrides: { lastCopiedAt: COPIED_AT } });
+
+      expect(await accessOf(db, 'view-profile')).toStrictEqual({
+        kind: 'inactive',
+        reason: 'no profile yet: paste and save the result first',
       });
     });
 

@@ -147,7 +147,7 @@ describe('hideGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('[IHM-53] says that the app cannot hide the guide when no database is configured', async () => {
+  it('says that the app cannot hide the guide when no database is configured', async () => {
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
     expect(await hideGuideAction(NEVER_SAVED)).toStrictEqual({
