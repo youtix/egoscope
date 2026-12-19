@@ -13,6 +13,7 @@ import { callBot } from './queries';
 import type { BotCall, BotUnavailable } from './queries';
 import type { TelegramLinkRow } from './types';
 import type { Database } from '@/lib/db';
+import type { Secret } from '@/lib/env';
 import type { Result } from '@/lib/result';
 import type { CallContext, TelegramAccess, WebhookInfo } from '@/lib/telegram';
 import type { EpochMs } from '@/lib/time';
@@ -55,7 +56,7 @@ export type WebhookStatus = Readonly<{
   lastError: Result<LastDeliveryError | null, WebhookUnavailable>;
 }>;
 
-type Endpoint = Readonly<{ url: string; secretToken: string }>;
+type Endpoint = Readonly<{ url: string; secret: Secret }>;
 type Registered = Promise<Result<WebhookRegistration, WebhookUnavailable>>;
 
 // The route that receives Telegram's updates (module map, route table).
@@ -77,8 +78,8 @@ function endpoint(): Result<Endpoint, WebhookVariable> {
     return err('APP_BASE_URL');
   }
   const env = readServerEnv();
-  const secretToken = env.ok ? env.env.TELEGRAM_WEBHOOK_SECRET : undefined;
-  return secretToken === undefined ? err('TELEGRAM_WEBHOOK_SECRET') : ok({ url, secretToken });
+  const secret = env.ok ? env.env.TELEGRAM_WEBHOOK_SECRET : undefined;
+  return secret === undefined ? err('TELEGRAM_WEBHOOK_SECRET') : ok({ url, secret });
 }
 
 /**
@@ -119,7 +120,9 @@ async function register(db: Database, call: BotCall, target: Endpoint): Register
   if (failing !== null) {
     return poll(db, call, { kind: 'delivery_error', ...failing });
   }
-  const answer = await callBot(db, 0, async () => bot.setWebhook(ctx, target));
+  // The secret is revealed only to pass it on to Telegram, which returns it with every update.
+  const registration = { url: target.url, secretToken: target.secret.reveal() };
+  const answer = await callBot(db, 0, async () => bot.setWebhook(ctx, registration));
   if (!answer.ok) {
     return answer;
   }
