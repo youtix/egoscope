@@ -21,7 +21,7 @@ import { validatedSheets } from '@/lib/taxonomy';
 import { now } from '@/lib/time';
 
 import { coverage, isProfiled } from './coverage';
-import { ATTACHED_EVENT_COLUMNS, expectedGameReader } from './detection-reads';
+import { ATTACHED_EVENT_COLUMNS, expectedGameReader, isDetectionActive } from './detection-reads';
 import { plannedTypes } from './edit-plan';
 import { sheetedTypes } from './request';
 import { insertRequest, requestToDo } from './request-write';
@@ -57,8 +57,11 @@ export type DetectionRouting = Readonly<{
   isTypeIncludable: boolean;
 }>;
 
-/** Why an event cannot be routed: no detected event has its identifier. */
-export type RoutingRefusal = 'event_not_found';
+/**
+ * Why an event cannot be routed: no detected event has its identifier, or the build is of
+ * Lot 1, where nothing is detected and nothing is routed (BKT-03, CL-IHM-16).
+ */
+export type RoutingRefusal = 'event_not_found' | 'lot_inactive';
 
 /** A detected event as the routing reads it, with its player's name and status. */
 type DetectedEvent = AttachedRow &
@@ -279,12 +282,16 @@ async function requestingPlayer(
  * attached to it, an initial request for a player not profiled, a supplement over every
  * uncovered research type for a profiled one. For a profiled player whose coverage includes
  * the type, the alert sheet alone: nothing is attached, no deadline moves and no fact is
- * emitted. Refused for an identifier that names no detected event.
+ * emitted. Refused for an identifier that names no detected event, and in Lot 1, before any
+ * read or write.
  */
 export async function routeDetectedEvent(
   tx: Transaction,
   { eventId, passId }: DetectedEventRouting,
 ): Promise<Result<DetectionRouting, RoutingRefusal>> {
+  if (!isDetectionActive()) {
+    return err('lot_inactive');
+  }
   const event = await detectedEvent(tx, eventId);
   if (event === undefined) {
     return err('event_not_found');

@@ -7,9 +7,11 @@ import {
   events,
   eventTypes,
   games,
+  outboxFacts,
   teamSourceRefs,
   typeSheetVersions,
 } from '@/lib/db';
+import { err } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertBoxScores,
@@ -23,13 +25,19 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { attachedEventTypes, urgentDeadlines } from './detection-reads';
+import { routeDetectedEvent } from './detection';
+import {
+  attachedEvents,
+  attachedEventTypes,
+  rankedTodoRequests,
+  urgentDeadlines,
+} from './detection-reads';
 import { list, requestsToDo } from './queries';
 import { get } from './request-detail';
 import { outdatedPrompts } from './sheet-versions';
 
 import type * as Backtests from '.';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { LeaguePlayer, RequestRow } from '@/lib/testing';
 import type { EpochMs } from '@/lib/time';
 
@@ -53,6 +61,7 @@ const DEEMED_START = toEpochMs(Date.UTC(2026, 10, 10, 5, 0));
 // 10 January 2028, noon in New York: no stored span tells its season.
 const UNREAD_SEASON_DAY = toEpochMs(Date.UTC(2028, 0, 10, 17, 0));
 const DESCRIPTION = 'Every outlet covered the player on the same day.';
+const PASS_ID = '0b9f3c1e-5a7d-4e62-8c14-7f2d9a6b3e05';
 const P01 = leaguePlayerId('p01');
 const P03 = leaguePlayerId('p03');
 const P04 = leaguePlayerId('p04');
@@ -67,7 +76,10 @@ const NEXT_GAME_READS = 7;
 const TODO_READS = 2;
 
 /** Notes in `statements` the text of every statement that `db` sends from now on. */
-function recordStatements(db: Database, statements: string[]): void {
+function recordStatements(
+  db: Pick<Database, '_'> | Pick<Transaction, '_'>,
+  statements: string[],
+): void {
   Object.assign(db._.session, {
     logger: {
       logQuery: (query: string) => {
@@ -396,10 +408,11 @@ describe('the urgency of the requests to do', { timeout: DATABASE_TEST_TIMEOUT_M
       ]);
     });
 
-    it('[BKT-16] [BKT-17] [BKT-18] [CL-BKT-24] gives the urgent deadline to every read of a request to do: the to-do list, the list, the request and the outdated prompts', async () => {
+    it('[BKT-16] [BKT-17] [BKT-18] [CL-BKT-23] gives the urgent deadline, and not the next game, to every read of a request to do: the to-do list, the list, the request and the outdated prompts', async () => {
       const { oldest, older, newest } = await threeRequests();
-      await attach(newest);
-      await leaveTimeToBeDetermined();
+      // An event dated 11 November, after now: its expected game, that of the 13th at home
+      // against team 4, is the urgent deadline, while his next game is that of the 10th.
+      await attach(newest, BETWEEN_NOV_10_AND_13);
       await db.insert(typeSheetVersions).values({
         eventTypeId: MEDIA_STORM,
         versionNumber: 2,
@@ -411,11 +424,13 @@ describe('the urgency of the requests to do', { timeout: DATABASE_TEST_TIMEOUT_M
         .update(eventTypes)
         .set({ currentVersionNumber: 2 })
         .where(eq(eventTypes.id, MEDIA_STORM));
-      const urgentDeadline = {
-        kind: 'game',
-        scheduledStartAt: DEEMED_START,
-        isStartTimeTbd: true,
-        daysRemaining: 2,
+      const urgent = {
+        deadline: { kind: 'game', scheduledStartAt: NOV_13_START, isStartTimeTbd: false },
+        nextGame: {
+          gameId: await gameOn(db, '2026-11-13'),
+          opponentTeamId: await teamOf(db, '4'),
+          venue: 'home',
+        },
       };
 
       const toDo = await backtests.requestsToDo(db, NOW);
@@ -423,22 +438,28 @@ describe('the urgency of the requests to do', { timeout: DATABASE_TEST_TIMEOUT_M
       const detail = await backtests.get(db, newest.id, NOW);
       const outdated = await backtests.outdatedPrompts(db, NOW);
 
-      expect(toDo.map(({ id, rank }) => [id, rank])).toStrictEqual([
-        [newest.id, 1],
-        [oldest.id, 2],
-        [older.id, 3],
-      ]);
-      expect(toDo[0]).toMatchObject({
-        deadline: urgentDeadline,
-        nextGame: { gameId: await gameOn(db, '2026-11-10'), opponentTeamId: await teamOf(db, '3') },
+      expect({
+        toDo: toDo.map(({ id, rank }) => [id, rank]),
+        page: page.requests.map(({ id, rank }) => [id, rank]),
+        outdated: outdated.map(({ id }) => id),
+      }).toStrictEqual({
+        toDo: [
+          [newest.id, 1],
+          [oldest.id, 2],
+          [older.id, 3],
+        ],
+        page: [
+          [newest.id, 1],
+          [older.id, 3],
+          [oldest.id, 2],
+        ],
+        outdated: [newest.id, oldest.id, older.id],
       });
-      expect(page.requests.map(({ id, rank }) => [id, rank])).toStrictEqual([
-        [newest.id, 1],
-        [older.id, 3],
-        [oldest.id, 2],
+      expect([toDo[0], page.requests[0], detail]).toMatchObject([
+        urgent,
+        urgent,
+        { rank: 1, ...urgent },
       ]);
-      expect(detail).toMatchObject({ rank: 1, deadline: urgentDeadline });
-      expect(outdated.map(({ id }) => id)).toStrictEqual([newest.id, oldest.id, older.id]);
     });
 
     it('[BKT-17] [BKT-18] reads the to-do list in a known number of statements, for one request and for several', async () => {
@@ -506,6 +527,36 @@ describe('the urgency of the requests to do', { timeout: DATABASE_TEST_TIMEOUT_M
         types: 0,
         eventReads: [],
       });
+    });
+
+    it('[BKT-03] [BKT-18] [CL-IHM-16] routes no detected event and shows no attached event, with no statement: the to-do list is that of Lot 1, none urgent', async () => {
+      await insertPlayer(db, { source: 'p04' });
+      const detected = await insertDetectedEvent(db, { playerId: P04 });
+      const request = await requestOf(P01);
+      await attach(request);
+      const statements: string[] = [];
+      recordStatements(db, statements);
+
+      const routed = await db.transaction(async (tx) => {
+        recordStatements(tx, statements);
+        return routeDetectedEvent(tx, { eventId: detected.id, passId: PASS_ID });
+      });
+      const shownEvents = await attachedEvents(db, request.id, NOW);
+      const lotTwoStatements = [...statements];
+      const toDo = await rankedTodoRequests(db, NOW);
+
+      expect({ routed, shownEvents, lotTwoStatements }).toStrictEqual({
+        routed: err('lot_inactive'),
+        shownEvents: { isUrgent: false, events: [] },
+        lotTwoStatements: [],
+      });
+      const lotOneToDo = await requestsToDo(db, NOW);
+      expect(toDo).toStrictEqual(lotOneToDo.map((summary) => ({ ...summary, isUrgent: false })));
+      expect({
+        toDo: toDo.map(({ id }) => id),
+        facts: await db.select().from(outboxFacts),
+        eventReads: statements.filter((statement) => statement.includes('backtest_request_events')),
+      }).toStrictEqual({ toDo: [request.id], facts: [], eventReads: [] });
     });
   });
 });

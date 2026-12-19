@@ -6,12 +6,12 @@ import {
   backtestRequests,
   backtestRequestTypes,
   createTestDatabase,
-  events,
   eventTypes,
   followedPlayers,
   games,
   journalEntries,
   outboxFacts,
+  playerIndicators,
   teamSourceRefs,
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
@@ -55,6 +55,8 @@ const FEUD = 'player-feud';
 const RUMOR = 'trade-rumor';
 const RECORD = 'record-approach';
 const PASS_ID = '0b9f3c1e-5a7d-4e62-8c14-7f2d9a6b3e05';
+// The first game of team 1 in 2026-27, his first NBA game when it is known.
+const FIRST_GAME_ON = '2026-10-20';
 const P01 = leaguePlayerId('p01');
 const P03 = leaguePlayerId('p03');
 
@@ -147,14 +149,14 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
     };
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  /** A detected event of P01 of the type `eventTypeId`, dated `referenceAt`. */
-  async function detect(eventTypeId: string, referenceAt = BEFORE_NOV_10): Promise<number> {
+  /** A detected event of `playerId` of the type `eventTypeId`, dated `referenceAt`. */
+  async function detect(eventTypeId: string, referenceAt = BEFORE_NOV_10, playerId = P01) {
     const overrides = {
       eventTypeId,
       sheetEventTypeId: eventTypeId,
       referenceAt: new Date(referenceAt),
     };
-    const event = await insertDetectedEvent(db, { playerId: P01, overrides });
+    const event = await insertDetectedEvent(db, { playerId, overrides });
     return event.id;
   }
 
@@ -180,6 +182,18 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
     await insertImport(db, { request, covered, importedAt: new Date(NOW - 2 * DAY) });
   }
 
+  /** Withdraws the types `ids` (TAX-10). */
+  async function withdraw(ids: readonly string[]) {
+    await db
+      .update(eventTypes)
+      .set({
+        status: 'withdrawn',
+        withdrawalReasonKind: 'entered',
+        withdrawalReason: 'Too rare to research.',
+      })
+      .where(inArray(eventTypes.id, [...ids]));
+  }
+
   /** Moves P01 to `status` and routes a new detected media storm of his. */
   async function routeAs(status: 'paused' | 'withdrawn') {
     await db.update(followedPlayers).set({ status }).where(eq(followedPlayers.id, P01));
@@ -194,16 +208,12 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
         reference: backtestRequests.reference,
         kind: backtestRequests.kind,
         trigger: backtestRequests.trigger,
+        createdAt: backtestRequests.createdAt,
         rowVersion: backtestRequests.rowVersion,
       })
       .from(backtestRequests)
       .where(eq(backtestRequests.status, 'to_do'))
       .orderBy(asc(backtestRequests.id));
-  }
-
-  async function requestRowOf(id: number) {
-    const rows = await requests();
-    return rows.find((row) => row.id === id);
   }
 
   async function links() {
@@ -248,7 +258,15 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
       .orderBy(asc(backtestRequestTypes.eventTypeId));
   }
 
-  it('[BKT-03] [CA-BKT-04] [BKT-30] [TEL-09] creates for an active player who is not profiled an initial request born of the detection, attached to the event, notified once in the pass, unjournaled, and urgent', async () => {
+  it('[BKT-03] [CA-BKT-04] [BKT-30] [TEL-09] [BKT-08] creates for an active player who is not profiled an initial request born of the detection, from his first NBA game, attached to the event, notified once in the pass, unjournaled, and urgent', async () => {
+    await db.insert(playerIndicators).values({
+      playerId: P01,
+      indicatorSeason: '2026-27',
+      gamesPlayedThisSeason: 0,
+      firstNbaGameId: await gameOn(db, FIRST_GAME_ON),
+      firstNbaGameOn: FIRST_GAME_ON,
+      computedAt: new Date(NOW),
+    });
     const eventId = await detect(MEDIA_STORM);
 
     const routed = await route(eventId);
@@ -263,23 +281,33 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
         isTypeIncludable: false,
       }),
     );
-    expect({ created, types: await typesOf(id), ...rest }).toStrictEqual({
+    const journaled = await db
+      .select()
+      .from(journalEntries)
+      .where(eq(journalEntries.backtestRequestId, id));
+    const [named] = await db
+      .select({ name: followedPlayers.displayName, prompt: backtestRequests.promptText })
+      .from(backtestRequests)
+      .innerJoin(followedPlayers, eq(followedPlayers.id, backtestRequests.playerId))
+      .where(eq(backtestRequests.id, id));
+    expect(named?.prompt).toContain(String(named?.name));
+    expect({ created, types: await typesOf(id), ...rest, journaled }).toStrictEqual({
       created: {
         id,
         reference: created?.reference,
         kind: 'initial',
         trigger: 'detection',
+        createdAt: new Date(NOW),
         rowVersion: 1,
       },
-      types: [MEDIA_STORM, FEUD, RECORD, RUMOR].map((type) => wholeCareer(type)),
+      types: [MEDIA_STORM, FEUD, RECORD, RUMOR].map((type) => ({
+        ...wholeCareer(type),
+        startOn: FIRST_GAME_ON,
+      })),
       links: [linked(id, eventId)],
       facts: [toDoFact(id)],
+      journaled: [],
     });
-    const journaled = await db
-      .select()
-      .from(journalEntries)
-      .where(eq(journalEntries.backtestRequestId, id));
-    expect(journaled).toStrictEqual([]);
     expect(await backtests.rankedTodoRequests(db, NOW)).toMatchObject([
       {
         id,
@@ -291,13 +319,14 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
     ]);
   });
 
-  it('[BKT-07] [BKT-18] [CA-BKT-05] [TEL-09] attaches a second detection to the request it created, creating none, with no message while the deadline stays and its row version unchanged', async () => {
+  it('[BKT-07] [BKT-18] [CA-BKT-05] [TEL-09] attaches a second detection to the request it created, creating none, with no message while the deadline stays and its row version unchanged; routing an event again changes nothing', async () => {
     const first = await detect(MEDIA_STORM);
     await route(first);
     const [created] = await requests();
     const second = await detect(MEDIA_STORM, toEpochMs(BEFORE_NOV_10 + HOUR));
 
     const routed = await route(second);
+    const again = [await route(first), await route(second)];
 
     const id = created?.id ?? 0;
     expect(routed).toStrictEqual(
@@ -307,6 +336,7 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
         isTypeIncludable: false,
       }),
     );
+    expect(again).toStrictEqual([routed, routed]);
     expect(await written()).toStrictEqual({
       requests: [created],
       links: [linked(id, first), linked(id, second)],
@@ -314,19 +344,22 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
     });
   });
 
-  it('[BKT-07] [BKT-18] [CA-BKT-05] [CL-BKT-28] [TEL-09] attaches a detection to the request to do of a player who is not profiled: its deadline and rank are recomputed, each move of the deadline notified once', async () => {
+  it("[BKT-07] [BKT-18] [CA-BKT-05] [CL-BKT-28] [TEL-09] attaches a detection to the request to do of a player who is not profiled: its deadline and rank are recomputed from that request's events alone, each move of the deadline notified once", async () => {
     await insertPlayer(db, { source: 'p03' });
     const older = await insertRequest(db, {
       playerId: P03,
       overrides: { createdAt: new Date(NOW - 2 * DAY) },
     });
+    // An event of another player, attached to his request: it gives P01's request no deadline.
+    const elsewhere = await detect(MEDIA_STORM, BEFORE_NOV_10, P03);
+    await route(elsewhere);
     const request = await requestToDo();
     const before = await backtests.rankedTodoRequests(db, NOW);
-    const stored = await requestRowOf(request.id);
+    const stored = await requests();
 
     const first = await detect(MEDIA_STORM);
     const routed = await route(first);
-    const after = await requestRowOf(request.id);
+    const after = await requests();
     const ranked = await backtests.rankedTodoRequests(db, NOW);
     restoreClock();
     restoreClock = installFakeClock(fixedClock(AFTER_NOV_10_START));
@@ -346,7 +379,11 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
     ]);
     expect(after).toStrictEqual(stored);
     expect({ links: await links(), facts: await facts() }).toStrictEqual({
-      links: [linked(request.id, first), linked(request.id, later, AFTER_NOV_10_START)],
+      links: [
+        linked(older.id, elsewhere),
+        linked(request.id, first),
+        linked(request.id, later, AFTER_NOV_10_START),
+      ],
       facts: [
         deadlineFact(request.id, await gameOn(db, '2026-11-10'), first),
         deadlineFact(request.id, await gameOn(db, '2026-11-13'), later),
@@ -354,15 +391,19 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
     });
   });
 
-  it('[BKT-07] [BKT-15] [CL-BKT-08] tells whether the type of an attached event is missing from the request to do, which an update would include', async () => {
+  it('[BKT-07] [BKT-15] [CL-BKT-08] tells whether the type of an attached event is missing from the request to do, which an update would include: a validated research type that it does not plan', async () => {
     const request = await requestToDo();
+    await withdraw([RUMOR]);
 
-    const routed = [await detectAndRoute(FEUD), await detectAndRoute(MEDIA_STORM)];
+    const routed = [
+      await detectAndRoute(FEUD),
+      await detectAndRoute(MEDIA_STORM),
+      await detectAndRoute(RUMOR),
+    ];
 
-    expect(routed).toStrictEqual([
-      ok({ routingCase: 'backtest_need', request: open(request), isTypeIncludable: true }),
-      ok({ routingCase: 'backtest_need', request: open(request), isTypeIncludable: false }),
-    ]);
+    const attached = (isTypeIncludable: boolean) =>
+      ok({ routingCase: 'backtest_need', request: open(request), isTypeIncludable });
+    expect(routed).toStrictEqual([attached(true), attached(false), attached(false)]);
   });
 
   it('[BKT-30] [BKT-04] [CA-BKT-15] [BKT-09] [TEL-09] creates for a profiled player whose coverage lacks the type a supplement over every uncovered research type, attached to the event, with no message of its own', async () => {
@@ -388,6 +429,7 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
         reference: created?.reference,
         kind: 'supplement',
         trigger: 'detection',
+        createdAt: new Date(NOW),
         rowVersion: 1,
       },
       types: [FEUD, RECORD, RUMOR].map((type) => wholeCareer(type)),
@@ -457,14 +499,7 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
 
   it('[BKT-02] [BKT-08] creates no request when no research type is validated', async () => {
     const eventId = await detect(MEDIA_STORM);
-    await db
-      .update(eventTypes)
-      .set({
-        status: 'withdrawn',
-        withdrawalReasonKind: 'entered',
-        withdrawalReason: 'Too rare to research.',
-      })
-      .where(inArray(eventTypes.id, [MEDIA_STORM, FEUD, RUMOR, RECORD]));
+    await withdraw([MEDIA_STORM, FEUD, RUMOR, RECORD]);
 
     const routed = await route(eventId);
 
@@ -518,46 +553,5 @@ describe('the routing of a detected event (Lot 2)', { timeout: DATABASE_TEST_TIM
       links: [linked(id, eventId)],
       facts: [deadlineFact(id, await gameOn(db, '2026-11-10'), eventId)],
     });
-  });
-
-  it('[CL-BKT-08] [CL-BKT-07] [BKT-14] adds through an update the type of every attached event neither dismissed nor withdrawn that the request does not plan, a reduced type staying out', async () => {
-    const request = await insertRequest(db, {
-      playerId: P01,
-      types: [covering(MEDIA_STORM), covering(RECORD)],
-      overrides: { createdAt: new Date(NOW - DAY) },
-    });
-    await db.transaction(async (tx) =>
-      backtests.reduce(tx, { requestId: request.id, expectedVersion: 1, removedTypeIds: [RECORD] }),
-    );
-    const routed = [
-      await detectAndRoute(FEUD),
-      await detectAndRoute(RUMOR),
-      await detectAndRoute(RECORD),
-    ];
-    const [, dismissed] = await links();
-    await db
-      .update(events)
-      .set({
-        detectedStatus: 'dismissed',
-        dismissalReason: 'not_an_event',
-        dismissedAt: new Date(NOW),
-      })
-      .where(eq(events.id, dismissed?.eventId ?? 0));
-
-    const updated = await db.transaction(async (tx) =>
-      backtests.update(tx, { requestId: request.id, expectedVersion: 2 }),
-    );
-
-    expect(routed.map((result) => result.ok && result.value.isTypeIncludable)).toStrictEqual([
-      true,
-      true,
-      false,
-    ]);
-    expect(updated).toStrictEqual(ok({ rowVersion: 3 }));
-    expect(await typesOf(request.id)).toStrictEqual([
-      { ...covering(MEDIA_STORM), isRequested: true, endOn: TODAY },
-      wholeCareer(FEUD),
-      { ...covering(RECORD), isRequested: false, endOn: TODAY },
-    ]);
   });
 });

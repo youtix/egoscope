@@ -36,6 +36,12 @@ import type { EpochMs } from '@/lib/time';
 // The lot whose detections attach events to requests (BKT-03, ADR 0001).
 const DETECTION_LOT = 2;
 
+/**
+ * Whether this build routes the detected events and attaches them to requests (BKT-03,
+ * BKT-18, CL-IHM-16): in Lot 2 only, so that nothing of it reads or writes in Lot 1.
+ */
+export const isDetectionActive = (): boolean => isLotActive(DETECTION_LOT);
+
 /** A detected event as the urgency reads it: its identifier, its reference instant, its status. */
 export type AttachedRow = Readonly<{
   playerEventId: number;
@@ -115,7 +121,7 @@ export async function expectedGameReader(
  * has one; none in Lot 1, where no request is urgent (CL-IHM-16).
  */
 export async function urgentDeadlines(db: Reader, at: EpochMs): Promise<UrgentDeadlines> {
-  if (!isLotActive(DETECTION_LOT)) {
+  if (!isDetectionActive()) {
     return NO_URGENT_DEADLINES;
   }
   const rows = await db
@@ -155,7 +161,7 @@ export async function attachedEventTypes(
   db: Reader,
   requestId: number,
 ): Promise<ReadonlySet<string>> {
-  if (!isLotActive(DETECTION_LOT)) {
+  if (!isDetectionActive()) {
     return NO_TYPES;
   }
   const rows = await db
@@ -178,7 +184,8 @@ export type RankedTodoRequest = RequestSummary & Readonly<{ isUrgent: boolean }>
  * The requests to do in the order of the to-do list at `at` (BKT-17, BKT-18, H-BKT-04,
  * CL-BKT-23): the urgent ones first, from the nearest deadline to the farthest, those of
  * one deadline oldest first, then the others oldest first; each as `requestsToDo` shows it,
- * its deadline the urgent one while it is urgent, and whether it is.
+ * its deadline the urgent one while it is urgent, and whether it is. In Lot 1 no request is
+ * urgent and no attached event is read: the requests of `requestsToDo`, oldest first.
  */
 export async function rankedTodoRequests(
   db: Reader,
@@ -217,6 +224,9 @@ export type AttachedEvent = Readonly<{
 
 /** The attached events of a request and whether they make it urgent (BKT-18). */
 export type AttachedEvents = Readonly<{ isUrgent: boolean; events: readonly AttachedEvent[] }>;
+
+/** A request with no attached event, or any request in Lot 1, where none is attached. */
+const NO_ATTACHED_EVENTS: AttachedEvents = { isUrgent: false, events: [] };
 
 type AttachedEventRow = AttachedRow &
   Readonly<{ description: string; eventTypeId: string; typeName: string }>;
@@ -283,13 +293,17 @@ async function withoutGame(
  * they make the request urgent follows the rule of the to-do list (`urgentDeadlines`): a
  * request to do one of whose events, not dismissed, has its game upcoming. One statement for
  * the events, three for their games, and the statements of one "no game scheduled" answer
- * when an event has no known game, whatever their number.
+ * when an event has no known game, whatever their number; none in Lot 1, where no event is
+ * attached (CL-IHM-16).
  */
 export async function attachedEvents(
   db: Reader,
   requestId: number,
   at: EpochMs,
 ): Promise<AttachedEvents> {
+  if (!isDetectionActive()) {
+    return NO_ATTACHED_EVENTS;
+  }
   const rows = await db
     .select({
       ...ATTACHED_EVENT_COLUMNS,
@@ -306,7 +320,7 @@ export async function attachedEvents(
     .where(eq(backtestRequestEvents.backtestRequestId, requestId));
   const [first] = rows;
   if (first === undefined) {
-    return { isUrgent: false, events: [] };
+    return NO_ATTACHED_EVENTS;
   }
   const withGame = await expectedGameReader(db, first.playerId, rows);
   const ordered = orderAttachedEvents(rows.map((row) => withGame(row)));
