@@ -44,8 +44,12 @@ const LATER = toEpochMs(AT + 3_600_000);
 const PLAN = { computedAt: AT, entries: [{ task: 'purge', dueAt: LATER }], probes: [] } as const;
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
 const SECOND_LINK = 'https://daily.example.org/2024/11/20/storm';
-// The offset of India, +05:30, which no zone of the database has all year.
-const INDIA_OFFSET = 330;
+// Three instants that no form field holds at the owner's offset in New York, each with its
+// day and its offset as written: at +05:30, in the repeated hour of a fall-back, and with
+// seconds.
+const AT_INDIA_OFFSET = { on: '2024-11-22', at: Date.UTC(2024, 10, 21, 20), offset: 330 };
+const FALL_BACK_SECOND = { on: '2024-11-03', at: Date.UTC(2024, 10, 3, 6, 30), offset: -300 };
+const WITH_SECONDS = { on: '2024-11-20', at: Date.UTC(2024, 10, 20, 14, 5, 30), offset: 0 };
 const SESSION = {
   ok: true,
   value: { id: 4, device: 'Phone', openedAt: AT, passwordStatus: 'chosen' },
@@ -60,6 +64,7 @@ async function load() {
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_event_edit');
   return {
     actions: await import('./historical-edit-block-actions'),
+    queries: await import('./historical-edit-queries'),
     wakePlan: await import('@/lib/wake-plan'),
   };
 }
@@ -95,13 +100,17 @@ function historicalForm(event: EventRow, changes: Readonly<Record<string, string
   });
 }
 
+/** The time and zone of a source's publication, none unless given. */
+type SourceTime = Readonly<{ time?: string; zone?: string }>;
+
 /** Appends the source row `key` of `source` to `formData`, as a row the owner added. */
 function appendSource(
   formData: FormData,
   key: number,
-  source: Readonly<{ url: string; outlet: string; title: string; date: string }>,
+  source: Readonly<Record<'url' | 'outlet' | 'title' | 'date', string>> & SourceTime,
 ): void {
-  const parts = Object.entries({ ...source, time: '', zone: '' });
+  const { time = '', zone = '', ...rest } = source;
+  const parts = Object.entries({ ...rest, time, zone });
   for (const [part, value] of parts) {
     formData.append(`sources.${String(key)}.${part}`, value);
   }
@@ -142,24 +151,69 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return loaded.actions.correctEventAction(event.id, previous, formData);
   }
 
+  /** Saves `formData` on the historical event as it opened, which then opens its page. */
+  async function savesAndOpens(formData: FormData): Promise<void> {
+    await expect(save(historical, opened(historical), formData)).rejects.toMatchObject(
+      redirectTo(`/events/${String(historical.id)}`),
+    );
+  }
+
+  /** The form exactly as it opens on the historical event `eventId`, as a whole. */
+  async function shownForm(eventId: number): Promise<FormData> {
+    const read = await loaded.queries.readEventEdit(eventId);
+    if (read?.edit.origin !== 'historical') {
+      throw new Error('The form shows no historical event.');
+    }
+    const { publicDate, sources, context, ...edit } = read.edit;
+    const formData = formOf({
+      eventType: edit.typeId,
+      publicDate: publicDate.on,
+      publicTime: publicDate.time,
+      publicZone: publicDate.zone,
+      description: edit.description,
+      ...context,
+      researchConfidence: edit.researchConfidence,
+      unverifiedNote: edit.unverifiedNote,
+    });
+    for (const [key, { published, ...source }] of sources.entries()) {
+      const { on: date, time, zone } = published;
+      appendSource(formData, key, { ...source, date, time, zone });
+    }
+    return formData;
+  }
+
+  /** The sources of event `eventId` as the database holds them now, in their order. */
+  async function sourcesOf(eventId: number) {
+    return db
+      .select()
+      .from(eventSources)
+      .where(eq(eventSources.playerEventId, eventId))
+      .orderBy(eventSources.position);
+  }
+
   /**
-   * The historical event, its reference instant 2024-11-20 15:00 UTC written at +05:30,
-   * which the form shows in the owner's zone: at 16:00 in Paris, at 10:00 in New York.
+   * The historical event of an owner in New York, its public date and its one source's
+   * publication both written at `written`, and the rows that hold them.
    */
-  async function writtenAtIndiaOffset(): Promise<EventRow> {
+  async function writtenAt({ on, at, offset }: typeof AT_INDIA_OFFSET) {
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+    const instant = new Date(at);
     await db
       .update(events)
       .set({
-        referenceAt: new Date(Date.UTC(2024, 10, 20, 15)),
-        referenceOffsetMinutes: INDIA_OFFSET,
+        referenceDateOn: on,
+        referenceAt: instant,
+        referenceOffsetMinutes: offset,
         referenceDatePrecision: 'exact',
       })
       .where(eq(events.id, historical.id));
-    const row = await stored(historical.id);
-    if (row === undefined) {
-      throw new Error('The historical event is gone.');
-    }
-    return row;
+    await db
+      .update(eventSources)
+      .set({ publicationDateOn: on, publicationAt: instant, publicationOffsetMinutes: offset })
+      .where(eq(eventSources.playerEventId, historical.id));
+    return { event: await stored(historical.id), sources: await sourcesOf(historical.id) };
   }
 
   beforeEach(async () => {
@@ -245,13 +299,9 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   describe('of a historical event', () => {
     it('[IMP-32] [CL-IMP-31] saves a time of 00:00 in the owner’s zone, then opens the event page', async () => {
-      await expect(
-        save(
-          historical,
-          opened(historical),
-          historicalForm(historical, { publicDate: '2024-11-21', publicTime: '00:00' }),
-        ),
-      ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+      await savesAndOpens(
+        historicalForm(historical, { publicDate: '2024-11-21', publicTime: '00:00' }),
+      );
 
       await expect(stored(historical.id)).resolves.toMatchObject({
         referenceDateOn: '2024-11-21',
@@ -262,13 +312,9 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     it('[CL-IMP-31] saves a time in the zone the owner names', async () => {
-      await expect(
-        save(
-          historical,
-          opened(historical),
-          historicalForm(historical, { publicTime: ' 21:00 ', publicZone: ' America/New_York ' }),
-        ),
-      ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+      await savesAndOpens(
+        historicalForm(historical, { publicTime: ' 21:00 ', publicZone: ' America/New_York ' }),
+      );
 
       await expect(stored(historical.id)).resolves.toMatchObject({
         referenceDateOn: '2024-11-20',
@@ -282,9 +328,7 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         .insert(parameterOverrides)
         .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
 
-      await expect(
-        save(historical, opened(historical), historicalForm(historical, { publicTime: '14:30' })),
-      ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+      await savesAndOpens(historicalForm(historical, { publicTime: '14:30' }));
 
       await expect(stored(historical.id)).resolves.toMatchObject({
         referenceDateOn: '2024-11-20',
@@ -293,34 +337,48 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
-    it('[IMP-32] [CL-IMP-31] [CL-IHM-04] changes nothing when a date written at +05:30 is saved as the form shows it in the owner’s zone', async () => {
-      await db
-        .insert(parameterOverrides)
-        .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
-      const written = await writtenAtIndiaOffset();
+    it.each([
+      ['at +05:30', AT_INDIA_OFFSET],
+      ['in the repeated hour of a fall-back', FALL_BACK_SECOND],
+      ['with seconds', WITH_SECONDS],
+    ])(
+      '[IMP-32] [CL-IMP-31] [CL-IHM-04] changes nothing when a public date and a source written %s are saved as the form shows them',
+      async (_case, written) => {
+        const before = await writtenAt(written);
+        const formData = await shownForm(historical.id);
 
-      await expect(
-        save(written, opened(written), historicalForm(written, { publicTime: '10:00' })),
-      ).rejects.toMatchObject(redirectTo(`/events/${String(written.id)}`));
+        await savesAndOpens(formData);
 
-      await expect(stored(written.id)).resolves.toStrictEqual(written);
-      await expect(db.select().from(eventCorrections)).resolves.toStrictEqual([]);
-    });
+        await expect(stored(historical.id)).resolves.toStrictEqual(before.event);
+        await expect(sourcesOf(historical.id)).resolves.toStrictEqual(before.sources);
+        await expect(db.select().from(eventCorrections)).resolves.toStrictEqual([]);
+      },
+    );
 
-    it('[CL-IMP-31] saves a date written at +05:30 whose zone alone the owner changes', async () => {
-      const written = await writtenAtIndiaOffset();
+    it.each([
+      ['at +05:30', AT_INDIA_OFFSET],
+      ['in the repeated hour of a fall-back', FALL_BACK_SECOND],
+    ])(
+      '[IMP-32] [CL-IMP-31] keeps a source written %s as it is when the owner adds another',
+      async (_case, written) => {
+        const before = await writtenAt(written);
+        const formData = await shownForm(historical.id);
+        appendSource(formData, 7, { url: SECOND_LINK, outlet: '', title: '', date: written.on });
 
-      await expect(
-        save(
-          written,
-          opened(written),
-          historicalForm(written, { publicTime: '16:00', publicZone: 'UTC' }),
-        ),
-      ).rejects.toMatchObject(redirectTo(`/events/${String(written.id)}`));
+        await savesAndOpens(formData);
 
-      await expect(stored(written.id)).resolves.toMatchObject({
-        referenceAt: new Date(Date.UTC(2024, 10, 20, 16)),
-        referenceOffsetMinutes: 0,
+        const [kept, added] = await sourcesOf(historical.id);
+        expect(kept).toStrictEqual(before.sources[0]);
+        expect(added).toMatchObject({ url: SECOND_LINK, publicationDateOn: written.on });
+      },
+    );
+
+    it('[IMP-32] saves a public date whose day alone the owner changes', async () => {
+      await savesAndOpens(historicalForm(historical, { publicDate: '2024-11-21' }));
+
+      await expect(stored(historical.id)).resolves.toMatchObject({
+        referenceDateOn: '2024-11-21',
+        referenceAt: null,
       });
     });
 
@@ -335,9 +393,7 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
       appendSource(formData, 9, { url: added, outlet: ' ', title: '', date: '2024-11-20' });
 
-      await expect(save(historical, opened(historical), formData)).rejects.toMatchObject(
-        redirectTo(`/events/${String(historical.id)}`),
-      );
+      await savesAndOpens(formData);
 
       await expect(stored(historical.id)).resolves.toMatchObject({
         description: 'A media storm after a heated interview.',
@@ -346,21 +402,15 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         researchConfidence: 'low',
         unverifiedNote: 'The outlet could not be reached.',
       });
-      const sources = await db
-        .select({ url: eventSources.url, outlet: eventSources.outlet, title: eventSources.title })
-        .from(eventSources)
-        .where(eq(eventSources.playerEventId, historical.id))
-        .orderBy(eventSources.position);
-      expect(sources).toStrictEqual([
+      const sources = await sourcesOf(historical.id);
+      expect(sources.map(({ url, outlet, title }) => ({ url, outlet, title }))).toStrictEqual([
         { url: STORED_LINK, outlet: 'News', title: 'Storm' },
         { url: added, outlet: null, title: null },
       ]);
     });
 
     it('[IMP-32] changes nothing when the form is saved as it opened', async () => {
-      await expect(
-        save(historical, opened(historical), historicalForm(historical)),
-      ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+      await savesAndOpens(historicalForm(historical));
 
       await expect(stored(historical.id)).resolves.toStrictEqual(historical);
       await expect(db.select().from(eventCorrections)).resolves.toStrictEqual([]);

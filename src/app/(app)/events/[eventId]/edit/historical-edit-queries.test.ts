@@ -29,6 +29,12 @@ const PARIS_EVENING = toEpochMs(Date.UTC(2024, 10, 20, 20, 30));
 const PARIS_OFFSET = 60;
 const NEW_YORK_OFFSET = -300;
 const INDIA_OFFSET = 330;
+// The zones of the database at +05:30 in November 2024, under the names a runtime lists.
+const IN_AN_INDIA_ZONE: unknown = expect.stringMatching(/^Asia\/(?:Calcutta|Colombo|Kolkata)$/u);
+// The second 01:30 of 3 November 2024 in New York, at -05:00 once the clocks fell back.
+const FALL_BACK_SECOND = toEpochMs(Date.UTC(2024, 10, 3, 6, 30));
+// 20 November 2024 at 14:05:30 UTC, written with its seconds, which no form field holds.
+const WITH_SECONDS = toEpochMs(Date.UTC(2024, 10, 20, 14, 5, 30));
 // An offset that no zone of the database has: past +14:00.
 const BEYOND_ANY_ZONE = 900;
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
@@ -62,11 +68,17 @@ async function writtenInNewYork(db: Database) {
   });
 }
 
-/** The form's public date of a historical event whose reference instant was written with `offsetMinutes`. */
-async function publicDateOf(offsetMinutes: number) {
+/**
+ * The form's public date of a historical event whose reference instant `at` was written
+ * with `offsetMinutes`, for an owner in `ownerZone`, Paris unless named.
+ */
+async function publicDateOf(offsetMinutes: number, at = PARIS_EVENING, ownerZone = 'Europe/Paris') {
   const db = await servedDatabase();
+  await db
+    .insert(parameterOverrides)
+    .values({ parameterKey: 'display.timeZone', value: ownerZone });
   const event = await historical(db, {
-    referenceAt: new Date(PARIS_EVENING),
+    referenceAt: new Date(at),
     referenceOffsetMinutes: offsetMinutes,
     referenceDatePrecision: 'exact',
   });
@@ -172,9 +184,9 @@ describe('readEventEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { on: '2024-11-20', time: '15:30', zone: 'Etc/GMT+5' },
     ],
     [
-      'an offset of no zone all year, in the owner’s zone',
+      'an offset of no zone all year, in a zone that has it then',
       INDIA_OFFSET,
-      { on: '2024-11-20', time: '21:30', zone: '' },
+      { on: '2024-11-21', time: '02:00', zone: IN_AN_INDIA_ZONE },
     ],
     [
       'an offset beyond every zone, in the owner’s zone',
@@ -185,6 +197,26 @@ describe('readEventEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     '[CL-IMP-31] [CL-IMP-09] shows a timed public date at the time it was written: %s',
     async (_case, offsetMinutes, shown) => {
       await expect(publicDateOf(offsetMinutes)).resolves.toStrictEqual(shown);
+    },
+  );
+
+  it.each([
+    [
+      'the second 01:30 of a fall-back in that zone, in the zone of its offset',
+      { at: FALL_BACK_SECOND, offsetMinutes: NEW_YORK_OFFSET },
+      { on: '2024-11-03', time: '01:30', zone: 'Etc/GMT+5' },
+    ],
+    [
+      'a time written with seconds, which no zone gives back, in that zone',
+      { at: WITH_SECONDS, offsetMinutes: 0 },
+      { on: '2024-11-20', time: '09:05', zone: '' },
+    ],
+  ])(
+    '[IMP-32] [CL-IMP-31] shows an owner in New York only a zone that gives back the stored instant: %s',
+    async (_case, { at, offsetMinutes }, shown) => {
+      await expect(publicDateOf(offsetMinutes, at, 'America/New_York')).resolves.toStrictEqual(
+        shown,
+      );
     },
   );
 

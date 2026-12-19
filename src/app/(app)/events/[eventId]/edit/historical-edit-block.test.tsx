@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -204,6 +204,26 @@ describe('HistoricalEditBlock', () => {
     expect(formData?.getAll('sources.2.url')).toStrictEqual([THIRD_LINK]);
   });
 
+  it('[IMP-32] removes the source whose button the owner pressed, and posts the others', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>().mockResolvedValue({ status: 'idle', version: 3 });
+    render(<HistoricalEditBlock edit={HISTORICAL} action={action} />);
+
+    await user.click(screen.getByRole('button', { name: 'Add a source' }));
+    await user.click(screen.getByRole('button', { name: 'Add a source' }));
+    await user.type(within(group('Source 2')).getByLabelText('Link'), ADDED_LINK);
+    await user.type(within(group('Source 3')).getByLabelText('Link'), THIRD_LINK);
+    await user.click(screen.getByRole('button', { name: 'Remove source 2' }));
+
+    expect(within(group('Source 2')).getByLabelText('Link')).toHaveValue(THIRD_LINK);
+    await user.click(screen.getByRole('button', { name: 'Save the correction' }));
+
+    expect(Object.entries(posted(action)).filter(([name]) => name.endsWith('.url'))).toStrictEqual([
+      ['sources.0.url', STORED_LINK],
+      ['sources.2.url', THIRD_LINK],
+    ]);
+  });
+
   it('[IMP-32] [CL-IMP-37] shows a refused save in its summary and beside each field', async () => {
     const user = userEvent.setup();
     render(<HistoricalEditBlock edit={HISTORICAL} action={refusingAction()} />);
@@ -227,7 +247,10 @@ describe('HistoricalEditBlock', () => {
     await user.clear(screen.getByLabelText('Description'));
     await user.click(screen.getByRole('button', { name: 'Save the correction' }));
 
-    await expect(screen.findByLabelText('Description')).resolves.toBeInvalid();
+    await screen.findByRole('alert', { name: 'The correction was not saved' });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Description')).toBeInvalid();
+    });
     expect(screen.getByLabelText('Description')).toHaveValue('');
     expect(within(group('Source 1')).getByLabelText('Link')).toHaveValue(STORED_LINK);
   });
