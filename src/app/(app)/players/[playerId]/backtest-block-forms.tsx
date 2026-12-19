@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState } from 'react';
+import { useActionState, useRef } from 'react';
 
 import { OnlineOnlySubmit } from '@/lib/offline';
 import { ChangedElsewhereNotice, DefinitionList, Form, RadioGroup } from '@/lib/ui';
@@ -124,21 +124,23 @@ function ChangedElsewhere({ state }: Readonly<{ state: BlockActionState }>): Rea
 /**
  * The update of the player's request to do so that it takes a proposed type (BKT-05,
  * BKT-15, CL-BKT-26), unavailable offline. A request changed meanwhile shows as it now
- * stands, and the next attempt updates that version (CL-IHM-18).
+ * stands, and every later attempt updates that version (CL-IHM-18).
  */
 export function UpdateForm({ action, playerId, requestId, version }: UpdateFormProps): ReactNode {
+  // The last version known of the request: the page's, then the one that the last
+  // changed-elsewhere answer showed, kept through a later refusal for another reason.
+  const knownVersionRef = useRef(version);
   const [state, dispatch] = useActionState(
-    async (previous: BlockActionState, formData: FormData) =>
-      action(
-        {
-          playerId,
-          requestId,
-          expectedVersion:
-            previous.status === 'changed_elsewhere' ? previous.current.version : version,
-        },
+    async (previous: BlockActionState, formData: FormData) => {
+      if (previous.status === 'changed_elsewhere') {
+        knownVersionRef.current = previous.current.version;
+      }
+      return action(
+        { playerId, requestId, expectedVersion: knownVersionRef.current },
         previous,
         formData,
-      ),
+      );
+    },
     IDLE,
   );
   return (

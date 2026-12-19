@@ -240,7 +240,9 @@ function ProposalAction({
     return <AcceptForm action={acceptProposal} acceptance={acceptanceOf(proposal)} />;
   }
   const link = <TextLink href={paths.request(offer.request.id)} label={offer.request.reference} />;
-  if (offer.action === 'update' && update?.requestId === offer.request.id) {
+  // The version read is that of the player's one request to do (BKT-07), which every offer
+  // to update or to wait names; only an offer to update shows the update.
+  if (update !== null && offer.action === 'update') {
     return (
       <>
         {link}

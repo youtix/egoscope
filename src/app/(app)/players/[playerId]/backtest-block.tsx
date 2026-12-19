@@ -175,7 +175,11 @@ export async function BacktestBlock({
         ) : (
           <EmptyState
             title={valueLabel('PlayerCoverageSituation', 'unprofiled')}
-            reason={sentence('backtests.unprofiledReason')}
+            reason={sentence(
+              data.canRequest
+                ? 'backtests.unprofiledReason'
+                : 'backtests.unprofiledWithdrawnReason',
+            )}
             action={<RequestAction data={data} />}
             headingLevel="h3"
           />

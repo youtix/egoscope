@@ -113,6 +113,8 @@ export const backtestsSentences = {
   // with their actions, and what each refused action says, with how to put it right
   unprofiledReason:
     'No research result has been imported for him yet, so no past event counts in his profiles. Request a backtest to look for them.',
+  unprofiledWithdrawnReason:
+    'No research result has been imported for him yet, so no past event counts in his profiles. Reactivate him to request a backtest.',
   requestKind: 'Kind',
   fillGaps: 'Fill gaps',
   redo: 'Redo',

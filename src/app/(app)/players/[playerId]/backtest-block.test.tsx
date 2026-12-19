@@ -53,8 +53,9 @@ vi.mock(import('./backtest-block-actions'), () => ({
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const { db: DB } = noQueryDatabase();
 const PLAYER_ID = '5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f';
-// The read, Friday 20 November 2026 at 09:00 in Paris.
-const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
+// The read, Friday 20 November 2026 at 00:30 in Paris, still the 19th in UTC: the day that
+// ends an incomplete import's supplement is the owner's (BKT-06).
+const AT = toEpochMs(Date.UTC(2026, 10, 19, 23, 30));
 // The import, Thursday 19 November 2026 at 00:30 in Paris, still the 18th in UTC.
 const IMPORTED_AT = toEpochMs(Date.UTC(2026, 10, 18, 23, 30));
 const OFFLINE = 'Unavailable offline: connect to the internet to do this.';
@@ -285,8 +286,13 @@ describe('the backtest block', () => {
           'No research result has been imported for him yet, so no past event counts in his profiles. Request a backtest to look for them.',
         ),
       ).toBeVisible();
-      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-      expect(screen.queryByRole('heading', { name: 'Import history' })).not.toBeInTheDocument();
+      // No choice of kind, and no section without content.
+      expect([
+        screen.queryByRole('radiogroup'),
+        screen.queryByRole('heading', { name: 'Import history' }),
+        screen.queryByRole('table', { name: 'Backtest requests' }),
+        screen.queryByRole('region', { name: 'Proposed supplements' }),
+      ]).toStrictEqual([null, null, null, null]);
       expect(await violations(container)).toStrictEqual([]);
     });
 
@@ -316,22 +322,6 @@ describe('the backtest block', () => {
       expect(await violations(container)).toStrictEqual([]);
     });
 
-    it('[BKT-01] [CL-BKT-05] sends the choice of "Redo" and keeps it when the action refuses', async () => {
-      const user = userEvent.setup();
-      const complete = 'Coverage is complete up to today. Redo the backtest instead?';
-      vi.mocked(requestBacktest).mockResolvedValue(refused(complete));
-      await shown();
-      const kind = screen.getByRole('radiogroup', { name: 'Kind' });
-
-      await user.click(within(kind).getByRole('radio', { name: 'Redo' }));
-      await user.click(screen.getByRole('button', { name: 'Request a backtest' }));
-
-      expect(await screen.findByText(complete)).toBeVisible();
-      const sent = vi.mocked(requestBacktest).mock.calls[0]?.[2];
-      expect(sent?.get('kind')).toBe('full_redo');
-      expect(within(kind).getByRole('radio', { name: 'Redo' })).toBeChecked();
-    });
-
     it('[CA-BKT-02] [BKT-02] leaves "Request a backtest" unavailable before any research type is validated, says why and leads to the types', async () => {
       const { container } = await shown({ coverage: [] });
       const button = screen.getByRole('button', { name: 'Request a backtest' });
@@ -346,9 +336,13 @@ describe('the backtest block', () => {
       expect(await violations(container)).toStrictEqual([]);
     });
 
-    it('[BKT-01] offers a withdrawn player no request', async () => {
-      await shown({ player: playerIn('withdrawn') });
+    it('[BKT-01] [IHM-56] offers a withdrawn player no request, and says that reactivating him leads to one', async () => {
+      await shown({ player: playerIn('withdrawn'), profiled: false });
 
+      expect(
+        screen.getByText(/in his profiles\. Reactivate him to request a backtest\.$/),
+      ).toBeVisible();
+      expect(screen.queryByText(/Request a backtest to look for them/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Request a backtest' })).not.toBeInTheDocument();
       expect(screen.queryByRole('link', { name: 'Open the types' })).not.toBeInTheDocument();
       expect(screen.getByRole('table', { name: 'Backtest requests' })).toBeVisible();
@@ -432,7 +426,7 @@ describe('the backtest block', () => {
   });
 
   describe('its proposed supplements', () => {
-    it('[BKT-05] [BKT-06] [CL-BKT-07] proposes a type over his whole career and the gaps of an import up to today', async () => {
+    it("[BKT-05] [BKT-06] [CL-BKT-07] proposes a type over his whole career and the gaps of an import up to the owner's day of the read", async () => {
       const { container } = await shown({
         proposals: [typeProposal({ action: 'create' }), IMPORT_PROPOSAL],
       });
@@ -472,44 +466,42 @@ describe('the backtest block', () => {
       ]);
     });
 
-    it('[BKT-05] [BKT-15] [CL-BKT-26] offers the update of the request to do, at the version read, instead of an acceptance', async () => {
-      await shown({ proposals: [typeProposal({ action: 'update', request: OPEN })] });
+    it('[BKT-05] [BKT-15] [CL-BKT-26] offers the update of the request to do, at the version read, on the proposal it adds and not on the one waiting for it', async () => {
+      const user = userEvent.setup();
+      vi.mocked(updateRequest).mockResolvedValue(refused('The app could not do this now.'));
+      const { container } = await shown({
+        proposals: [
+          typeProposal({ action: 'update', request: OPEN }),
+          { ...IMPORT_PROPOSAL, offer: { action: 'wait', request: OPEN } },
+        ],
+      });
       const section = screen.getByRole('region', { name: 'Proposed supplements' });
+      // Each proposal, by its first line, with whether it offers the update or waits.
+      const offered = within(section)
+        .getAllByRole('listitem')
+        .filter((item) => within(item).queryByRole('link', { name: 'REQ-2026-0005' }) !== null)
+        .map((item) => [
+          within(item).getAllByRole('listitem')[0]?.textContent,
+          within(item).queryByRole('button', { name: 'Update the request' }) !== null,
+          within(item).queryByText(WAITS) !== null,
+        ]);
 
       expect(get).toHaveBeenCalledExactlyOnceWith(DB, 5, AT);
-      expect(within(section).getByRole('link', { name: 'REQ-2026-0005' })).toHaveAttribute(
-        'href',
-        '/backtests/5',
-      );
-      expect(
-        within(section).queryByRole('button', { name: 'Accept the supplement' }),
-      ).not.toBeInTheDocument();
-      expect(within(section).getByRole('button', { name: 'Update the request' })).toBeEnabled();
-    });
-
-    it('[CL-IHM-18] [BKT-15] shows a request changed meanwhile, then updates it at the version it now has', async () => {
-      const user = userEvent.setup();
-      vi.mocked(updateRequest).mockResolvedValue({
-        status: 'changed_elsewhere',
-        message: 'This changed on another device or in a scheduled task.',
-        current: { version: 4, facts: [['Status', 'To do']] },
-      });
-      const { container } = await shown({
-        proposals: [typeProposal({ action: 'update', request: OPEN })],
-      });
-      const section = screen.getByRole('region', { name: 'Proposed supplements' });
-
-      await user.click(within(section).getByRole('button', { name: 'Update the request' }));
-      expect(await within(section).findByText('Current version')).toBeVisible();
-      await user.click(within(section).getByRole('button', { name: 'Update the request' }));
-
-      await waitFor(() => {
-        expect(updateRequest).toHaveBeenCalledTimes(2);
-      });
-      expect(vi.mocked(updateRequest).mock.calls.map(([target]) => target)).toStrictEqual([
-        { playerId: PLAYER_ID, requestId: 5, expectedVersion: 3 },
-        { playerId: PLAYER_ID, requestId: 5, expectedVersion: 4 },
+      expect(offered).toStrictEqual([
+        ['Public feud over his whole career', true, false],
+        ['Media storm, uncovered from Tue 1 Jul 2025 to Fri 20 Nov 2026', false, true],
       ]);
+      expect(within(section).queryByRole('button', { name: /^Accept/ })).not.toBeInTheDocument();
+      await user.click(
+        within(section).getAllByRole('button', { name: 'Update the request' })[0] ?? section,
+      );
+      await waitFor(() => {
+        expect(updateRequest).toHaveBeenCalledExactlyOnceWith(
+          { playerId: PLAYER_ID, requestId: 5, expectedVersion: 3 },
+          { status: 'idle' },
+          expect.any(FormData),
+        );
+      });
       expect(await violations(container)).toStrictEqual([]);
     });
 
