@@ -52,7 +52,7 @@ export type PromptState =
 export type TargetProposal = Readonly<{ id: string; version: number; sheet: SheetContent }>;
 
 /** A proposal that a confirmation created: its name and the address of its sheet. */
-export type CreatedProposal = Readonly<{ name: string; href: Route }>;
+type CreatedProposal = Readonly<{ name: string; href: Route<`/types/${string}`> }>;
 
 /**
  * Where the response form stands: the paste, a response refused whole, its preview (with
@@ -92,15 +92,18 @@ const digestOf = (text: string): string => createHash('sha256').update(text).dig
 
 /**
  * The open session of the device, or null when the server cannot check sessions; without
- * one, the device goes to the login page, which brings it back here (IHM-10).
+ * one, the device goes to the login page, which brings it back here (IHM-10), or to the
+ * choice of the password while the account keeps its initial one (TRV-57).
  */
 async function openSession(): Promise<Session | null> {
   const session = await requireSession(paths.exploreTypes());
   if (session.ok) {
     return session.value;
   }
-  if ('redirect' in session.error) {
-    redirect(session.error.redirect);
+  if (session.error.kind === 'log-in') {
+    redirect(paths.logIn(paths.exploreTypes()));
+  } else if (session.error.kind === 'choose-password') {
+    redirect(paths.choosePassword());
   }
   return null;
 }
