@@ -100,7 +100,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - The owner's two answers are independent, whether the merged sheet covers the union and whether it covers more, and `is_broadening` is the second whatever the first: a merged sheet that leaves out part of the union and adds facts of its own is the "both" of CL-TAX-07.
   - Marks set by an earlier narrowing are kept through both kinds of merge, and, covering the union, a marked event still takes the merge version.
   - The merge writes one `types_merged` journal entry per absorbed type, the survivor as subject, and no `type_withdrawn`.
-  - Not in the code on `main`: PT-taxonomy-merge (issue #206) builds it.
+  - As built: `merge` (`src/lib/taxonomy/merge.ts`) saves the survivor's next version, of kind `merge`, with `mergeCoversUnion: request.coverage.coversUnion` and `isBroadening: request.coverage.coversMore`, each answer stored whatever the other is (`saveSurvivor`). In `moveEvents`, when `request.coverage.coversUnion`, the attached events move with `reassignType` and the survivor's own take the merge version through `restampSheetVersion`, each keeping its mark; otherwise the attached events move with `reassignTypeKeepingSheet`, keeping their qualification, and `markTypeLink(tx, { unmarkedOfType: survivorId }, 'to_requalify')` marks every event of the survivor that has no mark yet, the dismissed ones included. `absorb` runs once per absorbed type and writes `record(tx, { messageKey: 'types_merged', eventTypeId: survivorId })`, and nothing writes `type_withdrawn`.
 - **Why:** a merged sheet that is not a superset may exclude facts of either side.
 - **Owner review:** yes — the two answers are asked always and independently, so a merge can both narrow and broaden the type.
 
@@ -111,7 +111,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Ruling:** an event found "does not conform" (TAX-25) or fitting none of the types of a split (TAX-29) is erased with the scope of a withdrawal (DSN-27), with no fingerprint and no change of the global counter. The erasure is counted on the sheet: a requalification erasure in the new version's "erased" count, a split erasure in the last version of the split type, shown on that type's sheet (TAX-26). Journal references to the event then read "an item that no longer exists" (CL-TRV-10).
   - A narrowing (TAX-25) or a split (TAX-29) marks every event of the type, the dismissed detected events included, since a dismissal can be undone (DET-45) and a reinstated event must come back with its mark. While an event is dismissed, the to-do count, the review list and the count of cases that rest on an earlier version (H-TAX-09, CL-TAX-07) leave it out, and the review refuses a choice on it (Lot 2, not built).
   - A split marks every event of the original `to_distribute`, one already marked `to_requalify` included, whose mark it replaces; the owner gives one answer on the broadening for the act, on version 1 of every new type (CL-BKT-06), and the split writes one `type_split` journal entry, none for the birth of a new type.
-  - Not in the code on `main`: PT-taxonomy-split (issue #207) builds it.
+  - As built: `split` (`src/lib/taxonomy/split.ts`) withdraws the type, then `applySplit` creates each new type through `createSplitType`, whose version 1 of kind `validation` takes `isBroadening: birth.coversMore`, the one answer of the request; `markToDistribute` gives `markTypeLink` the identifiers of every event of the type, with no filter on the dismissal or on a mark, so that `to_distribute` replaces a `to_requalify` mark; and `record(tx, { messageKey: 'type_split', eventTypeId: original.id })` writes the one journal entry, `createSplitType` writing none.
 - **Why:** TAX-25 gives the model; a fingerprint exists only for sensitivity withdrawals (record 0017).
 - **Owner review:** yes — possible change: one answer per new type would spare supplement requests for the new types that do not cover more.
 
@@ -239,6 +239,17 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Ruling:** an event keeps the version in force when it was created — at its detection (04), in the prompt of the request that brought it (05, IMP-30), or at its derivation for a calendar-derived event — replaced by the type's version in force at each later correction of its type (DET-47 for a detected event, IMP-32 for a historical one), at a requalification or a reassignment (CL-TAX-07), at a merge whose sheet covers the union (CL-TAX-08), at its distribution after a split (TAX-29: the chosen type's version in force at distribution), and, for a calendar-derived event, at the full derivation that follows a substantive change (CL-TAX-20). An event imported after a merge or a split takes the version CL-IMP-21 gives it.
 - **Why:** DET-53 and TAX-23 agree (CL-DET-17); naming every case keeps one reading.
 - **Owner review:** no
+
+## CL-TAX-23 — Free texts with no bound of their own
+
+- **Affects:** TAX-21, DSN-10, DSN-20; CL-TAX-11
+- **Problem:** the reason of a type modification and the reason of a canceled backtest request are free texts that the owner types, which DSN-10 subjects to file 13's rules, while no requirement gives them a length, as CL-TAX-11 does for a withdrawal reason.
+- **Ruling:**
+  - The reason of a type modification and the reason of a canceled backtest request take the bound of an event description (`events.maxDescriptionLength`) through the text check, with its field error.
+  - The reason of a canceled backtest request is built: `cancel` (`src/lib/backtests/edit.ts`) trims it and refuses it with `{ kind: 'invalid_reason', breaches }` when `checkText(text, await getParam(tx, 'events.maxDescriptionLength'))` gives a breach, before it writes anything; an empty reason is stored null.
+  - Not in the code on `main` for the reason of a type modification: F-followups-taxonomy-2 (issue #780) builds it.
+- **Why:** every free text has a bound, and the description's is the one DSN-20 gives the owner's texts, as CL-TAX-11 reads it for a withdrawal reason.
+- **Owner review:** yes — should these two reasons take the bound of an event description, rather than stay unbounded?
 
 ## Ruled elsewhere
 
