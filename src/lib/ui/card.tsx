@@ -1,14 +1,15 @@
 import { Heading } from './heading';
 
 import type { HeadingLevel } from './heading';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 export type CardProps = Readonly<{
   /**
-   * The card's title: a text, or one that holds the `GlossaryTerm` of a term of glossary
-   * section 7.7, which opens its definition (IHM-15).
+   * The card's title: a text, or an element that holds the `GlossaryTerm` of a term of
+   * glossary section 7.7, which opens its definition (IHM-15). Never `null` nor `false`,
+   * which would leave an empty heading: a card without a title leaves it out.
    */
-  title?: ReactNode;
+  title?: string | ReactElement;
   /** The level of the title in the screen's outline. */
   headingLevel?: HeadingLevel;
   children: ReactNode;

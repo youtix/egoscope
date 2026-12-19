@@ -37,7 +37,6 @@ import { periodText } from './request-period';
 import type { RequestDeadline, RequestDetail, RequestType } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
 import type { RemainingRefusal } from '@/lib/imports';
-import type { NoNextGameReason } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 import type { DefinitionItem, SelectOption } from '@/lib/ui';
 import type { ReactNode } from 'react';
@@ -57,24 +56,6 @@ export async function requestZoneStatement(): Promise<string> {
   return formatZoneStatement(zone);
 }
 
-/** The label of the reason why no game is scheduled (STA-26, CL-STA-20). */
-function noGameReason(reason: NoNextGameReason): string {
-  switch (reason) {
-    case 'offseason': {
-      return sentence('statistics.offseason');
-    }
-    case 'team_eliminated': {
-      return sentence('statistics.teamEliminated');
-    }
-    case 'player_without_team': {
-      return sentence('statistics.playerWithoutTeam');
-    }
-    case 'schedule_not_published': {
-      return sentence('statistics.scheduleNotPublished');
-    }
-  }
-}
-
 /**
  * What the deadline says when it names no game: "No game scheduled" with its reason
  * (STA-26), or why the schedule could not tell, which is no claim that no game is
@@ -83,7 +64,7 @@ function noGameReason(reason: NoNextGameReason): string {
 function noGameText(deadline: Exclude<RequestDeadline, Readonly<{ kind: 'game' }>>): string {
   switch (deadline.kind) {
     case 'no_game_scheduled': {
-      return `${sentence('statistics.noGameScheduled')}: ${noGameReason(deadline.reason)}`;
+      return `${sentence('statistics.noGameScheduled')}: ${valueLabel('NoNextGameReason', deadline.reason)}`;
     }
     case 'schedule_not_read': {
       return sentence('backtests.requestScheduleNotRead');
