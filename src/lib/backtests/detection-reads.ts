@@ -12,6 +12,7 @@ import { backtestRequestEvents, backtestRequests, events, eventTypes } from '@/l
 import { expectedGames, expectedGameUnknown } from '@/lib/games';
 import { isLotActive } from '@/lib/navigation';
 import { measuredGameTiming, orderAttachedEvents, urgentEvent } from '@/lib/stats-engine';
+import { toEpochMs } from '@/lib/time';
 
 import {
   instant,
@@ -246,7 +247,12 @@ function withKnownGame(
     return [];
   }
   const { gameId, scheduledStartAt, isStartTimeTbd } = event.expectedGame;
-  const game: AttachedGame = { kind: 'game', gameId, scheduledStartAt, isStartTimeTbd };
+  const game: AttachedGame = {
+    kind: 'game',
+    gameId,
+    scheduledStartAt: toEpochMs(scheduledStartAt),
+    isStartTimeTbd,
+  };
   return [viewOf(event, game, measuredGameTiming(event.expectedGame, at))];
 }
 
