@@ -40,4 +40,12 @@ export const ALERT_VALUE_LABELS = {
     ['reference_date_moved', 'Reference date moved'],
   ],
   ProfileSnapshotState: [['pending', 'Profile being computed']],
+  AlertSheetTiming: [
+    ['produced_before_tip_off', 'Produced before tip-off'],
+    ['late', 'Late'],
+  ],
+  ExpectedGameState: [
+    ['current', 'Expected game'],
+    ['unknown', 'Expected game unknown'],
+  ],
 } as const;

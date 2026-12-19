@@ -2,10 +2,12 @@ import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { AlertsBlock } from './alerts-block';
 import { BacktestBlock } from './backtest-block';
 import { EventsBlock } from './events-block';
 import { IdentityBlock } from './identity-block';
 import { ProfilesBlock } from './profiles-block';
+import { TrackingBlock } from './tracking-block';
 import { zoneStatement } from './zone-statement';
 
 import type { ReactNode } from 'react';
@@ -34,9 +36,9 @@ export default async function PlayerPage({
 
       {/* --- Slot: detected-block.tsx (Lot 2), which the collection-detection area adds --- */}
 
-      {/* --- Slot: alerts-block.tsx (Lot 2), which the alerts-tracking-telegram area adds --- */}
+      <AlertsBlock playerId={playerId} />
 
-      {/* --- Slot: tracking-block.tsx (Lot 2), which the alerts-tracking-telegram area adds --- */}
+      <TrackingBlock playerId={playerId} />
     </div>
   );
 }

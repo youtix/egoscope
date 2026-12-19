@@ -15,6 +15,8 @@ describe('the value labels of the alert sheets', () => {
       'ExpectedGameUnknownReason',
       'ExpectedGameChangeReason',
       'ProfileSnapshotState',
+      'AlertSheetTiming',
+      'ExpectedGameState',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -56,5 +58,16 @@ describe('the value labels of the alert sheets', () => {
       'Recalculation in progress',
     );
     expect(valueLabel('ProfileSnapshotState', 'pending')).toBe('Profile being computed');
+  });
+
+  it('[ALE-06] [ALE-24] [ALE-15] labels the late mark of a sheet and the state of its live expected game', () => {
+    expect(
+      (['produced_before_tip_off', 'late'] as const).map((value) =>
+        valueLabel('AlertSheetTiming', value),
+      ),
+    ).toStrictEqual(['Produced before tip-off', 'Late']);
+    expect(
+      (['current', 'unknown'] as const).map((value) => valueLabel('ExpectedGameState', value)),
+    ).toStrictEqual(['Expected game', 'Expected game unknown']);
   });
 });
