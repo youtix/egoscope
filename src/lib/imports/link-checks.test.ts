@@ -29,6 +29,8 @@ const MORE_THAN_ONE_READ = 30;
 const READS_BOUND = 1000;
 /** An address that redirects of a source lead to, and that is itself no source. */
 const MOVED = 'https://news.test/moved';
+/** A second address that a redirect leads to, which answers that the page is gone for good. */
+const GONE = 'https://news.test/gone';
 
 /** The module under test and the link-check port, over the shared fake of the link check. */
 async function load() {
@@ -159,16 +161,18 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { status: 503 },
         'timeout',
         { redirectTo: MOVED },
+        { redirectTo: GONE },
       ] as const;
       await addSources(...answers.map((_, index) => index + 1));
       for (const [index, scripted] of answers.entries()) {
         fake.answer(linkOf(index + 1), scripted);
       }
       fake.answer(MOVED, { status: 404 });
+      fake.answer(GONE, { status: 410 });
 
       const outcome = await runCall(budget(HOUR_MS));
 
-      expect(outcome).toStrictEqual({ kind: 'done', checked: 11, notFound: 4 });
+      expect(outcome).toStrictEqual({ kind: 'done', checked: 12, notFound: 5 });
       expect(await storedSources()).toStrictEqual(
         [
           'not_found',
@@ -181,6 +185,7 @@ describe('link checks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           null,
           null,
           null,
+          'not_found',
           'not_found',
         ].map((linkStatus, index) => ({
           url: linkOf(index + 1),

@@ -52,7 +52,7 @@ const NOTHING: Tally = { checked: 0, notFound: 0 };
  * is null. A source that no longer exists counts for nothing.
  */
 async function checkSource(
-  db: Database | Transaction,
+  db: Database,
   settings: Settings,
   { sourceId, url }: UncheckedSource,
 ): Promise<Tally | null> {
@@ -81,7 +81,7 @@ const sum = (left: Tally, right: Tally): Tally => ({
 type ReadOutcome = Readonly<{ end: LinkCheckProgress['kind'] | null; tally: Tally }>;
 
 /** Checks the sources of one read, in order, until the call must end. */
-async function checkRead(db: Database | Transaction, settings: Settings): Promise<ReadOutcome> {
+async function checkRead(db: Database, settings: Settings): Promise<ReadOutcome> {
   const sources = await uncheckedSources(db, SOURCES_PER_READ);
   if (sources.length === 0) {
     return { end: 'done', tally: NOTHING };
@@ -103,10 +103,11 @@ async function checkRead(db: Database | Transaction, settings: Settings): Promis
  * once (IMP-17, CL-IMP-25, TRV-30): `not_found` for a page found missing, no mark for any other
  * outcome, which is never retried. A probe that `run.signal` stops is a check not made: the
  * source stays unchecked and the call ends with `more`. Nothing is deleted or blocked. With
- * `imports.linkCheckEnabled` off it makes no call. The resume is the sources' own state.
+ * `imports.linkCheckEnabled` off it makes no call. The resume is the sources' own state. It takes
+ * the database, never a transaction, so that no caller holds one open across the probes.
  */
 export async function processLinkChecks(
-  db: Database | Transaction,
+  db: Database,
   run: LinkCheckRun,
 ): Promise<LinkCheckProgress> {
   const params = await getParams(db);
