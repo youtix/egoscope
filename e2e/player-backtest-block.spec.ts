@@ -51,11 +51,16 @@ test.describe('The backtest block of the player page', () => {
       block.getByRole('region', { name: 'Import history' }).getByText(request.reference),
     ).toBeVisible();
 
-    const supplements = block.getByRole('region', { name: 'Proposed supplements' });
-    await expect(
-      supplements.getByText(/^Media storm, uncovered from Tue 1 Jul 2025 to /u),
-    ).toBeVisible();
-    await supplements.getByRole('button', { name: 'Accept the supplement' }).click();
+    // Other journeys validate types of their own, which propose supplements to this player
+    // too: the journey finds its proposal by its type's name and accepts that one alone.
+    const accept = { name: 'Accept the supplement' };
+    const proposal = block
+      .getByRole('region', { name: 'Proposed supplements' })
+      .getByRole('listitem')
+      .filter({ hasText: /Media storm, uncovered from Tue 1 Jul 2025 to /u })
+      .filter({ has: page.getByRole('button', accept) });
+    await expect(proposal).toBeVisible();
+    await proposal.getByRole('button', accept).click();
 
     await expect(page).toHaveURL(REQUEST_SCREEN);
     expect(page.url()).not.toMatch(new RegExp(`/backtests/${String(request.id)}$`, 'u'));
