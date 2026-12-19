@@ -1,8 +1,24 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { LinkButton, TextLink } from './link-button';
+
+import type { ComponentProps } from 'react';
+
+// The addresses given to the link of the app's router, which Next.js prefetches and
+// fetches as screens; the real link still renders each of them.
+const { routed } = vi.hoisted(() => ({ routed: new Set<string>() }));
+vi.mock(import('next/link'), async (importOriginal) => {
+  const original = await importOriginal();
+  const RouterLink = original.default;
+  const recorded = (props: ComponentProps<typeof RouterLink>) => {
+    routed.add(typeof props.href === 'string' ? props.href : (props.href.pathname ?? ''));
+    return createElement(RouterLink, props);
+  };
+  return { ...original, default: Object.assign(recorded, RouterLink) };
+});
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -30,6 +46,22 @@ describe('LinkButton', () => {
     render(<LinkButton href="/" label="Open Home" />);
 
     expect(screen.getByRole('link', { name: 'Open Home' })).not.toHaveAttribute('target');
+  });
+
+  it('[TRV-49] leads to a download of a route handler as a plain link, which the browser follows itself, and to a screen through the router', () => {
+    render(
+      <>
+        <LinkButton href="/api/exports/journal?from=2026-11-01&to=2026-11-30" label="Export" />
+        <LinkButton href="/journal" label="Open the journal" />
+      </>,
+    );
+    const link = screen.getByRole('link', { name: 'Export' });
+
+    expect(link).toHaveAttribute('href', '/api/exports/journal?from=2026-11-01&to=2026-11-30');
+    // The app's router takes a click on a link to a screen; the browser keeps this one.
+    expect(fireEvent.click(link)).toBe(true);
+    expect([...routed]).toContain('/journal');
+    expect([...routed]).not.toContain('/api/exports/journal?from=2026-11-01&to=2026-11-30');
   });
 });
 

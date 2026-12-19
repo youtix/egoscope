@@ -17,22 +17,39 @@ type AppLinkProps<T extends string> = Readonly<{
   children: ReactNode;
 }>;
 
-/** A link to a route of the app, prefetched by Next.js, or a plain one to an outside address. */
+// The routes that answer with a file rather than a screen, such as an export.
+const ROUTE_HANDLERS = '/api/';
+
+/**
+ * A link to a screen of the app, prefetched by Next.js, or a plain one to an outside
+ * address or to a route handler, such as a download, which Next.js would otherwise fetch
+ * as a screen, ahead of time and again on the click.
+ */
 function AppLink<T extends string>({
   href,
   className,
   opensOutsideInNewTab = false,
   children,
 }: AppLinkProps<T>): ReactNode {
-  return href instanceof URL ? (
-    <a
-      href={href.href}
-      className={className}
-      {...(opensOutsideInNewTab && { target: '_blank', rel: 'noopener noreferrer' })}
-    >
-      {children}
-    </a>
-  ) : (
+  if (href instanceof URL) {
+    return (
+      <a
+        href={href.href}
+        className={className}
+        {...(opensOutsideInNewTab && { target: '_blank', rel: 'noopener noreferrer' })}
+      >
+        {children}
+      </a>
+    );
+  }
+  if (href.startsWith(ROUTE_HANDLERS)) {
+    return (
+      <a href={href} className={className}>
+        {children}
+      </a>
+    );
+  }
+  return (
     <Link href={href} className={className}>
       {children}
     </Link>
