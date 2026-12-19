@@ -17,7 +17,7 @@ import {
   insertTelegramLink,
   noQueryDatabase,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
 import type { BotCall } from './queries';
 import type { Database } from '@/lib/db';
@@ -94,7 +94,7 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return parsed.update;
   };
   /** The webhook receives `body` at `arrival`, the clock's instant unless told otherwise. */
-  const receive = async (body: unknown, arrival: EpochMs = at(0)) => {
+  const receive = async (body: unknown, arrival: EpochMs = now()) => {
     const update = updateOf(body);
     await loaded.notifications.handleInbound(fake, update, arrival);
     return update;
@@ -380,7 +380,7 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         await insertTelegramLink(db, { overrides: { ...unlinked, lastUpdateId, lastUpdateAt } });
         const update = { kind: 'other', updateId, chat: STRANGER } as const;
         const handled = { lastUpdateId: updateId, lastUpdateAt: new Date(NOW) };
-        const stored = new Map([
+        const stored = new Map<string, object>([
           ['already_handled', { lastUpdateId, lastUpdateAt }],
           ['stranger', handled],
         ]);
