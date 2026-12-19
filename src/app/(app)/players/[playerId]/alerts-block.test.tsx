@@ -150,12 +150,10 @@ describe('the alerts block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(lines).toStrictEqual([
       expect.stringContaining(`Expected game${GAME_IN_FULL}`),
       expect.stringContaining('Verdictpossible, increaseProfile confidenceMedium7 valid cases'),
-      expect.stringContaining(
-        'OpenEvent typeMedia stormExpected game unknownSchedule not published',
-      ),
+      expect.stringContaining('OpenTypeMedia stormExpected game unknownSchedule not published'),
       expect.stringContaining('ClosedLate'),
-      expect.stringContaining('ClosedEvent type'),
-      expect.stringContaining('CanceledEvent type'),
+      expect.stringContaining('ClosedType'),
+      expect.stringContaining('CanceledType'),
     ]);
   });
 
@@ -180,10 +178,19 @@ describe('the alerts block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const [pending, second] = within(view).getAllByRole('listitem');
     expect(pending?.textContent).toContain('Profile being computed');
-    expect(screen.getAllByRole('button', { name: 'Event type' })).toHaveLength(1);
-    expect(within(pending ?? view).getByRole('button', { name: 'Event type' })).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Type' })).toHaveLength(1);
+    expect(within(pending ?? view).getByRole('button', { name: 'Type' })).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Verdict' })).toHaveLength(1);
     expect(within(second ?? view).getByRole('button', { name: 'Verdict' })).toBeVisible();
+  });
+
+  it('fails, for the error screen to show, when the database cannot be reached', async () => {
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+    const AlertsBlock = await blockOfLot('2');
+
+    await expect(AlertsBlock({ playerId: PLAYER })).rejects.toThrow(
+      'The alert sheets cannot be read: database-not-configured.',
+    );
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules with sheets and empty', async () => {

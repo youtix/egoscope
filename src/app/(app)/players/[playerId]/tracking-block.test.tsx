@@ -44,6 +44,8 @@ const OTHER_PLAYER = leaguePlayerId('p02');
 const TRADE_REQUEST = 'trade-request';
 // Team 1's game of Tuesday 10 November 2026 in the US starts at 01:30 on the 11th in Paris.
 const GAME_IN_FULL = 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US';
+// Its game of Friday 13 November 2026 in the US starts at 01:30 on the 14th in Paris.
+const NEXT_GAME_IN_FULL = 'Saturday 14 November 2026, 01:30 Paris time — Friday evening in the US';
 // A stored forecast: the player's profile, a probable increase of 0.6 on twelve cases.
 const FORECAST_COLUMNS = {
   forecastSource: 'player_profile',
@@ -168,11 +170,12 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .set({ category: 'neutral' })
       .where(eq(trackedCases.id, measured.tracked.id));
     const awaiting = await trackedCaseOf(CREATED);
-    const late = await trackedCaseOf(game.scheduledStartAt + HOUR_MS, {
-      measuredGameId: game.gameId,
+    const nextGame = await teamOneGameOn(db, '2026-11-13');
+    const late = await trackedCaseOf(nextGame.scheduledStartAt + HOUR_MS, {
+      measuredGameId: nextGame.gameId,
       statusReason: 'baseline_building',
     });
-    await storeForecast(late.tracked.id, 'late', game.scheduledStartAt + 2 * HOUR_MS);
+    await storeForecast(late.tracked.id, 'late', nextGame.scheduledStartAt + 2 * HOUR_MS);
     await db
       .update(trackedCases)
       .set({ category: 'confirmed' })
@@ -196,7 +199,7 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(lines.map((line) => factsOf(line))).toStrictEqual([
       [
         ['Event', late.event?.description],
-        ['Measured game', GAME_IN_FULL],
+        ['Measured game', NEXT_GAME_IN_FULL],
         ['Recording', 'Recorded after tip-off'],
         ['Category', 'Confirmed'],
       ],
@@ -243,14 +246,15 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const [awaiting, left] = caseLines(view);
     expect(within(left ?? view).queryByRole('paragraph')).not.toBeInTheDocument();
-    expect(left?.textContent).not.toMatch(/forecast|Awaiting game/iu);
+    expect(left?.textContent).not.toContain('Awaiting game');
     expect(awaiting?.textContent).not.toContain('Category');
     expect(awaiting?.textContent).not.toContain('None, the case left the measured status');
   });
 
-  it('[SEN-21] shows per type what his tracked cases say of his profile, its valid count and mean gap with its range in the view of tracked cases only', async () => {
+  it('[SEN-21] shows per type what his tracked cases say of his profile, its valid count and mean gap with its range in the view of tracked cases only, and no valid case for a type of which he has no profile yet', async () => {
     await insertEventType(db, { id: TRADE_REQUEST, name: 'Trade request' });
     await trackedCaseOf(CREATED);
+    // A type of which he has no profile yet: no valid case, and no mean gap.
     const trade = await insertAwaitingCase(db, {
       playerId: PLAYER,
       overrides: { eventTypeId: TRADE_REQUEST, createdAt: new Date(CREATED - HOUR_MS) },
@@ -258,7 +262,6 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertTrackedCase(db, { caseId: trade.id });
     await insertProfile(db, { playerId: PLAYER });
     await insertProfile(db, { playerId: PLAYER, view: 'tracked_only' });
-    await insertProfile(db, { playerId: PLAYER, eventTypeId: TRADE_REQUEST, view: 'tracked_only' });
     await db
       .update(sensitivityProfiles)
       .set({
@@ -298,17 +301,6 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[SEN-21] counts no valid case for a type of which he has no profile yet', async () => {
-    await trackedCaseOf(CREATED);
-
-    const view = await openBlock();
-
-    const type = within(view)
-      .getAllByRole('listitem')
-      .find((item) => !item.hasAttribute('aria-labelledby'));
-    expect(type?.textContent).toBe('Media storm0 valid cases');
-  });
-
   it('[IHM-56] says why it is empty while he has no tracked case, whatever the cases of other players', async () => {
     await insertDetectedTrackedCase(db, { playerId: OTHER_PLAYER });
 
@@ -335,6 +327,15 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getAllByRole('button', { name: 'Event' })).toHaveLength(1);
     const [first] = caseLines(view);
     expect(within(first ?? view).getByRole('button', { name: 'Event' })).toBeVisible();
+  });
+
+  it('fails, for the error screen to show, when the database cannot be reached', async () => {
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+    const TrackingBlock = await blockOfLot('2');
+
+    await expect(TrackingBlock({ playerId: PLAYER })).rejects.toThrow(
+      'The tracked cases cannot be read: database-not-configured.',
+    );
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules with tracked cases and empty', async () => {

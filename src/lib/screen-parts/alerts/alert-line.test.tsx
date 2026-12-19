@@ -101,11 +101,11 @@ describe('AlertLine', () => {
       '/alerts/12',
     );
     expect(factsOf(container)).toStrictEqual([
-      ['Event type', 'Media storm, Trade request'],
+      ['Type', 'Media storm, Trade request'],
       ['Expected game', 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US'],
     ]);
     expect(container).toHaveTextContent(
-      `Sheet no. 12OpenEvent typeMedia storm, Trade requestExpected game${GAME_IN_FULL}${VERDICT_TEXT}`,
+      `Sheet no. 12OpenTypeMedia storm, Trade requestExpected game${GAME_IN_FULL}${VERDICT_TEXT}`,
     );
   });
 
@@ -148,7 +148,7 @@ describe('AlertLine', () => {
 
     rerender(<AlertLine line={sheetLine({ expectedGame: null })} zone={ZONE} plain={PLAIN} />);
 
-    expect(factsOf(container)).toStrictEqual([['Event type', 'Media storm, Trade request']]);
+    expect(factsOf(container)).toStrictEqual([['Type', 'Media storm, Trade request']]);
   });
 
   it('[ALE-05] says that the profile is being computed while the sheet has no values at issue', () => {
@@ -182,14 +182,14 @@ describe('AlertLine', () => {
       <AlertLine line={sheetLine()} zone={ZONE} plain={{ eventType: false, verdict: true }} />,
     );
 
-    expect(screen.getByRole('button', { name: 'Event type' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Type' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument();
 
     rerender(
       <AlertLine line={sheetLine()} zone={ZONE} plain={{ eventType: true, verdict: false }} />,
     );
 
-    expect(screen.queryByRole('button', { name: 'Event type' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Type' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Verdict' })).toBeVisible();
   });
 
