@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+
+import { ALERT_VALUE_LABELS } from './alert-value-labels';
+import { VALUE_LABELS, valueLabel } from './value-labels';
+
+describe('the value labels of the alert sheets', () => {
+  it('[ALE-16] [ALE-23] are sets that VALUE_LABELS takes whole, so that valueLabel reads each of them', () => {
+    const sets = Object.entries(ALERT_VALUE_LABELS);
+    const taken = new Map<string, unknown>(Object.entries(VALUE_LABELS));
+
+    expect(sets.map(([set]) => set)).toStrictEqual([
+      'CaveatKind',
+      'KnownContextReason',
+      'ProfileStatusNotice',
+      'ExpectedGameUnknownReason',
+      'ExpectedGameChangeReason',
+      'ProfileSnapshotState',
+    ]);
+    expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
+  });
+
+  it('[ALE-16] labels each caveat and each fact of a known context', () => {
+    expect(valueLabel('CaveatKind', 'small_sample')).toBe('Small sample');
+    expect(valueLabel('CaveatKind', 'confounder_not_separable')).toBe(
+      'Criterion switched off for this type',
+    );
+    expect(
+      (['high_stakes', 'injury_return_flagged', 'opponent_strength'] as const).map((value) =>
+        valueLabel('KnownContextReason', value),
+      ),
+    ).toStrictEqual(['High-stakes game', 'Return from injury flagged', 'Opponent strength']);
+  });
+
+  it('[ALE-23] [ALE-15] [ALE-05] labels why an expected game changed or is unknown, and a profile being computed', () => {
+    expect(
+      (
+        [
+          'postponed',
+          'brought_forward',
+          'canceled',
+          'player_did_not_play',
+          'reference_date_moved',
+        ] as const
+      ).map((value) => valueLabel('ExpectedGameChangeReason', value)),
+    ).toStrictEqual([
+      'Postponed',
+      'Brought forward',
+      'Canceled',
+      'Player did not play',
+      'Reference date moved',
+    ]);
+    expect(valueLabel('ExpectedGameUnknownReason', 'stats_source_unavailable')).toBe(
+      'Stats source unavailable',
+    );
+    expect(valueLabel('ProfileStatusNotice', 'recalculation_in_progress')).toBe(
+      'Recalculation in progress',
+    );
+    expect(valueLabel('ProfileSnapshotState', 'pending')).toBe('Profile being computed');
+  });
+});
