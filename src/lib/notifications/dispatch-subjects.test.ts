@@ -36,6 +36,8 @@ const PASS = '6c3f8d2e-4b5a-4f9c-8e7d-000000000001';
 const TRADE_REQUEST = 'trade-request';
 // The default of notifications.reminderLeadHours.
 const LEAD = 6 * 3_600_000;
+// A Sunday evening of the 2026-27 season, before the next game of the league's fixture.
+const SEASON_EVENING = toEpochMs(Date.UTC(2026, 10, 8, 17));
 // A fact of no subject, which only a bug could record.
 const NO_SUBJECT = {
   backtestRequestId: null,
@@ -254,9 +256,11 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
   });
 
   it('[TEL-10] [TEL-38] gives a deadline reminder due as a message of no pass naming the detected events of its request', async () => {
+    await insertLeagueSeason(db, '2025-26');
     await insertLeagueSeason(db, '2026-27');
     await insertTelegramLink(db);
-    const ahead = and(eq(games.status, 'scheduled'), gt(games.scheduledStartAt, new Date(AT)));
+    const after = gt(games.scheduledStartAt, new Date(SEASON_EVENING));
+    const ahead = and(eq(games.status, 'scheduled'), after);
     const [next] = await db
       .select({ id: games.id, team: games.homeTeamId, startAt: games.scheduledStartAt })
       .from(games)
@@ -265,7 +269,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       .limit(1);
     const team = { currentTeamId: next?.team ?? null };
     const { id: followed } = await insertPlayer(db, { source: 'p02', overrides: team });
-    const overrides = { trigger: 'detection', createdAt: new Date(AT) } as const;
+    const overrides = { trigger: 'detection', createdAt: new Date(SEASON_EVENING) } as const;
     const request = await insertRequest(db, { playerId: followed, overrides });
     const detected = await insertDetectedEvent(db, { playerId: followed });
     const imported = await insertImport(db, { request });
@@ -278,7 +282,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       playerEventId: id,
     }));
     await db.insert(backtestRequestEvents).values(attached);
-    const dueAt = toEpochMs(Math.max(AT, (next?.startAt.getTime() ?? 0) - LEAD));
+    const dueAt = toEpochMs(Math.max(SEASON_EVENING, (next?.startAt.getTime() ?? 0) - LEAD));
 
     const drafts = await db.transaction(async (tx) => dueReminderDrafts(tx, dueAt));
     const fact = { backtestRequestId: request.id, deadlineGameId: next?.id ?? null };
