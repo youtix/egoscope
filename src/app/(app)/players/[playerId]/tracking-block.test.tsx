@@ -117,6 +117,9 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .select({ id: events.id, description: events.description })
       .from(events)
       .where(eq(events.caseId, tracked.caseId));
+    if (event === undefined) {
+      throw new Error(`The detected case ${String(tracked.caseId)} holds no event.`);
+    }
     return { tracked, event };
   }
 
@@ -208,24 +211,24 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     expect(lines.map((line) => factsOf(line))).toStrictEqual([
       [
-        ['Event', late.event?.description],
+        ['Event', late.event.description],
         ['Measured game', NEXT_GAME_IN_FULL],
         ['Recording', 'Recorded after tip-off'],
         ['Category', 'Confirmed'],
       ],
       [
-        ['Event', awaiting.event?.description],
+        ['Event', awaiting.event.description],
         ['Expected game', GAME_IN_FULL],
         ['Recording', 'Recorded in time'],
       ],
       [
-        ['Event', measured.event?.description],
+        ['Event', measured.event.description],
         ['Measured game', GAME_IN_FULL],
         ['Recording', 'Recorded in time'],
         ['Category', 'NeutralProvisional'],
       ],
       [
-        ['Event', left.event?.description],
+        ['Event', left.event.description],
         ['Expected game', GAME_IN_FULL],
         ['Recording', 'Recorded in time'],
         ['Category', 'None, the case left the measured status'],
@@ -240,9 +243,9 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     const [, awaitingLine] = lines;
     const eventLink = within(awaitingLine ?? view).getByRole('link', {
-      name: awaiting.event?.description,
+      name: awaiting.event.description,
     });
-    expect(eventLink).toHaveAttribute('href', `/events/${String(awaiting.event?.id)}`);
+    expect(eventLink).toHaveAttribute('href', `/events/${String(awaiting.event.id)}`);
   });
 
   it('[SUI-03] [SUI-08] [IHM-50] writes nothing of a forecast for a case with none stored that no longer awaits its game, no category while it awaits it, and no game to expect after the season', async () => {
@@ -258,7 +261,7 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const [awaiting, leftLine] = caseLines(view);
     expect(within(leftLine ?? view).queryByRole('paragraph')).not.toBeInTheDocument();
     expect(factsOf(leftLine ?? view)).toStrictEqual([
-      ['Event', left.event?.description],
+      ['Event', left.event.description],
       ['Expected game', 'No upcoming game in the calendar'],
       ['Category', 'None, the case left the measured status'],
     ]);
