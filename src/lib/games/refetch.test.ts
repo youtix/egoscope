@@ -236,6 +236,8 @@ describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[STA-44] refetches every season of a player’s history, stored or not, and none for a player whose mapping is not established', async () => {
     await install();
     await insertPlayer(db, { source: 'p08' });
+    await loaded.history.requestHistory(db, { playerId: P08, pendingCaseDays: [] });
+    await run();
     const unmapped = await insertUnmappedPlayer(db, { displayName: 'Orrin Tamsby' });
 
     await expect(

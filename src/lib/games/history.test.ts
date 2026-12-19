@@ -43,6 +43,9 @@ const P06 = leaguePlayerId('p06');
 // Between the 2023-24 Finals and the first game of 2024-25, whose season the stored spans do
 // not tell, 2023-24 being before the first covered season: 2023-24 or 2024-25.
 const SUMMER_OF_2024 = toIsoDate('2024-08-01');
+// A day of 2025-26, whose season the stored spans tell.
+const DECEMBER_2025 = toIsoDate('2025-12-01');
+const P08 = leaguePlayerId('p08');
 /** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
 async function accepted() {
   await Promise.resolve();
@@ -198,16 +201,16 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { season: '2024-25', priority: 5 },
       ]),
     );
-    await expect(history(P01)).resolves.toStrictEqual(
+    await expect(history(P01, [SUMMER_OF_2024, DECEMBER_2025])).resolves.toStrictEqual(
       ok([
         { season: '2026-27', priority: 5 },
-        { season: '2025-26', priority: 5 },
+        { season: '2025-26', priority: 4 },
         { season: '2024-25', priority: 4 },
       ]),
     );
     await expect(units()).resolves.toStrictEqual([
       level5('2026-27'),
-      level5('2025-26'),
+      { ...level5('2025-26'), priority: 4 },
       { ...level5('2024-25'), priority: 4 },
     ]);
   });
@@ -221,8 +224,15 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(loaded.history.seasonsComplete(db, P01)).resolves.toStrictEqual(ok(true));
     await expect(history(P01)).resolves.toStrictEqual(ok([]));
-    await expect(units()).resolves.toStrictEqual([]);
     await expect(run()).resolves.toStrictEqual(ok({ processed: 0, drained: true }));
+    // Mapped after the read, p08 has no line of the seasons that p01's lines fill.
+    await insertPlayer(db, { source: 'p08' });
+    await expect(history(P08, [])).resolves.toStrictEqual(
+      ok([
+        { season: '2026-27', priority: 5 },
+        { season: '2025-26', priority: 5 },
+      ]),
+    );
   });
 
   it('[CL-STA-25] [STA-42] counts a season stored once his lines of it hold data, and complete while no unit of it is pending', async () => {
@@ -248,13 +258,15 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(history(P06, [])).resolves.toStrictEqual(ok([{ season: '2024-25', priority: 5 }]));
     await run();
     await expect(loaded.history.seasonsComplete(db, P06)).resolves.toStrictEqual(ok(true));
-    await loaded.queue.enqueue(db, {
-      kind: 'season_games',
-      season: '2024-25',
-      isManualRefetch: false,
-      priority: 5,
-    });
-    await expect(loaded.history.seasonsComplete(db, P06)).resolves.toStrictEqual(ok(false));
+    const unit = { kind: 'season_games', isManualRefetch: false, priority: 5 } as const;
+    // A unit of another season leaves his history complete; one of his season does not.
+    await loaded.queue.enqueue(db, { ...unit, season: '2025-26' });
+    const otherPending = await loaded.history.seasonsComplete(db, P06);
+    await loaded.queue.enqueue(db, { ...unit, season: '2024-25' });
+    expect([otherPending, await loaded.history.seasonsComplete(db, P06)]).toStrictEqual([
+      ok(true),
+      ok(false),
+    ]);
   });
 
   it('[STA-03] requests nothing for a player whose mapping is not established, whose history is then complete', async () => {

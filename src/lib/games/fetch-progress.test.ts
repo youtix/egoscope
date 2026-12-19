@@ -155,7 +155,10 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[STA-41] [CL-STA-15] estimates the end from the entered quota outside its reserve, a file of the largest size each, the tighter limit ruling', async () => {
     await enter('quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
-    // Nothing pending: nothing to estimate.
+    // Nothing that the queue reads is pending, the publication probe being the daily update's own.
+    await db
+      .insert(fetchQueueItems)
+      .values({ statsSource: 'sportsdataverse_espn', kind: 'publication_probe', priority: 3 });
     await expect(loaded.progress.fetchProgress(db)).resolves.toStrictEqual(progress(0, 3, null));
     await loaded.history.requestInstallationRead(db);
 
@@ -176,11 +179,24 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[STA-41] reports a player’s history as his seasons read of the seasons where the directory lists him', async () => {
     await install();
     await insertPlayer(db, { source: 'p08' });
-    await loaded.history.requestHistory(db, { playerId: P08, pendingCaseDays: [] });
-
     await expect(loaded.progress.fetchProgress(db, P08)).resolves.toStrictEqual(
       progress(0, 2, null),
     );
+    // His lines of 2026-27 alone.
+    await loaded.queue.enqueue(db, {
+      kind: 'season_box_scores',
+      season: '2026-27',
+      isManualRefetch: false,
+      priority: 5,
+    });
+    await run();
+
+    await expect(loaded.progress.fetchProgress(db, P08)).resolves.toStrictEqual(
+      progress(1, 2, null),
+    );
+    await expect(
+      loaded.history.requestHistory(db, { playerId: P08, pendingCaseDays: [] }),
+    ).resolves.toStrictEqual(ok([{ season: '2025-26', priority: 5 }]));
     await run();
     await expect(loaded.progress.fetchProgress(db, P08)).resolves.toStrictEqual(
       progress(2, 2, null),
@@ -236,6 +252,8 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     clock.advance(NEXT_UTC_DAY - clock.now() + MINUTE);
     await run();
+    // A finished history has no end to estimate, whatever else the queue holds.
+    await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 5 });
     const resumed = [
       await loaded.progress.fetchProgress(db, P01),
       await loaded.history.seasonsComplete(db, P08),
