@@ -216,13 +216,13 @@ describe('the link check task', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it.each([
-    ['a negative count', '{"checked":-1,"notFound":0}'],
-    ['a missing count', '{"checked":1}'],
-    ['a count that is no integer', '{"checked":1.5,"notFound":0}'],
-    ['a key of another run', '{"checked":1,"notFound":0,"step":2}'],
+    ['a negative count', '{"checked":-1,"notFound":0}', 'too_small'],
+    ['a missing count', '{"checked":1}', 'invalid_type'],
+    ['a count that is no integer', '{"checked":1.5,"notFound":0}', 'invalid_type'],
+    ['a key of another run', '{"checked":1,"notFound":0,"step":2}', 'unrecognized_keys'],
   ])(
     '[TRV-30] fails on a cursor it did not write, %s, probing and journaling nothing',
-    async (_, cursor) => {
+    async (_, cursor, code) => {
       await addSources(1);
       watchProbes();
 
