@@ -24,12 +24,25 @@ import type { Database } from '@/lib/db';
 import type { Chat, FakeTelegram, InboundUpdate } from '@/lib/telegram';
 import type { EpochMs } from '@/lib/time';
 
-const { getDb, logger } = vi.hoisted(() => ({
+const { getDb, logger, failure } = vi.hoisted(() => ({
   getDb: vi.fn(),
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  // The journal entry whose next write fails once, a failure of a handling after its claim.
+  failure: { messageKey: '', error: 'The journal entry could not be written.' },
 }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
 vi.mock(import('@/lib/log'), () => ({ logger }));
+vi.mock(import('@/lib/journal'), async (importOriginal) => {
+  const journal = await importOriginal();
+  const record: typeof journal.record = async (tx, entry) => {
+    if (entry.messageKey === failure.messageKey) {
+      failure.messageKey = '';
+      throw new Error(failure.error);
+    }
+    return await journal.record(tx, entry);
+  };
+  return { ...journal, record };
+});
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const INSTANCE_COUNTERS = Symbol.for('egoscope.wake-plan.instance-counters');
@@ -133,6 +146,7 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       restoreClock();
     });
     vi.clearAllMocks();
+    failure.messageKey = '';
     loaded = await load();
     const database = await createTestDatabase();
     db = database.db;
@@ -191,12 +205,13 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         [CHANNEL, 'News'],
       ];
 
+      // Each update is handled a minute after its arrival, and counted at its arrival.
       for (const [index, [chat, text]] of sent.entries()) {
-        setClock(at(2 * index));
-        await receive(fake.deliver(chat, text));
+        setClock(at(2 * index + 1));
+        await receive(fake.deliver(chat, text), at(2 * index));
       }
-      setClock(at(2 * sent.length));
-      await receive(fake.block(STRANGER));
+      setClock(at(2 * sent.length + 1));
+      await receive(fake.block(STRANGER), at(2 * sent.length));
 
       expect({ db: getDb.mock.calls.length, queries: stub.attempts() }).toStrictEqual({
         db: 0,
@@ -232,12 +247,30 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await counted()).toStrictEqual([{ kind: 'private', at: NOW }]);
     });
 
-    it('[TEL-31] opens nothing while the cache cannot be read', async () => {
+    it("[TEL-31] opens nothing for the owner's /start with the pending code while the filter is missing", async () => {
+      const code = await issueCode();
+      await loaded.cache.delete('telegram:inbound');
+      const stub = noQueryDatabase();
+      getDb.mockResolvedValue({ ok: true, db: stub.db });
+
+      await receive(fake.deliver(OWNER, `/start ${code}`));
+
+      expect({ db: getDb.mock.calls.length, queries: stub.attempts() }).toStrictEqual({
+        db: 0,
+        queries: [],
+      });
+      expect(fake.inbox(OWNER.id)).toStrictEqual([]);
+      expect(await counted()).toStrictEqual([{ kind: 'private', at: NOW }]);
+    });
+
+    it('[TEL-31] opens nothing while the cache cannot be read, not even for the pending code', async () => {
       const linking = await receive(fake.deliver(OWNER, `/start ${await issueCode()}`));
+      const code = await issueCode();
       getDb.mockClear();
       loaded.cache.setAvailable(false);
 
       await receive(fake.deliver(OWNER, 'Hello'));
+      await receive(fake.deliver(OWNER, `/start ${code}`));
 
       expect(getDb).not.toHaveBeenCalled();
       expect(await link()).toMatchObject([{ lastUpdateId: linking.updateId }]);
@@ -247,13 +280,18 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       loaded = await load({ secret: false });
       await loaded.wakePlan.writeInboundFilter({
         linkedChat: hmac(String(OWNER.id)),
-        pendingCode: null,
+        pendingCode: hmac(WRONG_CODE),
       });
 
       await receive(fake.deliver(OWNER, 'Hello'));
+      setClock(at(1));
+      await receive(fake.deliver(OWNER, `/start ${WRONG_CODE}`));
 
       expect(getDb).not.toHaveBeenCalled();
-      expect(await counted()).toStrictEqual([{ kind: 'private', at: NOW }]);
+      expect(await counted()).toStrictEqual([
+        { kind: 'private', at: NOW },
+        { kind: 'private', at: at(1) },
+      ]);
     });
 
     it('[TEL-31] opens nothing and counts nothing for an update without a readable chat', async () => {
@@ -326,19 +364,52 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ]);
     });
 
-    it('[TEL-29] [TEL-31] links once on a /start delivered again, and journals no refusal of its used code', async () => {
+    it('[TEL-29] [TEL-31] links once on a /start delivered twice at the same time and once more, and journals no refusal of its used code', async () => {
       const code = await issueCode();
       const body = fake.deliver(OWNER, `/start ${code}`);
 
-      const outcomes = [await processBody(body), await processBody(body)];
+      const outcomes = await Promise.all([processBody(body), processBody(body)]);
+      outcomes.push(await processBody(body));
 
-      expect(outcomes).toStrictEqual(['linked', 'already_handled']);
+      expect(outcomes.toSorted(byText)).toStrictEqual([
+        'already_handled',
+        'already_handled',
+        'linked',
+      ]);
       expect(fake.inbox(OWNER.id)).toHaveLength(1);
       expect({
         linked: await journal('telegram_linked'),
         refused: await journal('telegram_link_code_refused'),
       }).toMatchObject({ linked: [{}], refused: [] });
     });
+
+    it.each([
+      { case: "a stranger's update", isStart: false, messageKey: 'telegram_update_ignored' },
+      {
+        case: "the owner's /start with the pending code",
+        isStart: true,
+        messageKey: 'telegram_linked',
+      },
+    ] as const)(
+      '[TEL-31] leaves $case unclaimed when its handling fails after the claim, and handles it delivered again',
+      async ({ isStart, messageKey }) => {
+        const code = await issueCode();
+        const before = await link();
+        const chat = isStart ? OWNER : STRANGER;
+        const body = fake.deliver(chat, isStart ? `/start ${code}` : 'Hello');
+        failure.messageKey = messageKey;
+
+        await expect(processBody(body)).rejects.toThrow(failure.error);
+        expect(await link()).toStrictEqual(before);
+        expect(await processBody(body)).toBe(isStart ? 'linked' : 'stranger');
+        expect(await link()).toMatchObject([{ lastUpdateId: updateOf(body).updateId }]);
+        const entries = await journal(messageKey);
+        expect({ entries: entries.length, sent: fake.inbox(chat.id).length }).toStrictEqual({
+          entries: 1,
+          sent: Number(isStart),
+        });
+      },
+    );
 
     // The instant of the last update handled: a minute ago, a moment less than a day ago, a day ago.
     const RECENT = new Date(NOW - MINUTE_MS);

@@ -117,26 +117,50 @@ async function expireCodes(tx: Transaction, at: EpochMs): Promise<void> {
   await tx.update(telegramLinkCodes).set({ expiresAt: instant }).where(live);
 }
 
+/** The two digests of the inbound filter, for a chat's identifier and for a code (module map §1.9). */
+type FilterDigests = Readonly<{
+  chat: (chatId: number) => string;
+  code: (code: string) => string;
+}>;
+
 /**
- * Writes the Telegram inbound filter (module map §1.9, TEL-31): the HMAC-SHA-256, under the
- * base64url-decoded TELEGRAM_WEBHOOK_SECRET, of the linked chat's identifier and of the
- * pending code, in lowercase hexadecimal. Without the secret nothing is written: the
- * webhook then refuses every request and polling reads the database (C-12). A failed write
- * is logged; the next pass that finds the filter missing writes it.
+ * The digests that the inbound filter holds and that the webhook compares with it (module map
+ * §1.9, TEL-31): the HMAC-SHA-256, under the base64url-decoded TELEGRAM_WEBHOOK_SECRET, of a
+ * chat's identifier as a decimal string and of a code as received, in lowercase hexadecimal.
+ * None without the secret (C-12).
  */
-async function writeFilter(linkedChat: number | null, pendingCode: string | null): Promise<void> {
+export function filterDigests(): FilterDigests | null {
   const env = readServerEnv();
   const secret = env.ok ? env.env.TELEGRAM_WEBHOOK_SECRET : undefined;
   if (secret === undefined) {
-    return;
+    return null;
   }
   const key = Buffer.from(secret.reveal(), BASE64URL);
-  const hmac = (value: string | null) =>
-    value === null ? null : createHmac('sha256', key).update(value).digest('hex');
-  const chat = linkedChat === null ? null : String(linkedChat);
+  const hmac = (value: string) => createHmac('sha256', key).update(value).digest('hex');
+  return { chat: (chatId) => hmac(String(chatId)), code: hmac };
+}
+
+/**
+ * The conversation of a chat as the journal and the counters name it: a supergroup is a group
+ * (TEL-31, CL-TRV-21).
+ */
+export const conversationOf = (type: ChatType): Exclude<ChatType, 'supergroup'> =>
+  type === 'supergroup' ? 'group' : type;
+
+/**
+ * Writes the Telegram inbound filter (module map §1.9, TEL-31): the digests of the linked
+ * chat's identifier and of the pending code (`filterDigests`). Without the secret nothing is
+ * written: the webhook then refuses every request and polling reads the database (C-12). A
+ * failed write is logged; the next pass that finds the filter missing writes it.
+ */
+async function writeFilter(linkedChat: number | null, pendingCode: string | null): Promise<void> {
+  const digests = filterDigests();
+  if (digests === null) {
+    return;
+  }
   const written = await writeInboundFilter({
-    linkedChat: hmac(chat),
-    pendingCode: hmac(pendingCode),
+    linkedChat: linkedChat === null ? null : digests.chat(linkedChat),
+    pendingCode: pendingCode === null ? null : digests.code(pendingCode),
   });
   if (!written.ok) {
     logger.warn('The Telegram inbound filter could not be written.', { error: written.error });
@@ -236,8 +260,7 @@ async function linkChat(
 
 /** Journals the refusal of a code sent from a chat of `chatType`, without the code (TEL-31, CL-TEL-23). */
 async function refuse(tx: Transaction, chatType: ChatType, refusal: LinkRefusal) {
-  // The conversation that the entry names: a supergroup is a group (TEL-31).
-  const conversation = chatType === 'supergroup' ? 'group' : chatType;
+  const conversation = conversationOf(chatType);
   await record(tx, { messageKey: 'telegram_link_code_refused', params: { conversation } });
   return err(refusal);
 }

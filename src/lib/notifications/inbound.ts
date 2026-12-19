@@ -4,24 +4,21 @@
 // updates that need the database from the others by the inbound filter alone (module map §1.9),
 // and counts the others without it.
 
-import { createHmac } from 'node:crypto';
-
 import { isNull, lt, lte, sql } from 'drizzle-orm';
 
 import { getDb, telegramLinks } from '@/lib/db';
-import { readServerEnv } from '@/lib/env';
 import { record } from '@/lib/journal';
 import { logger } from '@/lib/log';
 import { now, toEpochMs } from '@/lib/time';
 import { bumpCounter, readInboundFilter } from '@/lib/wake-plan';
 
 import { breakLink } from './link-break';
-import { confirmChatLink, lockLink } from './linking';
+import { confirmChatLink, conversationOf, filterDigests, lockLink } from './linking';
 
 import type { UpdateClaim } from './linking';
 import type { BotCall } from './queries';
 import type { Database, Transaction } from '@/lib/db';
-import type { Chat, ChatType, InboundUpdate, Telegram } from '@/lib/telegram';
+import type { Chat, InboundUpdate, Telegram } from '@/lib/telegram';
 import type { EpochMs } from '@/lib/time';
 
 /**
@@ -41,9 +38,6 @@ const REDELIVERY_WINDOW_MS = 86_400_000;
 // The time left to the bot's calls of a webhook delivery, after its answer: four of the
 // five minutes that the function runs at most.
 const WEBHOOK_CALL_BUDGET_MS = 240_000;
-
-/** The conversation of a chat as the journal and the counters name it: a supergroup is a group. */
-const conversationOf = (type: ChatType) => (type === 'supergroup' ? 'group' : type);
 
 /**
  * The claim of the update `updateId` at `at` (TEL-31; notifications domain model §1.1): one
@@ -119,32 +113,25 @@ export async function processUpdate(
   });
 }
 
-/** The key of the inbound filter: the base64url-decoded TELEGRAM_WEBHOOK_SECRET, if set (C-12). */
-function filterKey(): Buffer | null {
-  const env = readServerEnv();
-  const secret = env.ok ? env.env.TELEGRAM_WEBHOOK_SECRET : undefined;
-  return secret === undefined ? null : Buffer.from(secret.reveal(), 'base64url');
-}
-
 /**
  * Says, from the inbound filter alone, whether an update of `chat` needs the database (module
  * map §1.9, TEL-31): one from the linked chat, or a `/start` from a private chat with the
- * pending code. While the filter or its key is missing or unreadable, none does.
+ * pending code, compared through `filterDigests`. While the filter or its key is missing or
+ * unreadable, none does.
  */
 async function requiresDatabase(update: InboundUpdate, chat: Chat): Promise<boolean> {
   const reading = await readInboundFilter();
   const filter = reading.ok ? reading.filter : null;
-  const key = filterKey();
-  if (filter === null || key === null) {
+  const digests = filterDigests();
+  if (filter === null || digests === null) {
     return false;
   }
-  const digest = (value: string) => createHmac('sha256', key).update(value).digest('hex');
-  const isLinkedChat = filter.linkedChat === digest(String(chat.id));
+  const isLinkedChat = filter.linkedChat === digests.chat(chat.id);
   return (
     isLinkedChat ||
     (update.kind === 'start' &&
       chat.type === 'private' &&
-      filter.pendingCode === digest(update.linkCode))
+      filter.pendingCode === digests.code(update.linkCode))
   );
 }
 
