@@ -45,6 +45,8 @@ const SEASON = '2024-25';
 const NEXT_SEASON = '2025-26';
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
+// A recalculation measures a case once its game is over: four hours after its start.
+const MEASURED_AFTER_MS = 4 * HOUR_MS;
 const PRESS_CONFERENCE = 'press-conference';
 // A measured case: a final gap of 0.5 against a final baseline of 12.4, deviation 3.1.
 const MEASURED = {
@@ -134,8 +136,8 @@ function measuredAt(game: Game) {
 
 /**
  * A tracked case of the player created at `createdAt` with its detected event, its
- * measurement `row` (measured at `game` by default), its forecast columns `tracked` (frozen at
- * the game's start by default).
+ * measurement `row` (measured at `game` by default), computed by a recalculation once `game`
+ * is over, its forecast columns `tracked` (frozen at the game's start by default).
  */
 async function trackedAt(
   db: Database,
@@ -148,7 +150,8 @@ async function trackedAt(
   }>,
 ): Promise<Written> {
   const created = new Date(spec.createdAt);
-  const at = { createdAt: created, referenceInstantAt: created, computedAt: created };
+  const computedAt = new Date(spec.game.start + MEASURED_AFTER_MS);
+  const at = { createdAt: created, referenceInstantAt: created, computedAt };
   const measurement = spec.row ?? measuredAt(spec.game);
   const row = await insertAwaitingCase(db, { playerId, overrides: { ...measurement, ...at } });
   const event = await insertDetectedEvent(db, {
@@ -368,6 +371,7 @@ describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOU
       { caseId: written.caseId, criterion: 'injury_return', condition: 'flagged' },
       { caseId: untrackedId, criterion: 'manual', condition: null },
       { caseId: written.caseId, criterion: 'injury_return', condition: 'calculated' },
+      { caseId: written.caseId, criterion: 'playing_time_too_low', condition: null },
     ] as const;
     await db
       .insert(caseTriggeredCriteria)
@@ -378,7 +382,7 @@ describe('the content of a tracked-game result', { timeout: DATABASE_TEST_TIMEOU
 
     expect(content).toMatchObject({
       caseStatus: 'excluded',
-      statusReason: ['injury_return', 'unusual_stakes'],
+      statusReason: ['playing_time_too_low', 'injury_return', 'unusual_stakes'],
     });
   });
 

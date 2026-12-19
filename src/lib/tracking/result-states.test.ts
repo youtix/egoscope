@@ -1,10 +1,19 @@
 import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { boxScores, cases, createTestDatabase, events, games, trackedCases } from '@/lib/db';
+import {
+  alertSheets,
+  boxScores,
+  cases,
+  createTestDatabase,
+  events,
+  games,
+  trackedCases,
+} from '@/lib/db';
 import { paramsInForce } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertAlertSheet,
   insertAwaitingCase,
   insertBoxScores,
   insertCalendarCase,
@@ -13,6 +22,8 @@ import {
   insertEventType,
   insertLeagueSeason,
   insertPlayer,
+  insertSheetEvent,
+  insertSheetSection,
   insertTrackedCase,
   insertTrackedGameResult,
 } from '@/lib/testing';
@@ -67,6 +78,7 @@ const DISMISSED = {
 
 type CaseColumns = Partial<typeof cases.$inferInsert>;
 type TrackedColumns = Partial<typeof trackedCases.$inferInsert>;
+type Status = (typeof alertSheets.$inferSelect)['status'];
 
 /**
  * A database of the test's own at the clock, with the media storm, the season, the first
@@ -105,17 +117,42 @@ async function world() {
   return { db, playerId, tracked };
 }
 
+/** The identifier of the tracked case's core case. */
+async function caseOf(db: Database, id: number): Promise<number> {
+  const [row] = await db.select().from(trackedCases).where(eq(trackedCases.id, id));
+  return required(row).caseId;
+}
+
+/** Puts the events of the tracked case `id` on a sheet of its own, open unless said otherwise. */
+async function onSheet(
+  db: Database,
+  { playerId, id, status = 'open' }: Readonly<{ playerId: string; id: number; status?: Status }>,
+) {
+  const caseId = await caseOf(db, id);
+  const caseEvents = await db
+    .select({ id: events.id })
+    .from(events)
+    .where(eq(events.caseId, caseId));
+  const sheet = await insertAlertSheet(db, { playerId, overrides: { producedAt: new Date(T) } });
+  const section = await insertSheetSection(db, { alertSheetId: sheet.id });
+  for (const event of caseEvents) {
+    await insertSheetEvent(db, { sectionId: section.id, playerEventId: event.id });
+  }
+  await db.update(alertSheets).set({ status }).where(eq(alertSheets.id, sheet.id));
+}
+
 /** What the step has to do, case by case, in the order of the tracked cases. */
 async function dueOf(db: Database) {
   const due = await dueCases(db, await paramsInForce(db));
   return due
-    .map(({ tracked, isCalendarType, hasResult, category, hasCategoryChange, result }) => ({
+    .map(({ tracked, isCalendarType, hasResult, category, hasCategoryChange, ...work }) => ({
       id: tracked.id,
       isCalendarType,
       hasResult,
       category,
       hasCategoryChange,
-      result,
+      result: work.result,
+      hasSheetsToClose: work.hasSheetsToClose,
     }))
     .toSorted((left, right) => left.id - right.id);
 }
@@ -128,6 +165,7 @@ const firstFinal = (id: number) => ({
   category: 'confirmed',
   hasCategoryChange: true,
   result: 'final',
+  hasSheetsToClose: false,
 });
 
 /** A case with a result, due only an entry of its category history, as `dueOf` gives it. */
@@ -142,12 +180,19 @@ describe(
   'what the step after a statistics run has to do',
   { timeout: DATABASE_TEST_TIMEOUT_MS },
   () => {
-    it('[SUI-19] [CL-SUI-03] leaves a case with a measured index to a later run until its forecast is frozen', async () => {
+    it('[SUI-19] [CL-SUI-03] [CL-SUI-22] leaves a case with a measured game to a later run until its forecast is frozen', async () => {
       const { db, tracked } = await world();
       const measured = await tracked({}, {});
       await tracked({ ...AT_BASELINE_BUILDING, normalizedGap: null, gapStatus: null }, {});
       const gameless = { status: 'not_measurable', statusReason: 'no_game_within_window' } as const;
       const nulls = { measuredGameId: null, performanceIndex: null, normalizedGap: null };
+      // A game without its line: the case has no index, yet its forecast freezes at that game.
+      const unavailable = {
+        status: 'not_measurable',
+        statusReason: 'box_score_unavailable',
+      } as const;
+      const indexless = { performanceIndex: null, normalizedGap: null, gapStatus: null };
+      await tracked({ ...unavailable, ...indexless, baselineStatus: null }, {});
       const withoutGame = await tracked({ ...gameless, ...nulls, baselineStatus: null }, {});
       const final = { ...firstFinal(withoutGame), category: null, hasCategoryChange: false };
 
@@ -212,10 +257,6 @@ describe(
           await insertTrackedGameResult(db, { trackedCaseId: id, overrides: { kind } });
         }
       };
-      const caseOf = async (id: number) => {
-        const [row] = await db.select().from(trackedCases).where(eq(trackedCases.id, id));
-        return required(row).caseId;
-      };
       const settled = { ...FROZEN, category: 'confirmed' } as const;
       const fresh = await tracked();
       const finalDone = await tracked({}, settled);
@@ -237,8 +278,8 @@ describe(
       await db
         .update(events)
         .set(DISMISSED)
-        .where(eq(events.caseId, await caseOf(allDismissed)));
-      const keptCase = await caseOf(keptOne);
+        .where(eq(events.caseId, await caseOf(db, allDismissed)));
+      const keptCase = await caseOf(db, keptOne);
       await insertDetectedEvent(db, { playerId, overrides: { caseId: keptCase, ...DISMISSED } });
       const awaiting = { category: null, hasCategoryChange: false };
 
@@ -250,6 +291,65 @@ describe(
         { ...firstFinal(indicative), ...awaiting, result: 'indicative' },
         { ...firstFinal(allDismissed), result: null },
         firstFinal(keptOne),
+      ]);
+    });
+
+    it('[CA-SUI-10] [SUI-22] gives each case its category in the direction of its frozen forecast', async () => {
+      const { db, tracked } = await world();
+      const decrease = { ...FROZEN, forecastDirection: 'decrease' } as const;
+      const provisional = { baselineStatus: 'provisional', gapStatus: 'provisional' } as const;
+      const downwardConfirmed = await tracked({ normalizedGap: -0.4 }, decrease);
+      const downwardNeutral = await tracked({ normalizedGap: 0.1 }, decrease);
+      const upwardRefuted = await tracked({ normalizedGap: -0.3 });
+      const upwardProvisional = await tracked({ ...provisional, normalizedGap: 0.3 });
+
+      const due = await dueOf(db);
+
+      expect(due.map(({ id, category }) => [id, category])).toStrictEqual([
+        [downwardConfirmed, 'confirmed'],
+        [downwardNeutral, 'neutral'],
+        [upwardRefuted, 'refuted'],
+        [upwardProvisional, 'confirmed'],
+      ]);
+    });
+
+    it('[ALE-26] [CL-SUI-22] closes the open sheets of the cases that left awaiting their game, their events dismissed or not', async () => {
+      const { db, playerId, tracked } = await world();
+      // Each case below has its category and its final result already.
+      const settled = { ...FROZEN, category: 'confirmed' } as const;
+      const done = async () => {
+        const id = await tracked({}, settled);
+        await insertTrackedGameResult(db, { trackedCaseId: id });
+        await insertCategoryChange(db, {
+          trackedCaseId: id,
+          overrides: { category: 'confirmed', normalizedGap: 0.5, gapStatus: 'final' },
+        });
+        return id;
+      };
+      const open = await done();
+      await onSheet(db, { playerId, id: open });
+      const dismissed = await done();
+      await db
+        .update(events)
+        .set(DISMISSED)
+        .where(eq(events.caseId, await caseOf(db, dismissed)));
+      await onSheet(db, { playerId, id: dismissed });
+      await onSheet(db, { playerId, id: await done(), status: 'closed' });
+      await done();
+      const pending = {
+        statusReason: 'statistics_pending',
+        normalizedGap: null,
+        gapStatus: null,
+      } as const;
+      const awaiting = await tracked({ ...AT_BASELINE_BUILDING, ...pending });
+      await onSheet(db, { playerId, id: awaiting });
+      const sheetsOnly = { ...change(open, 'confirmed'), hasCategoryChange: false };
+
+      const due = await dueOf(db);
+
+      expect(due).toStrictEqual([
+        { ...sheetsOnly, hasSheetsToClose: true },
+        { ...sheetsOnly, id: dismissed, hasSheetsToClose: true },
       ]);
     });
 

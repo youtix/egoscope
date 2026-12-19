@@ -4,18 +4,19 @@
 // its core case as it now stands. A case whose category or gap changed gets its new category
 // and an entry of its history; a case that left awaiting its game, or measured while its
 // baseline builds, gets its result, with the fact that notifications reads for its first
-// result only; then the alert sheets of its events are closed, which read the profile as the
-// recalculation stored it. Nothing is computed again here and no recalculation is requested.
+// result only; then, once it left awaiting its game, the alert sheets of its events are
+// closed, dismissed events included, which read the profile as the recalculation stored it
+// (CL-SUI-22). Nothing is computed again here and no recalculation is requested.
 
 import { eq } from 'drizzle-orm';
 
-import { close, sheetOfEvent } from '@/lib/alerts';
 import { caseCategoryChanges, trackedCases, trackedGameResults } from '@/lib/db';
 import { emit } from '@/lib/outbox';
-import { paramsInForce } from '@/lib/sensitivity';
+import { getProfile, paramsInForce } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
 
 import { resultContent } from './result-content';
+import { closeSheetsOfCase } from './result-sheets';
 import { dueCases } from './result-states';
 import { required } from './stored-values';
 
@@ -57,25 +58,27 @@ async function recordCategory(tx: Transaction, due: DueCase): Promise<void> {
 }
 
 /**
- * Closes the sheet of each event given that is on one (ALE-26, ALE-27, CL-ALE-06): a sheet
- * with a case still awaiting its game stays open, and a sheet closed or canceled is left as
- * it is.
+ * Closes the open sheets of the events of a case that left awaiting its game, dismissed
+ * events included (ALE-26, ALE-27, CL-ALE-06, CL-SUI-22), once the default-view profile of
+ * its player and type is stored, since each closure freezes it: until then they wait for the
+ * run after the recalculation that stores it, as its result does. A sheet with a case still
+ * awaiting its game stays open, and a sheet closed or canceled is left as it is.
  */
-async function closeSheetsOf(tx: Transaction, eventIds: readonly number[]): Promise<void> {
-  for (const eventId of eventIds) {
-    const sheet = await sheetOfEvent(tx, eventId);
-    if (sheet !== null) {
-      await close(tx, sheet.number);
-    }
+async function closeSheets(tx: Transaction, due: DueCase): Promise<void> {
+  const { row } = due;
+  if (!due.hasSheetsToClose) {
+    return;
+  }
+  const profile = await getProfile(tx, { playerId: row.playerId, eventTypeId: row.eventTypeId });
+  if (profile !== null) {
+    await closeSheetsOfCase(tx, row.id);
   }
 }
 
 /**
  * Stores the result the case is due, if any, and for its first result the fact that
- * notifications reads, naming the pass (SUI-19, SUI-20, CL-SUI-09, TEL-17); then closes the
- * sheet of each of its remaining events, which keeps open a sheet with a case still awaiting
- * (ALE-26, ALE-27). Gives the identifier of the result stored: none while the profile is
- * not stored.
+ * notifications reads, naming the pass (SUI-19, SUI-20, CL-SUI-09, TEL-17). Gives the
+ * identifier of the result stored: none while the profile is not stored.
  */
 async function transmit(tx: Transaction, due: DueCase, settings: Settings): Promise<number | null> {
   const { result: kind, row, tracked, category, isCalendarType } = due;
@@ -95,17 +98,17 @@ async function transmit(tx: Transaction, due: DueCase, settings: Settings): Prom
   if (!due.hasResult) {
     await emit(tx, { kind: 'tracked_result_ready', lot2SubjectId: resultId }, settings.passId);
   }
-  await closeSheetsOf(tx, content.playerEventIds);
   return resultId;
 }
 
-/** The category step, then the result step, of one case, in its own transaction. */
+/** The category step, the result step, then the sheets step, of one case, in its own transaction (CL-SUI-22). */
 async function handleCase(db: Database, due: DueCase, settings: Settings): Promise<Work> {
   return db.transaction(async (tx) => {
     if (due.hasCategoryChange) {
       await recordCategory(tx, due);
     }
     const resultId = await transmit(tx, due, settings);
+    await closeSheets(tx, due);
     return { categoryChanges: Number(due.hasCategoryChange), results: Number(resultId !== null) };
   });
 }
@@ -116,8 +119,8 @@ async function handleCase(db: Database, due: DueCase, settings: Settings): Promi
  * category or gap no longer matches its core case gets its category and a history entry,
  * dated by the case's computation; each that left awaiting its game, or that awaits it with
  * its baseline building and its index measured, gets its final or indicative result, the
- * first one with the `tracked_result_ready` fact of the pass, then the closure of its
- * events' sheets. A case of measured index waits for its frozen forecast, a case whose events
+ * first one with the `tracked_result_ready` fact of the pass; each that left awaiting its game
+ * then gets the closure of the open sheets of its events, dismissed ones included. A case of measured index waits for its frozen forecast, a case whose events
  * are all dismissed gets no result, and a rerun finds nothing left (TRV-29). One transaction
  * per case, the budget checked before each.
  */

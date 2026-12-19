@@ -89,6 +89,11 @@ const FROZEN = {
   forecastProfileConfidence: 'medium',
   forecastFrozenAt: new Date(T),
 } as const;
+const DISMISSED = {
+  detectedStatus: 'dismissed',
+  dismissalReason: 'not_an_event',
+  dismissedAt: new Date(T),
+} as const;
 const NO_FORECAST = {
   forecastState: 'none',
   forecastSource: 'none',
@@ -109,8 +114,9 @@ async function playedBy(db: Database, playerId: string) {
 
 /**
  * A database of the test's own at the clock, with the media storm, the season, the first
- * invented player and his lines, and an untracked case of the second written first, so that
- * no case's identifier is its tracked case's; a writer of his tracked cases, each measured at
+ * invented player and his lines, and, written first, an untracked case of the second and a
+ * tracked case of his with three results, so that no case's, tracked case's or result's
+ * identifier is another's; a writer of the first player's tracked cases, each measured at
  * his next game, with its detected event and a frozen forecast unless said otherwise.
  */
 async function world() {
@@ -124,6 +130,12 @@ async function world() {
   await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
   const other = await insertPlayer(db, { source: 'p02' });
   await insertAwaitingCase(db, { playerId: other.id, overrides: { origin: 'historical' } });
+  const earlier = await insertAwaitingCase(db, { playerId: other.id });
+  const { id: earlierTracked } = await insertTrackedCase(db, { caseId: earlier.id });
+  const earlierResult = { trackedCaseId: earlierTracked };
+  await insertTrackedGameResult(db, earlierResult);
+  await insertTrackedGameResult(db, earlierResult);
+  await insertTrackedGameResult(db, earlierResult);
   const played = await playedBy(db, playerId);
   let used = 0;
   const tracked = async (
@@ -179,6 +191,24 @@ async function categoriesOf(db: Database, trackedCaseId: number) {
   return { category: required(row).category, entries };
 }
 
+/** A sheet of the player holding the events given, in one section. */
+async function sheetWith(db: Database, playerId: string, eventIds: readonly number[]) {
+  const sheet = await insertAlertSheet(db, { playerId, overrides: { producedAt: COMPUTED_AT } });
+  const section = await insertSheetSection(db, { alertSheetId: sheet.id });
+  for (const playerEventId of eventIds) {
+    await insertSheetEvent(db, { sectionId: section.id, playerEventId });
+  }
+  return sheet.id;
+}
+
+/** The status of every sheet, in the order of their numbers. */
+async function sheetStatuses(db: Database) {
+  return db
+    .select({ id: alertSheets.id, status: alertSheets.status })
+    .from(alertSheets)
+    .orderBy(asc(alertSheets.id));
+}
+
 /** Rewrites the case as a later recalculation computed it. */
 async function recompute(db: Database, caseId: number, values: CaseColumns): Promise<void> {
   await db
@@ -197,9 +227,12 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     const [result] = await resultsOf(db, written.id);
     const again = await run(db, NEXT_PASS);
 
-    expect([progress, again]).toStrictEqual([
+    // The case, its tracked case and its result have three identifiers.
+    const identifiers = new Set([written.caseId, written.id, result?.id]).size;
+    expect([progress, again, identifiers]).toStrictEqual([
       { kind: 'done', categoryChanges: 1, results: 1 },
       { kind: 'done', categoryChanges: 0, results: 0 },
+      3,
     ]);
     await expect(categoriesOf(db, written.id)).resolves.toStrictEqual({
       category: 'confirmed',
@@ -296,17 +329,14 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
       ['final', expect.objectContaining({ kind: 'final', caseStatus: 'measured' })],
     ]);
     await expect(factsOf(db)).resolves.toStrictEqual([{ subject: results[0]?.id, passId: PASS }]);
+    const { entries } = await categoriesOf(db, written.id);
+    expect(entries.map(({ category }) => category)).toStrictEqual(['confirmed']);
   });
 
   it('[SUI-19] [CL-DET-15] [CL-VUE-03] transmits nothing for a case whose events are all dismissed until one is reinstated', async () => {
     const { db, playerId, tracked } = await world();
-    const dismissed = {
-      detectedStatus: 'dismissed',
-      dismissalReason: 'not_an_event',
-      dismissedAt: new Date(T),
-    } as const;
     const written = await tracked();
-    await db.update(events).set(dismissed).where(eq(events.id, written.eventId));
+    await db.update(events).set(DISMISSED).where(eq(events.id, written.eventId));
     await insertProfile(db, { playerId });
 
     const first = await run(db);
@@ -328,37 +358,51 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
     expect(progress).toStrictEqual({ kind: 'done', categoryChanges: 0, results: 1 });
     await expect(factsOf(db)).resolves.toStrictEqual([{ subject: result?.id, passId: NEXT_PASS }]);
+    await expect(categoriesOf(db, written.id)).resolves.toHaveProperty('entries', [
+      expect.anything(),
+    ]);
   });
 
-  it('[SUI-19] closes the sheet of a case that left awaiting its game, and no other sheet', async () => {
+  it('[SUI-19] [ALE-26] [CL-SUI-22] closes the sheet of a case that left awaiting its game, and not that of a case left to a later run', async () => {
     const { db, playerId, tracked } = await world();
-    const sheetOf = async (eventId: number) => {
-      const sheet = await insertAlertSheet(db, {
-        playerId,
-        overrides: { producedAt: COMPUTED_AT },
-      });
-      const section = await insertSheetSection(db, { alertSheetId: sheet.id });
-      await insertSheetEvent(db, { sectionId: section.id, playerEventId: eventId });
-      return sheet.id;
-    };
     const written = await tracked();
-    const closing = await sheetOf(written.eventId);
-    // A case measured whose result went before: its sheet was left to that result's closure.
-    const done = await tracked({}, { ...FROZEN, category: 'neutral' });
-    await insertTrackedGameResult(db, { trackedCaseId: done.id });
-    const other = await sheetOf(done.eventId);
+    const closing = await sheetWith(db, playerId, [written.eventId]);
+    // A case measured whose forecast is not frozen yet: the step leaves it to a later run.
+    const waiting = await tracked({}, {});
+    const other = await sheetWith(db, playerId, [waiting.eventId]);
     await insertProfile(db, { playerId });
 
     await run(db);
 
-    const statuses = await db
-      .select({ id: alertSheets.id, status: alertSheets.status })
-      .from(alertSheets)
-      .orderBy(asc(alertSheets.id));
-    expect(statuses).toStrictEqual([
+    await expect(sheetStatuses(db)).resolves.toStrictEqual([
       { id: closing, status: 'closed' },
       { id: other, status: 'open' },
     ]);
+  });
+
+  it('[ALE-26] [CL-SUI-22] closes a shared sheet when its last case leaves awaiting its game with its events dismissed', async () => {
+    const { db, playerId, tracked } = await world();
+    const statisticsPending = {
+      status: 'awaiting_game',
+      statusReason: 'statistics_pending',
+      baselineStatus: 'building',
+      normalizedGap: null,
+      gapStatus: null,
+    } as const;
+    const first = await tracked();
+    const last = await tracked(statisticsPending);
+    const shared = await sheetWith(db, playerId, [first.eventId, last.eventId]);
+    await insertProfile(db, { playerId });
+    await run(db);
+    const before = await sheetStatuses(db);
+    await db.update(events).set(DISMISSED).where(eq(events.id, last.eventId));
+    await recompute(db, last.caseId, MEASURED);
+
+    const progress = await run(db, NEXT_PASS);
+
+    expect(before).toStrictEqual([{ id: shared, status: 'open' }]);
+    expect(progress).toStrictEqual({ kind: 'done', categoryChanges: 1, results: 0 });
+    await expect(sheetStatuses(db)).resolves.toStrictEqual([{ id: shared, status: 'closed' }]);
   });
 
   it('[SUI-19] stops at the end of its budget and leaves the cases to the next call', async () => {
@@ -378,8 +422,10 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
   it('[SUI-19] keeps the result of a case for the run after the recalculation that stores its profile', async () => {
     const { db, playerId, tracked } = await world();
     const written = await tracked();
+    await sheetWith(db, playerId, [written.eventId]);
 
     const first = await run(db);
+    const held = await sheetStatuses(db);
     await insertProfile(db, { playerId });
     const second = await run(db);
 
@@ -388,6 +434,14 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
       { kind: 'done', categoryChanges: 0, results: 1 },
     ]);
     await expect(resultsOf(db, written.id)).resolves.toHaveLength(1);
+    await expect(categoriesOf(db, written.id)).resolves.toHaveProperty('entries', [
+      expect.anything(),
+    ]);
+    const closed = await sheetStatuses(db);
+    expect([held, closed].map((sheets) => sheets.map(({ status }) => status))).toStrictEqual([
+      ['open'],
+      ['closed'],
+    ]);
   });
 });
 

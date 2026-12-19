@@ -118,7 +118,10 @@ async function liveEventIds(tx: Transaction, caseId: number): Promise<readonly n
   return rows.map(({ id }) => id);
 }
 
-/** The reason that replaces the measurement: the case's own, or the criteria that excluded it (SUI-19). */
+/**
+ * The reason that replaces the measurement: the case's own, or the criteria that excluded it,
+ * each once, in the order that the stored set declares them, SEN-11 to SEN-17 (SUI-19).
+ */
 async function statusReasonOf(
   tx: Transaction,
   row: CaseRow,
@@ -129,9 +132,9 @@ async function statusReasonOf(
   const rows = await tx
     .select({ criterion: caseTriggeredCriteria.criterion })
     .from(caseTriggeredCriteria)
-    .where(eq(caseTriggeredCriteria.caseId, row.id))
-    .orderBy(asc(caseTriggeredCriteria.criterion));
-  return [...new Set(rows.map(({ criterion }) => criterion))];
+    .where(eq(caseTriggeredCriteria.caseId, row.id));
+  const triggered = new Set(rows.map(({ criterion }) => criterion));
+  return caseTriggeredCriteria.criterion.enumValues.filter((criterion) => triggered.has(criterion));
 }
 
 /** The baseline the case was measured against, null without one (SUI-19, STA-21). */

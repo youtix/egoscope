@@ -17,6 +17,7 @@ import {
 import { caseCategory } from '@/lib/stats-engine';
 
 import { LIVE_EVENT } from './result-content';
+import { openSheetExists } from './result-sheets';
 import { required } from './stored-values';
 
 import type { TrackedCaseRow, TrackedGameResultRow } from './types';
@@ -27,7 +28,8 @@ import type { CaseCategory, EngineParams } from '@/lib/stats-engine';
 /**
  * A tracked case the step has work for: its rows, whether its type is calendar-derived and
  * whether it has a result; the category it has now and whether that, or its gap, calls for
- * an entry of its category history; the result it is due, null for none.
+ * an entry of its category history; the result it is due, null for none; whether it left
+ * awaiting its game with an event, dismissed or not, on an open alert sheet.
  */
 export type DueCase = Readonly<{
   tracked: TrackedCaseRow;
@@ -37,6 +39,7 @@ export type DueCase = Readonly<{
   category: CaseCategory | null;
   hasCategoryChange: boolean;
   result: TrackedGameResultRow['kind'] | null;
+  hasSheetsToClose: boolean;
 }>;
 
 /** A tracked case as the step compares it with its core case. */
@@ -47,6 +50,7 @@ type CaseState = Readonly<{
   hasResult: boolean;
   hasFinalResult: boolean;
   hasLiveEvent: boolean;
+  hasOpenSheet: boolean;
   lastGap: number | null;
   lastGapStatus: CaseRow['gapStatus'];
 }>;
@@ -64,7 +68,7 @@ function resultExists(db: Database, kind?: TrackedGameResultRow['kind']) {
 
 /**
  * Every tracked case with its core case, the calendar mark of its type, whether it has a
- * result, a final one, and an event not dismissed, and the gap of its latest category entry,
+ * result, a final one, an event not dismissed and an event on an open sheet, and the gap of its latest category entry,
  * the latest by instant: entries of one instant come from one computation of the case, so
  * they hold the same gap.
  */
@@ -91,6 +95,7 @@ async function caseStates(db: Database): Promise<readonly CaseState[]> {
       hasResult: sql<boolean>`${resultExists(db)}`,
       hasFinalResult: sql<boolean>`${resultExists(db, 'final')}`,
       hasLiveEvent: sql<boolean>`${exists(liveEvent)}`,
+      hasOpenSheet: sql<boolean>`${openSheetExists(db, cases.id)}`,
       lastGap: lastChange.normalizedGap,
       lastGapStatus: lastChange.gapStatus,
     })
@@ -102,10 +107,11 @@ async function caseStates(db: Database): Promise<readonly CaseState[]> {
 
 /**
  * Whether the case waits for the forecast that the start of its measured game froze: a
- * case with a measured index is judged against it (SUI-09, SUI-22, CL-SUI-03).
+ * case with a measured game is judged against it, or reports it (SUI-09, SUI-22, CL-SUI-03,
+ * CL-SUI-22).
  */
 function isWaitingForForecast({ row, tracked }: CaseState): boolean {
-  return row.performanceIndex !== null && tracked.forecastState === null;
+  return row.measuredGameId !== null && tracked.forecastState === null;
 }
 
 /** The category the case has now: one while it is measured, from its gap and its forecast (SUI-22). */
@@ -145,9 +151,10 @@ function dueResult(state: CaseState): TrackedGameResultRow['kind'] | null {
 }
 
 /**
- * The tracked cases the step has work for (SUI-15, SUI-19 to SUI-21, CL-SUI-03, CL-SUI-04,
- * CL-SUI-09, CL-DET-15): those whose category or gap no longer matches the latest entry of
- * their history, and those due a result, but for a case with a measured index whose forecast
+ * The tracked cases the step has work for (SUI-15, SUI-19 to SUI-21, ALE-26, CL-SUI-03,
+ * CL-SUI-04, CL-SUI-09, CL-SUI-22, CL-DET-15): those whose category or gap no longer matches
+ * the latest entry of their history, those due a result, and those that left awaiting their
+ * game with an event on an open sheet, but for a case with a measured game whose forecast
  * is not frozen yet, left to a later run.
  */
 export async function dueCases(db: Database, params: EngineParams): Promise<readonly DueCase[]> {
@@ -157,12 +164,15 @@ export async function dueCases(db: Database, params: EngineParams): Promise<read
     const category = categoryOf(state, params);
     const hasCategoryChange = isCategoryChange(state, category);
     const result = dueResult(state);
-    if (isWaitingForForecast(state) || (!hasCategoryChange && result === null)) {
+    const hasSheetsToClose = state.hasOpenSheet && state.row.status !== 'awaiting_game';
+    const hasWork = hasCategoryChange || hasSheetsToClose || result !== null;
+    if (!hasWork || isWaitingForForecast(state)) {
       continue;
     }
     const { tracked, row, hasResult } = state;
     const isCalendarType = state.calendarDerivation !== null;
-    due.push({ tracked, row, isCalendarType, hasResult, category, hasCategoryChange, result });
+    const work = { category, hasCategoryChange, result, hasSheetsToClose };
+    due.push({ tracked, row, isCalendarType, hasResult, ...work });
   }
   return due;
 }
