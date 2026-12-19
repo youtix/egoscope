@@ -11,6 +11,7 @@ describe('the value labels of the journal', () => {
     expect(sets.map(([set]) => set)).toStrictEqual([
       'JournalLevel',
       'JournalEntryCategory',
+      'TaskRunResult',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -40,6 +41,16 @@ describe('the value labels of the journal', () => {
       valueLabel('JournalEntryCategory', 'user_action'),
       valueLabel('JournalLevel', 'warning'),
     ]).toStrictEqual(['Your action', 'Warning']);
+  });
+
+  it('[TRV-26] [CL-TRV-23] labels each result of a run as glossary section 4.1 does', () => {
+    expect(VALUE_LABELS.TaskRunResult.map(([value, label]) => `${value}: ${label}`)).toStrictEqual([
+      'succeeded: Succeeded',
+      'failed: Failed',
+      'interrupted: Interrupted',
+      'source_late: Source late',
+    ]);
+    expect(valueLabel('TaskRunResult', 'source_late')).toBe('Source late');
   });
 
   it('[TRV-26] names every scheduled task as glossary section 9.1 does', () => {

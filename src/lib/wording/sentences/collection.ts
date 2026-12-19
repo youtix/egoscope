@@ -42,5 +42,18 @@ export const collectionSentences = {
   feedCheckNotConfigured:
     'Feeds cannot be read on this installation: correct its configuration, then run the check again.',
 
+  // The collection and detection hub: the status line of each entry and its empty states
+  // (IHM-71, IHM-56, IHM-16)
+  hubSources: '{k} {k|source|sources} active, {down} down, {silent} silent.',
+  hubNoSource: 'No press source yet: add one on the sources screen.',
+  hubLastCollectionRun: 'Last run on {date}: {result}.',
+  hubLastCollectionRunRunning: 'Last run on {date}: still running.',
+  hubNoCollectionRun: 'No collection run yet: the first one starts at the next scheduled pass.',
+  hubQueue: '{k} {k|article|articles} waiting for classification, {failed} failed.',
+  hubNotRelevant: '{k} {k|article|articles} kept as not relevant.',
+  hubLastDetectionRun: 'Last run on {date}: {k} {k|event|events} created.',
+  hubNoDetectionRun: 'No detection run yet: the first one starts at the next scheduled pass.',
+  hubNotRead: 'The collection and detection status could not be read: try again in a moment.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

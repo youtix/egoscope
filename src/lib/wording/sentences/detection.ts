@@ -65,5 +65,12 @@ export const detectionSentences = {
   noBand: 'No band to show',
   noBandInPeriod:
     'No event was created in this period, so no band holds one: choose a longer period.',
+  // The model instructions screen, read only (DET-23, H-DET-03, CL-DET-08, IHM-71)
+  instructionsVersion: 'Instructions version',
+  instructionsText: 'Instructions given to the model',
+  instructionsFixed:
+    "These instructions cannot be changed in the app: they change only with the app's versions.",
+  instructionsNotRead: 'The model instructions could not be read: try again in a moment.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
