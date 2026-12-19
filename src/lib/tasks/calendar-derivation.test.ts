@@ -30,6 +30,7 @@ vi.mock(import('@/lib/calendar-events'), async (importOriginal) => {
 });
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const SECOND = 1000;
 const HOUR = 3_600_000;
 // Wednesday 2 December 2026, 01:00 UTC.
 const AT = toEpochMs(Date.UTC(2026, 11, 2, 1));
@@ -216,6 +217,19 @@ describe('the calendar derivation task', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   });
 
   describe('on demand', () => {
+    // A clock that moves one second on at each read, so that a pass whose task never ends its
+    // run, as it would if the handler answered `more` for a request that is done, spends its
+    // budget and the test fails on what the run recorded, instead of the pass never ending.
+    beforeEach(() => {
+      let at = AT;
+      return installFakeClock({
+        now: () => {
+          at += SECOND;
+          return toEpochMs(at);
+        },
+      });
+    });
+
     it('[TRV-33] [CL-TAX-19] processes the pending request in the run that requestRun starts after the response', async () => {
       await requestFull();
       const { requestRun, registry } = await load();
