@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, events, sensitivityProfiles, trackedCases } from '@/lib/db';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCase,
   insertBoxScores,
+  insertCalendarCase,
   insertCategoryChange,
   insertDetectedTrackedCase,
   insertEventType,
@@ -40,6 +42,8 @@ const HOUR_MS = 3_600_000;
 const REFERENCE = toEpochMs(Date.UTC(2026, 10, 8, 12));
 const CREATED = toEpochMs(Date.UTC(2026, 10, 8, 13));
 const PLAYER = leaguePlayerId('p01');
+// A reference instant after the season's last game, with no game to expect: 1 July 2027.
+const AFTER_SEASON = toEpochMs(Date.UTC(2027, 6, 1));
 const OTHER_PLAYER = leaguePlayerId('p02');
 const TRADE_REQUEST = 'trade-request';
 // Team 1's game of Tuesday 10 November 2026 in the US starts at 01:30 on the 11th in Paris.
@@ -72,12 +76,18 @@ async function openBlock(playerId: string = PLAYER): Promise<HTMLElement> {
   return render(await TrackingBlock({ playerId })).container;
 }
 
-/** The facts of a line in their order: each label and the text of its value. */
+/** The facts of a line in their order: each label, a glossary term's own button when it is one, and the text of its value. */
 function factsOf(line: HTMLElement): readonly (readonly [string | null, string | null])[] {
   const values = within(line).getAllByRole('definition');
   return within(line)
     .getAllByRole('term')
-    .map((term, index) => [term.textContent, values[index]?.textContent ?? null] as const);
+    .map(
+      (term, index) =>
+        [
+          within(term).queryByRole('button')?.textContent ?? term.textContent,
+          values[index]?.textContent ?? null,
+        ] as const,
+    );
 }
 
 /** The lines of the tracked cases, by the heading of each. */
@@ -235,20 +245,24 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(eventLink).toHaveAttribute('href', `/events/${String(awaiting.event?.id)}`);
   });
 
-  it('[SUI-08] [IHM-50] writes nothing of a forecast for a case with none stored that no longer awaits its game, and no category while it awaits it', async () => {
-    await trackedCaseOf(CREATED - HOUR_MS, {
+  it('[SUI-03] [SUI-08] [IHM-50] writes nothing of a forecast for a case with none stored that no longer awaits its game, no category while it awaits it, and no game to expect after the season', async () => {
+    const left = await trackedCaseOf(CREATED - HOUR_MS, {
       status: 'not_measurable',
       statusReason: 'no_game_within_window',
+      referenceInstantAt: new Date(AFTER_SEASON),
     });
     await trackedCaseOf(CREATED);
 
     const view = await openBlock();
 
-    const [awaiting, left] = caseLines(view);
-    expect(within(left ?? view).queryByRole('paragraph')).not.toBeInTheDocument();
-    expect(left?.textContent).not.toContain('Awaiting game');
-    expect(awaiting?.textContent).not.toContain('Category');
-    expect(awaiting?.textContent).not.toContain('None, the case left the measured status');
+    const [awaiting, leftLine] = caseLines(view);
+    expect(within(leftLine ?? view).queryByRole('paragraph')).not.toBeInTheDocument();
+    expect(factsOf(leftLine ?? view)).toStrictEqual([
+      ['Event', left.event?.description],
+      ['Expected game', 'No upcoming game in the calendar'],
+      ['Category', 'None, the case left the measured status'],
+    ]);
+    expect(awaiting?.textContent).not.toMatch(/Category|None, the case left the measured status/u);
   });
 
   it('[SEN-21] shows per type what his tracked cases say of his profile, its valid count and mean gap with its range in the view of tracked cases only, and no valid case for a type of which he has no profile yet', async () => {
@@ -260,6 +274,14 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       overrides: { eventTypeId: TRADE_REQUEST, createdAt: new Date(CREATED - HOUR_MS) },
     });
     await insertTrackedCase(db, { caseId: trade.id });
+    // A type of which he has a profile with no valid tracked case: its count, no mean gap.
+    const game = await teamOneGameOn(db, '2026-11-10');
+    await insertCalendarCase(db, {
+      playerId: PLAYER,
+      derivedGameId: game.gameId,
+      createdAt: toEpochMs(CREATED - 2 * HOUR_MS),
+    });
+    await insertProfile(db, { playerId: PLAYER, eventTypeId: BIRTHDAY, view: 'tracked_only' });
     await insertProfile(db, { playerId: PLAYER });
     await insertProfile(db, { playerId: PLAYER, view: 'tracked_only' });
     await db
@@ -284,20 +306,23 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const view = await openBlock();
 
-    const heading = screen.getByRole('heading', { name: 'Profiles from tracked cases only' });
-    expect(heading).toBeVisible();
+    expect(
+      screen.getByRole('heading', { level: 3, name: 'Profiles from tracked cases only' }),
+    ).toBeVisible();
     const types = within(view)
       .getAllByRole('listitem')
       .filter((item) => !item.hasAttribute('aria-labelledby'));
     expect(types.map((item) => within(item).getByRole('heading').textContent)).toStrictEqual([
       'Media storm',
       'Trade request',
+      "Player's birthday",
     ]);
     expect(types.map((item) => item.textContent)).toStrictEqual([
       expect.stringMatching(
         /^Media storm3 valid cases: 3 tracked.*Mean gap\+0\.25.*from \+0\.05 to \+0\.45/u,
       ),
       'Trade request0 valid cases',
+      "Player's birthday0 valid cases",
     ]);
   });
 
