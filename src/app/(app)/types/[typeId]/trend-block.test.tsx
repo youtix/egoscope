@@ -130,6 +130,7 @@ function typeOf(overrides: Partial<TypeDetail> = {}): TypeDetail {
     splitInto: [],
     transitions: [],
     occurrenceCount: 0,
+    illustrationSources: [],
     ...overrides,
   };
 }

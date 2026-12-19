@@ -20,7 +20,10 @@ export type DocumentationDifficulty = NonNullable<EventTypeRow['documentationDif
 /** The one doubtful-case criterion that a type may switch off (ADR 0016, CL-TAX-17). */
 export type SwitchedOffCriterion = NonNullable<EventTypeRow['switchedOffCriterion']>;
 
-/** The coverage threshold of a media storm: distinct outlets within a window of days (CL-TAX-14). */
+/**
+ * The coverage threshold of a media storm: distinct outlets within a window of days
+ * (CL-TAX-14).
+ */
 export type CoverageThreshold = Readonly<{ outlets: number; days: number }>;
 
 /**
@@ -58,6 +61,14 @@ export type ProposalFieldErrors = Readonly<{
   switchedOffCriterion?: 'not_offered';
 }>;
 
+/** The bounds of the coverage threshold: whole numbers of outlets and of days (CL-TAX-14). */
+export type CoverageThresholdBounds = Readonly<{
+  minOutlets: number;
+  maxOutlets: number;
+  minDays: number;
+  maxDays: number;
+}>;
+
 /** A proposal that cannot be saved as it stands. */
 export type InvalidProposalFields = Readonly<{
   kind: 'invalid_fields';
@@ -88,7 +99,21 @@ const MAX_COVERAGE_DAYS = 7;
 // The next-line character, which `trim()` leaves but the database check of a name counts as white space.
 const NEXT_LINE = '\u{85}';
 
-/** Whether `text` holds nothing but white space of any kind, as the database check of a name reads it. */
+/**
+ * The bounds of the coverage threshold, 2 to 10 outlets within 1 to 7 days, which a sheet
+ * checks and a screen writes in its error (CL-TAX-14).
+ */
+export const coverageThresholdBounds: CoverageThresholdBounds = {
+  minOutlets: MIN_COVERAGE_OUTLETS,
+  maxOutlets: MAX_COVERAGE_OUTLETS,
+  minDays: MIN_COVERAGE_DAYS,
+  maxDays: MAX_COVERAGE_DAYS,
+};
+
+/**
+ * Whether `text` holds nothing but white space of any kind, as the database check of a name
+ * reads it.
+ */
 function isBlank(text: string): boolean {
   return text.replaceAll(NEXT_LINE, '').trim() === '';
 }
@@ -104,13 +129,14 @@ function isValidThreshold(threshold: CoverageThreshold | undefined): boolean {
     return true;
   }
   const { outlets, days } = threshold;
+  const { minOutlets, maxOutlets, minDays, maxDays } = coverageThresholdBounds;
   return (
     Number.isSafeInteger(outlets) &&
-    outlets >= MIN_COVERAGE_OUTLETS &&
-    outlets <= MAX_COVERAGE_OUTLETS &&
+    outlets >= minOutlets &&
+    outlets <= maxOutlets &&
     Number.isSafeInteger(days) &&
-    days >= MIN_COVERAGE_DAYS &&
-    days <= MAX_COVERAGE_DAYS
+    days >= minDays &&
+    days <= maxDays
   );
 }
 
@@ -130,7 +156,10 @@ async function isNotOffered(
   );
 }
 
-/** What is wrong with `sheet`, field by field, if anything: a modification checks it too (TAX-21). */
+/**
+ * What is wrong with `sheet`, field by field, if anything: a modification checks it too
+ * (TAX-21).
+ */
 export async function fieldErrors(
   tx: Transaction,
   sheet: ProposalSheet,
@@ -260,9 +289,11 @@ export async function createProposal(
  * TAX-20, CL-IHM-18, CL-TAX-20): no version of the sheet is created before its
  * validation, and the identifier, the origin, the creation date and the calendar mark
  * never change; a calendar-derived type stays known in advance. Journals the save.
- * Refused field by field as `createProposal` is, except that a name without a letter or
- * a digit is fine, the identifier being given; refused when the type is not proposed or
- * is gone, and when its version moved on, with the type as it now stands.
+ * Refused, in this order, when the type is gone, when it is not proposed, when its version
+ * moved on, with the type as it now stands, a stale save skipping every judgment of the
+ * content so that the owner never fixes a sheet they no longer see (CL-IHM-18), and field by
+ * field as `createProposal` is, except that a name without a letter or a digit is fine, the
+ * identifier being given.
  */
 export async function editProposal(
   tx: Transaction,
@@ -276,14 +307,19 @@ export async function editProposal(
   if (before.status !== 'proposed') {
     return err({ kind: 'not_proposed', status: before.status });
   }
-  const fields = await fieldErrors(tx, edit.sheet, before.switchedOffCriterion);
+  const isStale = before.rowVersion !== edit.expectedVersion;
+  const fields = isStale
+    ? undefined
+    : await fieldErrors(tx, edit.sheet, before.switchedOffCriterion);
   if (fields !== undefined) {
     return err({ kind: 'invalid_fields', fields });
   }
+  // A stale save binds none of the owner's input: its values were never judged, and the
+  // versioned save refuses it with the row as it stands.
   const saved = await updateVersioned(tx, eventTypes, {
     where: eq(eventTypes.id, typeId),
     expectedVersion: edit.expectedVersion,
-    set: sheetColumns(edit.sheet, before.calendarDerivation !== null),
+    set: isStale ? {} : sheetColumns(edit.sheet, before.calendarDerivation !== null),
   });
   if (!saved.ok) {
     return err(saved.error);

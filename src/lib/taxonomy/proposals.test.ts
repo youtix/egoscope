@@ -60,6 +60,9 @@ async function propose(db: Database, name: string, origin: ProposalOrigin = 'exp
   return db.transaction(async (tx) => createProposal(tx, origin, { name }));
 }
 
+/** A sheet change whose coverage threshold asks for `outlets` outlets within one day. */
+const holds = (outlets: number) => ({ coverageThreshold: { outlets, days: 1 } });
+
 /** The identifiers that two proposals of `name` get, and whether a refusal blames the name. */
 async function twoProposals(db: Database, name: string) {
   const results = [await propose(db, name), await propose(db, name, 'detection')];
@@ -268,6 +271,7 @@ describe('the proposals of event types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
           error: { kind: 'invalid_fields', fields: { name: 'required' } },
         });
         expect(await db.select().from(eventTypes)).toStrictEqual([]);
+        expect(await db.select().from(journalEntries)).toStrictEqual([]);
       },
     );
 
@@ -515,17 +519,18 @@ describe('the proposals of event types', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     it('[CL-IHM-18] [TAX-20] refuses a save made from an older version, and shows the proposal as it now stands', async () => {
       const created = await create({ name: 'Contract dispute' });
       await edit(created.id, { name: 'Holdout' });
+      const current = await typeOf(created.id);
 
-      const stale = await edit(created.id, { name: 'Walkout' });
-
-      expect(stale).toMatchObject({
-        ok: false,
-        error: {
-          kind: 'changed_elsewhere',
-          current: { id: 'contract-dispute', name: 'Holdout', rowVersion: FIRST_VERSION + 1 },
-        },
-      });
-      expect(await typeOf(created.id)).toMatchObject({ name: 'Holdout' });
+      // A new name, a blank one, the name as stored, and thresholds that no column can hold.
+      for (const change of [{ name: 'Walkout' }, { name: '' }, {}, holds(2.5), holds(40_000)]) {
+        expect(await edit(created.id, { name: 'Holdout', ...change })).toStrictEqual({
+          ok: false,
+          error: { kind: 'changed_elsewhere', current },
+        });
+      }
+      expect(current).toMatchObject({ name: 'Holdout', rowVersion: FIRST_VERSION + 1 });
+      expect(await typeOf(created.id)).toStrictEqual(current);
+      expect(await journaled(created.id)).toHaveLength(2);
     });
 
     it('[CL-IHM-19] [TAX-20] refuses an edit of a type that no longer exists', async () => {
