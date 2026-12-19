@@ -47,8 +47,20 @@ export {
 export type { MergeRefusal } from './message-references';
 // calendar-drop.ts holds onCalendarEventDropped of the slot above, apart for the size of its test.
 export { onCalendarEventDropped } from './calendar-drop';
-// queries.ts: linkStatus, botUsername, webhookStatus, messages, failedCount
+// queries.ts: linkStatus, botUsername, messages, failedCount
 export { botUsername, failedCount, linkStatus, messages } from './queries';
 export type { BotCall, BotUnavailable, LinkStatus, MessageFilter, MessageView } from './queries';
+// webhook.ts: registerWebhook, webhookStatus
+export { registerWebhook, webhookStatus } from './webhook';
+export type {
+  DeliveryError,
+  InboundMode,
+  LastDeliveryError,
+  PollingCause,
+  WebhookRegistration,
+  WebhookStatus,
+  WebhookUnavailable,
+  WebhookVariable,
+} from './webhook';
 // erase.ts: eraseEventData, erasePlayerData
 // templates.ts and reminders.ts are internal to the module: nothing of them is exported here.

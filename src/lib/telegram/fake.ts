@@ -57,8 +57,13 @@ export type FakeTelegram = Telegram &
      * null.
      */
     refuseWebhooks: (description: string | null) => void;
-    /** Telegram failed to deliver an update to the webhook, which `getWebhookInfo` then reports. */
-    failWebhookDelivery: (message: string) => void;
+    /**
+     * Telegram failed to deliver an update to the webhook, saying `message`, which
+     * `getWebhookInfo` then reports; `update`, a body that `deliver` gave while the webhook is
+     * registered, stays pending, as Telegram keeps an update it could not deliver, until a
+     * registration drops it or polling reads it once the webhook is deleted (TEL-31).
+     */
+    failWebhookDelivery: (message: string, update?: UpdateBody) => void;
   }>;
 
 type Registration = Readonly<{ url: string; secretToken: string }>;
@@ -194,8 +199,12 @@ class Fake implements FakeTelegram {
     this.#refusal = description;
   };
 
-  readonly failWebhookDelivery = (message: string): void => {
+  readonly failWebhookDelivery = (message: string, update?: UpdateBody): void => {
     this.#lastError = { at: now(), message };
+    const parsed = parseUpdate(update);
+    if (parsed.ok && this.#registration !== null) {
+      this.#pending.push(parsed.update);
+    }
   };
 
   /** Answers `answer()`, unless the call may no longer run or a script makes it fail. */
