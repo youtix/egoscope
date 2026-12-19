@@ -29,15 +29,18 @@ import type { StatusState } from './status-fields';
 import type { cancelRequestToDo as CancelRequestToDo } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
 
-const { requireSession, refresh, cancelRequestToDo } = vi.hoisted(() => ({
+const { requireSession, refresh, cancelRequestToDo, realCancellation } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
   cancelRequestToDo: vi.fn<typeof CancelRequestToDo>(),
+  // The real cancellation, which a test runs before it makes the step fail.
+  realCancellation: { run: undefined as typeof CancelRequestToDo | undefined },
 }));
 // The real cancellation, watched, so that a test sees whether the withdrawal called it.
 vi.mock(import('@/lib/backtests'), async (importOriginal) => {
   const actual = await importOriginal();
   cancelRequestToDo.mockImplementation(actual.cancelRequestToDo);
+  realCancellation.run = actual.cancelRequestToDo;
   return { ...actual, cancelRequestToDo };
 });
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
@@ -235,6 +238,58 @@ describe('the status actions of the player page', { timeout: DATABASE_TEST_TIMEO
       { ok: false, error: 'player_withdrawn' },
     );
   });
+
+  it('[CA-JOU-12] [CA-BKT-09] [JOU-19] rolls the whole withdrawal back when the cancellation of his request fails after it ran: he stays active at his version, with no status change, and his request stays to do', async () => {
+    const db = await servedDatabase();
+    const player = await insertPlayer(db);
+    const request = await requestToDo(db, player.id);
+    const failure = new Error('The cancellation failed after its writes.');
+    cancelRequestToDo.mockImplementationOnce(async (tx, playerId, reason) => {
+      await realCancellation.run?.(tx, playerId, reason);
+      throw failure;
+    });
+
+    await expect(
+      withdrawPlayerAction(player.id, shown(player.rowVersion), formWith('end_of_career')),
+    ).rejects.toBe(failure);
+
+    expect(cancelRequestToDo).toHaveBeenCalledOnce();
+    expect(refresh).not.toHaveBeenCalled();
+    await expect(
+      Promise.all([
+        storedPlayer(db, player.id),
+        statusChanges(db, player.id),
+        storedRequest(db, request.id),
+      ]),
+    ).resolves.toStrictEqual([
+      { status: 'active', version: player.rowVersion },
+      [],
+      { status: 'to_do', canceledAt: null, reason: null },
+    ]);
+  });
+
+  it.each([
+    { verb: 'pauses', status: 'active', action: pausePlayerAction, after: 'paused' },
+    { verb: 'reactivates', status: 'paused', action: reactivatePlayerAction, after: 'active' },
+  ] as const)(
+    '[JOU-17] [BKT-14] $verb a player and leaves his request to do as it is',
+    async ({ status, action, after }) => {
+      const db = await servedDatabase();
+      const player = await insertUnmappedPlayer(db, { displayName: 'Orrin Thistlewood', status });
+      const request = await requestToDo(db, player.id);
+
+      const state = await action(player.id, shown(player.rowVersion), formWith(NO_REASON));
+
+      expect(state).toMatchObject({ status: 'succeeded' });
+      await expect(storedPlayer(db, player.id)).resolves.toMatchObject({ status: after });
+      expect(cancelRequestToDo).not.toHaveBeenCalled();
+      await expect(storedRequest(db, request.id)).resolves.toStrictEqual({
+        status: 'to_do',
+        canceledAt: null,
+        reason: null,
+      });
+    },
+  );
 
   it('[JOU-15] [BKT-14] refuses to withdraw a withdrawn player and cancels nothing: his request to do stays', async () => {
     const db = await servedDatabase();

@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -23,7 +24,15 @@ import { definition } from '@/lib/wording';
 
 import { IdentityBlock } from './identity-block';
 
+import type { StatusState } from './status-fields';
 import type { Database, getDb } from '@/lib/db';
+
+/** A status action of the page, bound to the player's identifier by the block. */
+type StatusAction = (
+  playerId: string,
+  previous: StatusState,
+  formData: FormData,
+) => Promise<StatusState>;
 
 // The database that `getDb()` gives the block: each test serves one of its own.
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
@@ -32,6 +41,16 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
 }));
+
+// The three status actions, watched: each answers the state the form started from, changing
+// nothing, so that a test sees which action a dialog of the block calls (their test runs them).
+const statusActions = vi.hoisted(() => ({
+  pausePlayerAction: vi.fn<StatusAction>(),
+  withdrawPlayerAction: vi.fn<StatusAction>(),
+  reactivatePlayerAction: vi.fn<StatusAction>(),
+}));
+
+vi.mock(import('./identity-block-actions'), () => statusActions);
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -274,6 +293,69 @@ describe('IdentityBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
       const audit = await axe.run(container, WCAG_22_AA);
       expect(audit.violations).toStrictEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      status: 'active',
+      trigger: 'Pause',
+      confirm: 'Confirm the pause',
+      called: 'pausePlayerAction',
+    },
+    {
+      status: 'active',
+      trigger: 'Withdraw',
+      confirm: 'Confirm the withdrawal',
+      called: 'withdrawPlayerAction',
+    },
+    {
+      status: 'paused',
+      trigger: 'Withdraw',
+      confirm: 'Confirm the withdrawal',
+      called: 'withdrawPlayerAction',
+    },
+    {
+      status: 'paused',
+      trigger: 'Reactivate',
+      confirm: 'Confirm the reactivation',
+      called: 'reactivatePlayerAction',
+    },
+    {
+      status: 'withdrawn',
+      trigger: 'Reactivate',
+      confirm: 'Confirm the reactivation',
+      called: 'reactivatePlayerAction',
+    },
+  ] as const)(
+    '[JOU-27] sends the change of a player whose status is $status, "$trigger", to its own action, with his identifier and the version shown',
+    async ({ status, trigger, confirm, called }) => {
+      const db = await servedDatabase();
+      const player = await insertPlayer(db, { overrides: { status } });
+      for (const action of Object.values(statusActions)) {
+        action.mockReset();
+        action.mockResolvedValue({ status: 'idle', version: player.rowVersion });
+      }
+      render(await IdentityBlock({ playerId: player.id }));
+      const user = userEvent.setup();
+
+      await user.click(screen.getByRole('button', { name: trigger }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: confirm }));
+
+      await waitFor(() => {
+        expect(statusActions[called]).toHaveBeenCalledOnce();
+      });
+      expect(statusActions[called]).toHaveBeenCalledWith(
+        player.id,
+        { status: 'idle', version: player.rowVersion },
+        expect.any(FormData),
+      );
+      expect(
+        Object.entries(statusActions)
+          .filter(([, action]) => action.mock.calls.length > 0)
+          .map(([name]) => name),
+      ).toStrictEqual([called]);
     },
   );
 

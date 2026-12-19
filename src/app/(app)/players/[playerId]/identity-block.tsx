@@ -9,17 +9,10 @@ import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { get as getPlayer, history } from '@/lib/players';
 import { formatDayAndMonth, formatInstant, toEpochMs } from '@/lib/time';
-import {
-  Badge,
-  Card,
-  DefinitionList,
-  GlossaryTerm,
-  LinkButton,
-  Notice,
-  StatusPill,
-} from '@/lib/ui';
+import { Badge, Card, DefinitionList, GlossaryTerm, LinkButton, Notice } from '@/lib/ui';
 import { label, sentence, valueLabel } from '@/lib/wording';
 
+import { CurrentStatus } from './current-status';
 import {
   pausePlayerAction,
   reactivatePlayerAction,
@@ -66,13 +59,17 @@ type IdentityFacts = Readonly<{
 
 /**
  * The start of each game that `entries` name, by game: those that verified an entered
- * change, whose date its mark writes (CL-JOU-03). One query, whatever their number.
+ * change, whose date its mark writes (CL-JOU-03). One query, whatever their number, and
+ * none when no change names a game.
  */
 async function gameStartsOf(
   db: Database,
   entries: readonly TeamHistoryEntry[],
 ): Promise<ReadonlyMap<number, EpochMs>> {
   const gameIds = entries.map((entry) => entry.gameId).filter((gameId) => gameId !== null);
+  if (gameIds.length === 0) {
+    return new Map();
+  }
   const rows = await db
     .select({ id: games.id, start: games.scheduledStartAt })
     .from(games)
@@ -149,7 +146,7 @@ function Identity({
       items={[
         {
           term: sentence('players.status'),
-          details: <StatusPill label={label('PlayerStatus', player.status)} />,
+          details: <CurrentStatus label={label('PlayerStatus', player.status)} />,
         },
         { term: sentence('players.currentTeam'), details: context.teamText(player.currentTeamId) },
         {
