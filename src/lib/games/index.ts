@@ -87,6 +87,10 @@ export { refreshIndicators } from './indicators';
 export type { RefreshedIndicators } from './indicators';
 
 // fetch-queue.ts: processFetchQueue, enqueue, requestRefetch, nextDueAt, fetchProgress
+export { enqueue, nextDueAt, processFetchQueue } from './fetch-queue';
+export type { FetchNeed, FetchPriority, FetchQueueRun, FetchScope } from './fetch-queue';
+//   fetch-lease.ts, split from fetch-queue.ts: the context of a run
+export type { FetchQueueContext } from './fetch-lease';
 
 // daily-update.ts: planDailyUpdate, publicationProbe, dailyUpdateState, lastUpdateAt
 
