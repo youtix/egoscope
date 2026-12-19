@@ -64,6 +64,7 @@ const NOV_5 = new Date(Date.UTC(2026, 10, 5, 9));
 // The validation of the public feud, after the request to do.
 const NOV_10 = new Date(Date.UTC(2026, 10, 10, 9));
 const FEUD = 'public-feud';
+const INJURY = 'injury-return';
 const IDLE: BlockActionState = { status: 'idle' };
 const OPEN_SESSION = {
   ok: true,
@@ -460,9 +461,19 @@ describe('updateRequest', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(requireSession).toHaveBeenCalledExactlyOnceWith(`/players/${player.id}`);
   });
 
-  it('[CL-IHM-18] shows a request changed meanwhile as it now stands, with its version', async () => {
+  it('[CL-IHM-18] shows a request changed meanwhile as it now stands, with its version and its requested types only', async () => {
     const db = await servedDatabase();
     const { player, open, version } = await updatable(db);
+    // A type that a reduction took out of the prompt stays planned, not requested (CL-BKT-07).
+    await insertEventType(db, { id: INJURY, name: 'Return from injury' });
+    await db.insert(backtestRequestTypes).values({
+      backtestRequestId: open.id,
+      eventTypeId: INJURY,
+      sheetVersionNumber: 1,
+      periodStartOn: '2026-11-03',
+      periodEndOn: '2026-11-05',
+      isRequested: false,
+    });
 
     await expect(
       updateRequest({ playerId: player.id, requestId: open.id, expectedVersion: version + 1 }),
@@ -479,7 +490,7 @@ describe('updateRequest', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ],
       },
     });
-    await expect(typesOf(db, open.id)).resolves.toStrictEqual([MEDIA_STORM]);
+    await expect(typesOf(db, open.id)).resolves.toStrictEqual([INJURY, MEDIA_STORM]);
   });
 
   it('[BKT-13] [BKT-15] says that a request canceled meanwhile is no longer to do, even at a stale version', async () => {
