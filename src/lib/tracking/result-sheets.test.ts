@@ -69,21 +69,21 @@ describe(
       await insertLeagueSeason(db, SEASON);
       const { id: playerId } = await insertPlayer(db, { source: 'p01' });
       await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
-      const [game] = await db
+      const played = await db
         .select({ id: games.id })
         .from(boxScores)
         .innerJoin(games, eq(games.id, boxScores.gameId))
         .where(eq(boxScores.playerId, playerId))
-        .orderBy(asc(games.scheduledStartAt))
-        .limit(1);
-      const overrides = { ...MEASURED, measuredGameId: required(game).id };
-      const measuredCase = async () => {
+        .orderBy(asc(games.scheduledStartAt));
+      // A case of the player measured at his game of rank `rank`.
+      const measuredCase = async (rank: number) => {
+        const overrides = { ...MEASURED, measuredGameId: required(played[rank]).id };
         const { id } = await insertAwaitingCase(db, { playerId, overrides });
         return id;
       };
       // Another measured case of the player, whose sheet the closure leaves open.
-      const other = await measuredCase();
-      const caseId = await measuredCase();
+      const other = await measuredCase(0);
+      const caseId = await measuredCase(1);
       const live = await insertDetectedEvent(db, { playerId, overrides: { caseId } });
       const dismissed = await insertDetectedEvent(db, {
         playerId,
