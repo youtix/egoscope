@@ -107,7 +107,7 @@ export const taxonomySentences = {
   sheetCriterionNotOffered:
     'Co-occurring cases are not counted as doubtful at the moment, so they cannot be switched off: choose another criterion or none.',
   sheetChoiceUnknown: 'Choose one of the values in the list.',
-  checklistPointUnconfirmed: 'Confirm this point before you go on: {point}',
+  unconfirmedPoint: 'Confirm this point before you go on: {point}',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

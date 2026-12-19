@@ -137,7 +137,7 @@ export function sheetRefusalErrors(
       (point) =>
         [
           checklistFieldName(point, options.prefix),
-          sentence('taxonomy.checklistPointUnconfirmed', { point: checklistPointSentence(point) }),
+          sentence('taxonomy.unconfirmedPoint', { point: checklistPointSentence(point) }),
         ] as const,
     ),
   ]);

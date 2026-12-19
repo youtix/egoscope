@@ -122,7 +122,14 @@ function valuesByLabel(scope: HTMLElement): Readonly<Record<string, string | boo
       if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)) {
         return control instanceof HTMLSelectElement ? [[label, control.value]] : [];
       }
-      return [[label, control.type === 'checkbox' ? control.checked : control.value]];
+      return [
+        [
+          label,
+          control instanceof HTMLInputElement && control.type === 'checkbox'
+            ? control.checked
+            : control.value,
+        ],
+      ];
     }),
   );
 }
