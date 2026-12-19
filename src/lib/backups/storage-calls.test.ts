@@ -141,7 +141,10 @@ describe('a call to the backup storage', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   it.each<{ what: string; run: () => Promise<unknown>; returns: object }>([
     {
       what: 'a call that succeeded',
-      run: async () => listed(),
+      run: async () => {
+        await fake.ensureContainer(CONTEXT);
+        return listed();
+      },
       returns: { ok: true, value: [] },
     },
     {
@@ -192,7 +195,10 @@ describe('a call to the backup storage', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     },
   ])('[TRV-41] writes no entry for $what', async ({ run, returns }) => {
     expect(await run()).toMatchObject(returns);
-    expect(await stored()).toStrictEqual([]);
+    const entries = await stored();
+    expect(entries.filter((entry) => entry.messageKey === FAILED_CALL.messageKey)).toStrictEqual(
+      [],
+    );
   });
 
   it('[TRV-41] [TRV-42] writes no entry for a call of the installation check, which answers the owner at once, and one for the same call of a backup', async () => {

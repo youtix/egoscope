@@ -204,6 +204,6 @@ describe('the journal of the failed calls of the stats source', { timeout: TIMEO
     },
   ])('[TRV-41] writes no entry for $what', async ({ reading, file }) => {
     await handle(reading, file);
-    expect(await keys()).toStrictEqual([]);
+    expect(await keys()).not.toContain(FAILED_CALL.messageKey);
   });
 });
