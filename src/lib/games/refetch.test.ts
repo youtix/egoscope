@@ -9,6 +9,7 @@ import {
   statCorrections,
   taskRuns,
 } from '@/lib/db';
+import { periodUse } from '@/lib/quotas';
 import { err, ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
@@ -40,6 +41,9 @@ const P01 = leaguePlayerId('p01');
 const P08 = leaguePlayerId('p08');
 // An identifier that no stored game has.
 const GONE_GAME = 999_999;
+const HOUR = 60 * MINUTE;
+// A season refetch reads the games file, then the box scores with the directory: three files.
+const SEASON_REFETCH_REQUESTS = 3;
 /** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
 async function accepted() {
   await Promise.resolve();
@@ -80,6 +84,17 @@ function recorded(fake: StatsSource, calls: Call[]): StatsSource {
       return fake.getSeasonBoxScores(ctx, request);
     },
   };
+}
+
+/** Records every statement sent through `db`. */
+function recordStatements(db: Database, statements: string[]): void {
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string) => {
+        statements.push(query);
+      },
+    },
+  });
 }
 
 /** The refetch, the history requests and the fetch queue of a server configured by `variables`. */
@@ -157,6 +172,53 @@ describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       })
       .from(fetchQueueItems)
       .orderBy(asc(fetchQueueItems.id));
+  /** The requests that the quota of the source counted today. */
+  const requestsUsed = async () => {
+    const use = await periodUse(db, 'statsSource');
+    const requests = use.find(({ key }) => key === 'quotas.statsSource.requestsPerDay');
+    return requests?.used ?? expect.unreachable('the source counts its requests');
+  };
+  it('[STA-44] [STA-36] gives the earliest next attempt of its units, a unit that waits keeping its own, and refetches a history of three seasons in as many statements as one of two', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p01' });
+    await insertPlayer(db, { source: 'p08' });
+    const waitsUntil = clock.now() + HOUR;
+    // The games of 2024-25, refetched already, wait an hour after a setback.
+    await loaded.queue.enqueue(db, {
+      kind: 'season_games',
+      season: '2024-25',
+      isManualRefetch: true,
+      priority: 5,
+    });
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(waitsUntil) })
+      .where(eq(fetchQueueItems.season, '2024-25'));
+
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'season', season: '2024-25', priority: 5 }),
+    ).resolves.toStrictEqual(ok(clock.now()));
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(waitsUntil) })
+      .where(eq(fetchQueueItems.season, '2024-25'));
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'season', season: '2024-25', priority: 3 }),
+    ).resolves.toStrictEqual(ok(waitsUntil));
+    const statements: string[] = [];
+    recordStatements(db, statements);
+    await loaded.refetch.requestRefetch(db, { kind: 'history', playerId: P08, priority: 5 });
+    const forTwoSeasons = statements.length;
+    statements.length = 0;
+    await loaded.refetch.requestRefetch(db, { kind: 'history', playerId: P01, priority: 5 });
+    expect(statements).toHaveLength(forTwoSeasons);
+    await expect(units()).resolves.toStrictEqual([
+      ...refetched('2024-25').map((unit) => ({ ...unit, priority: 3 })),
+      ...refetched('2026-27'),
+      ...refetched('2025-26'),
+    ]);
+  });
+
   it('[STA-44] queues a manual refetch of one game’s box scores at the level of its need, and refuses a game that is gone', async () => {
     await install();
     const [game] = await db
@@ -202,15 +264,20 @@ describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       counts: { assists: assists + 1 },
     });
     calls.length = 0;
+    const requestsBefore = await requestsUsed();
 
     await expect(
       loaded.refetch.requestRefetch(db, { kind: 'season', season: '2024-25', priority: 5 }),
     ).resolves.toStrictEqual(ok(clock.now()));
     await expect(units()).resolves.toStrictEqual(refetched('2024-25'));
     await expect(run()).resolves.toStrictEqual(ok({ processed: 2, drained: true }));
-    expect(calls).toStrictEqual([
-      { operation: 'games', season: '2024-25', knownVersion: null },
-      { operation: 'box_scores', season: '2024-25', knownVersion: null },
+    // The refetch consumes quota, as any read does (STA-44): three file requests.
+    expect([calls, await requestsUsed()]).toStrictEqual([
+      [
+        { operation: 'games', season: '2024-25', knownVersion: null },
+        { operation: 'box_scores', season: '2024-25', knownVersion: null },
+      ],
+      requestsBefore + SEASON_REFETCH_REQUESTS,
     ]);
     await expect(
       db

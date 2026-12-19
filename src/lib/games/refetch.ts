@@ -7,13 +7,12 @@ import { eq } from 'drizzle-orm';
 
 import { games } from '@/lib/db';
 import { err, ok } from '@/lib/result';
-import { toEpochMs } from '@/lib/time';
 
-import { enqueue } from './fetch-queue';
+import { enqueue, enqueueAll } from './fetch-queue';
 import { firstCoveredSeason } from './first-covered-season';
 import { careerSeasons } from './history';
 
-import type { FetchPriority } from './fetch-queue';
+import type { FetchNeed, FetchPriority } from './fetch-queue';
 import type { SourceNotConfigured } from './history';
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
@@ -33,26 +32,14 @@ export type RefetchNeed = RefetchScope & Readonly<{ priority: FetchPriority }>;
 /** Why a refetch is refused: the game is gone, or the source is not configured. */
 export type RefetchRefusal = SourceNotConfigured | Readonly<{ kind: 'game_not_found' }>;
 
-/** Queues a manual refetch of a whole season: its games, then its box scores with its directory (STA-44). */
-async function refetchSeason(
-  db: Database | Transaction,
-  season: Season,
-  priority: FetchPriority,
-): Promise<EpochMs> {
-  const gamesAt = await enqueue(db, {
-    kind: 'season_games',
+/** The needs of a manual refetch of a whole season: its games, then its box scores with its directory (STA-44). */
+const seasonNeeds = (season: Season, priority: FetchPriority): readonly FetchNeed[] =>
+  (['season_games', 'season_box_scores'] as const).map((kind) => ({
+    kind,
     season,
     isManualRefetch: true,
     priority,
-  });
-  const linesAt = await enqueue(db, {
-    kind: 'season_box_scores',
-    season,
-    isManualRefetch: true,
-    priority,
-  });
-  return toEpochMs(Math.min(gamesAt, linesAt));
-}
+  }));
 
 /** Queues a manual refetch of one game's box scores (STA-44), or refuses a game that is gone. */
 async function refetchGame(
@@ -84,12 +71,13 @@ async function refetchHistory(
   if (!first.ok) {
     return first;
   }
-  const attempts: EpochMs[] = [];
   const career = await careerSeasons(db, { playerId, firstCovered: first.value });
-  for (const { season } of career) {
-    attempts.push(await refetchSeason(db, season, priority));
-  }
-  return ok(attempts.length === 0 ? null : toEpochMs(Math.min(...attempts)));
+  return ok(
+    await enqueueAll(
+      db,
+      career.flatMap(({ season }) => seasonNeeds(season, priority)),
+    ),
+  );
 }
 
 /**
@@ -108,7 +96,7 @@ export async function requestRefetch(
       return refetchGame(db, need);
     }
     case 'season': {
-      return ok(await refetchSeason(db, need.season, need.priority));
+      return ok(await enqueueAll(db, seasonNeeds(need.season, need.priority)));
     }
     case 'history': {
       return refetchHistory(db, need);

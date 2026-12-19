@@ -1,7 +1,7 @@
 import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, fetchQueueItems, taskRuns } from '@/lib/db';
+import { createTestDatabase, fetchQueueItems, statsSourceVersions, taskRuns } from '@/lib/db';
 import { setParam } from '@/lib/params';
 import { withQuota } from '@/lib/quotas';
 import { ok } from '@/lib/result';
@@ -26,6 +26,8 @@ const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 26));
 // Of the 25 requests a day, levels 3 to 5 may use 22.5 (STA-39), so 22 leave only the reserve.
 const REQUESTS_PER_DAY = 25;
 const USED_BEFORE_THE_RESERVE = 22;
+// 20 requests used today leave 2.5 of the 22.5: two files today.
+const USED_TODAY = 20;
 // The run of the statistics fetch that reads the queue, started when it was due.
 const RUNNING = {
   trigger: 'scheduled',
@@ -176,6 +178,45 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(loaded.progress.fetchProgress(db)).resolves.toStrictEqual(progress(0, 3, null));
   });
 
+  /** Makes `times` calls of one request each under the quota of the source, as levels 3 to 5 do. */
+  const useRequests = async (times: number) => {
+    const call = { deadline: toEpochMs(NOW + DAY), signal: new AbortController().signal };
+    for (let used = 0; used < times; used += 1) {
+      await withQuota(
+        db,
+        { service: 'statsSource', estimate: { requests: 1 }, priority: false },
+        async () => fake.getSeasonGames(call, { season: '2025-26', knownVersion: null }),
+      );
+    }
+  };
+
+  it('[STA-41] [CL-STA-15] [CL-TRV-12] gives today only what its use leaves of the quota, and the rest of the units to the next days', async () => {
+    await enter('quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
+    await useRequests(USED_TODAY);
+    await loaded.history.requestInstallationRead(db);
+
+    // Six units: two today, the four others on the next UTC day.
+    await expect(loaded.progress.fetchProgress(db)).resolves.toStrictEqual(
+      progress(0, 3, NEXT_UTC_DAY + DAY),
+    );
+  });
+
+  it('[STA-41] [CL-STA-29] [CL-STA-30] counts a finished installation read without the current season that the source may not publish yet', async () => {
+    await db.insert(statsSourceVersions).values(
+      ['2024-25', '2025-26'].flatMap((season) =>
+        (['season_games', 'season_players'] as const).map((resource) => ({
+          statsSource: 'sportsdataverse_espn' as const,
+          resource,
+          season,
+          version: 'v1',
+          fetchedAt: new Date(NOW),
+        })),
+      ),
+    );
+
+    await expect(loaded.progress.fetchProgress(db)).resolves.toStrictEqual(progress(2, 2, null));
+  });
+
   it('[STA-41] reports a player’s history as his seasons read of the seasons where the directory lists him', async () => {
     await install();
     await insertPlayer(db, { source: 'p08' });
@@ -209,14 +250,7 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertPlayer(db, { source: 'p08' });
     await loaded.history.requestHistory(db, { playerId: P01, pendingCaseDays: [] });
     await enter('quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
-    const call = { deadline: toEpochMs(NOW + DAY), signal: new AbortController().signal };
-    for (let used = 0; used < USED_BEFORE_THE_RESERVE; used += 1) {
-      await withQuota(
-        db,
-        { service: 'statsSource', estimate: { requests: 1 }, priority: false },
-        async () => fake.getSeasonGames(call, { season: '2025-26', knownVersion: null }),
-      );
-    }
+    await useRequests(USED_BEFORE_THE_RESERVE);
     calls.length = 0;
 
     // The new career: its seasons are the units of p01's, one per scope (STA-42).
@@ -245,10 +279,13 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).resolves.toStrictEqual(
       ['2026-27', '2025-26', '2024-25'].map((season) => ({ season, waitReason: 'quota' })),
     );
-    // Three units at 22 files a day from the renewal: by the end of that day.
-    await expect(loaded.progress.fetchProgress(db, P01)).resolves.toStrictEqual(
-      progress(0, 3, NEXT_UTC_DAY + DAY),
-    );
+    // Three units at 22 files a day from the renewal: by the end of that day. The deferred
+    // units wait for the renewal, not for the retry interval.
+    const deferred = [
+      await loaded.progress.fetchProgress(db, P01),
+      await loaded.queue.nextDueAt(db),
+    ];
+    expect(deferred).toStrictEqual([progress(0, 3, NEXT_UTC_DAY + DAY), NEXT_UTC_DAY]);
 
     clock.advance(NEXT_UTC_DAY - clock.now() + MINUTE);
     await run();

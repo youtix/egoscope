@@ -14,15 +14,16 @@ import {
 } from '@/lib/db';
 import { mapResult, ok } from '@/lib/result';
 import { seasonOfDate } from '@/lib/stats-engine';
-import { now, toEpochMs } from '@/lib/time';
+import { now } from '@/lib/time';
 
 import { holdsData } from './fetch-ingest';
 import { currentSeason } from './fetch-lease';
-import { enqueue } from './fetch-queue';
+import { enqueueAll } from './fetch-queue';
 import { firstCoveredSeason } from './first-covered-season';
 import { seasonSpans } from './queries';
 import { seasonFrom } from './stored-schedule';
 
+import type { FetchNeed } from './fetch-queue';
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { PlayerId } from '@/lib/stats-engine';
@@ -39,7 +40,10 @@ export type HistoryRequest = Readonly<{ playerId: PlayerId; pendingCaseDays: rea
 const CASE_LEVEL = 4;
 const CAREER_LEVEL = 5;
 
-/** A season of a career requested, at level 4 for a pending historical case, 5 otherwise (STA-40). */
+/**
+ * A season of a career requested, at level 4 for a pending historical case, 5 otherwise
+ * (STA-40): the level asked for, which a unit queued already at a more urgent level keeps.
+ */
 export type RequestedSeason = Readonly<{
   season: Season;
   priority: typeof CASE_LEVEL | typeof CAREER_LEVEL;
@@ -139,13 +143,20 @@ export async function requestHistory(
   }
   const career = await careerSeasons(db, { playerId: request.playerId, firstCovered: first.value });
   const forCases = await caseSeasons(db, request.pendingCaseDays);
-  const requested: RequestedSeason[] = [];
-  const notStored = career.filter(({ isStored }) => !isStored);
-  for (const { season } of notStored) {
-    const priority = forCases.has(season) ? CASE_LEVEL : CAREER_LEVEL;
-    await enqueue(db, { kind: 'season_box_scores', season, isManualRefetch: false, priority });
-    requested.push({ season, priority });
-  }
+  const requested = career
+    .filter(({ isStored }) => !isStored)
+    .map(({ season }): RequestedSeason => {
+      const priority = forCases.has(season) ? CASE_LEVEL : CAREER_LEVEL;
+      return { season, priority };
+    });
+  await enqueueAll(
+    db,
+    requested.map((need): FetchNeed => ({
+      ...need,
+      kind: 'season_box_scores',
+      isManualRefetch: false,
+    })),
+  );
   return ok(requested);
 }
 
@@ -235,14 +246,14 @@ export async function requestInstallationRead(
   if (isFinished) {
     return ok(null);
   }
-  const attempts: EpochMs[] = [];
   const notRead = seasons.filter((season) => !read.has(season));
-  for (const season of notRead) {
-    for (const kind of INSTALLATION_FILES) {
-      attempts.push(
-        await enqueue(db, { kind, season, isManualRefetch: false, priority: CAREER_LEVEL }),
-      );
-    }
-  }
-  return ok(toEpochMs(Math.min(...attempts)));
+  const needs: readonly FetchNeed[] = notRead.flatMap((season) =>
+    INSTALLATION_FILES.map((kind) => ({
+      kind,
+      season,
+      isManualRefetch: false,
+      priority: CAREER_LEVEL,
+    })),
+  );
+  return ok(await enqueueAll(db, needs));
 }

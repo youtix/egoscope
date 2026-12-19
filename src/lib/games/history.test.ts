@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -46,6 +46,10 @@ const SUMMER_OF_2024 = toIsoDate('2024-08-01');
 // A day of 2025-26, whose season the stored spans tell.
 const DECEMBER_2025 = toIsoDate('2025-12-01');
 const P08 = leaguePlayerId('p08');
+// Between the 2024-25 Finals and the first game of 2025-26, whose season no stored span
+// tells while no schedule is read: 2024-25 or 2025-26.
+const SUMMER_OF_2025 = toIsoDate('2025-08-01');
+const HOUR = 60 * MINUTE;
 /** A hook's acceptance, once the event loop turned, as a hook that writes would answer. */
 async function accepted() {
   await Promise.resolve();
@@ -64,6 +68,17 @@ const level5 = (season: string, kind = 'season_box_scores') => ({
   isManualRefetch: false,
   priority: 5,
 });
+
+/** Records every statement sent through `db`. */
+function recordStatements(db: Database, statements: string[]): void {
+  Object.assign(db._.session, {
+    logger: {
+      logQuery: (query: string) => {
+        statements.push(query);
+      },
+    },
+  });
+}
 
 /** The history requests and the fetch queue of a server configured by `variables`, over a fresh fake of the runtime cache. */
 async function load(variables: Readonly<Record<string, string>> = {}) {
@@ -162,6 +177,31 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(units()).resolves.toStrictEqual([]);
   });
 
+  it('[CL-STA-29] [STA-36] gives the earliest next attempt of its units, a unit that waits keeping its own, in as many statements for three seasons as for one', async () => {
+    await loaded.history.requestInstallationRead(db);
+    // Every unit waits two hours after a setback, but the games of 2025-26, one hour.
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(NOW + 2 * HOUR) })
+      .where(eq(fetchQueueItems.isManualRefetch, false));
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(NOW + HOUR) })
+      .where(and(eq(fetchQueueItems.season, '2025-26'), eq(fetchQueueItems.kind, 'season_games')));
+    const statements: string[] = [];
+    recordStatements(db, statements);
+
+    await expect(loaded.history.requestInstallationRead(db)).resolves.toStrictEqual(ok(NOW + HOUR));
+    const forThreeSeasons = statements.length;
+    // Only 2024-25 left to read, its units gone, so that its new units are due now.
+    await stored('2026-27', ['season_games', 'season_players']);
+    await stored('2025-26', ['season_games', 'season_players']);
+    await db.delete(fetchQueueItems).where(eq(fetchQueueItems.season, '2024-25'));
+    statements.length = 0;
+    await expect(loaded.history.requestInstallationRead(db)).resolves.toStrictEqual(ok(NOW));
+    expect(statements).toHaveLength(forThreeSeasons);
+  });
+
   it('[CL-STA-29] [CL-STA-30] queues the seasons whose two files are not both stored, and is finished once every season before the current one is read', async () => {
     await stored('2024-25', ['season_games', 'season_players']);
     await stored('2025-26', ['season_games']);
@@ -213,6 +253,57 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { ...level5('2025-26'), priority: 4 },
       { ...level5('2024-25'), priority: 4 },
     ]);
+  });
+
+  it('[IMP-34] [STA-42] requests at level 4 both candidate seasons of a case day whose season no stored span tells', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    for (const season of ['2024-25', '2025-26']) {
+      await db.insert(seasons).values({ season, statsSource: SOURCE });
+      await db.insert(playerDirectoryEntries).values({
+        statsSource: SOURCE,
+        season,
+        sourcePlayerRef: 'p01',
+        displayName: 'Ansel Varga',
+        searchNames: ['ansel varga'],
+        fetchedAt: new Date(NOW),
+      });
+    }
+
+    await expect(history(P01, [SUMMER_OF_2025])).resolves.toStrictEqual(
+      ok([
+        { season: '2025-26', priority: 4 },
+        { season: '2024-25', priority: 4 },
+      ]),
+    );
+    await expect(units()).resolves.toStrictEqual([
+      { ...level5('2025-26'), priority: 4 },
+      { ...level5('2024-25'), priority: 4 },
+    ]);
+  });
+
+  it('[STA-42] requests a career of three seasons in as many statements as one of two', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p01' });
+    await insertPlayer(db, { source: 'p08' });
+    const statements: string[] = [];
+    recordStatements(db, statements);
+
+    await expect(history(P08)).resolves.toStrictEqual(
+      ok([
+        { season: '2026-27', priority: 5 },
+        { season: '2025-26', priority: 5 },
+      ]),
+    );
+    const forTwoSeasons = statements.length;
+    statements.length = 0;
+    await expect(history(P01)).resolves.toStrictEqual(
+      ok([
+        { season: '2026-27', priority: 5 },
+        { season: '2025-26', priority: 5 },
+        { season: '2024-25', priority: 4 },
+      ]),
+    );
+    expect(statements).toHaveLength(forTwoSeasons);
   });
 
   it('[CA-STA-18] [STA-42] requests no season again once his lines of it are stored, his history then complete', async () => {

@@ -69,6 +69,17 @@ type StepDone = 'settled' | 'drained';
 /** What a unit's reads gave that is stored: its answers, or no player to ask. */
 type ToStore = Extract<UnitReading, Readonly<{ kind: 'answered' | 'nothing_to_read' }>>;
 
+/** The columns of the unit of `need`. */
+function unitOf(need: FetchNeed) {
+  return {
+    kind: need.kind,
+    season: need.kind === 'player_records' ? null : need.season,
+    gameId: 'gameId' in need ? need.gameId : null,
+    isManualRefetch: need.isManualRefetch,
+    priority: need.priority,
+  };
+}
+
 /**
  * Adds a need to the fetch queue (STA-40): one pending unit per scope, whose level a more
  * urgent need raises instead of adding another, a need recorded while the unit is read
@@ -77,13 +88,20 @@ type ToStore = Extract<UnitReading, Readonly<{ kind: 'answered' | 'nothing_to_re
  * Gives that next attempt.
  */
 export async function enqueue(db: Database | Transaction, need: FetchNeed): Promise<EpochMs> {
-  return request(db, {
-    kind: need.kind,
-    season: need.kind === 'player_records' ? null : need.season,
-    gameId: 'gameId' in need ? need.gameId : null,
-    isManualRefetch: need.isManualRefetch,
-    priority: need.priority,
-  });
+  return request(db, [unitOf(need)]);
+}
+
+/**
+ * Adds needs of distinct scopes to the fetch queue as `enqueue` adds each, in one statement
+ * and one pull of the wake plan whatever their number (STA-40); gives the earliest next
+ * attempt of their units, or null for no need, which sends no statement. Internal to games.
+ */
+export async function enqueueAll(
+  db: Database | Transaction,
+  needs: readonly FetchNeed[],
+): Promise<EpochMs | null> {
+  const [first, ...others] = needs.map((need) => unitOf(need));
+  return first === undefined ? null : request(db, [first, ...others]);
 }
 
 /**
