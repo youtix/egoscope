@@ -474,6 +474,23 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       });
     });
 
+    it('[TAX-17] goes back to the paste with the reader message when the confirmation refuses the response whole', async () => {
+      const previewed = await submitResponse(start(null), pasteOf(THREE_TYPES));
+      const message = 'The response is cut and cannot be read.';
+      transaction.mockResolvedValueOnce({
+        ok: false,
+        error: { kind: 'cut_not_recoverable', message },
+      });
+
+      const state = await submitResponse(previewed, pasteOf(THREE_TYPES, tickField(1)));
+
+      expect(state).toStrictEqual({
+        target: null,
+        previewed: null,
+        step: { kind: 'refused', message },
+      });
+    });
+
     it('[TRV-14] answers without a database, at the check and at the confirmation', async () => {
       const previewed = await submitResponse(start(null), pasteOf(THREE_TYPES));
       getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
