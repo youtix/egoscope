@@ -9,14 +9,23 @@ import {
   formatDate,
   formatInstant,
   formatZoneName,
+  localOccurrenceInstant,
   toEpochMs,
   toZoned,
 } from '@/lib/time';
 import { definition, formatCount, sentence, valueLabel } from '@/lib/wording';
 
-import type { ContextFields, CurrentFacts, DateFields, EventEdit } from './historical-edit-fields';
+import type {
+  ContextFields,
+  CurrentFacts,
+  DateFields,
+  EventEdit,
+  SourceFields,
+} from './historical-edit-fields';
+import type { ShownDates } from './historical-edit-shown';
 import type { Database, Transaction } from '@/lib/db';
 import type { DateOrInstant, HistoricalEvent, PlayerEvent } from '@/lib/events';
+import type { EpochMs, LocalDateTime } from '@/lib/time';
 import type { SelectOption } from '@/lib/ui';
 
 /** The event to correct, as the form starts with it, and the owner's zone (CL-IHM-04). */
@@ -41,9 +50,6 @@ function kept<T>(row: T | null): T {
  * -05:00, whose sign the database inverts; none for an offset that no such zone has.
  */
 function offsetZone(offsetMinutes: number): string | null {
-  if (offsetMinutes % MINUTES_PER_HOUR !== 0) {
-    return null;
-  }
   const hours = -offsetMinutes / MINUTES_PER_HOUR;
   if (hours === 0) {
     return UTC;
@@ -53,22 +59,37 @@ function offsetZone(offsetMinutes: number): string | null {
 }
 
 /**
+ * Whether the day and time at which the instant `at` was written, `written`, give `at`
+ * back when typed in `zone`: not when `zone` had another offset then, nor in the repeated
+ * hour of a fall-back, which a typed time reads as its first occurrence, nor for a time
+ * written with seconds.
+ */
+function isGivenBack(zone: string, at: EpochMs, written: LocalDateTime): boolean {
+  return localOccurrenceInstant(written.on, written.time, zone) === at;
+}
+
+/**
  * A stored date as the form shows it (CL-IMP-31, CL-IMP-09): a date alone with no time;
- * an instant at the time it was written, in the owner's zone when that zone gave it its
- * offset, otherwise in the zone of its offset, so that saving it unchanged changes
- * nothing; an offset that no zone has all year, such as +05:30, shows in the owner's zone,
- * and a save that leaves the public date as shown leaves it out (`shownPublicDate`).
+ * an instant at the day and time it was written, so that saving it unchanged changes
+ * nothing (IMP-32), with no zone when the owner's zone names it, otherwise in the first
+ * zone that does: that of its whole-hour offset, then any zone of the database, such as
+ * one at +05:30 for that offset; an instant that no zone gives back, such as one written
+ * with seconds, shows in the owner's zone, and a save that leaves it as shown leaves it
+ * out (`shownDates`).
  */
 function dateFields(date: DateOrInstant, zone: string): DateFields {
   if (date.at === null) {
     return { on: date.on, time: '', zone: '' };
   }
-  const owner = toZoned(date.at, zone);
-  const written = toZoned(toEpochMs(date.at + date.offsetMinutes * MS_PER_MINUTE), UTC);
-  const writtenZone = offsetZone(date.offsetMinutes);
-  return writtenZone === null || (owner.on === written.on && owner.time === written.time)
-    ? { ...owner, zone: '' }
-    : { ...written, zone: writtenZone };
+  const { at } = date;
+  const written = toZoned(toEpochMs(at + date.offsetMinutes * MS_PER_MINUTE), UTC);
+  if (isGivenBack(zone, at, written)) {
+    return { ...written, zone: '' };
+  }
+  const named = [offsetZone(date.offsetMinutes), ...Intl.supportedValuesOf('timeZone')].find(
+    (candidate): candidate is string => candidate !== null && isGivenBack(candidate, at, written),
+  );
+  return named === undefined ? { ...toZoned(at, zone), zone: '' } : { ...written, zone: named };
 }
 
 /** The two context indications of an event (DSN-07). */
@@ -94,6 +115,16 @@ async function typeOptions(db: Database, typeId: string): Promise<readonly Selec
   return [{ value: typeId, label: own.sheet.name }, ...validated];
 }
 
+/** The sources of a historical event as the form shows them, in their order. */
+function sourceFields(event: HistoricalEvent, zone: string): readonly SourceFields[] {
+  return event.sources.map((source) => ({
+    url: source.url,
+    outlet: source.outlet ?? '',
+    title: source.title ?? '',
+    published: dateFields(source.publicationDate, zone),
+  }));
+}
+
 /** Every field of a historical event that IMP-32 corrects, as stored. */
 async function historicalEdit(
   db: Database,
@@ -107,12 +138,7 @@ async function historicalEdit(
     typeId: event.eventTypeId,
     publicDate: dateFields(event.referenceDate, zone),
     description: event.description,
-    sources: event.sources.map((source) => ({
-      url: source.url,
-      outlet: source.outlet ?? '',
-      title: source.title ?? '',
-      published: dateFields(source.publicationDate, zone),
-    })),
+    sources: sourceFields(event, zone),
     context: contextOf(event),
     researchConfidence: event.researchConfidence,
     unverifiedNote: event.unverifiedNote ?? '',
@@ -155,19 +181,18 @@ export async function readEventEdit(eventId: number): Promise<EditRead | null> {
 }
 
 /**
- * The public date of event `eventId` as its form shows it now, in the owner's zone, or
- * null for an event that has no such field (IMP-32, CL-IMP-31): a save that posts it as
- * shown leaves it out, since the form names no fixed offset such as +05:30 and would
- * otherwise type the same instant again at the owner's offset.
+ * The public date and the sources of event `eventId` as its form shows them now, in the
+ * owner's zone, or null for an event that has no such fields (IMP-32, CL-IMP-31): a save
+ * that posts them as shown leaves them out, since the form cannot name every stored
+ * instant, such as one written with seconds, and would otherwise type another.
  */
-export async function shownPublicDate(
-  tx: Transaction,
-  eventId: number,
-): Promise<DateFields | null> {
+export async function shownDates(tx: Transaction, eventId: number): Promise<ShownDates | null> {
   const event = await getEvent(tx, eventId);
-  return event?.origin === 'historical'
-    ? dateFields(event.referenceDate, await getParam(tx, 'display.timeZone'))
-    : null;
+  if (event?.origin !== 'historical') {
+    return null;
+  }
+  const zone = await getParam(tx, 'display.timeZone');
+  return { publicDate: dateFields(event.referenceDate, zone), sources: sourceFields(event, zone) };
 }
 
 /** A stored date, written in full, an instant in the owner's zone (IHM-13, CL-IHM-04). */
