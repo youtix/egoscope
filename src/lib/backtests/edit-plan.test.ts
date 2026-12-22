@@ -1,10 +1,12 @@
 import { asc, eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  backtestRequestEvents,
   backtestRequests,
   backtestRequestTypes,
   createTestDatabase,
+  events,
   eventTypes,
   eventTypeStatusChanges,
   parameterOverrides,
@@ -12,6 +14,7 @@ import {
 import { ok } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
   insertEventType,
   insertImport,
   insertPlayer,
@@ -22,8 +25,9 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { reduce, update } from './edit';
 
-import type { Database } from '@/lib/db';
-import type { TypePeriod } from '@/lib/testing';
+import type * as Edit from './edit';
+import type { Database, Transaction } from '@/lib/db';
+import type { RequestRow, TypePeriod } from '@/lib/testing';
 
 // The requests are created on 2 November 2026 and edited on 11 November, in Paris.
 const CREATED_AT = toEpochMs(Date.UTC(2026, 10, 2, 10, 0));
@@ -37,6 +41,8 @@ const CREATED_ON = '2026-11-02';
 const EDITED_ON = '2026-11-11';
 const FEUD = 'public-feud';
 const OLD = 'old-type';
+const RUMOR = 'trade-rumor';
+const RECORD = 'record-approach';
 
 /** A type asked from 1 July 2024 to the creation day. */
 const asked = (eventTypeId: string): TypePeriod => ({
@@ -60,6 +66,17 @@ describe(
   () => {
     let db: Database;
     let restoreClock: () => void;
+    let lot2: typeof Edit;
+
+    // The edits as a build of Lot 2 loads them, where detected events attach to requests; the
+    // edits imported above are those of Lot 1.
+    beforeAll(async () => {
+      vi.resetModules();
+      vi.stubEnv('EGOSCOPE_LOT', '2');
+      vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
+      vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_backtests');
+      lot2 = await import('./edit');
+    });
 
     beforeEach(async () => {
       const database = await createTestDatabase();
@@ -104,6 +121,27 @@ describe(
         changedAt: new Date(at),
         fromStatus: isWithdrawn ? 'validated' : 'withdrawn',
         toStatus: status,
+      });
+    }
+
+    /** A detected event of the request's player, of the type `eventTypeId`, attached to it. */
+    async function attach(request: RequestRow, eventTypeId: string): Promise<number> {
+      const overrides = { eventTypeId, sheetEventTypeId: eventTypeId };
+      const event = await insertDetectedEvent(db, { playerId: request.playerId, overrides });
+      await db
+        .insert(backtestRequestEvents)
+        .values({ backtestRequestId: request.id, playerEventId: event.id });
+      return event.id;
+    }
+
+    /** Runs `edit` in a transaction that notes in `statements` the text of every statement. */
+    async function recorded<T>(statements: string[], edit: (tx: Transaction) => Promise<T>) {
+      const logQuery = (query: string) => {
+        statements.push(query);
+      };
+      return db.transaction(async (tx) => {
+        Object.assign(tx._.session, { logger: { logQuery } });
+        return edit(tx);
       });
     }
 
@@ -204,6 +242,65 @@ describe(
         { ...planned(OLD, EDITED_ON), startOn: null },
         planned(FEUD, EDITED_ON, false),
       ]);
+    });
+
+    it('[CL-BKT-08] [CL-IHM-16] adds no type of an attached detected event in Lot 1, and reads none', async () => {
+      const request = await requestOf('p01', [asked(MEDIA_STORM)]);
+      await attach(request, FEUD);
+      editDay();
+      const statements: string[] = [];
+
+      const updated = await recorded(statements, async (tx) =>
+        update(tx, { requestId: request.id, expectedVersion: 1 }),
+      );
+
+      expect(updated).toStrictEqual(ok({ rowVersion: 2 }));
+      expect(await typesOf(request.id)).toStrictEqual([planned(MEDIA_STORM, EDITED_ON)]);
+      expect(statements).not.toHaveLength(0);
+      expect(statements.filter((query) => query.includes('backtest_request_events'))).toStrictEqual(
+        [],
+      );
+    });
+
+    it("[CL-BKT-08] [CL-BKT-07] [BKT-14] adds in Lot 2 the type of every detected event attached to the request, neither dismissed nor withdrawn, that it does not plan, read in one statement: a reduced type stays out, and another request's events add nothing", async () => {
+      for (const id of [RUMOR, RECORD]) {
+        await insertEventType(db, { id, name: id });
+      }
+      const request = await requestOf('p01', [asked(MEDIA_STORM), asked(OLD)]);
+      const other = await requestOf('p02', [asked(MEDIA_STORM)]);
+      editDay();
+      const reduced = await db.transaction(async (tx) =>
+        lot2.reduce(tx, { requestId: request.id, expectedVersion: 1, removedTypeIds: [OLD] }),
+      );
+      await attach(request, RUMOR);
+      await attach(request, OLD);
+      const dismissed = await attach(request, FEUD);
+      await db
+        .update(events)
+        .set({
+          detectedStatus: 'dismissed',
+          dismissalReason: 'not_an_event',
+          dismissedAt: new Date(EDITED_AT),
+        })
+        .where(eq(events.id, dismissed));
+      await db.delete(events).where(eq(events.id, await attach(request, RECORD)));
+      await attach(other, FEUD);
+      await attach(other, RECORD);
+      const statements: string[] = [];
+
+      const updated = await recorded(statements, async (tx) =>
+        lot2.update(tx, { requestId: request.id, expectedVersion: 2 }),
+      );
+
+      expect([reduced, updated]).toStrictEqual([ok({ rowVersion: 2 }), ok({ rowVersion: 3 })]);
+      expect(await typesOf(request.id)).toStrictEqual([
+        planned(MEDIA_STORM, EDITED_ON),
+        planned(OLD, EDITED_ON, false),
+        { ...planned(RUMOR, EDITED_ON), startOn: null },
+      ]);
+      expect(statements.filter((query) => query.includes('backtest_request_events'))).toHaveLength(
+        1,
+      );
     });
 
     it("[CL-BKT-10] ends the periods and dates the prompt on the owner's day in the zone of display.timeZone", async () => {

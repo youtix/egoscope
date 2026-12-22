@@ -5,8 +5,10 @@ import { desc, eq, isNotNull } from 'drizzle-orm';
 import { backtestRequests, followedPlayers } from '@/lib/db';
 import { getParam, getUiSetting } from '@/lib/params';
 
+import { urgentDeadlines } from './detection-reads';
 import {
   instant,
+  NO_URGENT_DEADLINES,
   originOf,
   rankedTodo,
   ranksOf,
@@ -71,8 +73,10 @@ export async function list(
     limit: pageSize + 1,
     offset: (page - FIRST_PAGE) * pageSize,
   });
-  const ranks = status === 'to_do' ? await todoRanks(db) : new Map<number, number>();
-  const requests = await summarize(db, rows.slice(0, pageSize), { ranks, at });
+  const isToDo = status === 'to_do';
+  const urgent = isToDo ? await urgentDeadlines(db, at) : NO_URGENT_DEADLINES;
+  const ranks = isToDo ? await todoRanks(db, urgent) : new Map<number, number>();
+  const requests = await summarize(db, rows.slice(0, pageSize), { ranks, at, urgent });
   return { requests, page, hasNextPage: rows.length > pageSize };
 }
 
@@ -84,8 +88,9 @@ export async function list(
  * Lot 1.
  */
 export async function requestsToDo(db: Reader, at: EpochMs): Promise<readonly RequestSummary[]> {
-  const rows = rankedTodo(await requestRows(db, 'to_do'));
-  return summarize(db, rows, { ranks: ranksOf(rows), at });
+  const urgent = await urgentDeadlines(db, at);
+  const rows = rankedTodo(await requestRows(db, 'to_do'), urgent);
+  return summarize(db, rows, { ranks: ranksOf(rows), at, urgent });
 }
 
 /** A request of one player, as the player page, the data deletion and the withdrawal read it (JOU-25). */

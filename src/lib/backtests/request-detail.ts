@@ -4,9 +4,11 @@ import { eq } from 'drizzle-orm';
 
 import { backtestRequests, backtestRequestTypes, followedPlayers } from '@/lib/db';
 
+import { urgentDeadlines } from './detection-reads';
 import {
   deadlineReader,
   instant,
+  NO_URGENT_DEADLINES,
   optionalInstant,
   REQUEST_COLUMNS,
   summaryOf,
@@ -161,11 +163,12 @@ export async function get(
     return null;
   }
   const isToDo = row.status === 'to_do';
-  const ranks = isToDo ? await todoRanks(db) : new Map<number, number>();
-  const deadlineOfPlayer = await deadlineReader(db, at);
+  const urgent = isToDo ? await urgentDeadlines(db, at) : NO_URGENT_DEADLINES;
+  const ranks = isToDo ? await todoRanks(db, urgent) : new Map<number, number>();
+  const deadlineOfRequest = await deadlineReader(db, at, urgent);
   const types = await typesOf(db, requestId, isToDo);
   return {
-    ...summaryOf(row, ranks.get(row.id), await deadlineOfPlayer(row.playerId)),
+    ...summaryOf(row, ranks.get(row.id), await deadlineOfRequest(row)),
     triggerEventTypeId: row.triggerEventTypeId,
     triggerImportId: row.triggerImportId,
     createdOn: row.createdOn,

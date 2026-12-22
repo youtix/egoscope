@@ -69,8 +69,24 @@ export type {
   SupplementRefusal,
 } from './supplement-acceptance';
 
-// detection.ts: createFromDetection, attachDetectedEvent, routeDetectedEvent, rankedTodoRequests
-//   (Lot 2)
+// detection.ts, with detection-reads.ts beside it for the size limits (Lot 2):
+//   routeDetectedEvent, whose two steps createFromDetection and attachDetectedEvent stay
+//   internal; the reads rankedTodoRequests (the to-do list in the order of urgency) and
+//   attachedEvents (a request's attached events with their expected games and timing)
+export { routeDetectedEvent } from './detection';
+export type {
+  DetectedEventRouting,
+  DetectionRouting,
+  RoutingCase,
+  RoutingRefusal,
+} from './detection';
+export { attachedEvents, rankedTodoRequests } from './detection-reads';
+export type {
+  AttachedEvent,
+  AttachedEvents,
+  AttachedGame,
+  RankedTodoRequest,
+} from './detection-reads';
 
 // queries.ts, with request-detail.ts, sheet-versions.ts and request-reads.ts beside it for the
 // size limits: list, get, requestsToDo, requestsOfPlayer, inProgress, outdatedPrompts
