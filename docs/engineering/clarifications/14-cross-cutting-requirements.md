@@ -54,6 +54,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - It never holds: deployment configuration values; drafts, server copies included (CL-DSN-17, CL-IHM-10); the entries of the withdrawal ledger (CL-DSN-08); the account's password data (its hash and the fingerprint of the initial password, TRV-63); sessions and login-failure state.
   - A full export (TRV-52) holds the same as a backup, unencrypted, in its documented open format.
   - A restore keeps the target database's account data, if it has any, and closes all sessions, with the end reason "restored"; otherwise the account is initialized from the configured initial password (TRV-57) and the owner chooses a new one. A device that presents a session the restore closed is told "Data restored" and erases its device data, drafts typed offline included, as at a reset (IHM-08, DSN-33, CL-IHM-10): what it holds came from the data before the restore.
+  - A restore never calls `ensureAccount`, which would make the configured initial password the account's again when the account started from another one: `lockOrCreateAccount(tx)` of `@/lib/auth` locks an existing account and leaves it as it is, whatever the environment, and gives a target without an account one from the initial password. Not in the code on `main`: F-restore (issue #171) builds it.
 - **Why:** the exclusions are what 13 forbids or what must not travel between installations; the rest rebuilds the application identically.
 - **Owner review:** yes — after a restore into a new database the owner logs in with the initial password and sets a new one; after any restore, each device erases what it held, offline drafts included, at its next contact.
 
@@ -63,7 +64,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Problem:** restoring an older backup brings back events withdrawn and players deleted after it, and an older counter value.
 - **Ruling:**
   - A restore targets either the current database, whose application data it replaces, or a new empty one (TRV-53). It needs the backup key (record 0018) and runs as one documented command.
-  - It never overwrites the withdrawal ledger (CL-DSN-08) nor the account data (CL-TRV-05). When the target is a new database and the previous one is still reachable, as when the database service is replaced (TRV-77), the command first copies the ledger from the previous database.
+  - It never overwrites the withdrawal ledger (CL-DSN-08) nor the account data (CL-TRV-05). When the target is a new database and the previous one is still reachable, as when the database service is replaced (TRV-77), the command first copies the ledger from the previous database. The copy keeps, for a fingerprint already in the target, the later of its two instants, and gives a new one the instant it had in the previous database, never the clock's.
   - After loading the data it re-applies the ledger, without changing the counter and without creating any fingerprint:
     - a restored player whose identifier matches a deleted-player entry (CL-JOU-24) is deleted again, with the scope of JOU-24, with no new attempt to delete Telegram messages;
     - for each live fingerprint, the restored events of the same player and type are compared with its day: exactly one on that day is withdrawn again with the scope of DSN-27, with no new attempt to delete Telegram messages; when several fall on that day, or none does but some fall within the correspondence window (CL-DSN-06, CL-IMP-34), none is withdrawn and the restore summary lists them, each with a link, for the owner to check.
@@ -359,7 +360,8 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - Beyond 1,000 attempts pending in one instance, the instance keeps only their count by kind, with the first and the last instant, and the pass journals one entry with that count.
   - Accepted limits: an instance recycled before writing loses the attempts it recorded since its last write, at most a minute of them; attempts are also lost when the cache evicts their entry before the next pass, and while the cache is paused for the month over its allowance; beyond 1,000 pending attempts the journal holds a count, not one entry per attempt. No refused call runs a task or opens the database, which is what TRV-65 protects.
   - Without `CRON_SECRET`, or on an invalid configuration, `/api/tick` refuses every call with 401, by the same path as a wrong secret: the refusal is counted, nothing is compared, and no tick is recorded or run; on such a server (`next dev`, the hermetic servers) the run check at the opening of the app starts the passes.
-  - Not in the code on `main`: F-tasks (issue #117) builds it.
+  - As built: `tick` of `src/app/api/tick/route.ts` refuses a call when `isAuthorized` (`src/app/api/tick/bearer.ts`) is false, which it is without `CRON_SECRET` or on an invalid configuration (`readServerEnv()` not ok), before any comparison (`secret !== undefined`), and for any other `Authorization` than `Bearer <CRON_SECRET>`, compared with `timingSafeEqual`; it answers 401 with `WWW-Authenticate: Bearer` and counts the refusal in `after()` through `bumpCounter({ attempt: 'refused_trigger' }, at)` of `@/lib/wake-plan`, without the database. `writePending` of `src/lib/wake-plan/counters.ts` writes the instance's buffer to the Runtime Cache when it holds something and its last write is a minute old or more, puts it back when the write fails, and keeps `MAX_ATTEMPTS` (1,000) attempts one by one, the rest as a count by kind with the first and the last instant; the pass empties the cache with `drainCounters` (`flushCounters` of `src/lib/scheduler/flush.ts`) and journals the attempts with `recordCountedAttempts` of `src/lib/journal/attempts.ts`.
+  - Not in the code on `main`: the call that counts a stranger's Telegram update, which AT-notify-inbound (issue #257) and AT-telegram-webhook (issue #274) make (CL-TEL-34).
 - **Why:** record 0025 forbids a database connection on these paths; one cache write a minute per busy instance keeps a flood from exhausting the cache's allowance, the cap bounds the cache entry and the journal, and keeping the buffer until a write succeeds loses nothing to a single failed write; an isolated refusal, the usual case, written at once, is lost only when the cache evicts its entry or is paused for the month.
 - **Owner review:** yes — a flood of refused calls is journaled as a count beyond 1,000 per instance, the last minute of a burst can be lost when the host recycles the instance, attempts can also be lost when the cache evicts their entry or pauses for the month, and refused triggers get a journal category of their own.
 
@@ -453,7 +455,7 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Ruling:**
   - The daily purge writes one `data_purged` entry per pass, with the sum of what it deleted, and none when it deleted nothing.
   - The run's own entry says that the purge ran.
-  - Not in the code on `main`: F-tasks (issue #117) builds it.
+  - As built: `purge` of `src/lib/tasks/purge.ts` carries the rows deleted from step to step in its cursor (`{ step, deleted }`) and, after the last of its `STEPS`, records one `data_purged` entry with the run's `taskRunId` and `params: { count: deleted }`, only when `deleted > 0`.
 - **Why:** one line a day says what the purge did, and the run's entry already says that it ran.
 - **Owner review:** yes — should the purge write one summed entry per pass, and none when it deleted nothing? The other choice writes one entry per kind of data, or one even when nothing was deleted.
 
@@ -466,6 +468,17 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - Not in the code on `main`: SX-status-page (issue #236) builds it.
 - **Why:** a service the installation does not use has no state to show, and a line about it would say "not configured" every day.
 - **Owner review:** yes — should the status page leave out the services that the active lot does not use?
+
+## CL-TRV-34 — A task not wired yet, a failing cache and the run check
+
+- **Affects:** TRV-25, TRV-26, TRV-31, TRV-65; CL-TRV-25, CL-TRV-30; record 0025
+- **Problem:** the registry lists twelve tasks while their handlers arrive one task at a time, the tick depends on the Runtime Cache, and the run check at the opening of the app runs inside the screens' layout; nothing says what a task without its handler does, what a tick does when the cache fails, nor how the run check keeps out of the screen.
+- **Ruling:** as built:
+  1. A task whose production handler is still the shared placeholder is not active: it has no run, no journal entry and no "task not run", `requestRun` of `src/lib/scheduler/request.ts` answers `inactive_task` for it, and a chain passes over it. `taskOf` of `src/lib/tasks/registry.ts` leaves out a task whose `run` is `notYetImplemented` (`src/lib/tasks/not-yet-implemented.ts`) or that needs a due instant (`hasDueInstant`) and has no `nextDueAt` (`schedulesOf` answers `null`); the placeholder itself ends a run `failed`, never as a success that did nothing; `registry(lot?, handlers?)` takes the handler table (`HandlerTable`), `PRODUCTION_HANDLERS` by default.
+  2. A cache failure never drops a tick: when the tick's records cannot be read (`recordTick` not ok), the tick goes on as not a duplicate with a `warn` log line (`continueTick` of `src/app/api/tick/tick.ts`), and the decision's own fallback limits a failing cache to one database pass an hour per instance (`decide` of `src/lib/scheduler/decide.ts`: idle when `isCacheFailing` and `isWithinHour(instance.lastPassAt, at)`).
+  3. The run check at the opening of the app is a component of its own (`RunCheckAtOpening` of `src/app/(app)/run-check-at-opening.tsx`) under `<Suspense>` with no fallback in the `(app)` layout, rendering nothing; it checks the session first (`requireSession`), starts `runCheckAtOpening` only for an open session, after the answer, and a failure is a log line that never breaks the screen.
+- **Why:** a task that cannot run yet must not raise "task not run" every day nor pass for a success; a cache outage must not stop the passes, nor open the database at every tick; and a check that the owner never sees must never cost him a screen.
+- **Owner review:** no
 
 ## Ruled elsewhere
 

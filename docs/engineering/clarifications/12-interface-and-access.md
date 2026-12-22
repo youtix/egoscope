@@ -60,8 +60,9 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** IHM-02 starts the installed app on Home, while IHM-41 reopens the last displayed screen at the same position, even after the phone closed the app in the background.
 - **Ruling:** opening the app from its icon or its address shows the last screen displayed on that device, at its scroll position, whenever the device holds one (IHM-41); otherwise Home. A device holds none after installation and after logout (IHM-08); when the last screen's object no longer exists, Home opens. A link, from Telegram or elsewhere, opens its target instead, after login if needed (IHM-11). Home always shows the last known data first, then refreshes (IHM-04). CA-IHM-01, the first opening after installation, shows Home.
   - As built: a restored last screen whose object is gone opens Home through `LastScreenGone` (`src/lib/offline/last-screen.ts`), which the page of a missing object renders (`src/app/(app)/not-found.tsx`) and which replaces the address with Home when `restored.path` is the current path, the screen that the app restored as it opened; reached by a link, that screen shows itself (CL-IHM-19).
+  - As built: a link whose target is Home (`/`), from Telegram or elsewhere, opens the app as its icon does and restores the last screen (`isOpeningTheApp` of `src/lib/offline/last-screen.ts`: the current path is Home, and the navigation entry is a `navigate` of `location.href`); a reload, a move back and the move to Home after a login restore nothing.
 - **Why:** IHM-41 covers exactly the round trip to the research AI, and IHM-02 then gives the default.
-- **Owner review:** no
+- **Owner review:** yes — should a link to Home restore the last screen, as opening the app does, rather than show Home?
 
 ## CL-IHM-07 — The US-date reminder
 
@@ -239,7 +240,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 - **Affects:** IHM-15, IHM-37, VUE-08
 - **Problem:** IHM-15 gives every glossary term shown on screen a one-tap definition, but nothing says which occurrence of a term can be tapped when a screen shows it several times, or inside a sentence.
-- **Ruling:** on every screen, the first label of each term of glossary section 7.7 that the screen shows — a heading, a field, column or filter label, a figure's label, the name of a state set — is a `GlossaryTerm` (module map, `ui`) that opens its section 7.7 sentence. Its other occurrences on the screen, and terms inside sentences, values, notices and Telegram texts, stay plain. The components of the figures (`ui/figures`) wrap their own labels, so the screens that use them inherit it. Help lists every sentence. A label that holds a glossary term inside a longer phrase, such as the figure label "Supplementary requests proposed", is a phrase, not the term's label: it stays plain, as a term inside a sentence does. The first label that is the term, in any written form, such as the plural of a heading, opens the definition. The `label` prop of `GlossaryTerm` writes such a form.
+- **Ruling:** on every screen, the first label of each term of glossary section 7.7 that the screen shows — a heading, a field, column or filter label, a figure's label, the name of a state set — is a `GlossaryTerm` (module map, `ui`) that opens its section 7.7 sentence. Its other occurrences on the screen, and terms inside sentences, values, notices and Telegram texts, stay plain. The components of the figures (`ui/figures`) wrap their own labels, so the screens that use them inherit it. Help lists every sentence. A label that holds a glossary term inside a longer phrase, such as the figure label "Supplementary requests proposed", is a phrase, not the term's label: it stays plain, as a term inside a sentence does. The first label that is the term, in any written form, such as the plural of a heading, opens the definition. The `label` prop of `GlossaryTerm` writes such a form. A block of a sheet that loads on its own counts its own first labels: a term opens its definition at its first label in each such block, as `profiles-block.tsx` of `src/app/(app)/players/[playerId]/` does.
 - **Why:** the first label is where the owner meets a term on a screen, so one tap there gives its definition, as IHM-15 asks, while a tap target on every occurrence, inside sentences and values too, would clutter the screens; Help keeps every definition at hand.
 - **Owner review:** yes — on each screen, only the first label of each glossary term opens its definition; its other occurrences and the terms inside sentences, values, notices and Telegram texts stay plain, and Help lists every definition.
 
@@ -290,7 +291,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** IHM-20 lists what awaits an action of the owner, and a proposed supplement can wait until the player's request to do is imported or canceled (CL-BKT-26).
 - **Ruling:**
   - Such a proposal is neither an item of the to-do list nor counted in the Home badge: the only action it awaits is that of the request's own item; the player page shows it with its mention.
-  - Not in the code on `main`: UI-todo-requests (issue #217) builds it.
+  - As built: `supplementItems` of `src/lib/todo/supplements.ts` makes no item of a proposal whose `offer.action` is `wait` (`offerItemOf` answers `null`), and `todoCount` of `src/lib/todo/todo-list.ts`, the count of the Home badge, is the `count` of that list.
+  - Not in the code on `main`: BI-screen-backtest-block (issue #194) shows the proposal on the player page.
 - **Why:** an item the owner cannot act on would stand in the list for nothing.
 - **Owner review:** yes — a reading that narrows a list of IHM-20: a proposed supplement that waits for the player's request stays out of the to-do list and the Home badge.
 
@@ -326,7 +328,17 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - What the reader of a form refuses without reading the database (a form it cannot read, a value outside the fixed bounds of its key) is refused before the operation is called: that is no stale check.
   - No screen writes a stale check of its own.
   - As built: `validate` (`src/lib/taxonomy/validate.ts`) refuses a type that is gone (`before === undefined`), then one that is not proposed (`before.status !== 'proposed'`), and reads the content (`refusalOf`) only when `before.rowVersion === validation.expectedVersion`, leaving a stale version to `updateVersioned`, which refuses it as `changed_elsewhere` with the type as it now stands.
-  - Not in the code on `main`: F-followups-stale-first (issue #779), F-followups-taxonomy-2 (issue #780) and, for the Lot 2 operations, F-followups-stale-first-lot2, a task to come, align the other operations.
+  - As built for the other Lot 1 operations that take an expected version (F-followups-stale-first, #784, and F-followups-taxonomy-2, #786):
+    - `setParam` (`src/lib/params/overrides.ts`) refuses a read-only key, then `current.version !== expectedVersion` right after `lockedStateOf`, before `checkedValue` and the comparison with the value in force;
+    - `updateIdentity` (`src/lib/players/identity.ts`) refuses a player gone or stale (`before?.rowVersion !== change.expectedVersion`) before `fieldErrors`;
+    - `pause`, `withdraw`, `reactivate` and `declinePauseSuggestion` (`src/lib/players/status.ts`) go through `judged`: the player gone (`player === null`), then the transition (`!target.allows(player.status)`), then the version (`player.rowVersion === target.expectedVersion`);
+    - `deleteRows` (`src/lib/players/delete.ts`) deletes in one statement on the identifier, the version and `status = 'withdrawn'`, and a refusal then reports the player gone, then `not_withdrawn`, then stale;
+    - `excludeCase` and `reinstateCase` (`src/lib/sensitivity/manual-decisions.ts`) judge the case's state in `decidableGame` (`status_not_allowed`) before `row.rowVersion === expectedVersion`, and the reason and the comment after it;
+    - `deleteHistorical` of `src/lib/events/delete.ts` refuses the event gone, then `not_historical`, then the version (`stateRefusal`), before `checkedReason`;
+    - `correctHistorical` (`src/lib/imports/historical-edit.ts`) refuses the event gone, then a detected event, then hands a stale version (`event.rowVersion !== correction.expectedVersion`) to `applyCorrection` before it reads any change, so a calendar-derived event's `not_correctable` comes after the version;
+    - `editProposal` (`src/lib/taxonomy/proposals.ts`) and `modify` (`src/lib/taxonomy/modify.ts`) refuse the type gone, then its status (`before.status !== 'proposed'`, `before.status !== 'validated'`), and judge the fields only when `isStale` (`before.rowVersion !== edit.expectedVersion`, `before.rowVersion !== modification.expectedVersion`) is false, leaving a stale version to `updateVersioned`.
+  - A stale save binds none of the owner's input: its values were never judged, and the versioned save refuses it with the row as it stands. As built: `saveSheet` of `src/lib/taxonomy/modify.ts` hands `updateVersioned` an empty set when the version is stale, since `updateVersioned` binds the columns of its set before any row is matched, and a value that a column refuses would otherwise throw a database error instead of answering `changed_elsewhere`.
+  - Not in the code on `main`: F-followups-stale-first-lot2 (issue #831) aligns the Lot 2 operations.
 - **Why:** the owner first learns that the object he edited is no longer the one he saw; a remark drawn from a version he did not see would have him correct values against the wrong sheet.
 - **Owner review:** yes — should a save judge the object's existence, status and version before the content, so that the "changed elsewhere" notice comes before any remark on the typed values? The other choice checks the typed values first.
 
@@ -337,7 +349,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - A number takes a dot; a decimal setting also takes a comma, read as a dot.
   - A whole number and a quota limit take the dot only, so "1,000" is refused and never read as 1.
-  - Not in the code on `main`: F-followups-params-2 (issue #781) builds it.
+  - As built: `valueFromForm` of `src/lib/params/form-values.ts` trims every text and reads a number as digits with an optional minus sign and an optional fraction after a dot, or, for a decimal alone, after a comma too; the key's own `parse` judges the value, so a malformed entry and a value outside the bounds get the refusal that `setParam` gives.
 - **Why:** a comma is a decimal separator on many phones' keypads, while in a whole number it can only be a thousands separator, which a misread would turn into a value a thousand times smaller.
 - **Owner review:** yes — should a whole number or a quota limit refuse a comma, so that "1,000" is refused rather than read? The other choice accepts a comma as a thousands separator.
 
@@ -349,7 +361,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The item carries the player, the kind of proposal (a type his coverage lacks, or an incomplete import), its type or types, for an incomplete import the first uncovered day of each type, and what accepting does (create the supplement, or update the request to do). A proposal that waits for the player's request to do is no item (CL-IHM-31).
   - It shows neither the trigger of a type proposal (validated, reactivated or broadened) nor a period for it: the player's page shows the proposal where it is accepted.
   - The item reads what `proposedSupplements` of `@/lib/backtests` gives, a `SupplementProposal` whose `offer.action` is `create` or `update` and which carries no trigger; one whose `offer.action` is `wait` stays off Home.
-  - Not in the code on `main`: UI-todo-requests (issue #217) builds it.
+  - As built: `supplementItems` of `src/lib/todo/supplements.ts` gives one `SupplementTodoItem` per proposal the owner can act on, with its `player`, its `proposal` (`type` with its `eventType`, or `incomplete_import` with its `importId` and its `types`, each `UncoveredType` with its `firstUncoveredOn`) and its `offer` (`create`, or `update` with the request to do); a proposal whose `offer.action` is `wait` gives none (`offerItemOf` answers `null`).
+  - Not in the code on `main`: UI-home-todo (issue #272) shows the item on Home.
 - **Why:** Home says what to do and where; the detail of a proposal belongs to the player's page, where it is accepted.
 - **Owner review:** yes — should the item of a proposed supplement on Home leave out the trigger and the period of a type proposal? The other choice shows the trigger and the period on Home, which needs a small backtests task.
 
@@ -361,7 +374,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A pass is the four run entries that share a pass identifier (`task_run_succeeded`, `task_run_failed`, `task_run_interrupted`, `task_run_source_late`), the pass of their run (`task_runs.pass_id`).
   - A postponed run and a missed run stay lines of their own.
   - A pass cut by the end of a page shows again as a pass on the next page.
-  - Not in the code on `main`: SX-journal-screen (issue #132) builds it.
+  - As built: `list` of `src/lib/journal/read.ts` gives `passId` (`JournalEntryView.passId`, joined from `task_runs.pass_id`) on the four run entries alone (`RUN_MESSAGE_KEYS`), never on `task_run_postponed` or `task_run_missed`, and the screen shows the runs of one pass together (`JournalPass` of `src/app/(app)/journal/journal-entry.tsx`).
 - **Why:** one line per pass shows what the application did at each wake-up, while a postponement and a miss are facts about an occurrence, not about a pass.
 - **Owner review:** yes — should the journal screen group the run entries of one pass into one line? The other choice shows each run entry as its own line.
 
@@ -373,7 +386,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The journal's period may have an open bound; the export keeps both days, and its control is unavailable, with its reason, until both are set.
   - The journal pages by cursor, with a link to the newest entries and no page numbers.
   - A line about an incident or a run leads to the status screen; one about an article or a message (Lot 2) has no link yet.
-  - Not in the code on `main`: SX-journal-screen (issue #132) builds it.
+  - As built: the period of `JournalQuery` takes an open bound (`JournalFilterPeriod`), while the export (`exportText`) keeps `JournalPeriod` with both; the screen pages by the cursor `after` (`JournalCursor`, an instant and an id), newest first, with a link back to the newest entries and the count shown; the route's keys are `category`, `from`, `to`, `details`, `after` and `entry` (`src/app/(app)/journal/schema.ts`); a line about an incident or a run leads to `paths.status()`.
+  - A line about an article leads to its fate screen once that screen exists: not in the code on `main`, a journal follow-up, a task to come, adds that link after CD-screen-article-fate.
 - **Why:** an export names the days it covers, so a helper reads a closed period; a cursor keeps pages stable while new entries arrive.
 - **Owner review:** yes — should the export of the journal wait until both days of its period are set? The other choice exports an open period.
 
