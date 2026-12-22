@@ -1,28 +1,40 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { classificationIncidentDetails, createTestDatabase, journalEntries } from '@/lib/db';
+import {
+  classificationIncidentDetails,
+  createTestDatabase,
+  incidents,
+  journalEntries,
+  notificationMessages,
+} from '@/lib/db';
 import { classificationChain, classificationIncidentSummary } from '@/lib/detection';
 import { close, open } from '@/lib/incidents';
-import { getParam, setParam } from '@/lib/params';
+import { pending } from '@/lib/outbox';
+import { getParam, getParams, setParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertMessageFact,
   insertNotificationMessage,
   insertPressSource,
+  insertTelegramLink,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { readCycles } from './incident-cycles';
+import { incidentFactMessages } from './reminders';
 import { renderMessage } from './templates';
 
 import type { IncidentData, IncidentEndData } from './templates/data';
 import type { Database } from '@/lib/db';
 import type { IncidentCause, IncidentOpening } from '@/lib/incidents';
+import type { PendingFact } from '@/lib/outbox';
 import type { EpochMs } from '@/lib/time';
 
-// The incident cycle at send time (TEL-15, CL-TEL-08, notifications domain model §1.7): the
-// incidents of one kind and subject, each opened within the recurrence window of the previous
-// one's closing. A reminder holds while an incident of its cycle is open; an end covers the
+// The incident cycle (TEL-15, CL-TEL-08, notifications domain model §1.7): the incidents of one
+// kind and subject, each opened within the recurrence window of the previous one's closing,
+// derived once for the reminders, which plan the messages, and for the composition, which judges
+// them at send time. A reminder holds while an incident of its cycle is open; an end covers the
 // cycle from its first start and no longer holds once the cycle reopened.
 
 const BASE = 'https://egoscope.example.test';
@@ -31,6 +43,15 @@ const READ_ONLY = { accessMode: 'read only' } as const;
 // Any identifier the database gave a fact row.
 const AN_ID: unknown = expect.any(Number);
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+// A message that left, as the dispatch records it.
+const SENT = {
+  status: 'sent',
+  sentAt: new Date(0),
+  text: 'Sent.',
+  chatId: 7,
+  telegramMessageId: 1,
+} as const;
 const at = (hour: number): EpochMs => toEpochMs(Date.UTC(2026, 10, 8, hour));
 const TEN = at(10);
 const ELEVEN = at(11);
@@ -83,8 +104,9 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
   const incidentMessage = async (
     kind: 'incident_start' | 'incident_reminder' | 'incident_end',
     incidentId: number,
+    columns: Partial<typeof SENT> = {},
   ) => {
-    const message = await insertNotificationMessage(db, { overrides: { kind } });
+    const message = await insertNotificationMessage(db, { overrides: { kind, ...columns } });
     await insertMessageFact(db, {
       message,
       overrides: { incidentId, reminderNumber: kind === 'incident_reminder' ? 1 : null },
@@ -289,5 +311,186 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
         facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
       },
     });
+  });
+
+  /** The members of each cycle that the incidents `ids` belong to, as the derivation reads them. */
+  const cyclesAbout = async (...ids: readonly number[]) => {
+    const picked = await readCycles(db, ({ id }) => inArray(id, [...ids]), await getParams(db));
+    return picked.cycles.map(({ members }) => members.map(({ id }) => id));
+  };
+
+  /** What the reminders plan from the pending facts of `kind` about the incident `incidentId`. */
+  const plannedFrom = async (kind: PendingFact['kind'], incidentId: number) => {
+    const facts = await pending(db);
+    const about = facts.filter((fact) => fact.kind === kind && fact.incidentId === incidentId);
+    return incidentFactMessages(db, about);
+  };
+
+  /** The end message that the reminders plan for the closing of `incidentId` at `closedAt`. */
+  const ended = (incidentId: number, closedAt: EpochMs, startedAt: EpochMs = TEN) => ({
+    kind: 'incident_end',
+    facts: [{ incidentId }],
+    playerId: null,
+    game: null,
+    passId: null,
+    dueAt: closedAt + graceMs,
+    startedAt,
+  });
+
+  /** The end of `incidentKind` from `startedAt` to `endedAt`, as the composition gives it. */
+  const endComposed = async (
+    incidentKind: IncidentEndData['incidentKind'],
+    [startedAt, endedAt]: readonly [EpochMs, EpochMs],
+    incidentId: number,
+  ) => {
+    const data: IncidentEndData = {
+      kind: 'incident_end',
+      incidentKind,
+      subjects: [],
+      startedAt,
+      endedAt,
+      url: await journalOf(incidentId),
+    };
+    const facts = [{ factId: AN_ID, holds: true, hasGameStarted: false }];
+    return { ok: true, value: { text: renderMessage(data, zone), facts } };
+  };
+
+  it('[TEL-15] [CL-TEL-08] keeps the incidents of a kind without object in one cycle whatever their cause, and those of each press source and each quota service apart', async () => {
+    const purge = await openAt(TEN, { kind: 'task_not_run', task: 'purge' });
+    const linkCheck = await openAt(ELEVEN, { kind: 'task_not_run', task: 'link-check' });
+    const storage = await openAt(TEN, { kind: 'backup_failed', cause: 'storage' });
+    const upload = await openAt(ELEVEN, { kind: 'backup_failed', cause: 'upload' });
+    const [one, two] = [await insertPressSource(db), await insertPressSource(db)];
+    const downOne = await openAt(TEN, { kind: 'press_source_down', pressSourceId: one.id });
+    const downTwo = await openAt(ELEVEN, { kind: 'press_source_down', pressSourceId: two.id });
+    const quotaCauses = ['limit_reached'] as const;
+    const language = await openAt(TEN, { ...CLASSIFICATION, quotaCauses, waitingArticles: 0 });
+    const stats = await openAt(ELEVEN, {
+      kind: 'quota_reached',
+      serviceRole: 'stats_source',
+      quotaCauses,
+    });
+
+    const firsts = await cyclesAbout(purge, downOne, language);
+    expect(firsts).toStrictEqual([[purge, linkCheck], [downOne], [language]]);
+    expect(await cyclesAbout(purge, storage, downOne, downTwo, language, stats)).toStrictEqual([
+      [purge, linkCheck],
+      [storage, upload],
+      [downOne],
+      [language],
+      [downTwo],
+      [stats],
+    ]);
+  });
+
+  it('[TEL-15] [CL-TEL-08] [STA-37] chains the incidents of a subject in the order of their openings, a back-dated one among them, and not of their identifiers', async () => {
+    const first = await openAt(TEN, NOT_ANSWERING);
+    await closeAt(ELEVEN, NOT_ANSWERING);
+    // After the window of the first closing, so that it continues only the back-dated opening.
+    const late = await openAt(TWO_PM, SOURCE_LATE);
+    const backDated = await openAt(THREE_PM, { ...NOT_ANSWERING, since: TWELVE });
+
+    expect(await cyclesAbout(backDated)).toStrictEqual([[first, backDated, late]]);
+  });
+
+  it('[TEL-15] [CL-TEL-08] continues a cycle while an incident of it is open, though a later one closed longer than the window ago', async () => {
+    const stillOpen = await openAt(TEN, NOT_ANSWERING);
+    const closed = await openAt(ELEVEN, SOURCE_LATE);
+    await closeAt(TWELVE, SOURCE_LATE);
+    const reopened = await openAt(FOUR_PM, SOURCE_LATE);
+
+    expect(await cyclesAbout(reopened)).toStrictEqual([[stillOpen, closed, reopened]]);
+  });
+
+  it('[TEL-15] [CL-TEL-08] takes the first of two incidents opened at one instant by its identifier, wherever the database stores its row', async () => {
+    const first = await openAt(TEN, NOT_ANSWERING);
+    const second = await openAt(TEN, SOURCE_LATE);
+    // An update stores the row again, after the other one.
+    await db
+      .update(incidents)
+      .set({ hiddenAt: new Date(ELEVEN) })
+      .where(eq(incidents.id, first));
+
+    expect(await cyclesAbout(second)).toStrictEqual([[first, second]]);
+  });
+
+  it('[TEL-15] [CL-TEL-08] gives two incidents of a cycle closed at one instant one end, that of the one opened last, for the reminders and the composition alike', async () => {
+    await insertTelegramLink(db);
+    const first = await openAt(TEN, NOT_ANSWERING);
+    await incidentMessage('incident_start', first, SENT);
+    const second = await openAt(ELEVEN, SOURCE_LATE);
+    await closeAt(TWELVE, NOT_ANSWERING);
+    await closeAt(TWELVE, SOURCE_LATE);
+    const facts = await pending(db);
+    const closings = facts.filter(({ kind }) => kind === 'incident_closed');
+    const planned = await incidentFactMessages(db, closings);
+    const firstEnd = await incidentMessage('incident_end', first);
+    const secondEnd = await incidentMessage('incident_end', second);
+    const later = toEpochMs(TWELVE + graceMs);
+
+    expect(planned).toStrictEqual({ messages: [ended(second, TWELVE)], moot: [] });
+    const holds = [await holdsAt(firstEnd.id, later), await holdsAt(secondEnd.id, later)];
+    expect(holds).toStrictEqual([[false], [true]]);
+  });
+
+  it('[TEL-15] [CL-TEL-08] gives the reminders and the composition one cycle for two tasks not run: the end that the second opening makes moot no longer holds, and the last end covers both', async () => {
+    await insertTelegramLink(db);
+    const purge = await openAt(TEN, { kind: 'task_not_run', task: 'purge' });
+    await incidentMessage('incident_start', purge, SENT);
+    await closeAt(ELEVEN, { kind: 'task_not_run', task: 'purge' });
+    const purgeClosing = await plannedFrom('incident_closed', purge);
+    const purgeEnd = await incidentMessage('incident_end', purge);
+    const linkCheck = await openAt(TWELVE, { kind: 'task_not_run', task: 'link-check' });
+    const opening = await plannedFrom('incident_opened', linkCheck);
+    await closeAt(ONE_PM, { kind: 'task_not_run', task: 'link-check' });
+    const lastClosing = await plannedFrom('incident_closed', linkCheck);
+    const lastEnd = await incidentMessage('incident_end', linkCheck);
+    const later = toEpochMs(ONE_PM + graceMs);
+
+    expect([purgeClosing, opening, lastClosing]).toStrictEqual([
+      { messages: [ended(purge, ELEVEN)], moot: [] },
+      { messages: [], moot: [purgeEnd.id] },
+      { messages: [ended(linkCheck, ONE_PM)], moot: [] },
+    ]);
+    expect(await holdsAt(purgeEnd.id, later)).toStrictEqual([false]);
+    await expect(composeAt(lastEnd.id, later)).resolves.toStrictEqual(
+      await endComposed('task_not_run', [TEN, ONE_PM], linkCheck),
+    );
+  });
+
+  it('[TEL-15] [CL-TEL-08] [STA-37] starts a new cycle for the reminders and the composition alike when a reopening back-dated into the window follows an end that left, and keeps in the ended cycle an incident that its end covered', async () => {
+    await insertTelegramLink(db);
+    const first = await openAt(TEN, NOT_ANSWERING);
+    await incidentMessage('incident_start', first, SENT);
+    await openAt(ELEVEN, SOURCE_LATE);
+    await closeAt(TWELVE, SOURCE_LATE);
+    await closeAt(ONE_PM, NOT_ANSWERING);
+    const firstEnd = await incidentMessage('incident_end', first);
+    const firstComposed = await composeAt(firstEnd.id, THREE_PM);
+    await db.update(notificationMessages).set(SENT).where(eq(notificationMessages.id, firstEnd.id));
+    // The source failed again half an hour after its recovery, within the window of the cause
+    // that closed at noon, and is found unavailable hours later (STA-37).
+    const since = toEpochMs(ONE_PM + HOUR_MS / 2);
+    const again = await openAt(toEpochMs(ONE_PM + 3 * graceMs), { ...NOT_ANSWERING, since });
+    const opening = await plannedFrom('incident_opened', again);
+    await incidentMessage('incident_start', again, SENT);
+    const closedAt = toEpochMs(since + DAY_MS);
+    await closeAt(closedAt, NOT_ANSWERING);
+    const closing = await plannedFrom('incident_closed', again);
+    const againEnd = await incidentMessage('incident_end', again);
+    const later = toEpochMs(closedAt + graceMs);
+
+    expect(firstComposed).toStrictEqual(
+      await endComposed('stats_source_unavailable', [TEN, ONE_PM], first),
+    );
+    const started = opening.messages.map(({ kind, facts }) => [kind, facts]);
+    expect([started, opening.moot]).toStrictEqual([
+      [['incident_start', [{ incidentId: again }]]],
+      [],
+    ]);
+    expect(closing).toStrictEqual({ messages: [ended(again, closedAt, since)], moot: [] });
+    await expect(composeAt(againEnd.id, later)).resolves.toStrictEqual(
+      await endComposed('stats_source_unavailable', [since, closedAt], again),
+    );
   });
 });

@@ -306,8 +306,8 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const b = await incident('press_source_down', [T0], '2');
       const c = await incident('press_source_down', [after(HOUR)], '3');
       const d = await incident('collection_impossible', [T0], '');
-      const e = await incident('task_not_run', [T0], 'purge');
-      const f = await incident('task_not_run', [T0], 'daily-stats');
+      const e = await incident('press_source_silent', [T0], '1');
+      const f = await incident('press_source_silent', [T0], '2');
       // An incident opened while its subject is open, as a second worker may open it.
       const g = await incident('collection_impossible', [after(HOUR), after(2 * HOUR)], '');
       const facts = [
@@ -338,7 +338,7 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const elsewhere = await incident('backup_failed', [T0, after(DAY)]);
       await about('incident_end', elsewhere);
       const late = await incident('backup_failed', [after(DAY + GRACE)]);
-      const alone = await incident(kind, [after(HOUR), after(DAY)], 'source_late');
+      const alone = await incident('press_source_down', [after(HOUR), after(DAY)], '9');
       await about('incident_start', alone, await groupedInto(SENT));
       const chain = [closed(a, after(DAY)), opened(b, after(DAY + 1)), closed(b, after(2 * DAY))];
       const others = [opened(otherAgain, after(DAY + HOUR)), opened(late, after(DAY + GRACE))];
@@ -376,7 +376,7 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const unsent = await groupedInto({});
       const facts: Fact[] = [];
       for (const [index, columns] of [SENT, {}, DEFERRED, DISCARDED, unsent, grouped].entries()) {
-        const id = await incident('backup_failed', [T0, after(DAY)], `cause ${String(index)}`);
+        const id = await incident('press_source_down', [T0, after(DAY)], String(index));
         await about('incident_start', id, columns);
         // A reminder sent is no start sent.
         await (index === 1 && about('incident_reminder', id, SENT));
@@ -430,9 +430,9 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   describe('the incident reminders', () => {
     it('[TEL-15] [CL-IHM-20] reminds an open cycle whose start was sent every incidentReminderDays, numbered from 1, once each, hidden or not', async () => {
-      const purge = await incident('task_not_run', [T0], { causeKey: 'purge', ...HIDDEN });
+      const purge = await incident('press_source_down', [T0], { causeKey: '1', ...HIDDEN });
       await about('incident_start', purge, SENT);
-      const given = await incident('task_not_run', [T0], 'daily-stats');
+      const given = await incident('press_source_down', [T0], '2');
       await about('incident_start', given, SENT);
       await about('incident_reminder', given, SENT);
       const [before, at, later] = [after(PERIOD - 1), after(PERIOD), after(PERIOD + DAY)];
@@ -448,19 +448,19 @@ describe('the reminders', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     it('[TEL-15] [CL-TEL-08] goes on from the first opening after a reopening, and skips a reminder that fell while the cycle was closed', async () => {
       // The reopening is written first: a cycle follows the openings, not the rows.
-      await incident('backup_failed', [after(PERIOD + HOUR)], 'a');
-      const skipped = await incident('backup_failed', [T0, after(PERIOD - HOUR)], 'a');
+      await incident('press_source_down', [after(PERIOD + HOUR)], 'a');
+      const skipped = await incident('press_source_down', [T0, after(PERIOD - HOUR)], 'a');
       await about('incident_start', skipped, SENT);
-      const continued = await incident('backup_failed', [T0, after(DAY)], 'b');
-      const reopened = await incident('backup_failed', [after(DAY + HOUR)], 'b');
+      const continued = await incident('press_source_down', [T0, after(DAY)], 'b');
+      const reopened = await incident('press_source_down', [after(DAY + HOUR)], 'b');
       await about('incident_start', continued, SENT);
       // A start of its own, as if the window was narrower then: the cycle keeps one series.
       await about('incident_start', reopened, SENT);
       // Closed at the very instant of reminder 1, or opened again at it.
-      const closedThen = await incident('backup_failed', [T0, after(PERIOD)], 'c');
-      await incident('backup_failed', [after(PERIOD + HOUR)], 'c');
-      const openedThen = await incident('backup_failed', [T0, after(PERIOD - HOUR)], 'd');
-      await incident('backup_failed', [after(PERIOD)], 'd');
+      const closedThen = await incident('press_source_down', [T0, after(PERIOD)], 'c');
+      await incident('press_source_down', [after(PERIOD + HOUR)], 'c');
+      const openedThen = await incident('press_source_down', [T0, after(PERIOD - HOUR)], 'd');
+      await incident('press_source_down', [after(PERIOD)], 'd');
       await about('incident_start', closedThen, SENT);
       await about('incident_start', openedThen, SENT);
       const first = [reminder(continued, 1), reminder(openedThen, 1)];

@@ -10,14 +10,16 @@ import { incidents, journalEntries, pressSources } from '@/lib/db';
 import { classificationChain, classificationIncidentSummary } from '@/lib/detection';
 import { listOpen } from '@/lib/incidents';
 import { paths } from '@/lib/navigation';
+import { getParams } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { toEpochMs } from '@/lib/time';
 import { valueLabel } from '@/lib/wording';
 
-import { cycleOf, doesEndCycle, PRESS_KINDS } from './compose-incident-cycles';
 import { factState, instant, messageGame, present, teamName } from './compose-reads';
+import { doesEndCycle, PRESS_KINDS, readCycles } from './incident-cycles';
 
 import type { ComposeContext, ComposeOutcome, FactRow, Reader } from './compose-reads';
+import type { Cycle } from './incident-cycles';
 import type { IncidentData, NotifiedIncidentKind } from './templates/data';
 import type { IncidentKind } from '@/lib/incidents';
 import type { EpochMs } from '@/lib/time';
@@ -151,6 +153,40 @@ function firstOf(rows: readonly IncidentRow[]): Readonly<{
   return { first, kind };
 }
 
+/**
+ * The cycle of each incident of `rows` (TEL-15, CL-TEL-08, §1.7), in one read of their subjects:
+ * the very derivation that the reminders plan the incident messages from.
+ */
+async function cyclesOf(db: Reader, rows: readonly IncidentRow[]): Promise<readonly Cycle[]> {
+  const ids = rows.map(({ id }) => id);
+  const { cycles } = await readCycles(db, (picked) => inArray(picked.id, ids), await getParams(db));
+  return rows.map(({ id }) =>
+    present(
+      cycles.find(({ members }) => members.some((member) => member.id === id)),
+      'incident cycle',
+    ),
+  );
+}
+
+/**
+ * The incidents that each of `rows` stands for (TEL-15, TEL-23, §1.7): a start its own incident
+ * alone, a reminder the whole cycle of its incident.
+ */
+async function membersOf(
+  db: Reader,
+  rows: readonly IncidentRow[],
+  kind: 'incident_start' | 'incident_reminder',
+): Promise<readonly Readonly<{ row: IncidentRow; members: readonly IncidentRow[] }>[]> {
+  if (kind === 'incident_start') {
+    return rows.map((row) => ({ row, members: [row] }));
+  }
+  const cycles = await cyclesOf(db, rows);
+  return cycles.map(({ members }, index) => ({
+    row: present(rows[index], 'incident'),
+    members,
+  }));
+}
+
 /** The instant the first of `rows` opened. */
 function earliestOpening(rows: readonly IncidentRow[]): EpochMs {
   const openings = rows.map((row) => instant(row.openedAt));
@@ -176,19 +212,11 @@ export async function composeIncident(
   }
   const openRows = await listOpen(context.db);
   const open = new Set(openRows.map((incident) => incident.id));
-  const covered = new Set<number>();
-  const holding = new Map<number, boolean>();
-  for (const row of rows) {
-    const { members } =
-      kind === 'incident_start' ? { members: [row] } : await cycleOf(context.db, row);
-    for (const member of members) {
-      covered.add(member.id);
-    }
-    holding.set(
-      row.id,
-      members.some((member) => open.has(member.id)),
-    );
-  }
+  const cycles = await membersOf(context.db, rows, kind);
+  const covered = new Set(cycles.flatMap(({ members }) => members.map(({ id }) => id)));
+  const holding = new Map(
+    cycles.map(({ row, members }) => [row.id, members.some((member) => open.has(member.id))]),
+  );
   const url = await urlOf(context, found.first);
   return ok({
     data: {
@@ -209,8 +237,8 @@ export async function composeIncident(
 /**
  * The end of an incident cycle whose start was sent (TEL-15, CL-TEL-08): its nature, what it
  * affected, and the whole interruption, from the first start of its cycle to the closing of
- * the fact's incident. The fact holds once every incident of the cycle is closed and none of
- * its kind and subject reopened the cycle after it (domain model §1.7, §2.2).
+ * the fact's incident. The fact holds once its closing ended the cycle, every incident of the
+ * cycle closed and none closed after it, the rule by which the reminders plan the end (§1.7).
  */
 export async function composeIncidentEnd(
   context: ComposeContext,
@@ -219,7 +247,8 @@ export async function composeIncidentEnd(
   const rows = await incidentsOf(context, [fact]);
   const found = present(firstOf(rows), 'incident');
   const closing = found.first;
-  const cycle = await cycleOf(context.db, closing);
+  const [ofClosing] = await cyclesOf(context.db, [closing]);
+  const cycle = present(ofClosing, 'incident cycle');
   const closedAt = closing.closedAt === null ? null : instant(closing.closedAt);
   const url = await urlOf(context, closing);
   return ok({

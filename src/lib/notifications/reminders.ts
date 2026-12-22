@@ -4,24 +4,22 @@
 // here writes or sends, and nothing is given while no message may be created (domain model §2.2):
 // the chat unlinked, the master switch, the category or its sub-option off.
 
-import { and, asc, eq, exists, gt, inArray, isNull, or } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 
 import { requestsToDo } from '@/lib/backtests';
-import { incidents, notificationMessageFacts, notificationMessages, telegramLinks } from '@/lib/db';
-import { INCIDENT_KINDS } from '@/lib/incidents';
+import { notificationMessageFacts, telegramLinks } from '@/lib/db';
 import { getParams } from '@/lib/params';
 import { toEpochMs } from '@/lib/time';
 
-import type { NotifiedIncidentKind } from './templates/data';
+import { doesEndCycle, readCycles, wasSent } from './incident-cycles';
+
+import type { Cycle, FactRow, IncidentRow } from './incident-cycles';
 import type { NotificationMessageRow } from './types';
 import type { RequestSummary } from '@/lib/backtests';
 import type { Database, Transaction } from '@/lib/db';
-import type { IncidentKind } from '@/lib/incidents';
 import type { PendingFact } from '@/lib/outbox';
 import type { ParamReader } from '@/lib/params';
 import type { EpochMs } from '@/lib/time';
-import type { SQL } from 'drizzle-orm';
 
 type Reader = Database | Transaction;
 
@@ -29,16 +27,6 @@ const HOUR_MS = 3_600_000;
 const HOURS_PER_DAY = 24;
 const DAY_MS = HOURS_PER_DAY * HOUR_MS;
 
-// How each incident kind reaches Telegram (STA-38, CL-TEL-17): the kinds of
-// NotifiedIncidentKind follow the cycle of TEL-15, the export reminder gives one message per
-// opening (CL-TRV-22, H-TEL-07), and the kinds that NotifiedIncidentKind leaves out never give
-// one, the type checker holding each of these to that complement.
-const NEVER_NOTIFIED: ReadonlySet<IncidentKind> = new Set<
-  Exclude<IncidentKind, NotifiedIncidentKind | 'export_reminder'>
->(['feed_too_short', 'quota_warning', 'database_volume_warning', 'telegram_link_broken']);
-const NOTIFIED_KINDS = INCIDENT_KINDS.filter((kind) => !NEVER_NOTIFIED.has(kind));
-/** Whether the notified incidents of `kind` follow the cycle of TEL-15. */
-const isCycleKind = (kind: IncidentKind): boolean => kind !== 'export_reminder';
 // The statuses of a message still waiting to leave (domain model §2.2).
 const PENDING_STATUSES = new Set<NotificationMessageRow['status']>(['to_send', 'deferred']);
 
@@ -71,12 +59,7 @@ type MessageDescriptor = Readonly<{
 
 /** An incident fact of the outbox, as `pending` of `@/lib/outbox` reads it. */
 type IncidentFact = Pick<PendingFact, 'kind' | 'incidentId' | 'passId' | 'createdAt'>;
-type IncidentRow = typeof incidents.$inferSelect;
-/** The incidents of one cycle, in the order they opened, the first identifying it (§1.7). */
-type Cycle = Readonly<{ first: IncidentRow; members: readonly IncidentRow[] }>;
 type CycleRead = Awaited<ReturnType<typeof readCycles>>;
-type FactRow = Awaited<ReturnType<typeof readFacts>>[number];
-type CycleSettings = Readonly<{ facts: readonly FactRow[]; graceMs: number }>;
 /** A message of a batch of incident facts, before the starts of one kind and pass are grouped. */
 type Planned = Readonly<{ group: string | null; message: MessageDescriptor }>;
 /** What the messages of a batch of incident facts are planned from. */
@@ -85,8 +68,6 @@ type Category = 'notifications.category.backtestRequests' | 'notifications.categ
 
 // What a message names when it is about no player, no game and no pass, and covers no cycle.
 const ABOUT_NOTHING = { playerId: null, game: null, passId: null, startedAt: null };
-const subject = alias(incidents, 'subject');
-const digest = alias(notificationMessages, 'digest');
 
 /**
  * Whether a message of `category` may be created: the chat linked, and the master switch and
@@ -165,75 +146,6 @@ export async function dueDeadlineReminders(
   return reminders.filter(({ dueAt }) => dueAt <= at);
 }
 
-/**
- * Whether the message of `kind` about `row` left: sent, or grouped into a digest or a catch-up
- * that was sent; only a grouped message names a digest, as `notification_messages` checks.
- */
-const wasSent = (facts: readonly FactRow[], row: IncidentRow, kind: FactRow['messageKind']) =>
-  facts.some(
-    (fact) =>
-      fact.incidentId === row.id &&
-      fact.messageKind === kind &&
-      (fact.status === 'sent' || fact.digest === 'sent'),
-  );
-
-/**
- * The cycles of `rows`, in the order they opened (CL-TEL-08, §1.7): an incident that opens
- * before the previous incident of its subject has stayed closed `graceMs` continues its cycle,
- * unless the end message of that incident left, whatever instant a back-dated opening bears.
- */
-function cyclesOf(rows: readonly IncidentRow[], { facts, graceMs }: CycleSettings): Cycle[] {
-  const cycles: Cycle[] = [];
-  const latest = new Map<string, Readonly<{ members: IncidentRow[]; until: number }>>();
-  const cycleRows = rows.filter(({ kind }) => isCycleKind(kind));
-  for (const row of cycleRows) {
-    const key = `${row.kind}:${row.causeKey}`;
-    const chain = latest.get(key);
-    const members =
-      chain !== undefined && row.openedAt.getTime() < chain.until ? chain.members : [];
-    if (members.length === 0) {
-      cycles.push({ first: row, members });
-    }
-    members.push(row);
-    const hasEnded = wasSent(facts, row, 'incident_end');
-    const until = hasEnded ? -Infinity : (row.closedAt?.getTime() ?? Infinity) + graceMs;
-    latest.set(key, { members, until });
-  }
-  return cycles;
-}
-
-/** The message facts about the incidents `ids`, with the status of each message and its digest. */
-async function readFacts(db: Reader, ids: readonly number[]) {
-  const { incidentId, messageKind, reminderNumber, messageId } = notificationMessageFacts;
-  const { status } = notificationMessages;
-  return db
-    .select({ incidentId, messageKind, reminderNumber, messageId, status, digest: digest.status })
-    .from(notificationMessageFacts)
-    .innerJoin(notificationMessages, eq(notificationMessages.id, messageId))
-    .leftJoin(digest, eq(digest.id, notificationMessages.groupedIntoMessageId))
-    .where(inArray(incidentId, ids));
-}
-
-/**
- * Every notified incident whose subject, `(kind, cause_key)`, has an incident that `picked`
- * picks, oldest first; the cycles of their subjects, and the message facts about them.
- */
-async function readCycles(db: Reader, picked: SQL | undefined, params: ParamReader) {
-  const ofSubject = db
-    .select({ id: subject.id })
-    .from(subject)
-    .where(and(eq(subject.kind, incidents.kind), eq(subject.causeKey, incidents.causeKey), picked));
-  const rows = await db
-    .select()
-    .from(incidents)
-    .where(and(inArray(incidents.kind, NOTIFIED_KINDS), exists(ofSubject)))
-    .orderBy(asc(incidents.openedAt), asc(incidents.id));
-  const ids = rows.map(({ id }) => id);
-  const facts = await readFacts(db, ids);
-  const graceMs = params.get('notifications.incidentRecurrenceGraceHours') * HOUR_MS;
-  return { rows, cycles: cyclesOf(rows, { facts, graceMs }), facts, graceMs };
-}
-
 /** Whether an incident of `cycle` is open at `at`. */
 const isOpenAt = (cycle: Cycle, at: number): boolean =>
   cycle.members.some(
@@ -276,8 +188,11 @@ async function openCycleReminders(db: Reader, params: ParamReader, at: EpochMs) 
   if (!(await canNotify(db, params, 'notifications.category.incidents'))) {
     return [];
   }
-  const openAt = or(isNull(subject.closedAt), gt(subject.closedAt, new Date(at)));
-  const { cycles, facts } = await readCycles(db, openAt, params);
+  const { cycles, facts } = await readCycles(
+    db,
+    ({ closedAt }) => or(isNull(closedAt), gt(closedAt, new Date(at))),
+    params,
+  );
   const periodMs = params.get('notifications.incidentReminderDays') * DAY_MS;
   return cycles
     .filter((cycle) => isOpenAt(cycle, at) && wasStartSent(facts, cycle))
@@ -315,9 +230,9 @@ function pendingEnds(cycle: Cycle, facts: readonly FactRow[]): readonly number[]
 
 /**
  * The end message that the closing of `row`, recorded at `closedAt`, gives (TEL-15,
- * CL-TEL-08): when the start of its cycle was sent and no incident of its subject opened again
- * within the window, due once it has stayed closed `notifications.incidentRecurrenceGraceHours`,
- * the sub-option `notifications.incidentEnd` being on.
+ * CL-TEL-08): when the start of its cycle was sent and its closing ended the cycle, no incident
+ * of the cycle being open or closed after it (§1.7), due once it has stayed closed
+ * `notifications.incidentRecurrenceGraceHours`, the sub-option `notifications.incidentEnd` on.
  */
 function endMessage(
   { row, closedAt }: Readonly<{ row: IncidentRow; closedAt: EpochMs }>,
@@ -325,7 +240,7 @@ function endMessage(
   { read, params }: Context,
 ): readonly Planned[] {
   if (
-    cycle.members.at(-1) !== row ||
+    !doesEndCycle(cycle, row) ||
     !wasStartSent(read.facts, cycle) ||
     !params.get('notifications.incidentEnd')
   ) {
@@ -400,7 +315,7 @@ export async function incidentFactMessages(
 ): Promise<Readonly<{ messages: readonly MessageDescriptor[]; moot: readonly number[] }>> {
   const params = await getParams(db);
   const ids = facts.map(({ incidentId }) => incidentId).filter((id) => id !== null);
-  const read = await readCycles(db, inArray(subject.id, ids), params);
+  const read = await readCycles(db, (picked) => inArray(picked.id, ids), params);
   const isOn = await canNotify(db, params, 'notifications.category.incidents');
   const results = facts.flatMap((fact) => {
     const row = read.rows.find(({ id }) => id === fact.incidentId);
