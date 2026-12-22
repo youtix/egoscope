@@ -33,6 +33,9 @@ const PADDING = 'x'.repeat(200);
 
 type Files = readonly (readonly [string, string])[];
 
+// The key of a table's second-pass columns in the manifest.
+const SECOND_PASS = 'second_pass_columns';
+
 // The manifest as JSON gives it, its keys in snake case, and its tables.
 const manifestShape = z.record(z.string(), z.unknown());
 const columnsShape = z.array(z.looseObject({ name: z.string() }));
@@ -41,9 +44,8 @@ const tablesShape = z.array(
 );
 type Manifest = z.infer<typeof manifestShape>;
 type ManifestTables = z.infer<typeof tablesShape>;
-type ManifestColumn = z.infer<typeof columnsShape>[number];
-// A column that only a foreign key declared on its table holds, a key of two columns.
-const TABLE_KEY_COLUMN = ['backtest_request_types', 'sheet_version_number'] as const;
+// A table whose columns only foreign keys declared on the table reference, one of them a key of two columns.
+const TABLE_KEYED = 'backtest_request_types';
 
 /** The entries of the archive of `db`, a backup's of `kind` when given, each as text. */
 async function filesOf(db: Database, kind?: BackupKind): Promise<Files> {
@@ -92,27 +94,28 @@ const withTables = (files: Files, change: (tables: ManifestTables) => unknown): 
     tables: change(tablesShape.parse(manifest['tables'])),
   }));
 
-/** `files` with the column `column` of the table `table` that `change` makes of it in the manifest. */
-const withColumn = (
-  files: Files,
-  [table, column]: readonly [string, string],
-  change: (listed: ManifestColumn) => ManifestColumn,
-): Files =>
+/**
+ * `files` with the manifest's first column of `table` whose name is not `id` changed by
+ * `change`: `abbreviation` of `teams`, a `text` that takes no null, `team_id` of
+ * `team_source_refs`, which references `teams.id`, and `backtest_request_id` of
+ * `backtest_request_types`, which a foreign key declared on its table references.
+ */
+const withColumn = (files: Files, table: string, change: Readonly<Record<string, unknown>>) =>
   withTables(files, (tables) =>
-    tables.map((entry) =>
-      entry.name === table
-        ? {
-            ...entry,
-            columns: entry.columns.map((listed) =>
-              listed.name === column ? change(listed) : listed,
-            ),
-          }
-        : entry,
-    ),
+    tables.map((listed) => {
+      if (listed.name !== table) {
+        return listed;
+      }
+      const at = listed.columns.findIndex((column) => column.name !== 'id');
+      const columns = listed.columns.map((column, index) =>
+        index === at ? { ...column, ...change } : column,
+      );
+      return { ...listed, columns };
+    }),
   );
 
 /** What the manifest of `files` says that the column `column` of `table` references. */
-const referenceIn = (files: Files, [table, column]: readonly [string, string]): unknown =>
+const referenceIn = (files: Files, table: string, column: string): unknown =>
   tablesShape
     .parse(manifestOf(files)['tables'])
     .find((entry) => entry.name === table)
@@ -226,7 +229,10 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-53] opens the full export that this build writes, which names the reference of the column of a key declared on its table', async () => {
     const opened = await openArchive(await packed(files));
 
-    expect(referenceIn(files, TABLE_KEY_COLUMN)).toBe('type_sheet_versions.version_number');
+    expect([
+      referenceIn(files, TABLE_KEYED, 'backtest_request_id'),
+      referenceIn(files, TABLE_KEYED, 'sheet_version_number'),
+    ]).toStrictEqual(['backtest_requests.id', 'type_sheet_versions.version_number']);
     expect(opened.ok).toBe(true);
   });
 
@@ -342,23 +348,43 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ['of another format version', (all: Files) => withKey(all, 'format_version', '1.1')],
     ['with a table fewer', (all: Files) => withTables(all, (tables) => tables.slice(1))],
     ['with a table more', (all: Files) => withTables(all, (tables) => [...tables, tables[0]])],
+    ['with a column renamed', (all: Files) => withColumn(all, 'teams', { name: 'label' })],
     [
-      'with a column renamed',
-      (all: Files) =>
-        withColumn(all, ['teams', 'name'], (column) => ({ ...column, name: 'label' })),
+      'with a column of another type',
+      (all: Files) => withColumn(all, 'teams', { type: 'varchar' }),
+    ],
+    ['with a column that takes null', (all: Files) => withColumn(all, 'teams', { nullable: true })],
+    [
+      'with a reference to another column',
+      (all: Files) => withColumn(all, 'team_source_refs', { references: 'teams.abbreviation' }),
     ],
     [
       'with no reference for the column of a key declared on its table',
-      (all: Files) =>
-        withColumn(all, TABLE_KEY_COLUMN, (column) => ({ ...column, references: null })),
+      (all: Files) => withColumn(all, TABLE_KEYED, { references: null }),
     ],
     [
       'with another reference for the column of a key declared on its table',
+      (all: Files) => withColumn(all, TABLE_KEYED, { references: 'backtest_requests.player_id' }),
+    ],
+    [
+      'with a second-pass column fewer',
       (all: Files) =>
-        withColumn(all, TABLE_KEY_COLUMN, (column) => ({
-          ...column,
-          references: 'type_sheet_versions.event_type_id',
-        })),
+        withTables(all, (tables) =>
+          tables.map((table) =>
+            table.name === 'event_types'
+              ? { ...table, [SECOND_PASS]: ['split_from_type_id'] }
+              : table,
+          ),
+        ),
+    ],
+    [
+      "with a table's rows in another file",
+      (all: Files) =>
+        withTables(all, (tables) =>
+          tables.map((table) =>
+            table.name === 'teams' ? { ...table, file: 'players.jsonl' } : table,
+          ),
+        ),
     ],
   ])(
     '[TRV-53] refuses the archive of another version of the application, its manifest %s',

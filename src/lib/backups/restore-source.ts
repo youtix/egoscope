@@ -6,7 +6,7 @@ import { decrypt } from './encryption';
 import { callStorage } from './storage-calls';
 import { partsOf } from './zip';
 
-import type { StorageAccess } from './storage-calls';
+import type { StorageAccess, StorageCallAccess } from './storage-calls';
 import type { BackupStorageError } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
 import type { Secret } from '@/lib/env';
@@ -65,8 +65,11 @@ async function bytesOf(stream: ReadableStream<Uint8Array>): Promise<Uint8Array |
 
 /**
  * The backup file named `name`, downloaded whole from the backup storage as a stream
- * (TRV-53, CL-TRV-04, ADR 0018), each call through the quota guard of `db`: the listing
- * finds the complete file of that name, and the download reads it to its end.
+ * (TRV-53, CL-TRV-04, ADR 0018), each call through the quota guard of `db`, which counts
+ * it and holds back one that a refusal defers (TRV-04, CL-TRV-28): the listing finds the
+ * complete file of that name, and the download reads it to its end. A failed call is not
+ * journaled (TRV-41, TRV-42): the command answers the person who runs it at once and keeps
+ * no work to try again, so the entry "service call failed" would be false of it.
  */
 export async function downloadBackup(
   db: Database,
@@ -74,7 +77,8 @@ export async function downloadBackup(
   name: string,
 ): Promise<Result<Uint8Array, SourceRefusal>> {
   const { storage, context } = access;
-  const listed = await callStorage(db, async () => storage.list(context));
+  const counted: StorageCallAccess = { ...access, recording: 'counted_only' };
+  const listed = await callStorage(db, counted, async () => storage.list(context));
   if (!listed.ok) {
     return err({ kind: 'storage_failed', error: listed.error });
   }
@@ -82,7 +86,7 @@ export async function downloadBackup(
   if (file === undefined) {
     return err({ kind: 'backup_not_found', name });
   }
-  const download = await callStorage(db, async () => storage.download(file.id, context));
+  const download = await callStorage(db, counted, async () => storage.download(file.id, context));
   if (!download.ok) {
     return err({ kind: 'storage_failed', error: download.error });
   }

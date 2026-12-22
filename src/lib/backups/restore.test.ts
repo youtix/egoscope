@@ -48,6 +48,8 @@ const DIGEST = Buffer.alloc(32, 0xa7);
 // A type withdrawn as merged into the media storm, and an initial password long enough.
 const MERGED = 'quiet-surge';
 const INITIAL = 'violet-ridge-lantern';
+// The tables whose counts the summary shows.
+const SHOWN_TABLES = ['followed_players', 'events', 'cases', 'imports'];
 const NOTHING: LedgerReapplied = {
   playersDeletedAgain: 0,
   eventsWithdrawnAgain: 0,
@@ -315,22 +317,34 @@ describe('restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   describe('into a database without an account', () => {
-    it('[TRV-53] [CL-TRV-05] [CL-TRV-06] creates the account from the initial password, and says that the ledger was not carried over', async () => {
-      const fresh = await instance(INITIAL);
+    it.each([
+      ['not carried over without the previous database', false],
+      ['carried over from the previous database', true],
+    ])(
+      '[TRV-53] [CL-TRV-05] [CL-TRV-06] creates the account from the initial password, and says that the ledger was %s',
+      async (_what, withPrevious) => {
+        const left = await createTestDatabase();
+        onTestFinished(left.close);
+        const fresh = await instance(INITIAL);
 
-      const restored = await fresh.restore(target, await packed(source), steps());
+        const restored = await fresh.restore(
+          target,
+          await packed(source),
+          steps({ previous: withPrevious ? left.db : null }),
+        );
 
-      expect(restored).toStrictEqual({
-        ok: true,
-        value: { accountCreated: true, failedChecks: [] },
-      });
-      await expect(
-        target.select({ status: accounts.passwordStatus }).from(accounts),
-      ).resolves.toStrictEqual([{ status: 'initial' }]);
-      await expect(fresh.restoreSummary(target)).resolves.toMatchObject({
-        ledgerCarriedOver: false,
-      });
-    });
+        expect(restored).toStrictEqual({
+          ok: true,
+          value: { accountCreated: true, failedChecks: [] },
+        });
+        await expect(
+          target.select({ status: accounts.passwordStatus }).from(accounts),
+        ).resolves.toStrictEqual([{ status: 'initial' }]);
+        await expect(fresh.restoreSummary(target)).resolves.toMatchObject({
+          ledgerCarriedOver: withPrevious,
+        });
+      },
+    );
 
     it('[TRV-53] [CL-TRV-05] refuses it without an initial password, and restores nothing', async () => {
       await profiledPlayer(source);
@@ -476,8 +490,24 @@ describe('restoreSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   ])('[TRV-53] [CL-TRV-06] gives the last restore, of a backup %s', async (_when, at, older) => {
     await restore(target, await packed(source, 'manual', toEpochMs(NOW - 2 * DAY)), steps());
     clock.advance(DAY);
+    // Two reports that the archive brings back: one earlier, and one of the same instant
+    // as the restore that follows, which a larger identifier tells apart.
+    await source.insert(restoreReports).values(
+      [toEpochMs(NOW - 2 * DAY), SECOND_AT].map((restoredAt) => ({
+        restoredAt: new Date(restoredAt),
+        backupCreatedAt: new Date(NOW - 3 * DAY),
+        sourceKind: 'full_export' as const,
+        tableCounts: Object.fromEntries(SHOWN_TABLES.map((table) => [table, 0])),
+        playersDeletedAgain: 0,
+        eventsWithdrawnAgain: 0,
+        ledgerCarriedOver: true,
+        olderThanHorizon: false,
+        consistencyCheckPassed: true,
+      })),
+    );
     await restore(target, await packed(source, 'weekly', toEpochMs(at)), steps());
 
+    await expect(target.$count(restoreReports)).resolves.toBe(3);
     await expect(restoreSummary(target)).resolves.toMatchObject({
       restoredAt: SECOND_AT,
       backupCreatedAt: at,

@@ -1,7 +1,8 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createFakeBackupStorage } from '@/lib/backup-storage';
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, journalEntries, quotaUsage } from '@/lib/db';
 import { parseServerEnv } from '@/lib/env';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -25,6 +26,7 @@ const OTHER_KEY_TEXT = Buffer.alloc(32, 9).toString('base64');
 const ARCHIVE = Buffer.concat([Buffer.from('PK\u{3}\u{4}', 'latin1'), Buffer.from('entries')]);
 const NAME = 'egoscope-backup-20261115T040000Z-weekly.bin';
 const UNAVAILABLE = { kind: 'unavailable' } as const;
+const REQUESTS_PER_HOUR = 'quotas.backupStorage.requestsPerHour';
 
 /** The backup key that the configuration gives for `text`. */
 function keyOf(text: string): Secret {
@@ -114,7 +116,7 @@ describe('downloadBackup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it.each([['list' as const], ['download' as const]])(
-    '[TRV-53] refuses when the storage fails to %s',
+    '[TRV-53] [TRV-41] [TRV-42] refuses when the storage fails to %s, and journals no failed call, since the command answers at once',
     async (operation) => {
       await storage.upload(NAME, ARCHIVE, CONTEXT);
       storage.failNext(operation, UNAVAILABLE);
@@ -123,8 +125,36 @@ describe('downloadBackup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ok: false,
         error: { kind: 'storage_failed', error: UNAVAILABLE },
       });
+      expect(
+        await db.select({ messageKey: journalEntries.messageKey }).from(journalEntries),
+      ).toStrictEqual([]);
     },
   );
+
+  it('[TRV-04] [CL-TRV-28] counts the listing and the download in the quota guard, and a call that the guard holds back is never made', async () => {
+    await storage.upload(NAME, ARCHIVE, CONTEXT);
+    await download(storage);
+    const counted = await db
+      .select({ used: quotaUsage.used })
+      .from(quotaUsage)
+      .where(eq(quotaUsage.limitKey, REQUESTS_PER_HOUR));
+    storage.failNext('download', { kind: 'rate_limited' }, toEpochMs(AT + HOUR_MS));
+
+    const limited = await download(storage);
+    const held = await download(storage);
+
+    expect(counted).toStrictEqual([{ used: 2 }]);
+    expect([limited, held]).toStrictEqual([
+      { ok: false, error: { kind: 'storage_failed', error: { kind: 'rate_limited' } } },
+      {
+        ok: false,
+        error: {
+          kind: 'storage_failed',
+          error: { kind: 'deferred', availableAt: toEpochMs(AT + HOUR_MS) },
+        },
+      },
+    ]);
+  });
 
   it('[TRV-53] refuses a download that breaks off', async () => {
     await storage.upload(NAME, ARCHIVE, CONTEXT);

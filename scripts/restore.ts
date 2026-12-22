@@ -10,8 +10,12 @@
  * It restores a full export, or a backup that is a local file or that it downloads from the
  * backup storage by name, into the database of DATABASE_URL_UNPOOLED: the current database,
  * whose application data it replaces, or a new empty one, which it migrates first. It never
- * overwrites the withdrawal ledger nor the account data. Its environment:
+ * overwrites the withdrawal ledger nor the account data. Stop the application and its
+ * scheduled tasks first: whatever they write meanwhile is replaced or lost. Its environment:
  *
+ * - DATABASE_URL and DATABASE_URL_UNPOOLED: the pooled and the direct connection strings of
+ *   the target, as the deployment configuration holds them. Without both, the application
+ *   would take a database in memory, so the command refuses and restores nothing.
  * - BACKUP_ENCRYPTION_KEY: the key the backup was made with, read from the environment and
  *   never asked for nor printed; a backup made under an earlier key is restored by running
  *   the command with that key. A full export needs no key.
@@ -22,7 +26,8 @@
  *   reachable: the restore first copies its withdrawal ledger and continues every number
  *   from it. Its fingerprints match the restored events only while FINGERPRINT_KEY is the
  *   same in both installations. Without it, events withdrawn after the file's date may come
- *   back, and the summary says so.
+ *   back, and the summary says so; the summary of a later restore into the same database
+ *   no longer says it, since that database then holds its account, so read the first one.
  * - the backup storage's variables, for `--backup`.
  *
  * It prints the restore summary and ends by naming the next step, the installation check,
@@ -51,7 +56,7 @@ import type {
   SourceRefusal,
 } from '@/lib/backups';
 import type { Database } from '@/lib/db';
-import type { Secret } from '@/lib/env';
+import type { Secret, ServerEnv } from '@/lib/env';
 import type { Result } from '@/lib/result';
 
 const USAGE =
@@ -72,13 +77,23 @@ const NOTHING_REAPPLIED: LedgerReapplied = {
  * deletes again each restored player that a deleted-player entry matches, withdraws again
  * each restored event that a live fingerprint certainly matches, lists the ambiguous ones,
  * keeps the larger of the counter and the backup's `withdrawnEventCount`, and records the
- * full recalculation, whatever it re-applied (CL-TRV-06, CL-SEN-18). Until then it
- * re-applies nothing, and the consistency check reports a counter below the backup's.
+ * full recalculation, whatever it re-applied (CL-TRV-06, CL-SEN-18). It erases several
+ * events in one transaction, so it locks every one of their event rows, in ascending id,
+ * before its first case lock, as the comment of `eraseEventData` in
+ * `src/lib/sensitivity/erase.ts` requires: erasing them one by one would hold a case row
+ * while waiting for an event row that a one-event erasure in the same case holds, a
+ * deadlock. Until then it re-applies nothing, and the consistency check reports a counter
+ * below the backup's.
  */
 const reapplyLedger: RestoreSteps['reapplyLedger'] = () => NOTHING_REAPPLIED;
 
+/** What the command says when it has no Postgres server to restore into. */
+const NO_TARGET =
+  '✖ restore: no target database: set DATABASE_URL and DATABASE_URL_UNPOOLED to the connection strings of the database to restore into. Nothing was restored.';
+
 /** Where the file comes from: a local path, or the name of a backup in the backup storage. */
-type Source = Readonly<{ kind: 'file'; path: string }> | Readonly<{ kind: 'backup'; name: string }>;
+export type Source =
+  Readonly<{ kind: 'file'; path: string }> | Readonly<{ kind: 'backup'; name: string }>;
 
 /** The source that the command's arguments name, or null when they name none. */
 export function sourceOf(args: readonly string[]): Source | null {
@@ -264,6 +279,11 @@ async function previousDatabase(): Promise<Database | null> {
   return previous.ok ? previous.db : null;
 }
 
+/** The steps that the command gives the restore, with the database that the installation leaves, when given. */
+export function stepsOf(previous: Database | null): RestoreSteps {
+  return { previous, copyLedger, reapplyLedger };
+}
+
 /** Prints what the restore did, its summary first; its exit status. */
 async function reported(db: Database, restored: Restored): Promise<number> {
   const summary = await restoreSummary(db);
@@ -285,40 +305,52 @@ async function reported(db: Database, restored: Restored): Promise<number> {
   return restored.failedChecks.length === 0 ? 0 : 1;
 }
 
-/** The restore of `source` into the target, with the summary it prints; its exit status. */
-async function restoreFrom(source: Source, key: Secret | null): Promise<number> {
-  const target = await getDirectDb();
-  if (!target.ok) {
+/** The code of a connection lost or refused, never its message, which can name the host (TRV-64). */
+function codeOf(error: unknown): string {
+  const failure = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  return failure instanceof Error && 'code' in failure ? String(failure.code) : 'unexpected';
+}
+
+/** What the command restores: its source, the backup key, and the steps it gives the restore. */
+export type Restoring = Readonly<{ source: Source; key: Secret | null; steps: RestoreSteps }>;
+
+/**
+ * The restore of `source` into `target`, migrated, with `steps`, and the summary it prints
+ * (TRV-53, CL-TRV-06): its exit status, 1 for a refusal, a stop, or a restore kept whose
+ * consistency check failed.
+ */
+export async function restoreFrom(
+  target: Database,
+  { source, key, steps }: Restoring,
+): Promise<number> {
+  try {
+    const archive = await archiveFrom(target, source, key);
+    if (!archive.ok) {
+      console.error(`✖ restore: ${archive.error}`);
+      return 1;
+    }
+    const restored = await restore(target, archive.value, steps);
+    if (!restored.ok) {
+      console.error(`✖ restore: ${refusalText(restored.error)} Nothing was restored.`);
+      return 1;
+    }
+    return await reported(target, restored.value);
+  } catch (error) {
     console.error(
-      '✖ restore: no target database: set DATABASE_URL_UNPOOLED to its direct connection string.',
+      `✖ restore: the restore stopped (${codeOf(error)}); its transaction keeps all of it or none of it: run the command again.`,
     );
     return 1;
   }
-  const archive = await archiveFrom(target.db, source, key);
-  if (!archive.ok) {
-    console.error(`✖ restore: ${archive.error}`);
-    return 1;
-  }
-  const steps = { previous: await previousDatabase(), copyLedger, reapplyLedger };
-  const restored = await restore(target.db, archive.value, steps);
-  if (!restored.ok) {
-    console.error(`✖ restore: ${refusalText(restored.error)} Nothing was restored.`);
-    return 1;
-  }
-  return reported(target.db, restored.value);
 }
 
-/** The source and the backup key of the command, its target migrated, or what the command says instead. */
-async function prepared(
-  args: readonly string[],
-): Promise<Result<Readonly<{ source: Source; key: Secret | null }>, string>> {
-  const source = sourceOf(args);
-  if (source === null) {
-    return err(USAGE);
-  }
-  const env = readServerEnv();
-  if (!env.ok) {
-    return err(`✖ restore: the server environment is invalid: ${env.error.variables.join(', ')}.`);
+/**
+ * The target of the command, the Postgres server of DATABASE_URL_UNPOOLED, migrated, or what
+ * the command says instead: without DATABASE_URL beside it, the application would take a
+ * database in memory, which the command refuses.
+ */
+async function migratedTarget(env: ServerEnv): Promise<Result<Database, string>> {
+  if (env.DATABASE_URL === undefined || env.DATABASE_URL_UNPOOLED === undefined) {
+    return err(NO_TARGET);
   }
   const migrated = await migrateDatabase();
   if (!migrated.ok) {
@@ -328,13 +360,27 @@ async function prepared(
       `✖ restore: the target database could not be migrated (${reason}): nothing was restored.`,
     );
   }
-  return ok({ source, key: env.env.BACKUP_ENCRYPTION_KEY ?? null });
+  const target = await getDirectDb();
+  return target.ok ? ok(target.db) : err(NO_TARGET);
 }
 
-/** The code of a connection lost or refused, never its message, which can name the host (TRV-64). */
-function codeOf(error: unknown): string {
-  const failure = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-  return failure instanceof Error && 'code' in failure ? String(failure.code) : 'unexpected';
+/** What the command restores and into which database, migrated, or what it says instead. */
+type Prepared = Readonly<{ source: Source; key: Secret | null; target: Database }>;
+
+/** The source, the backup key and the target of the command, migrated, or what the command says instead. */
+async function prepared(args: readonly string[]): Promise<Result<Prepared, string>> {
+  const source = sourceOf(args);
+  if (source === null) {
+    return err(USAGE);
+  }
+  const env = readServerEnv();
+  if (!env.ok) {
+    return err(`✖ restore: the server environment is invalid: ${env.error.variables.join(', ')}.`);
+  }
+  const target = await migratedTarget(env.env);
+  return target.ok
+    ? ok({ source, key: env.env.BACKUP_ENCRYPTION_KEY ?? null, target: target.value })
+    : target;
 }
 
 /** The command, from its arguments to its exit status. */
@@ -344,14 +390,8 @@ async function main(args: readonly string[]): Promise<number> {
     console.error(command.error);
     return 1;
   }
-  try {
-    return await restoreFrom(command.value.source, command.value.key);
-  } catch (error) {
-    console.error(
-      `✖ restore: the restore stopped (${codeOf(error)}); its transaction keeps all of it or none of it: run the command again.`,
-    );
-    return 1;
-  }
+  const { source, key, target } = command.value;
+  return restoreFrom(target, { source, key, steps: stepsOf(await previousDatabase()) });
 }
 
 if (import.meta.main) {

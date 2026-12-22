@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { backupStorage, createFakeBackupStorage } from '@/lib/backup-storage';
 import { exportAll, restore, restoreSummary } from '@/lib/backups';
 import {
   accounts,
@@ -13,14 +14,22 @@ import {
   events,
   followedPlayers,
   imports,
+  restoreReports,
   teams,
 } from '@/lib/db';
+import { parseServerEnv, readServerEnv } from '@/lib/env';
 import { getProfile, processRecalculationJobs, requestFullRecalculation } from '@/lib/sensitivity';
-import { DATABASE_TEST_TIMEOUT_MS, MEDIA_STORM, profiledPlayer } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertWithdrawnEventCount,
+  MEDIA_STORM,
+  profiledPlayer,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { checkText, refusalText, sourceOf, summaryLines } from './restore';
+import { checkText, refusalText, restoreFrom, sourceOf, stepsOf, summaryLines } from './restore';
 
+import type { Source } from './restore';
 import type { RestoreSteps, RestoreSummary } from '@/lib/backups';
 import type { Database, DatabaseResult } from '@/lib/db';
 import type { StatsSourceAccess } from '@/lib/stats-source';
@@ -36,6 +45,16 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDb: harness.getDb,
   getDirectDb: harness.getDirectDb,
 }));
+
+// The configuration that the account reads, and the storage that a backup is downloaded from.
+vi.mock(import('@/lib/env'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, readServerEnv: vi.fn(original.readServerEnv) };
+});
+vi.mock(import('@/lib/backup-storage'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, backupStorage: vi.fn(original.backupStorage) };
+});
 
 // The recalculation reads the shared fake of the statistics source.
 vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
@@ -54,13 +73,24 @@ const INITIAL = 'violet-ridge-lantern';
 // A direct connection string to a port where nothing listens, with a password of its own.
 const REFUSED_URL = 'postgresql://app:hunter2-value@127.0.0.1:2/egoscope?sslmode=verify-full';
 const NOTHING = { playersDeletedAgain: 0, eventsWithdrawnAgain: 0, eventsToCheck: [] };
+// A backup of the storage, its size limit, and the bounds of the calls to it.
+const NAME = 'egoscope-backup-20261201T090000Z-manual.bin';
+const MAX_FILE_BYTES = 1_000_000;
+const CONTEXT = { deadline: LATER, signal: new AbortController().signal };
+// The lines that every restore of an empty full export of T prints first.
+const RESTORED_EMPTY = [
+  'Restored the full export of 2026-12-01T09:00:00.000Z: 0 players, 0 events, 0 cases, 0 research results.',
+  'Players deleted again: 0. Events withdrawn again: 0.',
+  'Changes made after 2026-12-01T09:00:00.000Z — imports, corrections, dismissals, requalifications, settings — are lost.',
+];
+const NEXT_STEP =
+  'Next step: run the installation check of the status screen, which rewrites the wake plan.';
 
 type Outcome = Readonly<{ status: number | null; lines: readonly string[] }>;
 
 /**
  * Runs the command as a developer does, with these variables beside the environment of the
- * test, where every variable of the server environment starts unset (vitest.config.ts):
- * without a database URL, its target is a database in memory, empty.
+ * test, where every variable of the server environment starts unset (vitest.config.ts).
  */
 function run(args: readonly string[], variables: Readonly<Record<string, string>> = {}): Outcome {
   const result = spawnSync(
@@ -107,6 +137,33 @@ const countsOf = async (db: Database) => ({
   researchResults: await db.$count(imports),
 });
 
+/** What `restoreFrom` printed, line by line, to the standard output and to the error output. */
+function printed() {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  return () => ({
+    info: info.mock.calls.map(([line]: unknown[]) => line),
+    error: error.mock.calls.map(([line]: unknown[]) => line),
+  });
+}
+
+/** What the command restores from `source`, a full export, with `steps`. */
+const restoring = (source: Source, steps: RestoreSteps = stepsOf(null)) => ({
+  source,
+  key: null,
+  steps,
+});
+
+/** A target that holds an account already, as the current database of an installation does. */
+async function withAccount(db: Database): Promise<Database> {
+  await db.insert(accounts).values({
+    passwordHash: 'scrypt$hash',
+    passwordStatus: 'chosen',
+    initialPasswordFingerprint: 'scrypt$fingerprint',
+  });
+  return db;
+}
+
 /** A new database of the test's own. */
 async function freshDatabase(): Promise<Database> {
   const created = await createTestDatabase();
@@ -128,50 +185,157 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
   });
 
-  it('[TRV-53] [CL-TRV-06] restores a full export into a new empty database, creates its account and names the next step', async () => {
-    const source = await freshDatabase();
-    await source.insert(teams).values({ abbreviation: 'ZZQ', name: 'Quietvale Herons' });
-    const file = fileOf(await exported(source));
+  it.each([
+    ['without any connection string', {}],
+    ['with the direct one alone', { DATABASE_URL_UNPOOLED: REFUSED_URL }],
+  ])(
+    '[TRV-53] [TRV-64] refuses to run %s, where the application would take a database in memory, and restores nothing',
+    async (_what, variables) => {
+      const file = fileOf(await exported(await freshDatabase()));
 
-    const { status, lines } = run([file], { INITIAL_PASSWORD: INITIAL });
+      const { status, lines } = run([file], { INITIAL_PASSWORD: INITIAL, ...variables });
 
-    expect(lines).toStrictEqual(
-      expect.arrayContaining([
-        'Restored the full export of 2026-12-01T09:00:00.000Z: 0 players, 0 events, 0 cases, 0 research results.',
-        'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
-        'The consistency check passed.',
-        'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
-        'Next step: run the installation check of the status screen, which rewrites the wake plan.',
-      ]),
-    );
-    expect(lines.join('\n')).not.toContain(INITIAL);
-    expect(status).toBe(0);
-  });
+      expect(status).toBe(1);
+      expect(lines).toContain(
+        '✖ restore: no target database: set DATABASE_URL and DATABASE_URL_UNPOOLED to the connection strings of the database to restore into. Nothing was restored.',
+      );
+      expect(lines.join('\n')).not.toMatch(/Restored|127\.0\.0\.1|hunter2-value/u);
+    },
+  );
 
-  it('[TRV-53] [CL-TRV-04] asks for the key of a backup, and restores nothing', () => {
-    const { status, lines } = run([fileOf('EGOSCOPE-BACKUP1 sealed bytes')], {
-      INITIAL_PASSWORD: INITIAL,
-    });
-
-    expect(status).toBe(1);
-    expect(lines).toContain(
-      '✖ restore: This file is a backup, which needs BACKUP_ENCRYPTION_KEY: set it to the key the backup was made with.',
-    );
-  });
-
-  it('[TRV-53] [TRV-64] stops on a previous database it cannot reach, and never names its host nor its password', async () => {
+  it('[TRV-53] [TRV-64] stops on a target it cannot reach, and never names its host nor its password', async () => {
     const file = fileOf(await exported(await freshDatabase()));
 
     const { status, lines } = run([file], {
       INITIAL_PASSWORD: INITIAL,
-      PREVIOUS_DATABASE_URL_UNPOOLED: REFUSED_URL,
+      DATABASE_URL: REFUSED_URL,
+      DATABASE_URL_UNPOOLED: REFUSED_URL,
     });
 
     expect(status).toBe(1);
     expect(lines).toContain(
-      '✖ restore: the restore stopped (ECONNREFUSED); its transaction keeps all of it or none of it: run the command again.',
+      '✖ restore: the target database could not be migrated (ECONNREFUSED): nothing was restored.',
     );
     expect(lines.join('\n')).not.toMatch(/127\.0\.0\.1|hunter2-value/u);
+  });
+
+  it('[TRV-53] [CL-TRV-04] asks for the key of a backup, and restores nothing', async () => {
+    const target = await withAccount(await freshDatabase());
+    const output = printed();
+
+    const status = await restoreFrom(
+      target,
+      restoring({ kind: 'file', path: fileOf('EGOSCOPE-BACKUP1 sealed bytes') }),
+    );
+
+    expect([status, output()]).toStrictEqual([
+      1,
+      {
+        info: [],
+        error: [
+          '✖ restore: This file is a backup, which needs BACKUP_ENCRYPTION_KEY: set it to the key the backup was made with.',
+        ],
+      },
+    ]);
+    await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-53] [CL-TRV-05] [CL-TRV-06] restores a full export into a new empty database, creates its account and names the next step', async () => {
+    const configured = parseServerEnv({ ...process.env, INITIAL_PASSWORD: INITIAL });
+    vi.mocked(readServerEnv).mockReturnValue(configured);
+    const source = await freshDatabase();
+    await source.insert(teams).values({ abbreviation: 'ZZQ', name: 'Quietvale Herons' });
+    const file = fileOf(await exported(source));
+    const target = await freshDatabase();
+    const output = printed();
+
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
+
+    expect([status, output()]).toStrictEqual([
+      0,
+      {
+        info: [
+          ...RESTORED_EMPTY,
+          'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
+          'The consistency check passed.',
+          'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
+          NEXT_STEP,
+        ],
+        error: [],
+      },
+    ]);
+    await expect(
+      target.select({ abbreviation: teams.abbreviation }).from(teams),
+    ).resolves.toStrictEqual([{ abbreviation: 'ZZQ' }]);
+  });
+
+  it('[TRV-53] [CL-TRV-06] keeps a restore whose consistency check fails, prints each failed check and exits with 1', async () => {
+    const source = await freshDatabase();
+    await insertWithdrawnEventCount(source, 3);
+    const file = fileOf(await exported(source));
+    const target = await withAccount(await freshDatabase());
+    const output = printed();
+
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
+
+    expect([status, output()]).toStrictEqual([
+      1,
+      {
+        info: [...RESTORED_EMPTY, 'The consistency check failed: the restore is kept.', NEXT_STEP],
+        error: ["✖ The withdrawn-events counter is 0, below the backup's 3."],
+      },
+    ]);
+    await expect(
+      target.select({ passed: restoreReports.consistencyCheckPassed }).from(restoreReports),
+    ).resolves.toStrictEqual([{ passed: false }]);
+  });
+
+  it('[TRV-53] downloads a backup by its name from the backup storage, and names a name that it does not hold', async () => {
+    const storage = createFakeBackupStorage({ maxFileBytes: MAX_FILE_BYTES });
+    vi.mocked(backupStorage).mockReturnValue(storage);
+    await storage.ensureContainer(CONTEXT);
+    const target = await withAccount(await freshDatabase());
+    const output = printed();
+
+    const missing = await restoreFrom(target, restoring({ kind: 'backup', name: NAME }));
+    await storage.upload(NAME, await exported(await freshDatabase()), CONTEXT);
+    const found = await restoreFrom(target, restoring({ kind: 'backup', name: NAME }));
+
+    expect([missing, found]).toStrictEqual([1, 0]);
+    expect(output()).toStrictEqual({
+      info: [...RESTORED_EMPTY, 'The consistency check passed.', NEXT_STEP],
+      error: [
+        `✖ restore: The backup storage holds no complete backup named ${NAME}: give the name of a backup that the storage lists.`,
+      ],
+    });
+  });
+
+  it('[TRV-53] [TRV-64] stops on a previous database that fails, keeps nothing and never names its host nor its password', async () => {
+    const target = await withAccount(await freshDatabase());
+    const file = fileOf(await exported(await freshDatabase()));
+    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:2 hunter2-value'), {
+      code: 'ECONNREFUSED',
+    });
+    const copyLedger = vi
+      .fn<RestoreSteps['copyLedger']>()
+      .mockRejectedValue(
+        new Error('Failed query: select from withdrawal_fingerprints', { cause: refused }),
+      );
+    const output = printed();
+
+    const steps = { ...stepsOf(await freshDatabase()), copyLedger };
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
+
+    expect([status, output()]).toStrictEqual([
+      1,
+      {
+        info: [],
+        error: [
+          '✖ restore: the restore stopped (ECONNREFUSED); its transaction keeps all of it or none of it: run the command again.',
+        ],
+      },
+    ]);
+    await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
   });
 
   it('[TRV-53] [CA-TRV-16] gives, from the export restored into an empty database and recalculated, the same counts and the same profile', async () => {
@@ -179,12 +343,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const profiled = await profiledPlayer(source);
     await recalculate(source);
     const bytes = await exported(source);
-    const target = await freshDatabase();
-    await target.insert(accounts).values({
-      passwordHash: 'scrypt$hash',
-      passwordStatus: 'chosen',
-      initialPasswordFingerprint: 'scrypt$fingerprint',
-    });
+    const target = await withAccount(await freshDatabase());
     const steps: RestoreSteps = {
       previous: null,
       copyLedger: vi.fn<RestoreSteps['copyLedger']>(),

@@ -87,6 +87,17 @@ describe('consistencyFailures', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(check(archive)).resolves.toStrictEqual([]);
   });
 
+  it("[TRV-53] names a table that holds another number of rows than the manifest's, before the other checks", async () => {
+    await db.insert(teams).values({ abbreviation: 'ZZQ', name: 'Quietvale Herons' });
+
+    const archive = archiveWith(2, countsWith(1), 1);
+
+    await expect(check(archive)).resolves.toStrictEqual([
+      { check: 'rows', table: 'teams', expected: 2, loaded: 1 },
+      { check: 'counter', expected: 1, counted: 0 },
+    ]);
+  });
+
   it('[TRV-53] names the foreign keys that rows break, which a load past the triggers leaves', async () => {
     const failures = await db.transaction(async (tx) => {
       await tx.execute(sql`set local session_replication_role = replica`);

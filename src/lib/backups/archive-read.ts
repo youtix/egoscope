@@ -222,8 +222,9 @@ type Pair = readonly [definition: ArchiveTable, listed: RawTable];
 
 /**
  * Each table of this build beside the manifest's table at its place, or null when the
- * manifest has another format version, or another table, column or second-pass column, at
- * any place: another version of the application made the archive.
+ * manifest has another format version, or another table, file, column (its name, type,
+ * nullability or reference) or second-pass column, at any place: another version of the
+ * application made the archive.
  */
 function pairedWithBuild(manifest: RawManifest): readonly Pair[] | null {
   const built = archivedTables();
@@ -233,10 +234,11 @@ function pairedWithBuild(manifest: RawManifest): readonly Pair[] | null {
   const pairs: Pair[] = [];
   for (const [index, definition] of built.entries()) {
     const listed = manifest.tables[index];
-    const layout = [definition.name, columnsOf(definition), definition.secondPass];
+    const file = `${definition.name}.jsonl`;
+    const layout = [definition.name, file, columnsOf(definition), definition.secondPass];
     if (
       listed === undefined ||
-      JSON.stringify([listed.name, listed.columns, listed.secondPassColumns]) !==
+      JSON.stringify([listed.name, listed.file, listed.columns, listed.secondPassColumns]) !==
         JSON.stringify(layout)
     ) {
       return null;

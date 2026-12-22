@@ -44,7 +44,9 @@ export type LedgerReapplied = Readonly<{
  * database that the installation leaves, when it is still reachable, and the two steps of
  * the withdrawal ledger that the modules after `backups` own, run in the restore's
  * transaction: the copy of the previous database's ledger (`events.copyLedger`) and its
- * re-application to the restored data (`withdrawal.reapplyLedger`).
+ * re-application to the restored data (`withdrawal.reapplyLedger`). The re-application
+ * erases several events in that transaction, so it locks all their event rows, in
+ * ascending id, before its first case lock, as `sensitivity.eraseEventData` requires.
  */
 export type RestoreSteps = Readonly<{
   previous: Database | null;
