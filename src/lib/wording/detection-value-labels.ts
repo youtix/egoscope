@@ -19,4 +19,20 @@ export const DETECTION_VALUE_LABELS = {
     ['model', 'Model'],
     ['user', 'You'],
   ],
+  // --- The collection journal (COL-48, COL-49, CA-COL-25, CL-COL-07) ---------------------
+  CollectionRunOrigin: [
+    ['scheduled', 'Scheduled'],
+    ['on_demand', 'On demand'],
+  ],
+  SourceReadOutcome: [
+    ['success', 'Succeeded'],
+    ['failure', 'Failed'],
+  ],
+  SourceReadFailureReason: [
+    ['unreachable', 'The feed could not be reached'],
+    ['error_response', 'The feed answered with an error'],
+    ['requires_identification', 'The feed asks for an identification'],
+    ['unreadable', "The feed's content could not be read"],
+    ['not_a_feed', 'The address no longer leads to a news feed'],
+  ],
 } as const;
