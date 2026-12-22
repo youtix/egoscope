@@ -10,12 +10,15 @@ import {
   createTestDatabase,
   followedPlayers,
   incidents,
+  mappingCandidates,
   playerIndicators,
+  statsSourceMappings,
 } from '@/lib/db';
 import { refreshPendingCandidates, storeDirectory } from '@/lib/games';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
   insertLeagueSeason,
@@ -55,6 +58,8 @@ const DIRECTORY_SEASON = '2025-26';
 const CALL_WINDOW_MS = 60_000;
 // The team games missed that make a prolonged absence by default (JOU-22).
 const GAMES_MISSED = 10;
+// A team that no season of the directory holds, which a stored candidate may still list.
+const UNKNOWN_TEAM_ID = 999;
 const SECTIONS = [
   'Backtest requests to do',
   'Proposed supplementary requests',
@@ -327,6 +332,62 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(itemsOf('Players').slice(1)).toStrictEqual([
       'Dario Castell, Redstone Comets, Pine Valley Lynx, seasons 2025-26 to 2025-26',
       'Dario Castell, Lakeport Otters, seasons 2025-26 to 2025-26',
+    ]);
+  });
+
+  it('[IHM-20] [JOU-10] [IHM-66] lists a candidate without his seasons or a team the directory does not name, and whom he is followed as already', async () => {
+    const db = await servedDatabase();
+    await setOwnerParam(db, 'players.indicativeMin', 0);
+    const followed = await insertPlayer(db, { source: 'p02' });
+    const unmapped = await insertUnmappedPlayer(db, { displayName: 'Dario Castell' });
+    const [mapping] = await db
+      .select({ id: statsSourceMappings.id })
+      .from(statsSourceMappings)
+      .where(eq(statsSourceMappings.playerId, unmapped.id));
+    await db.insert(mappingCandidates).values({
+      mappingId: mapping?.id ?? 0,
+      sourcePlayerRef: 'p02',
+      displayName: 'Ilan Brookfield',
+      teamIds: [UNKNOWN_TEAM_ID],
+    });
+
+    await shown();
+
+    expect(itemsOf('Players').slice(1)).toStrictEqual([
+      `Ilan Brookfield, already followed as ${followed.displayName}`,
+    ]);
+  });
+
+  it('[IHM-20] [JOU-06] invites the owner to add a player while none is followed', async () => {
+    await servedDatabase();
+
+    await shown();
+
+    expect(itemsOf('Players')).toStrictEqual(['No player followed yetAdd a player']);
+    expect(linksOf('Players')).toStrictEqual([['Add a player', '/players/new']]);
+  });
+
+  it('[IHM-20] [CL-IHM-04] names a quota incident with its service, and dates an event detected at an instant in the zone of the owner', async () => {
+    const db = await servedDatabase();
+    await setOwnerParam(db, 'players.indicativeMin', 0);
+    const player = await insertPlayer(db);
+    await insertEventType(db);
+    await db.insert(incidents).values({
+      kind: 'quota_warning',
+      causeKey: 'database',
+      serviceRole: 'database',
+      openedAt: new Date(AT - HOUR),
+    });
+    await insertDetectedEvent(db, {
+      playerId: player.id,
+      overrides: { typeLinkMark: 'to_requalify', referenceAt: new Date(AT - 2 * HOUR) },
+    });
+
+    await shown();
+
+    expect(linksOf('Incidents')[0]).toStrictEqual(['Quota warning — Database', '/status']);
+    expect(itemsOf('Events and cases to review')).toStrictEqual([
+      `To requalify: an event of ${player.displayName} (Media storm)Reference date: Tuesday 24 November 2026, 06:00 Paris time`,
     ]);
   });
 
