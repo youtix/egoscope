@@ -101,6 +101,20 @@ async function stateOf(executor: Database | Transaction, event: EventRow) {
   };
 }
 
+/** Whether the transaction `tx` has ended: PGlite then refuses any statement, which Drizzle wraps. */
+async function hasEnded(tx: Transaction): Promise<boolean> {
+  try {
+    await tx.select({ rows: count() }).from(drafts);
+    return false;
+  } catch (error) {
+    return (
+      error instanceof Error &&
+      error.cause instanceof Error &&
+      error.cause.message === 'Transaction is closed'
+    );
+  }
+}
+
 /** The texts of the drafts that the committed steps wrote, oldest first. */
 async function roundsWritten(db: Database): Promise<readonly string[]> {
   const rows = await db.select({ text: drafts.text }).from(drafts).orderBy(asc(drafts.id));
@@ -174,11 +188,13 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     const given: unknown[] = [];
     const seen: unknown[] = [];
     let round = 0;
+    let committed: Transaction | undefined;
     // Each committed step writes a draft of its own, which its deletion requests read
     // outside any transaction and the rollback of the erasure leaves in place.
     const notifications: TelegramDeletion = {
       discardPending: async (tx) => {
         round += 1;
+        committed = tx;
         states.push(await stateOf(tx, event));
         await tx.insert(drafts).values({
           kind: 'exploration_response',
@@ -189,12 +205,20 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
         return round === 1 ? [FIRST] : [FIRST, SECOND];
       },
       deleteSent: async (outside, sent) => {
+        // Inside the committed step's transaction, the read below would wait on it for good.
+        if (committed === undefined || !(await hasEnded(committed))) {
+          throw new Error('The deletion step ran inside the committed step.');
+        }
         seen.push(await roundsWritten(outside));
         return { ...NOTHING_DELETED, deletedCount: sent.length };
       },
     };
     const comparing: EventEraser = async (_tx, _eventId, sentMessageIds) => {
       given.push(sentMessageIds);
+      // A third erasure means a restart without the committed step, which would refuse for good.
+      if (given.length > 2) {
+        return failingWith(new Error('Erased a third time: the committed step did not run again.'));
+      }
       return later(round === 1 ? err(UNREAD) : ok(undefined));
     };
 

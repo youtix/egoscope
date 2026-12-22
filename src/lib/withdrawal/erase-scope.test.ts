@@ -532,7 +532,7 @@ describe('the variants of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     },
   );
 
-  it('[CA-DSN-09] [DSN-26] [DSN-27] erases a historical event counted in a profile with its sources, context, corrections and case, and the recalculation leaves the profile without it', async () => {
+  it('[CA-DSN-09] [CA-DSN-16] [DSN-26] [DSN-27] erases a historical event counted in a profile with its sources, context, corrections and case, and the recalculation leaves the profile without it', async () => {
     const db = await database();
     const { player, withdrawn } = await profiledPair(db);
     await insertEventSource(db, { playerEventId: withdrawn.id });
