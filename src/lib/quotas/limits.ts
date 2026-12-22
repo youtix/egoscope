@@ -68,9 +68,10 @@ export type ServiceDeclaration = Readonly<{
 
 /**
  * The host's maximum duration of one invocation, 300 s on Hobby: a constant of the code,
- * which the hosting sheet records, not a value to enter (CL-TRV-07).
+ * which the hosting sheet records, not a value to enter (CL-TRV-07), and the lease of the
+ * work that one invocation holds (TRV-30).
  */
-const FUNCTION_LIMIT_MS = 300_000;
+export const FUNCTION_LIMIT_MS = 300_000;
 
 /**
  * The age past which a call's hold is left by a stopped function: twice the function

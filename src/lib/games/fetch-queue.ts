@@ -27,7 +27,7 @@ import { readUnit, storedVersion } from './fetch-read';
 import { dropLinesWithoutGames, postpone, request } from './fetch-requests';
 import { finishUnit, storeAnswer } from './fetch-store';
 import { settleUnit } from './outage';
-import { seasonSpans } from './queries';
+import { seasonSpans } from './stored-schedule';
 
 import type { FetchQueueContext, LeasedUnit } from './fetch-lease';
 import type { UnitReading } from './fetch-read';
@@ -83,9 +83,11 @@ function unitOf(need: FetchNeed) {
 /**
  * Adds a need to the fetch queue (STA-40): one pending unit per scope, whose level a more
  * urgent need raises instead of adding another, a need recorded while the unit is read
- * keeping it after that read; pulls the wake plan to the unit's next attempt, which a
- * unit waiting after a setback keeps: a new need never brings a retry forward (STA-36).
- * Gives that next attempt.
+ * keeping it after that read; pulls the wake plan to the unit's next attempt. A unit
+ * raised to level 1 or 2 from a later level is due at once when it waits for no setback,
+ * since the reserve of the quota is kept for those levels (STA-39, CL-STA-15), while a unit
+ * waiting after an outage or for a quota answer of the source keeps its retry: a new need
+ * never brings that forward (STA-36). Gives that next attempt.
  */
 export async function enqueue(db: Database | Transaction, need: FetchNeed): Promise<EpochMs> {
   return request(db, [unitOf(need)]);

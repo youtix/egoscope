@@ -117,7 +117,6 @@ export {
   indicators,
   nextGame,
   seasonBaseline,
-  seasonSpans,
   seasonsOf,
   teamRecords,
 } from './queries';
@@ -128,6 +127,7 @@ export type {
   ReadRefusal,
   TeamRecords,
 } from './queries';
+export { seasonSpans } from './stored-schedule';
 export type { CoverageQuery, SeasonCoverage, StoredGame } from './stored-schedule';
 // expected-games.ts, split from queries.ts: expectedGame, expectedGames, expectedGameUnknown
 export { expectedGame, expectedGames, expectedGameUnknown } from './expected-games';

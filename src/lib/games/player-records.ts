@@ -106,7 +106,7 @@ async function lockedMapping(
       and(
         eq(statsSourceMappings.playerId, playerId),
         eq(statsSourceMappings.statsSource, STATS_SOURCE),
-        eq(statsSourceMappings.status, 'established'),
+        // Only an established mapping holds an identity (stats_source_mappings_established_check).
         eq(statsSourceMappings.sourcePlayerRef, record.player),
       ),
     )

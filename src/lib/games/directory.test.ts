@@ -18,7 +18,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, now, toEpochMs, toIsoDate } from '@/lib/time';
 
-import { searchCandidates, storeDirectory } from './directory';
+import { namesToSearch, searchCandidates, storeDirectory } from './directory';
 
 import type { Database } from '@/lib/db';
 import type { DirectoryEntry, FakeStatsSource } from '@/lib/stats-source';
@@ -269,3 +269,30 @@ describe(
     });
   },
 );
+
+describe('the names searched for a followed player', () => {
+  it.each<{ what: string; name: string; variants: readonly string[]; searched: readonly string[] }>(
+    [
+      {
+        what: 'a two-word name without its first-name-only variant, accents folded, and with its two-word ones',
+        name: 'Dario Castell',
+        variants: ['Darío', 'D. Castell', 'Dario-Castell'],
+        searched: ['Dario Castell', 'D. Castell', 'Dario-Castell'],
+      },
+      {
+        what: 'a one-word name with its one-word variant',
+        name: 'Castell',
+        variants: ['Kastell'],
+        searched: ['Castell', 'Kastell'],
+      },
+      {
+        what: 'a two-word name with a variant of no word, which the search then drops',
+        name: 'Dario Castell',
+        variants: ['- .'],
+        searched: ['Dario Castell', '- .'],
+      },
+    ],
+  )('[JOU-10] [CL-STA-32] searches $what', ({ name, variants, searched }) => {
+    expect(namesToSearch(name, variants)).toStrictEqual(searched);
+  });
+});

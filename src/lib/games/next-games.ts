@@ -5,42 +5,23 @@ import 'server-only';
 import { eq, inArray } from 'drizzle-orm';
 
 import { followedPlayers, playerIndicators } from '@/lib/db';
-import { err, ok } from '@/lib/result';
-import { nextGameOf, seasonOfDate } from '@/lib/stats-engine';
+import { ok } from '@/lib/result';
+import { nextGameOf } from '@/lib/stats-engine';
 import { gameDay } from '@/lib/time';
 
-import { seasonSpans } from './queries';
-import { gamesOf, scheduleOf, seasonFrom } from './stored-schedule';
+import { currentSeasonOf, gamesOf, scheduleOf, seasonFrom, seasonSpans } from './stored-schedule';
 
 import type { ReadRefusal } from './queries';
 import type { Reader } from './stored-schedule';
 import type { Result } from '@/lib/result';
-import type { NextGame, NoGameScheduled, PlayerId, SeasonSpan } from '@/lib/stats-engine';
-import type { EpochMs, IsoDate } from '@/lib/time';
+import type { NextGame, NoGameScheduled, PlayerId } from '@/lib/stats-engine';
+import type { EpochMs } from '@/lib/time';
 
 // What the next game reads of a player that is not followed: no team, so no game.
 const NOT_FOLLOWED = { teamId: null, lastGamePlayedOn: null } as const;
 
 /** Why no next game can be read: the stored spans cannot tell the season of the day (CL-STA-28). */
 export type ScheduleNotRead = Extract<ReadRefusal, Readonly<{ kind: 'schedule_not_read' }>>;
-
-/**
- * The season in progress on `todayOn` or, between seasons, the one that ended last
- * (CL-STA-21), once the spans tell the season of that day (CL-STA-28), as `nextGame` reads it.
- */
-function currentSeasonOf(
-  spans: readonly SeasonSpan[],
-  todayOn: IsoDate,
-): Result<string, ScheduleNotRead> {
-  const today = seasonOfDate(todayOn, spans);
-  if (!today.ok) {
-    return err({ kind: 'schedule_not_read', candidates: today.error.candidates });
-  }
-  const hasBegun = spans.some(
-    ({ season, firstGameOn }) => season === today.season && firstGameOn <= todayOn,
-  );
-  return ok(hasBegun ? today.season : seasonFrom(today.season, -1));
-}
 
 /**
  * The players given, each with his next game at `at` (STA-26, STA-28, CL-STA-20, JOU-28):

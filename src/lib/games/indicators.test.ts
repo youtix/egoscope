@@ -8,6 +8,7 @@ import {
   playerDirectoryEntries,
   playerIndicators,
   playerTeamChanges,
+  statsSourceMappings,
   statsSourceVersions,
   teamSourceRefs,
 } from '@/lib/db';
@@ -22,6 +23,8 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { markUnavailable } from './completeness';
 import { refreshIndicators } from './indicators';
+import { changeMapping, confirmMapping } from './mapping';
+import { firstNbaGame, indicators } from './queries';
 
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
@@ -200,6 +203,55 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
       seasonNotRead: [P03, leaguePlayerId('p07')],
     });
     expect(await stored()).toBeUndefined();
+  });
+
+  it('[STA-46] [STA-47] [CL-JOU-11] forgets his indicators at a change of mapping, then stores those of the identity confirmed next', async () => {
+    await followIn('2025-26');
+    await refresh(START, OLDEST_SEASON);
+    expect(await indicators(db, P03)).toMatchObject({ gamesPlayedThisSeason: 9 });
+    const changed = await db.transaction(async (tx) => changeMapping(tx, { playerId: P03 }));
+    expect({
+      changed: changed.ok,
+      row: await stored(),
+      read: await indicators(db, P03),
+      first: await firstNbaGame(db, P03),
+    }).toStrictEqual({ changed: true, row: undefined, read: null, first: null });
+
+    // His namesake p02 is confirmed instead, and his lines of 2025-26 are read.
+    await db.insert(playerDirectoryEntries).values({
+      statsSource: STATS_SOURCE,
+      season: '2025-26',
+      sourcePlayerRef: 'p02',
+      displayName: 'Dario Castell',
+      searchNames: ['dario castell'],
+      fetchedAt: new Date(START),
+    });
+    const confirmed = await db.transaction(async (tx) =>
+      confirmMapping(tx, { playerId: P03, sourcePlayerRef: 'p02' }),
+    );
+    expect(confirmed).toStrictEqual({ ok: true, value: { formerLinesDeleted: 10 } });
+    await insertBoxScores(db, { playerId: P03, source: 'p02', season: '2025-26' });
+    await refresh(toEpochMs(START + HOUR_MS), OLDEST_SEASON);
+    expect(await indicators(db, P03)).toStrictEqual({
+      indicatorSeason: '2025-26',
+      gamesPlayedThisSeason: 0,
+      averageMinutesThisSeason: 0,
+      lastGamePlayedId: 0,
+      lastGamePlayedOn: '',
+      consecutiveTeamGamesMissed: 0,
+    });
+  });
+
+  it('[STA-46] [CL-JOU-11] gives no indicators for a player whose mapping is to establish, a row of his left over', async () => {
+    await followIn('2025-26');
+    await refresh(START, OLDEST_SEASON);
+    expect(await indicators(db, P03)).toMatchObject({ gamesPlayedThisSeason: 9 });
+    await db
+      .update(statsSourceMappings)
+      .set({ status: 'to_establish', sourcePlayerRef: null, establishedAt: null })
+      .where(eq(statsSourceMappings.playerId, P03));
+    expect(await stored()).toMatchObject({ gamesPlayedThisSeason: 9 });
+    expect(await indicators(db, P03)).toBeNull();
   });
 
   it('[STA-46] stores nothing while no player has an established mapping', async () => {

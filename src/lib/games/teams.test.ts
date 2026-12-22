@@ -259,6 +259,31 @@ describe('the current team from his games', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(playerOf(playerId)).resolves.toMatchObject({ teamId: pineValley });
   });
 
+  it('[STA-25] [CL-STA-11] takes the unavailable sheet of his only stored game for a team for no game played, his games for another team moving him there by one change', async () => {
+    const [pineValley, redstone] = [await teamOf('2'), await teamOf('3')];
+    const playerId = await follow('p02', '2');
+    // His first game, for Pine Valley, verifies his addition, then its sheet turns unavailable.
+    await ingest(playerId, 'p02', { lastDay: '2025-10-21' });
+    const first = await gameOf(playerId, '2025-10-21');
+    await db.delete(boxScores).where(eq(boxScores.playerId, playerId));
+    await insertPlaceholder(playerId, first.id);
+    // His games for Redstone are stored, and none other for Pine Valley.
+    await insertBoxScores(db, { playerId, source: 'p02', season: SEASON });
+    await db
+      .delete(boxScores)
+      .where(and(eq(boxScores.playerId, playerId), eq(boxScores.teamId, pineValley)));
+
+    const updated = await update(playerId);
+
+    const traded = await gameOf(playerId, '2025-11-05');
+    expect(updated).toStrictEqual(MOVED);
+    await expect(historyOf(playerId)).resolves.toStrictEqual([
+      entered(BEFORE_SEASON, [null, pineValley], first.id),
+      observed(traded.start, [pineValley, redstone], traded.id),
+    ]);
+    await expect(playerOf(playerId)).resolves.toMatchObject({ teamId: redstone });
+  });
+
   it('[JOU-13] verifies an entered change by his first game for the entered team, with no change back', async () => {
     const [pineValley, redstone] = [await teamOf('2'), await teamOf('3')];
     const playerId = await follow('p02', '2');

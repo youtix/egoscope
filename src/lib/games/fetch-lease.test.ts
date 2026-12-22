@@ -2,6 +2,7 @@ import { asc, isNotNull } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { createTestDatabase, fetchQueueItems } from '@/lib/db';
+import { FUNCTION_LIMIT_MS } from '@/lib/quotas';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
@@ -12,7 +13,7 @@ import type { Database } from '@/lib/db';
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 // The host's function limit, for which a run holds the unit it reads (TRV-30).
-const LEASE_MS = 300_000;
+const LEASE_MS = FUNCTION_LIMIT_MS;
 const NOW = toEpochMs(Date.UTC(2026, 10, 25, 9));
 const CURRENT = '2026-27';
 const SOURCE = 'sportsdataverse_espn';

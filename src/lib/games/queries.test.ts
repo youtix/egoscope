@@ -33,9 +33,9 @@ import {
   nextGame,
   seasonBaseline,
   seasonsOf,
-  seasonSpans,
   teamRecords,
 } from './queries';
+import { seasonSpans } from './stored-schedule';
 
 import type { CoveredSeason, TeamRecords } from './queries';
 import type { Database, TestDatabase } from '@/lib/db';

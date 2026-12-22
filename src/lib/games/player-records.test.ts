@@ -74,7 +74,7 @@ describe('the records of the player file', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
-  it('[JOU-13] [CL-JOU-20] [CL-JOU-25] [CL-STA-31] sets "without team" for a release that the player file reads, at its first read or after a read that gave his team, a release counting as a team like another, and a second read of it being no news', async () => {
+  it('[JOU-13] [CL-JOU-20] [CL-JOU-25] [CL-STA-31] sets "without team" for a release that the player file reads, at its first read or after a read that gave his team, a release counting as a team like another', async () => {
     const [pineValley, redstone] = [await teamOf('2'), await teamOf('3')];
     const playerId = await follow('p02', '2');
     await ingest(playerId, '2025-11-02');

@@ -6,6 +6,7 @@ import {
   createTestDatabase,
   followedPlayers,
   mappingCandidates,
+  playerNameVariants,
   statsSourceMappings,
   teamSourceRefs,
 } from '@/lib/db';
@@ -155,6 +156,18 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
       pending: [],
       refreshed: [],
     });
+  });
+
+  it('[JOU-10] [CL-STA-32] leaves the first-name-only spelling variant of a two-word name out of the search', async () => {
+    await isDirectoryUpdated();
+    const playerId = await follow('p02');
+    // "Elio" alone would bring in Elio Marsh (p10), whom nothing else of his names finds.
+    await db
+      .insert(playerNameVariants)
+      .values({ playerId, kind: 'spelling', text: 'Elio', normalizedText: 'elio' });
+    const marked = await mark(playerId);
+    expect(marked.ok && refsOf(marked.value.candidates)).toStrictEqual(NAMESAKES);
+    expect(await pendingRefs()).toStrictEqual([NAMESAKES]);
   });
 
   it('[CA-JOU-07] [CA-STA-15] records a player added while the source is unavailable as "mapping to establish", fetches nothing for him, and searches again at the next update', async () => {
@@ -313,7 +326,7 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
     ).resolves.toStrictEqual([{ teamId: null, readAt: null }]);
   });
 
-  it('[JOU-10] carries the preselection of a replacement source over while its candidate is found again (CL-TRV-14)', async () => {
+  it('[JOU-10] keeps the preselection of a replacement source, its row and its mark, whether the search finds its candidate again or not (CL-TRV-14)', async () => {
     await isDirectoryUpdated();
     const playerId = await follow('p02');
     await mark(playerId);
@@ -357,12 +370,17 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
       ],
     });
 
+    // The search no longer finds p03: his row stays as stored, last, and is no news.
     await isDirectoryUpdated((ref) => ref !== 'p03');
-    await refresh();
+    expect(await refresh()).toStrictEqual([]);
     const [after] = await pendingMappings(db);
     expect(
       after?.candidates.map((candidate) => [candidate.sourcePlayerRef, candidate.isPreselected]),
-    ).toStrictEqual([['p02', false]]);
+    ).toStrictEqual([
+      ['p02', false],
+      ['p03', true],
+    ]);
+    expect(after?.candidates[1]).toStrictEqual(pending?.candidates[1]);
   });
 
   it('[JOU-10] lists a mapping to establish that no search has run for yet, without candidates', async () => {

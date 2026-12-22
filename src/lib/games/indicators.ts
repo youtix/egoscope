@@ -3,38 +3,28 @@
 // a request to the source (STA-43), and the read of the followed players' stored lines and
 // team membership that the derivations of completeness.ts share. Split from completeness.ts,
 // which the plan gives these derivations, to keep each file within the size limit.
-import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, eq, gte, sql } from 'drizzle-orm';
 
 import {
-  boxScores,
   games,
   playerDirectoryEntries,
   playerIndicators,
-  playerTeamChanges,
   statsSourceMappings,
   statsSourceVersions,
 } from '@/lib/db';
-import { firstNbaGameOf, indicatorsOf, seasonSpan, teamMembership } from '@/lib/stats-engine';
-import { gameDay, toEpochMs } from '@/lib/time';
+import { firstNbaGameOf, indicatorsOf } from '@/lib/stats-engine';
+import { gameDay } from '@/lib/time';
 
 import { establishedMappings } from './mapping';
+import { instant, membershipFrom, membershipRowsOf, seasonSpans } from './stored-schedule';
 
+import type { IndicatorMembership } from './stored-schedule';
 import type { GameRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
-import type {
-  CareerSeasons,
-  IndicatorLine,
-  LinesGame,
-  PlayerId,
-  SeasonSpan,
-  TeamStint,
-} from '@/lib/stats-engine';
+import type { CareerSeasons, LinesGame, PlayerId } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 type Executor = Database | Transaction;
-
-// The games that some rule counts: neither canceled nor postponed (CL-STA-17).
-const COUNTED = sql`${games.status} NOT IN ('postponed', 'canceled')`;
 
 /** What refreshIndicators did: the players whose row it wrote, and those whose season the stored spans cannot tell (CL-STA-28). */
 export type RefreshedIndicators = Readonly<{
@@ -43,15 +33,7 @@ export type RefreshedIndicators = Readonly<{
 }>;
 
 /** A followed player with an established mapping, his source identity, stored lines and team membership (CL-STA-05). */
-type MappedPlayer = Readonly<{
-  playerId: PlayerId;
-  sourcePlayerRef: string;
-  lines: readonly IndicatorLine[];
-  stints: readonly TeamStint[];
-}>;
-
-/** The instant of a `timestamptz` read back, in epoch milliseconds. */
-export const instant = (date: Date): EpochMs => toEpochMs(date.getTime());
+type MappedPlayer = IndicatorMembership & Readonly<{ playerId: PlayerId; sourcePlayerRef: string }>;
 
 /** A stored game as the schedule rules of the engine read it (CL-STA-04). */
 export const linesGameOf = (row: GameRow): LinesGame => ({
@@ -63,31 +45,10 @@ export const linesGameOf = (row: GameRow): LinesGame => ({
   scheduledStartAt: instant(row.scheduledStartAt),
 });
 
-type LineRow = Readonly<{ line: typeof boxScores.$inferSelect; game: GameRow }>;
-
-/** His line of a game, or none for the placeholder of an unavailable sheet (STA-08, STA-35). */
-function lineOf({ line, game }: LineRow): readonly IndicatorLine[] {
-  const { teamId, minutes, seconds, hasRoundedMinutes, ...counts } = line;
-  if (teamId === null) {
-    return [];
-  }
-  return [
-    {
-      gameId: game.id,
-      scheduledStartAt: instant(game.scheduledStartAt),
-      teamId,
-      gameDayOn: game.gameDayOn,
-      overtimeCount: game.overtimeCount,
-      line: hasRoundedMinutes
-        ? { ...counts, minutesPrecision: 'whole_minutes', minutes, seconds: null }
-        : { ...counts, minutesPrecision: 'seconds', minutes, seconds },
-    },
-  ];
-}
-
 /**
  * Every followed player with an established mapping, in id order, with his stored lines and
- * his team membership from them and from his team history (CL-STA-05). Three queries.
+ * his team membership from them and from his team history (CL-STA-05), as the reads build
+ * them. Three queries.
  */
 export async function mappedPlayers(db: Executor): Promise<readonly MappedPlayer[]> {
   const mappings = await establishedMappings(db);
@@ -95,50 +56,12 @@ export async function mappedPlayers(db: Executor): Promise<readonly MappedPlayer
   if (playerIds.length === 0) {
     return [];
   }
-  const rows = await db
-    .select({ line: boxScores, game: games })
-    .from(boxScores)
-    .innerJoin(games, eq(games.id, boxScores.gameId))
-    .where(inArray(boxScores.playerId, playerIds));
-  const changes = await db
-    .select()
-    .from(playerTeamChanges)
-    .where(inArray(playerTeamChanges.playerId, playerIds));
-  return Array.from(mappings, ([playerId, sourcePlayerRef]) => {
-    const ofPlayer = rows.filter((row) => row.line.playerId === playerId);
-    const lines = ofPlayer.flatMap((row) => lineOf(row));
-    const history = changes
-      .filter((change) => change.playerId === playerId)
-      .map((change) => ({ ...change, changedAt: instant(change.changedAt) }));
-    return { playerId, sourcePlayerRef, lines, stints: teamMembership(lines, history) };
-  });
-}
-
-/**
- * The span of every stored season as the indicators read it (STA-48, CL-STA-28): a season
- * closes once a game of a later season is stored. The latest one stays open: the indicators
- * file only today's date and days of stored games by these spans, which an open last
- * season files as a closed one would, so its Finals need no read.
- */
-async function seasonSpans(db: Executor): Promise<readonly SeasonSpan[]> {
-  const day = games.gameDayOn;
-  const days = await db
-    .select({
-      season: games.season,
-      firstRegularSeasonGameOn: sql<
-        string | null
-      >`(min(${day}) FILTER (WHERE ${games.phase} = 'regular_season' AND ${COUNTED}))::text`,
-      lastPlayoffGameOn: sql<
-        string | null
-      >`(max(${day}) FILTER (WHERE ${games.phase} = 'playoffs' AND ${games.status} = 'final'))::text`,
-      lastGameOn: sql<string>`coalesce(max(${day}) FILTER (WHERE ${COUNTED}), max(${day}))::text`,
-    })
-    .from(games)
-    .groupBy(games.season)
-    .orderBy(asc(games.season));
-  return days.flatMap(
-    (row, index) => seasonSpan({ ...row, isFinalsOver: index < days.length - 1 }) ?? [],
-  );
+  const rows = await membershipRowsOf(db, playerIds);
+  return Array.from(mappings, ([playerId, sourcePlayerRef]) => ({
+    playerId,
+    sourcePlayerRef,
+    ...membershipFrom(rows, playerId),
+  }));
 }
 
 /**

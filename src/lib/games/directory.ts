@@ -7,6 +7,7 @@ import {
   followedPlayers,
   playerDirectoryEntries,
   playerDirectoryTeams,
+  playerNameVariants,
   seasons,
   statsSourceMappings,
   teamSourceRefs,
@@ -70,6 +71,45 @@ function foldName(name: string): string {
 
 const wordsOf = (folded: string): string[] =>
   folded.split(WORD_SEPARATOR).filter((word) => word !== '');
+
+/** The number of words of a name, as the search counts them: folded, then split. */
+const wordCount = (name: string): number => wordsOf(foldName(name)).length;
+
+/**
+ * The names that the search uses for a followed player: his display name and his
+ * spelling variants, but a variant of one word when his display name has several, since
+ * a first name alone would bring in every namesake (CL-STA-32 rule 1). A one-word display
+ * name keeps every variant, and a variant of no word, punctuation or spaces only, is
+ * kept too, which the search then drops (JOU-10).
+ */
+export function namesToSearch(displayName: string, spellingVariants: readonly string[]): string[] {
+  const isSeveralWords = wordCount(displayName) > 1;
+  return [
+    displayName,
+    ...spellingVariants.filter((variant) => !isSeveralWords || wordCount(variant) !== 1),
+  ];
+}
+
+/** The names that the search uses for the followed player `playerId` (CL-STA-32 rule 1). */
+export async function searchNamesOf(
+  tx: Transaction,
+  playerId: PlayerId,
+): Promise<readonly string[]> {
+  const players = await tx
+    .select({ name: followedPlayers.displayName })
+    .from(followedPlayers)
+    .where(eq(followedPlayers.id, playerId));
+  const variants = await tx
+    .select({ name: playerNameVariants.text })
+    .from(playerNameVariants)
+    .where(and(eq(playerNameVariants.playerId, playerId), eq(playerNameVariants.kind, 'spelling')));
+  return players.flatMap(({ name }) =>
+    namesToSearch(
+      name,
+      variants.map((variant) => variant.name),
+    ),
+  );
+}
 
 /** Whether `a` becomes `b` by one substitution, insertion or deletion at most. */
 function isWithinOneEdit(a: string, b: string): boolean {
