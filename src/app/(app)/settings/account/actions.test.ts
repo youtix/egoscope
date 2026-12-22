@@ -53,11 +53,12 @@ vi.mock(import('next/headers'), async (importOriginal) => ({
   cookies: async () => {
     const server = await import('next/server');
     const incoming = new server.NextRequest('https://egoscope.test/').cookies;
+    const outgoing = new server.NextResponse().cookies;
     const set = (...args: Parameters<typeof harness.setCookie>) => {
       harness.setCookie(...args);
-      return new server.NextResponse().cookies;
+      return outgoing;
     };
-    return Object.assign(incoming, { set });
+    return Object.assign(incoming, { set, delete: outgoing.delete.bind(outgoing) });
   },
 }));
 vi.mock(import('next/navigation'), async (importOriginal) => ({
