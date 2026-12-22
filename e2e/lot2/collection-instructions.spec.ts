@@ -7,7 +7,7 @@ const ENTRIES = [
   {
     name: 'Press sources',
     address: '/collection/sources',
-    line: /^(?:No press source yet: add one on the sources screen\.|[\d,]+ sources? active, [\d,]+ down, [\d,]+ silent\.)$/u,
+    line: /^(?:No press source is active, so detection cannot work: add one in the press sources\.|[\d,]+ sources? active, [\d,]+ down, [\d,]+ silent\.)$/u,
   },
   {
     name: 'Collection journal',
@@ -42,7 +42,7 @@ const UNCHANGING_SENTENCE =
   'A fact that touches a whole team without personally targeting the player is not reported: team events are out of scope.';
 
 test.describe('the collection and detection hub', () => {
-  test('[IHM-71] [IHM-16] gives the six entries, each with a written status line and a link that opens its screen', async ({
+  test('[IHM-71] gives the six entries, each with a written status line and a link that opens its screen', async ({
     page,
   }) => {
     await page.goto('/collection');

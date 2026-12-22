@@ -74,7 +74,7 @@ describe('ModelInstructions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.queryAllByRole('link')).toStrictEqual([]);
   });
 
-  it('[IHM-16] tells in words that the instructions could not be read, with no text to show', async () => {
+  it('[DET-23] tells in words that the instructions could not be read, with no text to show', async () => {
     const unreadable: DatabaseResult = { ok: false, error: { kind: 'database-not-configured' } };
     harness.getDb.mockResolvedValue(unreadable);
 

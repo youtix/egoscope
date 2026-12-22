@@ -105,7 +105,7 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       [
         'Press sources',
         '/collection/sources',
-        'No press source yet: add one on the sources screen.',
+        'No press source is active, so detection cannot work: add one in the press sources.',
       ],
       [
         'Collection journal',
@@ -149,6 +149,22 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'Last run on Tue 24 Nov 2026, 09:30: 1 event created.',
       ],
       ['Model instructions', '/collection/instructions', INSTRUCTIONS_LINE],
+    ]);
+  });
+
+  it('[IHM-71] [IHM-56] says why and what to do when sources exist but none is active', async () => {
+    const db = await servedDatabase();
+    await insertPressSource(db, {
+      overrides: { activationStatus: 'withdrawn', withdrawnAt: new Date(NOW) },
+    });
+    await insertPressSource(db, { overrides: { activationStatus: 'deactivated' } });
+
+    render(await CollectionHub());
+
+    expect(entriesShown()[0]).toStrictEqual([
+      'Press sources',
+      '/collection/sources',
+      'No press source is active, so detection cannot work: add one in the press sources.',
     ]);
   });
 
@@ -206,7 +222,7 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.queryAllByRole('textbox')).toStrictEqual([]);
   });
 
-  it('[IHM-16] tells in words that the status could not be read, with no entry to follow', async () => {
+  it('[IHM-71] tells in words that the status could not be read, and keeps the six links', async () => {
     const unreadable: DatabaseResult = { ok: false, error: { kind: 'database-not-configured' } };
     harness.getDb.mockResolvedValue(unreadable);
 
@@ -218,7 +234,10 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'The collection and detection status could not be read: try again in a moment.',
     );
-    expect(screen.queryAllByRole('link')).toStrictEqual([]);
+    expect(
+      screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toStrictEqual(ENTRIES.map(([name, href]) => [name, href]));
+    expect(screen.queryAllByRole('paragraph')).toStrictEqual([]);
   });
 
   it('[IHM-61] passes the accessibility rules, on an installation that has run and on one that has not', async () => {

@@ -13,8 +13,7 @@ import type { ReactNode } from 'react';
  * that the model receives, as written with the current parameters, and their version,
  * with the sentence that they cannot be changed in the app and change only with its
  * versions (H-DET-03). It offers no field and no action. In English, whatever the
- * language of the articles (CL-DET-08). A database that cannot be read is told in words
- * (IHM-16).
+ * language of the articles (CL-DET-08). A database that cannot be read is told in words.
  */
 export async function ModelInstructions(): Promise<ReactNode> {
   const title = sentence('interface.modelInstructions');

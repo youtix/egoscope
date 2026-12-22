@@ -88,14 +88,24 @@ describe(
       });
     });
 
-    it('[IHM-71] [IHM-56] counts none, not "no source", once sources exist that are all withdrawn', async () => {
+    it('[IHM-71] [IHM-56] states no active source when every source is withdrawn or deactivated, as when none exists', async () => {
       const db = await database();
       await insertPressSource(db, {
         overrides: { activationStatus: 'withdrawn', withdrawnAt: new Date(NOW) },
       });
+      await insertPressSource(db, {
+        overrides: { activationStatus: 'deactivated', healthStatus: 'down' },
+      });
+
+      await expect(hubStatus(db)).resolves.toMatchObject({ sources: null });
+    });
+
+    it('[IHM-71] [COL-40] counts one active source that works, with none down or silent', async () => {
+      const db = await database();
+      await insertPressSource(db, { overrides: { healthStatus: 'working' } });
 
       await expect(hubStatus(db)).resolves.toMatchObject({
-        sources: { active: 0, down: 0, silent: 0 },
+        sources: { active: 1, down: 0, silent: 0 },
       });
     });
 

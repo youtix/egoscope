@@ -43,9 +43,9 @@ export const collectionSentences = {
     'Feeds cannot be read on this installation: correct its configuration, then run the check again.',
 
   // The collection and detection hub: the status line of each entry and its empty states
-  // (IHM-71, IHM-56, IHM-16)
+  // (IHM-71, IHM-56)
   hubSources: '{k} {k|source|sources} active, {down} down, {silent} silent.',
-  hubNoSource: 'No press source yet: add one on the sources screen.',
+  hubNoSource: 'No press source is active, so detection cannot work: add one in the press sources.',
   hubLastCollectionRun: 'Last run on {date}: {result}.',
   hubLastCollectionRunRunning: 'Last run on {date}: still running.',
   hubNoCollectionRun: 'No collection run yet: the first one starts at the next scheduled pass.',

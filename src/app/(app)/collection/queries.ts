@@ -27,7 +27,7 @@ type LastDetectionRun = Readonly<{ startedAt: EpochMs; eventsCreated: number }>;
 /** What the status line of each entry of the collection and detection hub states (IHM-71). */
 export type HubStatus = Readonly<{
   zone: string;
-  /** Null while no source is registered, in any status. */
+  /** Null while no source is active: withdrawn and deactivated sources are not read, so detection cannot work (IHM-56). */
   sources: SourceCounts | null;
   lastCollectionRun: LastCollectionRun | null;
   queue: Pick<QueueSummary, 'eligible' | 'failed'>;
@@ -35,12 +35,16 @@ export type HubStatus = Readonly<{
   lastDetectionRun: LastDetectionRun | null;
 }>;
 
-/** The active sources and how many of them are down or silent; withdrawn and deactivated ones are not read, so not counted (COL-40). */
+/**
+ * The active sources and how many of them are down or silent; withdrawn and deactivated
+ * ones are not read, so not counted (COL-40). Null when no source is active, the empty
+ * state of IHM-56.
+ */
 function countSources(overviews: readonly SourceOverview[]): SourceCounts | null {
-  if (overviews.length === 0) {
+  const active = overviews.filter(({ source }) => source.activationStatus === 'active');
+  if (active.length === 0) {
     return null;
   }
-  const active = overviews.filter(({ source }) => source.activationStatus === 'active');
   const withHealth = (health: SourceOverview['indicators']['health']) =>
     active.filter(({ indicators }) => indicators.health === health).length;
   return { active: active.length, down: withHealth('down'), silent: withHealth('silent') };

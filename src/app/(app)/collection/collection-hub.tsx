@@ -16,7 +16,7 @@ import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 /** One entry of the hub: the title that names its screen, its address and its status line. */
-type Entry = Readonly<{ title: string; href: Route; status: string }>;
+type Entry = Readonly<{ title: string; href: Route; status: string | null }>;
 
 /** The status line of the sources: how many are active, down and silent, or why there is none (IHM-71, IHM-56). */
 function sourcesLine({ sources }: HubStatus): string {
@@ -53,43 +53,80 @@ function detectionRunLine({ lastDetectionRun, zone }: HubStatus): string {
       });
 }
 
-/** The six entries of IHM-71, in its order, each with its status line; the instructions have none to give. */
-function entriesOf(status: HubStatus): readonly Entry[] {
-  return [
+/** The status line of each entry (IHM-71). */
+type StatusLines = Readonly<
+  Record<'sources' | 'collection' | 'queue' | 'notRelevant' | 'detection' | 'instructions', string>
+>;
+
+function statusLines(status: HubStatus): StatusLines {
+  return {
+    sources: sourcesLine(status),
+    collection: collectionRunLine(status),
+    queue: sentence('collection.hubQueue', {
+      k: formatCount(status.queue.eligible),
+      failed: formatCount(status.queue.failed),
+    }),
+    notRelevant: sentence('collection.hubNotRelevant', { k: formatCount(status.notRelevantCount) }),
+    detection: detectionRunLine(status),
+    instructions: sentence('detection.instructionsFixed'),
+  };
+}
+
+/**
+ * The six entries of IHM-71, in its order, each with its status line; the status is null
+ * while the database cannot be read, and the entries stay, since none of them needs it.
+ */
+function entriesOf(status: HubStatus | null): readonly Entry[] {
+  const lines = status === null ? null : statusLines(status);
+  const screens = [
+    { key: 'sources', title: sentence('interface.pressSources'), href: paths.pressSources() },
     {
-      title: sentence('interface.pressSources'),
-      href: paths.pressSources(),
-      status: sourcesLine(status),
-    },
-    {
+      key: 'collection',
       title: sentence('interface.collectionJournal'),
       href: paths.collectionRuns(),
-      status: collectionRunLine(status),
     },
     {
+      key: 'queue',
       title: sentence('interface.classificationQueue'),
       href: paths.classificationQueue(),
-      status: sentence('collection.hubQueue', {
-        k: formatCount(status.queue.eligible),
-        failed: formatCount(status.queue.failed),
-      }),
     },
     {
+      key: 'notRelevant',
       title: sentence('interface.notRelevantArticles'),
       href: paths.notRelevantArticles(),
-      status: sentence('collection.hubNotRelevant', { k: formatCount(status.notRelevantCount) }),
     },
     {
+      key: 'detection',
       title: sentence('interface.detectionJournal'),
       href: paths.detectionJournal(),
-      status: detectionRunLine(status),
     },
     {
+      key: 'instructions',
       title: sentence('interface.modelInstructions'),
       href: paths.modelInstructions(),
-      status: sentence('detection.instructionsFixed'),
     },
-  ];
+  ] as const satisfies readonly (Readonly<{ key: keyof StatusLines }> & Omit<Entry, 'status'>)[];
+  return screens.map(({ key, title, href }) => ({
+    title,
+    href,
+    status: lines === null ? null : lines[key],
+  }));
+}
+
+/** The entries as a list: each a link to its screen, under its status line when there is one. */
+function EntryList({ entries }: Readonly<{ entries: readonly Entry[] }>): ReactNode {
+  return (
+    <ul className="flex flex-col gap-4">
+      {entries.map(({ title, href, status }) => (
+        <li key={href}>
+          <Card>
+            <LinkButton href={href} label={title} />
+            {status !== null && <p>{status}</p>}
+          </Card>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /**
@@ -97,7 +134,8 @@ function entriesOf(status: HubStatus): readonly Entry[] {
  * classification queue, the kept not-relevant articles, the detection journal and the
  * model instructions, each a link to its screen under a one-line status read at this
  * request, which refreshes nothing by itself. The zone is stated once at the top when an
- * instant is shown (CL-IHM-04); a database that cannot be read is told in words (IHM-16).
+ * instant is shown (CL-IHM-04); a database that cannot be read is told in words, and the
+ * six links stay, since none of them needs it.
  */
 export async function CollectionHub(): Promise<ReactNode> {
   // The sources' indicators start from the clock: the status is read at the request.
@@ -112,6 +150,7 @@ export async function CollectionHub(): Promise<ReactNode> {
       <>
         <PageHeader title={title} />
         <Notice tone="danger" message={sentence('collection.hubNotRead')} />
+        <EntryList entries={entriesOf(null)} />
       </>
     );
   }
@@ -123,16 +162,7 @@ export async function CollectionHub(): Promise<ReactNode> {
         title={title}
         {...(isInstantShown && { description: formatZoneStatement(status.zone) })}
       />
-      <ul className="flex flex-col gap-4">
-        {entriesOf(status).map(({ title: entryTitle, href, status: line }) => (
-          <li key={href}>
-            <Card>
-              <LinkButton href={href} label={entryTitle} />
-              <p>{line}</p>
-            </Card>
-          </li>
-        ))}
-      </ul>
+      <EntryList entries={entriesOf(status)} />
     </>
   );
 }
