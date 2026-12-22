@@ -22,7 +22,11 @@ const entriesOf = (page: Page, written: Written): Locator =>
     .getByRole('listitem')
     .filter({ hasText: written.player.name });
 
-/** Applies the filter of the journal: a category, and the first and last days of a period. */
+/**
+ * Applies the filter of the journal: a category, and the first and last days of a period;
+ * then waits for the address of that period, before which the form still shows, and would
+ * restore, what the address before it applied.
+ */
 async function filter(
   page: Page,
   { category, from, to }: Readonly<{ category: string; from: string; to: string }>,
@@ -31,6 +35,36 @@ async function filter(
   await page.getByLabel('First day').fill(from);
   await page.getByLabel('Last day').fill(to);
   await page.getByRole('button', { name: 'Show the entries' }).click();
+  await expect(page).toHaveURL(new RegExp(`[?&]from=${from}&to=${to}(?:&|$)`, 'u'));
+}
+
+// The journal of one run is finite: the server starts empty and each journey writes a few
+// entries, which a run of every journey holds in a few pages of `display.listPageSize`.
+// A list that goes on past this many pages has a pager that never ends.
+const MAX_PAGES = 20;
+
+/**
+ * The texts of the entries that name the player of the instance, from the page shown to
+ * the last page of the list, followed through its "Next page" link: the oldest entries of
+ * a period are at its end, whatever the number of entries that the run has written.
+ */
+async function entryTextsToTheLastPage(page: Page, written: Written): Promise<string[]> {
+  const list = page.getByRole('list', { name: 'Journal entries' });
+  const nextLink = page
+    .getByRole('navigation', { name: 'Pages of the journal' })
+    .getByRole('link', { name: 'Next page' });
+  const texts: string[] = [];
+  for (let shown = 1; shown <= MAX_PAGES; shown += 1) {
+    await expect(list).toBeVisible();
+    texts.push(...(await entriesOf(page, written).allInnerTexts()));
+    if ((await nextLink.count()) === 0) {
+      return texts;
+    }
+    const next = new URL((await nextLink.getAttribute('href')) ?? '', page.url()).href;
+    await nextLink.click();
+    await expect(page).toHaveURL(next);
+  }
+  throw new Error(`The journal shows more than ${String(MAX_PAGES)} pages of one period.`);
 }
 
 test.describe('Activity journal', () => {
@@ -69,11 +103,17 @@ test.describe('Activity journal', () => {
     await filter(page, { category: 'Incident', from: written.firstDay, to: written.secondDay });
     await expect(entries).toHaveCount(0);
 
-    // A period without its last day runs to now, where the seed's own pause of the player is.
+    // A period without its last day runs to now: it holds every entry that the run has
+    // written since the second day, newest first, and ends with the entries of that day.
     await filter(page, { category: 'All categories', from: written.secondDay, to: '' });
+    const shown = await entryTextsToTheLastPage(page, written);
+    expect(shown.filter((text) => text.includes(earlyText(written)))).toHaveLength(1);
+    expect(shown.filter((text) => text.includes(lateText(written)))).toHaveLength(0);
+
+    // The two days of the instance hold its own entries, and those of the other instances
+    // of this journey alone: one page.
+    await filter(page, { category: 'Your action', from: written.firstDay, to: written.secondDay });
     const early = entries.filter({ hasText: earlyText(written) });
-    await expect(early).toHaveCount(1);
-    await expect(entries.filter({ hasText: lateText(written) })).toHaveCount(0);
     await early.getByRole('link', { name: 'Open the item concerned' }).click();
     await expect(page).toHaveURL(new RegExp(`/players/${written.player.id}$`, 'u'));
   });

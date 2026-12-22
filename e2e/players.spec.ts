@@ -47,6 +47,9 @@ test.describe('Players', () => {
   test('[IHM-18] filters the players by status, keeping the name searched', async ({ page }) => {
     await page.goto('/players');
     await search(page, CORWIN);
+    // His link is on the unfiltered list too: only the address says that the search has
+    // loaded, after which the form shows what it applies and the next choice holds.
+    await expect(page).toHaveURL(/[?&]q=Corwin\+Ashgrove(?:&|$)/u);
     await expect(page.getByRole('link', { name: CORWIN, exact: true })).toBeVisible();
 
     await search(page, CORWIN, 'Paused');
@@ -60,6 +63,7 @@ test.describe('Players', () => {
   test('[IHM-21] [IHM-17] opens the page of a player from his name', async ({ page }) => {
     await page.goto('/players');
     await search(page, ANSEL);
+    await expect(page).toHaveURL(/[?&]q=Ansel\+Varga(?:&|$)/u);
 
     await page.getByRole('link', { name: ANSEL, exact: true }).click();
 

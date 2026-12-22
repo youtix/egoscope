@@ -201,6 +201,8 @@ gives no difference.
   reader find them, never by CSS, XPath or a test id, and act on them as a person does, never
   with `dispatchEvent`, before which the watch cannot check the page. No sleeps and no waiting
   for the network to go quiet: wait with web-first assertions for what the owner would see.
+  After an action that loads a new address, a journey waits for that address, or for something
+  that only it shows, before its next action on that screen.
   A spec whose result depends on a date sets the server's clock through `/api/test/clock` and
   the page's through `page.clock`.
 - The hermetic mode, `EGOSCOPE_FAKES=all`: every outside service is a fake, and without a
@@ -235,13 +237,14 @@ gives no difference.
   add to, "no validated type"), since `/api/test/seed` only adds and journeys seed in any order;
   it changes or removes only what it created in the same test or an instance of its own, since
   the reference data and a scenario's rows are shared with the other journeys and the other
-  device. A journey that must change or remove rows it cannot create through the app seeds an
-  instance with the `instance` fixture of `e2e/fixtures/test.ts`: the rows of a per-caller
-  scenario of `src/lib/testing/instances/`, registered in `src/lib/testing/seed.ts`, which carry
-  the test's own key. A first start is checked in `e2e/first-start/`, on another start of the
-  Lot 1 build with a database of its own, on the desktop and the phone; its specs only read
-  (`scenarios: []`, no instance, nothing changed through the app), so they run in any order and
-  in parallel, as `playwright.config.test.ts` guards.
+  device. A journey never expects one of its rows on the first page of a list that other journeys
+  add to: it narrows the list to its own rows, or pages to them. A journey that must change or
+  remove rows it cannot create through the app seeds an instance with the `instance` fixture of
+  `e2e/fixtures/test.ts`: the rows of a per-caller scenario of `src/lib/testing/instances/`,
+  registered in `src/lib/testing/seed.ts`, which carry the test's own key. A first start is checked
+  in `e2e/first-start/`, on another start of the Lot 1 build with a database of its own, on the
+  desktop and the phone; its specs only read (`scenarios: []`, no instance, nothing changed through
+  the app), so they run in any order and in parallel, as `playwright.config.test.ts` guards.
 - A route handler or a proxy rewrite that redirects answers with a relative `Location`, because
   under `next start --hostname 127.0.0.1` Next.js builds `request.url` in a route handler with
   the host `localhost` and treats a proxy rewrite as a request of its own, so an absolute
