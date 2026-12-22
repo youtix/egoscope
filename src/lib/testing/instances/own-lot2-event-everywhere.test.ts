@@ -65,9 +65,8 @@ const COLLECTED = [
   hoursBefore(SOURCE_ADDED_HOURS),
 ];
 
-/** The one row that a read must have given. */
-function firstOf<T>(rows: readonly T[]): T {
-  const [row] = rows;
+/** The row that a read must have given. */
+function required<T>(row: T | undefined): T {
   if (row === undefined) {
     throw new Error('the instance wrote no such row');
   }
@@ -491,14 +490,14 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       .from(notificationMessages)
       .orderBy(asc(notificationMessages.id));
     const at = {
-      firstArticle: firstOf([first]).firstCollectedAt.getTime(),
-      event: firstOf([event]).createdAt.getTime(),
-      sheet: firstOf([sheet]).producedAt.getTime(),
-      alert: firstOf([alert]).createdAt.getTime(),
-      secondArticle: firstOf([shared]).firstCollectedAt.getTime(),
-      otherEvent: firstOf([other]).createdAt.getTime(),
-      update: firstOf([update]).occurredAt.getTime(),
-      alertUpdate: firstOf([alertUpdate]).createdAt.getTime(),
+      firstArticle: required(first).firstCollectedAt.getTime(),
+      event: required(event).createdAt.getTime(),
+      sheet: required(sheet).producedAt.getTime(),
+      alert: required(alert).createdAt.getTime(),
+      secondArticle: required(shared).firstCollectedAt.getTime(),
+      otherEvent: required(other).createdAt.getTime(),
+      update: required(update).occurredAt.getTime(),
+      alertUpdate: required(alertUpdate).createdAt.getTime(),
     };
     // Each row is not earlier than the one before it.
     const instants = Object.values(at);
