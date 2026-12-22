@@ -14,12 +14,13 @@ import { label, sentence } from '@/lib/wording';
 import type { Database } from '@/lib/db';
 import type { PlayerDetail, StatusRefusal } from '@/lib/players';
 import type { ActionState } from '@/lib/result';
+import type { Route } from 'next';
 
 /**
  * The player as he now stands, which the "changed elsewhere" notice shows in plain words,
  * and his version, which the next "Not now" sends (CL-IHM-18).
  */
-export type CurrentPlayer = Readonly<{ version: number; suggestion: string; status: string }>;
+type CurrentPlayer = Readonly<{ version: number; suggestion: string; status: string }>;
 
 /** What the "Hide" button of an incident shows after a press: nothing once it is done. */
 export type HideState = ActionState;
@@ -48,7 +49,8 @@ async function databaseForHome(): Promise<Database | null> {
   const session = await requireSession(paths.home());
   if (!session.ok) {
     if ('redirect' in session.error) {
-      redirect(session.error.redirect);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- auth writes the target, a login or choose-password address, as a string, which typed routes cannot check, as the screen guard does
+      redirect(session.error.redirect as Route);
     }
     return null;
   }

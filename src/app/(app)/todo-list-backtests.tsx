@@ -1,6 +1,6 @@
 import { paths } from '@/lib/navigation';
 import { requestDeadlineText } from '@/lib/screen-parts';
-import { formatDate } from '@/lib/time';
+import { formatDate, toIsoDate } from '@/lib/time';
 import { Badge, DefinitionList } from '@/lib/ui';
 import { sentence, valueLabel } from '@/lib/wording';
 
@@ -73,7 +73,7 @@ export function SupplementItem({ item }: ItemProps<SupplementTodoItem>): ReactNo
                   ? eventType.name
                   : sentence('interface.uncoveredFrom', {
                       type: eventType.name,
-                      date: formatDate(firstUncoveredOn, 'full'),
+                      date: formatDate(toIsoDate(firstUncoveredOn), 'full'),
                     })}
               </li>
             ))}
