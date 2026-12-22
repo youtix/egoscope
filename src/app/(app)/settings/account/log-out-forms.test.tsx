@@ -75,11 +75,10 @@ function renderForms(thisDevice: Action, allDevices: Action = vi.fn<Action>()) {
 
 /** Waits until the button `name` opens a confirmation: the device has read its drafts. */
 async function confirmationOf(name: string): Promise<HTMLElement> {
-  const button = screen.getByRole('button', { name });
   await waitFor(() => {
-    expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(screen.getByRole('button', { name })).toHaveAttribute('aria-haspopup', 'dialog');
   });
-  return button;
+  return screen.getByRole('button', { name });
 }
 
 /** A stand-in for the address of the document, whose `replace` the form calls, until the test ends. */

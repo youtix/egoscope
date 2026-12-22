@@ -3,13 +3,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-// The guard proves itself on a database of its own (screen-guard.test.ts): the page owns the
-// path it passes, and that a refusal of the guard stops it. The same function serves every
-// copy of the modules that a test loads afresh.
-const harness = vi.hoisted(() => ({ guardScreen: vi.fn() }));
+import SettingsPage from './page';
+
+import type { Lot } from '@/lib/env';
+
+// The guard proves itself on a database of its own (screen-guard.test.ts), and the lot gate on
+// the environment (lots.test.ts): the page owns the path it passes, that a refusal of the guard
+// stops it, and the lot that it asks for each section.
+const harness = vi.hoisted(() => ({
+  guardScreen: vi.fn(),
+  isLotActive: vi.fn<(lot: Lot) => boolean>(),
+}));
 vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: harness.guardScreen,
+  isLotActive: harness.isLotActive,
 }));
 
 const LOT_1_SECTIONS = [
@@ -46,12 +54,9 @@ const HELP = {
   href: '/help',
 };
 
-/** The page, loaded afresh for `lot`, the active lot. */
-async function pageOfLot(lot: '1' | '2') {
-  vi.stubEnv('EGOSCOPE_LOT', lot);
-  vi.resetModules();
-  const { default: SettingsPage } = await import('./page');
-  return SettingsPage;
+/** Serves the lots up to `lot`, as a build of that lot does. */
+function activeLot(lot: Lot): void {
+  harness.isLotActive.mockImplementation((asked) => asked <= lot);
 }
 
 /** The sections of the rendered hub, in their order: each heading, sentence and link. */
@@ -70,6 +75,7 @@ function shownSections() {
 describe('SettingsPage', () => {
   beforeEach(() => {
     harness.guardScreen.mockReset();
+    harness.isLotActive.mockReset();
     harness.guardScreen.mockResolvedValue({
       id: 4,
       device: 'Phone',
@@ -79,7 +85,7 @@ describe('SettingsPage', () => {
   });
 
   it('[IHM-37] [CL-IHM-09] checks the session, then lists Account, Display and Parameters, each with its sentence and its link, and links to the one Help screen, without Notifications in Lot 1', async () => {
-    const SettingsPage = await pageOfLot('1');
+    activeLot(1);
 
     render(await SettingsPage());
 
@@ -89,7 +95,7 @@ describe('SettingsPage', () => {
   });
 
   it('[IHM-37] lists Notifications, with its link, before Help in Lot 2', async () => {
-    const SettingsPage = await pageOfLot('2');
+    activeLot(2);
 
     render(await SettingsPage());
 
@@ -98,7 +104,6 @@ describe('SettingsPage', () => {
 
   it('[TRV-58] shows nothing when the guard refuses the device', async () => {
     harness.guardScreen.mockRejectedValue(new Error('NEXT_REDIRECT'));
-    const SettingsPage = await pageOfLot('1');
 
     await expect(SettingsPage()).rejects.toThrow('NEXT_REDIRECT');
   });
