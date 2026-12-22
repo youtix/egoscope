@@ -15,30 +15,11 @@ import { PARAMS, STATUSES } from './queries';
 
 import type { RequestsPage, RequestsQuery } from './queries';
 import type { BacktestRequestStatus, RequestDeadline, RequestSummary } from '@/lib/backtests';
-import type { NoNextGameReason } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 const FIRST_PAGE = 1;
-
-/** The label of the reason why no game is scheduled (STA-26, CL-STA-20). */
-function reasonText(reason: NoNextGameReason): string {
-  switch (reason) {
-    case 'offseason': {
-      return sentence('statistics.offseason');
-    }
-    case 'team_eliminated': {
-      return sentence('statistics.teamEliminated');
-    }
-    case 'player_without_team': {
-      return sentence('statistics.playerWithoutTeam');
-    }
-    case 'schedule_not_published': {
-      return sentence('statistics.scheduleNotPublished');
-    }
-  }
-}
 
 type DeadlineProps = Readonly<{
   deadline: RequestDeadline;
@@ -73,7 +54,7 @@ function DeadlineText({ deadline, zone, at }: DeadlineProps): ReactNode {
       return (
         <span className="flex flex-wrap gap-x-2">
           <span>{sentence('statistics.noGameScheduled')}</span>
-          <span className="text-ink-muted">{reasonText(deadline.reason)}</span>
+          <span className="text-ink-muted">{valueLabel('NoNextGameReason', deadline.reason)}</span>
         </span>
       );
     }
