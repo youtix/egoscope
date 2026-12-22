@@ -23,6 +23,8 @@ import {
   toIsoDate,
 } from '@/lib/time';
 
+import { journalFailedCall } from './outage-journal';
+
 import type { FetchQueueItemRow, NewFetchQueueItemRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { ParamReader } from '@/lib/params';
@@ -229,10 +231,14 @@ async function openIfFailingLongEnough(
 
 /**
  * An outage: the next attempt is due after the delay of the schedule, the start of the
- * outages in a row is kept or, after another answer, set now, and the incident opens after
- * its delay (STA-36, STA-37).
+ * outages in a row is kept or, after another answer, set now, the failed call is journaled
+ * and the incident opens after its delay, the failure first (STA-36, STA-37, TRV-41).
  */
-async function settleOutage(db: Database, unit: Unit, timing: RetryTiming): Promise<Settled> {
+async function settleOutage(
+  db: Database,
+  unit: Unit,
+  { timing, resource }: Readonly<{ timing: RetryTiming; resource: FileResource }>,
+): Promise<Settled> {
   const at = now();
   const attempts = failuresAfter(unit, 'outage');
   return db.transaction(async (tx) => {
@@ -242,6 +248,7 @@ async function settleOutage(db: Database, unit: Unit, timing: RetryTiming): Prom
       failingSince: attempts > 1 ? unit.failingSince : new Date(at),
       nextAttemptAt: retryAt(attempts, at, timing),
     });
+    await journalFailedCall(tx, resource);
     await openIfFailingLongEnough(tx, at, timing);
     return settled;
   });
@@ -357,13 +364,14 @@ export type Answered = Readonly<{ unit: Unit; answer: Setback; file: FileFacts }
  * the reset (STA-39, TRV-06); a changed format, or a file missing when it should be there,
  * opens "Stats source format changed" and ingests nothing; a file not yet published between
  * seasons is the normal off-season state, so the unit is done; an interrupted call leaves
- * the unit due as it was. Rescheduling is a due instant, never a wait, and the caller
- * records it in the wake plan.
+ * the unit due as it was. An outage also journals the failed call, once per attempt
+ * (TRV-41). Rescheduling is a due instant, never a wait, and the caller records it in the
+ * wake plan.
  */
 export async function settleUnit(db: Database, { unit, answer, file }: Answered): Promise<Settled> {
   const timing = retryTiming(await getParams(db));
   if (answer.kind === 'outage') {
-    return settleOutage(db, unit, timing);
+    return settleOutage(db, unit, { timing, resource: file.resource });
   }
   if (answer.kind === 'quota') {
     return settleQuota(db, unit, { resumeAt: answer.resumeAt, intervalMs: timing.intervalMs });

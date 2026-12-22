@@ -7,6 +7,7 @@ import {
   createTestDatabase,
   incidents,
   journalEntries,
+  journalTechnicalDetails,
   parameterOverrides,
 } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
@@ -53,6 +54,20 @@ async function load(key: string) {
 async function namesOf(storage: BackupStorage): Promise<readonly string[]> {
   const listed = await storage.list(CONTEXT);
   return listed.ok ? listed.value.map((file) => file.name) : ['the storage cannot be listed'];
+}
+
+/** The technical details of the entries "service call failed" of the journal, oldest first. */
+async function failedCalls(db: Database) {
+  const rows = await db
+    .select({ details: journalTechnicalDetails.details })
+    .from(journalEntries)
+    .innerJoin(
+      journalTechnicalDetails,
+      eq(journalTechnicalDetails.journalEntryId, journalEntries.id),
+    )
+    .where(eq(journalEntries.messageKey, 'service_call_failed'))
+    .orderBy(asc(journalEntries.id));
+  return rows.map((row) => row.details);
 }
 
 /** `storage`, whose listing shows each file as `change` gives it. */
@@ -138,6 +153,7 @@ describe('the storing of a backup file', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
     expect(deferred).toStrictEqual({ ok: false, error: 'upload_failed' });
     expect(allowed).toMatchObject({ ok: true, value: { sizeBytes: LIMIT_BYTES } });
+    expect(await failedCalls(db)).toStrictEqual([]);
     expect(await namesOf(fake)).toStrictEqual(['limit.bin']);
   });
 
@@ -202,6 +218,11 @@ describe('the storing of a backup file', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       [{ ok: false, error: 'storage_unreachable' }, 0],
       [{ ok: false, error: 'storage_not_private' }, 0],
       [{ ok: false, error: 'storage_not_private' }, 1],
+    ]);
+    // Only the calls that failed are journaled: the unreachable container, then the unreachable health check.
+    expect(await failedCalls(db)).toStrictEqual([
+      { service: 'backup_storage', errorCode: 'unavailable' },
+      { service: 'backup_storage', errorCode: 'unavailable' },
     ]);
   });
 });

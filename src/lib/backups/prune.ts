@@ -294,7 +294,7 @@ async function removeAbandoned(
       !held.has(file.name) && (file.complete ? unverified.has(file.name) : named.has(file.name)),
   );
   for (const file of abandoned) {
-    await callStorage(db, async () => access.storage.delete(file.id, access.context));
+    await callStorage(db, access, async () => access.storage.delete(file.id, access.context));
   }
   return files.filter((file) => !abandoned.includes(file));
 }
@@ -309,7 +309,7 @@ async function deleteBeyond(
     return new Set();
   }
   for (const file of beyond) {
-    await callStorage(db, async () => access.storage.delete(file.id, access.context));
+    await callStorage(db, access, async () => access.storage.delete(file.id, access.context));
   }
   const gone = await confirmGone(
     db,
@@ -333,7 +333,7 @@ async function deleteBeyond(
  */
 export async function pruneBackups(db: Database, request: RotationRequest): Promise<Rotation> {
   const kept = await getParam(db, 'backups.kept');
-  const listing = await callStorage(db, async () => request.storage.list(request.context));
+  const listing = await callStorage(db, request, async () => request.storage.list(request.context));
   if (!listing.ok) {
     await db.transaction(async (tx) => {
       await markBeyond(tx, kept);

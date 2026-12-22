@@ -380,6 +380,11 @@ describe('a backup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'storage_unreachable',
       'upload_failed',
     ]);
+    // A failed call is journaled once: a rejected token, an unreachable container, upload and listing.
+    const journal = await messagesOf(db);
+    expect(journal.join(',')).toBe(
+      'incident_opened,service_call_failed,service_call_failed,incident_opened,incident_opened,service_call_failed,incident_opened,service_call_failed',
+    );
     expect(await filesOf(fake)).toStrictEqual([
       { name: taken, sizeBytes: ARCHIVE.byteLength, complete: true },
     ]);
