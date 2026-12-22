@@ -433,6 +433,27 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(holds).toStrictEqual([[false], [true]]);
   });
 
+  it('[TEL-15] [CL-TEL-08] gives the end of a cycle at the closing of the incident that opened first and closed last, and none at the earlier closing of the one opened after it, for the reminders and the composition alike', async () => {
+    await insertTelegramLink(db);
+    const first = await openAt(TEN, NOT_ANSWERING);
+    await incidentMessage('incident_start', first, SENT);
+    const second = await openAt(ELEVEN, SOURCE_LATE);
+    await closeAt(TWELVE, SOURCE_LATE);
+    const earlierClosing = await plannedFrom('incident_closed', second);
+    await closeAt(ONE_PM, NOT_ANSWERING);
+    const lastClosing = await plannedFrom('incident_closed', first);
+    const lastEnd = await incidentMessage('incident_end', first);
+    const later = toEpochMs(ONE_PM + graceMs);
+
+    expect([earlierClosing, lastClosing]).toStrictEqual([
+      { messages: [], moot: [] },
+      { messages: [ended(first, ONE_PM)], moot: [] },
+    ]);
+    await expect(composeAt(lastEnd.id, later)).resolves.toStrictEqual(
+      await endComposed('stats_source_unavailable', [TEN, ONE_PM], first),
+    );
+  });
+
   it('[TEL-15] [CL-TEL-08] gives the reminders and the composition one cycle for two tasks not run: the end that the second opening makes moot no longer holds, and the last end covers both', async () => {
     await insertTelegramLink(db);
     const purge = await openAt(TEN, { kind: 'task_not_run', task: 'purge' });

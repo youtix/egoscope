@@ -92,7 +92,10 @@ export const wasSent = (
  * Whether `row` continues `chain` (CL-TEL-08, §1.7): it opened while an incident of the chain
  * was open or before the last closing had stayed closed the recurrence window, and, once the
  * end message of the chain left, it closed no later than the incident of that end, as an
- * incident that the end covered did, whatever instant a back-dated opening bears.
+ * incident that the end covered did. That last bound holds for an opening that sorts after the
+ * incident of the end: one back-dated before that incident's opening is chained while the end
+ * is not yet known, and joins the cycle (no writer of `main` gives that order: the `since` of
+ * `not_answering` follows the last answer, and `source_late` has no opener yet, CL-TRV-23).
  */
 const doesContinue = (chain: Chain | undefined, row: IncidentRow): chain is Chain =>
   chain !== undefined &&
