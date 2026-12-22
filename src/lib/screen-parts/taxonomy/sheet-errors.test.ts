@@ -153,6 +153,29 @@ describe('sheetRefusalErrors', () => {
     });
   });
 
+  it('[TAX-01] [CL-TAX-17] asks for a value of the list on the forged choice alone, under the prefix of its sheet', () => {
+    expect(errorsOf({ kind: 'unknown_choice', fields: ['documentationDifficulty'] })).toStrictEqual(
+      { documentationDifficulty: 'Choose one of the values in the list.' },
+    );
+    expect(
+      sheetRefusalErrors(
+        { kind: 'unknown_choice', fields: ['switchedOffCriterion'] },
+        { prefix: 'sheet-1-', bounds: BOUNDS },
+      ),
+    ).toStrictEqual({ 'sheet-1-switchedOffCriterion': 'Choose one of the values in the list.' });
+  });
+
+  it('[TAX-12] keys the missing elements of an incomplete sheet in the order of the sheet, whatever the order of the refusal', () => {
+    expect(
+      Object.keys(
+        errorsOf({
+          kind: 'incomplete_sheet',
+          missing: ['documentationDifficulty', 'datingRule', 'name'],
+        }),
+      ),
+    ).toStrictEqual(['name', 'datingRule', 'documentationDifficulty']);
+  });
+
   it('[TAX-12] asks to confirm each unconfirmed point on its box, in the order of the refusal', () => {
     expect(
       Object.entries(
