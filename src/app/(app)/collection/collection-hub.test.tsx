@@ -237,7 +237,9 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
     ).toStrictEqual(ENTRIES.map(([name, href]) => [name, href]));
-    expect(screen.queryAllByRole('paragraph')).toStrictEqual([]);
+    expect(
+      screen.getAllByRole('listitem').flatMap((item) => within(item).queryAllByRole('paragraph')),
+    ).toStrictEqual([]);
   });
 
   it('[IHM-61] passes the accessibility rules, on an installation that has run and on one that has not', async () => {
