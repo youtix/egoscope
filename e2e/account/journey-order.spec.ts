@@ -7,12 +7,14 @@ import { expect, test } from '../fixtures/test';
 import { accessJourneys } from './access-journeys.spec';
 import { logInAsOwner } from './account-state';
 import { afterAccess } from './after-access.spec';
+import { settingsAccount } from './settings-account.spec';
 import { settingsDisplay } from './settings-display.spec';
 
 // The access journeys first: they choose the password that every later journey logs in with.
 accessJourneys();
 afterAccess();
 settingsDisplay();
+settingsAccount();
 
 // The closing check, after every journey: the owner still logs in with the password that the
 // access journeys chose, so the last journey left the account as it found it.

@@ -15,6 +15,7 @@ export const ACCOUNT_JOURNEYS: readonly string[] = [
   'access-journeys',
   'after-access',
   'settings-display',
+  'settings-account',
 ];
 
 /** The journeys that a list calls, by file, in its order, and what is wrong in it. */
