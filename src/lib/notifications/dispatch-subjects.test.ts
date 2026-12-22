@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
@@ -201,6 +203,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       .select({ id: events.id })
       .from(events)
       .where(eq(events.caseId, tracked.caseId));
+    assert.ok(event !== undefined);
 
     const { drafts } = await draftsAt([
       factOf('tracked_result_ready', { lot2SubjectId: result.id }),
@@ -209,7 +212,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       expected(
         'tracked_game_result',
         { caseId: tracked.caseId },
-        { playerId, eventIds: [event?.id] },
+        { playerId, eventIds: [event.id] },
       ),
     ]);
   });

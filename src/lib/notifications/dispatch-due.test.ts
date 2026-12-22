@@ -53,7 +53,8 @@ describe('the next instant of the notifications', { timeout: DATABASE_TEST_TIMEO
   }, DATABASE_TEST_TIMEOUT_MS);
 
   const due = async () => nextDueAt(db, AT);
-  type Overrides = NonNullable<Parameters<typeof insertNotificationMessage>[1]>['overrides'];
+  type Options = NonNullable<Parameters<typeof insertNotificationMessage>[1]>;
+  type Overrides = NonNullable<Options['overrides']>;
   const insert = async (overrides: Overrides) => insertNotificationMessage(db, { overrides });
 
   it('[TEL-28] [TRV-25] gives none without work, and none for a message that no chat can receive', async () => {
