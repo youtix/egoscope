@@ -77,7 +77,7 @@ export const playersSentences = {
   impossibleBirthday: 'Choose a day that this month has.',
   birthdayChangePreview:
     'This birthday change adds {added} birthday {added|event|events} and {addedCases} {addedCases|case|cases}, and drops {dropped} {dropped|event|events} and {droppedCases} {droppedCases|case|cases}. Save the identity to apply it.',
-  variantWritten: '{text} ({kind})',
+  variantWritten: '{text} ({kind}, not ambiguous)',
   ambiguousVariantWritten: '{text} ({kind}, ambiguous)',
   identitySaved: 'Identity saved.',
   sharedNamesWarning: 'Some of his names are also names of other followed players.',
