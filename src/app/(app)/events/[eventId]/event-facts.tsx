@@ -44,7 +44,7 @@ function precisionFact(precision: keyof typeof PRECISION_LABELS): DefinitionItem
  * and has no precision (CL-IHM-21).
  */
 export function referenceFacts(event: PlayerEvent, zone: string): readonly DefinitionItem[] {
-  const term = sentence('interface.referenceDate');
+  const term = sentence('sensitivity.referenceDate');
   if (event.origin === 'calendar') {
     const date = formatDate(event.referenceDate, 'full');
     return [{ term, details: sentence('interface.beforeTipOff', { date }) }];
@@ -172,7 +172,7 @@ function indication(
  */
 export function contextFacts(context: ContextIndications): readonly DefinitionItem[] {
   return [
-    { term: sentence('interface.returnFromInjury'), details: indication(context.injuryReturn) },
-    { term: sentence('interface.gameStakes'), details: indication(context.gameStakes) },
+    { term: sentence('sensitivity.returnFromInjury'), details: indication(context.injuryReturn) },
+    { term: sentence('sensitivity.gameStakes'), details: indication(context.gameStakes) },
   ];
 }

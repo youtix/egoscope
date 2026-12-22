@@ -1,4 +1,4 @@
-import { render, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
@@ -25,6 +25,8 @@ const GAME_B = {
   scheduledStartAt: toEpochMs(Date.UTC(2026, 10, 21, 0, 0)),
   isStartTimeTbd: false,
 };
+
+const MEASURED_GAME_DEFINITION = 'The first game the player played after the event became public.';
 
 const DECISIONS: readonly CaseDecisionItem[] = [
   {
@@ -96,7 +98,9 @@ function factsOf(view: HTMLElement): readonly (readonly [string, string])[] {
 describe('the records of a case', () => {
   it('[SEN-17] [SEN-18] shows the manual decisions with their date, reason, comment and the status they found, and the case history with its causes', () => {
     const decisions = render(<CaseDecisions decisions={DECISIONS} zone={ZONE} />).container;
-    const history = render(<CaseHistory history={HISTORY} zone={ZONE} />).container;
+    const history = render(
+      <CaseHistory history={HISTORY} measuredGame={GAME_A} zone={ZONE} />,
+    ).container;
 
     expect(factsOf(decisions)).toStrictEqual([
       [
@@ -120,13 +124,17 @@ describe('the records of a case', () => {
   it('[SEN-07] [SEN-37] [CL-SEN-12] shows the measured game on the first entry and on an entry whose game changed, and says when an entry has lost its game', () => {
     const history = [
       entryOf(0, 'measured', GAME_A),
-      entryOf(1, 'excluded', GAME_A),
+      entryOf(1, 'excluded', { ...GAME_A }),
       entryOf(2, 'measured', GAME_B),
       entryOf(3, 'awaiting_game', null),
       entryOf(4, 'awaiting_game', null),
     ];
 
-    expect(factsOf(render(<CaseHistory history={history} zone={ZONE} />).container)).toStrictEqual([
+    expect(
+      factsOf(
+        render(<CaseHistory history={history} measuredGame={GAME_B} zone={ZONE} />).container,
+      ),
+    ).toStrictEqual([
       [
         'Fri 20 Nov 2026, 09:15',
         'MeasuredMeasured game Wednesday 18 November 2026, 01:30 Paris time — Tuesday evening in the USCause Recalculation',
@@ -149,7 +157,11 @@ describe('the records of a case', () => {
       entryOf(0, 'measured', GAME_B),
     ];
 
-    expect(factsOf(render(<CaseHistory history={history} zone={ZONE} />).container)).toStrictEqual([
+    expect(
+      factsOf(
+        render(<CaseHistory history={history} measuredGame={GAME_B} zone={ZONE} />).container,
+      ),
+    ).toStrictEqual([
       ['Fri 20 Nov 2026, 09:15', 'MeasuredCause Recalculation'],
       [
         'Fri 20 Nov 2026, 09:15',
@@ -161,5 +173,39 @@ describe('the records of a case', () => {
       ],
     ]);
     expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  describe('the first label of the term "measured game"', () => {
+    // A history that names game A, then game B, then loses its game.
+    const history = [
+      entryOf(0, 'awaiting_game', null),
+      entryOf(1, 'measured', GAME_A),
+      entryOf(2, 'measured', GAME_B),
+      entryOf(3, 'awaiting_game', null),
+    ];
+
+    it('[IHM-15] [CL-IHM-26] opens its definition on the first line that names a game, when the summary shows none, and is plain on the next', () => {
+      const view = render(<CaseHistory history={history} measuredGame={null} zone={ZONE} />);
+
+      const values = within(view.container).getAllByRole('definition');
+      const term = screen.getByRole('button', { name: 'Measured game' });
+      expect(values[1]).toContainElement(term);
+      expect(term).toHaveAttribute(
+        'popovertarget',
+        screen.getByText(MEASURED_GAME_DEFINITION, { exact: true }).id,
+      );
+      expect(values[2]).toHaveTextContent(
+        'MeasuredMeasured game Saturday 21 November 2026, 01:00 Paris time — Friday evening in the USCause Recalculation',
+      );
+      expect(screen.getAllByRole('button')).toHaveLength(1);
+    });
+
+    it('[IHM-15] [CL-IHM-26] is plain on every line when the summary shows the measured game of the case', () => {
+      render(<CaseHistory history={history} measuredGame={GAME_B} zone={ZONE} />);
+
+      expect(screen.getAllByText('Measured game', { exact: true })).toHaveLength(2);
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByText(MEASURED_GAME_DEFINITION)).not.toBeInTheDocument();
+    });
   });
 });

@@ -51,15 +51,16 @@ function basisOf(type: TypeDetail, player: PlayerDetail, game: DerivedGame): Der
   if (type.calendarDerivation === 'birthday') {
     return player.birthday === null
       ? null
-      : sentence('interface.birthdayBasis', {
+      : sentence('sensitivity.birthdayBasis', {
           date: formatDayAndMonth(player.birthday.month, player.birthday.day),
         });
   }
   const last = game.lastGameForOpponentOn;
   return last === null || game.opponent === null
     ? null
-    : sentence('interface.formerTeamBasis', {
-        team: sentence('interface.teamName', game.opponent.team),
+    : sentence('sensitivity.formerTeamBasis', {
+        location: game.opponent.team.location,
+        name: game.opponent.team.name,
         date: formatDate(last, 'full'),
       });
 }
@@ -130,7 +131,7 @@ async function evidenceFacts(db: Database, event: PlayerEvent, sheet: Sheet) {
   if (event.origin === 'calendar') {
     return gameFacts(db, event, sheet);
   }
-  const term = sentence('interface.sources');
+  const term = sentence('sensitivity.sources');
   return event.sources.length === 0
     ? []
     : [{ term, details: <Sources sources={event.sources} zone={sheet.zone} /> }];

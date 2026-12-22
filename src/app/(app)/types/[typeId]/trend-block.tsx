@@ -16,32 +16,11 @@ import {
   StatusPill,
   Verdict,
 } from '@/lib/ui';
-import { formatCount, sentence } from '@/lib/wording';
+import { formatCount, sentence, valueLabel } from '@/lib/wording';
 
-import type { SwitchableCriterion, TrendDetail } from '@/lib/sensitivity';
+import type { TrendDetail } from '@/lib/sensitivity';
 import type { TypeDetail } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
-
-/** The glossary's label of a criterion that a type sheet can switch off (section 4.1, `DoubtfulCaseCriterion`). */
-function criterionLabel(criterion: SwitchableCriterion): string {
-  switch (criterion) {
-    case 'playing_time_too_low': {
-      return sentence('sensitivity.playingTimeTooLow');
-    }
-    case 'injury_return': {
-      return sentence('sensitivity.injuryReturn');
-    }
-    case 'unusual_stakes': {
-      return sentence('sensitivity.unusualStakes');
-    }
-    case 'opponent_strength': {
-      return sentence('sensitivity.opponentStrength');
-    }
-    case 'co_occurring': {
-      return sentence('sensitivity.coOccurring');
-    }
-  }
-}
 
 /** The heading of the block, whose label is the first occurrence of the term "general trend" (IHM-15). */
 function TrendHeading(): ReactNode {
@@ -153,7 +132,7 @@ function TrendSummary({
             key={warning.kind}
             tone="warning"
             message={sentence('sensitivity.criterionSwitchedOff', {
-              criterion: criterionLabel(warning.criterion),
+              criterion: valueLabel('DoubtfulCaseCriterion', warning.criterion),
             })}
           />
         ))}

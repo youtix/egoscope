@@ -1,4 +1,5 @@
 import { formatGameTime, formatInstant } from '@/lib/time';
+import { GlossaryTerm } from '@/lib/ui';
 import { definition, formatGap, label, sentence, valueLabel } from '@/lib/wording';
 
 import { Facts, NamedCard } from './case-block-facts';
@@ -7,8 +8,11 @@ import type { Fact } from './case-block-facts';
 import type { CaseDecisionItem, CaseHistoryItem } from '@/lib/sensitivity';
 import type { ReactNode } from 'react';
 
+// The index of no history line, as `findIndex` gives it when no line names a game.
+const NO_LINE = -1;
+
 /** A line under a label: the label, muted, then its text. */
-function Labeled({ name, text }: Readonly<{ name: string; text: string }>): ReactNode {
+function Labeled({ name, text }: Readonly<{ name: ReactNode; text: string }>): ReactNode {
   return (
     <span>
       <span className="text-ink-muted">{name}</span> {text}
@@ -53,36 +57,48 @@ function decisionFact(decision: CaseDecisionItem, zone: string): Fact {
   };
 }
 
+/** Whether a history entry names its measured game: the first entry's, and a later one's when it differs from the entry before it (CL-SEN-12). */
+function doesNameGame(entry: CaseHistoryItem, before: CaseHistoryItem | undefined): boolean {
+  return entry.measuredGame !== null && before?.measuredGame?.id !== entry.measuredGame.id;
+}
+
 /**
- * The measured game of a history entry when it is news: the first entry's, and a later
- * one's when it differs from the entry before it, or its loss, "No measured game"
- * (CL-SEN-12).
+ * Where a line of the history stands: the entry before it, the owner's zone, and whether
+ * its measured game is the first label of the term on the screen.
  */
-function gameFact(
-  entry: CaseHistoryItem,
-  before: CaseHistoryItem | undefined,
-  zone: string,
-): ReactNode {
+type HistoryLine = Readonly<{
+  before: CaseHistoryItem | undefined;
+  zone: string;
+  isFirstLabel: boolean;
+}>;
+
+/**
+ * The measured game of a history entry when it is news (`doesNameGame`), or its loss, "No
+ * measured game" (CL-SEN-12). Its name is the term's first label on the screen when
+ * `isFirstLabel`, and opens the term's definition (IHM-15, CL-IHM-26).
+ */
+function gameFact(entry: CaseHistoryItem, { before, zone, isFirstLabel }: HistoryLine): ReactNode {
   const { measuredGame: game } = entry;
   if (game === null) {
     return (before?.measuredGame ?? null) === null ? null : (
       <span>{sentence('sensitivity.noMeasuredGame')}</span>
     );
   }
-  return before?.measuredGame?.id === game.id ? null : (
-    <Labeled name={definition('measuredGame').label} text={formatGameTime(game, zone, 'full')} />
+  const name = isFirstLabel ? (
+    <GlossaryTerm term="measuredGame" />
+  ) : (
+    definition('measuredGame').label
   );
+  return doesNameGame(entry, before) ? (
+    <Labeled name={name} text={formatGameTime(game, zone, 'full')} />
+  ) : null;
 }
 
 /** A change of the case: when, its status with its reason, its gap with its status, its game when it changed, and its cause (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
-function historyFact(
-  entry: CaseHistoryItem,
-  before: CaseHistoryItem | undefined,
-  zone: string,
-): Fact {
+function historyFact(entry: CaseHistoryItem, line: HistoryLine): Fact {
   return {
     key: `${String(entry.recordedAt)}-${entry.status}-${entry.cause}-${String(entry.measuredGame?.id ?? 'none')}`,
-    term: formatInstant(entry.recordedAt, zone, 'short'),
+    term: formatInstant(entry.recordedAt, line.zone, 'short'),
     details: (
       <>
         <span className="font-medium">{label('CaseStatus', entry.status)}</span>
@@ -95,7 +111,7 @@ function historyFact(
             {entry.gapStatus !== null && <> {label('GapStatus', entry.gapStatus)}</>}
           </span>
         )}
-        {gameFact(entry, before, zone)}
+        {gameFact(entry, line)}
         <Labeled
           name={sentence('sensitivity.changeCause')}
           text={valueLabel('VerdictChangeCause', entry.cause)}
@@ -117,14 +133,36 @@ export function CaseDecisions({
   );
 }
 
-/** The history of a case, oldest first: each change of its status, game or gap, with its cause, and the game where it changed (SEN-07, SEN-08, SEN-37, CL-SEN-12). */
+/**
+ * The history of a case, oldest first: each change of its status, game or gap, with its
+ * cause, and the game where it changed (SEN-07, SEN-08, SEN-37, CL-SEN-12). When the
+ * summary above shows no measured game, the case's `measuredGame` being null, the first
+ * line that names one writes the term's first label on the screen (IHM-15, CL-IHM-26).
+ */
 export function CaseHistory({
   history,
+  measuredGame,
   zone,
-}: Readonly<{ history: readonly CaseHistoryItem[]; zone: string }>): ReactNode {
+}: Readonly<{
+  history: readonly CaseHistoryItem[];
+  measuredGame: CaseHistoryItem['measuredGame'];
+  zone: string;
+}>): ReactNode {
+  const firstNaming =
+    measuredGame === null
+      ? history.findIndex((entry, index) => doesNameGame(entry, history[index - 1]))
+      : NO_LINE;
   return history.length === 0 ? null : (
     <NamedCard title={sentence('sensitivity.caseHistory')}>
-      <Facts facts={history.map((entry, index) => historyFact(entry, history[index - 1], zone))} />
+      <Facts
+        facts={history.map((entry, index) =>
+          historyFact(entry, {
+            before: history[index - 1],
+            zone,
+            isFirstLabel: index === firstNaming,
+          }),
+        )}
+      />
     </NamedCard>
   );
 }
