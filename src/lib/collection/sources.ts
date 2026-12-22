@@ -295,6 +295,8 @@ export async function editSource(
     expectedVersion: edit.expectedVersion,
     set: columns.value,
   });
+  // Always a save, so no test tells this check or the version above from `true` and
+  // `locked.value.rowVersion`: the version was compared on the row locked for the edit.
   if (saved.ok) {
     await record(tx, { messageKey: 'press_source_edited', pressSourceId: sourceId });
   }

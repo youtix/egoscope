@@ -322,8 +322,9 @@ describe('the status of a followed player', { timeout: DATABASE_TEST_TIMEOUT_MS 
       .set({ status: 'paused' })
       .where(eq(followedPlayers.id, idOf(0)));
     await follow(ARDEN, 'paused');
-    // The other reactivation of Arden commits between this one's first check and its lock:
-    // a policy plays it at the first read made under the lock, that of the maximum.
+    // His row is locked from the first read, so no other transaction can commit this change
+    // in between: a policy plays it inside this one, at the first read under the lock of the
+    // list, which proves the second judgment that guards the list should the row lock go.
     await createLockWatcher(
       'parameter_overrides',
       sql.raw(`create function reactivate_arden_elsewhere() returns boolean language plpgsql as $$

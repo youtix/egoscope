@@ -110,6 +110,8 @@ async function lockedPlayer(tx: Transaction, playerId: string): Promise<PlayerDe
   if (!isUuid(playerId)) {
     return null;
   }
+  // `for update`, never a weaker strength: under `for share` two changes at once would both
+  // pass the judgment, then deadlock on their writes. No test on one connection can tell.
   await tx
     .select({ id: followedPlayers.id })
     .from(followedPlayers)

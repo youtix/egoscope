@@ -444,6 +444,7 @@ describe('the split of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     it.each([
       ['no sheet', []],
       ['one sheet', [confirmedSheet(HIRED)]],
+      ['one invalid sheet', [confirmedSheet({ ...FIRED, name: ' ' })]],
     ])(
       '[TAX-29] [CL-IHM-34] refuses %s, fewer than two, on a validated research type at the version shown',
       async (_, sheets) => {
