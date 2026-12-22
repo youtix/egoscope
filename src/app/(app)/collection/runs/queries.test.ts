@@ -54,7 +54,11 @@ describe('readJournalScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       overrides: { outletName: 'Tidewater Tribune Sports' },
     });
     const granite = await insertPressSource(db, {
-      overrides: { outletName: 'Granite Ridge Gazette', activationStatus: 'withdrawn' },
+      overrides: {
+        outletName: 'Granite Ridge Gazette',
+        activationStatus: 'withdrawn',
+        withdrawnAt: new Date(NOW - 3 * HOUR_MS),
+      },
     });
     const earlier = await runAt(db, NOW - 2 * HOUR_MS);
     const later = await runAt(db, NOW - HOUR_MS);

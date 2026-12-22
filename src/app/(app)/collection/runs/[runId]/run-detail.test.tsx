@@ -91,7 +91,7 @@ describe('RunDetail', () => {
     ).toBeVisible();
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
-    ).toStrictEqual(['Tidewater Tribune Sports', 'Granite Ridge Gazette']);
+    ).toStrictEqual(['Tidewater Tribune Sports', 'Granite Ridge Gazette', 'No article recorded']);
     expect(facts()).toStrictEqual([
       ['Result', 'Succeeded'],
       ['Read attempts', '1'],

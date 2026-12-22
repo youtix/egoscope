@@ -99,10 +99,11 @@ describe('RunEntry', () => {
     expect(fact('Ended')).toHaveTextContent('Thu 5 Nov 2026, 22:04');
     expect(fact('Origin')).toHaveTextContent('On demand');
     // A run without catch-up, failure, gap or incident shows none of these facts.
-    expect(screen.getAllByRole('term').map((term) => term.textContent)).toStrictEqual([
-      'Ended',
-      'Origin',
-    ]);
+    expect(
+      ['With catch-up', 'Failed sources', 'Possible collection gaps', 'Incidents'].filter(
+        (term) => screen.queryByText(term) !== null,
+      ),
+    ).toStrictEqual([]);
   });
 
   it('[COL-48] says that a run not finished yet is still running', () => {

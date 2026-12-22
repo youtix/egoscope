@@ -123,6 +123,7 @@ describe('RunDetailPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       overrides: {
         title: 'Harbor City edges the Lakeshore team in overtime',
         outletName: 'Tidewater Tribune Sports',
+        retainedPublishedAt: new Date(NOW - 2 * MINUTE_MS),
         firstCollectedAt: new Date(NOW - MINUTE_MS),
         firstTaskRunId: collected.id,
       },
