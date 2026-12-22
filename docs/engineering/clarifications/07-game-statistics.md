@@ -365,6 +365,23 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
 - **Why:** the games block lists the games of one season, so the owner picks the game where he sees it, and the refetch of a season covers a game of another.
 - **Owner review:** yes — should the owner pick the one game to refetch among the games of the season that the block shows, rather than among every game of the career?
 
+## CL-STA-34 — What one read of the fetch queue stores
+
+- **Affects:** STA-08, STA-34, STA-37, STA-40, STA-42, STA-44, CA-STA-12; CL-STA-12, CL-STA-15, CL-STA-30, CL-JOU-26 (file 01 ruling)
+- **Problem:** STA-40 orders the fetch queue, STA-42 makes its reads conditional on the stored version and STA-44 lets the owner refetch one game; nothing says when a read sends no version, what becomes of a unit that a new need overtakes during its read, what the refetch of one game stores, which season is the current one, nor what a unit does whose rows cannot be stored yet.
+- **Ruling:** as built (`processFetchQueue` of `src/lib/games/fetch-queue.ts`, with `fetch-lease.ts`, `fetch-read.ts`, `fetch-ingest.ts`, `fetch-store.ts`, `fetch-derive.ts` and `fetch-requests.ts` of `src/lib/games`):
+  1. A box-score or player-file read sends no version when a mapping was established after the stored version was read (`established_at > fetched_at`): `knownVersion` of `fetch-read.ts` gives null when `isMappedSince` finds such a mapping, as it does for a manual refetch and before a first answer.
+  2. A unit that a mapping or a new request of its scope overtook during its read is kept, due at once, never deleted (`requested_at > read_at`, or a mapping established after `read_at`). `finishUnit` of `fetch-store.ts` deletes the unit only where `requested_at <= read_at` and, for a box-score or player-file unit, while `isMappedSince(tx, readAt)` finds no mapping; otherwise it makes the unit due now, its cursor cleared.
+  3. The refetch of one game, once its season was read, stores that game's line of every player whose mapping that read established (`established_at <= fetched_at`, `refetchedPlayers` of `fetch-ingest.ts`) and never moves the season's version; before any read of the season stored a version, it stores the whole file with its version, as the season's first read (`lastRead === undefined || unit.gameId === null` in `ingestBoxScores`).
+  4. The due box scores of the current season come before the player file of the same run (CL-JOU-26): `leaseNext` of `fetch-lease.ts` holds the player file while a box-score unit of the current season is due (`next_attempt_at <= at`); one that waits for a retry holds nothing.
+  5. After every answer that stores rows (games, lines, a directory or the player file), the unit's transaction runs `consolidate`, `markUnavailable` and `refreshIndicators` (`derive` of `fetch-derive.ts`, called when `isStored`); a "not modified" answer stores and derives nothing.
+  6. The current season is the season of the run's US date among the stored spans (`currentSeason` of `fetch-lease.ts`, through `seasonOfDate`), and the season that starts in that date's year while no span tells it (`candidates[1]` of the refusal).
+  7. A unit whose rows name teams not stored yet (`unknown_teams`), or whose lines come before their season's games file was ever stored (`games_not_stored`, found by `readBoxScores` before any call), waits for the retry interval and requests its season's games at its own level (`postpone` of `fetch-requests.ts`, `priority: unit.priority`).
+  8. A schedule answered as not published, with none of it stored, drops the box-score units of its season (`dropLinesWithoutGames`, called by `settle` when a `season_games` unit is done, and returning at once when a version of the season's games is stored).
+  9. The source's recovery is recorded before the unit's rows, in a transaction of its own (`recordRecovery` in `storeAnswer` of `fetch-store.ts`), so a refused answer still closes "Stats source unavailable" (STA-37, CA-STA-12).
+- **Why:** a new player must get his data at once, and a need that came during a read must never be lost (TRV-29, TRV-30); storing one game's lines for the players the last read asked for keeps the version true to what was stored; and the source's answer proves it is back, whatever becomes of the rows.
+- **Owner review:** no
+
 ## Passed to the glossary
 
 - Game statuses « prévu », « en cours », « terminé », « reporté », « annulé »; phases « saison régulière », « tournoi de qualification », « phases finales », and the baseline phase "postseason".

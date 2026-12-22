@@ -257,6 +257,28 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Why:** an empty key says nothing about the article.
 - **Owner review:** no
 
+## CL-COL-26 — The collection journal shows its runs in slices
+
+- **Affects:** COL-48, COL-49, CA-COL-25; CL-DET-24
+- **Problem:** COL-49 has the owner read and filter the collection journal, and every run adds an entry to it; nothing says in which order its runs show, nor how a journal that grows without end shows on a phone.
+- **Ruling:** as decided (coordinator decision of 9 December, extended to the detection journal on 19 December):
+  - The collection journal (COL-48, COL-49) shows its runs newest first, ties by task run id, in slices of `display.listPageSize` with `Pagination` of `@/lib/ui`, after its filters; a filter applies to every run, not only those of the slice shown.
+  - Not in the code on `main`: CD-screen-runs (issue #170) builds it.
+- **Why:** the latest run is the one the owner checks first, and a slice of the list's usual size keeps the screen light; filtering before slicing finds a run of a source in any slice.
+- **Owner review:** no
+
+## CL-COL-27 — A collection run's result, and the source writes of the health check
+
+- **Affects:** COL-40, COL-41, COL-42, COL-43, COL-48; CL-COL-26
+- **Problem:** a collection run reads every active source and the health check judges each source from its reads; nothing says whether a source in error fails the run, which of the two writes the reads of a source, nor when a proposed feed address counts as a change of the source.
+- **Ruling:** as decided (coordinator rulings of 19 December on the collection tasks):
+  1. A collection run that read every active source ends `succeeded`, whatever the outcome of each read (a source in error is the health check's matter, COL-40 to COL-43, not the run's), and ends `failed` when the press feeds are not configured.
+  2. The health check of the sources never writes `collection_source_reads`, which only the collection run writes.
+  3. A proposed feed address moves the source's `row_version` only when it changes.
+  - Not in the code on `main`: CD-collection-run (issue #279) builds (1), CD-collection-health (issue #259) builds (2) and (3).
+- **Why:** a run that read every source did its work, and the incidents of the sources say what failed; one writer per table keeps a read from being counted twice, and an unchanged proposal is no save of the source, so it refuses no edit of the owner as changed elsewhere (CL-IHM-18).
+- **Owner review:** no
+
 ## Passed to the glossary
 
 - Health states « jamais lue », « fonctionnelle », « en panne », « muette »; activation states « active », « désactivée », « retirée » (a withdrawn source, not a withdrawn event).

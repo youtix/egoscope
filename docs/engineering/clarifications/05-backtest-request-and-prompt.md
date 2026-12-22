@@ -278,6 +278,30 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Why:** CL-BKT-08 step 1 adds the type of every attached event to the request, which would ask again for a type already covered.
 - **Owner review:** no
 
+## CL-BKT-29 — Updating, reducing and canceling a request to do
+
+- **Affects:** BKT-08, BKT-14, BKT-15, DSN-10; CL-BKT-07, CL-BKT-08, CL-BKT-09, CL-IHM-18, CL-IHM-34 (file 12 ruling)
+- **Problem:** CL-BKT-08 says what an update adds and CL-BKT-09 what a reduction offers; neither says in which order an edit is judged, what an update does with a type that a reduction took out, whether a reduction that changes nothing is saved, which seasons a player without a known first game is offered, nor how a cancellation's reason is kept.
+- **Ruling:** as built (`update`, `reduce`, `reductionOptions`, `cancel` and `cancelRequestToDo` of `src/lib/backtests/edit.ts`; `addedSheets` of `edit-plan.ts`):
+  1. Every edit judges a request that is gone, then its status, then its version, then its content (CL-IHM-34): `lockedRequest` answers `request_not_found`, then `request_not_to_do` when `request.status !== 'to_do'`, then `changed_elsewhere` when `request.rowVersion !== expectedVersion`, before the edit checks anything else.
+  2. An update does not request again a type that a reduction took out of the prompt: a requested type withdrawn, taken out by a reduction, then reactivated stays planned with `is_requested` false at the next update, since `addedSheets` leaves out the planned types (`!plannedIds.has(sheet.id)`); the same type removed by an update while withdrawn, then reactivated, is added back with a new request's period (CL-BKT-08, step 1); in both cases the supplement after the import covers it (CL-BKT-07).
+  3. A reduction that changes nothing (no type and no season chosen, or only types already taken out) is saved like any other: the version moves on, the prompt is produced again and the reduction is journaled (`backtest_request_reduced`).
+  4. A requested type whose sheet is no longer validated counts as removed in a reduction: `reduce` adds to the removed types every planned type that `researchSheets` does not hold.
+  5. The seasons offered by `reductionOptions` start at his first NBA game when it is known, with no lower bound otherwise (`lastGameOn >= careerStartOn`, where `careerStartOn` is `firstGame?.firstNbaGameOn ?? ''`), and `reduce` refuses any other season with `season_not_offered`.
+  6. A cancellation reason is trimmed, a blank one is stored as null (`text === '' ? null : text`), and its length is bounded by `events.maxDescriptionLength` (DSN-10): `cancel` refuses it with `invalid_reason` when `checkText(text, await getParam(tx, 'events.maxDescriptionLength'))` gives a breach. `cancelRequestToDo` journals `backtest_request_canceled`.
+- **Why:** these readings follow the order of every versioned save and CL-BKT-07 to CL-BKT-09; a type the owner took out stays out until the supplement asks for it, and a reduction the owner confirmed is his decision, even one that changes nothing.
+- **Owner review:** no
+
+## CL-BKT-30 — A task's link to a request leaves its version
+
+- **Affects:** BKT-07; CL-BKT-23, CL-BKT-28, CL-IHM-18 (file 12 ruling)
+- **Problem:** a detection run can attach a detected event to a request to do and move its derived deadline while the owner edits that request; nothing says whether such a link moves the request's version, which would refuse the owner's edit as changed elsewhere.
+- **Ruling:** as decided (coordinator ruling of 18 December):
+  - An attachment of a detected event to a request, and a move of its derived deadline, leave `backtest_requests.row_version` as it is: the version moves when a save changes the object's own stored fields (CL-IHM-18); a link row that a task attaches is no save of the object, so the owner's open edit of the request is not refused as changed elsewhere because a detection ran.
+  - Not in the code on `main`: BI-backtests-detection (issue #192) builds it.
+- **Why:** the owner edits the request's types and periods, which a link does not change; refusing his edit each time a detection runs would make the request hard to edit while detection works.
+- **Owner review:** yes — should a request's version stay unchanged when a task attaches a detected event or moves its derived deadline, so that the owner's edit in progress is not refused?
+
 ## Passed to the glossary
 
 - English key names of format 1.0: root (`format`, `version_format`, `reference_demande`, `joueur.identifiant`, `joueur.nom`, `types_couverts`, `periode_couverte.debut`, `periode_couverte.fin`, `evenements`, `pistes_non_verifiees`, `limites`), event (`type_evenement`, `date_publique`, `description`, `sources`, `contexte`, `retour_de_blessure`, `enjeu_du_match`, `precision`, `confiance`, `non_verifie`), source (`lien`, `media`, `titre`, `date_publication`), lead (`type_evenement`, `periode_approximative`, `description`, `raison`).

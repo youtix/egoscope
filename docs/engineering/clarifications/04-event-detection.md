@@ -46,6 +46,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - When the cycle ends with a part still unusable, the queue item is marked « classification en échec » for that part; usable parts are applied.
   - A call refused for quota or not answered is no attempt (DET-08): it consumes none and the item keeps waiting.
   - The owner's "new attempt" (DET-22) and "new classification" (DET-50) are one action: a new cycle with the full number of attempts, at the head of the queue (CL-DET-13). Its result replaces the outcome of the parts that were pending or had a not-relevant outcome, and may add attachments; existing attachments and proposal links stay until the owner detaches the article (DET-47) or decides the proposal (DET-36). Earlier results stay in the article's history (DET-54).
+  - The requeue of DET-36 is a new cycle: when a proposal's type is validated, the parts that hold one of its facts and are `classified` go back to `pending` as `automatic_reclassification`, with `queued_at` the instant of the validation and `cycle_attempts = 0`, so they sit after the automatic items that entered before them (CL-DET-13); a part already pending keeps its kind, its place and its attempts, and its fact is still superseded. As built: the requeue of DET-36 puts back only the parts that are `classified`, as `pending` with `queue_entry_kind` `automatic_reclassification`, `queued_at` the instant of the validation and `cycle_attempts = 0`, a new cycle (`requeueProposalArticles` of `src/lib/detection/proposals.ts`); a part already pending keeps its kind, its place and its attempts. Its update keeps only `eq(articleParts.status, 'classified')`, sets `status: 'pending'`, `queueEntryKind: 'automatic_reclassification'`, `queuedAt: new Date(now())` and `cycleAttempts: 0`, and clears `notRelevantReason`; every fact linked to the type becomes `superseded` first (`setLinkedFacts`), whatever the status of its part.
 - **Why:** CA-DET-09 (« soumis de nouveau, puis marqué … après la dernière tentative ») fits two submissions; resending the full context keeps the player designation of DET-17 stable, and no automatic path may undo an event (DET-26).
 - **Owner review:** no
 
@@ -209,7 +210,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:** the same two automatic checks — at most the description maximum of DSN-20 (default 200 characters), no quotation mark among the characters of CL-DSN-03 — apply to the description, the justification, the suggested definition and the suggested type name. A failing description is replaced by the template; any other failing text by « texte non conservé ». A proposal whose name was replaced keeps that mention as name until the owner completes it (file 02).
   - A name, a definition or a justification that a fact holds as null goes to the taxonomy as one mention, the sentence `notifications.textNotKept` ("text not kept"). As built, `kept` of `src/lib/detection/proposal-facts.ts` gives a text or, when it is null, that mention (`text ?? sentence('notifications.textNotKept')`): `detectedFactOf` applies it to the justification of the fact that `handOverFact` hands over, to a new proposal and to an occurrence alike, and `receive` to the suggested name and definition that it passes to `receiveDetectionProposal`; the stored classification fact keeps its replaced texts null (`insertFact`).
   - A name or a definition equal to that mention counts as missing wherever the elements of a sheet are checked (validation, modification, merge and split), like an empty field, and the validation lists that element.
-  - Not in the code on `main`: F-followups-taxonomy-2 (issue #780) refuses it.
+  - As built: `missingSheetElements` of `src/lib/taxonomy/validate.ts` lists an element when `sheet[element] === null || (MENTION_ELEMENTS.has(element) && sheet[element] === textNotKept)`, where `MENTION_ELEMENTS` holds the name and the definition and `textNotKept` is `sentence('notifications.textNotKept')`, an exact comparison on the stored text; `validate`, `modify`, `merge` and `split` of `src/lib/taxonomy` call it before any write.
 - **Why:** DSN-10 subjects every free text attached to an event or a type sheet, a proposal included, to file 13's rules, and one limit is simpler than two; a mention that stands for a text not kept is no name and no definition.
 - **Owner review:** yes — should a name or a definition equal to "text not kept" count as missing wherever a sheet's elements are checked, so that such a sheet cannot be validated until the owner writes it?
 
@@ -267,14 +268,17 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** DET-25, DET-56, CA-DET-33
 - **Problem:** DET-25's bands have no width, and the period filters of DET-25 and DET-56 do not say which instant puts an item in a period.
 - **Ruling:** bands are 10 points wide (new parameter, confidence band width, default 10, registered under file 04 per TRV-40): 0–9, 10–19, …, 90–100; only bands holding at least one event are shown, plus the user-origin row (CL-DET-07). Each item enters a period by its own instant: events by their creation instant, dismissals by the dismissal instant, corrections and rescues by theirs, proposals by their transmission instant.
+  - On the detection journal, the quality indicators and the confidence bands show only once both days of the period are chosen: until then the block says why it is empty and how to fill it, with no default period and no read of the clock. The list of runs shows every run while no day is chosen, and filters on the start of the first run of each chain when one day or both are chosen; a refused period applies nothing. The list shows its entries in slices of `display.listPageSize` with `Pagination`, newest first, as the collection journal does (CL-COL-26). Not in the code on `main`: CD-screen-detection-journal (issue #169) builds it.
 - **Why:** the owner tunes a threshold on a 0–100 scale, and ten-point bands match the scale of the vigilance margin.
-- **Owner review:** no
+- **Owner review:** yes — should the quality indicators of the detection journal wait until both days of a period are chosen, rather than show a default period?
 
 ## CL-DET-25 — Units of the detection-journal counters
 
 - **Affects:** DET-55, CA-DET-33
 - **Problem:** DET-55 mixes counters that can be read per article or per fact.
 - **Ruling:** per article: received, not retained by the prefilter, classified, classified without fact, failed classifications, still waiting at the end of the run. Per fact: attached to an existing event, below threshold, old facts, already reported by a backtest, proposals transmitted, occurrences added, descriptions replaced, events created. Quota in calls: consumed during the run, remaining for the current period.
+  - As built: the counters of a run that resumes an interrupted one add to the journal entry of the first run of its chain (`addRunCounters` of `src/lib/detection/runs.ts` writes under `rootOfChain(taskRunId)` of `run-chain.ts`, whose `CONTINUED_RUN` is the task's previous started run, by start then id, when its `result = 'interrupted'`, its `pass_id` is the run's and its `parent_run_id is not distinct from` the run's), while a run chained after another task's run keeps an entry of its own; still waiting at the end of the run is the value of the run's last chunk, never a sum (the update sets `articles_still_queued` to `excluded.articles_still_queued` when a chunk gives one).
+  - A resumption is the task's next started run after an interrupted one, in the same pass and with the same parent: `resumptionOf` of `src/lib/scheduler/turn.ts` gives it the interrupted run's own `parent_run_id`, never the interrupted run itself.
 - **Why:** each counter answers one question, and its label says which unit it counts.
 - **Owner review:** no
 
@@ -355,6 +359,28 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Not in the code on `main`: CD-detection-merge (issue #246) builds it.
 - **Why:** the absorbed event is the same fact, so what the owner gave it is evidence of the kept event, and a merge changes two events, each of which may have changed elsewhere.
 - **Owner review:** yes — should a merge give the kept event the sources that the owner supplied on the absorbed event and its links to backtest requests, rather than keep only the sources that detection found?
+
+## CL-DET-33 — How the quality indicators count
+
+- **Affects:** DET-25, DET-53, DET-56, CA-DET-33; CL-DET-07, CL-DET-24
+- **Problem:** DET-56 counts events detected, dismissed, corrected and rescued over a period, by model, and DET-25 a dismissal rate by confidence band; nothing says how often an event counts that was corrected several times or dismissed more than once, which model an event belongs to, nor at which instant the rate by band reads an event's status.
+- **Ruling:** as built (`qualityIndicators`, `correctedModels`, `dismissals` and `modelOfEvent` of `src/lib/detection/quality-indicators.ts`; `dismissalRateByBand` of `confidence-bands.ts`):
+  1. An event corrected or rescued in the period counts once, whatever the number of fields corrected: `correctedModels` keeps each event once per kind (`new Set` of the event ids of the corrections, the rescues apart), since one correction writes a row for each field it changes.
+  2. A dismissed event counts once, by its latest dismissal of the period, with that dismissal's reason and position: dismissed, reinstated and dismissed again counts once, and a dismissal that a reinstatement followed stays counted as the dismissal of the period (CL-DET-24 puts a dismissal in a period by its own instant). `dismissals` reads the status changes `to_status = 'dismissed'` whose instant is in the period, one per event (`selectDistinctOn` the event, by `changed_at` then id descending).
+  3. The model of an event is the earliest model-origin answer among the facts attached to it or superseded into it (`modelOfEvent`: `origin = 'model'` and the attachment's event or the fact's `superseded_into_event_id` is the event, by `classified_at` then id); an event that no model answered is the `null` row, and a rescued event counts under the model whose below-threshold fact the rescue superseded into it.
+  4. The dismissal rate by band takes the status of each event at the read, whatever the instant of its dismissal (`status === 'dismissed'` on `detected_status`, over the events created in the period); a model event with no confidence has no band and is left out; the user-origin row is the events whose `classification_origin` is `user`, whatever confidence they store (CL-DET-07).
+- **Why:** an indicator judges the detection's events, not the owner's clicks, so each event counts once; the latest dismissal of the period is the owner's last word on it, and the rate by band says how the events of a band stand today.
+- **Owner review:** yes — should an event dismissed, reinstated and dismissed again in one period count once, by its latest dismissal, and should the rate by band read each event's status at the read?
+
+## CL-DET-34 — Detection reads types but never writes them
+
+- **Affects:** DET-35; D-12
+- **Problem:** DET-35 says that detection never creates, modifies or validates a type (D-12); detection still needs the types it classifies into, and nothing says which reads of the taxonomy's tables it may make.
+- **Ruling:** as decided (coordinator ruling of 11 December):
+  - DET-35 says that detection never creates, modifies or validates a type (D-12), not that it never reads one.
+  - A file of `src/lib/detection` may take a table of the taxonomy from `@/lib/db` only when it writes nothing (no `insert`, `update`, `delete` or `execute` call), judged file by file with no list of file names; every other form stays refused by the import check of the module (`src/lib/detection/index.test.ts`), which also limits what detection calls of `@/lib/taxonomy` to its proposal, occurrence and read operations.
+- **Why:** reading a type's sheet is how detection classifies into it; judging each file by what it does, not by a list, keeps a new reader free and a new writer refused.
+- **Owner review:** no
 
 ## Passed to the glossary
 
