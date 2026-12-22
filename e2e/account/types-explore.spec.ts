@@ -2,8 +2,8 @@
 // of an idea shares (CL-DSN-17), so it runs on the account server: the paste kept as the
 // draft through a reload, the refusal of a research result, the preview and the creation of
 // the ticked type, and the abandon of a preview. Both journeys leave no general draft.
-import completeResponse from '@data/fixtures/ai-exchange/exploration/complete-response.json';
-import researchResult from '@data/fixtures/ai-exchange/exploration/research-result.json';
+import completeResponse from '@data/fixtures/ai-exchange/exploration/complete-response.json' with { type: 'json' };
+import researchResult from '@data/fixtures/ai-exchange/exploration/research-result.json' with { type: 'json' };
 
 import { expect, test } from '../fixtures/test';
 import { logInAsOwner } from './account-state';
