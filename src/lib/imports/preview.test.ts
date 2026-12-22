@@ -255,7 +255,7 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       {
         messageKey: 'import_refused',
         backtestRequestId: requestId,
-        messageParams: { refusal: 'UNKNOWN', sizeBytes: UNREADABLE_BYTES },
+        messageParams: { refusal: 'no_result_found', sizeBytes: UNREADABLE_BYTES },
       },
     ]);
   });

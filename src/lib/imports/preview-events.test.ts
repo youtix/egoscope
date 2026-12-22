@@ -1,8 +1,10 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, followedPlayers, teamSourceRefs } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -32,6 +34,8 @@ const SPLIT_TYPE = 'family-matter';
 // The days of CA-IMP-13: a saved event of 14 January 2021, the result's of the 15th.
 const SAVED_DAY = '2021-01-14';
 const RESULT_DAY = '2021-01-15';
+// The third day of the league's 2026-27 season, between two games of team 1.
+const SEASON_DAY = '2026-10-22';
 // The seasons a day of 2021 lies between while no season is stored (CL-IMP-36).
 const CANDIDATES_2021 = ['2020-21', '2021-22'] as const;
 // 03:00 UTC on 1 January 2021, still 31 December 2020 in New York.
@@ -220,9 +224,29 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     expect(
       events.slice(12, 16).map((event) => ('of' in event ? event.of : event.outcome)),
     ).toStrictEqual([...originals.map((playerEventId) => ({ playerEventId })), 'refused']);
-    expect(
-      new Set(events.slice(0, 12).map((event) => 'precedence' in event && event.precedence)),
-    ).toStrictEqual(new Set(['established']));
+  });
+
+  it('[CL-IMP-17] [IMP-18] establishes the precedence of an event published before the first game of his team after it', async () => {
+    await insertLeagueSeason(db, '2026-27');
+    await insertBoxScores(db, { playerId: PLAYER, source: 'p01', season: '2026-27' });
+    const [team] = await db
+      .select({ id: teamSourceRefs.teamId })
+      .from(teamSourceRefs)
+      .where(eq(teamSourceRefs.sourceTeamRef, '1'));
+    await db
+      .update(followedPlayers)
+      .set({ currentTeamId: team?.id })
+      .where(eq(followedPlayers.id, PLAYER));
+    const inSeason = addedCheck(1, SEASON_DAY);
+
+    const { events } = await preview([inSeason]);
+
+    expect(events).toStrictEqual([
+      toAdd(inSeason, {
+        precedence: 'established',
+        season: { kind: 'season', season: '2026-27' },
+      }),
+    ]);
   });
 
   it('[CL-IMP-36] [CL-STA-28] [IMP-18] files an event by its date as written or the US date of its instant, to confirm and to verify while no season is stored', async () => {
