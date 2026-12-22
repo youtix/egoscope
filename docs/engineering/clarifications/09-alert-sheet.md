@@ -233,12 +233,12 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Affects:** ALE-16, ALE-18; ADR 0016; CL-ALE-03
 - **Problem:** ALE-16 lists the caveats by their French bullets, and the specs give no English sentence for them, nor for the confounder caveat of ADR 0016.
 - **Ruling:**
-  - Each `CaveatKind` (ten values, `confounder_not_separable` of decision record 0016 included) has one sentence of the alerts group of `@/lib/wording`, beside the direction forms of CL-ALE-03, which stay.
+  - Each `CaveatKind` (ten values, `confounder_not_separable` of decision record 0016 included) is written in a sentence of the alerts group of `@/lib/wording`: each kind but `effect_direction` has one sentence of its own, and `effect_direction` takes one of the direction forms of CL-ALE-03, which stay.
   - Each sentence is in the present tense, from the words of ALE-16's bullets, with no number that the stored caveat does not carry (the type's name, the event and the labels of `KnownContextReason` may appear), no advice and none of the wordings that ALE-18 forbids.
   - The caveats section shows the kind's label as the caveat's name, then its sentence.
   - As built: the sentences are in the alerts group of `src/lib/wording/sentences/alerts.ts`, the group of the sensitivity, expected-game, caveats and outcome sections of the sheet: one `…Caveat` sentence for each of nine kinds (`smallSampleCaveat` to `confounderNotSeparableCaveat`), while `effect_direction` writes one of the two direction forms of CL-ALE-03 (`oppositeEffectPossible`, `effectEitherWay`), chosen by its section's verdict; `CaveatItem` of `sheet-caveats.tsx` (route `/alerts/[sheetId]`) shows `valueLabel('CaveatKind', kind)` as the caveat's name, then its sentence.
 - **Why:** a caveat must say what it warns about without forecasting (ALE-18), and one sentence per kind keeps the sheet and its glossary rows in step.
-- **Owner review:** yes — are the ten caveat sentences, which are the coordinator's words since the specs give none, the ones the owner wants?
+- **Owner review:** yes — are the nine caveat sentences and the two direction forms of CL-ALE-03, which are the coordinator's words since the specs give none, the ones the owner wants?
 
 ## CL-ALE-23 — The time remaining before a game
 
