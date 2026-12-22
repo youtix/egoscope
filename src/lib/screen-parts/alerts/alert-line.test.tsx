@@ -110,23 +110,25 @@ describe('AlertLine', () => {
   });
 
   it('[ALE-24] [ALE-26] marks a late sheet whatever its status, and writes each status', () => {
-    const { rerender } = render(
-      <AlertLine line={sheetLine({ status: 'closed', isLate: true })} zone={ZONE} plain={PLAIN} />,
+    const heads = (['open', 'closed', 'canceled'] as const).flatMap((status) =>
+      [true, false].map((isLate) => {
+        const cancellationReason = status === 'canceled' ? 'all_events_dismissed' : null;
+        const line = sheetLine({ status, cancellationReason, isLate });
+        const { container, unmount } = render(<AlertLine line={line} zone={ZONE} plain={PLAIN} />);
+        const head = within(container).getAllByRole('paragraph')[0]?.textContent;
+        unmount();
+        return head;
+      }),
     );
 
-    expect(screen.getByText('Closed')).toBeVisible();
-    expect(screen.getByText('Late')).toBeVisible();
-
-    rerender(
-      <AlertLine
-        line={sheetLine({ status: 'canceled', cancellationReason: 'all_events_dismissed' })}
-        zone={ZONE}
-        plain={PLAIN}
-      />,
-    );
-
-    expect(screen.getByText('Canceled')).toBeVisible();
-    expect(screen.queryByText('Late')).not.toBeInTheDocument();
+    expect(heads).toStrictEqual([
+      'Sheet no. 12OpenLate',
+      'Sheet no. 12Open',
+      'Sheet no. 12ClosedLate',
+      'Sheet no. 12Closed',
+      'Sheet no. 12CanceledLate',
+      'Sheet no. 12Canceled',
+    ]);
   });
 
   it('[ALE-15] [CL-STA-14] writes a game whose time is to be determined as its US day, and an unknown game with its reason', () => {

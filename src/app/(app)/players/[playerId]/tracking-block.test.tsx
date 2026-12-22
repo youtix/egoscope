@@ -1,9 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, events, sensitivityProfiles, trackedCases } from '@/lib/db';
+import { createTestDatabase, events, games, sensitivityProfiles, trackedCases } from '@/lib/db';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
@@ -13,6 +13,7 @@ import {
   insertCategoryChange,
   insertDetectedTrackedCase,
   insertEventType,
+  insertForecastVersion,
   insertLeagueSeason,
   insertPlayer,
   insertProfile,
@@ -21,6 +22,7 @@ import {
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { trackedCasesOfPlayer } from '@/lib/tracking';
 
 import type { Database, getDb } from '@/lib/db';
 
@@ -131,6 +133,48 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .where(eq(trackedCases.id, trackedCaseId));
   }
 
+  /** Writes changes of the tracked case's category to `category`, an hour apart up to an hour before now, with these gap statuses in order. */
+  async function gapChanges(
+    trackedCaseId: number,
+    category: 'neutral' | 'confirmed',
+    statuses: readonly ('provisional' | 'final')[],
+  ) {
+    const changedAt = (index: number) => new Date(NOW - (statuses.length - index) * HOUR_MS);
+    await Promise.all(
+      statuses.map(async (gapStatus, index) => {
+        await insertCategoryChange(db, {
+          trackedCaseId,
+          overrides: { category, normalizedGap: 0.1, gapStatus, changedAt: changedAt(index) },
+        });
+      }),
+    );
+  }
+
+  /** His profiles of `eventTypeId`, of all cases and of three valid tracked cases with a mean gap of +0.25 from +0.05 to +0.45 in the view of tracked cases only. */
+  async function trackedOnlyProfile(eventTypeId: string) {
+    await insertProfile(db, { playerId: PLAYER, eventTypeId });
+    await insertProfile(db, { playerId: PLAYER, eventTypeId, view: 'tracked_only' });
+    await db
+      .update(sensitivityProfiles)
+      .set({
+        validCount: TRACKED_VALID,
+        trackedValidCount: TRACKED_VALID,
+        historicalValidCount: 0,
+        caseCount: sql`${sensitivityProfiles.caseCount} + ${TRACKED_VALID}`,
+        eventCount: sql`${sensitivityProfiles.eventCount} + ${TRACKED_VALID}`,
+        meanGap: 0.25,
+        gapDispersion: 0.2,
+        rangeLow: 0.05,
+        rangeHigh: 0.45,
+      })
+      .where(
+        and(
+          eq(sensitivityProfiles.view, 'tracked_only'),
+          eq(sensitivityProfiles.eventTypeId, eventTypeId),
+        ),
+      );
+  }
+
   beforeEach(async () => {
     onTestFinished(installFakeClock(fixedClock(NOW)));
     const database = await createTestDatabase();
@@ -174,10 +218,8 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       statusReason: 'baseline_building',
     });
     await storeForecast(measured.tracked.id, 'frozen', game.scheduledStartAt);
-    await insertCategoryChange(db, {
-      trackedCaseId: measured.tracked.id,
-      overrides: { category: 'neutral', normalizedGap: 0.1, gapStatus: 'provisional' },
-    });
+    // Its last gap is provisional, after a final one: the mark follows the last change.
+    await gapChanges(measured.tracked.id, 'neutral', ['final', 'provisional']);
     await db
       .update(trackedCases)
       .set({ category: 'neutral' })
@@ -189,6 +231,8 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       statusReason: 'baseline_building',
     });
     await storeForecast(late.tracked.id, 'late', nextGame.scheduledStartAt + 2 * HOUR_MS);
+    // Its last gap is final, after a provisional one: no mark.
+    await gapChanges(late.tracked.id, 'confirmed', ['provisional', 'final']);
     await db
       .update(trackedCases)
       .set({ category: 'confirmed' })
@@ -248,24 +292,74 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(eventLink).toHaveAttribute('href', `/events/${String(awaiting.event.id)}`);
   });
 
-  it('[SUI-03] [SUI-08] [IHM-50] writes nothing of a forecast for a case with none stored that no longer awaits its game, no category while it awaits it, and no game to expect after the season', async () => {
-    const left = await trackedCaseOf(CREATED - HOUR_MS, {
-      status: 'not_measurable',
-      statusReason: 'no_game_within_window',
-      referenceInstantAt: new Date(AFTER_SEASON),
+  it('[CL-STA-14] writes the game of a tracked case whose time is to be determined as its US day, measured or expected', async () => {
+    const game = await teamOneGameOn(db, '2026-11-10');
+    await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, game.gameId));
+    await trackedCaseOf(CREATED - HOUR_MS, {
+      measuredGameId: game.gameId,
+      statusReason: 'baseline_building',
     });
     await trackedCaseOf(CREATED);
 
     const view = await openBlock();
 
-    const [awaiting, leftLine] = caseLines(view);
+    expect(caseLines(view).map((line) => factsOf(line)[1])).toStrictEqual([
+      ['Expected game', 'Tuesday 10 November 2026, time TBD'],
+      ['Measured game', 'Tuesday 10 November 2026, time TBD'],
+    ]);
+  });
+
+  it('[SUI-03] [SUI-08] [IHM-50] writes only its status for a case awaiting its game, whatever forecast is in force, with no category, nothing of a forecast for a case with none stored that no longer awaits its game, and no game to expect after the season', async () => {
+    const left = await trackedCaseOf(CREATED - HOUR_MS, {
+      status: 'not_measurable',
+      statusReason: 'no_game_within_window',
+      referenceInstantAt: new Date(AFTER_SEASON),
+    });
+    const awaiting = await trackedCaseOf(CREATED);
+    // A version in force before its game, which the forecast at tip-off would freeze (C-41).
+    await insertForecastVersion(db, {
+      trackedCaseId: awaiting.tracked.id,
+      overrides: {
+        effectiveAt: new Date(NOW - HOUR_MS),
+        source: 'player_profile',
+        level: 'probable',
+        direction: 'increase',
+        announcedMeanGap: 0.6,
+        caseCount: 12,
+        profileConfidence: 'medium',
+      },
+    });
+    const read = await trackedCasesOfPlayer(db, PLAYER);
+    expect(read.at(-1)?.forecastAtTipOff?.forecast).toMatchObject({
+      level: 'probable',
+      caseCount: 12,
+    });
+
+    const view = await openBlock();
+
+    const [awaitingLine, leftLine] = caseLines(view);
+    expect({
+      states: within(awaitingLine ?? view)
+        .queryAllByRole('paragraph')
+        .map((state) => state.textContent),
+      facts: factsOf(awaitingLine ?? view),
+    }).toStrictEqual({
+      states: ['Awaiting game'],
+      facts: [
+        ['Event', awaiting.event.description],
+        ['Expected game', GAME_IN_FULL],
+        ['Recording', 'Recorded in time'],
+      ],
+    });
+    expect(awaitingLine?.textContent).not.toMatch(
+      /probable|increase|0\.6|profile|confidence|forecast/iu,
+    );
     expect(within(leftLine ?? view).queryByRole('paragraph')).not.toBeInTheDocument();
     expect(factsOf(leftLine ?? view)).toStrictEqual([
       ['Event', left.event.description],
       ['Expected game', 'No upcoming game in the calendar'],
       ['Category', 'None, the case left the measured status'],
     ]);
-    expect(awaiting?.textContent).not.toMatch(/Category|None, the case left the measured status/u);
   });
 
   it('[SEN-21] shows per type what his tracked cases say of his profile, its valid count and mean gap with its range in the view of tracked cases only, and no valid case for a type of which he has no profile yet', async () => {
@@ -286,30 +380,15 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     await insertTrackedCase(db, { caseId: birthday.case.id });
     await insertProfile(db, { playerId: PLAYER, eventTypeId: BIRTHDAY, view: 'tracked_only' });
-    await insertProfile(db, { playerId: PLAYER });
-    await insertProfile(db, { playerId: PLAYER, view: 'tracked_only' });
-    await db
-      .update(sensitivityProfiles)
-      .set({
-        validCount: TRACKED_VALID,
-        trackedValidCount: TRACKED_VALID,
-        historicalValidCount: 0,
-        caseCount: sql`${sensitivityProfiles.caseCount} + ${TRACKED_VALID}`,
-        eventCount: sql`${sensitivityProfiles.eventCount} + ${TRACKED_VALID}`,
-        meanGap: 0.25,
-        gapDispersion: 0.2,
-        rangeLow: 0.05,
-        rangeHigh: 0.45,
-      })
-      .where(
-        and(
-          eq(sensitivityProfiles.view, 'tracked_only'),
-          eq(sensitivityProfiles.eventTypeId, 'media-storm'),
-        ),
-      );
+    await trackedOnlyProfile('media-storm');
+    // An older case of the media storm: its type is listed once, where its newest case puts it.
+    await trackedCaseOf(CREATED - 3 * HOUR_MS);
 
     const view = await openBlock();
 
+    expect(
+      caseLines(view).map((line) => within(line).getByRole('heading').textContent),
+    ).toStrictEqual(['Media storm', 'Trade request', "Player's birthday", 'Media storm']);
     expect(
       screen.getByRole('heading', { level: 3, name: 'Profiles from tracked cases only' }),
     ).toBeVisible();
@@ -323,7 +402,7 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     expect(types.map((item) => item.textContent)).toStrictEqual([
       expect.stringMatching(
-        /^Media storm3 valid cases: 3 tracked.*Mean gap\+0\.25.*from \+0\.05 to \+0\.45/u,
+        /^Media storm3 valid cases: 3 tracked.*Mean gap\+0\.25.*from \+0\.05 to \+0\.45.*3 valid cases$/u,
       ),
       'Trade request0 valid cases',
       "Player's birthday0 valid cases",
@@ -347,15 +426,44 @@ describe('the tracking block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of a term at its first label in the block only', async () => {
-    await trackedCaseOf(CREATED - HOUR_MS);
-    await trackedCaseOf(CREATED);
+    const game = await teamOneGameOn(db, '2026-11-10');
+    const birthday = await insertCalendarCase(db, {
+      playerId: PLAYER,
+      derivedGameId: game.gameId,
+      createdAt: toEpochMs(CREATED - 2 * HOUR_MS),
+    });
+    await insertTrackedCase(db, { caseId: birthday.case.id });
+    // Two measured and categorized cases of the media storm, each type with a mean gap.
+    const measured = { measuredGameId: game.gameId, statusReason: 'baseline_building' } as const;
+    const older = await trackedCaseOf(CREATED - HOUR_MS, measured);
+    const { gameId } = await teamOneGameOn(db, '2026-11-13');
+    const newer = await trackedCaseOf(CREATED, { ...measured, measuredGameId: gameId });
+    await db
+      .update(trackedCases)
+      .set({ category: 'neutral' })
+      .where(inArray(trackedCases.id, [older.tracked.id, newer.tracked.id]));
+    await trackedOnlyProfile('media-storm');
+    await trackedOnlyProfile(BIRTHDAY);
 
     const view = await openBlock();
 
-    expect(screen.getByRole('button', { name: 'Tracked cases' })).toBeVisible();
-    expect(screen.getAllByRole('button', { name: 'Event' })).toHaveLength(1);
-    const [first] = caseLines(view);
-    expect(within(first ?? view).getByRole('button', { name: 'Event' })).toBeVisible();
+    const buttonsOf = (part: HTMLElement | undefined) =>
+      within(part ?? view)
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+    const firstType = within(view)
+      .getAllByRole('listitem')
+      .find((item) => !item.hasAttribute('aria-labelledby'));
+    expect(screen.getAllByText('Mean gap')).toHaveLength(2);
+    expect(buttonsOf(view)).toStrictEqual([
+      'Tracked cases',
+      'Event',
+      'Measured game',
+      'Category',
+      'Range',
+    ]);
+    expect(buttonsOf(caseLines(view)[0])).toStrictEqual(['Event', 'Measured game', 'Category']);
+    expect(buttonsOf(firstType)).toStrictEqual(['Range']);
   });
 
   it('fails, for the error screen to show, when the database cannot be reached', async () => {

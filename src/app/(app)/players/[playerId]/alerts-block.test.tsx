@@ -122,15 +122,19 @@ describe('the alerts block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[IHM-22] [CL-IHM-22] [CL-IHM-27] lists his sheets, the open ones by tip-off then those with no known game, then the closed and the canceled ones newest first, each linking to its sheet', async () => {
     const laterGame = await sheet({ hoursAgo: 10, gameDay: '2026-11-13' });
-    const earlierGame = await sheet({ hoursAgo: 2, gameDay: '2026-11-10' });
+    // Two sheets on one game: the lower number first, though it was produced earlier.
+    const earlierGame = await sheet({ hoursAgo: 4, gameDay: '2026-11-10' });
+    const sameGame = await sheet({ hoursAgo: 2, gameDay: '2026-11-10' });
+    // Two with no known game: the most recently produced first, though its number is lower.
     const unknownGame = await sheet({ hoursAgo: 1 });
+    const olderUnknownGame = await sheet({ hoursAgo: 6 });
     const olderClosed = await sheet({ hoursAgo: 30, status: 'closed', gameDay: '2026-11-10' });
+    // Two closed and two canceled sheets produced at one instant: the higher number first (A-1).
     const newerClosed = await sheet({ hoursAgo: 20, status: 'closed', isLate: true });
-    const canceled = await sheet({
-      hoursAgo: 5,
-      status: 'canceled',
-      cancellationReason: 'all_events_dismissed',
-    });
+    const tiedClosed = await sheet({ hoursAgo: 20, status: 'closed' });
+    const dismissed = { status: 'canceled', cancellationReason: 'all_events_dismissed' } as const;
+    const canceled = await sheet({ hoursAgo: 5, ...dismissed });
+    const tiedCanceled = await sheet({ hoursAgo: 5, ...dismissed });
     await sheet({ hoursAgo: 3, playerId: OTHER_PLAYER, gameDay: '2026-11-10' });
 
     const view = await openBlock();
@@ -138,10 +142,14 @@ describe('the alerts block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Alerts' })).toBeVisible();
     expect(linkedSheets(view)).toStrictEqual([
       earlierGame,
+      sameGame,
       laterGame,
       unknownGame,
+      olderUnknownGame,
+      tiedClosed,
       newerClosed,
       olderClosed,
+      tiedCanceled,
       canceled,
     ]);
     const lines = within(view)
@@ -149,10 +157,14 @@ describe('the alerts block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .map((line) => line.textContent);
     expect(lines).toStrictEqual([
       expect.stringContaining(`Expected game${GAME_IN_FULL}`),
+      expect.stringContaining(`Expected game${GAME_IN_FULL}`),
       expect.stringContaining('Verdictpossible, increaseProfile confidenceMedium7 valid cases'),
       expect.stringContaining('OpenTypeMedia stormExpected game unknownSchedule not published'),
+      expect.stringContaining('OpenTypeMedia stormExpected game unknownSchedule not published'),
+      expect.stringContaining('ClosedType'),
       expect.stringContaining('ClosedLate'),
       expect.stringContaining('ClosedType'),
+      expect.stringContaining('CanceledType'),
       expect.stringContaining('CanceledType'),
     ]);
   });
