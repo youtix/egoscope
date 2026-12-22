@@ -12,7 +12,7 @@ import type { CollectionRun } from '@/lib/collection';
 import type { Database } from '@/lib/db';
 
 /** A source that the filter offers, withdrawn ones included, and that the entries name. */
-export type SourceOption = Readonly<{ id: number; outletName: string }>;
+type SourceOption = Readonly<{ id: number; outletName: string }>;
 
 /** What the journal shows: the filter that the address asks for and the slice of entries it gives. */
 export type JournalScreen = Readonly<{
@@ -30,7 +30,7 @@ export type JournalScreen = Readonly<{
  * Whether the origin filter keeps `entry` (CL-COL-07): every entry when no origin is
  * chosen, those marked with catch-up for the mark, those of the chosen origin otherwise.
  */
-export function isKeptByOrigin(entry: CollectionRun, origin: OriginChoice | null): boolean {
+function isKeptByOrigin(entry: CollectionRun, origin: OriginChoice | null): boolean {
   if (origin === null) {
     return true;
   }
@@ -38,7 +38,7 @@ export function isKeptByOrigin(entry: CollectionRun, origin: OriginChoice | null
 }
 
 /** Newest start first, and of runs started at one instant the later run first (COL-49). */
-export function newestFirst(left: CollectionRun, right: CollectionRun): number {
+function newestFirst(left: CollectionRun, right: CollectionRun): number {
   const byStart = right.startedAt - left.startedAt;
   return byStart === 0 ? right.taskRunId - left.taskRunId : byStart;
 }

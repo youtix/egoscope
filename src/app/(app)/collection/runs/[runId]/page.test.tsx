@@ -46,7 +46,8 @@ async function detailOfLot(lot: '1' | '2', db?: Database) {
     db === undefined ? { ok: false, error: { kind: 'database-not-configured' } } : { ok: true, db },
   );
   const { default: RunDetailPage } = await import('./page');
-  return async (runId: string) => RunDetailPage({ params: Promise.resolve({ runId }) });
+  return async (runId: string) =>
+    RunDetailPage({ params: Promise.resolve({ runId }), searchParams: Promise.resolve({}) });
 }
 
 /** A database of its own, on a clock fixed at NOW. */
