@@ -15,9 +15,8 @@ import {
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 
-import { discardAsMoot } from './event-messages';
+import { discardAsMoot, lockEventRows, PENDING } from './event-messages';
 
-import type { NotificationMessageRow } from './types';
 import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { Regrouping } from '@/lib/sensitivity';
@@ -27,10 +26,6 @@ import type { CaseId, PlayerEventId } from '@/lib/stats-engine';
 export type MergeRefusal =
   Readonly<{ kind: 'same_event' }> | Readonly<{ kind: 'event_not_found'; eventId: PlayerEventId }>;
 
-type MessageStatus = NotificationMessageRow['status'];
-
-// The statuses of a message that may still go out (domain model §2.2).
-const PENDING: ReadonlySet<MessageStatus> = new Set(['to_send', 'deferred', 'failed']);
 const PENDING_LIST = [...PENDING];
 const CATCH_UP = 'catch_up';
 const RESULT = 'tracked_game_result';
@@ -165,8 +160,9 @@ async function hasOtherEvent(tx: Transaction, caseId: CaseId, eventId: PlayerEve
  * transaction: each row of the absorbed event is repointed to the kept one, or deleted where
  * its message already names it; when the absorbed event is alone in its case and the kept
  * one is in another, that case's result fact moves into the kept event's case, or goes.
- * The same event twice, or a missing one, is refused before anything is written; sent
- * messages keep their text (domain model §1.8, "Merge", module map §1.7).
+ * The same event twice, or a missing one, is refused before anything is written; the
+ * absorbed event's rows are locked FOR UPDATE in ascending id before the first write, and
+ * sent messages keep their text (domain model §1.8, "Merge", module map §1.7, CL-TEL-31).
  */
 export async function moveEventReferences(
   tx: Transaction,
@@ -180,6 +176,8 @@ export async function moveEventReferences(
   if (!read.ok) {
     return read;
   }
+  // The absorbed event's rows are locked first, as every change of an event's messages does.
+  await lockEventRows(tx, fromEventId);
   const namingKept = tx
     .select({ id: eventRows.messageId })
     .from(eventRows)

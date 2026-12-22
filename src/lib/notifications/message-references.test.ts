@@ -141,14 +141,14 @@ async function seeded() {
 const pairs = (list: readonly (readonly [number, number])[]) =>
   list.map(([messageId, eventId]) => ({ messageId, eventId }));
 
-/** Sheet S with updates U1 to U5, sheet S2 with U6, event A on S and the joining event E. */
+/** Sheet S with updates U1 to U5 and U7, sheet S2 with U6 and U8, event A and the joining E. */
 async function sheets() {
   const world = await seeded();
   const { db, playerId } = world;
   const { id: s } = await insertAlertSheet(db, { playerId });
   const { id: s2 } = await insertAlertSheet(db, { playerId });
   const updates: number[] = [];
-  for (const alertSheetId of [s, s, s, s, s, s2]) {
+  for (const alertSheetId of [s, s, s, s, s, s2, s, s2]) {
     const { id } = await insertSheetUpdate(db, { alertSheetId });
     updates.push(id);
   }
@@ -172,8 +172,8 @@ async function sheets() {
 
 type Sheets = Awaited<ReturnType<typeof sheets>>;
 
-/** The ten messages of the joining table, m3 left out unless `hasFailed`. */
-async function tenMessages({ s, about, update }: Sheets, hasFailed: boolean) {
+/** The thirteen messages of the joining table, m3 left out unless `hasFailed`. */
+async function joiningTable({ s, about, update }: Sheets, hasFailed: boolean) {
   const m1 = await about({ kind: 'alert' }, { alertSheetId: s });
   const m2 = await about({ kind: 'alert_update', status: 'deferred' }, update(0));
   const m3 = hasFailed ? await about({ kind: 'alert_update', ...FAILED }, update(1)) : null;
@@ -185,6 +185,13 @@ async function tenMessages({ s, about, update }: Sheets, hasFailed: boolean) {
   await about({ ...grouped, groupedIntoMessageId: m7 }, update(3));
   const m9 = await about({ kind: 'catch_up' });
   await about({ kind: 'alert_update', ...SENT }, update(4));
+  // A discarded update of S, and a pending digest that grouped an update of S2 alone.
+  await about(
+    { kind: 'alert_update', status: 'discarded', discardReason: 'category_disabled' },
+    update(6),
+  );
+  const m12 = await about({ kind: 'pass_digest' });
+  await about({ ...grouped, groupedIntoMessageId: m12 }, update(7));
   return { m1, m2, m3, m5, m9 };
 }
 
@@ -192,9 +199,9 @@ describe(
   'the joining of an event to an existing sheet',
   { timeout: DATABASE_TEST_TIMEOUT_MS },
   () => {
-    it('[CL-TEL-31] [CL-TEL-12] adds the event to the sheet’s pending alert and updates, the pending digest that grouped one, and the catch-up after a failure, and a second call adds nothing', async () => {
+    it('[CL-TEL-31] [CL-TEL-12] adds the event to the sheet’s pending alert and updates, the pending digest that grouped one, and the catch-up after a failure, none to a discarded update or another sheet’s digest, and a second call adds nothing', async () => {
       const world = await sheets();
-      const { m1, m2, m3, m5, m9 } = await tenMessages(world, true);
+      const { m1, m2, m3, m5, m9 } = await joiningTable(world, true);
       const before = { rows: await world.rows(), messages: await world.messages() };
       const added = pairs([m1, m2, m3 ?? MISSING, m5, m9].map((id) => [id, world.e]));
 
@@ -207,7 +214,7 @@ describe(
 
     it('[CL-TEL-31] [CL-TEL-12] gives the catch-up no row while none of the sheet’s messages has failed', async () => {
       const world = await sheets();
-      const { m1, m2, m5 } = await tenMessages(world, false);
+      const { m1, m2, m5 } = await joiningTable(world, false);
       const before = await world.rows();
 
       await world.joinSheet();
@@ -245,7 +252,7 @@ describe(
 
     it('[CL-TEL-31] locks the candidate messages once, FOR UPDATE in ascending id, before its first insert', async () => {
       const world = await sheets();
-      await tenMessages(world, true);
+      await joiningTable(world, true);
       const statements: Statement[] = [];
 
       await world.db.transaction(async (tx) => {
@@ -378,6 +385,28 @@ describe('the merge of two detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
       err({ kind: 'event_not_found', eventId: MISSING }),
     );
     await expect(world.rows()).resolves.toStrictEqual(before);
+  });
+
+  it('[CL-TEL-31] locks the absorbed event’s rows, FOR UPDATE in ascending id, right after reading the two events and before its first write', async () => {
+    const world = await merges();
+    await world.message({ kind: 'alert' }, [world.a]);
+    const statements: Statement[] = [];
+
+    await world.db.transaction(async (tx) => {
+      recordStatements(tx, statements);
+      await moveEventReferences(tx, world.a, world.k);
+    });
+
+    const firstWrite = statements.findIndex(({ query }) =>
+      /^(?:delete|update|insert) /u.test(query),
+    );
+    expect(statements.slice(1, firstWrite)).toStrictEqual([
+      {
+        query:
+          'select "message_id" from "notification_message_events" where "notification_message_events"."player_event_id" = $1 order by "notification_message_events"."id" asc for update',
+        params: [world.a],
+      },
+    ]);
   });
 });
 

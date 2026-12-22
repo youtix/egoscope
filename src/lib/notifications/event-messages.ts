@@ -22,8 +22,8 @@ export type DiscardCause = 'dismissal';
 type MessageStatus = NotificationMessageRow['status'];
 type MessageKind = NotificationMessageRow['kind'];
 
-// The statuses of a message that may still go out (domain model §2.2).
-const PENDING: ReadonlySet<MessageStatus> = new Set(['to_send', 'deferred', 'failed']);
+/** The statuses of a message that may still go out, for the module (domain model §2.2). */
+export const PENDING: ReadonlySet<MessageStatus> = new Set(['to_send', 'deferred', 'failed']);
 // The statuses whose discard the journal records; a failed message's is silent (§2.2).
 const JOURNALED: ReadonlySet<MessageStatus> = new Set(['to_send', 'deferred']);
 // The messages that carry several facts: each drops the line of a fact that no longer
