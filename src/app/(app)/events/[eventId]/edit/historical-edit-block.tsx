@@ -131,7 +131,7 @@ function SourceRows({
   const onlyOne = rows.length === 1 ? sentence('imports.correctionKeepOneSource') : undefined;
   return (
     <div className="flex flex-col gap-4">
-      <h3 className="leading-snug font-semibold">{sentence('interface.sources')}</h3>
+      <h3 className="leading-snug font-semibold">{sentence('sensitivity.sources')}</h3>
       {rows.map(({ key, source }, index) => {
         const n = formatCount(index + 1);
         return (
@@ -208,10 +208,10 @@ function HistoricalFields({ edit }: Readonly<{ edit: HistoricalEdit }>): ReactNo
 function ContextGroup({ context }: Readonly<{ context: ContextFields }>): ReactNode {
   return (
     <>
-      <FormField name={FIELDS.injuryReturn} label={sentence('interface.returnFromInjury')}>
+      <FormField name={FIELDS.injuryReturn} label={sentence('sensitivity.returnFromInjury')}>
         <Select options={INJURY_RETURN_OPTIONS} defaultValue={context.injuryReturn} />
       </FormField>
-      <FormField name={FIELDS.gameStakes} label={sentence('interface.gameStakes')}>
+      <FormField name={FIELDS.gameStakes} label={sentence('sensitivity.gameStakes')}>
         <Select options={GAME_STAKES_OPTIONS} defaultValue={context.gameStakes} />
       </FormField>
     </>

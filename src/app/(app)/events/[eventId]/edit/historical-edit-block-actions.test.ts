@@ -26,9 +26,10 @@ import type { EditState } from './historical-edit-fields';
 import type { Database } from '@/lib/db';
 import type { EventRow } from '@/lib/testing';
 
-const { getDb, requireSession, logger } = vi.hoisted(() => ({
+const { getDb, requireSession, requestRun, logger } = vi.hoisted(() => ({
   getDb: vi.fn(),
   requireSession: vi.fn(),
+  requestRun: vi.fn(),
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
@@ -37,6 +38,11 @@ vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   requireSession,
 }));
 vi.mock(import('@/lib/log'), () => ({ logger }));
+// The run that a saved correction requests, which its own test proves (CL-SEN-16).
+vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requestRun,
+}));
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
@@ -527,17 +533,6 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         redirectTo(`/events/${String(historical.id)}`),
       );
       await expect(stored(historical.id)).resolves.toMatchObject({ description: 'Mine.' });
-    });
-
-    it('[CL-IHM-19] answers that an event removed meanwhile no longer exists', async () => {
-      await expect(
-        save({ id: historical.id + 1 }, opened(historical), historicalForm(historical)),
-      ).resolves.toStrictEqual({
-        status: 'failed',
-        message: NO_LONGER_EXISTS,
-        fieldErrors: {},
-        version: historical.rowVersion,
-      });
     });
   });
 

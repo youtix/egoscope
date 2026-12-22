@@ -204,8 +204,8 @@ function writtenDate(date: DateOrInstant, zone: string): string {
 function contextFacts(event: PlayerEvent): CurrentFacts {
   const { injuryReturn, gameStakes } = contextOf(event);
   return [
-    [sentence('interface.returnFromInjury'), valueLabel('InjuryReturn', injuryReturn)],
-    [sentence('interface.gameStakes'), valueLabel('GameStakes', gameStakes)],
+    [sentence('sensitivity.returnFromInjury'), valueLabel('InjuryReturn', injuryReturn)],
+    [sentence('sensitivity.gameStakes'), valueLabel('GameStakes', gameStakes)],
   ];
 }
 
