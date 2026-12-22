@@ -33,7 +33,7 @@ import { versionOf } from './stored-forecast';
 import { required } from './stored-values';
 
 import type { Database } from '@/lib/db';
-import type { CaseStatusReason } from '@/lib/sensitivity';
+import type { CaseStatus, CaseStatusReason } from '@/lib/sensitivity';
 import type { FixedClock } from '@/lib/time';
 
 const P01 = leaguePlayerId('p01');
@@ -98,10 +98,9 @@ const MEASURED = {
 // His case once its statistics are pending after the game: the measured game is not established.
 const PENDING = { status: 'awaiting_game', statusReason: 'statistics_pending' } as const;
 /** His case held at a game for `statusReason`. */
-const held = (status: 'awaiting_game' | 'not_measurable', statusReason: CaseStatusReason) => ({
-  status,
-  statusReason,
-});
+const held = (status: CaseStatus, statusReason: CaseStatusReason) => ({ status, statusReason });
+// His case once no game of his falls within the window: the walk reached none (CL-SEN-05).
+const NO_GAME = { ...held('not_measurable', 'no_game_within_window'), measuredGameId: null };
 const FROZEN_POSSIBLE = {
   forecastState: 'frozen',
   forecastSource: 'player_profile',
@@ -112,6 +111,19 @@ const FROZEN_POSSIBLE = {
   forecastProfileConfidence: 'medium',
   forecastFrozenAt: TIP_OFF,
   awaitingLateForecast: false,
+} as const;
+// A forecast settled without forecast against his game's start.
+const NONE_AT_TIP_OFF = {
+  forecastState: 'none',
+  forecastSource: 'none',
+  forecastFrozenAt: TIP_OFF,
+} as const;
+// What the run after his game gives his case by the state that file 08 gave it: the versions
+// it adds, the forecast it freezes, and the value versions that the daily purge then deletes.
+const AFTER_THE_GAME = {
+  frozen: { versionsAdded: 1, forecastState: 'frozen', purged: 1 },
+  awaiting: { versionsAdded: 1, forecastState: null, purged: 0 },
+  left: { versionsAdded: 0, forecastState: null, purged: 1 },
 } as const;
 const NO_REFRESH = {
   versionsAdded: 0,
@@ -179,11 +191,14 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       recordedAt: new Date(jobAt),
     });
   };
-  /** The state file 08 gives his case, `MEASURED` by default, at his game of 10 November. */
+  /**
+   * The state file 08 gives his case, `MEASURED` by default, at his game of 10 November unless
+   * `state` says otherwise.
+   */
   const caseNow = async (caseId: number, state: Partial<typeof cases.$inferInsert> = MEASURED) =>
     db
       .update(cases)
-      .set({ ...state, measuredGameId: gameId })
+      .set({ measuredGameId: gameId, ...state })
       .where(eq(cases.id, caseId));
   /** The refresh run at `at`, in a transaction of its own. */
   const runAt = async (at: number) => {
@@ -254,7 +269,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       const [kept] = await db
         .select()
         .from(forecastVersions)
-        .where(eq(forecastVersions.effectiveAt, new Date(CREATED)));
+        .orderBy(asc(forecastVersions.effectiveAt));
       expect(kept?.id).toBe(first?.id);
     });
 
@@ -299,11 +314,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
         [CREATED, 'none'],
         [jobAt, TREND_POSSIBLE],
       ]);
-      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
-        forecastState: 'none',
-        forecastSource: 'none',
-        forecastFrozenAt: TIP_OFF,
-      });
+      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject(NONE_AT_TIP_OFF);
     });
 
     it('[CL-SEN-18] [SUI-09] derives again the versions of a case whose game had not started at the replacement’s job, from a run after the start', async () => {
@@ -400,14 +411,12 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
       await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([]);
       await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
-        forecastState: 'none',
-        forecastSource: 'none',
+        ...NONE_AT_TIP_OFF,
         forecastLevel: null,
         forecastDirection: null,
         announcedMeanGap: null,
         forecastCaseCount: null,
         forecastProfileConfidence: null,
-        forecastFrozenAt: TIP_OFF,
         awaitingLateForecast: false,
       });
     });
@@ -464,11 +473,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
         frozenWithoutForecast: 1,
       });
 
-      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
-        forecastState: 'none',
-        forecastSource: 'none',
-        forecastFrozenAt: TIP_OFF,
-      });
+      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject(NONE_AT_TIP_OFF);
     });
 
     it('[CA-SUI-08] [SUI-09] leaves a frozen forecast and its versions as they are when the profile turns inconclusive after the game', async () => {
@@ -518,23 +523,34 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       ['with an insufficient baseline', held('not_measurable', 'insufficient_baseline'), 'frozen'],
       ['with an incomplete box score', held('not_measurable', 'box_score_incomplete'), 'frozen'],
       ['with a suspect box score', held('not_measurable', 'box_score_suspect'), 'frozen'],
-      ['awaiting its statistics', PENDING, null],
-      ['at a game not played yet', held('awaiting_game', 'game_not_played_yet'), null],
-      ['without box score', held('not_measurable', 'box_score_unavailable'), null],
-      ['having missed its derived game', held('not_measurable', 'derived_game_missed'), null],
+      ['awaiting its statistics', PENDING, 'awaiting'],
+      ['at a game not played yet', held('awaiting_game', 'game_not_played_yet'), 'awaiting'],
+      ['without box score', held('not_measurable', 'box_score_unavailable'), 'left'],
+      ['having missed its derived game', held('not_measurable', 'derived_game_missed'), 'left'],
+      ['with no game within the window', NO_GAME, 'left'],
     ] as const)(
-      '[SUI-09] [CL-SEN-05] freezes once the measured game is established, a final game he played: case %s',
-      async (_state, state, frozen) => {
+      '[SUI-09] [CL-SEN-05] [CL-SUI-03] [CL-SEN-18] freezes once the measured game is established, a final game he played, and follows the versions of a case, and keeps their history, only while it awaits that game or has it: case %s',
+      async (_state, state, outcome) => {
         await addValues('trend', POSSIBLE, CREATED - DAY_MS);
         const { caseId, trackedCaseId } = await trackedCaseAt(CREATED, { withVersion: false });
         await runAt(CREATED + HOUR_MS);
         await caseNow(caseId, state);
+        await addValues('trend', INCONCLUSIVE, TIP_OFF + HOUR_MS);
 
-        await runAt(TIP_OFF + 5 * HOUR_MS);
+        const { versionsAdded } = await runAt(TIP_OFF + 5 * HOUR_MS);
+        const { forecastState } = await freezeOf(trackedCaseId);
+        const purgeAt = toEpochMs(TIP_OFF + 6 * HOUR_MS);
+        const purged = await db.transaction(async (tx) => purgeValueVersions(tx, purgeAt));
+        // Then file 08 measures his game, as when a box score comes in late: the case is frozen
+        // from its stored versions, whatever the purge cut.
+        await caseNow(caseId);
+        await runAt(TIP_OFF + 7 * HOUR_MS);
 
+        expect({ versionsAdded, forecastState, purged }).toStrictEqual(AFTER_THE_GAME[outcome]);
         await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
-          forecastState: frozen,
-          forecastSource: frozen === null ? null : 'general_trend',
+          forecastState: 'frozen',
+          forecastSource: 'general_trend',
+          forecastFrozenAt: TIP_OFF,
         });
       },
     );
@@ -555,18 +571,12 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
         { effectiveAt: toEpochMs(CREATED + HOUR_MS), forecast: trendProbable },
       ];
       const chosen = { ...row, ...FROZEN_POSSIBLE, forecastFrozenAt: new Date(TIP_OFF) };
-      const stored = POSSIBLE_FORECAST;
-      const none = {
-        ...row,
-        forecastState: 'none',
-        forecastSource: 'none',
-        forecastFrozenAt: new Date(TIP_OFF),
-      } as const;
+      const none = { ...row, ...NONE_AT_TIP_OFF, forecastFrozenAt: new Date(TIP_OFF) };
 
-      expect(forecastAtStart(chosen, versions, TIP_OFF)).toStrictEqual(stored);
+      expect(forecastAtStart(chosen, versions, TIP_OFF)).toStrictEqual(POSSIBLE_FORECAST);
       expect(
         forecastAtStart({ ...chosen, forecastState: 'late' }, versions, TIP_OFF),
-      ).toStrictEqual(stored);
+      ).toStrictEqual(POSSIBLE_FORECAST);
       expect(forecastAtStart(none, versions, TIP_OFF)).toBeNull();
       expect(forecastAtStart(row, versions, TIP_OFF)).toStrictEqual(trendProbable);
       expect(forecastAtStart(row, versions, toEpochMs(CREATED + HOUR_MS))).toBeNull();

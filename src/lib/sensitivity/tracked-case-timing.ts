@@ -1,16 +1,19 @@
 // The tracked cases still waiting for their measured game, as the value versions of the
 // historical-only view read them (CL-SEN-18, CL-SUI-03; sensitivity-and-profiles.md section
 // 1.5): the replacement that follows a withdrawal dates its one version from them, and the
-// daily purge keeps what they need, and what those whose forecast is not settled yet need.
-// Internal to the module.
+// daily purge keeps what they need, and what those whose measured game is established need
+// until their forecast is settled. Internal to the module, but for the rule of an established
+// measured game, which the forecast refresh of tracking reads too.
 import 'server-only';
 
-import { and, eq, isNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 
 import { cases, games, trackedCases } from '@/lib/db';
 import { expectedGame } from '@/lib/games';
 import { toEpochMs } from '@/lib/time';
 
+import type { CaseStatusReason } from './calculation-values';
+import type { CaseStatus } from './case-queries';
 import type { TrackedCaseTiming } from './profile-rows';
 import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
@@ -24,6 +27,34 @@ export type TimingFilter = Readonly<{ playerId: string }> | Readonly<{ eventType
  * frozen, late or none (`tracked_cases.forecast_state` set).
  */
 export type HoldingTiming = TrackedCaseTiming & Readonly<{ isForecastSettled: boolean }>;
+
+// The states of a case whose measured game file 08 has established, a final game that he
+// played (CL-SEN-05 steps 6 to 10): measured or excluded, or held at that game's baseline or
+// box score. "Statistics pending" is left out: the walk also stops there at a game not yet
+// final; so are a game of unknown participation without box score and a derived game that he
+// missed.
+const ESTABLISHED_STATUSES: ReadonlySet<CaseStatus> = new Set(['measured', 'excluded']);
+const ESTABLISHED_REASONS: ReadonlySet<CaseStatusReason> = new Set([
+  'baseline_building',
+  'insufficient_baseline',
+  'box_score_incomplete',
+  'box_score_suspect',
+]);
+
+/**
+ * Whether file 08 has established the measured game of a case, a final game that he played
+ * (SUI-09, SUI-18, CL-SUI-03, CL-SEN-05): the game against whose scheduled start its tracked
+ * forecast is frozen.
+ */
+export function isMeasuredGameEstablished({
+  status,
+  statusReason,
+}: Readonly<{ status: CaseStatus; statusReason: CaseStatusReason | null }>): boolean {
+  return (
+    ESTABLISHED_STATUSES.has(status) ||
+    (statusReason !== null && ESTABLISHED_REASONS.has(statusReason))
+  );
+}
 
 /** The condition of `filter` on the cases. */
 function filterOf(filter: TimingFilter) {
@@ -112,18 +143,22 @@ export async function trackedCaseTimings(
 }
 
 /**
- * The tracked cases whose versions the daily purge may have to keep (CL-SEN-18, SUI-09;
- * sensitivity-and-profiles.md section 1.5 as the coordinator ruling of 22 December reads it):
- * those that await their measured game, and those of any status whose forecast is not settled
- * yet, each timed as `trackedCaseTimings` times it and with whether its forecast is settled.
+ * The tracked cases whose versions the daily purge may have to keep (CL-SEN-18, SUI-09,
+ * CL-SUI-03; sensitivity-and-profiles.md section 1.5 as the coordinator ruling of 22 December
+ * reads it): those whose forecast the refresh of tracking still follows, which await their
+ * measured game or have it established with their forecast not settled yet, each timed as
+ * `trackedCaseTimings` times it and with whether its forecast is settled. A case that left
+ * `awaiting_game` without an established game is followed no more, and needs nothing.
  */
 export async function holdingTimings(
   db: Database | Transaction,
 ): Promise<readonly HoldingTiming[]> {
-  return timingsWhere(
-    db,
-    or(eq(cases.status, 'awaiting_game'), isNull(trackedCases.forecastState)),
+  const established = or(
+    inArray(cases.status, [...ESTABLISHED_STATUSES]),
+    inArray(cases.statusReason, [...ESTABLISHED_REASONS]),
   );
+  const unsettled = and(isNull(trackedCases.forecastState), established);
+  return timingsWhere(db, or(eq(cases.status, 'awaiting_game'), unsettled));
 }
 
 /**

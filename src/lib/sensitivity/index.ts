@@ -48,6 +48,7 @@ export {
 export type { RecalculationContext, RecalculationProgress } from './full-recalculation';
 export type { SourceNotConfigured } from './job-units';
 export { purgeValueVersions } from './value-version-purge';
+export { isMeasuredGameEstablished } from './tracked-case-timing';
 
 // co-occurrence.ts: coOccurringTypeIds
 export { coOccurringTypeIds } from './co-occurrence';

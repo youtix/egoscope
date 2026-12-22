@@ -61,6 +61,16 @@ const NONE = {
 // A case whose statistics are pending after its game, and one held at an incomplete box score.
 const PENDING = { status: 'awaiting_game', statusReason: 'statistics_pending' } as const;
 const INCOMPLETE = { status: 'not_measurable', statusReason: 'box_score_incomplete' } as const;
+// Cases that left `awaiting_game` without an established game: at a game of unknown
+// participation whose box score is unavailable, at a derived game he missed, and with no game
+// within the window (CL-SEN-05).
+const UNAVAILABLE = { status: 'not_measurable', statusReason: 'box_score_unavailable' } as const;
+const MISSED = { status: 'not_measurable', statusReason: 'derived_game_missed' } as const;
+const NO_GAME = {
+  status: 'not_measurable',
+  statusReason: 'no_game_within_window',
+  measuredGameId: null,
+} as const;
 
 /**
  * A database of the test's own with two followed players and the historical-only profile of
@@ -197,25 +207,40 @@ describe('the purge of the value versions', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ['whose forecast is frozen', { state: INCOMPLETE, forecast: FROZEN, deleted: 3 }],
     ['whose forecast is late', { state: INCOMPLETE, forecast: LATE, deleted: 3 }],
     ['without forecast, awaiting a late one', { state: INCOMPLETE, forecast: NONE, deleted: 3 }],
+    [
+      'without box score, its forecast not settled',
+      { state: UNAVAILABLE, forecast: UNSET, deleted: 3 },
+    ],
+    [
+      'having missed its derived game, its forecast not settled',
+      { state: MISSED, forecast: UNSET, deleted: 3 },
+    ],
+    [
+      'with no game within the window, its forecast not settled',
+      { state: NO_GAME, forecast: UNSET, deleted: 3 },
+    ],
   ] as const)(
-    '[CL-SEN-18] [SUI-09] keeps, once the game of a tracked case has started, the versions it needs only until its forecast is settled: a case %s',
+    '[CL-SEN-18] [SUI-09] [CL-SUI-03] keeps, once the game of a tracked case has started or when it has none, the versions it needs only while it awaits its game or has it established, until its forecast is settled: a case %s',
     async (_case, { state, forecast, deleted }) => {
-      const { db, first, ofFirst } = await world();
-      const ids = await versions(db, { profileId: ofFirst.id }, [-2, -1, 0, 1]);
+      const { db, first, ofFirst, trend } = await world();
+      const ofPair = await versions(db, { profileId: ofFirst.id }, [-2, -1, 0, 1]);
+      const ofTrend = await versions(db, { trendId: trend.id }, [-2, -1, 0, 1]);
       const measuredGameId = await gameOf(db);
       const caseId = await waiting(db, {
         playerId: first.id,
         createdAt: createdAt(0),
-        ...state,
         measuredGameId,
+        ...state,
       });
       await insertTrackedCase(db, { caseId, overrides: forecast });
       // A historical case of the pair, created before, needs nothing.
       await waiting(db, { playerId: first.id, createdAt: createdAt(-5), origin: 'historical' });
 
-      await expect(purge(db)).resolves.toBe(deleted);
+      // As many of the pair's versions go as of the type's trend's.
+      await expect(purge(db)).resolves.toBe(2 * deleted);
 
-      await expect(left(db)).resolves.toStrictEqual(ids.slice(deleted));
+      const kept = [...ofPair.slice(deleted), ...ofTrend.slice(deleted)];
+      await expect(left(db)).resolves.toStrictEqual(kept);
     },
   );
 

@@ -1,11 +1,12 @@
 // The forecast of the tracked cases (module map, section 2.5): the versions that a case gets
-// while its forecast is not chosen, derived from the core's historical-only value history, its
-// freeze once its measured game is established, then the late forecast of `late-forecast.ts`
-// (SUI-08 to SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18).
+// while it awaits its measured game, derived from the core's historical-only value history, its
+// freeze once that game is established, then the late forecast of `late-forecast.ts` (SUI-08 to
+// SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18).
 
 import { asc, eq, inArray, isNull } from 'drizzle-orm';
 
 import { cases, forecastVersions, trackedCases } from '@/lib/db';
+import { isMeasuredGameEstablished } from '@/lib/sensitivity';
 import { frozenForecast, isAwaitingLateForecast } from '@/lib/stats-engine';
 import { now, toEpochMs } from '@/lib/time';
 
@@ -22,7 +23,6 @@ import type { StoredForecastVersion } from './stored-forecast';
 import type { TrackedCaseRow } from './types';
 import type { VersionChange } from './version-change';
 import type { Transaction } from '@/lib/db';
-import type { CaseStatus, CaseStatusReason } from '@/lib/sensitivity';
 import type { Forecast, ForecastVersion } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
@@ -35,17 +35,6 @@ export type ForecastRefresh = Readonly<{
   late: number;
   lateWithoutForecast: number;
 }>;
-
-// The states of a case whose measured game is established, a final game that he played
-// (CL-SEN-05 steps 6 to 10): measured or excluded, or held at that game's baseline or box
-// score. "Statistics pending" is left out: the walk also stops there at a game not yet final.
-const ESTABLISHED_STATUSES: ReadonlySet<CaseStatus> = new Set(['measured', 'excluded']);
-const ESTABLISHED_REASONS: ReadonlySet<CaseStatusReason> = new Set([
-  'baseline_building',
-  'insufficient_baseline',
-  'box_score_incomplete',
-  'box_score_suspect',
-]);
 
 /**
  * The forecast that a tracked case had at a scheduled start (SUI-09, SUI-10, CL-SUI-03,
@@ -99,12 +88,15 @@ async function storedVersionsOf(
   return new Map([...grouped].map(([id, ofCase]) => [id, ofCase.map((row) => versionOf(row))]));
 }
 
-/** Whether the case's measured game is established, a final game that he played (SUI-18, CL-SEN-05). */
-function isEstablished({ status, statusReason }: UnfrozenCase): boolean {
-  return (
-    ESTABLISHED_STATUSES.has(status) ||
-    (statusReason !== null && ESTABLISHED_REASONS.has(statusReason))
-  );
+/**
+ * Whether the refresh follows an unfrozen case (SUI-09, CL-SUI-03): while it awaits its measured
+ * game, and once file 08 has established that game, until its freeze. A case that left
+ * `awaiting_game` without an established game gets no version and keeps those it has, which the
+ * daily purge no longer keeps the history of, until it awaits a game again or file 08
+ * establishes one; nothing is chosen for it before (CL-SUI-21).
+ */
+function isFollowed(one: UnfrozenCase): boolean {
+  return one.status === 'awaiting_game' || isMeasuredGameEstablished(one);
 }
 
 /**
@@ -157,13 +149,14 @@ async function followOne(
   return { one, games, change, versions: versionsAfter(stored, change) };
 }
 
-/** Brings the versions of every unfrozen case up to the history in force at `at`, and writes their changes. */
+/** Brings the versions of every followed case up to the history in force at `at`, and writes their changes. */
 async function followAll(
   tx: Transaction,
   reads: RunReads,
   at: EpochMs,
 ): Promise<readonly FollowedCase[]> {
-  const unfrozen = await unfrozenCases(tx);
+  const everyUnfrozen = await unfrozenCases(tx);
+  const unfrozen = everyUnfrozen.filter((one) => isFollowed(one));
   if (unfrozen.length === 0) {
     return [];
   }
@@ -249,7 +242,7 @@ async function freezeEstablished(
 ): Promise<readonly FreezeState[]> {
   const states: FreezeState[] = [];
   for (const { one, games, versions } of followed) {
-    if (!isEstablished(one)) {
+    if (!isMeasuredGameEstablished(one)) {
       continue;
     }
     // An established case always has its measured game (`cases_measured_game_check`).
@@ -266,17 +259,18 @@ function countOf(followed: readonly FollowedCase[], kind: keyof VersionChange): 
 
 /**
  * Refreshes, in the caller's transaction, the forecasts of the tracked cases at the instant of
- * the job (SUI-08 to SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18). Every
- * unfrozen case's versions follow the historical-only profile of its pair and trend of its type,
- * each value version judged at the instant of the job that wrote it, whatever the timing of the
- * run: while its game has not started, or none is known, they are derived again from its
- * creation instant, which also replaces them after a full recalculation has replaced the values
- * by one version; once that game has started, they are derived again only for a replacement
- * whose job came before the start, and otherwise stay, a later change being added at its own
- * instant and a replacement whose job came at the start or after at that job's instant, so that
- * no value computed after the start reaches an instant before it. A case whose measured game is
- * then frozen against its scheduled start, and every case that awaits a late forecast gets it
- * once its pair's data is ready. Gives the counts of what it wrote.
+ * the job (SUI-08 to SUI-10, CL-SUI-03, CL-SUI-05, CL-SUI-17, CL-SUI-18, CL-SEN-18). The
+ * versions of every unfrozen case that awaits its measured game, or has it established, follow
+ * the historical-only profile of its pair and trend of its type, each value version judged at
+ * the instant of the job that wrote it, whatever the timing of the run (`versionChange`): they
+ * are derived again from its creation instant while its game has not started, or none is
+ * known, from a history that holds the values in force since then, and for a replacement whose
+ * job came before the start and dated a version back to that creation; otherwise they stay, a
+ * later change being added at its own instant and a replacement whose job came at the start or
+ * after at that job's instant, so that no value computed after the start reaches an instant
+ * before it. A case whose measured game is
+ * established is then frozen against its scheduled start, and every case that awaits a late
+ * forecast gets it once its pair's data is ready. Gives the counts of what it wrote.
  */
 export async function refreshForecasts(tx: Transaction): Promise<ForecastRefresh> {
   const at = now();

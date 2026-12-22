@@ -1,7 +1,8 @@
 // The daily purge of the value versions of the historical-only view (sensitivity-and-profiles.md
 // section 1.5 as the coordinator ruling of 22 December reads it, CL-SEN-18, CL-SUI-03, SUI-09):
 // a pair's or a type's versions are kept only while a tracked case may still read them, until
-// its forecast is settled. The purge task calls it (module map, section 4).
+// its forecast is settled, and only while the forecast refresh still follows that case. The
+// purge task calls it (module map, section 4).
 import 'server-only';
 
 import { asc, eq, inArray } from 'drizzle-orm';
@@ -68,10 +69,11 @@ async function versionsOf(tx: Transaction): Promise<readonly StoredVersion[]> {
 }
 
 /**
- * Whether a tracked case still needs at `at` the versions of its pair and of its type
- * (CL-SEN-18, SUI-09; coordinator ruling of 22 December): while its game, measured or expected,
- * has not started or is not known, and, after that start, until its forecast is settled, frozen,
- * late or none, so that the forecast refresh still derives its versions from a whole history.
+ * Whether a tracked case that the forecast refresh follows still needs at `at` the versions of
+ * its pair and of its type (CL-SEN-18, SUI-09, CL-SUI-03; coordinator ruling of 22 December):
+ * while its game, measured or expected, has not started or is not known, and, after that start,
+ * until its forecast is settled, frozen, late or none, so that the refresh still derives its
+ * versions from a whole history.
  */
 function doesNeedVersions(timing: HoldingTiming, at: EpochMs): boolean {
   return isWaiting(timing, at) || !timing.isForecastSettled;
@@ -120,9 +122,10 @@ function deletable(
  * section 1.5 as the coordinator ruling of 22 December reads it, CL-SEN-18, CL-SUI-03,
  * SUI-09; module map, section 4): for each pair, and each type's trend, every version older
  * than the last one in force at the creation of its earliest tracked case that still needs
- * them, its game not started at `at` or not known, or its forecast not settled yet, and every
- * version but the latest when no such case exists. Gives the number of versions deleted, for
- * the purge's journal entry.
+ * them, awaiting its measured game or with that game established, its game not started at `at`
+ * or not known, or its forecast not settled yet, and every version but the latest when no such
+ * case exists. A case that left `awaiting_game` without an established game needs none. Gives
+ * the number of versions deleted, for the purge's journal entry.
  */
 export async function purgeValueVersions(tx: Transaction, at: EpochMs): Promise<number> {
   const tracked = await holdingTimings(tx);

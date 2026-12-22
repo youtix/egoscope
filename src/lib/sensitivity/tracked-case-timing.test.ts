@@ -15,7 +15,12 @@ import {
 } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { holdingTimings, isWaiting, trackedCaseTimings } from './tracked-case-timing';
+import {
+  holdingTimings,
+  isMeasuredGameEstablished,
+  isWaiting,
+  trackedCaseTimings,
+} from './tracked-case-timing';
 
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
@@ -42,6 +47,21 @@ const NONE = {
   forecastState: 'none',
   forecastSource: 'none',
   forecastFrozenAt: new Date(createdAt(60)),
+} as const;
+// What file 08 writes once his game is measured: a valid case (SEN-07).
+const MEASURED = {
+  status: 'measured',
+  statusReason: null,
+  performanceIndex: 14.2,
+  baselineSeason: SEASON,
+  baselinePhase: 'regular_season',
+  baselineGameCount: 12,
+  baselineMean: 12.5,
+  baselineStandardDeviation: 3.4,
+  baselineStatus: 'provisional',
+  baselineIsPartial: true,
+  normalizedGap: 0.5,
+  gapStatus: 'provisional',
 } as const;
 
 /** A tracked case of the player waiting for its game, created at `createdAt(index)`. */
@@ -105,6 +125,29 @@ async function world() {
   return { db, first, second, opening, next, caseIds: caseIds.map(({ id }) => id) };
 }
 
+/**
+ * Tracked cases of the player from `createdAt(6)` on: one settled without forecast in a season
+ * not covered, then, each at one of his games `gameIds` in turn, since a player has one case of
+ * a type per game, cases whose game is established by their status or their reason, their
+ * forecast settled or not, and one without box score.
+ */
+async function addLaterCases(db: Database, playerId: string, gameIds: readonly number[]) {
+  const atGame = (index: number, game: number, overrides: Partial<typeof cases.$inferInsert>) =>
+    waiting(playerId, index, { measuredGameId: gameIds.at(game) ?? 0, ...overrides });
+  const later = [
+    [waiting(playerId, 6, { status: 'not_measurable', statusReason: 'season_not_covered' }), NONE],
+    [atGame(7, 0, MEASURED), {}],
+    [atGame(8, 1, { status: 'not_measurable', statusReason: 'box_score_incomplete' }), {}],
+    [atGame(9, 2, MEASURED), FROZEN],
+    [atGame(10, 3, { status: 'not_measurable', statusReason: 'box_score_suspect' }), NONE],
+    [atGame(11, 4, { status: 'not_measurable', statusReason: 'box_score_unavailable' }), {}],
+  ] as const;
+  for (const [row, forecast] of later) {
+    const [{ id } = { id: 0 }] = await db.insert(cases).values(row).returning({ id: cases.id });
+    await insertTrackedCase(db, { caseId: id, overrides: forecast });
+  }
+}
+
 const byCreation = <T extends Readonly<{ createdAt: EpochMs }>>(timings: readonly T[]) =>
   timings.toSorted((left, right) => left.createdAt - right.createdAt);
 
@@ -149,19 +192,18 @@ describe('the timings of the waiting tracked cases', { timeout: DATABASE_TEST_TI
     expect(ofBirthday.map(({ playerId }) => playerId)).toStrictEqual([second.id]);
   });
 
-  it('[CL-SEN-18] [SUI-09] gives the purge the waiting tracked cases and those of any status whose forecast is not settled, and the replacement the waiting ones alone', async () => {
+  it('[CL-SEN-18] [SUI-09] [CL-SUI-03] gives the purge the waiting tracked cases and those whose measured game is established while their forecast is not settled, and the replacement the waiting ones alone', async () => {
     const { db, first, opening, next, caseIds } = await world();
-    const measured = caseIds.at(0) ?? 0;
-    const notMeasurable = caseIds.at(5) ?? 0;
-    await insertTrackedCase(db, { caseId: measured, overrides: FROZEN });
-    await insertTrackedCase(db, { caseId: notMeasurable });
-    const [settled] = await db
-      .insert(cases)
-      .values(
-        waiting(first.id, 6, { status: 'not_measurable', statusReason: 'season_not_covered' }),
-      )
-      .returning({ id: cases.id });
-    await insertTrackedCase(db, { caseId: settled?.id ?? 0, overrides: NONE });
+    await insertTrackedCase(db, { caseId: caseIds.at(0) ?? 0, overrides: FROZEN });
+    await insertTrackedCase(db, { caseId: caseIds.at(5) ?? 0 });
+    // His games after the two that the world's cases are at.
+    const played = await playedBy(db, first.id);
+    const later = played.slice(2);
+    await addLaterCases(
+      db,
+      first.id,
+      later.map(({ id }) => id),
+    );
 
     const timings = await holdingTimings(db);
 
@@ -176,7 +218,8 @@ describe('the timings of the waiting tracked cases', { timeout: DATABASE_TEST_TI
       [createdAt(1), opening?.tipOff.getTime(), false],
       [createdAt(2), null, false],
       [createdAt(3), null, false],
-      [createdAt(5), null, false],
+      [createdAt(7), later[0]?.tipOff.getTime(), false],
+      [createdAt(8), later[1]?.tipOff.getTime(), false],
     ]);
     const replaced = await trackedCaseTimings(db, { playerId: first.id });
     expect(byCreation(replaced).map((timing) => timing.createdAt)).toStrictEqual([
@@ -184,6 +227,26 @@ describe('the timings of the waiting tracked cases', { timeout: DATABASE_TEST_TI
       createdAt(1),
       createdAt(2),
     ]);
+  });
+
+  it('[SUI-09] [CL-SEN-05] [CL-SUI-03] tells the case whose measured game file 08 has established, a final game he played', () => {
+    const states = [
+      ['measured', null],
+      ['excluded', null],
+      ['awaiting_game', 'baseline_building'],
+      ['not_measurable', 'insufficient_baseline'],
+      ['not_measurable', 'box_score_incomplete'],
+      ['not_measurable', 'box_score_suspect'],
+      ['awaiting_game', 'statistics_pending'],
+      ['awaiting_game', 'game_not_played_yet'],
+      ['not_measurable', 'box_score_unavailable'],
+      ['not_measurable', 'derived_game_missed'],
+      ['not_measurable', 'no_game_within_window'],
+    ] as const;
+
+    expect(
+      states.map(([status, statusReason]) => isMeasuredGameEstablished({ status, statusReason })),
+    ).toStrictEqual([true, true, true, true, true, true, false, false, false, false, false]);
   });
 
   it('[CL-SEN-18] [CL-SUI-03] counts a case as waiting until its game starts, and for ever while none is known', () => {
