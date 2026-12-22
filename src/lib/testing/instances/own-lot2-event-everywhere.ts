@@ -45,8 +45,8 @@ export type OwnLot2EventEverywhere = Readonly<{
   recentMessage: Readonly<{ id: number; telegramMessageId: number }>;
 }>;
 
-// When each row was written, as its age before the clock of the seed: the source was
-// registered, then its first read collected the first article, from which the event, its
+// When each row was written, as its age before the clock of the seed: both players were
+// followed, then the source was registered, then its first read collected the first article, from which the event, its
 // case, its sheet and the sheet's first entries date; the alert of the sheet was sent an
 // hour later, more than 48 hours before the clock, which Telegram no longer lets the app
 // delete (CL-TEL-09); the source's last read collected the second article, which the
@@ -56,11 +56,13 @@ export type OwnLot2EventEverywhere = Readonly<{
 const MS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
 const HOUR_MS = MS_PER_MINUTE * MINUTES_PER_HOUR;
+const PLAYERS_ADDED_AGE_HOURS = 75;
 const SOURCE_REGISTERED_AGE_HOURS = 74;
 const PRODUCED_AGE_HOURS = 73;
 const OLD_MESSAGE_AGE_HOURS = 72;
 const SOURCE_ADDED_AGE_HOURS = 2;
 const WITHDRAWN_AGE_MINUTES = 90;
+const PLAYERS_ADDED_AGE_MS = PLAYERS_ADDED_AGE_HOURS * HOUR_MS;
 const SOURCE_REGISTERED_AGE_MS = SOURCE_REGISTERED_AGE_HOURS * HOUR_MS;
 const PRODUCED_AGE_MS = PRODUCED_AGE_HOURS * HOUR_MS;
 const OLD_MESSAGE_AGE_MS = OLD_MESSAGE_AGE_HOURS * HOUR_MS;
@@ -245,17 +247,28 @@ async function writeMessages(
 }
 
 /**
- * The two paused players, the event of the first, recorded when its first article was
- * collected, with its case of origin tracked and that case's tracked case, and the event of
- * the second, recorded when the second article was (TRV-76).
+ * Writes the paused player `displayName`, followed 75 hours before the clock: as
+ * `insertUnmappedPlayer` writes him, but for the date he was added, which falls before
+ * everything that follows from him.
+ */
+async function writePlayer(db: Database, displayName: string) {
+  const player = await insertUnmappedPlayer(db, { displayName, status: 'paused' });
+  await db
+    .update(followedPlayers)
+    .set({ addedAt: ago(PLAYERS_ADDED_AGE_MS) })
+    .where(eq(followedPlayers.id, player.id));
+  return player;
+}
+
+/**
+ * The two paused players, followed before any article, the event of the first, recorded
+ * when its first article was collected, with its case of origin tracked and that case's
+ * tracked case, and the event of the second, recorded when the second article was.
  */
 async function writePlayersAndEvents(db: Database, key: InstanceKey) {
   await insertEventType(db);
-  const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
-  const otherPlayer = await insertUnmappedPlayer(db, {
-    displayName: otherPlayerName(key),
-    status: 'paused',
-  });
+  const player = await writePlayer(db, playerName(key));
+  const otherPlayer = await writePlayer(db, otherPlayerName(key));
   const producedAt = ago(PRODUCED_AGE_MS);
   const tracked = await insertAwaitingCase(db, {
     playerId: player.id,
@@ -373,7 +386,7 @@ async function write(db: Database, key: InstanceKey): Promise<OwnLot2EventEveryw
 }
 
 /**
- * A per-caller scenario (TRV-76, DSN-27, DSN-34, TEL-38): a detected event of a paused
+ * A per-caller scenario (DSN-27, DSN-34, TEL-38): a detected event of a paused
  * player that every Lot 2 module holds rows of, which a journey withdraws and a cascade
  * test erases without touching any other journey or device, and the event of another
  * player that one of its articles is also attached to, which the withdrawal must leave

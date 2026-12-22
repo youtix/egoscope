@@ -51,6 +51,7 @@ const DELETABLE_HOURS = 48;
 // collected and added to the sheet; the source was withdrawn; the recent message was sent.
 const OLD_HOURS = 72;
 const REGISTERED_HOURS = 74;
+const PLAYERS_ADDED_HOURS = 75;
 const PRODUCED_HOURS = 73;
 const SOURCE_ADDED_HOURS = 2;
 const WITHDRAWN_MINUTES = 90;
@@ -113,7 +114,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ).returns.resolves.toEqualTypeOf<OwnLot2EventEverywhere>();
   });
 
-  it('[TRV-76] answers what it wrote, with two paused players and two events named with the key', async () => {
+  it('answers what it wrote, with two paused players and two events named with the key', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     expect(written).toStrictEqual({
@@ -151,7 +152,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await expect(ownLot2EventEverywhere.exists(db, B)).resolves.toBe(false);
   });
 
-  it('[TRV-76] writes two instances side by side, each with rows of its own', async () => {
+  it('writes two instances side by side, each with rows of its own', async () => {
     const first = await ownLot2EventEverywhere.write(db, A);
     const second = await ownLot2EventEverywhere.write(db, B);
 
@@ -178,7 +179,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] writes two articles for the event, one of them also attached to the event of the other player', async () => {
+  it('writes two articles for the event, one of them also attached to the event of the other player', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     await expect(attachedTo(db, written.event.id)).resolves.toStrictEqual([
@@ -209,7 +210,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] records each article in the one source of the instance, which saw it once, when it collected it', async () => {
+  it('records each article in the one source of the instance, which saw it once, when it collected it', async () => {
     await ownLot2EventEverywhere.write(db, A);
 
     const stored = await db.select().from(articles).orderBy(asc(articles.id));
@@ -225,7 +226,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(new Set(stored.map(({ firstPressSourceId }) => firstPressSourceId)).size).toBe(1);
   });
 
-  it('[TRV-76] writes a press source of its own that no collection reads, withdrawn after its last read, with a feed address of the key', async () => {
+  it('writes a press source of its own that no collection reads, withdrawn after its last read, with a feed address of the key', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
     const other = await ownLot2EventEverywhere.write(db, B);
 
@@ -259,7 +260,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await expect(db.$count(taskRuns)).resolves.toBe(0);
   });
 
-  it('[TRV-76] gives each attachment a part of its article for its player, classified by a model of the chain with the answer attached', async () => {
+  it('gives each attachment a part of its article for its player, classified by a model of the chain with the answer attached', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     const parts = await db
@@ -315,7 +316,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] makes each attachment, one per fact, when the article it attaches was collected', async () => {
+  it('makes each attachment, one per fact, when the article it attaches was collected', async () => {
     await ownLot2EventEverywhere.write(db, A);
 
     const attachments = await db
@@ -325,7 +326,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(attachments.map(({ attachedAt }) => attachedAt)).toStrictEqual(COLLECTED);
   });
 
-  it('[TRV-76] writes the alert sheet of the event as the pass that recorded it opened it', async () => {
+  it('writes the alert sheet of the event as the pass that recorded it opened it', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     const produced = hoursBefore(PRODUCED_HOURS);
@@ -362,7 +363,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] writes the update that adds the second article as a source of the event, when it was collected', async () => {
+  it('writes the update that adds the second article as a source of the event, when it was collected', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     const sections = await db.select().from(alertSheetSections);
@@ -379,7 +380,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] writes the case of origin tracked of the event, and its tracked case', async () => {
+  it('writes the case of origin tracked of the event, and its tracked case', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     const [event] = await db.select().from(events).where(eq(events.id, written.event.id));
@@ -414,7 +415,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] writes two sent messages, the alert sent 72 hours before the clock and the alert update an hour before', async () => {
+  it('writes two sent messages, the alert sent 72 hours before the clock and the alert update an hour before', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     const messages = await db
@@ -450,7 +451,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(recent).toBeLessThan(DELETABLE_HOURS);
   });
 
-  it('[TRV-76] names the event in each message, with the alert as the fact of the sheet and the alert update as the fact of its update', async () => {
+  it('names the event in each message, with the alert as the fact of the sheet and the alert update as the fact of its update', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
     await expect(eventsOfMessage(db, written.oldMessage.id)).resolves.toStrictEqual([
@@ -477,9 +478,11 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[TRV-76] orders the rows as the app writes them: the articles and the event, then the sheet, the alert, the second article and its update, the alert update', async () => {
+  it('orders the rows as the app writes them: the players, the source, the articles and the event, then the sheet, the alert, the second article and its update, the alert update', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
+    const players = await db.select().from(followedPlayers);
+    const [source] = await db.select().from(pressSources);
     const [first, shared] = await db.select().from(articles).orderBy(asc(articles.id));
     const [event] = await db.select().from(events).where(eq(events.id, written.event.id));
     const [other] = await db.select().from(events).where(eq(events.id, written.otherEvent.id));
@@ -490,6 +493,8 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       .from(notificationMessages)
       .orderBy(asc(notificationMessages.id));
     const at = {
+      playerAdded: Math.max(...players.map(({ addedAt }) => addedAt.getTime())),
+      sourceRegistered: required(source).publicSportsPressAttestedAt.getTime(),
       firstArticle: required(first).firstCollectedAt.getTime(),
       event: required(event).createdAt.getTime(),
       sheet: required(sheet).producedAt.getTime(),
@@ -502,12 +507,17 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     // Each row is not earlier than the one before it.
     const instants = Object.values(at);
     expect(instants).toStrictEqual(instants.toSorted((x, y) => x - y));
+    // Both players were followed 75 hours before the clock, the hour before the source was registered.
+    expect(players.map(({ addedAt }) => addedAt)).toStrictEqual([
+      hoursBefore(PLAYERS_ADDED_HOURS),
+      hoursBefore(PLAYERS_ADDED_HOURS),
+    ]);
     // The alert follows its sheet, and the alert update the update it reports, strictly.
     expect(at.alert).toBeGreaterThan(at.sheet);
     expect(at.alertUpdate).toBeGreaterThan(at.update);
   });
 
-  it('[TRV-76] writes no link of the Telegram chat, and leaves the one that the installation holds as it is', async () => {
+  it('writes no link of the Telegram chat, and leaves the one that the installation holds as it is', async () => {
     await ownLot2EventEverywhere.write(db, A);
     await expect(db.$count(telegramLinks)).resolves.toBe(0);
 
