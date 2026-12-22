@@ -35,6 +35,8 @@ const OLDER_NAME = 'egoscope-backup-20261101T040000Z-weekly.bin';
 const KEY_TEXT = Buffer.alloc(32, 5).toString('base64');
 const MAX_FILE_BYTES = 50_000_000;
 const HOUR_MS = 3_600_000;
+// The bound of the step's storage calls: ten minutes from its start.
+const STEP_TIMEOUT_MS = 600_000;
 const CONTEXT = { deadline: toEpochMs(AT + HOUR_MS), signal: new AbortController().signal };
 const UNAVAILABLE = { kind: 'unavailable' } as const;
 // An earlier version: the migrations up to 0015_row_checks_and_order_indexes, before
@@ -242,10 +244,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
 
     expect(outcome).toStrictEqual({ ok: true, value: { backup: 'not_needed', why: 'up_to_date' } });
     expect(migrate).toHaveBeenCalledOnce();
-    await expect(fake.list(CONTEXT)).resolves.toMatchObject({
-      ok: false,
-      error: { kind: 'not_found' },
-    });
+    await expect(heldFiles(fake)).resolves.toStrictEqual([]);
   });
 
   it('[TRV-76] reports a migration that fails without a backup, with its code', async () => {
@@ -301,6 +300,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await fake.ensureContainer(CONTEXT);
     await fake.upload(OLDER_NAME, new TextEncoder().encode('an older backup'), CONTEXT);
     const expected = await expectedArchive(modules, db);
+    const uploads = vi.spyOn(fake, 'upload');
     let atMigration: unknown = null;
     const migrate = migrationDouble(async () => {
       atMigration = await heldFiles(fake);
@@ -310,7 +310,11 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
 
     const outcome = await run(db, fake, migrate);
 
-    expect({ outcome, atMigration }).toStrictEqual({
+    expect({
+      outcome,
+      atMigration,
+      deadlines: uploads.mock.calls.map((call) => call[2].deadline),
+    }).toStrictEqual({
       outcome: {
         ok: true,
         value: { backup: 'stored', name: NAME, registration: { written: true, inDoubt: false } },
@@ -319,6 +323,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
         { name: OLDER_NAME, complete: true },
         { name: NAME, complete: true },
       ],
+      deadlines: [AT + STEP_TIMEOUT_MS],
     });
     const decrypted = modules.encryption.decrypt(await contentOf(fake, NAME), keyOf(KEY_TEXT));
     expect(decrypted.ok ? sha256(decrypted.value) : decrypted.error).toBe(sha256(expected.bytes));
@@ -368,21 +373,17 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       seen.push({ outcome, files: await heldFiles(storage) });
     }
 
-    const states = [
-      'opened',
-      'already_open',
-      'opened',
-      'opened',
-      'already_open',
-      'opened',
-      'already_open',
-      'already_open',
-    ];
+    // An incident opens once per cause, and stays open: a later failure of the same cause finds it.
+    const firstOf = (cause: string) => scripts.findIndex(([, other]) => other === cause);
     expect(seen).toStrictEqual(
       scripts.map(([, cause], index) => ({
         outcome: {
           ok: false,
-          error: { kind: 'backup_failed', cause, incident: { state: states[index] } },
+          error: {
+            kind: 'backup_failed',
+            cause,
+            incident: { state: firstOf(cause) === index ? 'opened' : 'already_open' },
+          },
         },
         // A listing that fails after the upload leaves the file complete, which the next rotation registers.
         files: index === scripts.length - 1 ? [{ name: NAME, complete: true }] : [],
@@ -419,10 +420,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       error: { kind: 'backup_failed', cause: 'missing_key', incident: { state: 'opened' } },
     });
     expect(migrate).not.toHaveBeenCalled();
-    await expect(fake.list(CONTEXT)).resolves.toMatchObject({
-      ok: false,
-      error: { kind: 'not_found' },
-    });
+    await expect(heldFiles(fake)).resolves.toStrictEqual([]);
     await expect(openCauses(db)).resolves.toStrictEqual(['missing_key']);
   });
 
@@ -499,7 +497,8 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const fake = createFakeBackupStorage({ maxFileBytes: MAX_FILE_BYTES });
     const health = fake.checkHealth.bind(fake);
     vi.spyOn(fake, 'checkHealth').mockImplementationOnce(async (context) => {
-      await db.execute(sql`drop table restore_reports`);
+      // Its foreign keys go with it, the rows that referenced it stay.
+      await db.execute(sql`drop table restore_reports cascade`);
       return health(context);
     });
     const atArchive = await run(db, fake, migrate);
@@ -531,10 +530,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     });
     expect(migrate).not.toHaveBeenCalled();
     await expect(db.$count(incidents)).resolves.toBe(0);
-    await expect(fake.list(CONTEXT)).resolves.toMatchObject({
-      ok: false,
-      error: { kind: 'not_found' },
-    });
+    await expect(heldFiles(fake)).resolves.toStrictEqual([]);
   });
 
   it('[TRV-55] reports a register row or a rotation that the new structure refuses, and still succeeds', async () => {
