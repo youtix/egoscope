@@ -115,18 +115,13 @@ export const backtestsSentences = {
     'No research result has been imported for him yet, so no past event counts in his profiles. Request a backtest to look for them.',
   unprofiledWithdrawnReason:
     'No research result has been imported for him yet, so no past event counts in his profiles. Reactivate him to request a backtest.',
-  requestKind: 'Kind',
   fillGaps: 'Fill gaps',
   redo: 'Redo',
   requestKindHint:
     'Fill gaps researches only what his coverage lacks; Redo researches every type over his whole career again.',
   openTypes: 'Open the types',
   requestNotCreated: 'No request was created',
-  requestReference: 'Reference',
-  requestTrigger: 'Trigger',
-  requestStatus: 'Status',
   requestCreatedOn: 'Created on',
-  requestedTypes: 'Requested types',
   notCovered: 'Not covered',
   coveredPeriod: 'From {start} to {end}, sheet version {version}',
   coveredUnderEarlierVersion: 'Covered only under an earlier sheet version',
@@ -144,14 +139,11 @@ export const backtestsSentences = {
   acceptSupplement: 'Accept the supplement',
   supplementNotAccepted: 'The supplement was not accepted',
   updateRequest: 'Update the request',
-  requestNotUpdated: 'The request was not updated',
   playerNotFound: 'This player is no longer followed. Open the players list to choose another.',
   playerWithdrawn:
     'This player is withdrawn, so nothing can be requested for him. Reactivate him first.',
   supplementNotProposed:
     'This supplement is no longer proposed. Reload the page to see what is proposed now.',
-  requestNotToDo:
-    'This request is no longer to do: it was imported or canceled meanwhile. Reload the page to see it as it now stands.',
   actionUnavailable: 'The app could not do this now. Try again, and if it fails again, try later.',
 
   // An area adds its groups above this line, one commented group per screen or task.

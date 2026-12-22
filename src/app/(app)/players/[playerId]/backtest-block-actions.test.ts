@@ -85,7 +85,7 @@ const PLAYER_WITHDRAWN =
 const NOT_PROPOSED =
   'This supplement is no longer proposed. Reload the page to see what is proposed now.';
 const NOT_TO_DO =
-  'This request is no longer to do: it was imported or canceled meanwhile. Reload the page to see it as it now stands.';
+  'This request was imported or canceled meanwhile, so it can no longer change: reload the screen to see it.';
 const GONE = 'This item no longer exists';
 const NO_TYPE_LEFT =
   'This update would leave no type to research. Validate a research type or cancel the request.';
