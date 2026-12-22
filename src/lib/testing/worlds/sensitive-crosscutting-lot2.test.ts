@@ -1,4 +1,4 @@
-import { asc } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { articles, createTestDatabase, pressSources, taskRuns, telegramLinks } from '@/lib/db';
@@ -16,6 +16,7 @@ import {
 import type { Database } from '@/lib/db';
 
 const NO_COLLECTION = 'sensitive-crosscutting-no-news-collection-for-three-days';
+const RUNS_OF_ANOTHER_WORLD = 'collection-runs-with-a-failed-source';
 const NAMES = [NO_COLLECTION];
 const DAY_MS = 86_400_000;
 const THREE_DAYS_MS = 3 * DAY_MS;
@@ -48,7 +49,7 @@ describe(
       expect(scenarios.get(NO_COLLECTION)).toBe(noNewsCollectionForThreeDays);
     });
 
-    it('[TRV-27] writes the last successful collection three days before a clock set three days later, and no run after it', async () => {
+    it('[TRV-32] writes the last successful collection three days before a clock set three days later, and no run after it', async () => {
       restoreClock();
       restoreClock = installFakeClock(fixedClock(toEpochMs(NEWS_COLLECTED_AT + THREE_DAYS_MS)));
 
@@ -74,7 +75,7 @@ describe(
       expect(now() - NEWS_COLLECTED_AT).toBe(THREE_DAYS_MS);
     });
 
-    it('[TRV-27] leaves the runs and the sources that other worlds write as they are, and is written whatever run another task finished then', async () => {
+    it('[TRV-32] leaves the runs and the sources that other worlds write as they are, and is written whatever run another task finished then', async () => {
       const finishedAt = new Date(NEWS_COLLECTED_AT);
       const dueAt = new Date(NEWS_COLLECTED_AT - 3 * MINUTE_MS);
       await db.insert(taskRuns).values([
@@ -111,7 +112,29 @@ describe(
       await expect(db.$count(articles)).resolves.toBe(0);
     });
 
-    it('[TRV-27] tolerates the link of the Telegram chat that the installation holds and leaves it as it is', async () => {
+    it('[TRV-32] loses its three days when the runs of the collection world are applied beside it, which is why only a journey on a server of its own loads it', async () => {
+      await applyScenarios(db, [RUNS_OF_ANOTHER_WORLD, NO_COLLECTION]);
+      restoreClock();
+      restoreClock = installFakeClock(fixedClock(toEpochMs(NEWS_COLLECTED_AT + THREE_DAYS_MS)));
+
+      // The collection world writes its runs relative to the clock at the seed, 20 November 08:15 UTC: a day and an hour before it.
+      const runs = await db
+        .select({ finishedAt: taskRuns.finishedAt })
+        .from(taskRuns)
+        .where(and(eq(taskRuns.taskKey, 'news-collection'), eq(taskRuns.result, 'succeeded')))
+        .orderBy(asc(taskRuns.finishedAt));
+      expect(runs.map(({ finishedAt }) => finishedAt?.getTime())).toStrictEqual([
+        NEWS_COLLECTED_AT,
+        AT - DAY_MS,
+        AT - 60 * MINUTE_MS,
+      ]);
+      const last = runs.at(-1)?.finishedAt?.getTime();
+      expect(last).not.toBe(NEWS_COLLECTED_AT);
+      // The last success is no longer three days old: the state the status journey reads is gone.
+      expect(now() - (last ?? 0)).toBeLessThan(THREE_DAYS_MS);
+    });
+
+    it('tolerates the link of the Telegram chat that the installation holds and leaves it as it is', async () => {
       await insertTelegramLink(db, { overrides: { chatId: 700_000_042 } });
 
       await applyScenarios(db, NAMES);

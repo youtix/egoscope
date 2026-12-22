@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
   alertSheetEvents,
+  alertSheetExpectedGames,
   alertSheets,
   alertSheetSections,
   alertSheetSnapshots,
@@ -21,6 +22,7 @@ import {
   notificationMessageFacts,
   notificationMessages,
   pressSources,
+  taskRuns,
   telegramLinks,
   trackedCases,
 } from '@/lib/db';
@@ -43,8 +45,34 @@ const A_UUID: unknown = expect.any(String);
 const HOUR_MS = 3_600_000;
 // How long Telegram lets the app delete a message after it was sent (CL-TEL-09).
 const DELETABLE_HOURS = 48;
-// How long before the clock the old message was sent.
+// How long before the clock each row was written, in the order of the chronology: the
+// source was registered, then its first read collected the first article, from which the
+// event, its case and its sheet date; the old message was sent; the second article was
+// collected and added to the sheet; the source was withdrawn; the recent message was sent.
 const OLD_HOURS = 72;
+const REGISTERED_HOURS = 74;
+const PRODUCED_HOURS = 73;
+const SOURCE_ADDED_HOURS = 2;
+const WITHDRAWN_MINUTES = 90;
+const MINUTE_MS = 60_000;
+
+/** The instant `hours` before the clock of the tests. */
+const hoursBefore = (hours: number): Date => new Date(AT - hours * HOUR_MS);
+// When the three parts, answers and attachments were made: each when its article was collected.
+const COLLECTED = [
+  hoursBefore(PRODUCED_HOURS),
+  hoursBefore(SOURCE_ADDED_HOURS),
+  hoursBefore(SOURCE_ADDED_HOURS),
+];
+
+/** The one row that a read must have given. */
+function firstOf<T>(rows: readonly T[]): T {
+  const [row] = rows;
+  if (row === undefined) {
+    throw new Error('the instance wrote no such row');
+  }
+  return row;
+}
 
 /** The articles attached to the event, by title, oldest first. */
 async function attachedTo(db: Database, eventId: number): Promise<readonly string[]> {
@@ -167,20 +195,69 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         id: written.firstArticle.id,
         processingStatus: 'attached',
         outletName: 'Lakeshore Dispatch Sports',
+        link: 'https://news.example.test/stories/lakeshore-188785e9f1-first',
+        firstCollectedAt: hoursBefore(PRODUCED_HOURS),
+        retainedPublishedAt: hoursBefore(PRODUCED_HOURS),
       },
       {
         id: written.sharedArticle.id,
         processingStatus: 'attached',
         outletName: 'Lakeshore Dispatch Sports',
+        link: 'https://news.example.test/stories/lakeshore-188785e9f1-shared',
+        firstCollectedAt: hoursBefore(SOURCE_ADDED_HOURS),
+        retainedPublishedAt: hoursBefore(SOURCE_ADDED_HOURS),
       },
     ]);
-    // Both articles were first recorded by the one source of the instance, which saw each of them once.
+  });
+
+  it('[TRV-76] records each article in the one source of the instance, which saw it once, when it collected it', async () => {
+    await ownLot2EventEverywhere.write(db, A);
+
+    const stored = await db.select().from(articles).orderBy(asc(articles.id));
     const sightings = await db
       .select()
       .from(articleSightings)
       .orderBy(asc(articleSightings.articleId));
     expect(sightings.map(({ articleId }) => articleId)).toStrictEqual(stored.map(({ id }) => id));
+    expect(sightings.map(({ firstSeenAt }) => firstSeenAt)).toStrictEqual([
+      hoursBefore(PRODUCED_HOURS),
+      hoursBefore(SOURCE_ADDED_HOURS),
+    ]);
     expect(new Set(stored.map(({ firstPressSourceId }) => firstPressSourceId)).size).toBe(1);
+  });
+
+  it('[TRV-76] writes a press source of its own that no collection reads, withdrawn after its last read, with a feed address of the key', async () => {
+    const written = await ownLot2EventEverywhere.write(db, A);
+    const other = await ownLot2EventEverywhere.write(db, B);
+
+    const sources = await db.select().from(pressSources).orderBy(asc(pressSources.id));
+    expect(sources).toMatchObject([
+      {
+        outletName: 'Lakeshore Dispatch Sports',
+        feedUrl: 'https://feeds.example.test/lakeshore-188785e9f1.xml',
+        feedUrlKey: 'https://feeds.example.test/lakeshore-188785e9f1.xml',
+        activationStatus: 'withdrawn',
+        withdrawnAt: new Date(AT - WITHDRAWN_MINUTES * MINUTE_MS),
+        healthStatus: 'working',
+        healthStatusChangedAt: hoursBefore(PRODUCED_HOURS),
+        firstSuccessfulReadAt: hoursBefore(PRODUCED_HOURS),
+        lastSuccessfulReadAt: hoursBefore(SOURCE_ADDED_HOURS),
+        lastNewArticleAt: hoursBefore(SOURCE_ADDED_HOURS),
+        publicSportsPressAttestedAt: hoursBefore(REGISTERED_HOURS),
+        consecutiveFailedRuns: 0,
+        failureStreakStartedAt: null,
+      },
+      { feedUrl: 'https://feeds.example.test/lakeshore-d97933a0b4.xml' },
+    ]);
+    // It holds the articles of its own instance, and the source of the other one those of that one.
+    const byArticle = await db.select().from(articles).orderBy(asc(articles.id));
+    expect(byArticle.map(({ id, firstPressSourceId }) => [id, firstPressSourceId])).toStrictEqual([
+      [written.firstArticle.id, sources[0]?.id],
+      [written.sharedArticle.id, sources[0]?.id],
+      [other.firstArticle.id, sources[1]?.id],
+      [other.sharedArticle.id, sources[1]?.id],
+    ]);
+    await expect(db.$count(taskRuns)).resolves.toBe(0);
   });
 
   it('[TRV-76] gives each attachment a part of its article for its player, classified by a model of the chain with the answer attached', async () => {
@@ -190,6 +267,7 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       .select({
         articleId: articleParts.articleId,
         playerId: articleParts.playerId,
+        recognizedAt: articleParts.recognizedAt,
         status: articleParts.status,
         queueEntryKind: articleParts.queueEntryKind,
         queuedAt: articleParts.queuedAt,
@@ -198,47 +276,106 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       .orderBy(asc(articleParts.id));
     // Each part is classified, so that it waits in no queue.
     const classified = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
+    const first = hoursBefore(PRODUCED_HOURS);
+    const second = hoursBefore(SOURCE_ADDED_HOURS);
     expect(parts).toStrictEqual([
-      { articleId: written.firstArticle.id, playerId: written.player.id, ...classified },
-      { articleId: written.sharedArticle.id, playerId: written.player.id, ...classified },
-      { articleId: written.sharedArticle.id, playerId: written.otherPlayer.id, ...classified },
+      {
+        articleId: written.firstArticle.id,
+        playerId: written.player.id,
+        recognizedAt: first,
+        ...classified,
+      },
+      {
+        articleId: written.sharedArticle.id,
+        playerId: written.player.id,
+        recognizedAt: second,
+        ...classified,
+      },
+      {
+        articleId: written.sharedArticle.id,
+        playerId: written.otherPlayer.id,
+        recognizedAt: second,
+        ...classified,
+      },
     ]);
-    const results = await db.select().from(classificationResults);
+    const results = await db
+      .select()
+      .from(classificationResults)
+      .orderBy(asc(classificationResults.id));
     expect(results.map(({ modelId }) => modelId)).toStrictEqual([
       'workersAi/invented-model-small',
       'workersAi/invented-model-small',
       'workersAi/invented-model-small',
     ]);
+    expect(results.map(({ classifiedAt }) => classifiedAt)).toStrictEqual(COLLECTED);
     const facts = await db.select().from(classificationFacts);
     expect(facts).toMatchObject([
       { outcome: 'attached', notRelevantReason: null, detectionConfidence: 88 },
       { outcome: 'attached', notRelevantReason: null, detectionConfidence: 88 },
       { outcome: 'attached', notRelevantReason: null, detectionConfidence: 88 },
     ]);
-    // One attachment per fact: the three of the two articles.
-    await expect(db.$count(articleAttachments)).resolves.toBe(3);
   });
 
-  it('[TRV-76] writes the alert sheet of the event with it as its only event, in a section and an update of the journal', async () => {
+  it('[TRV-76] makes each attachment, one per fact, when the article it attaches was collected', async () => {
+    await ownLot2EventEverywhere.write(db, A);
+
+    const attachments = await db
+      .select({ attachedAt: articleAttachments.attachedAt })
+      .from(articleAttachments)
+      .orderBy(asc(articleAttachments.id));
+    expect(attachments.map(({ attachedAt }) => attachedAt)).toStrictEqual(COLLECTED);
+  });
+
+  it('[TRV-76] writes the alert sheet of the event as the pass that recorded it opened it', async () => {
     const written = await ownLot2EventEverywhere.write(db, A);
 
+    const produced = hoursBefore(PRODUCED_HOURS);
     const sheetEvents = await db.select().from(alertSheetEvents);
-    expect(sheetEvents).toMatchObject([{ playerEventId: written.event.id }]);
+    expect(sheetEvents).toMatchObject([{ playerEventId: written.event.id, addedAt: produced }]);
     const sections = await db.select().from(alertSheetSections);
-    expect(sections).toMatchObject([{ alertSheetId: written.alertSheet.id }]);
+    expect(sections).toMatchObject([
+      {
+        alertSheetId: written.alertSheet.id,
+        kind: 'initial',
+        addedAt: produced,
+        frozenAt: produced,
+      },
+    ]);
     const snapshots = await db.select().from(alertSheetSnapshots);
     expect(snapshots).toMatchObject([
-      { alertSheetSectionId: sections[0]?.id, alertSheetOutcomeId: null },
+      { alertSheetSectionId: sections[0]?.id, alertSheetOutcomeId: null, computedAt: produced },
     ]);
     const [sheet] = await db.select().from(alertSheets);
-    expect(sheet).toMatchObject({ id: written.alertSheet.id, playerId: written.player.id });
+    expect(sheet).toMatchObject({
+      id: written.alertSheet.id,
+      playerId: written.player.id,
+      producedAt: produced,
+    });
+    // Every production writes the entry of the expected game, here one the schedule does not yet give.
+    const expected = await db.select().from(alertSheetExpectedGames);
+    expect(expected).toMatchObject([
+      {
+        alertSheetId: written.alertSheet.id,
+        state: 'unknown',
+        unknownReason: 'schedule_not_published',
+        recordedAt: produced,
+      },
+    ]);
+  });
+
+  it('[TRV-76] writes the update that adds the second article as a source of the event, when it was collected', async () => {
+    const written = await ownLot2EventEverywhere.write(db, A);
+
+    const sections = await db.select().from(alertSheetSections);
     const updates = await db.select().from(alertSheetUpdates);
     expect(updates).toMatchObject([
       {
         alertSheetId: written.alertSheet.id,
-        kind: 'event_added',
+        kind: 'source_added',
+        occurredAt: hoursBefore(SOURCE_ADDED_HOURS),
         playerEventId: written.event.id,
         alertSheetSectionId: sections[0]?.id,
+        detail: { articleId: written.sharedArticle.id },
       },
     ]);
   });
@@ -252,21 +389,25 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       origin: 'detected',
       caseId: written.trackedCase.caseId,
       detectionConfidence: 88,
-      createdAt: new Date(AT),
-      referenceAt: new Date(AT),
+      createdAt: hoursBefore(PRODUCED_HOURS),
+      referenceAt: hoursBefore(PRODUCED_HOURS),
     });
     const [other] = await db.select().from(events).where(eq(events.id, written.otherEvent.id));
     expect(other).toMatchObject({
       playerId: written.otherPlayer.id,
       origin: 'detected',
       caseId: null,
-      createdAt: new Date(AT),
+      createdAt: hoursBefore(SOURCE_ADDED_HOURS),
+      referenceAt: hoursBefore(SOURCE_ADDED_HOURS),
     });
     const [row] = await db.select().from(cases).where(eq(cases.id, written.trackedCase.caseId));
     expect(row).toMatchObject({
       playerId: written.player.id,
       origin: 'tracked',
       status: 'awaiting_game',
+      createdAt: hoursBefore(PRODUCED_HOURS),
+      referenceInstantAt: hoursBefore(PRODUCED_HOURS),
+      computedAt: hoursBefore(PRODUCED_HOURS),
     });
     const tracked = await db.select().from(trackedCases);
     expect(tracked).toMatchObject([
@@ -335,6 +476,36 @@ describe('ownLot2EventEverywhere', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         alertSheetUpdateId: expect.any(Number) as unknown,
       },
     ]);
+  });
+
+  it('[TRV-76] orders the rows as the app writes them: the articles and the event, then the sheet, the alert, the second article and its update, the alert update', async () => {
+    const written = await ownLot2EventEverywhere.write(db, A);
+
+    const [first, shared] = await db.select().from(articles).orderBy(asc(articles.id));
+    const [event] = await db.select().from(events).where(eq(events.id, written.event.id));
+    const [other] = await db.select().from(events).where(eq(events.id, written.otherEvent.id));
+    const [sheet] = await db.select().from(alertSheets);
+    const [update] = await db.select().from(alertSheetUpdates);
+    const [alert, alertUpdate] = await db
+      .select()
+      .from(notificationMessages)
+      .orderBy(asc(notificationMessages.id));
+    const at = {
+      firstArticle: firstOf([first]).firstCollectedAt.getTime(),
+      event: firstOf([event]).createdAt.getTime(),
+      sheet: firstOf([sheet]).producedAt.getTime(),
+      alert: firstOf([alert]).createdAt.getTime(),
+      secondArticle: firstOf([shared]).firstCollectedAt.getTime(),
+      otherEvent: firstOf([other]).createdAt.getTime(),
+      update: firstOf([update]).occurredAt.getTime(),
+      alertUpdate: firstOf([alertUpdate]).createdAt.getTime(),
+    };
+    // Each row is not earlier than the one before it.
+    const instants = Object.values(at);
+    expect(instants).toStrictEqual(instants.toSorted((x, y) => x - y));
+    // The alert follows its sheet, and the alert update the update it reports, strictly.
+    expect(at.alert).toBeGreaterThan(at.sheet);
+    expect(at.alertUpdate).toBeGreaterThan(at.update);
   });
 
   it('[TRV-76] writes no link of the Telegram chat, and leaves the one that the installation holds as it is', async () => {
