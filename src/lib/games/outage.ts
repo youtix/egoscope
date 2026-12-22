@@ -354,13 +354,13 @@ export type Answered = Readonly<{ unit: Unit; answer: Setback; file: FileFacts }
  * Settles the unit that got an answer that is not a normal one (CL-STA-15): an outage
  * reschedules it after 1 hour, then every 4 hours, and opens "Stats source unavailable"
  * after 12 hours of continuous failure (STA-36, STA-37); a quota answer makes it wait for
- * the reset (STA-39, TRV-06) and a deferral of the quota guard moves its next attempt alone,
- * its failures in a row kept (STA-36, STA-39); a changed format, or a file missing when it should be there,
- * opens "Stats source format changed" and ingests nothing; a file not yet published between
- * seasons is the normal off-season state, so the unit is done; an interrupted call leaves
- * the unit due as it was. An outage also journals the failed call, once per attempt
- * (TRV-41). Rescheduling is a due instant, never a wait, and the caller records it in the
- * wake plan.
+ * the reset (STA-39, TRV-06) and a deferral of the quota guard moves its next attempt
+ * alone, its failures in a row kept (STA-36, STA-39); a changed format, or a file missing
+ * when it should be there, opens "Stats source format changed" and ingests nothing; a file
+ * not yet published between seasons is the normal off-season state, so the unit is done;
+ * an interrupted call leaves the unit due as it was. An outage also journals the failed
+ * call, once per attempt (TRV-41). Rescheduling is a due instant, never a wait, and the
+ * caller records it in the wake plan.
  */
 export async function settleUnit(db: Database, { unit, answer, file }: Answered): Promise<Settled> {
   const timing = retryTiming(await getParams(db));
