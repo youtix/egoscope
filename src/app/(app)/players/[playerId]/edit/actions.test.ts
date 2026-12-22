@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { requireSession } from '@/lib/auth';
 import {
   calendarDerivationRequests,
   createTestDatabase,
@@ -41,7 +42,10 @@ class Redirected extends Error {
 // The session check is proven by @/lib/auth; the run after the commit by @/lib/scheduler,
 // whose answer the form never shows. `getDb()`, `transaction()` and `enterTeamChange` stay
 // the real ones, watched so that a test can make one of them fail.
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requireSession: vi.fn(),
+}));
 vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
   ...(await importOriginal()),
   requestRun: vi.fn(),
@@ -64,8 +68,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
     throw new Redirected(to);
   },
 }));
-
-const { requireSession } = await import('@/lib/auth');
 
 // The registry of the process's databases, which `getDb()` and `transaction()` read: each
 // test puts its own database there, as a server that opened it would hold it.

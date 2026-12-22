@@ -208,7 +208,7 @@ describe('IdentityForm', () => {
         .map((item) => item.textContent),
     ).toStrictEqual([
       'Ansel Q. Varga',
-      'Ansel Varga (Spelling variant)The Anchor (Nickname, ambiguous)',
+      'Ansel Varga (Spelling variant, not ambiguous)The Anchor (Nickname, ambiguous)',
       'Not recorded',
       'Mesa Ridge Owls',
     ]);
