@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { nextDueAt as calendarDerivationDueAt } from '@/lib/calendar-events';
+import { nextDueAt as statisticsFetchDueAt } from '@/lib/games';
 import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
 import { storedValueOf } from '@/lib/params';
 import { nextDueAt as recalculationDueAt } from '@/lib/sensitivity';
@@ -12,6 +13,7 @@ import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
 import { runRecalculation } from './recalculation';
 import { PRODUCTION_HANDLERS, registry, TASKS } from './registry';
+import { runStatisticsFetch } from './statistics-fetch';
 
 import type { HandlerTable, TaskHandlers } from './registry';
 import type { ParamReader } from '@/lib/params';
@@ -343,6 +345,7 @@ describe('the task registry', () => {
   it("[TRV-26] runs the tasks whose owner gave their handlers, each with its owner's due instant, every other handler being still the shared placeholder", () => {
     // The built tasks, in the order of `TASKS`, each with the due instants of its computed schedules.
     const built = [
+      { key: 'statistics-fetch', run: runStatisticsFetch, dueInstants: [statisticsFetchDueAt] },
       {
         key: 'calendar-derivation',
         run: runCalendarDerivation,
