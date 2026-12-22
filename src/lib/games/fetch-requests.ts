@@ -13,7 +13,6 @@ import { wakeAt } from '@/lib/wake-plan';
 import { STATS_SOURCE } from './directory';
 import { FETCH_TASK, putBack } from './fetch-lease';
 import { storedVersion } from './fetch-read';
-import { only } from './ingest-teams';
 import { retryTiming } from './outage';
 
 import type { StoreRefusal } from './fetch-ingest';
@@ -30,15 +29,26 @@ type UnitRequest = Pick<
 >;
 
 /**
- * Records the request, the unit of its scope raised to its level when one is pending
- * already, and pulls the wake plan to the unit's next attempt (STA-40, TRV-25); gives that
- * next attempt.
+ * Records the requests in one statement, whatever their number: the unit of each scope,
+ * raised to its level when one is pending already, then pulls the wake plan once, to the
+ * earliest next attempt of those units (STA-40, TRV-25); gives that earliest next attempt.
+ * Their scopes are distinct, since one statement updates a unit once.
  */
-export async function request(db: Database | Transaction, unit: UnitRequest): Promise<EpochMs> {
+export async function request(
+  db: Database | Transaction,
+  units: readonly [UnitRequest, ...UnitRequest[]],
+): Promise<EpochMs> {
   const at = new Date(now());
   const rows = await db
     .insert(fetchQueueItems)
-    .values({ ...unit, statsSource: STATS_SOURCE, nextAttemptAt: at, requestedAt: at })
+    .values(
+      units.map((unit) => ({
+        ...unit,
+        statsSource: STATS_SOURCE,
+        nextAttemptAt: at,
+        requestedAt: at,
+      })),
+    )
     .onConflictDoUpdate({
       target: [
         fetchQueueItems.statsSource,
@@ -53,9 +63,9 @@ export async function request(db: Database | Transaction, unit: UnitRequest): Pr
       },
     })
     .returning({ nextAttemptAt: fetchQueueItems.nextAttemptAt });
-  const nextAttemptAt = toEpochMs(only(rows).nextAttemptAt.getTime());
-  await wakeAt(nextAttemptAt, FETCH_TASK);
-  return nextAttemptAt;
+  const earliest = toEpochMs(Math.min(...rows.map((row) => row.nextAttemptAt.getTime())));
+  await wakeAt(earliest, FETCH_TASK);
+  return earliest;
 }
 
 /**
@@ -75,13 +85,15 @@ export async function postpone(
 ): Promise<void> {
   const { kind } = refused.refusal;
   if (kind === 'unknown_teams' || kind === 'games_not_stored') {
-    await request(ctx.db, {
-      kind: 'season_games',
-      season: refused.season,
-      gameId: null,
-      isManualRefetch: false,
-      priority: unit.priority,
-    });
+    await request(ctx.db, [
+      {
+        kind: 'season_games',
+        season: refused.season,
+        gameId: null,
+        isManualRefetch: false,
+        priority: unit.priority,
+      },
+    ]);
   }
   const nextAttemptAt = toEpochMs(now() + retryTiming(await getParams(ctx.db)).intervalMs);
   await putBack(ctx.db, unit, nextAttemptAt);

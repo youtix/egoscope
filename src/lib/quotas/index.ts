@@ -5,6 +5,8 @@ export { nextAvailableAt, withQuota } from './guard';
 export type { Deferred, QuotaRequest } from './guard';
 export { QUOTA_SERVICES } from './limits';
 export type { LimitKey, Measure, QuotaService } from './limits';
+export { periodUse } from './period-use';
+export type { PeriodUse } from './period-use';
 export { recordProbeCalls } from './probe-calls';
 export { purgeExpired } from './purge';
 export type { QuotaRetention } from './purge';

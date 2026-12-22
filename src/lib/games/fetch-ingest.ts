@@ -39,6 +39,7 @@ import type {
   SourceVersion,
 } from '@/lib/stats-source';
 import type { EpochMs } from '@/lib/time';
+import type { SQL } from 'drizzle-orm';
 
 /**
  * A refusal of the unit's rows, which rolls the unit back: a team that the stored games do
@@ -137,20 +138,26 @@ async function ingestDirectory(
 }
 
 /**
- * The players, but those of `except`, with a line of `season` that holds data, a
- * placeholder of an unavailable sheet not counted, in the order of their identifiers.
+ * Whether a box-score line holds data, a placeholder of an unavailable sheet not counted
+ * (CL-STA-25): the one test of a season of a player's history stored, for the hook
+ * `onHistoryStored` and for `seasonsComplete` (history.ts).
+ */
+export const holdsData = (): SQL => ne(boxScores.status, 'unavailable');
+
+/**
+ * The players, but those of `except`, with a line of `season` that holds data, in the
+ * order of their identifiers.
  */
 async function playersWithLines(
   tx: Transaction,
   season: string,
   except: readonly PlayerId[],
 ): Promise<readonly PlayerId[]> {
-  const holdsData = ne(boxScores.status, 'unavailable');
   const rows = await tx
     .selectDistinct({ playerId: boxScores.playerId })
     .from(boxScores)
     .innerJoin(games, eq(games.id, boxScores.gameId))
-    .where(and(eq(games.season, season), holdsData, notInArray(boxScores.playerId, [...except])))
+    .where(and(eq(games.season, season), holdsData(), notInArray(boxScores.playerId, [...except])))
     .orderBy(asc(boxScores.playerId));
   return rows.map((row) => row.playerId);
 }
