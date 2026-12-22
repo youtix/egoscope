@@ -1,0 +1,120 @@
+{
+  "feeds": {
+    "mixed": {
+      "language": "en",
+      "items": [
+        {
+          "identifier": "bayside-301",
+          "link": "https://bayside.example.test/2026/11/21/guard-extension",
+          "title": "Bayside guard signs a two-year extension",
+          "published": "2026-11-21T09:00:00Z"
+        },
+        {
+          "link": "https://bayside.example.test/2026/11/20/spielmacher",
+          "title": "Neuer Vertrag für den Spielmacher",
+          "published": "2026-11-20T18:00:00Z",
+          "language": "de"
+        },
+        {
+          "title": "Injury notes before the road trip",
+          "published": "2026-11-20T17:00:00Z"
+        },
+        {
+          "link": "https://bayside.example.test/2026/11/20/gallery",
+          "title": "<img src=\"https://bayside.example.test/gallery.png\">",
+          "published": "2026-11-20T16:00:00Z"
+        },
+        {
+          "link": "https://bayside.example.test/2026/11/20/home-win",
+          "title": "<b>Bayside</b> wins at home &amp; climbs to third",
+          "published": "2026-11-20T15:00:00Z",
+          "excerpt": "<p>A late run sealed it.</p>"
+        },
+        {
+          "link": "https://bayside.example.test/2026/11/20/roster",
+          "title": "Bayside trims its roster to fifteen",
+          "published": "2026-11-20T14:00:00Z"
+        }
+      ]
+    },
+    "archive": {
+      "language": "en",
+      "items": [
+        {
+          "link": "https://lakeshore.example.test/2026/11/20/double-double",
+          "title": "Lakeshore rookie posts a double-double",
+          "published": "2026-11-20T21:00:00Z"
+        },
+        {
+          "link": "https://lakeshore.example.test/2026/11/18/bench",
+          "title": "Lakeshore coach praises the bench",
+          "published": "2026-11-18T22:00:00Z"
+        },
+        {
+          "link": "https://lakeshore.example.test/2026/11/16/practice",
+          "title": "Lakeshore forward misses practice",
+          "published": "2026-11-16T22:00:00Z"
+        },
+        {
+          "link": "https://lakeshore.example.test/2026/11/10/notebook",
+          "title": "Lakeshore preseason notebook",
+          "published": "2026-11-10T22:00:00Z"
+        },
+        {
+          "link": "https://lakeshore.example.test/2026/10/21/camp",
+          "title": "Lakeshore opens its training camp",
+          "published": "2026-10-21T22:00:00Z"
+        }
+      ]
+    },
+    "fourDays": {
+      "language": "en",
+      "items": [
+        {
+          "link": "https://ridgeway.example.test/2026/11/20/shootaround",
+          "title": "Ridgeway shootaround report",
+          "published": "2026-11-20T10:00:00Z"
+        },
+        {
+          "link": "https://ridgeway.example.test/2026/11/19/back-to-back",
+          "title": "Ridgeway splits its back-to-back",
+          "published": "2026-11-19T10:00:00Z"
+        },
+        {
+          "link": "https://ridgeway.example.test/2026/11/18/trade-talk",
+          "title": "Ridgeway trade talk heats up",
+          "published": "2026-11-18T10:00:00Z"
+        },
+        {
+          "link": "https://ridgeway.example.test/2026/11/17/center-returns",
+          "title": "Ridgeway center returns to the lineup",
+          "published": "2026-11-17T00:00:00Z"
+        }
+      ]
+    },
+    "catchUpBounds": {
+      "language": "en",
+      "items": [
+        {
+          "link": "https://ridgeway.example.test/2026/11/12/eight-days",
+          "title": "Ridgeway wins in overtime",
+          "published": "2026-11-12T22:00:00Z"
+        },
+        {
+          "link": "https://ridgeway.example.test/2026/11/10/ten-days",
+          "title": "Ridgeway drops its opener",
+          "published": "2026-11-10T22:00:00Z"
+        }
+      ]
+    },
+    "undated": {
+      "language": "en",
+      "items": [
+        {
+          "link": "https://ridgeway.example.test/notes/1",
+          "title": "Ridgeway notes from the locker room"
+        }
+      ]
+    }
+  }
+}

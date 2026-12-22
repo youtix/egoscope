@@ -1,0 +1,356 @@
+import { randomUUID } from 'node:crypto';
+
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import {
+  collectionGaps,
+  collectionSourceReads,
+  createTestDatabase,
+  journalEntries,
+  journalTechnicalDetails,
+  pressSources,
+} from '@/lib/db';
+import { getParams } from '@/lib/params';
+import { createFakePressFeeds } from '@/lib/press-feeds';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertCollectionRun,
+  insertDeactivation,
+  insertPressSource,
+} from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import fixtures from '@data/fixtures/collection/run-feeds.json';
+
+import { run as journalOfRun } from './collection-journal';
+import { collectSource } from './read-record';
+
+import type { Database } from '@/lib/db';
+import type { FakeFeed, FakePressFeeds } from '@/lib/press-feeds';
+
+vi.mock(import('node:timers/promises'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  setTimeout: vi.fn(),
+}));
+
+// The instant of the reads, 23:00 in Paris, from which the fixture's items are dated.
+const AT = toEpochMs(Date.UTC(2026, 10, 20, 22));
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const MAX_AGE_MS = 3 * DAY_MS;
+const FEED = 'https://ridgeway.example.test/feed.xml';
+const MOVED = 'https://ridgeway.example.test/moved.xml';
+const MOVED_AGAIN = 'https://ridgeway.example.test/moved-again.xml';
+const ITEM = { link: 'https://ridgeway.example.test/a/1', title: 'Ridgeway wins again' };
+const ago = (durationMs: number): Date => new Date(AT - durationMs);
+const publishedAgo = (durationMs: number) => ({
+  link: `https://ridgeway.example.test/a/${String(durationMs)}`,
+  title: `Ridgeway story ${String(durationMs)}`,
+  published: ago(durationMs).toISOString(),
+});
+
+describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let feeds: FakePressFeeds;
+
+  beforeEach(async () => {
+    onTestFinished(installFakeClock(fixedClock(AT)));
+    feeds = createFakePressFeeds();
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** A source of the feed `feed` at FEED, last read successfully `lastReadAgo` before AT, or never. */
+  async function sourceOf(feed: FakeFeed, lastReadAgo: number | null = null) {
+    feeds.publish(FEED, feed);
+    const lastRead = lastReadAgo === null ? null : ago(lastReadAgo);
+    const overrides = {
+      feedUrl: FEED,
+      firstSuccessfulReadAt: lastRead,
+      lastSuccessfulReadAt: lastRead,
+    };
+    return insertPressSource(db, { overrides });
+  }
+
+  /** Collects `source` in a new run started `startedAgo` before AT, and gives its read row. */
+  async function collect(source: Awaited<ReturnType<typeof sourceOf>>, startedAgo = 0) {
+    const startedAt = ago(startedAgo);
+    const row = await insertCollectionRun(db, { overrides: { passId: randomUUID(), startedAt } });
+    const run = {
+      runId: row.id,
+      passId: row.passId ?? '',
+      startedAt: toEpochMs(startedAt.getTime()),
+      maxAgeMs: MAX_AGE_MS,
+      params: await getParams(db),
+      signal: new AbortController().signal,
+    };
+    const outcome = await collectSource(db, feeds, { source, run });
+    const [read] = await db
+      .select()
+      .from(collectionSourceReads)
+      .where(eq(collectionSourceReads.taskRunId, row.id));
+    return { outcome, read, runId: row.id };
+  }
+
+  /** The read row of `source` collected in a new run started `startedAgo` before AT. */
+  async function readOf(source: Awaited<ReturnType<typeof sourceOf>>, startedAgo = 0) {
+    const { read } = await collect(source, startedAgo);
+    return read;
+  }
+
+  const entries = async (messageKey: string) =>
+    db
+      .select({ params: journalEntries.messageParams, sourceId: journalEntries.lot2ObjectId })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, messageKey));
+
+  const proposals = async () =>
+    db
+      .select({
+        url: pressSources.feedUrl,
+        proposed: pressSources.proposedFeedUrl,
+        version: pressSources.rowVersion,
+      })
+      .from(pressSources);
+
+  const movesSoFar = async () => ({
+    sources: await proposals(),
+    moved: await entries('press_feed_moved'),
+  });
+
+  /** A source whose stored address FEED moved to MOVED, which serves one item. */
+  async function movedSource() {
+    const source = await sourceOf({ items: [] });
+    feeds.move(FEED, MOVED);
+    feeds.publish(MOVED, { items: [ITEM] });
+    return source;
+  }
+
+  it('[COL-48] [COL-15] [CL-COL-19] reads the stored address, writes the redirect on the read and proposes its address on the source', async () => {
+    const source = await movedSource();
+    const { outcome, read } = await collect(source);
+    expect(outcome).toStrictEqual({ pressSourceId: source.id, outcome: 'success' });
+    expect(read).toMatchObject({
+      feedUrlRead: FEED,
+      permanentRedirectUrl: MOVED,
+      outcome: 'success',
+      readAttempts: 1,
+      itemsRead: 1,
+      newArticles: 1,
+    });
+    expect({
+      sources: await proposals(),
+      moved: await entries('press_feed_moved'),
+    }).toStrictEqual({
+      sources: [{ url: FEED, proposed: MOVED, version: source.rowVersion + 1 }],
+      moved: [{ params: {}, sourceId: source.id }],
+    });
+  });
+
+  it('[COL-15] [CL-COL-19] writes nothing on the source when it finds the same redirect again, and proposes a new address once', async () => {
+    const source = await movedSource();
+    await collect(source);
+    const again = await readOf(source);
+    expect(again).toMatchObject({ feedUrlRead: FEED, permanentRedirectUrl: MOVED });
+    const proposal = (proposed: string, moves: number) => ({
+      sources: [{ url: FEED, proposed, version: source.rowVersion + moves }],
+      moved: Array.from({ length: moves }, () => ({ params: {}, sourceId: source.id })),
+    });
+    expect(await movesSoFar()).toStrictEqual(proposal(MOVED, 1));
+    feeds.move(FEED, MOVED_AGAIN);
+    feeds.publish(MOVED_AGAIN, { items: [ITEM] });
+    await collect(source);
+    expect(await movesSoFar()).toStrictEqual(proposal(MOVED_AGAIN, 2));
+  });
+
+  it('[COL-48] [COL-41] [COL-13] records a source whose every read failed, with the last reason and one journal entry, and no health change yet', async () => {
+    const source = await sourceOf({ items: [ITEM] });
+    feeds.failNext(FEED, [
+      { kind: 'unreachable' },
+      { kind: 'unreachable' },
+      { kind: 'http_error', status: 503 },
+    ]);
+    const { outcome, read } = await collect(source);
+    expect(outcome).toStrictEqual({ pressSourceId: source.id, outcome: 'failure', readAt: AT });
+    expect(read).toMatchObject({
+      readAt: new Date(AT),
+      feedUrlRead: FEED,
+      outcome: 'failure',
+      failureReason: 'error_response',
+      readAttempts: 3,
+      itemsRead: 0,
+      newArticles: 0,
+      uncollectedPeriodStartAt: null,
+    });
+    const failed = await db
+      .select({ params: journalEntries.messageParams, details: journalTechnicalDetails.details })
+      .from(journalEntries)
+      .innerJoin(
+        journalTechnicalDetails,
+        eq(journalTechnicalDetails.journalEntryId, journalEntries.id),
+      )
+      .where(eq(journalEntries.messageKey, 'service_call_failed'));
+    expect(failed).toStrictEqual([
+      {
+        params: { service: 'news_feeds' },
+        details: { service: 'news_feeds', errorCode: 'http_error' },
+      },
+    ]);
+    const [health] = await db.select().from(pressSources);
+    expect(health).toMatchObject({
+      healthStatus: 'never_read',
+      consecutiveFailedRuns: 0,
+      lastSuccessfulReadAt: null,
+    });
+  });
+
+  it('[COL-13] [CL-COL-09] records a read that a retry saved as a success with its reads, and journals no failure', async () => {
+    const source = await sourceOf({ items: [ITEM] });
+    feeds.failNext(FEED, [{ kind: 'requires_identification' }]);
+    const { read } = await collect(source);
+    expect(read).toMatchObject({
+      outcome: 'success',
+      failureReason: null,
+      readAttempts: 2,
+      newArticles: 1,
+    });
+    expect(await entries('service_call_failed')).toStrictEqual([]);
+  });
+
+  it('[COL-45] [COL-46] [COL-47] [CA-COL-20] [CL-COL-07] after six days without collection, stores four days of items, records the gap from R and marks the run with catch-up', async () => {
+    const source = await sourceOf(fixtures.feeds.fourDays, 6 * DAY_MS);
+    const { read, runId } = await collect(source);
+    expect(read).toMatchObject({
+      itemsRead: 4,
+      newArticles: 4,
+      tooOld: 0,
+      catchUpReferenceAt: ago(6 * DAY_MS),
+    });
+    const gaps = await db
+      .select({ start: collectionGaps.gapStartAt, end: collectionGaps.gapEndAt })
+      .from(collectionGaps);
+    expect(gaps).toStrictEqual([{ start: ago(6 * DAY_MS), end: new Date(Date.UTC(2026, 10, 17)) }]);
+    const journal = await journalOfRun(db, runId);
+    expect(journal).toMatchObject({
+      withCatchUp: true,
+      catchUp: [
+        { pressSourceId: source.id, outletName: source.outletName, admittedAgeMs: 9 * DAY_MS },
+      ],
+    });
+  });
+
+  it('[COL-24] [COL-45] [CA-COL-20] with R six days ago and a 3-day maximum age, stores an item 8 days old and counts one 10 days old as too old', async () => {
+    const source = await sourceOf(fixtures.feeds.catchUpBounds, 6 * DAY_MS);
+    const { read } = await collect(source);
+    expect(read).toMatchObject({ itemsRead: 2, newArticles: 1, tooOld: 1 });
+  });
+
+  it('[COL-45] [CL-COL-04] measures the time since R at the run’s start, and applies catch-up only past the maximum age', async () => {
+    const lateItem = publishedAgo(MAX_AGE_MS + 3 * HOUR_MS);
+    // R exactly the maximum age before the start: no catch-up, although the read comes later.
+    const exact = await sourceOf({ items: [lateItem] }, MAX_AGE_MS + 2 * HOUR_MS);
+    expect(await readOf(exact, 2 * HOUR_MS)).toMatchObject({
+      catchUpReferenceAt: null,
+      tooOld: 1,
+    });
+    // One millisecond more: the admitted age is measured at the start, not at the read.
+    const past = await sourceOf(
+      { items: [publishedAgo(9 * DAY_MS + 0.5 * HOUR_MS)] },
+      6 * DAY_MS + HOUR_MS,
+    );
+    const pastRead = await readOf(past, HOUR_MS);
+    expect(pastRead).toMatchObject({ catchUpReferenceAt: ago(6 * DAY_MS + HOUR_MS), tooOld: 1 });
+    const justPast = await sourceOf({ items: [lateItem] }, MAX_AGE_MS + 2 * HOUR_MS + 1);
+    expect(await readOf(justPast, 2 * HOUR_MS)).toMatchObject({
+      newArticles: 1,
+      tooOld: 0,
+    });
+  });
+
+  it('[CA-COL-22] [COL-09] [CL-COL-04] after a week of deactivation, applies the ordinary maximum age from the reactivation and writes the uncollected period once', async () => {
+    const source = await sourceOf(
+      { items: [publishedAgo(2 * DAY_MS), publishedAgo(4 * DAY_MS)] },
+      10 * DAY_MS,
+    );
+    const period = (from: number, to: number) => ({
+      deactivatedAt: ago(from),
+      reactivatedAt: ago(to),
+    });
+    await insertDeactivation(db, {
+      pressSourceId: source.id,
+      overrides: period(20 * DAY_MS, 15 * DAY_MS),
+    });
+    await insertDeactivation(db, {
+      pressSourceId: source.id,
+      overrides: period(8 * DAY_MS, HOUR_MS),
+    });
+    const { read } = await collect(source);
+    expect(read).toMatchObject({
+      newArticles: 1,
+      tooOld: 1,
+      catchUpReferenceAt: null,
+      uncollectedPeriodStartAt: ago(8 * DAY_MS),
+      uncollectedPeriodEndAt: ago(HOUR_MS),
+    });
+    expect(await db.select().from(collectionGaps)).toStrictEqual([]);
+    const next = await collect(source);
+    expect(next.read).toMatchObject({
+      uncollectedPeriodStartAt: null,
+      uncollectedPeriodEndAt: null,
+    });
+  });
+
+  it('[COL-09] writes the uncollected period on a failed first read after the reactivation, and not on a read at the same instant after it', async () => {
+    const source = await sourceOf({ items: [ITEM] }, 10 * DAY_MS);
+    await insertDeactivation(db, {
+      pressSourceId: source.id,
+      overrides: { deactivatedAt: ago(DAY_MS), reactivatedAt: ago(0) },
+    });
+    feeds.failNext(FEED, [
+      { kind: 'unreachable' },
+      { kind: 'unreachable' },
+      { kind: 'unreachable' },
+    ]);
+    const failed = await collect(source);
+    expect(failed.read).toMatchObject({
+      outcome: 'failure',
+      uncollectedPeriodStartAt: ago(DAY_MS),
+      uncollectedPeriodEndAt: ago(0),
+    });
+    const next = await collect(source);
+    expect(next.read).toMatchObject({
+      outcome: 'success',
+      uncollectedPeriodStartAt: null,
+      uncollectedPeriodEndAt: null,
+    });
+  });
+
+  it('[CL-COL-04] [CL-COL-13] gives a source never read successfully neither catch-up nor a gap test, whatever its reactivations', async () => {
+    const source = await sourceOf(fixtures.feeds.archive);
+    await insertDeactivation(db, {
+      pressSourceId: source.id,
+      overrides: { deactivatedAt: ago(9 * DAY_MS), reactivatedAt: ago(HOUR_MS) },
+    });
+    const { read } = await collect(source);
+    expect(read).toMatchObject({
+      newArticles: 2,
+      tooOld: 3,
+      catchUpReferenceAt: null,
+      uncollectedPeriodEndAt: ago(HOUR_MS),
+    });
+    expect(await db.select().from(collectionGaps)).toStrictEqual([]);
+  });
+
+  it('[COL-48] [COL-41] writes on the read the start of the interruption that it ends', async () => {
+    const source = await sourceOf({ items: [ITEM] }, 5 * DAY_MS);
+    const streak = {
+      healthStatus: 'down' as const,
+      failureStreakStartedAt: ago(2 * DAY_MS),
+      consecutiveFailedRuns: 3,
+    };
+    await db.update(pressSources).set(streak).where(eq(pressSources.id, source.id));
+    const { read } = await collect(source);
+    expect(read).toMatchObject({ interruptionStartedAt: ago(2 * DAY_MS) });
+  });
+});

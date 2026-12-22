@@ -446,7 +446,7 @@ describe('isWithinAdmittedAge', () => {
     expect(isAdmitted(-HOUR_MS, MAX_AGE_MS)).toBe(true);
   });
 
-  it('[COL-45] [CL-COL-04] admits up to 9 days after R six days ago with a 3-day maximum age', () => {
+  it('[COL-24] [CL-COL-04] admits up to 9 days after R six days ago with a 3-day maximum age', () => {
     const catchUp = MAX_AGE_MS + 6 * DAY_MS;
     expect(isAdmitted(8 * DAY_MS, catchUp)).toBe(true);
     expect(isAdmitted(10 * DAY_MS, catchUp)).toBe(false);

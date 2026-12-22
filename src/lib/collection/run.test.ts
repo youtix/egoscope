@@ -1,0 +1,298 @@
+import { randomUUID } from 'node:crypto';
+
+import { asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import {
+  articles,
+  collectionGaps,
+  collectionSourceReads,
+  createTestDatabase,
+  incidents,
+  journalEntries,
+  pressSources,
+} from '@/lib/db';
+import { setParam } from '@/lib/params';
+import { fakePressFeeds } from '@/lib/press-feeds';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertCollectionRun,
+  insertPressSource,
+  insertSourceRead,
+} from '@/lib/testing';
+import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
+
+import type { Database } from '@/lib/db';
+import type { FakeFeed, FakePressFeeds, PressFeedsError } from '@/lib/press-feeds';
+import type { FixedClock } from '@/lib/time';
+
+vi.mock(import('node:timers/promises'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  setTimeout: vi.fn(),
+}));
+
+const PROCESS_FAKE = Symbol.for('egoscope.press-feeds.fake');
+const AT = toEpochMs(Date.UTC(2026, 10, 20, 22));
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+// The reads of one source at the default three: 3 × 15 seconds and pauses of 3 then 6.
+const SOURCE_BUDGET_MS = 54_000;
+const UNREACHABLE: PressFeedsError = { kind: 'unreachable' };
+const EVERY_READ_FAILS = [UNREACHABLE, UNREACHABLE, UNREACHABLE];
+const CRASH = 'The process stopped.';
+const feedAt = (name: string) => `https://${name}.example.test/feed.xml`;
+const story = (name: string, at: number) => ({
+  link: `https://${name}.example.test/a/${String(at)}`,
+  title: `${name} story of ${new Date(at).toISOString()}`,
+  published: new Date(at).toISOString(),
+});
+/** `count` stories of Ridgeway, one every `everyMs` after `from`, the oldest first. */
+const posts = (from: number, count: number, everyMs: number) =>
+  Array.from({ length: count }, (_, rank) => story('ridgeway', from + (rank + 1) * everyMs));
+
+/** The run module of a fresh process, over the fake press feeds or, misconfigured, without them. */
+async function load(hasFakes: boolean) {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_FAKES', hasFakes ? 'press-feeds' : '');
+  if (!hasFakes) {
+    vi.stubEnv('LOG_LEVEL', 'INFO');
+  }
+  return import('./run');
+}
+
+describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+  let clock: FixedClock;
+  let feeds: FakePressFeeds;
+  let loaded: Awaited<ReturnType<typeof load>>;
+  // The reads that reached the feeds, by address; the time that each read takes; the
+  // address whose next read stops the process.
+  let reached: string[];
+  let readMs: number;
+  let crashAt: string | null;
+
+  beforeEach(async () => {
+    vi.stubGlobal(PROCESS_FAKE, undefined);
+    clock = fixedClock(AT);
+    onTestFinished(installFakeClock(clock));
+    loaded = await load(true);
+    feeds = fakePressFeeds();
+    [reached, readMs, crashAt] = [[], 0, null];
+    const read = feeds.readFeed;
+    vi.spyOn(feeds, 'readFeed').mockImplementation(async (context, request) => {
+      if (request.url === crashAt) {
+        crashAt = null;
+        throw new Error(CRASH);
+      }
+      reached.push(request.url);
+      clock.advance(readMs);
+      return read(context, request);
+    });
+    const database = await createTestDatabase();
+    db = database.db;
+    onTestFinished(database.close);
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** An active source of `name`, its feed `feed`, one story of an hour ago unless given. */
+  async function source(
+    name: string,
+    overrides: Partial<typeof pressSources.$inferInsert> = {},
+    feed?: FakeFeed,
+  ) {
+    feeds.publish(feedAt(name), feed ?? { items: [story(name, AT - HOUR_MS)] });
+    return insertPressSource(db, { overrides: { feedUrl: feedAt(name), ...overrides } });
+  }
+
+  /**
+   * A run of the pass `passId` started at `startedAt`; written as finished, since its chunks
+   * read only its start and its pass, and one task has one running run at most.
+   */
+  async function startRun(passId = randomUUID(), startedAt: number = now(), parentRunId?: number) {
+    const at = new Date(startedAt);
+    return insertCollectionRun(db, {
+      overrides: { passId, startedAt: at, dueAt: at, parentRunId },
+    });
+  }
+
+  /** Runs one chunk of `run` with a budget ending at `endsAt`. */
+  async function runChunk(run: Awaited<ReturnType<typeof startRun>>, endsAt = now() + DAY_MS) {
+    const chunk = {
+      runId: run.id,
+      passId: run.passId ?? '',
+      cursor: null,
+      endsAt: toEpochMs(endsAt),
+      signal: new AbortController().signal,
+    };
+    return loaded.runCollection(db, chunk);
+  }
+
+  const SUCCEEDED = { kind: 'done', result: 'succeeded' };
+  const reads = async () =>
+    db
+      .select({
+        runId: collectionSourceReads.taskRunId,
+        sourceId: collectionSourceReads.pressSourceId,
+        outcome: collectionSourceReads.outcome,
+      })
+      .from(collectionSourceReads)
+      .orderBy(asc(collectionSourceReads.id));
+  const collectOnce = async () => runChunk(await startRun());
+  const warning = async () =>
+    db
+      .select({ status: incidents.status })
+      .from(incidents)
+      .where(eq(incidents.kind, 'feed_too_short'));
+  const gapRows = async () =>
+    db
+      .select({
+        pressSourceId: collectionGaps.pressSourceId,
+        start: collectionGaps.gapStartAt,
+        end: collectionGaps.gapEndAt,
+      })
+      .from(collectionGaps);
+  const streakOf = async (pressSourceId: number) =>
+    db
+      .select({
+        runs: pressSources.consecutiveFailedRuns,
+        since: pressSources.failureStreakStartedAt,
+      })
+      .from(pressSources)
+      .where(eq(pressSources.id, pressSourceId));
+
+  it('[COL-13] [COL-09] [COL-10] [COL-41] reads each active source once, never a deactivated or withdrawn one, and counts a failing source’s run once', async () => {
+    const working = await source('bayside');
+    const failing = await source('lakeshore');
+    await source('ridgeway', { activationStatus: 'deactivated' });
+    await source('harbor', { activationStatus: 'withdrawn' });
+    // A read of an earlier pass does not count as a read of this one.
+    const earlier = await startRun();
+    await insertSourceRead(db, { taskRunId: earlier.id, pressSourceId: working.id });
+    feeds.failNext(feedAt('lakeshore'), EVERY_READ_FAILS);
+    const run = await startRun();
+    const result = await runChunk(run);
+    expect({ result, reached }).toStrictEqual({
+      result: SUCCEEDED,
+      reached: [feedAt('bayside'), ...EVERY_READ_FAILS.map(() => feedAt('lakeshore'))],
+    });
+    const rows = await reads();
+    expect(rows.slice(1)).toStrictEqual([
+      { runId: run.id, sourceId: working.id, outcome: 'success' },
+      { runId: run.id, sourceId: failing.id, outcome: 'failure' },
+    ]);
+    expect(await streakOf(failing.id)).toStrictEqual([{ runs: 1, since: new Date(AT) }]);
+  });
+
+  it('[COL-44] [COL-13] answers succeeded once every source is read, even when every one failed', async () => {
+    const bayside = await source('bayside');
+    await source('lakeshore');
+    feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
+    feeds.failNext(feedAt('lakeshore'), EVERY_READ_FAILS);
+    expect(await runChunk(await startRun())).toStrictEqual(SUCCEEDED);
+    const open = await db
+      .select({ kind: incidents.kind, status: incidents.status })
+      .from(incidents);
+    expect(open).toStrictEqual([{ kind: 'collection_impossible', status: 'open' }]);
+    expect(await streakOf(bayside.id)).toStrictEqual([{ runs: 0, since: null }]);
+  });
+
+  it('[COL-15] [TRV-30] starts a source only when the budget leaves room for all its reads, and answers more with the sources read', async () => {
+    const first = await source('bayside');
+    const second = await source('lakeshore');
+    const run = await startRun();
+    const short = await runChunk(run, AT + SOURCE_BUDGET_MS - 1);
+    expect({ short, reached: [...reached] }).toStrictEqual({
+      short: { kind: 'more', cursor: '{"readSourceIds":[]}' },
+      reached: [],
+    });
+    readMs = 1;
+    const exact = await runChunk(run, AT + SOURCE_BUDGET_MS);
+    expect(exact).toStrictEqual({
+      kind: 'more',
+      cursor: `{"readSourceIds":[${String(first.id)}]}`,
+    });
+    expect(await runChunk(run)).toStrictEqual(SUCCEEDED);
+    const rows = await reads();
+    expect({ reached, sources: rows.map(({ sourceId }) => sourceId) }).toStrictEqual({
+      reached: [feedAt('bayside'), feedAt('lakeshore')],
+      sources: [first.id, second.id],
+    });
+  });
+
+  it('[COL-15] resumed after a stop between a read and the save of the cursor, reads no source twice and counts each once', async () => {
+    const failing = await source('bayside');
+    const second = await source('lakeshore');
+    feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
+    crashAt = feedAt('lakeshore');
+    const stopped = await startRun();
+    await expect(runChunk(stopped)).rejects.toThrow(CRASH);
+    clock.advance(5 * MINUTE_MS);
+    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    const result = await runChunk(resumed);
+    expect({ result, reached }).toStrictEqual({
+      result: SUCCEEDED,
+      reached: [...EVERY_READ_FAILS.map(() => feedAt('bayside')), feedAt('lakeshore')],
+    });
+    expect(await reads()).toStrictEqual([
+      { runId: stopped.id, sourceId: failing.id, outcome: 'failure' },
+      { runId: resumed.id, sourceId: second.id, outcome: 'success' },
+    ]);
+    const failures = await db
+      .select({ key: journalEntries.messageKey })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'service_call_failed'));
+    const stored = await db.select({ title: articles.title }).from(articles);
+    expect({ streak: await streakOf(failing.id), failures, stored }).toStrictEqual({
+      streak: [{ runs: 1, since: new Date(AT) }],
+      failures: [{ key: 'service_call_failed' }],
+      stored: [{ title: story('lakeshore', AT - HOUR_MS).title }],
+    });
+  });
+
+  it('[COL-24] [CL-COL-04] applies the maximum age in force at the run’s start, not a change made since', async () => {
+    await source('bayside', {}, { items: [story('bayside', AT - 4 * DAY_MS)] });
+    const run = await startRun(randomUUID(), AT - HOUR_MS);
+    const change = { key: 'collection.maxArticleAgeDays', value: 5, expectedVersion: 0 } as const;
+    expect(await db.transaction(async (tx) => setParam(tx, change))).toMatchObject({ ok: true });
+    clock.advance(MINUTE_MS);
+    expect(await runChunk(run)).toStrictEqual(SUCCEEDED);
+    const [read] = await db.select().from(collectionSourceReads);
+    expect(read).toMatchObject({ itemsRead: 1, tooOld: 1, newArticles: 0 });
+  });
+
+  it('[COL-46] [CA-COL-21] [CL-COL-13] [CL-COL-24] raises “Add a collection time” for a 20-item feed posting 50 a day, and closes it at a read without a gap', async () => {
+    const kept = posts(AT - DAY_MS, 20, HOUR_MS).toReversed();
+    const ridgeway = await source('ridgeway', {}, { keeps: 20, items: kept });
+    const results = [await collectOnce()];
+    clock.advance(DAY_MS);
+    const burst = posts(AT, 50, 28 * MINUTE_MS);
+    for (const item of burst) {
+      feeds.post(feedAt('ridgeway'), item);
+    }
+    results.push(await collectOnce());
+    const afterBurst = { gaps: await gapRows(), warning: await warning() };
+    clock.advance(HOUR_MS);
+    feeds.post(feedAt('ridgeway'), story('ridgeway', now() - MINUTE_MS));
+    results.push(await collectOnce());
+    expect(results).toStrictEqual([SUCCEEDED, SUCCEEDED, SUCCEEDED]);
+    const gap = { start: new Date(AT), end: new Date(AT + 31 * 28 * MINUTE_MS) };
+    expect(afterBurst).toStrictEqual({
+      gaps: [{ pressSourceId: ridgeway.id, ...gap }],
+      warning: [{ status: 'open' }],
+    });
+    expect({ gaps: await gapRows(), warning: await warning() }).toStrictEqual({
+      gaps: afterBurst.gaps,
+      warning: [{ status: 'closed' }],
+    });
+  });
+
+  it('[COL-13] reads and writes nothing and answers failed when the installation reads no press feed', async () => {
+    await source('bayside');
+    const run = await startRun();
+    loaded = await load(false);
+    expect(await runChunk(run)).toStrictEqual({ kind: 'done', result: 'failed' });
+    expect(reached).toStrictEqual([]);
+    expect(await reads()).toStrictEqual([]);
+    expect(await db.select().from(journalEntries)).toStrictEqual([]);
+  });
+});

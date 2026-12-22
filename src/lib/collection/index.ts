@@ -49,7 +49,11 @@ export type {
   TrialRefusal,
   UnknownZone,
 } from './source-trial';
-// run.ts: runCollection, requestOnDemand, setArticleStatus, countPrefilterKept, checkFeeds
+// run.ts, with on-demand.ts, the collection the owner asks for; source-read.ts,
+// read-record.ts, read-items.ts and read-gap.ts, the read of one source, are internal
+export { runCollection } from './run';
+export type { CollectionChunk } from './run';
+export { requestOnDemand } from './on-demand';
 // dating.ts
 export { ownerSourceInstant } from './dating';
 export type { OwnerSourceDate, OwnerSourceInstant } from './dating';

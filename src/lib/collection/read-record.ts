@@ -1,0 +1,247 @@
+// The read of one source in a collection run, recorded (COL-09, COL-13, COL-15, COL-41,
+// COL-45 to COL-48, CL-COL-04, CL-COL-09, CL-COL-13, CL-COL-19, TRV-41): the reads of its
+// stored address outside any transaction, then ONE transaction that writes the whole read,
+// so that a crash leaves either all of it or nothing of it.
+import 'server-only';
+
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
+
+import { collectionSourceReads, pressSourceDeactivations, pressSources } from '@/lib/db';
+import { record } from '@/lib/journal';
+import { now, toEpochMs } from '@/lib/time';
+
+import { raiseFeedTooShort, recordReadSuccess } from './health';
+import { isFeedTooShort, testGap } from './read-gap';
+import { recordItems } from './read-items';
+import { readFeed } from './source-read';
+
+import type { SourceOutcome } from './health';
+import type { CollectionSourceReadRow, PressSourceRow } from './types';
+import type { Database, Transaction } from '@/lib/db';
+import type { ParamReader } from '@/lib/params';
+import type { Feed, PressFeeds, PressFeedsErrorKind } from '@/lib/press-feeds';
+import type { EpochMs } from '@/lib/time';
+
+type FailureReason = NonNullable<CollectionSourceReadRow['failureReason']>;
+
+/**
+ * The reason a failed read stores for the port's error: the kinds keep their names, but an
+ * error status is an `error_response` (COL-41, COL-48).
+ */
+const failureReasonOf = (kind: PressFeedsErrorKind): FailureReason =>
+  kind === 'http_error' ? 'error_response' : kind;
+
+/** An active source as the run reads it. */
+export type RunSource = Pick<
+  PressSourceRow,
+  'id' | 'outletName' | 'feedUrl' | 'language' | 'outletTimeZone'
+>;
+
+/**
+ * The run that reads a source: its row and pass, the start from which it measures the time
+ * since R, the maximum age in force then, the parameters, and its calls' signal (CL-COL-04).
+ */
+export type SourceRun = Readonly<{
+  runId: number;
+  passId: string;
+  startedAt: EpochMs;
+  maxAgeMs: number;
+  params: ParamReader;
+  signal: AbortSignal;
+}>;
+
+/** A source with its run and the instant at which its reads ended. */
+type ReadContext = Readonly<{ source: RunSource; run: SourceRun; readAt: EpochMs }>;
+
+/** The source's latest deactivation period that a reactivation ended, and whether a read came since. */
+async function lastPeriod(tx: Transaction, pressSourceId: number) {
+  const reactivatedAt = sql<Date>`${pressSourceDeactivations.reactivatedAt}`.mapWith(
+    pressSourceDeactivations.reactivatedAt,
+  );
+  const [period] = await tx
+    .select({
+      deactivatedAt: pressSourceDeactivations.deactivatedAt,
+      reactivatedAt,
+      readSince: sql<boolean>`exists (select 1 from ${collectionSourceReads} where ${collectionSourceReads.pressSourceId} = ${pressSourceId} and ${collectionSourceReads.readAt} >= ${pressSourceDeactivations.reactivatedAt})`,
+    })
+    .from(pressSourceDeactivations)
+    .where(
+      and(
+        eq(pressSourceDeactivations.pressSourceId, pressSourceId),
+        isNotNull(pressSourceDeactivations.reactivatedAt),
+      ),
+    )
+    .orderBy(desc(pressSourceDeactivations.reactivatedAt))
+    .limit(1);
+  return period;
+}
+
+type Period = NonNullable<Awaited<ReturnType<typeof lastPeriod>>>;
+
+/**
+ * The uncollected period that the first read after a reactivation writes, with the
+ * deactivation and reactivation instants, the read's columns empty otherwise (COL-09, CL-COL-04).
+ */
+const uncollectedPeriod = (period: Period | undefined) =>
+  period === undefined || period.readSince
+    ? { uncollectedPeriodStartAt: null, uncollectedPeriodEndAt: null }
+    : {
+        uncollectedPeriodStartAt: period.deactivatedAt,
+        uncollectedPeriodEndAt: period.reactivatedAt,
+      };
+
+/**
+ * Proposes `movedTo`, the address that a permanent redirect announced, on the source
+ * (CL-COL-19), moving its version since the press-sources screen shows the proposal, and
+ * journals it, both only when the proposed address changes: finding the same redirect
+ * again writes nothing on the source, which would make the owner's open form stale.
+ */
+async function propose(tx: Transaction, pressSourceId: number, movedTo: string): Promise<void> {
+  const changesProposal = sql`${pressSources.proposedFeedUrl} is distinct from ${movedTo}`;
+  const proposed = await tx
+    .update(pressSources)
+    .set({ proposedFeedUrl: movedTo, rowVersion: sql`${pressSources.rowVersion} + 1` })
+    .where(and(eq(pressSources.id, pressSourceId), changesProposal))
+    .returning({ id: pressSources.id });
+  if (proposed.length > 0) {
+    await record(tx, { messageKey: 'press_feed_moved', pressSourceId });
+  }
+}
+
+/** R of CL-COL-04, the later of the last successful read and the last reactivation; null before a first successful read. */
+async function referenceInstant(
+  tx: Transaction,
+  pressSourceId: number,
+  period: Period | undefined,
+): Promise<EpochMs | null> {
+  const [source] = await tx
+    .select({ lastReadAt: pressSources.lastSuccessfulReadAt })
+    .from(pressSources)
+    .where(eq(pressSources.id, pressSourceId));
+  const lastReadAt = source?.lastReadAt ?? null;
+  if (lastReadAt === null) {
+    return null;
+  }
+  const reactivatedAt = period?.reactivatedAt.getTime() ?? lastReadAt.getTime();
+  return toEpochMs(Math.max(lastReadAt.getTime(), reactivatedAt));
+}
+
+/**
+ * R when catch-up applies to a read of the run `run`: the time from R to the run's start
+ * exceeds the maximum age in force then (COL-45, CL-COL-04); null otherwise.
+ */
+const catchUpReference = (referenceAt: EpochMs | null, run: SourceRun): EpochMs | null =>
+  referenceAt !== null && run.startedAt - referenceAt > run.maxAgeMs ? referenceAt : null;
+
+/** Writes a successful read and all it brings, in one transaction, in the order of `collectSource`. */
+async function recordSuccess(
+  db: Database,
+  { source, run, readAt }: ReadContext,
+  { feed, movedTo, attempts }: Readonly<{ feed: Feed; movedTo: string | null; attempts: number }>,
+): Promise<SourceOutcome> {
+  return db.transaction(async (tx) => {
+    const period = await lastPeriod(tx, source.id);
+    const referenceAt = await referenceInstant(tx, source.id, period);
+    const caughtUpFrom = catchUpReference(referenceAt, run);
+    const counters = await recordItems(tx, feed.items, {
+      source,
+      taskRunId: run.runId,
+      collectedAt: readAt,
+      params: run.params,
+      admittedAgeMs: run.maxAgeMs + (caughtUpFrom === null ? 0 : run.startedAt - caughtUpFrom),
+    });
+    const gapTest = await testGap(tx, {
+      pressSourceId: source.id,
+      items: feed.items,
+      outletZone: source.outletTimeZone,
+      referenceAt,
+      taskRunId: run.runId,
+      readAt,
+    });
+    const passOf = { pressSourceId: source.id, passId: run.passId };
+    const hasNewArticle = counters.newArticles > 0;
+    const health = await recordReadSuccess(tx, { ...passOf, hasNewArticle, gapTest });
+    if (gapTest === 'gap_recorded' && (await isFeedTooShort(tx, passOf))) {
+      await raiseFeedTooShort(tx, passOf);
+    }
+    const { interruptionStartedAt } = health;
+    await tx.insert(collectionSourceReads).values({
+      taskRunId: run.runId,
+      pressSourceId: source.id,
+      readAt: new Date(readAt),
+      feedUrlRead: source.feedUrl,
+      outcome: 'success',
+      readAttempts: attempts,
+      ...counters,
+      catchUpReferenceAt: caughtUpFrom === null ? null : new Date(caughtUpFrom),
+      permanentRedirectUrl: movedTo,
+      ...uncollectedPeriod(period),
+      interruptionStartedAt:
+        interruptionStartedAt === null ? null : new Date(interruptionStartedAt),
+    });
+    if (movedTo !== null) {
+      await propose(tx, source.id, movedTo);
+    }
+    return { pressSourceId: source.id, outcome: 'success' };
+  });
+}
+
+/** Writes a failed read and its journal entry, in one transaction (COL-41, TRV-41, CL-TRV-31). */
+async function recordFailure(
+  db: Database,
+  { source, run, readAt }: ReadContext,
+  {
+    error,
+    attempts,
+  }: Readonly<{ error: Readonly<{ kind: PressFeedsErrorKind }>; attempts: number }>,
+): Promise<SourceOutcome> {
+  return db.transaction(async (tx) => {
+    const period = await lastPeriod(tx, source.id);
+    await tx.insert(collectionSourceReads).values({
+      taskRunId: run.runId,
+      pressSourceId: source.id,
+      readAt: new Date(readAt),
+      feedUrlRead: source.feedUrl,
+      outcome: 'failure',
+      failureReason: failureReasonOf(error.kind),
+      readAttempts: attempts,
+      ...uncollectedPeriod(period),
+    });
+    await record(tx, {
+      messageKey: 'service_call_failed',
+      params: { service: 'news_feeds' },
+      technicalDetails: { service: 'news_feeds', errorCode: error.kind },
+    });
+    return { pressSourceId: source.id, outcome: 'failure', readAt };
+  });
+}
+
+/**
+ * Reads and records the source `source` in the run `run` (COL-13, COL-15, CL-COL-09): first
+ * up to `collection.readAttempts` reads of its stored address, never a proposed one, outside
+ * any transaction; then one transaction. For a success, in this order: R, the later of the
+ * source's last successful read and its last reactivation, none before its first successful
+ * read; catch-up when the time from R to the run's start exceeds the maximum age in force
+ * then, the admitted age becoming that age plus that time (COL-45, CL-COL-04); the items
+ * (`recordItems`); the gap test from R (`testGap`); the source's health (`recordReadSuccess`);
+ * "Add a collection time" when the gap shows a feed too short (`isFeedTooShort`); the read's
+ * row, with its counters, its reads, R when catch-up applied, the permanent redirect, the
+ * uncollected period of the first read after a reactivation, and the interruption it ends
+ * (COL-48); then the proposal of the redirect's address (CL-COL-19). For a failure: the
+ * read's row, with its reason, its reads and the uncollected period, and one
+ * `service_call_failed` entry with the kind of the last error; the incidents wait for the
+ * run's end. Gives the source's outcome, for `health.finishRun`.
+ */
+export async function collectSource(
+  db: Database,
+  feeds: PressFeeds,
+  { source, run }: Readonly<{ source: RunSource; run: SourceRun }>,
+): Promise<SourceOutcome> {
+  const reads = await readFeed(db, feeds, {
+    url: source.feedUrl,
+    signal: run.signal,
+    attempts: run.params.get('collection.readAttempts'),
+  });
+  const context = { source, run, readAt: now() };
+  return reads.ok ? recordSuccess(db, context, reads) : recordFailure(db, context, reads);
+}
