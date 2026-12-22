@@ -59,7 +59,7 @@ describe('ModelInstructions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     render(await ModelInstructions());
 
     expect(screen.getByRole('term')).toHaveTextContent('Instructions version');
-    expect(screen.getByRole('definition')).toHaveTextContent(INSTRUCTIONS_VERSION);
+    expect(screen.getByRole('definition')).toHaveTextContent(/^1\.0$/u);
     expect(INSTRUCTIONS_VERSION).toBe('1.0');
   });
 
