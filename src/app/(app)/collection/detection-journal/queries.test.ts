@@ -184,6 +184,21 @@ describe('readDetectionJournal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(receivedOf(past)).toStrictEqual([]);
   });
 
+  it('[DET-56] gives the indicators of the period on every page, not on the first alone', async () => {
+    const db = await openDatabase();
+    await setOwnerParam(db, 'display.listPageSize', PAGE_SIZE);
+    for (let index = 1; index <= PAGE_SIZE + 1; index += 1) {
+      await runAt(db, DAY_START + index * MINUTE_MS, index);
+    }
+
+    const first = await readDetectionJournal(db, { from: DAY, to: DAY });
+    const second = await readDetectionJournal(db, { from: DAY, to: DAY, page: '2' });
+
+    expect(second.entries).toHaveLength(1);
+    expect(first.indicators).not.toBeNull();
+    expect(second.indicators).toStrictEqual(first.indicators);
+  });
+
   it('[IHM-18] stops before the last page on its last entry, and shows the first page for a page that is not one', async () => {
     const db = await openDatabase();
     await setOwnerParam(db, 'display.listPageSize', PAGE_SIZE);
