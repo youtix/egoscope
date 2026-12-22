@@ -214,6 +214,30 @@ describe('the change of a tracked case’s forecast versions', () => {
     },
   );
 
+  it('[CL-SEN-18] [SUI-09] keeps the versions of a started case whose one value version dated back was written before its creation', () => {
+    const probable = { id: 3, effectiveAt: toEpochMs(TIP_OFF - 2 * HOUR_MS), forecast: PROBABLE };
+    // The pair's latest version, and the trend's one version, which a replacement wrote nine
+    // days before the creation and dated back a day further.
+    const history = historyOf(
+      [{ values: PROBABLE_VALUES, at: probable.effectiveAt }],
+      [{ values: INCONCLUSIVE, at: CREATED - 10 * DAY_MS, recordedAt: CREATED - 9 * DAY_MS }],
+    );
+
+    expect(versionChange([...STORED, probable], history, AFTER)).toStrictEqual({
+      removed: [],
+      added: [],
+    });
+  });
+
+  it('[CL-SEN-18] derives again the versions of a started case from a replacement written at its creation itself', () => {
+    const replaced = { values: PROBABLE_VALUES, at: CREATED - DAY_MS, recordedAt: CREATED };
+
+    expect(versionChange(STORED, historyOf([replaced]), AFTER)).toStrictEqual({
+      removed: STORED,
+      added: [{ effectiveAt: CREATED, forecast: PROBABLE }],
+    });
+  });
+
   it('[SUI-09] [CL-SEN-18] keeps the versions of a started case whose earlier value versions the daily purge removed', () => {
     // The possible profile of the stored versions is purged, the probable one appended before
     // the start kept.

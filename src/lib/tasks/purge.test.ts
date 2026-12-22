@@ -192,8 +192,8 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .insert(databaseActivityMinutes)
       .values({ minuteAt: new Date(Date.UTC(2026, 9, 31, 23, 59)), instanceId: 'instance-a' });
     // A trend of the historical-only view with two versions and a tracked case, created between
-    // them, whose measured game started long before the purge: it no longer waits, so the
-    // older version goes and the newer stays.
+    // them, whose measured game started long before the purge and whose forecast is settled
+    // (none): it no longer needs them, so the older version goes and the newer stays.
     await insertEventType(db);
     const trend = await insertTrend(db, { eventTypeId: MEDIA_STORM, view: 'historical_only' });
     await insertValueVersion(db, {
@@ -216,7 +216,10 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         referenceInstantAt: new Date(AT - 1.5 * DAY),
       },
     });
-    await insertTrackedCase(db, { caseId: waiting.id });
+    await insertTrackedCase(db, {
+      caseId: waiting.id,
+      overrides: { forecastState: 'none', forecastSource: 'none', forecastFrozenAt: daysBefore(1) },
+    });
   }
 
   it("[TRV-48] [TRV-25] [CL-SEN-18] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {

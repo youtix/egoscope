@@ -9,6 +9,7 @@ import {
   profileValueVersions,
   trackedCases,
 } from '@/lib/db';
+import { purgeValueVersions } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCaseWithEvent,
@@ -201,23 +202,14 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       return [effectiveAt, forecast === null ? 'none' : Object.values(forecast).join(' ')];
     });
   };
-  /** The stored forecast of a tracked case. */
+  /**
+   * The stored row of a tracked case, its freeze instant in milliseconds: a test matches every
+   * column of the stored forecast against it.
+   */
   const freezeOf = async (trackedCaseId: number) => {
     const [row] = await db.select().from(trackedCases).where(eq(trackedCases.id, trackedCaseId));
-    const { forecastState, forecastSource, forecastLevel, forecastDirection } = required(row);
-    const { announcedMeanGap, forecastCaseCount, forecastProfileConfidence } = required(row);
-    const { forecastFrozenAt, awaitingLateForecast } = required(row);
-    return {
-      forecastState,
-      forecastSource,
-      forecastLevel,
-      forecastDirection,
-      announcedMeanGap,
-      forecastCaseCount,
-      forecastProfileConfidence,
-      forecastFrozenAt: forecastFrozenAt?.getTime() ?? null,
-      awaitingLateForecast,
-    };
+    const stored = required(row);
+    return { ...stored, forecastFrozenAt: stored.forecastFrozenAt?.getTime() ?? null };
   };
 
   beforeEach(async () => {
@@ -342,6 +334,25 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       });
     });
 
+    it('[CL-SEN-18] [SUI-09] keeps the versions of a started case through the daily purge, after a replacement it has taken', async () => {
+      await addValues('trend', POSSIBLE, CREATED - DAY_MS);
+      const { caseId, trackedCaseId } = await trackedCaseAt(CREATED);
+      await addValues('pair', INCONCLUSIVE, { at: CREATED, jobAt: CREATED + HOUR_MS });
+      await runAt(CREATED + 2 * HOUR_MS);
+      await addValues('trend', INCONCLUSIVE, TIP_OFF - HOUR_MS);
+      await runAt(TIP_OFF - 30 * MINUTE_MS);
+      await caseNow(caseId, PENDING);
+      const purgeAt = toEpochMs(TIP_OFF + 5 * HOUR_MS);
+      await expect(db.transaction(async (tx) => purgeValueVersions(tx, purgeAt))).resolves.toBe(0);
+
+      await expect(runAt(TIP_OFF + 6 * HOUR_MS)).resolves.toStrictEqual(NO_REFRESH);
+
+      await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([
+        [CREATED, TREND_POSSIBLE],
+        [TIP_OFF - HOUR_MS, 'none'],
+      ]);
+    });
+
     it('[SUI-09] reads the stored versions by instant, not in the order they were written', async () => {
       const { caseId, trackedCaseId } = await trackedCaseAt(CREATED, { withVersion: false });
       await insertForecastVersion(db, {
@@ -388,7 +399,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
       await runAt(TIP_OFF + 5 * HOUR_MS);
 
       await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([]);
-      await expect(freezeOf(trackedCaseId)).resolves.toStrictEqual({
+      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject({
         forecastState: 'none',
         forecastSource: 'none',
         forecastLevel: null,
@@ -432,7 +443,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
           frozen: 1,
         });
 
-        await expect(freezeOf(trackedCaseId)).resolves.toStrictEqual(FROZEN_POSSIBLE);
+        await expect(freezeOf(trackedCaseId)).resolves.toMatchObject(FROZEN_POSSIBLE);
         await expect(versionsOf(trackedCaseId)).resolves.toStrictEqual([
           [CREATED, 'none'],
           [TIP_OFF - HOUR_MS, PROFILE_POSSIBLE],
@@ -471,7 +482,7 @@ describe('the forecasts of tracked cases', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
       await expect(runAt(TIP_OFF + 2 * DAY_MS)).resolves.toStrictEqual(NO_REFRESH);
 
-      await expect(freezeOf(trackedCaseId)).resolves.toStrictEqual(FROZEN_POSSIBLE);
+      await expect(freezeOf(trackedCaseId)).resolves.toMatchObject(FROZEN_POSSIBLE);
       await expect(versionsOf(trackedCaseId)).resolves.toHaveLength(2);
     });
 

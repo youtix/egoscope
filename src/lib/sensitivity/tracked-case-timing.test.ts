@@ -10,11 +10,12 @@ import {
   insertEventType,
   insertLeagueSeason,
   insertPlayer,
+  insertTrackedCase,
   MEDIA_STORM,
 } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { isWaiting, trackedCaseTimings } from './tracked-case-timing';
+import { holdingTimings, isWaiting, trackedCaseTimings } from './tracked-case-timing';
 
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
@@ -26,6 +27,22 @@ const CREATED = toEpochMs(Date.UTC(2024, 9, 1));
 
 /** The creation of the `index`th case, a minute after the one before. */
 const createdAt = (index: number): EpochMs => toEpochMs(CREATED + index * MINUTE_MS);
+// A forecast frozen at the start of his game, and one settled without forecast (SUI-09, SUI-10).
+const FROZEN = {
+  forecastState: 'frozen',
+  forecastSource: 'player_profile',
+  forecastLevel: 'possible',
+  forecastDirection: 'increase',
+  announcedMeanGap: 0.85,
+  forecastCaseCount: 6,
+  forecastProfileConfidence: 'medium',
+  forecastFrozenAt: new Date(createdAt(60)),
+} as const;
+const NONE = {
+  forecastState: 'none',
+  forecastSource: 'none',
+  forecastFrozenAt: new Date(createdAt(60)),
+} as const;
 
 /** A tracked case of the player waiting for its game, created at `createdAt(index)`. */
 function waiting(playerId: string, index: number, overrides: Partial<typeof cases.$inferInsert>) {
@@ -70,19 +87,22 @@ async function world() {
   await insertBoxScores(db, { playerId: first.id, source: 'p01', season: SEASON });
   const [opening, next] = await playedBy(db, first.id);
   const referenceInstantAt = new Date((opening?.tipOff.getTime() ?? 0) - MINUTE_MS);
-  await db.insert(cases).values([
-    waiting(first.id, 0, { measuredGameId: next?.id ?? 0 }),
-    waiting(first.id, 1, { referenceInstantOrigin: 'known_instant', referenceInstantAt }),
-    waiting(first.id, 2, {}),
-    waiting(second.id, 3, {
-      eventTypeId: BIRTHDAY,
-      referenceInstantOrigin: 'known_instant',
-      referenceInstantAt,
-    }),
-    waiting(first.id, 4, { origin: 'historical' }),
-    waiting(first.id, 5, { status: 'not_measurable', statusReason: 'no_game_within_window' }),
-  ]);
-  return { db, first, second, opening, next };
+  const caseIds = await db
+    .insert(cases)
+    .values([
+      waiting(first.id, 0, { measuredGameId: next?.id ?? 0 }),
+      waiting(first.id, 1, { referenceInstantOrigin: 'known_instant', referenceInstantAt }),
+      waiting(first.id, 2, {}),
+      waiting(second.id, 3, {
+        eventTypeId: BIRTHDAY,
+        referenceInstantOrigin: 'known_instant',
+        referenceInstantAt,
+      }),
+      waiting(first.id, 4, { origin: 'historical' }),
+      waiting(first.id, 5, { status: 'not_measurable', statusReason: 'no_game_within_window' }),
+    ])
+    .returning({ id: cases.id });
+  return { db, first, second, opening, next, caseIds: caseIds.map(({ id }) => id) };
 }
 
 const byCreation = <T extends Readonly<{ createdAt: EpochMs }>>(timings: readonly T[]) =>
@@ -92,7 +112,10 @@ describe('the timings of the waiting tracked cases', { timeout: DATABASE_TEST_TI
   it('[CL-SEN-18] [CL-SUI-03] gives each waiting tracked case with the start of its measured game, else of its expected game, else none', async () => {
     const { db, first, second, opening, next } = await world();
 
-    const timings = await trackedCaseTimings(db, { every: true });
+    const timings = [
+      ...(await trackedCaseTimings(db, { playerId: first.id })),
+      ...(await trackedCaseTimings(db, { playerId: second.id })),
+    ];
 
     expect(byCreation(timings)).toStrictEqual([
       {
@@ -124,6 +147,43 @@ describe('the timings of the waiting tracked cases', { timeout: DATABASE_TEST_TI
       createdAt(2),
     ]);
     expect(ofBirthday.map(({ playerId }) => playerId)).toStrictEqual([second.id]);
+  });
+
+  it('[CL-SEN-18] [SUI-09] gives the purge the waiting tracked cases and those of any status whose forecast is not settled, and the replacement the waiting ones alone', async () => {
+    const { db, first, opening, next, caseIds } = await world();
+    const measured = caseIds.at(0) ?? 0;
+    const notMeasurable = caseIds.at(5) ?? 0;
+    await insertTrackedCase(db, { caseId: measured, overrides: FROZEN });
+    await insertTrackedCase(db, { caseId: notMeasurable });
+    const [settled] = await db
+      .insert(cases)
+      .values(
+        waiting(first.id, 6, { status: 'not_measurable', statusReason: 'season_not_covered' }),
+      )
+      .returning({ id: cases.id });
+    await insertTrackedCase(db, { caseId: settled?.id ?? 0, overrides: NONE });
+
+    const timings = await holdingTimings(db);
+
+    expect(
+      byCreation(timings).map(({ createdAt: at, gameStartAt, isForecastSettled }) => [
+        at,
+        gameStartAt,
+        isForecastSettled,
+      ]),
+    ).toStrictEqual([
+      [createdAt(0), next?.tipOff.getTime(), true],
+      [createdAt(1), opening?.tipOff.getTime(), false],
+      [createdAt(2), null, false],
+      [createdAt(3), null, false],
+      [createdAt(5), null, false],
+    ]);
+    const replaced = await trackedCaseTimings(db, { playerId: first.id });
+    expect(byCreation(replaced).map((timing) => timing.createdAt)).toStrictEqual([
+      createdAt(0),
+      createdAt(1),
+      createdAt(2),
+    ]);
   });
 
   it('[CL-SEN-18] [CL-SUI-03] counts a case as waiting until its game starts, and for ever while none is known', () => {

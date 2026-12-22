@@ -1,6 +1,7 @@
 // The daily purge of the value versions of the historical-only view (sensitivity-and-profiles.md
-// section 1.5, CL-SEN-18, CL-SUI-03): a pair's or a type's versions are kept only while a
-// waiting tracked case may still read them. The purge task calls it (module map, section 4).
+// section 1.5 as the coordinator ruling of 22 December reads it, CL-SEN-18, CL-SUI-03, SUI-09):
+// a pair's or a type's versions are kept only while a tracked case may still read them, until
+// its forecast is settled. The purge task calls it (module map, section 4).
 import 'server-only';
 
 import { asc, eq, inArray } from 'drizzle-orm';
@@ -8,9 +9,10 @@ import { asc, eq, inArray } from 'drizzle-orm';
 import { generalTrends, profileValueVersions, sensitivityProfiles } from '@/lib/db';
 import { toEpochMs } from '@/lib/time';
 
-import { isWaiting, trackedCaseTimings } from './tracked-case-timing';
+import { holdingTimings, isWaiting } from './tracked-case-timing';
 
 import type { TrackedCaseTiming } from './profile-rows';
+import type { HoldingTiming } from './tracked-case-timing';
 import type { Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
@@ -66,15 +68,25 @@ async function versionsOf(tx: Transaction): Promise<readonly StoredVersion[]> {
 }
 
 /**
- * The creation of the earliest waiting tracked case of the version's pair, or of its type
- * for a trend's, null when none waits.
+ * Whether a tracked case still needs at `at` the versions of its pair and of its type
+ * (CL-SEN-18, SUI-09; coordinator ruling of 22 December): while its game, measured or expected,
+ * has not started or is not known, and, after that start, until its forecast is settled, frozen,
+ * late or none, so that the forecast refresh still derives its versions from a whole history.
  */
-function earliestWaiting(
+function doesNeedVersions(timing: HoldingTiming, at: EpochMs): boolean {
+  return isWaiting(timing, at) || !timing.isForecastSettled;
+}
+
+/**
+ * The creation of the earliest tracked case of the version's pair, or of its type for a
+ * trend's, that still needs its versions, null when none does.
+ */
+function earliestHolding(
   version: StoredVersion,
-  waiting: readonly TrackedCaseTiming[],
+  holding: readonly TrackedCaseTiming[],
 ): EpochMs | null {
   let earliest: EpochMs | null = null;
-  for (const { eventTypeId, playerId, createdAt } of waiting) {
+  for (const { eventTypeId, playerId, createdAt } of holding) {
     const isOfScope =
       eventTypeId === version.eventTypeId &&
       (version.playerId === null || playerId === version.playerId);
@@ -87,15 +99,16 @@ function earliestWaiting(
 
 /**
  * The versions of one owner, in order, that the purge deletes: those before the last one in
- * force at the creation of its earliest waiting tracked case, effective at or before it, or,
- * when none waits, before its latest; none when no version was in force at that creation.
+ * force at the creation of its earliest tracked case that still needs them, effective at or
+ * before it, or, when none does, before its latest; none when no version was in force at that
+ * creation.
  */
 function deletable(
   versions: readonly StoredVersion[],
-  waiting: readonly TrackedCaseTiming[],
+  holding: readonly TrackedCaseTiming[],
 ): readonly number[] {
   const kept = versions.findLastIndex((version) => {
-    const cutoff = earliestWaiting(version, waiting);
+    const cutoff = earliestHolding(version, holding);
     return cutoff === null || version.effectiveAt <= cutoff;
   });
   return versions.slice(0, Math.max(kept, 0)).map(({ id }) => id);
@@ -104,17 +117,18 @@ function deletable(
 /**
  * Deletes, in the purge's transaction `tx`, the value versions of the historical-only
  * profiles and trends that no tracked case still needs at `at` (sensitivity-and-profiles.md
- * section 1.5, CL-SEN-18, CL-SUI-03; module map, section 4): for each pair, and each type's
- * trend, every version older than the last one in force at the creation of its earliest
- * tracked case still waiting for its measured game, which has not started at `at` or is
- * not known, and every version but the latest when no such case waits. Gives the number
- * of versions deleted, for the purge's journal entry.
+ * section 1.5 as the coordinator ruling of 22 December reads it, CL-SEN-18, CL-SUI-03,
+ * SUI-09; module map, section 4): for each pair, and each type's trend, every version older
+ * than the last one in force at the creation of its earliest tracked case that still needs
+ * them, its game not started at `at` or not known, or its forecast not settled yet, and every
+ * version but the latest when no such case exists. Gives the number of versions deleted, for
+ * the purge's journal entry.
  */
 export async function purgeValueVersions(tx: Transaction, at: EpochMs): Promise<number> {
-  const tracked = await trackedCaseTimings(tx, { every: true });
-  const waiting = tracked.filter((timing) => isWaiting(timing, at));
+  const tracked = await holdingTimings(tx);
+  const holding = tracked.filter((timing) => doesNeedVersions(timing, at));
   const byOwner = Map.groupBy(await versionsOf(tx), ({ owner }) => owner);
-  const ids = [...byOwner.values()].flatMap((versions) => deletable(versions, waiting));
+  const ids = [...byOwner.values()].flatMap((versions) => deletable(versions, holding));
   const deleted = await tx
     .delete(profileValueVersions)
     .where(inArray(profileValueVersions.id, ids))

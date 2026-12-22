@@ -176,7 +176,7 @@ export async function verdictHistory(
  * The instant of the job that wrote a value version: its effective instant for a version
  * appended, later for the one version of a replacement dated back (CL-SEN-18).
  */
-type Recorded = Readonly<{ recordedAt: EpochMs }>;
+export type Recorded = Readonly<{ recordedAt: EpochMs }>;
 
 /**
  * The values of a historical-only profile or trend from an instant on (SUI-08, SUI-09,

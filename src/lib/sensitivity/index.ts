@@ -85,6 +85,7 @@ export type {
   ProfileLine,
   ProfileListing,
   ProfileValueVersion,
+  Recorded,
   VerdictAndConfidence,
   VerdictChangeEntry,
 } from './list-queries';
