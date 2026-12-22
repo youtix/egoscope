@@ -35,7 +35,7 @@ export const NEWS_COLLECTED_AT: EpochMs = toEpochMs(
 
 /**
  * Sets a state of the whole installation, loaded only by journeys that run on a server of
- * their own (TRV-27, TRV-32, TRV-46, CA-TRV-27): a news collection that has not succeeded
+ * their own (TRV-32, TRV-46, CA-TRV-27): a news collection that has not succeeded
  * for three days because the host was down. One scheduled run of `news-collection`, due and
  * started three minutes before `NEWS_COLLECTED_AT` and finished then, which succeeded; no
  * run follows it, a stopped host starting none, so that the clock set three days after
