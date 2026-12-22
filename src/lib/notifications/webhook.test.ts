@@ -292,6 +292,34 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await links()).toStrictEqual([link]);
     });
 
+    it.each([
+      ['a polling row', 'polling'],
+      ['no row', null],
+    ] as const)(
+      '[TRV-47] leaves %s as it was when the deletion fails after a refusal, a counted delivery error or a missing variable',
+      async (_start, mode) => {
+        const link = mode === null ? null : await linkWithMode(mode);
+        const kept = link === null ? [] : [link];
+        fake.refuseWebhooks(REFUSAL);
+        fake.failNext('deleteWebhook', [{ kind: 'unreachable' }]);
+        const afterRefusal = { answer: await register(), links: await links() };
+        fake.refuseWebhooks(null);
+        await failDeliveryTo(ADDRESS, SECRET);
+        fake.failNext('deleteWebhook', [{ kind: 'unauthorized' }]);
+        const afterDeliveryError = { answer: await register(), links: await links() };
+        loaded = await load({ secret: '' });
+        fake.failNext('deleteWebhook', [{ kind: 'bot_deactivated' }]);
+        const afterMissingSecret = { answer: await register(), links: await links() };
+
+        expect([afterRefusal, afterDeliveryError, afterMissingSecret]).toStrictEqual([
+          { answer: failed('unreachable'), links: kept },
+          { answer: failed('unauthorized'), links: kept },
+          { answer: failed('bot_deactivated'), links: kept },
+        ]);
+        expect(await held()).toMatchObject({ url: ADDRESS, pendingUpdates: 1 });
+      },
+    );
+
     it('[TRV-04] asks within the quota of Telegram and changes nothing while it is held back', async () => {
       const link = await linkWithMode('webhook');
       fake.refuseWebhooks(REFUSAL);
@@ -308,6 +336,33 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ]);
       expect(await links()).toStrictEqual([link]);
     });
+
+    it.each([
+      ['setWebhook', undefined],
+      ['deleteWebhook', REFUSAL],
+    ] as const)(
+      '[TRV-04] asks %s within the quota of Telegram, which then holds back the next registration',
+      async (step, refusal) => {
+        const link = await linkWithMode('polling');
+        fake.refuseWebhooks(refusal ?? null);
+        fake.failNext(step, [{ kind: 'rate_limited', retryAfterMs: RETRY_AFTER_MS }]);
+        const limited = await register();
+        const deferred = await register();
+
+        expect([limited, deferred]).toStrictEqual([
+          {
+            ok: false,
+            error: {
+              kind: 'failed',
+              error: { kind: 'rate_limited', retryAfterMs: RETRY_AFTER_MS },
+            },
+          },
+          { ok: false, error: { kind: 'deferred', availableAt: NOW + RETRY_AFTER_MS } },
+        ]);
+        expect(await held()).toMatchObject({ url: null });
+        expect(await links()).toStrictEqual([link]);
+      },
+    );
 
     it('writes no journal entry for a call that fails, the installation check answering the owner itself', async () => {
       fake.failNext('getWebhookInfo', [{ kind: 'unreachable' }, { kind: 'unreachable' }]);
