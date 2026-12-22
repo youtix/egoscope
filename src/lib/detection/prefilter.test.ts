@@ -326,19 +326,29 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[DET-02] [DET-07] searches a player that the owner adds while a run is under way in the articles it has yet to prefilter', async () => {
-    const cited = await article('Ilias Brenner scores 30');
-    // The owner adds the player of p05, then re-prefilters, once the run read its articles.
+    const earlier = await article('Ansel Varga scores', {
+      retainedPublishedAt: ago(2 * HOUR_MS),
+      firstCollectedAt: ago(2 * HOUR_MS),
+    });
+    const later = await article('Ilias Brenner scores 30');
+    // The owner adds the player of p05, then re-prefilters, once the run prefiltered the
+    // earlier article and before it prefilters the later one: the re-prefilter skips the
+    // later article, still to analyze, so only the run can search him there.
     const addBrenner = async () => {
       await insertPlayer(db, { source: 'p05' });
       return forPlayer(PAUSED);
     };
-    let added: Promise<unknown> | undefined;
+    let transactions = 0;
+    let added: Promise<unknown> = Promise.resolve();
     const addedDuringRun = new Proxy(db, {
       get(target, property) {
         const member: unknown = Reflect.get(target, property, target);
         return property === 'transaction' && typeof member === 'function'
           ? async (...args: readonly unknown[]) => {
-              added ??= addBrenner();
+              transactions += 1;
+              if (transactions === 2) {
+                added = addBrenner();
+              }
               await added;
               return Reflect.apply(member, target, args) as unknown;
             }
@@ -348,10 +358,11 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(prefilterNew(addedDuringRun)).resolves.toStrictEqual({
       ok: true,
-      value: { articlesReceived: 1, articlesNotPrefilteredIn: 0 },
+      value: { articlesReceived: 2, articlesNotPrefilteredIn: 0 },
     });
-    expect([await added, await partsOf(cited)]).toStrictEqual([
+    expect([await added, await partsOf(earlier), await partsOf(later)]).toStrictEqual([
       QUEUED_NONE,
+      [firstClassification(VARGA)],
       [firstClassification(PAUSED)],
     ]);
   });
