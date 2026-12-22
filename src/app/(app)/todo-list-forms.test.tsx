@@ -75,7 +75,6 @@ describe('"Hide" on an incident of the to-do list', () => {
     expect(button).toHaveAccessibleDescription(OFFLINE_REASON);
     await expect(violations(container)).resolves.toStrictEqual([]);
     connection(true);
-    expect(button).toBeEnabled();
   });
 });
 

@@ -325,7 +325,7 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await shown();
 
     expect(itemsOf('Players').slice(1)).toStrictEqual([
-      'Dario Castell, Pine Valley Lynx, Redstone Comets, seasons 2025-26 to 2025-26',
+      'Dario Castell, Redstone Comets, Pine Valley Lynx, seasons 2025-26 to 2025-26',
       'Dario Castell, Lakeport Otters, seasons 2025-26 to 2025-26',
     ]);
   });

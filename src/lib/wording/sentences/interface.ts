@@ -304,6 +304,7 @@ export const interfaceSentences = {
   notNow: 'Not now',
   incidentNotHiddenTitle: 'The incident was not hidden',
   incidentNotHidden: 'The app cannot hide this incident right now: try again in a few minutes.',
+  suggestionNotDeclinedTitle: 'Your answer was not recorded',
   suggestionNotDeclined: 'The app cannot record your answer right now: try again in a few minutes.',
   suggestionNoLongerApplies:
     'This player was paused or withdrawn meanwhile, so the suggestion no longer applies: reload Home to see what is left to do.',

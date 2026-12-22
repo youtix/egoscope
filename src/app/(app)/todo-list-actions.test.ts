@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { refresh } from 'next/cache';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -55,6 +55,8 @@ const PLAYER_GONE = 'This player no longer exists: reload Home to see what is le
 const CHANGED_ELSEWHERE =
   'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.';
 const IDLE = { status: 'idle' } as const;
+// The message keys of what the two actions journal.
+const ACTION_KEYS = ['incident_hidden', 'pause_suggestion_declined'];
 const failed = (message: string) => ({ status: 'failed', message, fieldErrors: {} });
 
 /** A database of the test's own, which the actions reach through `getDb()`, an open session and the clock at `AT`. */
@@ -88,11 +90,15 @@ function incidentsOf(list: TodoList) {
   };
 }
 
-/** The message keys of the journal, oldest first. */
+/**
+ * The entries that the actions of the to-do list journaled, by message key, oldest first; the
+ * setup's own entries, such as the change of a parameter, left out.
+ */
 async function journalKeys(db: Database): Promise<readonly string[]> {
   const rows = await db
     .select({ key: journalEntries.messageKey })
     .from(journalEntries)
+    .where(inArray(journalEntries.messageKey, ACTION_KEYS))
     .orderBy(asc(journalEntries.id));
   return rows.map((row) => row.key);
 }
