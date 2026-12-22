@@ -281,21 +281,27 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[CL-DET-01] gives the refusal of an article’s state as a value, the articles before it staying prefiltered', async () => {
+  it('[CL-DET-01] gives the refusal of an article’s state as a value and stops there, the articles before it staying prefiltered and those after it to analyze', async () => {
     const first = await article('Ansel Varga scores', {
+      retainedPublishedAt: ago(3 * HOUR_MS),
+      firstCollectedAt: ago(3 * HOUR_MS),
+    });
+    // A part left classified with neither a reason nor a fact: a state with no reason to show.
+    const broken = await article('Nothing to report', {
       retainedPublishedAt: ago(2 * HOUR_MS),
       firstCollectedAt: ago(2 * HOUR_MS),
     });
-    // A part left classified with neither a reason nor a fact: a state with no reason to show.
-    const broken = await article('Nothing to report');
     await insertArticlePart(db, { articleId: broken, playerId: CASTELL, overrides: CLASSIFIED });
+    const after = await article('Ansel Varga scores again');
 
     await expect(prefilterNew(db)).resolves.toStrictEqual({ ok: false, error: 'reason_missing' });
-    const brokenState = await stateOf(broken);
-    expect([await partsOf(first), brokenState?.status]).toStrictEqual([
-      [firstClassification(VARGA)],
-      'to_analyze',
-    ]);
+    const [brokenState, afterState] = [await stateOf(broken), await stateOf(after)];
+    expect([
+      await partsOf(first),
+      brokenState?.status,
+      await partsOf(after),
+      afterState?.status,
+    ]).toStrictEqual([[firstClassification(VARGA)], 'to_analyze', [], 'to_analyze']);
   });
 
   it('[DET-02] [CA-DET-04] [JOU-18] [CA-JOU-11] never recognizes a paused or withdrawn player, at the prefilter or at a re-prefilter', async () => {
