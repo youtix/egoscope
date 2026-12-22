@@ -24,6 +24,7 @@ import {
   insertPlayer,
   insertRequest,
   MEDIA_STORM,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
@@ -65,6 +66,8 @@ const AWAY_TEAM = '1';
 const LAST_AWAITED_DAY = toEpochMs(Date.UTC(2025, 10, 29, 12));
 // 1 July 2026 at noon UTC, after the season 2025-26, which is not stored yet.
 const AFTER_SEASON = toEpochMs(Date.UTC(2026, 6, 1, 12));
+// The most games a baseline of the invented league holds, a team playing ten games a season.
+const LEAGUE_BASELINE_GAMES = 9;
 // The day of the event saved to verify, in the season whose schedule is not stored.
 const EVENT_DAY = '2025-11-04';
 // More reads than any test asks for: a run that reads again and again fails instead of spinning.
@@ -361,8 +364,20 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       refetch: true,
       outcome: SUCCEEDED,
       cases: [{ status: 'measured', statusReason: null, measuredGameId: gameId }],
-      jobs: [{ ...JOB, cause: 'new_cases', playerIds: [playerId], gameIds: [gameId] }],
-      requests: [],
+      // His line replaces the placeholder: a correction, then a new case, in that order.
+      jobs: [
+        { ...JOB, cause: 'stats_correction', playerIds: [playerId], gameIds: [gameId] },
+        { ...JOB, cause: 'new_cases', playerIds: [playerId], gameIds: [gameId] },
+      ],
+      requests: [
+        {
+          kind: 'full',
+          playerId,
+          eventTypeId: null,
+          cause: 'team_history_changed',
+          followsOwnerChange: false,
+        },
+      ],
       unavailable: [],
     });
   });
@@ -373,7 +388,7 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       holder.source = null;
     });
     const { db, playerId } = await base(AFTER_SEASON, 'p05');
-    await insertLeagueSeason(db, '2024-25');
+    await setOwnerParam(db, 'games.minBaselineGames', LEAGUE_BASELINE_GAMES);
     await stormOn(db, { playerId, day: EVENT_DAY, precedence: 'to_verify' });
     await expect(caseOf(db)).resolves.toStrictEqual([
       { status: 'awaiting_game', statusReason: 'precedence_to_verify', measuredGameId: null },
