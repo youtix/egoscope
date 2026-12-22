@@ -74,9 +74,26 @@ bun x playwright install chromium   # once, before `bun run e2e`: the browser it
 request's own CI already runs the whole suite on every push, so a remote run of the same commit
 adds nothing once the pull request is open.
 
-`lint` and `lint:fix` run ESLint on the whole project through `lint:eslint`, with a Node heap of 8
-GiB, because the type-aware rules hold the TypeScript program of the whole project in one process,
-which outgrew the 4 GiB or so that Node gives a process by itself (`scripts/lint-heap.ts`).
+`lint` and `lint:fix` lint the whole project in parts, one ESLint process after another
+(`scripts/lint-parts.ts`): the modules of `src/lib` in four ranges of the first letter of their
+name, then the rest of the project without them. An ESLint process holds the types of the files it
+lints and of what they import, so the peak of the lint is that of its largest part, which grows
+with that part rather than with the whole project: 4.3 to 4.5 GiB of resident memory on GitHub
+runners on 19 December 2026, against 5.7 to 6.3 GiB for one process over the whole project, for
+about a fifth more time. Each part runs through `lint:eslint`, which gives ESLint a Node heap of 8
+GiB, a ceiling above the 4 GiB or so that Node gives a process by itself (`scripts/lint-heap.ts`),
+and prints the part's peak on a line that starts with `Lint peak memory:`, in the log of CI's
+`lint` job as on a development machine, with a GitHub warning annotation past three quarters of
+the heap. `lint:eslint` is called only through the whole-project lint scripts, which hold the
+lock: a hand run of `bun run lint:eslint .` lints the whole project outside it, so run
+`bun run lint`.
+
+The other whole-project commands of CI, measured on a GitHub runner (4 cores, 15.6 GiB) on 18 and
+19 December 2026, by the peak resident memory of their largest process: the type check 2.5 GiB,
+the production build 2.4 GiB, knip 0.4 GiB and a shard of the unit tests 1.4 GiB, each at least
+1.5 GiB under the 4 GiB or so of a Node heap. Memory in use on the whole runner peaked at 3.6 GiB
+for the type check and the build, and at 4.0 GiB for a test shard, whose workers run at once,
+leaving more than 11 GiB of its 15.6 GiB.
 
 `check:changed` runs Prettier, ESLint, markdownlint and the structure check on the files that
 differ from `origin/main` (committed, staged, unstaged or untracked; deletions and renames count),
