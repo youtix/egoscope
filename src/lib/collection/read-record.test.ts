@@ -18,6 +18,7 @@ import {
   insertCollectionRun,
   insertDeactivation,
   insertPressSource,
+  insertSourceRead,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import fixtures from '@data/fixtures/collection/run-feeds.json';
@@ -212,10 +213,44 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(read).toMatchObject({
       outcome: 'success',
       failureReason: null,
+      readAt: new Date(AT),
       readAttempts: 2,
       newArticles: 1,
+      permanentRedirectUrl: null,
+      interruptionStartedAt: null,
     });
     expect(await entries('service_call_failed')).toStrictEqual([]);
+    const [health] = await db.select().from(pressSources);
+    expect(health).toMatchObject({
+      lastSuccessfulReadAt: new Date(AT),
+      lastNewArticleAt: new Date(AT),
+    });
+  });
+
+  it('[CL-COL-19] keeps the proposal of a source whose address no longer redirects, and dates no new article when none came', async () => {
+    const source = await sourceOf({ items: [] });
+    await db
+      .update(pressSources)
+      .set({ proposedFeedUrl: MOVED })
+      .where(eq(pressSources.id, source.id));
+    const read = await readOf(source);
+    expect(read).toMatchObject({ outcome: 'success', permanentRedirectUrl: null, newArticles: 0 });
+    expect(await movesSoFar()).toStrictEqual({
+      sources: [{ url: FEED, proposed: MOVED, version: source.rowVersion }],
+      moved: [],
+    });
+    const [health] = await db.select().from(pressSources);
+    expect(health).toMatchObject({ lastSuccessfulReadAt: new Date(AT), lastNewArticleAt: null });
+  });
+
+  it('[CL-COL-04] takes R from the last successful read when it is later than the last reactivation', async () => {
+    const source = await sourceOf({ items: [publishedAgo(4 * DAY_MS)] }, DAY_MS);
+    await insertDeactivation(db, {
+      pressSourceId: source.id,
+      overrides: { deactivatedAt: ago(20 * DAY_MS), reactivatedAt: ago(15 * DAY_MS) },
+    });
+    const read = await readOf(source);
+    expect(read).toMatchObject({ catchUpReferenceAt: null, tooOld: 1, newArticles: 0 });
   });
 
   it('[COL-45] [COL-46] [COL-47] [CA-COL-20] [CL-COL-07] after six days without collection, stores four days of items, records the gap from R and marks the run with catch-up', async () => {
@@ -285,6 +320,14 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       pressSourceId: source.id,
       overrides: period(8 * DAY_MS, HOUR_MS),
     });
+    // Another source's later period and its read since the reactivation change nothing here.
+    const other = await insertPressSource(db);
+    await insertDeactivation(db, {
+      pressSourceId: other.id,
+      overrides: period(2 * DAY_MS, 0.5 * HOUR_MS),
+    });
+    const otherRun = await insertCollectionRun(db);
+    await insertSourceRead(db, { taskRunId: otherRun.id, pressSourceId: other.id });
     const { read } = await collect(source);
     expect(read).toMatchObject({
       newArticles: 1,
@@ -315,6 +358,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     const failed = await collect(source);
     expect(failed.read).toMatchObject({
       outcome: 'failure',
+      failureReason: 'unreachable',
       uncollectedPeriodStartAt: ago(DAY_MS),
       uncollectedPeriodEndAt: ago(0),
     });

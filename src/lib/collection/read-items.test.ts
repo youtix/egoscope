@@ -85,9 +85,9 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
     const { run, counters } = await record(await itemsOf(fixtures.feeds.mixed));
     expect(counters).toStrictEqual({
       ...NO_COUNT,
-      itemsRead: 6,
+      itemsRead: 7,
       newArticles: 3,
-      incomplete: 2,
+      incomplete: 3,
       unsupportedLanguage: 1,
       dateAnomalies: 1,
     });

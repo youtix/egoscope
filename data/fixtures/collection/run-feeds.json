@@ -20,6 +20,11 @@
           "published": "2026-11-20T17:00:00Z"
         },
         {
+          "link": "   ",
+          "title": "Bayside practice report",
+          "published": "2026-11-20T16:30:00Z"
+        },
+        {
           "link": "https://bayside.example.test/2026/11/20/gallery",
           "title": "<img src=\"https://bayside.example.test/gallery.png\">",
           "published": "2026-11-20T16:00:00Z"

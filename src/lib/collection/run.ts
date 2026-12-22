@@ -107,7 +107,7 @@ async function sourceRun(db: Database, chunk: CollectionChunk): Promise<SourceRu
 
 /** Where the run resumes: the sources its pass has read so far, by identifier. */
 const cursorOf = (outcomes: ReadonlyMap<number, SourceOutcome>): string =>
-  JSON.stringify({ readSourceIds: [...outcomes.keys()].toSorted((left, right) => left - right) });
+  JSON.stringify({ readSourceIds: [...outcomes.keys()] });
 
 /**
  * Runs one chunk of a collection run (module map §4 `news-collection`; COL-13, COL-15,

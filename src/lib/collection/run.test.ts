@@ -111,7 +111,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   async function startRun(passId = randomUUID(), startedAt: number = now(), parentRunId?: number) {
     const at = new Date(startedAt);
     return insertCollectionRun(db, {
-      overrides: { passId, startedAt: at, dueAt: at, parentRunId },
+      overrides: { passId, startedAt: at, dueAt: at, parentRunId: parentRunId ?? null },
     });
   }
 
@@ -164,7 +164,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const working = await source('bayside');
     const failing = await source('lakeshore');
     await source('ridgeway', { activationStatus: 'deactivated' });
-    await source('harbor', { activationStatus: 'withdrawn' });
+    await source('harbor', { activationStatus: 'withdrawn', withdrawnAt: new Date(AT) });
     // A read of an earlier pass does not count as a read of this one.
     const earlier = await startRun();
     await insertSourceRead(db, { taskRunId: earlier.id, pressSourceId: working.id });
@@ -250,14 +250,31 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[COL-24] [CL-COL-04] applies the maximum age in force at the run’s start, not a change made since', async () => {
-    await source('bayside', {}, { items: [story('bayside', AT - 4 * DAY_MS)] });
+    const items = [story('bayside', AT - 2 * DAY_MS), story('bayside', AT - 4 * DAY_MS)];
+    await source('bayside', {}, { items });
     const run = await startRun(randomUUID(), AT - HOUR_MS);
     const change = { key: 'collection.maxArticleAgeDays', value: 5, expectedVersion: 0 } as const;
     expect(await db.transaction(async (tx) => setParam(tx, change))).toMatchObject({ ok: true });
     clock.advance(MINUTE_MS);
     expect(await runChunk(run)).toStrictEqual(SUCCEEDED);
     const [read] = await db.select().from(collectionSourceReads);
-    expect(read).toMatchObject({ itemsRead: 1, tooOld: 1, newArticles: 0 });
+    expect(read).toMatchObject({ itemsRead: 2, tooOld: 1, newArticles: 1 });
+  });
+
+  it('throws for a run that has not started, which is a bug of its handler', async () => {
+    await source('bayside');
+    const waiting = { passId: null, startedAt: null, finishedAt: null, result: null };
+    const run = await insertCollectionRun(db, { overrides: { trigger: 'on_demand', ...waiting } });
+    const chunk = {
+      runId: run.id,
+      passId: randomUUID(),
+      cursor: null,
+      endsAt: AT,
+      signal: new AbortController().signal,
+    };
+    await expect(loaded.runCollection(db, chunk)).rejects.toThrow(
+      `The collection run ${String(run.id)} has not started.`,
+    );
   });
 
   it('[COL-46] [CA-COL-21] [CL-COL-13] [CL-COL-24] raises “Add a collection time” for a 20-item feed posting 50 a day, and closes it at a read without a gap', async () => {
