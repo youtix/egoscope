@@ -75,8 +75,13 @@ const CATEGORIES = [
   ['type_proposals', ['new_type_proposal']],
   ['incidents', ['incident_start', 'incident_reminder', 'incident_end', 'export_reminder']],
 ] as const satisfies readonly (readonly [string, readonly MessageKind[]])[];
+type MessageCategory = (typeof CATEGORIES)[number][0];
 
-const categoryOf = (kind: MessageKind) =>
+/**
+ * The category of the message kind `kind`, under which the journal records its discard;
+ * none for a kind outside the categories (TEL-24, notifications domain model §4).
+ */
+export const categoryOf = (kind: MessageKind): MessageCategory | undefined =>
   CATEGORIES.find(([, kinds]) => kinds.some((each) => each === kind))?.[0];
 
 /** The stored form of a code: its SHA-256, never the code itself (CL-TEL-23). */

@@ -33,8 +33,19 @@ export type {
 // restraint.ts: the restraint rules of the sending (no operation of its own exposed)
 // dispatch.ts: dispatch
 // delivery.ts: sendTest, deliver, nextDueAt, purgeExpired
-// event-messages.ts: discardPendingFor, addEventToPendingMessages, onCalendarEventDropped, deleteMessagesAbout, moveCaseReferences, moveEventReferences
-// queries.ts: linkStatus, botUsername, webhookStatus, messages, failedCount, countSentAbout
+// event-messages.ts: discardPendingFor, deleteMessagesAbout, countSentAbout
+export { discardPendingFor } from './event-messages';
+export type { DiscardCause, DiscardTarget } from './event-messages';
+// message-references.ts: addEventToPendingMessages, moveEventReferences, moveCaseReferences, onCalendarEventDropped
+export {
+  addEventToPendingMessages,
+  moveCaseReferences,
+  moveEventReferences,
+} from './message-references';
+export type { MergeRefusal } from './message-references';
+// calendar-drop.ts holds onCalendarEventDropped of the slot above, apart for the size of its test.
+export { onCalendarEventDropped } from './calendar-drop';
+// queries.ts: linkStatus, botUsername, webhookStatus, messages, failedCount
 export { botUsername, failedCount, linkStatus, messages } from './queries';
 export type { BotCall, BotUnavailable, LinkStatus, MessageFilter, MessageView } from './queries';
 // erase.ts: eraseEventData, erasePlayerData
