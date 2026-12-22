@@ -12,7 +12,6 @@ describe('the value labels of the event types', () => {
       'DocumentationDifficulty',
       'EventTypeLinkMark',
       'ExplorationMode',
-      'SourceDropCause',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -36,17 +35,5 @@ describe('the value labels of the event types', () => {
     expect(
       (['general', 'targeted'] as const).map((mode) => valueLabel('ExplorationMode', mode)),
     ).toStrictEqual(['General', 'Targeted']);
-  });
-
-  it('[IMP-14] [CL-TAX-04] labels each cause of a dropped illustration source, in the order of the glossary', () => {
-    expect(TAXONOMY_VALUE_LABELS.SourceDropCause.map(([, text]) => text)).toStrictEqual([
-      'Not a complete article address',
-      'Home page',
-      'Disallowed domain',
-      'Publication date missing',
-      'Publication date malformed',
-      'Published after the import day',
-    ]);
-    expect(valueLabel('SourceDropCause', 'home_page')).toBe('Home page');
   });
 });

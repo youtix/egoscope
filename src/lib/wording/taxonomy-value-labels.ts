@@ -18,12 +18,4 @@ export const TAXONOMY_VALUE_LABELS = {
     ['general', 'General'],
     ['targeted', 'Targeted'],
   ],
-  SourceDropCause: [
-    ['incomplete_address', 'Not a complete article address'],
-    ['home_page', 'Home page'],
-    ['disallowed_domain', 'Disallowed domain'],
-    ['publication_date_missing', 'Publication date missing'],
-    ['publication_date_malformed', 'Publication date malformed'],
-    ['publication_date_in_future', 'Published after the import day'],
-  ],
 } as const;
