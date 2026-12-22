@@ -68,10 +68,13 @@ const DAILY = [unit('season_games', '2026-27', 2), unit('season_box_scores', '20
 const RECORDS = unit('player_records', null, 2);
 
 /** The update as a server instance loads it, over a fresh fake of the runtime cache. */
-async function load(fakes = 'runtime-cache,stats-source') {
+async function load(variables: Readonly<Record<string, string>> = {}) {
   vi.resetModules();
-  vi.stubEnv('EGOSCOPE_FAKES', fakes);
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache,stats-source');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_daily_update');
+  for (const [name, value] of Object.entries(variables)) {
+    vi.stubEnv(name, value);
+  }
   return { update: await import('./daily-update'), queue: await import('./fetch-queue') };
 }
 
@@ -340,7 +343,8 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[STA-32] [CL-STA-29] answers that the source is not configured, and settles no late day', async () => {
     await world(AT, ['2026-27']);
-    const broken = await load('runtime-cache');
+    // A refused value makes the whole configuration invalid, the source's included.
+    const broken = await load({ LOG_LEVEL: 'INFO' });
     const lateBefore = [
       { competitionDayOn: toIsoDate('2026-11-05'), trigger: 'scheduled', result: 'source_late' },
     ] as const;
