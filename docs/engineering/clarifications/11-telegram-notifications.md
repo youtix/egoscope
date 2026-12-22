@@ -323,7 +323,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - When a calendar-derived event is dropped, only the pending single messages about it are discarded, and the rows that tie it to messages are deleted (CL-TEL-31).
   - A pending digest or catch-up goes out without the line about that event.
-  - Not in the code on `main`: AT-notify-event-references (issue #783) builds it.
+  - As built (AT-notify-event-references, #845): `onCalendarEventDropped` of `src/lib/notifications/calendar-drop.ts` locks the rows that tie the event to messages (`lockEventRows`), discards as moot through `discardAsMoot` the messages they name that are still pending and are no digest or catch-up (`PENDING.has(status) && !GROUPING_KINDS.has(kind)` in `src/lib/notifications/event-messages.ts`), then deletes every row of `notification_message_events` that names the event; a sent message keeps its text.
+  - Not in the code on `main`: the reaction is not called yet, since `LOT_2_REACTIONS` of `src/lib/tasks/calendar-derivation.ts` is empty and its `notifications` slot is a comment; SS-tasks-lot2-wiring (issue #281) fills it.
 - **Why:** the other facts of a digest or a catch-up are still owed to the owner, and the line about the dropped event is the only part that TEL-38 abandons.
 - **Owner review:** yes — should a pending digest or catch-up still go out, without the line about a dropped event? The other choice discards the whole digest or catch-up.
 
@@ -335,7 +336,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - An event is tied to the alert about it, to that alert's updates, to the digest that grouped one of them and, when a first send failed, to the catch-up message.
   - A message grouped into a digest and never sent alone gets no tie of its own: the digest carries it. A message grouped into the pass digest at its creation is written without event ties; a deferred message that the release groups has its ties moved to the digest, or deleted where the digest already names the event (`notification_message_events_uq`). Not in the code on `main`: AT-notify-dispatch (issue #188) builds it.
   - A withdrawal follows these ties to delete or count the messages about an event.
-  - Not in the code on `main`: AT-notify-event-references (issue #783) builds it.
+  - As built (AT-notify-event-references, #845), the ties of an event that joins a sheet and of a merge, each in the caller's transaction:
+    - `addEventToPendingMessages(tx, sheetId, eventId)` of `src/lib/notifications/message-references.ts` locks the sheet's alert, its updates, the digests that grouped one of them and the pending catch-up, and ties the event to those still pending, the catch-up only when one of the others failed (`kind !== CATCH_UP || hasFailed`); a row that exists is kept;
+    - `moveEventReferences(tx, fromEventId, intoEventId)` of the same file repoints each row of the absorbed event to the kept one, or deletes it where its message already names the kept event, and refuses `same_event` and `event_not_found` before it writes.
+  - Not in the code on `main`: no module outside `src/lib/notifications/` reads `notification_message_events`, the test factories of `@/lib/testing` apart, so a withdrawal does not follow these ties yet; AT-notify-event-messages (issue #240) builds it.
 - **Why:** the ties name exactly the messages that reached the conversation with the event in them, which are the ones a withdrawal counts and deletes.
 - **Owner review:** yes — should a message grouped into a digest and never sent alone get no tie of its own, the digest carrying it? The other choice ties every message, grouped ones included.
 

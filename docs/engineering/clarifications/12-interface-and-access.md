@@ -260,7 +260,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** the step "Validate at least one event type" of the start guide (IHM-53) does not say which validated types check it.
 - **Ruling:**
   - The step is checked by a validated research type only, as CL-BKT-03 reads "validated type" for the request; a validated calendar-derived type does not check it.
-  - Not in the code on `main`: UI-home-guide (issue #182) builds it.
+  - As built (UI-home-guide, #811): `hasResearchType` of `src/app/(app)/first-launch-steps.ts` checks the step when one type has `eventTypes.status` `validated` and a null `calendarDerivation`.
 - **Why:** the guide leads to the first backtest, which only a research type opens.
 - **Owner review:** no
 
@@ -303,7 +303,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - "The threshold in force" that IHM-24 shows is the threshold that the calculation applied, `values.validCaseThreshold`, under the label "Case threshold".
   - An existing player and type with no profile row answer the generic page "This item no longer exists" (`notFound()`, CL-IHM-19); an archived profile opens with its notice.
-  - Not in the code on `main`: SS-screen-profile-summary (issue #211) builds it.
+  - As built (SS-screen-profile-summary, #738), in `src/app/(app)/players/[playerId]/profiles/[typeId]/`:
+    - `profile-summary.tsx` shows `formatCount(values.validCaseThreshold)` under the label `sensitivity.caseThreshold`, "Case threshold";
+    - `ProfileSummary` calls `notFound()` when `profileScreen` of `queries.ts` answers null, which it does for an unknown player or type and for a pair whose `getProfile` answers null;
+    - `profile-warnings.tsx` shows the notice "Archived" (`sensitivity.archived`) when the profile's `notices` include `archived`.
 - **Why:** the threshold shown is the one behind the verdict.
 - **Owner review:** no
 
