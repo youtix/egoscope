@@ -7,7 +7,7 @@ export const detectionSentences = {
   noKnownNextGame: 'No player of the waiting articles has a known next game.',
   // The detection journal (DET-55, DET-56, DET-25, CA-DET-33, CL-DET-07, CL-DET-15,
   // CL-DET-24, CL-DET-25, A-8): the list of the runs, its filter and its pages, and its empty
-  // states (IHM-18, IHM-56); the two tasks that write an entry and the start of a run; the
+  // states (IHM-18, IHM-56); the start of a run; the
   // counters of an entry under their unit, per article, per fact and in calls, the calls
   // left while unknown; the quality indicators of a period, one block per model and one for
   // the owner's own classifications, and their empty states; the dismissal rate by band of
