@@ -12,7 +12,7 @@ const ENTRIES = [
   {
     name: 'Collection journal',
     address: '/collection/runs',
-    line: /^(?:No collection run yet: .+|Last run on .+: (?:Succeeded|Failed|Interrupted|Source late|still running)\.)$/u,
+    line: /^(?:No collection run yet: .+|Last run on .+: (?:Succeeded|Failed|Interrupted|still running)\.)$/u,
   },
   {
     name: 'Classification queue',

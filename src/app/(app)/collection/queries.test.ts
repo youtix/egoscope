@@ -113,7 +113,7 @@ describe(
     it('[IHM-71] [COL-48] breaks a tie of two runs started at the same instant by the highest run identifier', async () => {
       const db = await database();
       await runStarted(db, 3, { result: 'failed' });
-      await runStarted(db, 3, { result: 'source_late' });
+      await runStarted(db, 3, { result: 'interrupted' });
       await runStarted(db, 3, { result: 'succeeded' });
       await runStarted(db, 8, { result: 'interrupted' });
 
@@ -136,7 +136,12 @@ describe(
       const db = await database();
       await runStarted(db, 10, { result: 'succeeded' });
       await runStarted(db, 1, { taskKey: 'detection', result: 'failed' });
-      await runStarted(db, 0, { startedAt: null, finishedAt: null, result: null });
+      await runStarted(db, 0, {
+        trigger: 'on_demand',
+        startedAt: null,
+        finishedAt: null,
+        result: null,
+      });
 
       await expect(hubStatus(db)).resolves.toMatchObject({
         lastCollectionRun: { startedAt: hoursBefore(10), result: 'succeeded' },

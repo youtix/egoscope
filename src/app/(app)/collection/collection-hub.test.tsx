@@ -72,7 +72,7 @@ async function activeInstallation(db: Database): Promise<void> {
     overrides: { activationStatus: 'deactivated', healthStatus: 'down' },
   });
   await insertCollectionRun(db, {
-    overrides: { startedAt: new Date(NOW - 2 * HOUR_MS), result: 'source_late' },
+    overrides: { startedAt: new Date(NOW - 2 * HOUR_MS), result: 'failed' },
   });
   const detection = await insertCollectionRun(db, {
     overrides: { taskKey: 'detection', startedAt: new Date(NOW - HOUR_MS) },
@@ -136,11 +136,7 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByText('Times in Paris time')).toBeVisible();
     expect(entriesShown()).toStrictEqual([
       ['Press sources', '/collection/sources', '4 sources active, 1 down, 1 silent.'],
-      [
-        'Collection journal',
-        '/collection/runs',
-        'Last run on Tue 24 Nov 2026, 08:30: Source late.',
-      ],
+      ['Collection journal', '/collection/runs', 'Last run on Tue 24 Nov 2026, 08:30: Failed.'],
       [
         'Classification queue',
         '/collection/queue',
