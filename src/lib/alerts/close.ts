@@ -7,12 +7,10 @@
 // the case live.
 import 'server-only';
 
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 import {
-  alertSheetCaveats,
   alertSheetEvents,
-  alertSheetExpectedGames,
   alertSheetOutcomes,
   alertSheets,
   alertSheetSections,
@@ -25,21 +23,19 @@ import {
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { getProfile } from '@/lib/sensitivity';
-import { isLateSheet, sheetState } from '@/lib/stats-engine';
+import { sheetState } from '@/lib/stats-engine';
 import { now } from '@/lib/time';
 
+import { recomputeLateMark } from './late-mark';
 import { LIVE_VALUES, shownValuesOf } from './outcome-changes';
-import { instant, instantOrNull, oncePerCase } from './sheet-values';
+import { oncePerCase } from './sheet-values';
 
+import type { Closure } from './late-mark';
 import type { Writer } from './outcome-changes';
 import type { AlertSheetRow, NewAlertSheetUpdateRow } from './types';
 import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { ProfileDetail } from '@/lib/sensitivity';
-import type { EpochMs } from '@/lib/time';
-
-/** A closure under way: its transaction, the open sheet it closes and its instant. */
-type Closure = Readonly<{ tx: Transaction; sheet: AlertSheetRow; at: Date }>;
 
 /**
  * The events of a sheet as its closure reads them (ALE-26, ALE-27): each sheet event with
@@ -74,20 +70,6 @@ async function closingEventsOf(tx: Transaction, sheetId: number) {
 }
 
 type ClosingEvent = Awaited<ReturnType<typeof closingEventsOf>>[number];
-
-/** The scheduled start of the sheet's current expected game, null while none is known (ALE-15). */
-async function expectedGameStartOf(tx: Transaction, sheetId: number): Promise<EpochMs | null> {
-  const [entry] = await tx
-    .select({ scheduledStartAt: alertSheetExpectedGames.scheduledStartAt })
-    .from(alertSheetExpectedGames)
-    .where(
-      and(
-        eq(alertSheetExpectedGames.alertSheetId, sheetId),
-        eq(alertSheetExpectedGames.state, 'current'),
-      ),
-    );
-  return instantOrNull(entry?.scheduledStartAt ?? null);
-}
 
 /** The profile after the case, copied as the profiles give it in their default view (ALE-27, CL-ALE-12). */
 function profileSnapshotOf(outcomeId: number, profile: ProfileDetail) {
@@ -163,46 +145,6 @@ async function recordOutcomes(
   return entries;
 }
 
-/**
- * The late mark recomputed against the measured game, that of the first case of the
- * initial section with one, by the order of their events' identifiers, since the mark
- * follows the initial section alone (§2.2 and §2.4 of the alert sheets' data model), or
- * the expected game while none has (ALE-24, CL-ALE-04); when it changes, its entry, and the `late_sheet` caveat written or removed with its own entry,
- * after the freeze of the other caveats too (§2.4 of the alert sheets' data model).
- */
-async function recomputeLateMark(
-  { tx, sheet, at }: Closure,
-  live: readonly ClosingEvent[],
-): Promise<Readonly<{ isLate: boolean; entries: readonly NewAlertSheetUpdateRow[] }>> {
-  const measuredStartAt =
-    oncePerCase(live.filter((row) => row.sectionKind === 'initial')).find(
-      (row) => row.measuredGameStartAt !== null,
-    )?.measuredGameStartAt ?? null;
-  const isLate = isLateSheet({
-    producedAt: instant(sheet.producedAt),
-    profileValuesEnteredAt: instantOrNull(sheet.profileValuesEnteredAt),
-    expectedGameStartAt: await expectedGameStartOf(tx, sheet.id),
-    measuredGameStartAt: instantOrNull(measuredStartAt),
-  });
-  if (isLate === sheet.isLate) {
-    return { isLate, entries: [] };
-  }
-  const ofSheet = eq(alertSheetCaveats.alertSheetId, sheet.id);
-  await (isLate
-    ? tx
-        .insert(alertSheetCaveats)
-        .values({ alertSheetId: sheet.id, kind: 'late_sheet', computedAt: at })
-    : tx.delete(alertSheetCaveats).where(and(ofSheet, eq(alertSheetCaveats.kind, 'late_sheet'))));
-  const entry = { alertSheetId: sheet.id, occurredAt: at } as const;
-  return {
-    isLate,
-    entries: [
-      { ...entry, kind: 'late_mark_changed', detail: { isLate } },
-      { ...entry, kind: 'caveats_changed' },
-    ],
-  };
-}
-
 /** Writes the closure of the sheet with the outcomes of its non-dismissed events, then its entries. */
 async function writeClosure(closure: Closure, live: readonly ClosingEvent[]): Promise<void> {
   const { tx, sheet, at } = closure;
@@ -232,9 +174,11 @@ async function writeClosure(closure: Closure, live: readonly ClosingEvent[]): Pr
  * each case, that of the earliest-recorded of the events sharing it, the profile after the
  * case in its default view, frozen, and the `outcome_recorded` entry naming its event; the
  * `status_changed` entry; and the late mark recomputed against the measured game, with
- * the `late_sheet` caveat that follows it. An outcome recorded at an earlier closure of a
- * sheet canceled then reopened stays as it is. The profile after the case (ALE-27, "after
- * the case is integrated") is the profile as stored at the call, never recalculated here:
+ * the `late_sheet` caveat that follows it, unless the initial section has no event that is
+ * not dismissed, where the mark keeps its value and the closure writes no entry and no
+ * caveat for it (ALE-24, CL-ALE-04, CL-ALE-07). An outcome recorded at an earlier closure
+ * of a sheet canceled then reopened stays as it is. The profile after the case (ALE-27,
+ * "after the case is integrated") is the profile as stored at the call, never recalculated here:
  * a caller closes a sheet only after the recalculation that counted the case. A sheet
  * with a case still awaiting its game, an event without a case included, stays open, and
  * a closed or canceled sheet is left as it is (CL-ALE-06), so a second call changes
