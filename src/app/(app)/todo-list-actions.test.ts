@@ -197,7 +197,7 @@ describe('the actions of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS },
       expect(incidentsOf(await todoList(db))).toStrictEqual({ ids: [reopened], hiddenCount: 0 });
     });
 
-    it('[IHM-20] [CL-IHM-20] refreshes the list without an error when the incident closed meanwhile, or was never one', async () => {
+    it('[IHM-20] [CL-IHM-20] refreshes the list without an error when the incident closed meanwhile', async () => {
       const db = await servedDatabase();
       const closed = await openIncident(db, 'storage', 5);
       await db
@@ -206,8 +206,6 @@ describe('the actions of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS },
         .where(eq(incidents.id, closed));
 
       await expect(hideIncident(closed)).resolves.toStrictEqual(IDLE);
-      await expect(hideIncident(0)).resolves.toStrictEqual(IDLE);
-      await expect(hideIncident(2_147_483_648)).resolves.toStrictEqual(IDLE);
 
       const [row] = await db
         .select({ hiddenAt: incidents.hiddenAt })
@@ -215,10 +213,26 @@ describe('the actions of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS },
         .where(eq(incidents.id, closed));
       expect({ ...(await effects(db)), hiddenAt: row?.hiddenAt }).toStrictEqual({
         journal: [],
-        refreshes: 3,
+        refreshes: 1,
         hiddenAt: null,
       });
     });
+
+    it.each([
+      ['zero', 0],
+      ['a fraction', 1.5],
+      ['an identifier just beyond the column', 2_147_483_648],
+    ])(
+      '[IHM-20] [CL-IHM-20] refreshes the list without an error for an incident of %s, which no incident has',
+      async (_name, incidentId) => {
+        const db = await servedDatabase();
+        await openIncident(db, 'storage', 5);
+
+        await expect(hideIncident(incidentId)).resolves.toStrictEqual(IDLE);
+
+        expect(await effects(db)).toStrictEqual({ journal: [], refreshes: 1 });
+      },
+    );
 
     it('[IHM-20] says the incident was not hidden when the session cannot be checked or the database fails', async () => {
       const db = await servedDatabase();
