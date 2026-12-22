@@ -191,3 +191,6 @@ export type {
 } from './type-detail';
 export { duplicateCloseness, possibleDuplicates } from './duplicates';
 export type { Closeness, DuplicateCandidate, PossibleDuplicate } from './duplicates';
+
+// check-facts.ts: checkFacts, the taxonomy as the checks of a research result read it
+export { checkFacts } from './check-facts';

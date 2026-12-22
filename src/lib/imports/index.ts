@@ -12,7 +12,28 @@ export type {
   NewImportRow,
 } from './types';
 
-// preview.ts: check
+// preview.ts: check, with preview-tie.ts, preview-events.ts and preview-sample.ts beside it
+export { check } from './preview';
+export type {
+  CheckDecisions,
+  CheckInput,
+  CheckRefusal,
+  Confirmation,
+  ImportMode,
+  Preview,
+} from './preview';
+export type {
+  EventAnswer,
+  EventSeason,
+  EventToAdd,
+  PossibleDuplicate,
+  PossibleDuplicateAnswer,
+  PreviewEvent,
+  PreviewTally,
+  TypeDistribution,
+} from './preview-events';
+export type { SampledSource, SourceVerdict, SpotCheck, SpotCheckVerdict } from './preview-sample';
+export type { AttachmentOffer, TieOffer } from './preview-tie';
 
 // save.ts: save
 
