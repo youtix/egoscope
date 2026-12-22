@@ -5,6 +5,7 @@
 // scheduled tasks from section 9.1 and those of the incident kinds from section 9.2; the two
 // quota kinds take the name before " — {service function}", which their writer adds: "Quota
 // reached — Language model".
+
 /**
  * The sets of glossary sections 4.1 (the journal), 9.1 (the scheduled tasks) and 9.2 (the
  * incident kinds), by type name: stored value, English label (TRV-26, TRV-41, TRV-43).
