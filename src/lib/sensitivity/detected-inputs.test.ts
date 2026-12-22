@@ -65,6 +65,8 @@ const LATE_EVENING = toEpochMs(Date.UTC(2024, 10, 3, 3, 0));
 const LATE_EVENING_DAY = '2024-11-02';
 // The next morning, when the owner dismisses an event.
 const NEXT_MORNING = toEpochMs(Date.UTC(2024, 10, 3, 14, 0));
+// 07:00 in New York on 3 November, when the detection records the late evening's events (DET-30).
+const RECORDED = { createdAt: new Date(Date.UTC(2024, 10, 3, 12, 0)) } as const;
 const OF_RUMOR = { eventTypeId: TRADE_RUMOR, sheetEventTypeId: TRADE_RUMOR } as const;
 const OF_CONTRACT = { eventTypeId: CONTRACT, sheetEventTypeId: CONTRACT } as const;
 // A withdrawn type, whose cases mark no co-occurrence (CL-SEN-29).
@@ -159,17 +161,10 @@ async function recalculate<E = never>(
 /** The columns of a case that its recalculation computes and the tracking reads. */
 async function caseOf(db: Database, caseId: number) {
   const { origin, status, statusReason, measuredGameId, normalizedGap } = cases;
+  const computed = { origin, status, statusReason, measuredGameId, normalizedGap };
   const { referenceInstantAt, createdAt } = cases;
   const rows = await db
-    .select({
-      origin,
-      status,
-      statusReason,
-      measuredGameId,
-      referenceInstantAt,
-      normalizedGap,
-      createdAt,
-    })
+    .select({ ...computed, referenceInstantAt, createdAt })
     .from(cases)
     .where(eq(cases.id, caseId));
   return rows.map((row) => ({
@@ -246,20 +241,24 @@ describe('the detected events of a player’s input', { timeout: DATABASE_TEST_T
       gameStakes: 'high',
       gameStakesOrigin: 'classification',
     } as const;
-    const marked = await detected(db, LATE_EVENING, context);
+    // Each event is recorded the next US Eastern day, after the reference instant it records.
+    const recorded = async (overrides: Columns = {}) =>
+      detected(db, LATE_EVENING, { ...RECORDED, ...overrides });
+    const marked = await recorded(context);
     await insertEventMark(db, { playerEventId: marked.id });
-    const lifted = await detected(db, LATE_EVENING);
+    const lifted = await recorded();
     const liftedMark = { status: 'lifted', resolvedAt: new Date(NEXT_MORNING) } as const;
     await insertEventMark(db, { playerEventId: lifted.id, overrides: liftedMark });
-    const otherMark = await detected(db, LATE_EVENING);
+    const otherMark = await recorded();
     const toReview = { mark: 'description_to_review' } as const;
     await insertEventMark(db, { playerEventId: otherMark.id, overrides: toReview });
-    const dismissed = await detected(db, LATE_EVENING);
+    const dismissed = await recorded();
     await changeAt(db, { eventId: dismissed.id, at: NEXT_MORNING }, DISMISS);
-    const reinstated = await detected(db, LATE_EVENING);
+    const reinstated = await recorded();
     await changeAt(db, { eventId: reinstated.id, at: NEXT_MORNING }, DISMISS);
     await changeAt(db, { eventId: reinstated.id, at: T }, REINSTATE);
-    const contract = await detected(db, LATE_EVENING, OF_CONTRACT);
+    // A contract signing that keeps the media storm's sheet, as a merge may leave it (CL-TAX-08).
+    const contract = await recorded({ eventTypeId: CONTRACT });
 
     const built = await buildPlayerInput(db, { playerId: P01, firstCoveredSeason: SEASON });
 
@@ -331,7 +330,8 @@ describe('the dismissed events of a type’s trend', { timeout: DATABASE_TEST_TI
     const ofP01 = await routed(db, LATE_EVENING);
     const ofP02 = await detected(db, LATE_EVENING, { playerId: P02 });
     const reinstated = await detected(db, LATE_EVENING);
-    const rumor = await detected(db, LATE_EVENING, OF_RUMOR);
+    // A trade rumor that keeps the media storm's sheet, as a merge may leave it (CL-TAX-08).
+    const rumor = await detected(db, LATE_EVENING, { eventTypeId: TRADE_RUMOR });
     await detected(db, LATE_EVENING);
     for (const eventId of [ofP01.eventId, ofP02.id, reinstated.id, rumor.id]) {
       await changeAt(db, { eventId, at: NEXT_MORNING }, DISMISS);

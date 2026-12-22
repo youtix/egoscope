@@ -75,8 +75,9 @@ describe('the case of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const event = await insertDetectedEvent(db, {
       playerId: P02,
       overrides: {
+        // The event keeps the media storm's sheet, as a merge may leave it (CL-TAX-08): the
+        // case takes the event's own type.
         eventTypeId: TRADE_RUMOR,
-        sheetEventTypeId: TRADE_RUMOR,
         referenceAt: new Date(PUBLISHED),
       },
     });
