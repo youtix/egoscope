@@ -1,0 +1,271 @@
+'use client';
+
+import { useActionState, useState } from 'react';
+
+import { paths } from '@/lib/navigation';
+import { OnlineOnlySubmit } from '@/lib/offline';
+import { formatDayAndMonth } from '@/lib/time';
+import {
+  Button,
+  ChangedElsewhereNotice,
+  Checkbox,
+  DefinitionList,
+  Form,
+  FormField,
+  GlossaryTerm,
+  LinkButton,
+  Notice,
+  Select,
+  TextInput,
+  TextLink,
+} from '@/lib/ui';
+import { formatCount, sentence, valueLabel } from '@/lib/wording';
+
+import {
+  BIRTHDAY_FIELD,
+  BIRTHDAYS,
+  birthdayValue,
+  NAME_FIELD,
+  NONE,
+  TEAM_FIELD,
+  VARIANT_KINDS,
+  variantField,
+} from './schema';
+
+import type { BirthdayPreview, CurrentIdentity, IdentityFormState, IdentityToEdit } from './schema';
+import type { Birthday, NewNameVariant, SharedVariant } from '@/lib/players';
+import type { SelectOption } from '@/lib/ui';
+import type { ReactNode } from 'react';
+
+/** The Server Action that saves the identity, or previews its birthday change first. */
+export type IdentityAction = (
+  previous: IdentityFormState,
+  formData: FormData,
+) => Promise<IdentityFormState>;
+
+export type IdentityFormProps = Readonly<{
+  action: IdentityAction;
+  identity: IdentityToEdit;
+}>;
+
+const KIND_OPTIONS: readonly SelectOption[] = VARIANT_KINDS.map((kind) => ({
+  value: kind,
+  label: valueLabel('NameVariantKind', kind),
+}));
+
+const NEW_VARIANT: NewNameVariant = { kind: 'spelling', text: '', isAmbiguous: false };
+
+// "Not recorded", then every day and month of birth, never a year (CL-JOU-16, CL-DSN-21).
+const BIRTHDAY_OPTIONS: readonly SelectOption[] = [
+  { value: NONE, label: sentence('players.birthdayNotRecorded') },
+  ...BIRTHDAYS.map((birthday) => ({
+    value: birthdayValue(birthday),
+    label: formatDayAndMonth(birthday.month, birthday.day),
+  })),
+];
+
+/** A birthday as the screen writes it: "14 March", or "Not recorded". */
+const writtenBirthday = (birthday: Birthday | null): string =>
+  birthday === null
+    ? sentence('players.birthdayNotRecorded')
+    : formatDayAndMonth(birthday.month, birthday.day);
+
+/** A variant as the notice of a change made elsewhere writes it, with its kind and its mark. */
+const writtenVariant = ({ kind, text, isAmbiguous }: NewNameVariant): string =>
+  sentence(isAmbiguous ? 'players.ambiguousVariantWritten' : 'players.variantWritten', {
+    text,
+    kind: valueLabel('NameVariantKind', kind),
+  });
+
+/** What a birthday change adds and drops, before it is saved (CL-JOU-16). */
+const previewSentence = ({ counts }: BirthdayPreview): string =>
+  sentence('players.birthdayChangePreview', {
+    added: formatCount(counts.eventsAdded),
+    addedCases: formatCount(counts.casesAdded),
+    dropped: formatCount(counts.eventsDropped),
+    droppedCases: formatCount(counts.casesDropped),
+  });
+
+/** The player as he now stands, changed elsewhere since the form showed him (CL-IHM-18). */
+function CurrentVersion({
+  current,
+  teams,
+}: Readonly<{ current: CurrentIdentity; teams: readonly SelectOption[] }>): ReactNode {
+  const team = teams.find((option) => option.value === String(current.teamId ?? NONE));
+  return (
+    <ChangedElsewhereNotice
+      title={sentence('interface.changedElsewhereTitle')}
+      message={sentence('interface.changedElsewhereMessage')}
+      currentVersionTitle={sentence('interface.currentVersionTitle')}
+    >
+      <DefinitionList
+        items={[
+          { term: sentence('players.name'), details: current.displayName },
+          {
+            term: sentence('players.nameVariants'),
+            details: (
+              <ul>
+                {current.variants.map((variant) => (
+                  <li key={variant.text}>{writtenVariant(variant)}</li>
+                ))}
+              </ul>
+            ),
+          },
+          { term: sentence('players.birthday'), details: writtenBirthday(current.birthday) },
+          { term: sentence('players.currentTeam'), details: team?.label ?? '' },
+        ]}
+      />
+    </ChangedElsewhereNotice>
+  );
+}
+
+/** The fields of the variant at `index`: its kind, its text, its ambiguous mark, and its removal. */
+function VariantFields({
+  index,
+  variant,
+  onRemove,
+}: Readonly<{ index: number; variant: NewNameVariant; onRemove: () => void }>): ReactNode {
+  return (
+    <fieldset className="flex flex-col gap-3 rounded-md border border-line p-4">
+      <legend className="px-1 font-medium">
+        {sentence('players.nameVariantNumber', { n: formatCount(index + 1) })}
+      </legend>
+      <FormField name={variantField(index, 'kind')} label={sentence('players.variantKind')}>
+        <Select options={KIND_OPTIONS} defaultValue={variant.kind} />
+      </FormField>
+      <FormField name={variantField(index, 'text')} label={sentence('players.variantText')}>
+        <TextInput defaultValue={variant.text} autoComplete="off" />
+      </FormField>
+      <Checkbox
+        name={variantField(index, 'ambiguous')}
+        label={sentence('players.ambiguous')}
+        defaultChecked={variant.isAmbiguous}
+      />
+      <div>
+        <Button label={sentence('players.removeNameVariant')} onClick={onRemove} />
+      </div>
+    </fieldset>
+  );
+}
+
+/** His name variants, one row each, which the owner adds and removes before he saves (JOU-09). */
+function VariantList({ variants }: Readonly<{ variants: readonly NewNameVariant[] }>): ReactNode {
+  // One variant row, under a key that stays with it while rows are added and removed.
+  type VariantRow = Readonly<{ key: number; variant: NewNameVariant }>;
+  const [rows, setRows] = useState<readonly VariantRow[]>(() =>
+    variants.map((variant, key) => ({ key, variant })),
+  );
+  const [nextKey, setNextKey] = useState(variants.length);
+  const add = () => {
+    setRows((current) => [...current, { key: nextKey, variant: NEW_VARIANT }]);
+    setNextKey((key) => key + 1);
+  };
+  return (
+    <section className="flex flex-col gap-4">
+      <h2 className="text-lg font-semibold">
+        <GlossaryTerm term="nameVariants" label={sentence('players.nameVariants')} />
+      </h2>
+      {rows.map((row, index) => (
+        <VariantFields
+          key={row.key}
+          index={index}
+          variant={row.variant}
+          onRemove={() => {
+            setRows((current) => current.filter((other) => other.key !== row.key));
+          }}
+        />
+      ))}
+      <div>
+        <Button label={sentence('players.addNameVariant')} onClick={add} />
+      </div>
+    </section>
+  );
+}
+
+/** A save that shares some of his names with other followed players: saved, and flagged with their names (JOU-09). */
+function SavedWithSharedNames({
+  playerId,
+  sharedVariants,
+}: Readonly<{ playerId: string; sharedVariants: readonly SharedVariant[] }>): ReactNode {
+  return (
+    <div className="flex flex-col gap-4">
+      <Notice tone="success" message={sentence('players.identitySaved')} />
+      <Notice tone="warning" message={sentence('players.sharedNamesWarning')} />
+      <ul className="flex flex-col gap-2">
+        {sharedVariants.map((shared) => (
+          <li key={`${shared.text}-${shared.playerId}`} className="flex flex-wrap gap-x-2">
+            <span>{shared.text}</span>
+            <TextLink
+              href={paths.player(shared.playerId)}
+              label={sentence('players.sharedWith', { player: shared.displayName })}
+            />
+          </li>
+        ))}
+      </ul>
+      <div>
+        <LinkButton href={paths.player(playerId)} label={sentence('players.openPlayerPage')} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The identity of a followed player (JOU-12, JOU-09, CL-JOU-16, CL-JOU-20): his name, his
+ * name variants with their kind and ambiguous mark, his current team or "Without team", and
+ * his day and month of birth, never a year. A birthday change shows first what it adds and
+ * drops, and the next submission saves it (CL-JOU-16). A stale save shows the player as he
+ * now stands beside the owner's kept input (CL-IHM-18); a save that shares one of his names
+ * with another followed player names that player (JOU-09). Offline, the save says why it is
+ * unavailable (IHM-58).
+ */
+export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode {
+  const [state, dispatch] = useActionState(action, {
+    playerId: identity.playerId,
+    shown: identity.shown,
+  });
+  if (state.saved !== undefined) {
+    return (
+      <SavedWithSharedNames
+        playerId={identity.playerId}
+        sharedVariants={state.saved.sharedVariants}
+      />
+    );
+  }
+  return (
+    <Form
+      action={dispatch}
+      errors={state.errors}
+      message={state.message}
+      errorSummaryTitle={sentence('players.identityNotSaved')}
+    >
+      {state.current !== undefined && (
+        <CurrentVersion current={state.current} teams={identity.teams} />
+      )}
+      <FormField name={NAME_FIELD} label={sentence('players.name')}>
+        <TextInput defaultValue={identity.displayName} autoComplete="off" />
+      </FormField>
+      <VariantList variants={identity.variants} />
+      <FormField
+        name={TEAM_FIELD}
+        label={sentence('players.currentTeam')}
+        hint={sentence('players.currentTeamHint')}
+      >
+        <Select options={identity.teams} defaultValue={String(identity.shown.teamId ?? NONE)} />
+      </FormField>
+      <FormField
+        name={BIRTHDAY_FIELD}
+        label={sentence('players.birthday')}
+        hint={sentence('players.birthdayHint')}
+      >
+        <Select options={BIRTHDAY_OPTIONS} defaultValue={birthdayValue(identity.shown.birthday)} />
+      </FormField>
+      <Notice
+        tone="info"
+        message={state.preview === undefined ? undefined : previewSentence(state.preview)}
+      />
+      <div>
+        <OnlineOnlySubmit label={sentence('players.saveIdentity')} />
+      </div>
+    </Form>
+  );
+}

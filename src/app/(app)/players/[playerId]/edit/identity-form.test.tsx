@@ -1,0 +1,259 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import axe from 'axe-core';
+import { describe, expect, it, vi } from 'vitest';
+
+import { IdentityForm } from './identity-form';
+
+import type { IdentityAction } from './identity-form';
+import type { IdentityFormState, IdentityToEdit } from './schema';
+
+// The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
+const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+
+const PLAYER = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f01';
+const OTHER = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f02';
+const SAVE = 'Save the identity';
+const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
+const IDENTITY: IdentityToEdit = {
+  playerId: PLAYER,
+  displayName: 'Ansel Varga',
+  variants: [
+    { kind: 'nickname', text: 'The Anchor', isAmbiguous: true },
+    { kind: 'spelling', text: 'Varga', isAmbiguous: false },
+  ],
+  shown: { version: 3, birthday: { month: 10, day: 26 }, teamId: 7 },
+  teams: [
+    { value: '', label: 'Without team' },
+    { value: '7', label: 'Harbor City Gulls' },
+    { value: '9', label: 'Mesa Ridge Owls' },
+  ],
+};
+const OPENED: IdentityFormState = { playerId: PLAYER, shown: IDENTITY.shown };
+
+/** The form for `IDENTITY`, sending its submissions to `action`. */
+function renderForm(action: IdentityAction) {
+  return render(<IdentityForm action={action} identity={IDENTITY} />);
+}
+
+/** The group of the variant at `position`, counted from 1. */
+const variantGroup = (position: number) =>
+  screen.getByRole('group', { name: `Name variant ${String(position)}` });
+
+/** The kind, text and ambiguous mark that the variant at `position` shows. */
+function variantOf(position: number) {
+  const group = within(variantGroup(position));
+  return [
+    group.getByRole<HTMLSelectElement>('combobox', { name: 'Kind' }).value,
+    group.getByRole<HTMLInputElement>('textbox', { name: 'Text' }).value,
+    group.getByRole<HTMLInputElement>('checkbox', { name: 'Ambiguous' }).checked,
+  ];
+}
+
+/** Submits the form and gives what the action was sent: its state and its fields. */
+async function submitted(
+  user: ReturnType<typeof userEvent.setup>,
+  action: ReturnType<typeof vi.fn<IdentityAction>>,
+) {
+  await user.click(screen.getByRole('button', { name: SAVE }));
+  await waitFor(() => {
+    expect(action).toHaveBeenCalled();
+  });
+  const [previous, formData] = action.mock.calls.at(-1) ?? [];
+  return { previous, fields: formData === undefined ? [] : [...formData] };
+}
+
+describe('IdentityForm', () => {
+  it('[JOU-12] [JOU-09] shows his name and his variants with their kind and ambiguous mark', async () => {
+    const { container } = renderForm(vi.fn<IdentityAction>());
+
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga');
+    expect([variantOf(1), variantOf(2)]).toStrictEqual([
+      ['nickname', 'The Anchor', true],
+      ['spelling', 'Varga', false],
+    ]);
+    expect(screen.queryByRole('group', { name: 'Name variant 3' })).not.toBeInTheDocument();
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[CL-JOU-16] [CL-JOU-20] shows his team, and his birthday as a day and month, never a year', () => {
+    renderForm(vi.fn<IdentityAction>());
+
+    const birthday = screen.getByRole('combobox', { name: 'Birthday' });
+    expect(screen.getByRole('combobox', { name: 'Current team' })).toHaveValue('7');
+    expect(within(birthday).getByRole('option', { selected: true })).toHaveTextContent(
+      '26 October',
+    );
+    expect(
+      within(birthday)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+        .slice(0, 3),
+    ).toStrictEqual(['Not recorded', '1 January', '2 January']);
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+  });
+
+  it('[IHM-15] renders the heading of the name variants as the glossary term that opens its definition', () => {
+    renderForm(vi.fn<IdentityAction>());
+
+    const button = screen.getByRole('button', { name: 'Name variants' });
+    const opened = screen.getByText(
+      'The display name, spelling variants and nicknames under which the press names a followed player.',
+      { exact: true },
+    );
+    expect(button).toHaveAttribute('popovertarget', opened.id);
+  });
+
+  it('[JOU-12] [CL-JOU-20] sends the name, the variants kept and added in entry order, the team and the birthday', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<IdentityAction>().mockResolvedValue(OPENED);
+    renderForm(action);
+
+    await user.clear(screen.getByRole('textbox', { name: 'Name' }));
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Ansel V. Varga');
+    await user.click(
+      within(variantGroup(1)).getByRole('button', { name: 'Remove this name variant' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Add a name variant' }));
+    await user.selectOptions(
+      within(variantGroup(2)).getByRole('combobox', { name: 'Kind' }),
+      'Nickname',
+    );
+    await user.type(within(variantGroup(2)).getByRole('textbox', { name: 'Text' }), 'AV');
+    await user.click(within(variantGroup(2)).getByRole('checkbox', { name: 'Ambiguous' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Current team' }),
+      'Without team',
+    );
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Birthday' }), '29 February');
+
+    const { previous, fields } = await submitted(user, action);
+
+    expect(previous).toStrictEqual(OPENED);
+    expect(fields).toStrictEqual([
+      ['displayName', 'Ansel V. Varga'],
+      ['variant-0-kind', 'spelling'],
+      ['variant-0-text', 'Varga'],
+      ['variant-1-kind', 'nickname'],
+      ['variant-1-text', 'AV'],
+      ['variant-1-ambiguous', 'on'],
+      ['team', ''],
+      ['birthday', '02-29'],
+    ]);
+  });
+
+  it('[CL-JOU-16] shows what the birthday change adds and drops, keeping every typed value', async () => {
+    const user = userEvent.setup();
+    const counts = { eventsAdded: 1, casesAdded: 1, eventsDropped: 2, casesDropped: 0 };
+    const action = vi
+      .fn<IdentityAction>()
+      .mockResolvedValue({ ...OPENED, preview: { birthday: { month: 10, day: 23 }, counts } });
+    const { container } = renderForm(action);
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), ' Jr');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Birthday' }), '23 October');
+
+    await submitted(user, action);
+
+    expect(
+      await screen.findByText(
+        'This birthday change adds 1 birthday event and 1 case, and drops 2 events and 0 cases. Save the identity to apply it.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga Jr');
+    expect(screen.getByRole('combobox', { name: 'Birthday' })).toHaveValue('10-23');
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[JOU-12] [CL-JOU-13] shows each refused field with what to put right', async () => {
+    const user = userEvent.setup();
+    const errors = {
+      displayName: 'Enter his name as the press most often writes it.',
+      'variant-1-text': 'This is already one of his names: change it or remove it.',
+    };
+    const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, errors });
+    const { container } = renderForm(action);
+
+    await submitted(user, action);
+
+    const summary = await screen.findByRole('alert');
+    expect(summary).toHaveTextContent('The identity was not saved');
+    expect(
+      within(variantGroup(2)).getByRole('textbox', { name: 'Text' }),
+    ).toHaveAccessibleDescription('This is already one of his names: change it or remove it.');
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[CL-IHM-18] shows the player as he now stands beside the owner’s kept input', async () => {
+    const user = userEvent.setup();
+    const current = {
+      displayName: 'Ansel Q. Varga',
+      variants: [
+        { kind: 'spelling', text: 'Ansel Varga', isAmbiguous: false },
+        { kind: 'nickname', text: 'The Anchor', isAmbiguous: true },
+      ],
+      birthday: null,
+      teamId: 9,
+    } as const;
+    const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, current });
+    const { container } = renderForm(action);
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), ' Jr');
+
+    await submitted(user, action);
+
+    const notice = await screen.findByRole('alert');
+    expect(within(notice).getByRole('heading', { name: 'Changed elsewhere' })).toBeVisible();
+    expect(
+      within(notice)
+        .getAllByRole('definition')
+        .map((item) => item.textContent),
+    ).toStrictEqual([
+      'Ansel Q. Varga',
+      'Ansel Varga (Spelling variant)The Anchor (Nickname, ambiguous)',
+      'Not recorded',
+      'Mesa Ridge Owls',
+    ]);
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga Jr');
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, and names the other players', async () => {
+    const user = userEvent.setup();
+    const sharedVariants = [
+      { text: 'Dario Castell', playerId: OTHER, displayName: 'Dario Castell' },
+    ];
+    const action = vi
+      .fn<IdentityAction>()
+      .mockResolvedValue({ ...OPENED, saved: { sharedVariants } });
+    const { container } = renderForm(action);
+
+    await submitted(user, action);
+
+    expect(await screen.findByText('Identity saved.')).toBeVisible();
+    expect(
+      screen.getByText('Some of his names are also names of other followed players.'),
+    ).toBeVisible();
+    expect(
+      screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toStrictEqual([
+      ['Shared with Dario Castell', `/players/${OTHER}`],
+      ['Open the player page', `/players/${PLAYER}`],
+    ]);
+    expect(screen.queryByRole('button', { name: SAVE })).not.toBeInTheDocument();
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[IHM-58] offline, says why the save is unavailable, and sends nothing', async () => {
+    const action = vi.fn<IdentityAction>();
+    const { container } = renderForm(action);
+
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => {
+      globalThis.dispatchEvent(new Event('offline'));
+    });
+
+    expect(screen.getByRole('button', { name: SAVE })).toBeDisabled();
+    expect(screen.getByText(OFFLINE_REASON)).toBeVisible();
+    expect(action).not.toHaveBeenCalled();
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+});
