@@ -554,9 +554,8 @@ a pass, hence a row: one row for every pass, as the module map adopted.
 server instance), primary key `(minute_at, instance_id)`: at most one row a minute per instance,
 written by each database pass and at each render of an authenticated page, a client navigation
 included, by the page guard, from which the month's compute-hours are estimated with the database's
-five-minute idle tail (TRV-03, TRV-04, module map `quotas`). Until F-followups-shell (issue #496)
-moves it to the page guard, the authenticated layout records it at full page loads only. Kept for
-the current and the previous month, then deleted by the purge.
+five-minute idle tail (TRV-03, TRV-04, module map `quotas`). Kept for the current and the previous
+month, then deleted by the purge.
 
 ### 1.18 `database_size_samples` — measured volumes
 
