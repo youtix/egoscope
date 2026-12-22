@@ -30,11 +30,12 @@ export type StorageAccess = Readonly<{ storage: BackupStorage; context: CallCont
  * What a storage call records in the application's tables beside the call itself, when it
  * is not the usual. `counted_only`: the quota guard counts the call, and a failed one is not
  * journaled, since the call answers the owner at once and keeps no work to try again (TRV-41,
- * TRV-42); `checkStorage` sets it for the round trip of the installation check. A later value
- * will turn the quota guard off too, for a call that reads and writes no table of the
- * application.
+ * TRV-42); `checkStorage` sets it for the round trip of the installation check. `nothing`:
+ * the call goes out without the quota guard and a failed one is not journaled, for a call
+ * that must read and write no table of the application, the backup taken before a migration
+ * while the tables still have the structure of the previous version (TRV-55, CL-TRV-19).
  */
-type StorageRecording = 'counted_only';
+type StorageRecording = 'counted_only' | 'nothing';
 
 /**
  * The access of a storage call inside the module, where `recording` says what the call
@@ -84,13 +85,18 @@ async function journalFailedCall(db: Database, error: BackupStorageError): Promi
  * journaled once as `service_call_failed`, in a transaction of its own after the quota guard
  * recorded the call, and its failure is returned unchanged (TRV-41, TRV-44). The writer is
  * off for an access whose `recording` is `counted_only`, which is the round trip of the
- * installation check alone (TRV-42).
+ * installation check alone (TRV-42), and the guard too for one whose `recording` is
+ * `nothing`, which is the backup before a migration (TRV-55).
  */
 export async function callStorage<T>(
   db: Database,
   { bytes, recording }: StorageCallOptions,
   call: () => Promise<BackupStorageOutcome<T>>,
 ): Promise<Result<T, StorageFailure>> {
+  if (recording === 'nothing') {
+    const outcome = await call();
+    return outcome.ok ? ok(outcome.value) : err(outcome.error);
+  }
   const estimate =
     bytes === undefined ? { requests: ONE_REQUEST } : { requests: ONE_REQUEST, bytes };
   const guarded = await withQuota(

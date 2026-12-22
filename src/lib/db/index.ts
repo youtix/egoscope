@@ -1,5 +1,5 @@
 export { getDb, getDirectDb } from './database';
-export { migrateDatabase } from './migrate-database';
+export { migrateDatabase, migrationCounts, reasonOf } from './migrate-database';
 export { ping } from './ping';
 export {
   accounts,
@@ -124,13 +124,15 @@ export { isOutsideArchive } from './schema/archive';
 export { nextValue } from './sequence';
 export type { SequenceName } from './sequence';
 export { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
+export { createTestDatabaseAt } from './test-database-at';
 export { transaction } from './transaction';
 export type { Transaction } from './transaction';
 export { isUuid } from './uuid';
 export { updateVersioned } from './versioned';
 export type { NoLongerExists, VersionedChange, VersionedTable } from './versioned';
 export type { DatabaseError, DatabaseResult } from './database';
-export type { MigrationError, MigrationResult } from './migrate-database';
+export type { MigrationCounts, MigrationError, MigrationResult } from './migrate-database';
 export type { PingError, PingResult } from './ping';
 export type { TestDatabase } from './test-database';
+export type { TestDatabaseAt } from './test-database-at';
 export type { Database } from './types';

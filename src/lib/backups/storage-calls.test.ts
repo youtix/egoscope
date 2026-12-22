@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createFakeBackupStorage } from '@/lib/backup-storage';
@@ -6,7 +6,9 @@ import {
   createTestDatabase,
   journalEntries,
   journalTechnicalDetails,
+  outboxFacts,
   parameterOverrides,
+  quotaHolds,
   quotaUsage,
 } from '@/lib/db';
 import { list } from '@/lib/journal';
@@ -280,5 +282,62 @@ describe('a call to the backup storage', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     expect(everything).not.toContain(REPOSITORY_MARKER);
     expect(everything).not.toContain(TOKEN_MARKER);
     expect(page.entries).toHaveLength(1);
+  });
+
+  /** The rows of each table that the quota guard and the journal read or write. */
+  const recorded = async () => ({
+    quotaUsage: await db.$count(quotaUsage),
+    quotaHolds: await db.$count(quotaHolds),
+    parameterOverrides: await db.$count(parameterOverrides),
+    journalEntries: await db.$count(journalEntries),
+    outboxFacts: await db.$count(outboxFacts),
+  });
+
+  it('[TRV-55] [CL-TRV-19] makes a call of the backup before a migration through no table: it succeeds and fails as a value where those tables are gone, which a counted call reaches', async () => {
+    const quiet: StorageCallAccess = { ...backup, recording: 'nothing' };
+    await fake.ensureContainer(CONTEXT);
+    // The tables of the quota guard and of the journal, gone: a call that read or wrote one would throw.
+    await db.execute(
+      sql`drop table quota_usage, quota_holds, parameter_overrides, journal_entries, outbox_facts cascade`,
+    );
+    const succeeded = await listed(quiet);
+    fake.failNext('list', UNAVAILABLE);
+    const failed = await listed(quiet);
+
+    expect([succeeded, failed]).toStrictEqual([
+      { ok: true, value: [] },
+      { ok: false, error: UNAVAILABLE },
+    ]);
+    // A counted call reads the quota tables, which are gone: undefined_table.
+    await expect(listed()).rejects.toMatchObject({ cause: { code: '42P01' } });
+  });
+
+  it('[TRV-55] [TRV-41] counts no call of the backup before a migration and journals none of its failures, while the same calls of a backup are counted and journaled', async () => {
+    const quiet: StorageCallAccess = { ...backup, recording: 'nothing' };
+    await fake.ensureContainer(CONTEXT);
+    const before = await recorded();
+    await listed(quiet);
+    fake.failNext('list', UNAVAILABLE);
+    await listed(quiet);
+    const afterQuiet = await recorded();
+    await listed();
+    fake.failNext('list', UNAVAILABLE);
+    await listed();
+
+    expect(before).toStrictEqual({
+      quotaUsage: 0,
+      quotaHolds: 0,
+      parameterOverrides: 0,
+      journalEntries: 0,
+      outboxFacts: 0,
+    });
+    expect(afterQuiet).toStrictEqual(before);
+    const counted = await db
+      .select({ used: quotaUsage.used, limitKey: quotaUsage.limitKey })
+      .from(quotaUsage);
+    expect(counted).toContainEqual({ used: 2, limitKey: REQUESTS_PER_HOUR });
+    expect(await stored()).toStrictEqual([
+      { ...FAILED_CALL, details: { service: 'backup_storage', errorCode: 'unavailable' } },
+    ]);
   });
 });
