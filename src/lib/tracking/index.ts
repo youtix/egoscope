@@ -24,7 +24,10 @@ export type { ExpectedGameStart, TrackedCaseCreated, TrackedCaseRefusal } from '
 export { recordDecision } from './decisions';
 export type { DecisionInput, DecisionRecordRefusal, PostTipOffDecisionKind } from './decisions';
 // forecasts.ts: refreshForecasts, nextDueAt
-// results.ts: runAfterStatsUpdate
+// results.ts
+export { runAfterStatsUpdate } from './results';
+export type { ResultsProgress, ResultsRun } from './results';
+export type { TrackedGameResult } from './result-content';
 // validation-table.ts: validationTable
 // references.ts: moveCaseReferences, moveEventReferences
 // queries.ts: trackedCase, trackedCasesOfPlayer, results
