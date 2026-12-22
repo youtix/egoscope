@@ -34,7 +34,9 @@ const SENT = {
   chatId: 700_000_001,
   telegramMessageId: 1,
 } as const;
+const DEFERRED = { status: 'deferred', scheduledSendAt: new Date(AT) } as const;
 const INCONCLUSIVE = { verdictLevel: 'inconclusive', verdictDirection: null } as const;
+const TRADE_REQUEST = 'trade-request';
 
 /** The journal entry of a message of `category` discarded. */
 const discarded = (category: string) => ({
@@ -79,12 +81,26 @@ describe('the messages that the settings refuse', { timeout: DATABASE_TEST_TIMEO
       .from(journalEntries)
       .where(eq(journalEntries.messageKey, 'telegram_message_discarded'))
       .orderBy(asc(journalEntries.id));
-  /** An alert of a sheet of its own, whose verdict at issue is `verdict`. */
-  async function alertOf(verdict: Partial<typeof INCONCLUSIVE> = {}) {
+  /**
+   * An alert of a sheet of its own, whose verdict at issue is `verdict`, with an inconclusive
+   * trend or an inconclusive later section when `inconclusive` names one.
+   */
+  async function alertOf(
+    verdict: Partial<typeof INCONCLUSIVE> = {},
+    inconclusive: 'trend' | 'later' | null = null,
+  ) {
     const { id: playerId } = await insertPlayer(db);
     const sheet = await insertAlertSheet(db, { playerId });
     const section = await insertSheetSection(db, { alertSheetId: sheet.id });
     await insertSheetSnapshot(db, { owner: { sectionId: section.id }, overrides: verdict });
+    if (inconclusive === 'trend') {
+      const trend = { ...INCONCLUSIVE, kind: 'trend' } as const;
+      await insertSheetSnapshot(db, { owner: { sectionId: section.id }, overrides: trend });
+    } else if (inconclusive === 'later') {
+      const overrides = { kind: 'later_event', eventTypeId: TRADE_REQUEST } as const;
+      const later = await insertSheetSection(db, { alertSheetId: sheet.id, overrides });
+      await insertSheetSnapshot(db, { owner: { sectionId: later.id }, overrides: INCONCLUSIVE });
+    }
     const message = await insertNotificationMessage(db, { overrides: { kind: 'alert' } });
     await insertMessageFact(db, { message, overrides: { alertSheetId: sheet.id } });
   }
@@ -111,7 +127,7 @@ describe('the messages that the settings refuse', { timeout: DATABASE_TEST_TIMEO
     expect(await journal()).toStrictEqual([discarded('alerts'), discarded('incidents')]);
   });
 
-  it('[TEL-24] [TEL-26] [CA-TEL-11] [CL-TEL-20] discards as category_disabled the messages of a category or a sub-option that is off, the inconclusive alerts among the alerts, and nothing else', async () => {
+  it('[TEL-24] [TEL-26] [CA-TEL-11] [CL-TEL-20] discards as category_disabled the messages of a category or a sub-option that is off, failed and deferred ones included, the alerts whose verdict at issue is inconclusive among the alerts, and nothing else', async () => {
     const kinds: readonly Kind[] = [
       'tracked_game_result',
       'deadline_reminder',
@@ -121,9 +137,16 @@ describe('the messages that the settings refuse', { timeout: DATABASE_TEST_TIMEO
       'pass_digest',
     ];
     await insertAll(kinds);
+    // Failed and deferred messages of a category turned off and of one left on (decision (o)(4)).
+    await insertAll(['tracked_game_result', 'backtest_request_to_do'], FAILED);
+    await insertAll(['deadline_reminder', 'incident_start'], DEFERRED);
     await insertEventType(db);
+    await insertEventType(db, { id: TRADE_REQUEST, name: 'Trade request' });
     await alertOf(INCONCLUSIVE);
     await alertOf();
+    // A conclusive verdict at issue, beside an inconclusive trend or a later inconclusive section.
+    await alertOf({}, 'trend');
+    await alertOf({}, 'later');
     await discard();
     const untouched = await rows();
     await setOwnerParam(db, 'notifications.category.trackedResults', false);
@@ -132,7 +155,14 @@ describe('the messages that the settings refuse', { timeout: DATABASE_TEST_TIMEO
     await setOwnerParam(db, 'notifications.inconclusiveAlerts', false);
     await discard();
 
-    expect(untouched.every(([, status]) => status === 'to_send')).toBe(true);
+    expect(untouched.map(([, status]) => status)).toStrictEqual([
+      ...kinds.map(() => 'to_send'),
+      'failed',
+      'failed',
+      'deferred',
+      'deferred',
+      ...Array.from({ length: 4 }, () => 'to_send'),
+    ]);
     const disabled = ['discarded', 'category_disabled'];
     expect(await rows()).toStrictEqual([
       ['tracked_game_result', ...disabled],
@@ -141,9 +171,24 @@ describe('the messages that the settings refuse', { timeout: DATABASE_TEST_TIMEO
       ['incident_end', ...disabled],
       ['incident_start', 'to_send', null],
       ['pass_digest', 'to_send', null],
+      ['tracked_game_result', ...disabled],
+      ['backtest_request_to_do', 'failed', null],
+      ['deadline_reminder', ...disabled],
+      ['incident_start', 'deferred', null],
       ['alert', ...disabled],
       ['alert', 'to_send', null],
+      ['alert', 'to_send', null],
+      ['alert', 'to_send', null],
     ]);
+    // Each one to send or deferred is journaled, a failed one not (domain model §2.2).
+    const entries = await journal();
+    const categories = ['alerts', 'backtest_requests', 'incidents', 'tracked_results'];
+    const counts = categories.map(
+      (category) =>
+        entries.filter((entry) => JSON.stringify(entry) === JSON.stringify(discarded(category)))
+          .length,
+    );
+    expect([entries.length, counts]).toStrictEqual([5, [1, 2, 1, 1]]);
   });
 
   it('[TEL-25] [CL-TEL-20] leaves discarded for good what a switch turned off and on again discarded', async () => {

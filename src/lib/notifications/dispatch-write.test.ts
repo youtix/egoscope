@@ -173,7 +173,7 @@ describe('the writing of a pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[TEL-19] [CA-TEL-09] [CL-TEL-31] groups the messages of a pass into its digest, which carries their event rows, and leaves a single one alone', async () => {
+  it('[TEL-19] [CA-TEL-09] [CL-TEL-31] groups the messages of a pass into its digest, which carries their event rows, and leaves a single one alone, and each message of no pass', async () => {
     const events = await Promise.all(
       [1, 2, 3].map(async () => insertDetectedEvent(db, { playerId })),
     );
@@ -185,10 +185,15 @@ describe('the writing of a pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ];
     await write(grouped);
     await write([await proposal({ eventIds: [a], passId: OTHER_PASS })], AT, OTHER_PASS);
-    await write([await proposal({ passId: null, eventIds: [c] })], AT, null);
+    const ofNoPass = [
+      await proposal({ passId: null, eventIds: [c] }),
+      await proposal({ passId: null }),
+      await proposal({ passId: null }),
+    ];
+    await write(ofNoPass, AT, null);
     const rows = await messages();
     const digest = rows.find(({ kind }) => kind === 'pass_digest');
-    const [alone, withoutPass] = rows.slice(-2).map(({ id }) => id);
+    const [alone, withoutPass] = rows.slice(-4).map(({ id }) => id);
 
     expect(
       rows.map(({ status, groupedIntoMessageId, passId }) => [
@@ -202,6 +207,8 @@ describe('the writing of a pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['grouped', digest?.id, PASS],
       ['to_send', null, PASS],
       ['to_send', null, OTHER_PASS],
+      ['to_send', null, null],
+      ['to_send', null, null],
       ['to_send', null, null],
     ]);
     expect(await eventRows()).toStrictEqual([
@@ -300,10 +307,18 @@ describe('the writing of a pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[TEL-20] reads the quiet hours of notifications.quietHours', async () => {
+  it('[TEL-20] reads the quiet hours of notifications.quietHours, in the zone of display.timeZone', async () => {
     await setOwnerParam(db, 'notifications.quietHours', { start: '12:00', end: '14:00' });
     const later = await write([await proposal()]);
-    expect(later).toStrictEqual([toEpochMs(Date.UTC(2026, 10, 20, 13))]);
+    // 13:00 in Paris is 01:00 in Auckland (UTC+13 in November), inside 23:00 to 08:00.
+    await setOwnerParam(db, 'notifications.quietHours', { start: '23:00', end: '08:00' });
+    await setOwnerParam(db, 'display.timeZone', 'Pacific/Auckland');
+    const elsewhere = await write([await proposal({ passId: OTHER_PASS })], AT, OTHER_PASS);
+
+    expect([later, elsewhere]).toStrictEqual([
+      [toEpochMs(Date.UTC(2026, 10, 20, 13))],
+      [toEpochMs(Date.UTC(2026, 10, 20, 19))],
+    ]);
   });
 
   it('[TEL-15] [CL-TEL-08] writes an end due later to send at its instant, deferred when that falls in the quiet hours', async () => {

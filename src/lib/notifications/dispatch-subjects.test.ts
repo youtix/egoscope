@@ -98,8 +98,25 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       Object.assign(tx._.session, { logger });
       return draftsOf(tx, facts, AT);
     });
+  /** The first game of 2025-26 and 2026-27 scheduled after SEASON_EVENING, and its team. */
+  async function nextGame() {
+    await insertLeagueSeason(db, '2025-26');
+    await insertLeagueSeason(db, '2026-27');
+    const ahead = and(
+      eq(games.status, 'scheduled'),
+      gt(games.scheduledStartAt, new Date(SEASON_EVENING)),
+    );
+    const [next] = await db
+      .select({ id: games.id, team: games.homeTeamId, startAt: games.scheduledStartAt })
+      .from(games)
+      .where(ahead)
+      .orderBy(asc(games.scheduledStartAt), asc(games.id))
+      .limit(1);
+    assert.ok(next !== undefined);
+    return { id: next.id, startAt: next.startAt, team: { currentTeamId: next.team } };
+  }
 
-  it('[TEL-09] [TEL-14] [TEL-38] names a request with its player, its detected and calendar events, the game of a deadline change and its event, and a proposal with nothing to read', async () => {
+  it('[TEL-09] [TEL-14] [TEL-21] [TEL-38] names a request with its player, its deadline game when it has one, and its detected and calendar events, the game of a deadline change and its event, and a proposal with nothing to read', async () => {
     const request = await insertRequest(db, { playerId });
     const detected = await insertDetectedEvent(db, { playerId });
     const moved = await insertDetectedEvent(db, { playerId });
@@ -112,12 +129,21 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     await db.insert(backtestRequestEvents).values(attached);
     const backtestRequestId = request.id;
     const changed = { backtestRequestId, deadlineGameId: 42, playerEventId: moved.id };
+    const next = await nextGame();
+    const { id: followed } = await insertPlayer(db, { source: 'p02', overrides: next.team });
+    const createdAt = new Date(SEASON_EVENING);
+    const scheduled = await insertRequest(db, { playerId: followed, overrides: { createdAt } });
 
     const { drafts, moot } = await draftsAt([
       factOf('backtest_request_to_do', { backtestRequestId }),
       factOf('backtest_request_deadline_changed', changed),
       factOf('type_proposal_new', { eventTypeId: 'media-storm' }),
     ]);
+    // Read on the evening of its creation, the request has its player's next game as deadline.
+    const ofScheduled = factOf('backtest_request_to_do', { backtestRequestId: scheduled.id });
+    const withGame = await db.transaction(async (tx) =>
+      draftsOf(tx, [ofScheduled], SEASON_EVENING),
+    );
     expect(moot).toStrictEqual([]);
     expect(drafts).toStrictEqual([
       expected(
@@ -132,12 +158,23 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       ),
       expected('new_type_proposal', { eventTypeId: 'media-storm' }, {}),
     ]);
+    expect(withGame.drafts).toStrictEqual([
+      expected(
+        'backtest_request_to_do',
+        { backtestRequestId: scheduled.id },
+        { playerId: followed, gameId: next.id },
+      ),
+    ]);
   });
 
-  it('[TEL-11] [TEL-12] [TEL-38] [CL-TEL-31] names an alert with every event of its sheet, its current game, its lateness and its verdict at issue, an update with its own event, holding the sheet first', async () => {
+  it('[TEL-11] [TEL-12] [TEL-38] [CL-TEL-31] names an alert with every event of its sheet, its current game and not a replaced one, its lateness and its verdict at issue, an update with its own event, holding the sheet first', async () => {
     await insertEventType(db, { id: TRADE_REQUEST, name: 'Trade request' });
     await insertLeagueSeason(db, '2024-25');
-    const [game] = await db.select({ id: games.id }).from(games).orderBy(asc(games.id)).limit(1);
+    const [replaced, game] = await db
+      .select({ id: games.id })
+      .from(games)
+      .orderBy(asc(games.id))
+      .limit(2);
     const sheet = await insertAlertSheet(db, { playerId, overrides: { isLate: true } });
     const initial = await insertSheetSection(db, { alertSheetId: sheet.id });
     const owner = { sectionId: initial.id };
@@ -155,6 +192,17 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     const [first = 0, second = 0] = playerEvents.map(({ id }) => id);
     await insertSheetEvent(db, { sectionId: initial.id, playerEventId: first });
     await insertSheetEvent(db, { sectionId: later.id, playerEventId: second });
+    // A replaced expected game, recorded first, then the current one (ALE-15).
+    const supersession = {
+      state: 'superseded',
+      supersededAt: new Date(AT),
+      supersessionReason: 'postponed',
+    } as const;
+    await insertExpectedGame(db, {
+      alertSheetId: sheet.id,
+      gameId: replaced?.id ?? null,
+      overrides: supersession,
+    });
     await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: game?.id ?? null });
     const update = await insertSheetUpdate(db, {
       alertSheetId: sheet.id,
@@ -196,14 +244,26 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     expect(firstSheetRead).toBe(lock);
   });
 
-  it('[TEL-13] [TEL-38] names a tracked result with its case, its player and the detected events of its case', async () => {
-    const tracked = await insertDetectedTrackedCase(db, { playerId });
+  it('[TEL-13] [TEL-38] names a tracked result with its case, its player, its measured game and the detected events of its case, never a historical one', async () => {
+    await insertLeagueSeason(db, '2024-25');
+    const [game] = await db.select({ id: games.id }).from(games).orderBy(asc(games.id)).limit(1);
+    assert.ok(game !== undefined);
+    const measured = { measuredGameId: game.id, statusReason: 'baseline_building' } as const;
+    const tracked = await insertDetectedTrackedCase(db, { playerId, overrides: measured });
     const result = await insertTrackedGameResult(db, { trackedCaseId: tracked.id });
     const [event] = await db
       .select({ id: events.id })
       .from(events)
       .where(eq(events.caseId, tracked.caseId));
     assert.ok(event !== undefined);
+    // A case gathers the events of its player, type and game, whatever their origin.
+    const request = await insertRequest(db, { playerId });
+    const imported = await insertImport(db, { request });
+    await insertHistoricalEvent(db, {
+      playerId,
+      originImportId: imported.id,
+      overrides: { caseId: tracked.caseId },
+    });
 
     const { drafts } = await draftsAt([
       factOf('tracked_result_ready', { lot2SubjectId: result.id }),
@@ -212,7 +272,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       expected(
         'tracked_game_result',
         { caseId: tracked.caseId },
-        { playerId, eventIds: [event.id] },
+        { playerId, gameId: game.id, eventIds: [event.id] },
       ),
     ]);
   });
@@ -259,31 +319,21 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
   });
 
   it('[TEL-10] [TEL-38] gives a deadline reminder due as a message of no pass naming the detected events of its request', async () => {
-    await insertLeagueSeason(db, '2025-26');
-    await insertLeagueSeason(db, '2026-27');
+    const next = await nextGame();
     await insertTelegramLink(db);
-    const after = gt(games.scheduledStartAt, new Date(SEASON_EVENING));
-    const ahead = and(eq(games.status, 'scheduled'), after);
-    const [next] = await db
-      .select({ id: games.id, team: games.homeTeamId, startAt: games.scheduledStartAt })
-      .from(games)
-      .where(ahead)
-      .orderBy(asc(games.scheduledStartAt), asc(games.id))
-      .limit(1);
-    const team = { currentTeamId: next?.team ?? null };
-    const { id: followed } = await insertPlayer(db, { source: 'p02', overrides: team });
+    const { id: followed } = await insertPlayer(db, { source: 'p02', overrides: next.team });
     const overrides = { trigger: 'detection', createdAt: new Date(SEASON_EVENING) } as const;
     const request = await insertRequest(db, { playerId: followed, overrides });
     const detected = await insertDetectedEvent(db, { playerId: followed });
     const attached = { backtestRequestId: request.id, playerEventId: detected.id };
     await db.insert(backtestRequestEvents).values(attached);
-    const dueAt = toEpochMs(Math.max(SEASON_EVENING, (next?.startAt.getTime() ?? 0) - LEAD));
+    const dueAt = toEpochMs(Math.max(SEASON_EVENING, next.startAt.getTime() - LEAD));
 
     const drafts = await db.transaction(async (tx) => dueReminderDrafts(tx, dueAt));
-    const fact = { backtestRequestId: request.id, deadlineGameId: next?.id ?? null };
+    const fact = { backtestRequestId: request.id, deadlineGameId: next.id };
     expect(drafts).toStrictEqual([
       {
-        ...expected('deadline_reminder', fact, { playerId: followed, gameId: next?.id ?? null }),
+        ...expected('deadline_reminder', fact, { playerId: followed, gameId: next.id }),
         passId: null,
         eventIds: [detected.id],
         bornAt: null,

@@ -22,10 +22,11 @@ import { releaseDeferred } from './dispatch-release';
 
 import type { Database } from '@/lib/db';
 
-// Two ends of the quiet hours, 08:00 in Paris, and an instant of the first night.
+// Three ends of the quiet hours, 08:00 in Paris, and an instant of the first night.
 const NIGHT = toEpochMs(Date.UTC(2026, 10, 20, 23));
 const END = toEpochMs(Date.UTC(2026, 10, 21, 7));
 const NEXT_END = toEpochMs(Date.UTC(2026, 10, 22, 7));
+const THIRD_END = toEpochMs(Date.UTC(2026, 10, 23, 7));
 
 describe('the end of the quiet hours', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   type Kind = (typeof notificationMessages.$inferSelect)['kind'];
@@ -119,7 +120,7 @@ describe('the end of the quiet hours', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     );
   });
 
-  it('[TEL-19] [TEL-20] [CL-TEL-11] sends alone a single message, the alerts up to the threshold, and every message of an end whose digest exists already', async () => {
+  it('[TEL-19] [TEL-20] [CL-TEL-11] sends alone a single message, the alerts up to the threshold, and every message of an end whose digest exists already, and groups the alerts beyond the threshold', async () => {
     await setOwnerParam(db, 'notifications.alertGroupingThreshold', 2);
     const single = await deferred('new_type_proposal', END);
     const alerts = [await deferred('alert', NEXT_END), await deferred('alert', NEXT_END)];
@@ -131,13 +132,22 @@ describe('the end of the quiet hours', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       await deferred('new_type_proposal', NEXT_END),
     ];
     await release(NEXT_END);
+    const beyond = [
+      await deferred('alert', THIRD_END),
+      await deferred('alert', THIRD_END),
+      await deferred('alert', THIRD_END),
+    ];
+    await release(THIRD_END);
 
     const released = await rows();
-    expect(released.map(({ id, status }) => [id, status])).toStrictEqual([
-      [single, 'to_send'],
-      ...alerts.map((id) => [id, 'to_send']),
-      [(alerts[1] ?? 0) + 1, 'to_send'],
-      ...late.map((id) => [id, 'to_send']),
+    const digest = (beyond.at(-1) ?? 0) + 1;
+    expect(released.map(({ id, status, into }) => [id, status, into])).toStrictEqual([
+      [single, 'to_send', null],
+      ...alerts.map((id) => [id, 'to_send', null]),
+      [(alerts[1] ?? 0) + 1, 'to_send', null],
+      ...late.map((id) => [id, 'to_send', null]),
+      ...beyond.map((id) => [id, 'grouped', digest]),
+      [digest, 'to_send', null],
     ]);
   });
 });

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, incidents } from '@/lib/db';
+import { createTestDatabase, incidents, telegramLinks } from '@/lib/db';
 import { emit } from '@/lib/outbox';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -106,6 +107,20 @@ describe('the next instant of the notifications', { timeout: DATABASE_TEST_TIMEO
     await insert({ kind: 'catch_up', createdAt: new Date(AT - 2 * HOUR), ...failedAt(AT, 1) });
 
     expect([called, await due()]).toStrictEqual([AT, AT + CATCH_UP_INTERVAL]);
+  });
+
+  it('[TEL-36] [CL-TEL-12] gives a catch-up right after a send that succeeded since its failure, and a deferred catch-up when it may be tried, never at its planned instant', async () => {
+    await insertTelegramLink(db, {
+      overrides: { lastSuccessfulSendAt: new Date(AT - 10 * MINUTE) },
+    });
+    const deferred = { status: 'deferred', scheduledSendAt: new Date(AT - HOUR) } as const;
+    const failed = failedAt(AT - 30 * MINUTE, 1);
+    await insert({ kind: 'catch_up', createdAt: new Date(AT - 2 * HOUR), ...deferred, ...failed });
+    const afterSuccess = await due();
+    const earlier = { lastSuccessfulSendAt: new Date(AT - HOUR) };
+    await db.update(telegramLinks).set(earlier).where(eq(telegramLinks.id, 1));
+
+    expect([afterSuccess, await due()]).toStrictEqual([AT, AT + 30 * MINUTE]);
   });
 
   it('[TEL-15] gives the next reminder of an open incident, the earliest instant of all', async () => {

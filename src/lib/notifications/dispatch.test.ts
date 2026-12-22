@@ -1,11 +1,13 @@
+import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gt } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   backtestRequestEvents,
   createTestDatabase,
+  games,
   notificationMessageEvents,
   notificationMessages,
 } from '@/lib/db';
@@ -16,6 +18,7 @@ import {
   insertDetectedEvent,
   insertDetectedTrackedCase,
   insertEventType,
+  insertLeagueSeason,
   insertMessageFact,
   insertNotificationMessage,
   insertPlayer,
@@ -40,10 +43,20 @@ const SECRET_KEY = randomBytes(32);
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 12));
 const NIGHT = toEpochMs(Date.UTC(2026, 10, 20, 23));
 const QUIET_END = toEpochMs(Date.UTC(2026, 10, 21, 7));
+// Midnight in Paris before 8 November, when the league's fixture still has games to play.
+const SEASON_NIGHT = toEpochMs(Date.UTC(2026, 10, 7, 23));
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-// The default of notifications.incidentRecurrenceGraceHours.
+// The defaults of notifications.incidentRecurrenceGraceHours and incidentReminderDays.
 const GRACE = 6 * HOUR;
+const REMINDER_PERIOD = 72 * HOUR;
+const FAILED = {
+  status: 'failed',
+  attemptCount: 1,
+  firstFailureAt: new Date(AT),
+  lastFailureAt: new Date(AT),
+  lastFailureKind: 'temporary',
+} as const;
 // The chat of insertTelegramLink.
 const CHAT = 700_000_001;
 const PROPOSED = 'proposed-type';
@@ -79,10 +92,10 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   const setClock = (at: number) => {
     clock.advance(at - clock.now());
   };
-  /** Runs the dispatch at `at`, its budget ending at `endsAt`. */
-  const run = async (at: number, endsAt = at + MINUTE) => {
+  /** Runs the dispatch at `at`, its budget ending a minute later. */
+  const run = async (at: number) => {
     setClock(at);
-    const budget = { endsAt: toEpochMs(endsAt) };
+    const budget = { endsAt: toEpochMs(at + MINUTE) };
     return loaded.notifications.dispatch({ db, now: toEpochMs(at), budget });
   };
   /** Records `facts` at the clock's instant, of the pass `passId`. */
@@ -113,6 +126,7 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         reason: notificationMessages.discardReason,
         scheduledSendAt: notificationMessages.scheduledSendAt,
         into: notificationMessages.groupedIntoMessageId,
+        isUrgent: notificationMessages.isUrgent,
       })
       .from(notificationMessages)
       .orderBy(asc(notificationMessages.id));
@@ -120,6 +134,59 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const rows = await messages();
     return rows.map(({ kind, status }) => [kind, status]);
   };
+  /** Marks every message to send as sent at the clock's instant. */
+  const sendAll = async () => {
+    const rows = await messages();
+    for (const { id, status } of rows) {
+      if (status !== 'to_send') {
+        continue;
+      }
+      const sentAt = new Date(clock.now());
+      const sent = {
+        status: 'sent',
+        sentAt,
+        text: 'Sent.',
+        chatId: CHAT,
+        telegramMessageId: id,
+      } as const;
+      await db.update(notificationMessages).set(sent).where(eq(notificationMessages.id, id));
+    }
+  };
+  /** Opens a press source down and the collection impossible, each in a pass, sends their starts. */
+  async function openTwo() {
+    const source = await insertPressSource(db);
+    const causes = [
+      { kind: 'press_source_down', pressSourceId: source.id },
+      { kind: 'collection_impossible' },
+    ] as const;
+    for (const [index, cause] of causes.entries()) {
+      await db.transaction(async (tx) => open(tx, cause, passOf(index + 1)));
+    }
+    await run(AT);
+    await sendAll();
+    return causes;
+  }
+  /**
+   * The database, whose transactions end at `endsAt` once fewer than `total` facts are pending:
+   * a pass that outlasts the budget of its run.
+   */
+  const slowAfterFirstFact = (endsAt: number, total: number): Database =>
+    new Proxy(db, {
+      get: (target, key) => {
+        const value: unknown = Reflect.get(target, key);
+        if (key !== 'transaction') {
+          return value;
+        }
+        return async (work: Parameters<Database['transaction']>[0]) => {
+          const result = await target.transaction(work);
+          const left = await pending(target);
+          if (left.length < total) {
+            setClock(endsAt);
+          }
+          return result;
+        };
+      },
+    });
   /** A request of the player `source`, naming a detected event of that player. */
   async function request(source: LeaguePlayer) {
     const { id: playerId } = await insertPlayer(db, { source });
@@ -267,7 +334,7 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await pending(db)).toStrictEqual([]);
   });
 
-  it('[TEL-15] [CA-TEL-16] [CL-TEL-08] sends nothing more for a press source down and notified that fails again, and one end once it has worked for the recurrence delay', async () => {
+  it('[TEL-15] [CA-TEL-16] [CL-TEL-08] sends nothing more for a press source down and notified that fails again, and one end once it has worked for the recurrence delay, the reopening discarding the moot end alone', async () => {
     await insertTelegramLink(db);
     const source = await insertPressSource(db);
     const cause = { kind: 'press_source_down', pressSourceId: source.id } as const;
@@ -278,18 +345,13 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       return run(AT + n * 10 * MINUTE);
     };
     await step(0, open);
-    const sent = {
-      status: 'sent',
-      sentAt: new Date(AT),
-      text: 'Sent.',
-      chatId: CHAT,
-      telegramMessageId: 1,
-    } as const;
-    await db.update(notificationMessages).set(sent).where(eq(notificationMessages.id, 1));
+    await sendAll();
     await step(1, open);
     const afterRetry = await statuses();
     await step(2, close);
     const firstEnd = await dispatchWake();
+    // A failed message, which the end made moot by the reopening must not take with it.
+    await insertNotificationMessage(db, { overrides: { kind: 'new_type_proposal', ...FAILED } });
     await step(3, open);
     await step(4, close);
 
@@ -306,6 +368,7 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toStrictEqual([
       ['incident_start', 'sent', null, null],
       ['incident_end', 'discarded', 'moot', new Date(AT + 20 * MINUTE + GRACE)],
+      ['new_type_proposal', 'failed', null, null],
       ['incident_end', 'to_send', null, new Date(AT + 40 * MINUTE + GRACE)],
     ]);
     expect(await dispatchWake()).toBe(AT + 40 * MINUTE + GRACE);
@@ -330,18 +393,119 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[TRV-25] stops between two passes once its budget ends, and says that work remains', async () => {
+  it('[TRV-25] [TEL-19] stops between two passes once its budget ends during the first, and says that work remains, each fact of no pass being a pass of its own', async () => {
     await insertTelegramLink(db);
     const { facts } = await subjects();
-    await emitAll(facts.slice(0, 1), passOf(1));
-    await emitAll(facts.slice(2), passOf(2));
-    const spent = await run(AT, AT);
+    await emitAll(facts.filter((_, index) => index !== 1));
+    const endsAt = AT + MINUTE;
+    const budget = { endsAt: toEpochMs(endsAt) };
+    const slow = slowAfterFirstFact(endsAt, 2);
+    const spent = await loaded.notifications.dispatch({ db: slow, now: AT, budget });
     const left = await pending(db);
-    const untouched = await messages();
-    const finished = await run(AT, AT + 1);
+    const first = await statuses();
+    const finished = await run(AT + 2 * MINUTE);
 
-    expect([spent, left.length, untouched]).toStrictEqual([{ hasWorkLeft: true }, 2, []]);
-    expect([finished, await pending(db)]).toStrictEqual([{ hasWorkLeft: false }, []]);
+    expect([spent, left.map(({ kind }) => kind), first]).toStrictEqual([
+      { hasWorkLeft: true },
+      ['type_proposal_new'],
+      [['backtest_request_to_do', 'to_send']],
+    ]);
+    expect([finished, await pending(db), await statuses()]).toStrictEqual([
+      { hasWorkLeft: false },
+      [],
+      [
+        ['backtest_request_to_do', 'to_send'],
+        ['new_type_proposal', 'to_send'],
+      ],
+    ]);
+  });
+
+  it('[TEL-15] [TEL-19] [TEL-20] writes the incident reminders due, each alone though no pass groups them, and defers those due in the quiet hours to their end, pulling the wake plan there', async () => {
+    await insertTelegramLink(db);
+    await openTwo();
+    await run(AT + REMINDER_PERIOD);
+    const firsts = await statuses();
+    await sendAll();
+    const night = AT + 2 * REMINDER_PERIOD + 11 * HOUR;
+    setClock(night);
+    await writePlan(night);
+    await run(night);
+    const rows = await messages();
+    const seconds = rows.slice(4);
+    const end = new Date(QUIET_END + 2 * REMINDER_PERIOD);
+
+    expect(firsts).toStrictEqual([
+      ['incident_start', 'sent'],
+      ['incident_start', 'sent'],
+      ['incident_reminder', 'to_send'],
+      ['incident_reminder', 'to_send'],
+    ]);
+    expect(
+      seconds.map(({ kind, status, scheduledSendAt }) => [kind, status, scheduledSendAt]),
+    ).toStrictEqual([1, 2].map(() => ['incident_reminder', 'deferred', end]));
+    expect(await dispatchWake()).toBe(end.getTime());
+  });
+
+  it('[TEL-15] [TEL-24] [TEL-25] [CL-TEL-20] gives no end of an incident closed while notifications.incidentEnd or the incidents category was off, on again before the run', async () => {
+    await insertTelegramLink(db);
+    const causes = await openTwo();
+    const silenced = [
+      { key: 'notifications.incidentEnd', cause: causes[0] },
+      { key: 'notifications.category.incidents', cause: causes[1] },
+    ] as const;
+    for (const [index, { key, cause }] of silenced.entries()) {
+      setClock(AT + (2 * index + 1) * MINUTE);
+      await setOwnerParam(db, key, false);
+      await db.transaction(async (tx) => close(tx, cause, passOf(index + 3)));
+      setClock(AT + (2 * index + 2) * MINUTE);
+      await setOwnerParam(db, key, true);
+    }
+    await run(AT + 5 * MINUTE);
+
+    expect([await statuses(), await pending(db)]).toStrictEqual([
+      [
+        ['incident_start', 'sent'],
+        ['incident_start', 'sent'],
+      ],
+      [],
+    ]);
+  });
+
+  it('[TEL-21] [CA-TEL-09] [CL-TEL-22] sends at once and urgent a backtest request recorded in the quiet hours whose deadline game tips off before their end', async () => {
+    await insertTelegramLink(db);
+    await insertEventType(db);
+    await insertLeagueSeason(db, '2025-26');
+    await insertLeagueSeason(db, '2026-27');
+    const ahead = and(
+      eq(games.status, 'scheduled'),
+      gt(games.scheduledStartAt, new Date(SEASON_NIGHT)),
+    );
+    const [next] = await db
+      .select({ id: games.id, team: games.homeTeamId })
+      .from(games)
+      .where(ahead)
+      .orderBy(asc(games.scheduledStartAt), asc(games.id))
+      .limit(1);
+    assert.ok(next !== undefined);
+    // 01:00 in Paris, inside the quiet hours.
+    const tipOff = { scheduledStartAt: new Date(SEASON_NIGHT + HOUR) };
+    await db.update(games).set(tipOff).where(eq(games.id, next.id));
+    setClock(SEASON_NIGHT);
+    const team = { currentTeamId: next.team };
+    const { id: playerId } = await insertPlayer(db, { source: 'p01', overrides: team });
+    const { id: backtestRequestId } = await insertRequest(db, { playerId });
+    await emitAll([{ kind: 'backtest_request_to_do', backtestRequestId }], passOf(1));
+    await run(SEASON_NIGHT);
+
+    const rows = await messages();
+    expect(
+      rows.map(({ kind, status, isUrgent, scheduledSendAt }) => [
+        kind,
+        status,
+        isUrgent,
+        scheduledSendAt,
+      ]),
+    ).toStrictEqual([['backtest_request_to_do', 'to_send', true, null]]);
   });
 
   it('[TEL-31] writes the inbound filter again when it is lost, with the linked chat only, and leaves a filter in place', async () => {
