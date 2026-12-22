@@ -290,6 +290,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Affects:** IMP-17, H-IMP-08
 - **Problem:** fetching every article link meets paywalls, bot blocking and rate limits, which would mark many real articles « introuvable »; no retry or timeout is given.
 - **Ruling:** After saving, a background job (chunked, TRV-30) fetches each new or corrected link once: `GET`, a generic user agent carrying no personal data, up to 5 redirects followed, a 10-second timeout (parameter), one request at a time. The source is marked « introuvable » only when the final status is 404 or 410 or the host name does not resolve; any other outcome (401, 403, 429, 5xx, timeout, certificate error) marks nothing and is not stored. No retry. The mark is removed only when the link is corrected, which checks it again. The IMP-17 parameter turns the job off.
+  - As built: `runLinkCheck` of `src/lib/tasks/link-check.ts` runs the check as the task `link-check`, keeps the run's counts of checked and not-found sources, and journals one `links_checked` entry when the check has nothing left, with those summed counts, and none for a run that checked no source: the counts go from chunk to chunk in the run's cursor (`{ checked, notFound }`) while `processLinkChecks` answers `more`, and the entry is written only when `counts.checked > 0`.
 - **Why:** only those answers mean the page does not exist; everything else is noise the owner cannot act on.
 - **Owner review:** no
 
