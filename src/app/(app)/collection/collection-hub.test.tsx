@@ -165,6 +165,24 @@ describe('CollectionHub', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       '/collection/runs',
       'Last run on Tue 24 Nov 2026, 09:30: still running.',
     ]);
+    expect(screen.getByText('Times in Paris time')).toBeVisible();
+  });
+
+  it('[IHM-71] [CL-IHM-04] states the zone when only a detection run shows an instant', async () => {
+    const db = await servedDatabase();
+    const detection = await insertCollectionRun(db, {
+      overrides: { taskKey: 'detection', startedAt: new Date(NOW - HOUR_MS) },
+    });
+    await insertDetectionRun(db, { taskRunId: detection.id, overrides: { eventsCreated: 2 } });
+
+    render(await CollectionHub());
+
+    expect(screen.getByText('Times in Paris time')).toBeVisible();
+    expect(entriesShown()[4]).toStrictEqual([
+      'Detection journal',
+      '/collection/detection-journal',
+      'Last run on Tue 24 Nov 2026, 09:30: 2 events created.',
+    ]);
   });
 
   it('[IHM-71] states no zone while no instant is shown', async () => {
