@@ -19,8 +19,6 @@ export const detectionSentences = {
   journalNoRunMatches: 'No run started in this period: clear the filters to see every run.',
   journalNothingRun:
     'Detection has not run yet: each run of the detection or of the queue resumption adds an entry.',
-  taskDetection: 'Event detection',
-  taskClassificationResume: 'Classification queue resumption',
   journalRunStarted: '{task}, started {at}',
   perArticle: 'Per article',
   articlesReceived: 'Articles received',

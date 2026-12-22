@@ -1,6 +1,6 @@
 import { formatInstant } from '@/lib/time';
 import { DefinitionList } from '@/lib/ui';
-import { formatCount, sentence } from '@/lib/wording';
+import { formatCount, sentence, valueLabel } from '@/lib/wording';
 
 import type { DetectionCounters, DetectionJournalEntry } from '@/lib/detection';
 import type { SentenceKey } from '@/lib/wording';
@@ -52,12 +52,6 @@ const COUNTER_GROUPS = [
   },
 ] as const satisfies readonly CounterGroup[];
 
-// The names of the two tasks whose runs write an entry (DET-55, DET-10).
-const TASK_NAMES = {
-  detection: 'detection.taskDetection',
-  'classification-resume': 'detection.taskClassificationResume',
-} as const satisfies Readonly<Record<DetectionJournalEntry['taskKey'], SentenceKey>>;
-
 /** A counter as the screen writes it: a count, or "Not known" for the calls left that no answer gave. */
 function counterText(value: number | null): string {
   return value === null ? sentence('detection.quotaLeftUnknown') : formatCount(value);
@@ -76,7 +70,7 @@ export function RunEntry({
     <div className="flex min-w-0 flex-col gap-3">
       <p className="font-medium">
         {sentence('detection.journalRunStarted', {
-          task: sentence(TASK_NAMES[entry.taskKey]),
+          task: valueLabel('TaskKey', entry.taskKey),
           at: formatInstant(entry.startedAt, zone, 'short'),
         })}
       </p>
