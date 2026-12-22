@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { requestDerivation } from '@/lib/calendar-events';
 import {
   cases,
   createTestDatabase,
@@ -11,7 +12,7 @@ import {
   recalculationJobs,
   taskRuns,
 } from '@/lib/db';
-import { enqueue, processFetchQueue } from '@/lib/games';
+import { enqueue } from '@/lib/games';
 import { err } from '@/lib/result';
 import { requestFullRecalculation } from '@/lib/sensitivity';
 import { createFakeStatsSource } from '@/lib/stats-source';
@@ -34,7 +35,8 @@ import { runRecalculation } from './recalculation';
 import { runStatisticsFetch } from './statistics-fetch';
 
 import type { Database } from '@/lib/db';
-import type { FetchNeed } from '@/lib/games';
+import type { FetchNeed, FetchQueueContext, FetchQueueHooks, FetchQueueRun } from '@/lib/games';
+import type { Result } from '@/lib/result';
 import type { TaskContext } from '@/lib/scheduler';
 import type { FakeStatsSource, StatsSource, StatsSourceAccess } from '@/lib/stats-source';
 import type { EpochMs, FixedClock } from '@/lib/time';
@@ -46,10 +48,28 @@ vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
   return { ...original, statsSource: vi.fn(() => holder.access ?? original.statsSource()) };
 });
 
-// The queue itself, which a test may make answer one hook's failure.
+// Each call of the queue, recorded before the real queue runs it.
+const queue = vi.hoisted(() => ({
+  calls: [] as (readonly [FetchQueueContext, FetchQueueHooks<unknown>])[],
+}));
 vi.mock(import('@/lib/games'), async (importOriginal) => {
   const original = await importOriginal();
-  return { ...original, processFetchQueue: vi.fn(original.processFetchQueue) };
+  return {
+    ...original,
+    processFetchQueue: async <E>(
+      ctx: FetchQueueContext,
+      hooks: FetchQueueHooks<E>,
+    ): Promise<Result<FetchQueueRun, E>> => {
+      queue.calls.push([ctx, hooks]);
+      return original.processFetchQueue(ctx, hooks);
+    },
+  };
+});
+
+// The derivation request, which a test may make refuse once, as a hook then answers.
+vi.mock(import('@/lib/calendar-events'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, requestDerivation: vi.fn(original.requestDerivation) };
 });
 
 /** What `after` takes: a promise, or a callback that Next.js calls once the response is sent. */
@@ -185,11 +205,11 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const source = recorded(createFakeStatsSource(), []);
     serve(source);
     const context = await contextOf(db, 'statistics-fetch');
-    vi.mocked(processFetchQueue).mockClear();
+    queue.calls.length = 0;
 
     await expect(runStatisticsFetch(context)).resolves.toStrictEqual(SUCCEEDED);
 
-    const [call] = vi.mocked(processFetchQueue).mock.calls;
+    const [call] = queue.calls;
     expect({
       isDb: call?.[0].db === db,
       isSource: call?.[0].source === source,
@@ -215,20 +235,31 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     });
     await enqueue(db, seasonFile('season_games', SEASON, 3));
     const before = await unitsOf(db);
-    vi.mocked(processFetchQueue).mockClear();
+    queue.calls.length = 0;
 
     await expect(fetchRun(db)).resolves.toStrictEqual({ kind: 'done', result: 'failed' });
 
-    expect(vi.mocked(processFetchQueue).mock.calls).toHaveLength(0);
+    expect(queue.calls).toHaveLength(0);
     await expect(unitsOf(db)).resolves.toStrictEqual(before);
   });
 
   it('[TRV-30] [CL-SEN-16] ends the run as failed when a hook refused, which the queue answers', async () => {
     const { db } = await database();
     serve(recorded(createFakeStatsSource(), []));
-    vi.mocked(processFetchQueue).mockResolvedValueOnce(err('not_calendar_derived'));
+    // His first season stored and his team history changed: each records a derivation request.
+    await insertPlayer(db, { source: 'p05' });
+    await enqueue(db, seasonFile('season_games', SEASON, 3));
+    vi.mocked(requestDerivation).mockClear();
+    vi.mocked(requestDerivation).mockResolvedValueOnce(err('not_calendar_derived'));
 
     await expect(fetchRun(db)).resolves.toStrictEqual({ kind: 'done', result: 'failed' });
+
+    // The unit rolled back stays queued, and nothing asked for a derivation after the refusal.
+    const units = await unitsOf(db);
+    expect({
+      units: units.map(({ kind, season }) => ({ kind, season })),
+      requests: vi.mocked(requestDerivation).mock.calls.length,
+    }).toStrictEqual({ units: [{ kind: 'season_games', season: SEASON }], requests: 1 });
   });
 
   it('[TRV-30] [STA-40] answers more when the deadline cuts the run, the unit left due for the next chunk, which drains it', async () => {
