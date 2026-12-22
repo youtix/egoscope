@@ -18,11 +18,10 @@ export type PasswordChangeState = Readonly<{
 }>;
 
 /**
- * What a logout form shows after a logout: a message when the server could not end the
- * session; or the address that the device loads as a new document once it has erased its
- * data, the login page (IHM-08, CL-IHM-06).
+ * What a logout form shows when the server could not end the session (IHM-08): a logout
+ * that ends it opens the login page instead.
  */
-export type LogOutState = Readonly<{ message?: string; reloadAt?: `/log-in?${string}` }>;
+export type LogOutState = Readonly<{ message?: string }>;
 
 /** The state of a form before its first submission. */
 export const NOTHING_SENT: PasswordChangeState & LogOutState = {};

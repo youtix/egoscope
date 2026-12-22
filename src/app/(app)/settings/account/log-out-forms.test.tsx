@@ -17,12 +17,10 @@ type Action = (previous: LogOutState, formData: FormData) => Promise<LogOutState
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const LOG_OUT = 'Log out';
 const LOG_OUT_EVERYWHERE = 'Log out of all devices';
-const LOG_IN_AGAIN = '/log-in?next=%2F';
 const WARNING =
   'This device holds a draft that has not reached the server yet: logging out erases it. Drafts already on the server stay retrievable from their request.';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 const NOT_DONE = 'The app cannot log you out right now: try again in a few minutes.';
-const SCREENS = 'egoscope-screens';
 const IMPORT: DraftTarget = { kind: 'research_result', requestId: 1 };
 const PASTED = 'EVENT 1: the Redwater Foxes forward changes agents.';
 
@@ -36,18 +34,6 @@ const unreachable: DraftServer = { check: offline, load: offline, save: offline,
 /** Sets whether the device is online. */
 function setOnline(isOnline: boolean): void {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(isOnline);
-}
-
-/** The device's cache storage, holding the copy of a screen. */
-function deviceCaches() {
-  const stores = new Set([SCREENS]);
-  vi.stubGlobal('caches', {
-    delete: async (name: string) => {
-      await Promise.resolve();
-      return stores.delete(name);
-    },
-  });
-  return { names: () => [...stores] };
 }
 
 /**
@@ -81,24 +67,14 @@ async function confirmationOf(name: string): Promise<HTMLElement> {
   return screen.getByRole('button', { name });
 }
 
-/** A stand-in for the address of the document, whose `replace` the form calls, until the test ends. */
-function stubbedLocation() {
-  const replace = vi.fn<(address: string) => void>();
-  vi.stubGlobal('location', { replace });
-  return replace;
-}
-
 describe('the logouts of the account settings', () => {
   beforeEach(() => {
     vi.stubGlobal('indexedDB', new IDBFactory());
     setOnline(true);
-    localStorage.clear();
-    sessionStorage.clear();
   });
 
   it('[IHM-08] [TRV-62] without a draft on the device, ends at once the sessions of the logout chosen, each by its own action', async () => {
     const user = userEvent.setup();
-    stubbedLocation();
     const thisDevice = vi.fn<Action>().mockResolvedValue({});
     const allDevices = vi.fn<Action>().mockResolvedValue({});
     renderForms(thisDevice, allDevices);
@@ -119,7 +95,6 @@ describe('the logouts of the account settings', () => {
 
   it('[IHM-08] [CL-IHM-10] warns before a logout that a draft not yet sent would be erased and that one on the server stays retrievable, and sends nothing on Stay logged in', async () => {
     const user = userEvent.setup();
-    stubbedLocation();
     await typeUnsentDraft();
     const thisDevice = vi.fn<Action>().mockResolvedValue({});
     const allDevices = vi.fn<Action>().mockResolvedValue({});
@@ -152,43 +127,14 @@ describe('the logouts of the account settings', () => {
     expect(screen.getByRole('alertdialog', { name: 'Log out of this device?' })).toBeVisible();
   });
 
-  it('[IHM-08] [DSN-33] [CL-IHM-06] [CL-IHM-10] once the session has ended, erases the copies of screens, the drafts and the storage of the device, then opens the login page as a new document', async () => {
+  it('[IHM-08] says that a logout the server could not make left the owner logged in', async () => {
     const user = userEvent.setup();
-    const device = deviceCaches();
-    await typeUnsentDraft();
-    localStorage.setItem('egoscope.last-screen', '{"path":"/players","scrollY":0}');
-    sessionStorage.setItem('egoscope.last-screen', '{"path":"/players","scrollY":0}');
-    const replace = stubbedLocation();
-    const heldAtReload: unknown[] = [];
-    replace.mockImplementation(() => {
-      heldAtReload.push(device.names(), localStorage.length, sessionStorage.length);
-    });
-    renderForms(vi.fn<Action>().mockResolvedValue({ reloadAt: LOG_IN_AGAIN }));
-
-    await user.click(await confirmationOf(LOG_OUT));
-    await user.click(screen.getByRole('button', { name: 'Erase the draft and log out' }));
-
-    await waitFor(() => {
-      expect(replace.mock.calls).toStrictEqual([[LOG_IN_AGAIN]]);
-    });
-    expect(heldAtReload).toStrictEqual([[], 0, 0]);
-    await expect(hasUnsentDeviceDrafts()).resolves.toBe(false);
-  });
-
-  it('[IHM-08] says that a logout the server could not make left the owner logged in, and erases nothing', async () => {
-    const user = userEvent.setup();
-    const device = deviceCaches();
-    localStorage.setItem('egoscope.last-screen', '{"path":"/players","scrollY":0}');
-    const replace = stubbedLocation();
     renderForms(vi.fn<Action>().mockResolvedValue({ message: NOT_DONE }));
 
     await user.click(screen.getByRole('button', { name: LOG_OUT }));
 
     const summary = await screen.findByRole('alert', { name: 'You are still logged in' });
     expect(summary).toHaveTextContent(NOT_DONE);
-    expect(replace).not.toHaveBeenCalled();
-    expect(device.names()).toStrictEqual([SCREENS]);
-    expect(localStorage).toHaveLength(1);
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 

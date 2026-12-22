@@ -156,7 +156,7 @@ export function settingsAccount(): void {
         'This password is too short: use at least 12 characters.',
       );
       await expect(page.getByLabel('New password', { exact: true })).toHaveAccessibleDescription(
-        'Use at least 12 characters. Saving a new password logs out every other device.',
+        'Use at least 12 characters. Saving a new password logs out every other device. This password is too short: use at least 12 characters.',
       );
       await changePassword(page, ACCOUNT_PASSWORD, CHANGED_TO);
       await expect(page.getByText(SAVED)).toBeVisible();

@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useState } from 'react';
 
 import { hasUnsentDeviceDrafts, watchDeviceDrafts } from '@/lib/device-drafts';
-import { clearDeviceData, OnlineOnlySubmit, useOnlineStatus } from '@/lib/offline';
+import { OnlineOnlySubmit, useOnlineStatus } from '@/lib/offline';
 import { ConfirmDialog, Form } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
@@ -51,24 +51,6 @@ function useDraftCheck(): Readonly<{ hasUnsentDraft: boolean }> {
 }
 
 /**
- * Once the server has ended the session, erases this device's data, its copies of screens,
- * its drafts and its storage, then loads `address`, the login page, as a new document, after
- * which Home opens (IHM-08, CL-IHM-06, CL-IHM-10): the logout removed the device's cookie, so
- * the login page's erase step would find no session to erase for.
- */
-function useLeave(address: LogOutState['reloadAt']): void {
-  useEffect(() => {
-    const leave = async (to: string) => {
-      await clearDeviceData();
-      globalThis.location.replace(to);
-    };
-    if (address !== undefined) {
-      void leave(address);
-    }
-  }, [address]);
-}
-
-/**
  * One logout: its button, or, while the device holds a draft not yet sent to the server, a
  * confirmation that warns that the draft would be erased and that a draft already on the
  * server stays retrievable from its request (IHM-08, CL-IHM-10). Offline, either is
@@ -77,7 +59,6 @@ function useLeave(address: LogOutState['reloadAt']): void {
 function LogOutForm({ action, label, title, hasUnsentDraft }: LogOutFormProps): ReactNode {
   const [state, dispatch] = useActionState(action, NOTHING_SENT);
   const isOffline = useOnlineStatus() === 'offline';
-  useLeave(state.reloadAt);
   return (
     <Form
       action={dispatch}
@@ -103,7 +84,7 @@ function LogOutForm({ action, label, title, hasUnsentDraft }: LogOutFormProps): 
 
 /**
  * "Log out" and "Log out of all devices" of the account settings (IHM-08, TRV-62): each ends
- * its sessions on the server, then this device erases its data and opens the login page.
+ * its sessions on the server, then opens the login page, which has this device erase its data.
  */
 export function LogOutForms({ thisDevice, allDevices }: LogOutFormsProps): ReactNode {
   const { hasUnsentDraft } = useDraftCheck();

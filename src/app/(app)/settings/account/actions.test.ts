@@ -20,6 +20,7 @@ const harness = vi.hoisted(() => ({
   logOut: vi.fn<typeof logOut>(),
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   logError: vi.fn(),
+  setCookie: vi.fn<(name: string, value: string, options: object) => void>(),
 }));
 
 /** What `redirect()` throws in these tests: the address it sends the device to. */
@@ -32,7 +33,8 @@ class Redirected extends Error {
   }
 }
 
-vi.mock(import('@/lib/auth'), () => ({
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
   requireSession: harness.requireSession,
   changePassword: harness.changePassword,
   logOut: harness.logOut,
@@ -45,6 +47,19 @@ vi.mock(import('@/lib/log'), async (importOriginal) => {
   const original = await importOriginal();
   return { ...original, logger: { ...original.logger, error: harness.logError } };
 });
+// The cookies of one request, whose every cookie set the answer would carry.
+vi.mock(import('next/headers'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  cookies: async () => {
+    const server = await import('next/server');
+    const incoming = new server.NextRequest('https://egoscope.test/').cookies;
+    const set = (...args: Parameters<typeof harness.setCookie>) => {
+      harness.setCookie(...args);
+      return new server.NextResponse().cookies;
+    };
+    return Object.assign(incoming, { set });
+  },
+}));
 vi.mock(import('next/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   redirect: (to: string) => {
@@ -56,7 +71,13 @@ const CURRENT = 'current-heron-lantern-moss';
 const CHOSEN = 'chosen-meadow-violet-quartz';
 const ACCOUNT = '/settings/account';
 const SENT_BACK = `Redirected to ${ACCOUNT}`;
-const LOG_IN_AGAIN = '/log-in?next=%2F';
+const LOGGED_OUT = 'Redirected to /log-in?next=%2F';
+// The cookie by which the login page has the device erase its data as it shows, for five minutes.
+const ERASE_COOKIE = [
+  '__Host-egoscope-erase',
+  '1',
+  { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 300 },
+];
 const NOT_STORED = 'The app cannot save your password right now: try again in a few minutes.';
 const WRONG = 'This password is wrong: type it again.';
 // Wednesday 25 November 2026, 13:47 UTC: 14:47 in Paris, the zone of a fresh installation.
@@ -215,19 +236,27 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
     expect(harness.changePassword).not.toHaveBeenCalled();
   });
 
-  it('[IHM-08] [TRV-62] ends this session for "Log out" and every session for "Log out of all devices", then gives the login page to load', async () => {
+  it('[IHM-08] [TRV-62] [DSN-33] ends this session for "Log out" and every session for "Log out of all devices", then opens the login page, which has the device erase its data', async () => {
     harness.logOut.mockResolvedValue({ ok: true, value: undefined });
 
-    await expect(logOutThisDevice()).resolves.toStrictEqual({ reloadAt: LOG_IN_AGAIN });
-    await expect(logOutAllDevices()).resolves.toStrictEqual({ reloadAt: LOG_IN_AGAIN });
+    await expect(logOutThisDevice()).rejects.toThrow(LOGGED_OUT);
+    await expect(logOutAllDevices()).rejects.toThrow(LOGGED_OUT);
 
-    expect(harness.logOut.mock.calls).toStrictEqual([['this-device'], ['all-devices']]);
+    expect({
+      scopes: harness.logOut.mock.calls,
+      cookies: harness.setCookie.mock.calls,
+    }).toStrictEqual({
+      scopes: [['this-device'], ['all-devices']],
+      cookies: [ERASE_COOKIE, ERASE_COOKIE],
+    });
   });
 
-  it('[IHM-08] leaves a device whose session was already gone logged out all the same', async () => {
+  it('[IHM-08] leaves a device whose session was already gone logged out all the same, its data erased', async () => {
     harness.logOut.mockResolvedValue({ ok: false, error: { kind: 'no-session' } });
 
-    await expect(logOutThisDevice()).resolves.toStrictEqual({ reloadAt: LOG_IN_AGAIN });
+    await expect(logOutThisDevice()).rejects.toThrow(LOGGED_OUT);
+
+    expect(harness.setCookie.mock.calls).toStrictEqual([ERASE_COOKIE]);
   });
 
   it('[IHM-08] [TRV-64] says that the server could not log the owner out, and logs why', async () => {
@@ -237,11 +266,17 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
       message: 'The app cannot log you out right now: try again in a few minutes.',
     });
 
-    expect(harness.logError.mock.calls).toStrictEqual([
-      [
-        'The session could not be ended.',
-        { cause: 'database-not-configured', scope: 'all-devices' },
+    expect({
+      logged: harness.logError.mock.calls,
+      cookies: harness.setCookie.mock.calls,
+    }).toStrictEqual({
+      logged: [
+        [
+          'The session could not be ended.',
+          { cause: 'database-not-configured', scope: 'all-devices' },
+        ],
       ],
-    ]);
+      cookies: [],
+    });
   });
 });
