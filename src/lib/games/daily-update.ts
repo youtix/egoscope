@@ -208,7 +208,8 @@ async function latestStarted(db: Database | Transaction): Promise<TaskRunRow | u
 /**
  * The values of the update's status line at `at` in the owner's `timeZone` (CL-TRV-23): from
  * its latest run that started, when it waits for the refresh or ended "source late"; null
- * otherwise. Its next probe is on the grid of the last read of the publication.
+ * otherwise. Its next probe is on the grid of the last read of the publication, or of the due
+ * instant before any read.
  */
 export async function dailyUpdateState(
   db: Database | Transaction,
@@ -229,7 +230,7 @@ export async function dailyUpdateState(
     return { kind: 'late', lastRefreshAt, nextAttemptAt: localAt(addDays(dueDay, 1), start) };
   }
   const intervalMs = params.get('scheduler.statsProbeIntervalMinutes') * MINUTE_MS;
-  const readAt = stored.readAt ?? instant(run.startedAt ?? run.dueAt);
+  const readAt = stored.readAt ?? instant(run.dueAt);
   return {
     kind: 'waiting',
     lastRefreshAt,

@@ -37,6 +37,8 @@ const REFRESHED_AT = utc(11, 8, 12.5);
 // Between the 2025-26 Finals and the first game of 2026-27, at 15:00 in Paris.
 const SUMMER = utc(7, 1, 13);
 const SOURCE = 'sportsdataverse_espn' as const;
+// The pass that started the runs written here.
+const PASS_ID = '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58';
 const RUN: DailyUpdateRun = {
   at: AT,
   trigger: 'scheduled',
@@ -66,9 +68,9 @@ const DAILY = [unit('season_games', '2026-27', 2), unit('season_box_scores', '20
 const RECORDS = unit('player_records', null, 2);
 
 /** The update as a server instance loads it, over a fresh fake of the runtime cache. */
-async function load() {
+async function load(fakes = 'runtime-cache,stats-source') {
   vi.resetModules();
-  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache,stats-source');
+  vi.stubEnv('EGOSCOPE_FAKES', fakes);
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_daily_update');
   return { update: await import('./daily-update'), queue: await import('./fetch-queue') };
 }
@@ -150,6 +152,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .insert(taskRuns)
       .values({
         taskKey: 'statistics-update',
+        passId: PASS_ID,
         trigger: 'scheduled',
         dueAt: new Date(AT),
         startedAt: new Date(AT),
@@ -335,6 +338,24 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(reads).toHaveBeenCalledTimes(3);
   });
 
+  it('[STA-32] [CL-STA-29] answers that the source is not configured, and settles no late day', async () => {
+    await world(AT, ['2026-27']);
+    const broken = await load('runtime-cache');
+    const lateBefore = [
+      { competitionDayOn: toIsoDate('2026-11-05'), trigger: 'scheduled', result: 'source_late' },
+    ] as const;
+    const source = createFakeStatsSource();
+    source.refresh(utc(11, 8, 2));
+
+    const answer = await broken.update.planDailyUpdate(db, source, {
+      ...RUN,
+      recentRuns: lateBefore,
+    });
+
+    expect(answer).toStrictEqual({ ok: false, error: { kind: 'not_configured' } });
+    await expect(sourceLate()).resolves.toStrictEqual([]);
+  });
+
   it('[CL-TRV-23] gives the values of the status lines: waiting, then late, in the zone passed in', async () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     const state = async (at: number, timeZone = 'Europe/Paris') =>
@@ -344,14 +365,17 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .insert(taskRuns)
       .values({
         taskKey: 'statistics-update',
+        passId: PASS_ID,
         trigger: 'scheduled',
         dueAt: new Date(AT),
         startedAt: new Date(AT),
-        probeCount: 3,
-        lastRefreshSeenAt: new Date(utc(11, 7, 12.5)),
       })
       .returning({ id: taskRuns.id });
+    const id = run?.id ?? 0;
+    // Before any probe and any read of the publication, then after three probes.
     const unread = await state(AT + 30 * MINUTE);
+    const seen = { probeCount: 3, lastRefreshSeenAt: new Date(utc(11, 7, 12.5)) };
+    await db.update(taskRuns).set(seen).where(eq(taskRuns.id, id));
     await db.insert(statsSourceVersions).values({
       statsSource: SOURCE,
       resource: 'publication',
@@ -361,7 +385,6 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     const waiting = await state(AT + 80 * MINUTE);
     const inNewYork = await state(AT + 80 * MINUTE, 'America/New_York');
-    const id = run?.id ?? 0;
     const ended = { finishedAt: new Date(utc(11, 8, 19)), result: 'source_late' } as const;
     await db.update(taskRuns).set(ended).where(eq(taskRuns.id, id));
     const late = await state(utc(11, 8, 19));
@@ -371,8 +394,8 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       null,
       {
         kind: 'waiting',
-        lastRefreshAt: utc(11, 7, 12.5),
-        probes: 3,
+        lastRefreshAt: null,
+        probes: 0,
         nextProbeAt: AT + HOUR,
         cutoffAt: utc(11, 8, 19),
       },
@@ -404,6 +427,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ) =>
       ({
         taskKey: 'statistics-update',
+        passId: PASS_ID,
         trigger: 'scheduled',
         dueAt: new Date(utc(11, day, 14)),
         startedAt: new Date(utc(11, day, 14)),
