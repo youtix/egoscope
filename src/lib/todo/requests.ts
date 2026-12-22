@@ -89,7 +89,7 @@ async function toDoItems(db: Reader): Promise<readonly RequestTodoItem[]> {
   }
   const [hours, outdated] = await Promise.all([
     getParam(db, 'display.deadlineSoonHours'),
-    outdatedPrompts(db),
+    outdatedPrompts(db, at),
   ]);
   const outdatedBy = new Map(outdated.map((prompt) => [prompt.id, prompt.types]));
   return requests.map((request) => ({
