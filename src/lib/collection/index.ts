@@ -54,7 +54,10 @@ export type {
 export { ownerSourceInstant } from './dating';
 export type { OwnerSourceDate, OwnerSourceInstant } from './dating';
 // dedup.ts: the deduplication of the articles a run reads (no operation of its own exposed)
-// health.ts: the health of the sources and the collection indicators (no operation of its own exposed)
+// health.ts: the health of the sources, which the run applies (no operation of its own
+// exposed); feed-check.ts, its press feeds in the installation check
+export { checkFeeds } from './feed-check';
+export type { FeedCheck, FeedCheckLine, FeedCheckStatus } from './feed-check';
 // purge.ts: purgeExpired
 // queries.ts, with setArticleStatus and countPrefilterKept, and collection-journal.ts
 export {

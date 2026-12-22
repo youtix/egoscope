@@ -145,13 +145,49 @@ export const LOT2_MESSAGES = [
     consequence: 'It is no longer read, and the articles already collected stay.',
     whatToDo: 'nothing.',
   },
+  // The health of a source (COL-41 to COL-43, CA-TRV-13, CL-COL-06): it goes down, it goes
+  // silent, and the two ends of an interruption, a read that succeeds again and a read that
+  // brings a new article again. Its incident journals its own opening and closing beside them.
   {
-    key: 'press_source_back',
+    key: 'press_source_went_down',
+    category: 'task_pass',
+    level: 'incident',
+    subject: 'pressSource',
+    params: { runCount: 'count', since: 'instant' },
+    happened:
+      'The feed of {subject} could not be read in {runCount} collection {runCount|run|runs} in a row.',
+    consequence:
+      'Its articles have not been collected since {since}, and it is still read at each collection.',
+    whatToDo:
+      'open the list of press sources and check its address; if the outlet changed it, replace it.',
+  },
+  {
+    key: 'press_source_went_silent',
+    category: 'task_pass',
+    level: 'warning',
+    subject: 'pressSource',
+    params: { since: 'instant' },
+    happened: 'The feed of {subject} can be read but has brought no new article since {since}.',
+    consequence: 'The outlet may have moved its feed, and its new articles would then be missed.',
+    whatToDo:
+      'open the list of press sources and check that the address of its feed is still the right one.',
+  },
+  {
+    key: 'press_source_read_again',
     category: 'task_pass',
     subject: 'pressSource',
     params: { duration: 'duration' },
-    happened: 'A read of {subject} brought articles again after an interruption of {duration}.',
+    happened: 'A read of {subject} succeeded again after an interruption of {duration}.',
     consequence: 'Its articles are collected again.',
+    whatToDo: 'nothing.',
+  },
+  {
+    key: 'press_source_articles_again',
+    category: 'task_pass',
+    subject: 'pressSource',
+    params: { duration: 'duration' },
+    happened: 'A read of {subject} brought a new article again after {duration} without one.',
+    consequence: 'The source works again.',
     whatToDo: 'nothing.',
   },
   {

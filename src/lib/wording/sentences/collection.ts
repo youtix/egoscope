@@ -22,5 +22,25 @@ export const collectionSentences = {
     'Items of this feed lack a time or a time zone, so its articles can rarely show that an event was public before a game.',
   addressAlreadyRegistered: 'This address is already registered for the source {outlet}.',
 
+  // Source health: the press feeds in the installation check, one result per active source
+  // and an overall one, each saying what to do (TRV-47, COL-41)
+  feedCheckRead: 'The feed was read.',
+  feedCheckUnreachable: 'The feed did not answer: open the press sources and check its address.',
+  feedCheckHttpError:
+    'The feed answered with error {status}: open the press sources and check its address.',
+  feedCheckRequiresIdentification:
+    'The feed now asks for identification: open the press sources and replace it with a public feed of the outlet.',
+  feedCheckNotAFeed:
+    'The address now leads to a page, not to a news feed: open the press sources and enter the address of the feed itself.',
+  feedCheckUnreadable:
+    "The feed's content cannot be read: if the next collection fails too, open the press sources and check its address.",
+  feedCheckAllRead: 'Every active press source was read.',
+  feedCheckSomeFailed:
+    'At least one active press source could not be read: open the press sources and check the address of each one that failed.',
+  feedCheckNoSource:
+    'No press source is active, so no feed was read: add a source in the press sources.',
+  feedCheckNotConfigured:
+    'Feeds cannot be read on this installation: correct its configuration, then run the check again.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
