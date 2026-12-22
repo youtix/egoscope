@@ -10,7 +10,6 @@ import {
   codesOf,
   CONVERSATION_WORDS,
   NOTIFICATION_CATEGORY_WORDS,
-  SERVICE_LABELS,
   SERVICE_WORDS,
   TRIGGER_WORDS,
   wordsFor,
@@ -79,7 +78,7 @@ function writer<S extends z.ZodType>(
 // A quota incident's name ends with its service: "Quota reached — Language model".
 const writeIncident = (incident: z.output<Schemas['incident']>): string =>
   'service' in incident
-    ? `${valueLabel('IncidentKind', incident.kind)} — ${wordsFor(SERVICE_LABELS, incident.service)}`
+    ? `${valueLabel('IncidentKind', incident.kind)} — ${valueLabel('ServiceRole', incident.service)}`
     : valueLabel('IncidentKind', incident.kind);
 
 // How each kind reads in a sentence: an instant in the owner's zone, a code by its words.

@@ -16,12 +16,24 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   guardScreen: vi.fn(),
 }));
 
-// The block reads the database and has its own test (first-launch.test.tsx): the page owns
-// that it shows the block. The stand-in answers at once, since a component that awaits cannot render in jsdom.
+// The blocks read the database and have their own tests (todo-list.test.tsx,
+// first-launch.test.tsx): the page owns that it shows them, in their order. The stand-ins
+// answer at once, since a component that awaits cannot render in jsdom.
+// @ts-expect-error -- the real component is async, its stand-in is not
+vi.mock(import('./todo-list'), () => ({
+  TodoListBlock: () => <p>The to-do list block</p>,
+}));
 // @ts-expect-error -- the real component is async, its stand-in is not
 vi.mock(import('./first-launch'), () => ({
   FirstLaunch: () => <p>The first-launch block</p>,
 }));
+
+const SESSION = {
+  id: 4,
+  device: 'Phone',
+  openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
+  passwordStatus: 'chosen',
+} as const;
 
 /** The error that `redirect()` throws to the login page that returns to Home, which the guard's rejection carries. */
 function redirection(): Error {
@@ -35,12 +47,7 @@ function redirection(): Error {
 
 describe('HomePage', () => {
   it('[IHM-16] shows the placeholder of Home, with its title, to a signed-in owner', async () => {
-    vi.mocked(guardScreen).mockResolvedValue({
-      id: 4,
-      device: 'Phone',
-      openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
-      passwordStatus: 'chosen',
-    });
+    vi.mocked(guardScreen).mockResolvedValue(SESSION);
 
     render(await HomePage());
 
@@ -49,16 +56,24 @@ describe('HomePage', () => {
   });
 
   it('[IHM-53] shows the first-launch block, the presentation and the getting-started guide, on Home', async () => {
-    vi.mocked(guardScreen).mockResolvedValue({
-      id: 4,
-      device: 'Phone',
-      openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
-      passwordStatus: 'chosen',
-    });
+    vi.mocked(guardScreen).mockResolvedValue(SESSION);
 
     render(await HomePage());
 
     expect(screen.getByText('The first-launch block')).toBeVisible();
+  });
+
+  it('[IHM-20] shows the to-do list on Home, before the first-launch block', async () => {
+    vi.mocked(guardScreen).mockResolvedValue(SESSION);
+
+    render(await HomePage());
+
+    expect(await screen.findByText('The to-do list block')).toBeVisible();
+    expect(
+      screen
+        .getAllByText(/^The (?:to-do list|first-launch) block$/u)
+        .map((block) => block.textContent),
+    ).toStrictEqual(['The to-do list block', 'The first-launch block']);
   });
 
   it('[IHM-10] sends a device without a session to the login page, which returns to Home', async () => {

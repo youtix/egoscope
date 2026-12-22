@@ -8,11 +8,13 @@
 // files, and a later task may move them. An area that has no file yet gets one in the same
 // way, with its import and its spread. The table does not hold all the sets of section 4.1
 // at once. The journal area file also holds the names of the scheduled tasks (`TaskKey`,
-// section 9.1) and of the incident kinds (`IncidentKind`, section 9.2).
+// section 9.1) and of the incident kinds (`IncidentKind`, section 9.2); the interface area
+// file holds the sections of the to-do list (`TodoSection`).
 import { ALERT_VALUE_LABELS } from './alert-value-labels';
 import { BACKTEST_VALUE_LABELS } from './backtest-value-labels';
 import { DETECTION_VALUE_LABELS } from './detection-value-labels';
 import { IMPORT_VALUE_LABELS } from './import-value-labels';
+import { INTERFACE_VALUE_LABELS } from './interface-value-labels';
 import { JOURNAL_VALUE_LABELS } from './journal-value-labels';
 import { NOTIFICATION_VALUE_LABELS } from './notification-value-labels';
 import { PLAYER_VALUE_LABELS } from './player-value-labels';
@@ -218,6 +220,7 @@ export const VALUE_LABELS = {
   ...BACKTEST_VALUE_LABELS,
   ...DETECTION_VALUE_LABELS,
   ...IMPORT_VALUE_LABELS,
+  ...INTERFACE_VALUE_LABELS,
   ...JOURNAL_VALUE_LABELS,
   ...NOTIFICATION_VALUE_LABELS,
   ...PLAYER_VALUE_LABELS,

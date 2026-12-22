@@ -276,5 +276,38 @@ export const interfaceSentences = {
   // the words that FormField shows beside the label of a required field (IHM-61, IHM-62)
   requiredMark: '(required)',
 
+  // The to-do list of Home (IHM-20, CL-IHM-20, CL-IHM-36, JOU-04, JOU-10, JOU-22): the mark of
+  // a request whose deadline is near; when an incident started, the action that hides it and
+  // the count of the hidden ones; what a proposed supplement asks and what accepting it does;
+  // the reminder of the indicative minimum; the candidates of a mapping to establish; when a
+  // type was proposed; an event or a case to review; the action that declines a pause
+  // suggestion; and why an action of the list did nothing
+  deadlineSoon: 'Deadline soon',
+  todoIncidentSince: 'Since {date}',
+  hide: 'Hide',
+  hiddenIncidents: 'Hidden incidents: {n}',
+  supplementForType: 'A type his backtest does not cover: {type}',
+  supplementForImport: 'Types that an import left uncovered',
+  uncoveredFrom: '{type}, uncovered from {date}',
+  acceptCreatesSupplement: 'Accepting it creates a supplementary request.',
+  acceptUpdatesRequest: 'Accepting it updates the request {reference}.',
+  belowIndicativeMinimum:
+    'You follow {n} active {n|player|players}, fewer than the indicative minimum of {min}. Up to {max} can be active.',
+  noCandidateYet: 'No candidate found yet',
+  candidateSeasons: 'seasons {first} to {last}',
+  alreadyFollowedAs: 'already followed as {name}',
+  typeProposedOn: 'Proposed on {date}',
+  eventToReview: '{mark}: an event of {player} ({type})',
+  eventReferenceDate: 'Reference date: {date}',
+  caseToReview: '{flag}: a case of {player} ({type})',
+  caseGameDay: 'Game of {date}',
+  notNow: 'Not now',
+  incidentNotHiddenTitle: 'The incident was not hidden',
+  incidentNotHidden: 'The app cannot hide this incident right now: try again in a few minutes.',
+  suggestionNotDeclined: 'The app cannot record your answer right now: try again in a few minutes.',
+  suggestionNoLongerApplies:
+    'This player was paused or withdrawn meanwhile, so the suggestion no longer applies: reload Home to see what is left to do.',
+  suggestionPlayerGone: 'This player no longer exists: reload Home to see what is left to do.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

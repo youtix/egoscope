@@ -8,12 +8,11 @@ import { history, remainingRefusals } from '@/lib/imports';
 import { paths } from '@/lib/navigation';
 import { NotKeptOffline } from '@/lib/offline';
 import { getParam } from '@/lib/params';
+import { requestDeadlineText } from '@/lib/screen-parts';
 import { getType } from '@/lib/taxonomy';
 import {
   formatDate,
-  formatGameTime,
   formatInstant,
-  formatTimeRemaining,
   formatZoneStatement,
   now,
   toEpochMs,
@@ -57,44 +56,26 @@ export async function requestZoneStatement(): Promise<string> {
 }
 
 /**
- * What the deadline says when it names no game: "No game scheduled" with its reason
- * (STA-26), or why the schedule could not tell, which is no claim that no game is
- * scheduled (CL-STA-28).
- */
-function noGameText(deadline: Exclude<RequestDeadline, Readonly<{ kind: 'game' }>>): string {
-  switch (deadline.kind) {
-    case 'no_game_scheduled': {
-      return `${sentence('statistics.noGameScheduled')}: ${valueLabel('NoNextGameReason', deadline.reason)}`;
-    }
-    case 'schedule_not_read': {
-      return sentence('backtests.requestScheduleNotRead');
-    }
-    case 'player_not_found': {
-      return sentence('backtests.requestPlayerNotFound');
-    }
-  }
-}
-
-/**
- * The deadline of a request to do and its time remaining (BKT-16, CL-BKT-24): the next
- * game in full in the owner's zone, "time TBD" and whole days for a time to be determined,
- * no time remaining once it started; or, without a game, what `noGameText` says.
+ * The deadline of a request to do and its time remaining (BKT-16, CL-BKT-24), as the
+ * shared part writes them: the next game in full in the owner's zone, "time TBD" and whole
+ * days for a time to be determined, no time remaining once it started; or, without a game,
+ * why there is none.
  */
 function deadlineFacts(deadline: RequestDeadline, at: EpochMs, zone: string): DefinitionItem[] {
-  const term = sentence('backtests.requestDeadline');
-  if (deadline.kind !== 'game') {
-    return [{ term, details: noGameText(deadline) }];
-  }
-  const game = {
-    scheduledStartAt: toEpochMs(deadline.scheduledStartAt),
-    isStartTimeTbd: deadline.isStartTimeTbd,
-  };
-  const remaining = formatTimeRemaining(game, at, zone);
+  const shown =
+    deadline.kind === 'game'
+      ? {
+          kind: deadline.kind,
+          scheduledStartAt: toEpochMs(deadline.scheduledStartAt),
+          isStartTimeTbd: deadline.isStartTimeTbd,
+        }
+      : deadline;
+  const text = requestDeadlineText(shown, at, zone);
   return [
-    { term, details: formatGameTime(game, zone, 'full') },
-    ...(remaining === null
+    { term: sentence('backtests.requestDeadline'), details: text.deadline },
+    ...(text.timeRemaining === null
       ? []
-      : [{ term: sentence('backtests.requestTimeRemaining'), details: remaining }]),
+      : [{ term: sentence('backtests.requestTimeRemaining'), details: text.timeRemaining }]),
   ];
 }
 

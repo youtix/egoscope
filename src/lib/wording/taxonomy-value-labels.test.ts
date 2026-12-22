@@ -8,7 +8,10 @@ describe('the value labels of the event types', () => {
     const sets = Object.entries(TAXONOMY_VALUE_LABELS);
     const taken = new Map<string, unknown>(Object.entries(VALUE_LABELS));
 
-    expect(sets.map(([set]) => set)).toStrictEqual(['DocumentationDifficulty']);
+    expect(sets.map(([set]) => set)).toStrictEqual([
+      'DocumentationDifficulty',
+      'EventTypeLinkMark',
+    ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
 
@@ -18,5 +21,12 @@ describe('the value labels of the event types', () => {
         valueLabel('DocumentationDifficulty', value),
       ),
     ).toStrictEqual(['Easy', 'Medium', 'Hard']);
+  });
+
+  it('[TAX-25] [TAX-29] labels the mark of an event to requalify or to distribute', () => {
+    expect([
+      valueLabel('EventTypeLinkMark', 'to_requalify'),
+      valueLabel('EventTypeLinkMark', 'to_distribute'),
+    ]).toStrictEqual(['To requalify', 'To distribute']);
   });
 });

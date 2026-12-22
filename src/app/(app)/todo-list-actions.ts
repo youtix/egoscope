@@ -1,0 +1,134 @@
+'use server';
+
+import { refresh } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { z } from 'zod';
+
+import { requireSession } from '@/lib/auth';
+import { getDb } from '@/lib/db';
+import { hide } from '@/lib/incidents';
+import { paths } from '@/lib/navigation';
+import { declinePauseSuggestion } from '@/lib/players';
+import { label, sentence } from '@/lib/wording';
+
+import type { Database } from '@/lib/db';
+import type { PlayerDetail, StatusRefusal } from '@/lib/players';
+import type { ActionState } from '@/lib/result';
+
+/**
+ * The player as he now stands, which the "changed elsewhere" notice shows in plain words,
+ * and his version, which the next "Not now" sends (CL-IHM-18).
+ */
+export type CurrentPlayer = Readonly<{ version: number; suggestion: string; status: string }>;
+
+/** What the "Hide" button of an incident shows after a press: nothing once it is done. */
+export type HideState = ActionState;
+
+/** What the "Not now" button of a pause suggestion shows after a press. */
+export type DeclineState = ActionState<CurrentPlayer>;
+
+// What a form shows before a press, and after one that the refreshed list answers.
+const IDLE = { status: 'idle' } as const;
+// The largest identifier that the integer column of an incident holds.
+const MAX_INCIDENT_ID = 2_147_483_647;
+const INCIDENT_ID = z.int().min(1).max(MAX_INCIDENT_ID);
+const DECLINE = z.strictObject({ playerId: z.guid(), expectedVersion: z.int().nonnegative() });
+
+/** A refusal with its message and no field to fix. */
+function failed(message: string): ActionState {
+  return { status: 'failed', message, fieldErrors: {} };
+}
+
+/**
+ * The database for an action of the to-do list, for an open session only (TRV-58): a
+ * device without one goes to the login page, which comes back to Home; null when the
+ * session or the database cannot be reached.
+ */
+async function databaseForHome(): Promise<Database | null> {
+  const session = await requireSession(paths.home());
+  if (!session.ok) {
+    if ('redirect' in session.error) {
+      redirect(session.error.redirect);
+    }
+    return null;
+  }
+  const database = await getDb();
+  return database.ok ? database.db : null;
+}
+
+/**
+ * Hides the open incident `incidentId` from the to-do list, at the owner's request (IHM-20,
+ * CL-IHM-20, CL-TRV-11): it stays open while its cause lasts, in the journal and on the
+ * status screen, and counts among the hidden incidents. An incident that closed meanwhile
+ * has left the list already, which is what the owner wanted: the list is refreshed and no
+ * error is shown. Records nothing else, no recalculation and no notification (C-38).
+ */
+export async function hideIncident(incidentId: number): Promise<HideState> {
+  const db = await databaseForHome();
+  if (db === null) {
+    return failed(sentence('interface.incidentNotHidden'));
+  }
+  const parsed = INCIDENT_ID.safeParse(incidentId);
+  if (parsed.success) {
+    await db.transaction(async (tx) => hide(tx, parsed.data));
+  }
+  refresh();
+  return IDLE;
+}
+
+/** The player as the notice shows him: his suggestion under his current name, and his status. */
+function currentOf(player: PlayerDetail): CurrentPlayer {
+  return {
+    version: player.rowVersion,
+    suggestion: label('PauseSuggestionStatus', 'suggested', { player: player.displayName }),
+    status: label('PlayerStatus', player.status),
+  };
+}
+
+/** The answer to a refused "Not now": the player as he now stands, or why nothing changed. */
+function refused(refusal: StatusRefusal): DeclineState {
+  switch (refusal.kind) {
+    case 'changed_elsewhere': {
+      return {
+        status: 'changed_elsewhere',
+        message: sentence('interface.changedElsewhereMessage'),
+        current: currentOf(refusal.current),
+      };
+    }
+    case 'transition_not_allowed': {
+      return failed(sentence('interface.suggestionNoLongerApplies'));
+    }
+    case 'no_longer_exists': {
+      return failed(sentence('interface.suggestionPlayerGone'));
+    }
+  }
+}
+
+/**
+ * Declines the suggestion to pause `playerId` from the to-do list, if he is still at the
+ * version `expectedVersion` that Home showed (JOU-22, IHM-20, CL-IHM-18): the item leaves
+ * the list until a new game played and a new prolonged absence. Refused, in the order of
+ * `declinePauseSuggestion`, for a player gone, a status without a suggestion and a stale
+ * version, which shows the player as he now stands. Records nothing else (C-38).
+ */
+export async function declinePause(
+  playerId: string,
+  expectedVersion: number,
+): Promise<DeclineState> {
+  const db = await databaseForHome();
+  if (db === null) {
+    return failed(sentence('interface.suggestionNotDeclined'));
+  }
+  const parsed = DECLINE.safeParse({ playerId, expectedVersion });
+  if (!parsed.success) {
+    return failed(sentence('interface.suggestionPlayerGone'));
+  }
+  const result = await db.transaction(async (tx) =>
+    declinePauseSuggestion(tx, parsed.data.playerId, parsed.data.expectedVersion),
+  );
+  if (!result.ok) {
+    return refused(result.error);
+  }
+  refresh();
+  return IDLE;
+}
