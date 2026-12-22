@@ -57,7 +57,7 @@ function entriesShown(): readonly (readonly string[])[] {
     const link = within(item).getByRole('link');
     return [
       link.textContent,
-      link.getAttribute('href'),
+      link.getAttribute('href') ?? '',
       within(item).getByRole('paragraph').textContent,
     ];
   });

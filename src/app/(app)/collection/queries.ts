@@ -13,16 +13,16 @@ import type { QueueSummary } from '@/lib/detection';
 import type { EpochMs } from '@/lib/time';
 
 /** The press sources that are read, counted by health (COL-40). */
-export type SourceCounts = Readonly<{ active: number; down: number; silent: number }>;
+type SourceCounts = Readonly<{ active: number; down: number; silent: number }>;
 
 /** The latest collection run: its start and its result, null while it runs (COL-48). */
-export type LastCollectionRun = Readonly<{
+type LastCollectionRun = Readonly<{
   startedAt: EpochMs;
   result: CollectionRun['result'];
 }>;
 
 /** The latest detection run: its start and the events it created (DET-55). */
-export type LastDetectionRun = Readonly<{ startedAt: EpochMs; eventsCreated: number }>;
+type LastDetectionRun = Readonly<{ startedAt: EpochMs; eventsCreated: number }>;
 
 /** What the status line of each entry of the collection and detection hub states (IHM-71). */
 export type HubStatus = Readonly<{
