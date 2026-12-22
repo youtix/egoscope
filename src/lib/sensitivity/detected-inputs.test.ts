@@ -67,6 +67,8 @@ const LATE_EVENING_DAY = '2024-11-02';
 const NEXT_MORNING = toEpochMs(Date.UTC(2024, 10, 3, 14, 0));
 const OF_RUMOR = { eventTypeId: TRADE_RUMOR, sheetEventTypeId: TRADE_RUMOR } as const;
 const OF_CONTRACT = { eventTypeId: CONTRACT, sheetEventTypeId: CONTRACT } as const;
+// A withdrawn type, whose cases mark no co-occurrence (CL-SEN-29).
+const WITHDRAWN = { status: 'withdrawn', withdrawalReasonKind: 'split_into' } as const;
 
 /** A change of an event's status or mark, without the version that `changeAt` reads. */
 type Change =
@@ -350,6 +352,7 @@ describe('the dismissed events of a type’s trend', { timeout: DATABASE_TEST_TI
   it('[SEN-06] [CL-SEN-29] [DET-44] makes a case co-occur with a case of another validated type on its game only when that case keeps an event not dismissed', async () => {
     const db = await database();
     await insertEventType(db, { id: TRADE_RUMOR, name: 'Trade rumor' });
+    await insertEventType(db, { id: CONTRACT, name: 'Contract signing', ...WITHDRAWN });
     const [first, second] = await gamesOf(db);
     const onGame = async (eventTypeId: string, measuredGameId = 0) => {
       const values = { eventTypeId, measuredGameId, statusReason: 'baseline_building' } as const;
@@ -366,6 +369,8 @@ describe('the dismissed events of a type’s trend', { timeout: DATABASE_TEST_TI
     const rumorOnSecond = await onGame(TRADE_RUMOR, second?.id);
     const beside = await detected(db, LATE_EVENING, { ...OF_RUMOR, caseId: rumorOnSecond });
     await detected(db, LATE_EVENING, { ...OF_RUMOR, caseId: rumorOnSecond });
+    // On the first game also, a case of a withdrawn type that keeps its event not dismissed.
+    await detected(db, LATE_EVENING, { ...OF_CONTRACT, caseId: await onGame(CONTRACT, first?.id) });
     await changeAt(db, { eventId: alone.id, at: NEXT_MORNING }, DISMISS);
     await changeAt(db, { eventId: beside.id, at: NEXT_MORNING }, DISMISS);
 
