@@ -39,13 +39,23 @@ export type LinkingStart = Readonly<{
   expiresAt: EpochMs;
 }>;
 
-/** A `/start <code>` that a chat sent the bot (TEL-29). */
-export type LinkRequest = Readonly<{ chat: Chat; code: string }>;
+/**
+ * The claim of the update that carried a `/start <code>`, which the confirmation's transaction
+ * runs first at its instant `at` (TEL-31): `claimed` when the update is handled now, or
+ * `already_handled`, a redelivery that changes nothing.
+ */
+export type UpdateClaim = (tx: Transaction, at: EpochMs) => Promise<'claimed' | 'already_handled'>;
+
+/** A `/start <code>` that a chat sent the bot (TEL-29), with the claim of its update, if any. */
+export type LinkRequest = Readonly<{ chat: Chat; code: string; claim?: UpdateClaim }>;
 
 /** Why a chat was not linked (TEL-29, TEL-31). */
 export type LinkRefusal = Readonly<{
   kind: 'not_private_chat' | 'unknown_code' | 'used_code' | 'expired_code';
 }>;
+
+/** An update already handled, which the confirmation left as it found everything (TEL-31). */
+type AlreadyHandled = Readonly<{ kind: 'already_handled' }>;
 
 /** A link confirmed: the chat it replaced, which got the last notice, if any (TEL-30). */
 export type LinkConfirmed = Readonly<{ replacedChat: number | null }>;
@@ -64,7 +74,9 @@ const CODE_BYTES = 32;
 const BASE64URL = 'base64url';
 const MS_PER_MINUTE = 60_000;
 const NOT_LINKED: UnlinkRefusal = { kind: 'not_linked' };
-const BROKEN_LINK = { kind: 'telegram_link_broken' } as const;
+const ALREADY_HANDLED: AlreadyHandled = { kind: 'already_handled' };
+/** The incident of a broken link (TEL-37), which a link closes. */
+export const BROKEN_LINK = { kind: 'telegram_link_broken' } as const;
 const DISCARDED = { status: 'discarded', discardReason: 'unlinked' } as const;
 
 // The category of the message kinds that have one (notifications domain model §4).
@@ -88,13 +100,13 @@ export const categoryOf = (kind: MessageKind): MessageCategory | undefined =>
 const digestOf = (code: string): Uint8Array => createHash('sha256').update(code).digest();
 
 /** The link row, held for the change that follows; none before the first link. */
-async function lockLink(tx: Transaction): Promise<TelegramLinkRow | undefined> {
+export async function lockLink(tx: Transaction): Promise<TelegramLinkRow | undefined> {
   const [current] = await tx.select().from(telegramLinks).for('update');
   return current;
 }
 
 /** Writes the link's new state at `at`, its row created if missing, its version moved (CL-IHM-18). */
-async function saveLink(tx: Transaction, state: LinkState, at: EpochMs): Promise<void> {
+export async function saveLink(tx: Transaction, state: LinkState, at: EpochMs): Promise<void> {
   const values = { ...state, statusChangedAt: new Date(at) };
   const rowVersion = sql`${telegramLinks.rowVersion} + 1`;
   await tx
@@ -110,26 +122,50 @@ async function expireCodes(tx: Transaction, at: EpochMs): Promise<void> {
   await tx.update(telegramLinkCodes).set({ expiresAt: instant }).where(live);
 }
 
+/** The two digests of the inbound filter, for a chat's identifier and for a code (module map §1.9). */
+type FilterDigests = Readonly<{
+  chat: (chatId: number) => string;
+  code: (code: string) => string;
+}>;
+
 /**
- * Writes the Telegram inbound filter (module map §1.9, TEL-31): the HMAC-SHA-256, under the
- * base64url-decoded TELEGRAM_WEBHOOK_SECRET, of the linked chat's identifier and of the
- * pending code, in lowercase hexadecimal. Without the secret nothing is written: the
- * webhook then refuses every request and polling reads the database (C-12). A failed write
- * is logged; the next pass that finds the filter missing writes it.
+ * The digests that the inbound filter holds and that the webhook compares with it (module map
+ * §1.9, TEL-31): the HMAC-SHA-256, under the base64url-decoded TELEGRAM_WEBHOOK_SECRET, of a
+ * chat's identifier as a decimal string and of a code as received, in lowercase hexadecimal.
+ * None without the secret (C-12).
  */
-async function writeFilter(linkedChat: number | null, pendingCode: string | null): Promise<void> {
+export function filterDigests(): FilterDigests | null {
   const env = readServerEnv();
   const secret = env.ok ? env.env.TELEGRAM_WEBHOOK_SECRET : undefined;
   if (secret === undefined) {
-    return;
+    return null;
   }
   const key = Buffer.from(secret.reveal(), BASE64URL);
-  const hmac = (value: string | null) =>
-    value === null ? null : createHmac('sha256', key).update(value).digest('hex');
-  const chat = linkedChat === null ? null : String(linkedChat);
+  const hmac = (value: string) => createHmac('sha256', key).update(value).digest('hex');
+  return { chat: (chatId) => hmac(String(chatId)), code: hmac };
+}
+
+/**
+ * The conversation of a chat as the journal and the counters name it: a supergroup is a group
+ * (TEL-31, CL-TRV-21).
+ */
+export const conversationOf = (type: ChatType): Exclude<ChatType, 'supergroup'> =>
+  type === 'supergroup' ? 'group' : type;
+
+/**
+ * Writes the Telegram inbound filter (module map §1.9, TEL-31): the digests of the linked
+ * chat's identifier and of the pending code (`filterDigests`). Without the secret nothing is
+ * written: the webhook then refuses every request and polling reads the database (C-12). A
+ * failed write is logged; the next pass that finds the filter missing writes it.
+ */
+async function writeFilter(linkedChat: number | null, pendingCode: string | null): Promise<void> {
+  const digests = filterDigests();
+  if (digests === null) {
+    return;
+  }
   const written = await writeInboundFilter({
-    linkedChat: hmac(chat),
-    pendingCode: hmac(pendingCode),
+    linkedChat: linkedChat === null ? null : digests.chat(linkedChat),
+    pendingCode: pendingCode === null ? null : digests.code(pendingCode),
   });
   if (!written.ok) {
     logger.warn('The Telegram inbound filter could not be written.', { error: written.error });
@@ -229,8 +265,7 @@ async function linkChat(
 
 /** Journals the refusal of a code sent from a chat of `chatType`, without the code (TEL-31, CL-TEL-23). */
 async function refuse(tx: Transaction, chatType: ChatType, refusal: LinkRefusal) {
-  // The conversation that the entry names: a supergroup is a group (TEL-31).
-  const conversation = chatType === 'supergroup' ? 'group' : chatType;
+  const conversation = conversationOf(chatType);
   await record(tx, { messageKey: 'telegram_link_code_refused', params: { conversation } });
   return err(refusal);
 }
@@ -267,14 +302,20 @@ async function checkAndLink(tx: Transaction, { chat, code }: LinkRequest, at: Ep
  * within the master switch, the daily cap and the quota (TEL-16, CL-TEL-07), while the
  * pending messages go to the new one (CL-TEL-20). A group or a channel, or an
  * unknown, used or expired code, is refused with its reason and journaled without the
- * code, and nobody gets a reply (TEL-31, CL-TEL-06, CL-TEL-23).
+ * code, and nobody gets a reply (TEL-31, CL-TEL-06, CL-TEL-23). The claim of the update, when
+ * the request carries one, runs first in the same transaction: on an update already handled
+ * nothing else runs, and the answer says so (TEL-31).
  */
 export async function confirmChatLink(
   db: Database,
   bot: BotCall,
   request: LinkRequest,
-): Promise<Result<LinkConfirmed, LinkRefusal>> {
-  const checked = await db.transaction(async (tx) => checkAndLink(tx, request, now()));
+): Promise<Result<LinkConfirmed, LinkRefusal | AlreadyHandled>> {
+  const checked = await db.transaction(async (tx) => {
+    const at = now();
+    const claim = await request.claim?.(tx, at);
+    return claim === 'already_handled' ? err(ALREADY_HANDLED) : checkAndLink(tx, request, at);
+  });
   if (!checked.ok) {
     return checked;
   }

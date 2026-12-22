@@ -136,7 +136,7 @@ describe('createFakeTelegram', () => {
 
     expect(fake.parseUpdate(blocked)).toMatchObject({
       ok: true,
-      update: { kind: 'other', chat: OWNER },
+      update: { kind: 'blocked', chat: OWNER },
     });
     expect(answers).toStrictEqual([
       'blocked',

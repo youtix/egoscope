@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { deepLink, isSameSecret, parseUpdate, UPDATE_ID } from './inbound';
+import {
+  deepLink,
+  isSameSecret,
+  MY_CHAT_MEMBER,
+  NEW_CHAT_MEMBER,
+  parseUpdate,
+  UPDATE_ID,
+} from './inbound';
 
 import type { UpdateParse } from './types';
 
@@ -12,6 +19,9 @@ const OTHER_SECRET = 'j'.repeat(SECRET_LENGTH);
 // An update kind that the webhook does not ask for.
 const EDITED_MESSAGE = 'edited_message';
 
+/** An update 5 that changes the bot's membership as `content` says. */
+const member = (content: unknown): UpdateParse =>
+  parseUpdate({ [UPDATE_ID]: 5, [MY_CHAT_MEMBER]: content });
 const parse = (text: string): UpdateParse =>
   parseUpdate({ [UPDATE_ID]: 3, message: { chat: PRIVATE, text } });
 
@@ -47,6 +57,24 @@ describe('parseUpdate', () => {
       ok: false,
       error: { kind: 'not_an_update' },
     });
+  });
+
+  it('[TEL-37] reads the bot blocked from a change of its membership to kicked, and any other change, a malformed one or one without a readable chat as another update', () => {
+    expect([
+      member({ chat: PRIVATE, [NEW_CHAT_MEMBER]: { status: 'kicked' } }),
+      member({ chat: PRIVATE, [NEW_CHAT_MEMBER]: { status: 'member' } }),
+      member({ chat: PRIVATE, [NEW_CHAT_MEMBER]: { status: 7 } }),
+      member({ chat: PRIVATE, [NEW_CHAT_MEMBER]: 'kicked' }),
+      member({ chat: PRIVATE }),
+      member({ chat: { id: 7001 }, [NEW_CHAT_MEMBER]: { status: 'kicked' } }),
+    ]).toStrictEqual([
+      { ok: true, update: { kind: 'blocked', updateId: 5, chat: PRIVATE } },
+      { ok: true, update: { kind: 'other', updateId: 5, chat: PRIVATE } },
+      { ok: true, update: { kind: 'other', updateId: 5, chat: PRIVATE } },
+      { ok: true, update: { kind: 'other', updateId: 5, chat: PRIVATE } },
+      { ok: true, update: { kind: 'other', updateId: 5, chat: PRIVATE } },
+      { ok: true, update: { kind: 'other', updateId: 5, chat: null } },
+    ]);
   });
 });
 

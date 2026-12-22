@@ -317,7 +317,7 @@ describe('createBotApiTelegram', () => {
         { kind: 'start', updateId: 830_000_101, chat: owner, linkCode: LINK_CODE },
         { kind: 'start', updateId: 830_000_102, chat: group, linkCode: LINK_CODE },
         { kind: 'other', updateId: 830_000_103, chat: owner },
-        { kind: 'other', updateId: 830_000_104, chat: owner },
+        { kind: 'blocked', updateId: 830_000_104, chat: owner },
       ],
       call: ONE_REQUEST,
     });

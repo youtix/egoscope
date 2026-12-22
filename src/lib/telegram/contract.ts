@@ -5,7 +5,7 @@
 // wrong. Never re-exported by index.ts.
 import { now, toEpochMs } from '@/lib/time';
 
-import { MY_CHAT_MEMBER, UPDATE_ID } from './inbound';
+import { MY_CHAT_MEMBER, NEW_CHAT_MEMBER, UPDATE_ID } from './inbound';
 import { MESSAGE_MAX_LENGTH } from './types';
 
 import type { CallContext, Telegram, TelegramOutcome } from './types';
@@ -176,6 +176,7 @@ const UPDATE_CONTENTS = [
   { message: { chat: GROUP_CHAT, text: `/start@egoscope_bot ${LINK_CODE}` } },
   { message: { chat: PRIVATE_CHAT, text: '/start' } },
   { [MY_CHAT_MEMBER]: { chat: PRIVATE_CHAT } },
+  { [MY_CHAT_MEMBER]: { chat: PRIVATE_CHAT, [NEW_CHAT_MEMBER]: { status: 'kicked' } } },
   { message: { chat: { id: PRIVATE_CHAT_ID, type: 'secret' } } },
 ];
 const READ_UPDATES = [
@@ -183,6 +184,7 @@ const READ_UPDATES = [
   { kind: 'start', chat: GROUP_CHAT, linkCode: LINK_CODE },
   { kind: 'other', chat: PRIVATE_CHAT },
   { kind: 'other', chat: PRIVATE_CHAT },
+  { kind: 'blocked', chat: PRIVATE_CHAT },
   { kind: 'other', chat: null },
 ];
 

@@ -27,7 +27,9 @@ export type {
   LinkRequest,
   UnlinkRefusal,
 } from './linking';
-// inbound.ts: handleInbound, registerWebhook
+// inbound.ts: handleInbound
+export { handleInbound, processUpdate } from './inbound';
+export type { InboundOutcome } from './inbound';
 // polling.ts: pollUpdates, checkLinkNow
 // compose.ts: the composition of each message kind (no operation of its own exposed)
 // restraint.ts: the restraint rules of the sending (no operation of its own exposed)
