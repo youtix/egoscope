@@ -74,9 +74,12 @@ gives no difference.
 - A save that takes an expected version judges in one order (CL-IHM-18): the object gone (its
   not-found refusal), then its status, then the version, then the content (field errors, bounds, a
   value equal to the one in force). A stale version is therefore always `changed_elsewhere`, even
-  for a save of the value in force. The order binds the operation: what an action refuses before it
-  calls the operation, without reading the database (a form it cannot read, a value outside the
-  fixed bounds of its field), pins no order, and no screen writes a stale check of its own.
+  for a save of the value in force. A stale save binds none of the owner's input: its values were
+  never judged, and the versioned save refuses it with the row as it stands. `updateVersioned` binds
+  the columns of its set before any row is matched, so a stale save hands it an empty set. The order
+  binds the operation: what an action refuses before it calls the operation, without reading the
+  database (a form it cannot read, a value outside the fixed bounds of its field), pins no order,
+  and no screen writes a stale check of its own.
 - No magic numbers: name every constant. Numbers the specs treat as tunable parameters will go to
   the central parameter registry.
 - Configuration and secrets come only from `@/lib/env`, validated once. Each new variable goes in
