@@ -33,14 +33,6 @@ function cycleThrough(typeId: string): Error {
   return new Error(`The merge and split links of the event types lead back to ${typeId}.`);
 }
 
-/** The version in force of a validated type, which its sheet always has. */
-function versionOf(type: EventTypeRow): number {
-  if (type.currentVersionNumber === null) {
-    throw new Error(`The validated type ${type.id} has no sheet version.`);
-  }
-  return type.currentVersionNumber;
-}
-
 /**
  * The version of `survivor`'s sheet that its merge with `absorbed` created: the one that
  * `merge` wrote at the instant of the absorption, in the same transaction, so that no
@@ -95,8 +87,10 @@ function receiversOf(type: EventTypeRow, facts: Facts, path: ReadonlySet<string>
   if (path.has(survivor.id)) {
     throw cycleThrough(survivor.id);
   }
-  if (survivor.status === 'validated') {
-    return [{ id: survivor.id, version: versionOf(survivor) }];
+  // A validated type always has a sheet version (event_types_complete_sheet_check).
+  const version = survivor.currentVersionNumber;
+  if (version !== null && survivor.status === 'validated') {
+    return [{ id: survivor.id, version }];
   }
   if (survivor.withdrawalReasonKind !== 'split_into') {
     return [];

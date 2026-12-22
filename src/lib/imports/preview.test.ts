@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   backtestRequests,
+  backtestRequestTypes,
   createTestDatabase,
   eventCorrections,
   events,
@@ -10,6 +11,7 @@ import {
   eventTypeStatusChanges,
   imports,
   journalEntries,
+  playerIndicators,
   typeSheetVersions,
 } from '@/lib/db';
 import {
@@ -17,6 +19,7 @@ import {
   insertEventType,
   insertHistoricalEvent,
   insertImport,
+  insertLeagueSeason,
   insertPlayer,
   insertRequest,
   leaguePlayerId,
@@ -41,6 +44,9 @@ const PERIOD_START = '2020-10-01';
 const PERIOD_END = '2021-06-30';
 // A day inside it, of the events saved by an earlier import.
 const SAVED_DAY = '2020-12-01';
+// His first NBA game, after the days of the result's events, and a day after it.
+const FIRST_NBA_GAME_ON = '2020-12-15';
+const AFTER_FIRST_GAME = '2021-01-05';
 // The days of the result's events, a week apart, beyond any correspondence window.
 const DAYS = ['2020-11-02', '2020-11-09', '2020-11-16', '2020-11-23', '2020-11-30'];
 // The default of `imports.maxPastedTextMegabytes`, in bytes, and the default draw.
@@ -429,6 +435,32 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     expect(
       await db.select({ total: count() }).from(events).where(eq(events.eventTypeId, DISPUTE)),
     ).toStrictEqual([{ total: 1 }]);
+  });
+
+  it("[CL-IMP-09] [IMP-12] [IMP-10] starts a period asked from his first NBA game on that game's date", async () => {
+    const leagueGames = await insertLeagueSeason(db, '2024-25');
+    const [gameId] = leagueGames.values();
+    await db.insert(playerIndicators).values({
+      playerId: B,
+      indicatorSeason: '2024-25',
+      gamesPlayedThisSeason: 0,
+      firstNbaGameId: gameId,
+      firstNbaGameOn: FIRST_NBA_GAME_ON,
+      computedAt: new Date(START),
+    });
+    await db
+      .update(backtestRequestTypes)
+      .set({ periodStartOn: null })
+      .where(eq(backtestRequestTypes.backtestRequestId, requestId));
+
+    const preview = previewOf(await checked(ofB([...EVERY_DAY, { on: AFTER_FIRST_GAME }])));
+
+    expect(
+      preview.events.map((event) => ('reason' in event ? event.reason : event.outcome)),
+    ).toStrictEqual([...DAYS.map(() => 'outside_requested_period'), 'added']);
+    expect(preview.coverage.retainedPeriods).toStrictEqual([
+      { eventTypeId: MEDIA_STORM, startOn: FIRST_NBA_GAME_ON, endOn: PERIOD_END },
+    ]);
   });
 
   it('[IMP-23] draws the configured number of sources among the events to add, the same at each check of the text, an inconsistent verdict recommending to correct', async () => {

@@ -22,6 +22,7 @@ const T4 = 'coach-dispute';
 const SPLIT = 'family-matter';
 const FIRST_CHILD = 'family-bereavement';
 const SECOND_CHILD = 'family-birth';
+const GRANDCHILD = 'family-wedding';
 // The instants of the merges, one day apart, in the order they happen.
 const DAY_MS = 86_400_000;
 const FIRST_MERGE = Date.UTC(2026, 0, 5, 9);
@@ -186,6 +187,31 @@ describe('the taxonomy facts of the checks', { timeout: DATABASE_TEST_TIMEOUT_MS
           { id: SECOND_CHILD, version: 3 },
         ],
       },
+    ]);
+  });
+
+  it('[IMP-11] [TAX-30] follows a resulting type split again to its own resulting types, and drops one withdrawn since', async () => {
+    await insertEventType(db, { id: SPLIT, name: SPLIT });
+    await split(FIRST_MERGE, [
+      [FIRST_CHILD, 1],
+      [SECOND_CHILD, 1],
+    ]);
+    await withdraw(FIRST_CHILD, SECOND_MERGE, {
+      withdrawalReasonKind: 'entered',
+      withdrawalReason: 'No longer followed.',
+    });
+    await withdraw(SECOND_CHILD, THIRD_MERGE, { withdrawalReasonKind: 'split_into' });
+    await insertEventType(db, {
+      id: GRANDCHILD,
+      name: GRANDCHILD,
+      splitFromTypeId: SECOND_CHILD,
+      currentVersionNumber: 2,
+    });
+
+    expect(await factsOf(SPLIT, FIRST_CHILD, SECOND_CHILD)).toStrictEqual([
+      { id: SPLIT, standing: 'split', resultingTypes: [{ id: GRANDCHILD, version: 2 }] },
+      { id: FIRST_CHILD, standing: 'research', status: 'withdrawn' },
+      { id: SECOND_CHILD, standing: 'split', resultingTypes: [{ id: GRANDCHILD, version: 2 }] },
     ]);
   });
 
