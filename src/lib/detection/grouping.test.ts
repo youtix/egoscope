@@ -226,10 +226,7 @@ describe(
       return rows.map(({ articleId }) => articleId);
     };
     const marksOf = async (eventId: number) => {
-      const rows = await db
-        .select({ mark: eventMarks.mark })
-        .from(eventMarks)
-        .where(eq(eventMarks.playerEventId, eventId));
+      const rows = await db.select().from(eventMarks).where(eq(eventMarks.playerEventId, eventId));
       return rows.map(({ mark }) => mark);
     };
 
@@ -474,6 +471,20 @@ describe(
       }).toMatchObject({ reference: [meeting.articleId], states: [ATTACHED, ATTACHED, ATTACHED] });
     });
 
+    it('[CL-DET-27] [DET-21] keeps a waiting fact’s description, which describes its group when its article is the reference', async () => {
+      const first = await resultAt(TUESDAY_14, { outletName: 'Outlet A' });
+      await model(first.resultId, [FEUD_FACT]);
+      const [waiting] = await factsOf(first.resultId);
+      const older = await resultAt(toEpochMs(TUESDAY_14 - 5 * HOUR_MS), { outletName: 'Outlet B' });
+      const eventId = await created(older.resultId, [{ ...FEUD_FACT, description: 'Older.' }]);
+      const event = await eventRow(eventId);
+      expect([waiting, event, await marksOf(eventId)]).toMatchObject([
+        { notRelevantReason: 'below_coverage_threshold', description: FEUD_FACT.description },
+        { referenceAt: new Date(TUESDAY_14), description: FEUD_FACT.description },
+        [],
+      ]);
+    });
+
     it('[CL-DET-21] [CL-COL-16] erases the waiting facts of a group that matches a fingerprint as it meets its threshold', async () => {
       const first = await resultAt(TUESDAY_11, { outletName: 'Outlet A' });
       await model(first.resultId, [FEUD_FACT]);
@@ -500,7 +511,7 @@ describe(
       expect(await referenceOf(eventId)).toStrictEqual([first.articleId]);
     });
 
-    it('[DET-58] [CL-DET-27] reports the whole group when a backtest recorded its fact', async () => {
+    it('[DET-58] [CL-DET-27] reports the whole group when a backtest recorded its fact, each fact keeping its description', async () => {
       const recorded = await historical('2026-11-17', FEUD);
       const first = await resultAt(TUESDAY_11, { outletName: 'Outlet A' });
       await model(first.resultId, [FEUD_FACT]);
@@ -509,12 +520,10 @@ describe(
         eventsCreated: 0,
         factsAlreadyReportedByBacktest: 1,
       });
-      const reported = {
-        status: 'not_relevant',
-        facts: [
-          { notRelevantReason: 'already_reported_by_backtest', matchedHistoricalEventId: recorded },
-        ],
-      };
+      // A waiting fact that becomes reported keeps its description, as a fact not relevant does.
+      const fact = { matchedHistoricalEventId: recorded, description: FEUD_FACT.description };
+      const facts = [{ ...fact, notRelevantReason: 'already_reported_by_backtest' }];
+      const reported = { status: 'not_relevant', facts };
       expect(await statesOf([first, meeting])).toMatchObject([reported, reported]);
     });
 
