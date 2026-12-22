@@ -1,11 +1,13 @@
 // The task registry (module map §4; TRV-25, TRV-26): what the registry says of each task,
 // built or not, and the handlers that its owner gives. A task enters the registry that a
 // pass runs once its lot is active and its owner's handlers are complete.
+import { nextDueAt as calendarDerivationDueAt } from '@/lib/calendar-events';
 import { activeLot } from '@/lib/env';
 import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
 import { nextDueAt as recalculationDueAt } from '@/lib/sensitivity';
 import { localOccurrenceInstant, userDay } from '@/lib/time';
 
+import { runCalendarDerivation } from './calendar-derivation';
 import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
@@ -193,7 +195,7 @@ export const PRODUCTION_HANDLERS: HandlerTable = {
   'news-collection': NOT_BUILT,
   detection: NOT_BUILT,
   'classification-resume': NOT_BUILT,
-  'calendar-derivation': NOT_BUILT,
+  'calendar-derivation': { run: runCalendarDerivation, nextDueAt: calendarDerivationDueAt },
   recalculation: { run: runRecalculation, nextDueAt: recalculationDueAt },
   'link-check': { run: runLinkCheck, nextDueAt: linkCheckDueAt },
   purge: { run: purge },
