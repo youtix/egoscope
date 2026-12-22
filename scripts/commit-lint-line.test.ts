@@ -27,6 +27,7 @@ import {
   SCRIPT,
   start,
   ticketOf,
+  until,
   untilHeld,
   untilWaiting,
   whole,
@@ -78,6 +79,14 @@ const scopeFlags = `--user --scope -q -p MemoryMax=${String(quarter)} -p MemoryS
 
 /** The last line of an error output. */
 const lastLine = (stderr: string): string | undefined => stderr.trimEnd().split('\n').at(-1);
+
+/**
+ * Resolves once the command of `run` has created `started`, or once `run` has ended
+ * without it, so that a test then judges by its assertions which slot the run took.
+ */
+async function untilStarted(run: ReturnType<typeof start>, started: string): Promise<void> {
+  await until(() => existsSync(started) || run.child.exitCode !== null);
+}
 
 describe('the commit lint line', () => {
   it.each([
@@ -331,8 +340,12 @@ describe('the commit lint line of the lock wrapper', { timeout: WRAPPER_TEST_TIM
 
   it('passes --commit-lint after the first word on to the command, which takes heavy slot 1', async () => {
     const folder = lockFolder();
-    const run = start(whole('printf "%s\\n" "$@"; cat > /dev/null', FLAG), folder);
-    await untilHeld(folder, LOCK);
+    const started = path.join(folder, 'started');
+    const run = start(
+      whole('touch "$1"; printf "%s\\n" "$2"; cat > /dev/null', started, FLAG),
+      folder,
+    );
+    await untilStarted(run, started);
 
     const held = [isLocked(folder, LOCK), existsSync(path.join(folder, `${COMMIT_LOCK}.json`))];
     run.child.stdin.end();
@@ -362,10 +375,10 @@ describe('the commit lint line of the lock wrapper', { timeout: WRAPPER_TEST_TIM
 
   it('takes a commit slot inside a heavy slot, and tells its command that a commit slot is held', async () => {
     const folder = lockFolder();
-    const run = start([FLAG, ...whole('echo "$EGOSCOPE_LOCK_HELD"; cat > /dev/null')], folder, {
-      EGOSCOPE_LOCK_HELD: '1',
-    });
-    await untilHeld(folder, COMMIT_LOCK);
+    const started = path.join(folder, 'started');
+    const command = whole('echo "$EGOSCOPE_LOCK_HELD"; touch "$1"; cat > /dev/null', started);
+    const run = start([FLAG, ...command], folder, { EGOSCOPE_LOCK_HELD: '1' });
+    await untilStarted(run, started);
 
     const isHeld = isLocked(folder, COMMIT_LOCK);
     run.child.stdin.end();

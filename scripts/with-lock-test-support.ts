@@ -43,8 +43,10 @@ const ENDED = 'Z';
 // probe is granted and the test of the limit fails instead of waiting.
 const SLOW_SCOPE_SECONDS = 6;
 /**
- * The fake `systemd-run` of every run, in a folder of its own whose `calls` file it
- * writes to. It records its arguments as one line, then, as the real one does, sets the
+ * The fake `systemd-run` of every run, in a folder of its own whose `calls` and
+ * `priorities` files it writes to. It records its arguments as one line, and the kill
+ * priority that it was started with, the content of the run's EGOSCOPE_LOCK_OOM_FILE
+ * (empty when it cannot be read), as another. Then, as the real one does, it sets the
  * variables of its `-E` arguments, looks the program up and starts the command in place,
  * or refuses as a machine without a user manager does when the run's environment has
  * EGOSCOPE_TEST_SCOPE=refused. With
@@ -52,10 +54,11 @@ const SLOW_SCOPE_SECONDS = 6;
  * becomes `sleep` in place, so that the probe's time limit ends it and no orphan keeps
  * its error output open.
  */
-const fakeScope = (calls: string): string =>
+const fakeScope = (calls: string, priorities: string): string =>
   [
     '#!/bin/sh',
     String.raw`printf '%s\n' "$*" >> '${calls}'`,
+    String.raw`printf '%s\n' "$(cat "$EGOSCOPE_LOCK_OOM_FILE" 2> /dev/null)" >> '${priorities}'`,
     'if [ "$EGOSCOPE_TEST_SCOPE" = slow ]; then',
     `  exec sleep ${String(SLOW_SCOPE_SECONDS)}`,
     'fi',
@@ -85,6 +88,8 @@ type Outcome = Readonly<{
   endedAt: number;
   /** The arguments of each start of the fake `systemd-run`, one line each. */
   calls: readonly string[];
+  /** The kill priority that each start of the fake `systemd-run` saw, one line each. */
+  priorities: readonly string[];
 }>;
 type Run = Readonly<{
   child: Child;
@@ -115,23 +120,37 @@ export function lockFolder(): string {
   return folder;
 }
 
+/** The lines of the file `file`, none when it is missing. */
+const linesOf = (file: string): readonly string[] =>
+  existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(0, -1) : [];
+
 /**
  * Writes the fake `systemd-run` of one run in a fresh folder, outside the lock folder and
  * removed when the test ends, with a file of the kill priority beside it, so that no run
- * raises the real one; returns that folder, the file and the reader of its calls.
+ * raises the real one; returns that folder, the file and the readers of its records.
  */
-function scopeFolder(): Readonly<{ bin: string; oomFile: string; calls: () => readonly string[] }> {
+function scopeFolder(): Readonly<{
+  bin: string;
+  oomFile: string;
+  calls: () => readonly string[];
+  priorities: () => readonly string[];
+}> {
   const bin = mkdtempSync(path.join(tmpdir(), 'egoscope-systemd-run-'));
   onTestFinished(() => {
     rmSync(bin, { recursive: true, force: true });
   });
-  const calls = path.join(bin, 'calls');
-  writeFileSync(path.join(bin, 'systemd-run'), `${fakeScope(calls)}\n`, { mode: EXECUTABLE });
+  const [calls, priorities] = [path.join(bin, 'calls'), path.join(bin, 'priorities')];
+  writeFileSync(path.join(bin, 'systemd-run'), `${fakeScope(calls, priorities)}\n`, {
+    mode: EXECUTABLE,
+  });
   const oomFile = path.join(bin, 'oom_score_adj');
   writeFileSync(oomFile, START_PRIORITY);
-  const read = (): readonly string[] =>
-    existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').slice(0, -1) : [];
-  return { bin, oomFile, calls: read };
+  return {
+    bin,
+    oomFile,
+    calls: () => linesOf(calls),
+    priorities: () => linesOf(priorities),
+  };
 }
 
 /**
@@ -169,7 +188,8 @@ export function start(args: readonly string[], folder: string, extra: Env = {}):
   const outcome = new Promise<Outcome>((resolve) => {
     child.on('close', (code, signal) => {
       const endedAt = performance.now();
-      resolve({ code, signal, stdout, stderr, endedAt, calls: scope.calls() });
+      const [calls, priorities] = [scope.calls(), scope.priorities()];
+      resolve({ code, signal, stdout, stderr, endedAt, calls, priorities });
     });
   });
   return { child, stderr: () => stderr, calls: scope.calls, exited, outcome };
