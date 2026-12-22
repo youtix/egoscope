@@ -90,6 +90,16 @@ describe('DetectionJournal', () => {
     );
   });
 
+  it('[IHM-49] offers to clear a filter that holds one day alone, the first or the last', () => {
+    const { unmount } = render(<DetectionJournal screen={screenOf({ from: '2026-11-17' })} />);
+    expect(screen.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
+    unmount();
+
+    render(<DetectionJournal screen={screenOf({ to: '2026-11-18' })} />);
+
+    expect(screen.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
+  });
+
   it('[IHM-18] offers no link to clear a filter that holds no day', () => {
     render(<DetectionJournal screen={screenOf({})} />);
 
