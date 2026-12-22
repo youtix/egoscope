@@ -352,12 +352,12 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 ## CL-TEL-33 — Switches turned off silence reminders and facts
 
 - **Affects:** TEL-24, TEL-25, TEL-26, TEL-30; CL-TEL-20, CL-TEL-28
-- **Problem:** TEL-24 and TEL-25 let the owner turn off all messages or a category of them, but nothing says what becomes of a reminder that fell due, or a fact that was emitted, while a switch was off, once the switch is back on.
+- **Problem:** TEL-24 and TEL-25 let the owner turn off all messages or a category of them. For the master switch, TEL-25 rules that nothing that happened during the suspension is sent once it is back on; but nothing says the same of a category switch or a sub-option (TEL-26 abandons only the deferred messages of a category turned off), nor at which instant a reminder or a fact is judged.
 - **Ruling:**
-  1. A reminder (incident, deadline, export) whose due instant fell while the master switch or the switch of its category was off is never given: a reminder is given only when both were on at its due instant (`valueAt` of `@/lib/params`) and are on now; a skipped reminder is never given later, and the next one of its subject is the next of its cadence.
+  1. A reminder (incident, deadline, export) whose due instant fell while the master switch (TEL-25) or the switch of its category was off is never given: a reminder is given only when both were on at its due instant (`valueAt` of `@/lib/params`) and are on now; a skipped reminder is never given later, and the next one of its subject is the next of its cadence.
   2. A sub-option counts as its category.
   3. A deadline reminder is judged at the later of its `dueAt` and the request's `createdAt` (CL-TEL-28); a deadline moved inside the lead is judged at its `dueAt`, a known limit.
-  4. A fact emitted while the master switch, its category or its sub-option was off creates no message, whenever the dispatch consumes it.
+  4. A fact emitted while the master switch (TEL-25), its category or its sub-option was off creates no message, whenever the dispatch consumes it.
   5. A reminder that came due while no chat was linked stays due and is given once a chat is linked again, if still current: a broken link is a failure the owner did not choose (CL-TEL-20).
   - Not in the code on `main`: AT-notify-dispatch (issue #188) builds it, with `canNotify` in `src/lib/notifications/switches.ts`.
 - **Why:** a switch turned off says that the owner wants none of these messages for that time, and giving them all at once when it is turned back on would send a burst of stale news; a broken link is not a choice of the owner, so what it held back is still owed.
@@ -365,8 +365,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 ## CL-TEL-34 — What an inbound update does
 
-- **Affects:** TEL-03, TEL-31, TEL-37; CL-TRV-21, CL-TRV-25
-- **Problem:** TEL-31 ignores the updates of strangers and TEL-37 receives updates by a webhook or by polling, but nothing says what an update from the linked chat itself does, what the removal of the bot does, which updates are claimed, nor how the webhook route answers a call it refuses.
+- **Affects:** TEL-03, TEL-31, TEL-37; CL-TRV-21, CL-TRV-25; record 0024
+- **Problem:** TEL-31 ignores the updates of strangers, and the application receives updates by a webhook or by polling (record 0024, not TEL-37, which is the permanent failure of a delivery), but nothing says what an update from the linked chat itself does, what the removal of the bot does, which updates are claimed, nor how the webhook route answers a call it refuses.
 - **Ruling:**
   1. A third kind of update, `blocked`, is the bot removed from a chat (`my_chat_member` with the status `kicked`) with a readable chat; the link break it causes is written once, in `src/lib/notifications/link-break.ts`, which the delivery also calls.
   2. The linked chat's own ordinary updates journal nothing (TEL-03); an update from another chat is the stranger's update of TEL-31 (CL-TRV-21).
@@ -378,8 +378,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 ## CL-TEL-35 — Registering the webhook
 
-- **Affects:** TEL-31, TEL-37
-- **Problem:** TEL-37 receives updates by a webhook where the deployment allows it, but nothing says what the registration reads from Telegram before it changes anything, when the stored mode changes, nor what happens when Telegram can never deliver.
+- **Affects:** TEL-31, TEL-37; record 0024
+- **Problem:** the application receives updates through a webhook (record 0024, its services table and its entry of 2026-11-13; TEL-37 is the permanent failure of a delivery and names no webhook), but nothing says what the registration reads from Telegram before it changes anything, when the stored mode changes, nor what happens when Telegram can never deliver.
 - **Ruling:**
   - `registerWebhook` and `webhookStatus` (`src/lib/notifications/webhook.ts`): the delivery error that Telegram reports is read before anything changes; it counts while Telegram still holds updates that it could not deliver (a last error and at least one pending update), never by a date; the stored mode only follows what Telegram confirmed; without the address or the secret, the webhook is deleted and the mode is `polling`; the link row is created when missing; no `service_call_failed` entry is written.
   - Known limit, for the deployment guide: when Telegram can never deliver (a certificate it refuses), the owner's linking does not confirm; running the installation check then switches to polling, and "I tapped Start" confirms the link.

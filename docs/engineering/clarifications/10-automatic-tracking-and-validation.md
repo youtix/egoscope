@@ -259,7 +259,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 ## CL-SUI-24 — A dismissed case gets no tracked result
 
 - **Affects:** SUI-19, TEL-13, TEL-23, TEL-38; CL-DET-15, CL-SUI-22
-- **Problem:** a tracked case all of whose events are dismissed still leaves "awaiting game", and nothing says whether game tracking gives it a result and a fact, nor whether the instant of the dismissal matters there.
+- **Problem:** a tracked case all of whose events are dismissed still leaves "awaiting game". CL-DET-15 sends no tracked-game result for a case dismissed at or after its start, but nothing says whether game tracking stores a result and emits a fact for such a case, nor whether the instant of the dismissal matters there.
 - **Ruling:**
   - A case all of whose events are dismissed gets no tracked result and no fact, whatever the instant.
   - Game tracking judges no position of a dismissal, which is the evaluation's (against STA-27's expected game, CL-DET-15) and the validation table's.

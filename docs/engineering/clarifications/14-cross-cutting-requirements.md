@@ -444,7 +444,10 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
   - The entry holds the service role and its details (`{ service, operation }` for the statistics source, `{ service, errorCode }` otherwise), never an address, a body or a secret, and no tie to the run or the incident.
   - A call that only answers the owner at once (the installation check, the bot's name on the linking screen, a trial read of a press source) writes none.
   - Accepted limit: during an outage of the statistics source, one identical line per due unit at each retry round, about three a round in ordinary use, about thirty during the first backfill.
-  - Not in the code on `main`: F-followups-service-failures (issue #788) and F-followups-service-failures-lot2 (issue #789) build it.
+  - As built for the Lot 1 services (F-followups-service-failures, #839):
+    - the statistics source: `settleOutage` of `src/lib/games/outage.ts` settles an outage of a due unit in one transaction, calls `journalFailedCall(tx, resource)` of `src/lib/games/outage-journal.ts`, which writes `service_call_failed` with `{ service: 'stats_source', operation }`, then `openIfFailingLongEnough`, so the failure comes before the incident it opens;
+    - the backup storage: `callStorage` of `src/lib/backups/storage-calls.ts` writes `service_call_failed` with `{ service: 'backup_storage', errorCode }` in a transaction of its own, after the quota guard recorded the call, only when `recording === undefined && isFailedCall(outcome.error)`, a failed call being `unavailable` or `unauthorized` with the cause `token_rejected`; the installation check passes `recording: 'counted_only'` (`src/lib/backups/storage-check.ts`), which writes none.
+  - Not in the code on `main`: F-followups-service-failures-lot2 (issue #789) builds it for the Telegram bot; the press feeds and the language model write theirs in the Lot 2 tasks that call them.
 - **Why:** the journal tells the owner what failed and when, once per call he could see fail, and the screen that made a call he is watching already answers it.
 - **Owner review:** yes — should each failed call of kept work write its own entry, even when a source outage repeats one line per due unit at each retry round? The other choice writes one entry per pass, which needs state in the fetch queue.
 
