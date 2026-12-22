@@ -432,12 +432,12 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await insertPlayer(db, { source: 'p01' });
     await failUntilIncident();
     const incidentBefore = await openIncidents();
-    // The games of the player file's season wait for a later attempt, which its request
-    // keeps (STA-36), so that no other answer of the run records the recovery.
+    // The games of the player file's season wait for the source's quota, which its request
+    // keeps (STA-36, STA-39), so that no other answer of the run records the recovery.
     await enqueue('season_games', COMING_SEASON, 3);
     await db
       .update(fetchQueueItems)
-      .set({ nextAttemptAt: new Date(FAR) })
+      .set({ waitReason: 'quota', nextAttemptAt: new Date(FAR) })
       .where(eq(fetchQueueItems.season, COMING_SEASON));
     await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
 

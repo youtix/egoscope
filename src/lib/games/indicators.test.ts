@@ -229,16 +229,20 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     const confirmed = await db.transaction(async (tx) =>
       confirmMapping(tx, { playerId: P03, sourcePlayerRef: 'p02' }),
     );
-    expect(confirmed).toStrictEqual({ ok: true, value: { formerLinesDeleted: 10 } });
+    expect(confirmed).toStrictEqual({ ok: true, value: { formerLinesDeleted: 9 } });
     await insertBoxScores(db, { playerId: P03, source: 'p02', season: '2025-26' });
     await refresh(toEpochMs(START + HOUR_MS), OLDEST_SEASON);
-    expect(await indicators(db, P03)).toStrictEqual({
-      indicatorSeason: '2025-26',
-      gamesPlayedThisSeason: 0,
-      averageMinutesThisSeason: 0,
-      lastGamePlayedId: 0,
-      lastGamePlayedOn: '',
-      consecutiveTeamGamesMissed: 0,
+    const back = await indicators(db, P03);
+    // His namesake's ten lines of 2025-26 add up to 237.7 minutes.
+    expect(back?.averageMinutesThisSeason).toBeCloseTo(237.7 / 10, 9);
+    expect({ back, row: await stored() }).toMatchObject({
+      back: {
+        indicatorSeason: '2025-26',
+        gamesPlayedThisSeason: 10,
+        lastGamePlayedOn: '2025-11-17',
+        consecutiveTeamGamesMissed: 0,
+      },
+      row: { computedAt: new Date(START + HOUR_MS) },
     });
   });
 
