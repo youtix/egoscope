@@ -26,7 +26,7 @@ import type { DismissalReason } from '@/lib/events';
 import type { IsoDate } from '@/lib/time';
 
 /** The counters of the run that `ownDetectionJournal` wrote, as its journal entry holds them. */
-export type OwnRunCounters = Readonly<{
+type OwnRunCounters = Readonly<{
   articlesReceived: number;
   articlesNotPrefilteredIn: number;
   articlesClassified: number;

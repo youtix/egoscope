@@ -82,7 +82,7 @@ describe('QualityIndicators', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
-  it('[DET-56] [CA-DET-33] [A-8] shows each model under its stored identifier, whole, with its events detected, dismissed by reason before and after tip-off, corrected, rescued and its proposals, the owner’s own classifications last', () => {
+  it('[DET-56] [CA-DET-33] shows each model under its stored identifier, whole, with its events detected, dismissed by reason before and after tip-off, corrected, rescued and its proposals, the owner’s own classifications last', () => {
     render(<QualityIndicators indicators={INDICATORS} />);
 
     expect(
