@@ -243,8 +243,9 @@ versions that its recalculation writes.
 Indexes: `profile_value_versions_profile_idx (sensitivity_profile_id, effective_at)` and
 `profile_value_versions_trend_idx (general_trend_id, effective_at)` — "the values in force at
 instant t" for a pair or a type (SUI-08, SUI-09). Two versions at one instant are ordered by the
-instant, then by `id`, the later row winning, as `params.valueAt` breaks the same tie; the engine
-follows with F-followups-forecast.
+instant, then by `id`, the later row winning, as `params.valueAt` breaks the same tie, and the
+engine's `inHistoryOrder` of `src/lib/stats-engine/tracking/forecast.ts` sorts by `effectiveAt`,
+then `id`.
 
 Deletion: with its profile or trend, so a withdrawal or player deletion that erases them erases
 these rows too (CL-SEN-18). The versions also leave no trace of a withdrawal on a profile or trend
@@ -265,16 +266,16 @@ withdrawal, versions are kept only while needed: the daily purge deletes every v
 trend older than the last one effective before the creation of its earliest tracked case still
 waiting for its measured game, and, with no such case, every version but the latest.
 
-As built: only the full job of cause `recalculation` replaces the versions of a profile or a trend by one (`versionWrite` of `src/lib/sensitivity/job-units.ts`: `job.scope === 'full' && job.cause === 'recalculation'`): the job that follows a withdrawal, a player-data deletion or a restore's re-application of the withdrawal ledger, and the full recalculation that the owner asks for, which is the same job; every other job appends one. The single version is dated from the waiting tracked cases (`trackedCaseTimings` of `tracked-case-timing.ts`), and the daily purge (`purgeValueVersions(tx, at)` of `value-version-purge.ts`) keeps what they need. A waiting tracked case is a case of origin `tracked` and status `awaiting_game` whose measured game, else expected game, has not started at the instant, or which has no known game (`trackedCaseTimings` and `isWaiting` of `tracked-case-timing.ts`; CL-SEN-18, CL-SEN-33).
+As built: only the full job of cause `recalculation` replaces the versions of a profile or a trend by one (`versionWrite` of `src/lib/sensitivity/job-units.ts`: `job.scope === 'full' && job.cause === 'recalculation'`): the job that follows a withdrawal, a player-data deletion or a restore's re-application of the withdrawal ledger, and the full recalculation that the owner asks for, which is the same job; every other job appends one only when one of the values that the versions keep changed, and the full job of cause `recalculation` replaces them only when a value of the row changed (`recordVersion` of `src/lib/sensitivity/profile-store.ts` returns early when `hasSameValues` finds the stored row unchanged). The single version is dated from the waiting tracked cases (`trackedCaseTimings` of `tracked-case-timing.ts`), and the daily purge (`purgeValueVersions(tx, at)` of `value-version-purge.ts`) keeps what they need. A waiting tracked case is a case of origin `tracked` and status `awaiting_game` whose measured game, else expected game, has not started at the instant, or which has no known game (`trackedCaseTimings` and `isWaiting` of `tracked-case-timing.ts`; CL-SEN-18, CL-SEN-33).
 
 ```ts
 type ConclusiveLevel = Exclude<VerdictLevel, 'inconclusive'>;
 type ProfileValueVersion = Readonly<{
-  id: number; // added by F-followups-forecast, which orders two versions at one instant by it
+  id: number; // orders two versions at one instant
   effectiveAt: EpochMs;
   validCount: number;
   profileConfidence: ProfileConfidence;
-  validCaseThreshold: number | null; // added by F-followups-version-threshold; null for a trend
+  validCaseThreshold: number | null; // null for a trend
 }> &
   (
     | Readonly<{ verdictLevel: 'inconclusive'; verdictDirection: null; meanGap: number | null }>
@@ -283,7 +284,7 @@ type ProfileValueVersion = Readonly<{
         verdictDirection: VerdictDirection;
         meanGap: number;
       }>
-  ); // of a historical-only profile or trend; stats-engine/tracking/ builds it (#485) without `id` and `validCaseThreshold` yet
+  ); // of a historical-only profile or trend; the engine's `ValueVersion`, `PairValueVersion` and `TrendValueVersion` of `src/lib/stats-engine/tracking/forecast.ts` carry `id` and, for a pair, `validCaseThreshold`
 ```
 
 ## 2. Lifecycles

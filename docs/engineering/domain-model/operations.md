@@ -246,13 +246,15 @@ the runs chained to it (TRV-26).
 | `progress_at`          | timestamptz | yes  | —        | the progress mark written at the end of each portion                                                                                                                                                                                                                         | —     | TRV-30, CL-TRV-07            |
 | `finished_at`          | timestamptz | yes  | —        | set with the result                                                                                                                                                                                                                                                          | —     | TRV-26                       |
 | `result`               | text        | yes  | —        | `CHECK (result IN ('succeeded','failed','interrupted','source_late'))`, the glossary's `TaskRunResult`; null while the run runs or waits                                                                                                                                     | —     | TRV-26, CL-TRV-07, CL-TRV-23 |
-| `parent_run_id`        | integer     | yes  | —        | `REFERENCES task_runs(id) ON DELETE SET NULL`; the run this one is chained to                                                                                                                                                                                                | —     | TRV-26                       |
+| `parent_run_id`        | integer     | yes  | —        | `REFERENCES task_runs(id) ON DELETE SET NULL`; the run of another task that this one is chained after (TRV-26)                                                                                                                                                               | —     | TRV-26                       |
 | `pass_id`              | uuid        | yes  | —        | the pass the run belongs to: drawn when the pass's first run starts, carried by the runs chained to it and by the outbox facts emitted during it (TEL-19); null until the run starts                                                                                         | —     | TRV-26, TEL-19               |
 | `competition_day_on`   | date        | yes  | —        | `statistics-update`: the competition day D of its one run (US date)                                                                                                                                                                                                          | —     | STA-32, CL-TRV-23            |
 | `probe_count`          | smallint    | yes  | —        | `statistics-update`: the probes of the source made while the run waited, flushed from the host's cache; probes are never rows of their own                                                                                                                                   | —     | CL-TRV-23, record 0025       |
 | `last_refresh_seen_at` | timestamptz | yes  | —        | `statistics-update`: the source's last refresh instant the probes saw, for the status line "not refreshed since …"                                                                                                                                                           | —     | CL-TRV-23                    |
 | `cursor`               | text        | yes  | —        | technical: where an interrupted run resumes                                                                                                                                                                                                                                  | —     | TRV-30                       |
 | `summary`              | jsonb       | no   | `'{}'`   | counts shown on the status screen; never content                                                                                                                                                                                                                             | —     | TRV-26, TRV-46               |
+
+A resumption is the task's next started run after an interrupted one, in the same pass and with the same parent: `resumptionOf` of `src/lib/scheduler/turn.ts` gives it the interrupted run's own `parent_run_id`, never the interrupted run itself.
 
 Row checks: `(finished_at IS NULL) = (result IS NULL)`; `started_at IS NULL` implies
 `trigger = 'on_demand' AND result IS NULL`; `started_at IS NULL OR pass_id IS NOT NULL`;
@@ -552,9 +554,8 @@ a pass, hence a row: one row for every pass, as the module map adopted.
 server instance), primary key `(minute_at, instance_id)`: at most one row a minute per instance,
 written by each database pass and at each render of an authenticated page, a client navigation
 included, by the page guard, from which the month's compute-hours are estimated with the database's
-five-minute idle tail (TRV-03, TRV-04, module map `quotas`). Until F-followups-shell (issue #496)
-moves it to the page guard, the authenticated layout records it at full page loads only. Kept for
-the current and the previous month, then deleted by the purge.
+five-minute idle tail (TRV-03, TRV-04, module map `quotas`). Kept for the current and the previous
+month, then deleted by the purge.
 
 ### 1.18 `database_size_samples` — measured volumes
 
