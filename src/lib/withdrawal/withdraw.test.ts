@@ -314,7 +314,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   });
 
   it.each(['1', '2'])(
-    '[DSN-26] [CL-DSN-16] [CL-TEL-09] withdraws and erases by split through the public operations with the lot at %s, whose lists run no Telegram deletion and no Lot 2 eraser',
+    '[DSN-26] [CL-DSN-16] [CL-TEL-09] [CL-TAX-09] withdraws and erases by split through the public operations with the lot at %s: only the withdrawal records a fingerprint and grows the counter, and the lists run no Telegram deletion and no Lot 2 eraser',
     async (lot) => {
       vi.stubEnv('EGOSCOPE_LOT', lot);
       vi.resetModules();
@@ -327,7 +327,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
         overrides: { referenceDateOn: '2024-12-01' },
       });
 
-      expect({
+      const results = {
         deleted: await withdrawal.deleteSentMessagesAbout(db, event.id),
         withdrawn: await withdrawal.withdrawEvent(db, event.id),
         erased: await db.transaction(async (tx) =>
@@ -337,11 +337,15 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
           }),
         ),
         left: await db.select().from(events),
-      }).toStrictEqual({
+      };
+      const { fingerprints, counter } = await stateOf(db, split);
+
+      expect({ ...results, ledger: { fingerprints, counter } }).toStrictEqual({
         deleted: { sentMessageIds: [], outcome: NOTHING_DELETED },
         withdrawn: ok(NOTHING_DELETED),
         erased: ok(undefined),
         left: [],
+        ledger: { fingerprints: 1, counter: 1 },
       });
     },
   );
