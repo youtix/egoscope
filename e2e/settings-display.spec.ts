@@ -1,7 +1,7 @@
 // The display settings on the shared server, on the phone and the desktop: only what saves
 // nothing, since the zone and the research tool address are settings of the whole
 // installation. Their saves are journeys of the account project
-// (e2e/account/settings-display.spec.ts).
+// (e2e/account/journey-020-settings-display.spec.ts).
 import { expect, test } from './fixtures/test';
 
 const TOKYO = 'Tokyo time, zone Asia/Tokyo';

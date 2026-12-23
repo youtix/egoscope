@@ -1,6 +1,7 @@
 // The account settings, which end sessions: the password change and the two logouts.
-// journey-order.spec.ts runs it after the access journeys; it logs in with the password they
-// leave, puts that password back whatever step fails, and types no wrong password.
+// It runs after every journey of a lower number; it logs in with the password that the
+// access journeys leave, puts that password back whatever step fails, and types no wrong
+// password.
 import { expect, test } from '../fixtures/test';
 import { ACCOUNT_PASSWORD, logInAsOwner } from './account-state';
 
@@ -154,107 +155,104 @@ async function secondDevice(
   return device;
 }
 
-/** Declares the journeys of the account settings, in journey-order.spec.ts. */
-export function settingsAccount(): void {
-  test.describe('the account settings', () => {
-    // The password that the account may hold once a journey has asked for a change, to be put
-    // back: set before the change is asked for, since a step that fails after it may leave it.
-    let changedTo: string | null = null;
+test.describe('the account settings', () => {
+  // The password that the account may hold once a journey has asked for a change, to be put
+  // back: set before the change is asked for, since a step that fails after it may leave it.
+  let changedTo: string | null = null;
 
-    test.beforeEach(async ({ page }) => {
-      await logInAsOwner(page);
-    });
-
-    test.afterEach(async ({ page, request }) => {
-      if (changedTo === null) {
-        return;
-      }
-      const changed = changedTo;
-      changedTo = null;
-      await putBack(page, request, changed);
-    });
-
-    test('[IHM-09] [TRV-60] [CL-TRV-15] changes the password with the current one, after a refusal of one too short, and sends the other device to the login page while this one stays logged in', async ({
-      page,
-      browser,
-      baseURL,
-      accessibility,
-    }) => {
-      test.setTimeout(TWO_DEVICES_JOURNEY_MS);
-      const other = await secondDevice(browser, baseURL, async (device) =>
-        accessibility.watch(device),
-      );
-
-      await changePassword(page, ACCOUNT_PASSWORD, TOO_SHORT);
-      await expect(page.getByRole('alert', { name: 'Your password was not saved' })).toContainText(
-        'This password is too short: use at least 12 characters.',
-      );
-      // The refusal, checked by the watch in the light theme above, then in the dark one.
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await expect(page.getByLabel('New password', { exact: true })).toHaveAccessibleDescription(
-        'Use at least 12 characters. Saving a new password logs out every other device. This password is too short: use at least 12 characters.',
-      );
-      changedTo = CHANGED_TO;
-      await changePassword(page, ACCOUNT_PASSWORD, CHANGED_TO);
-      await expect(page.getByText(SAVED)).toBeVisible();
-
-      await page.reload();
-      await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
-      await other.reload();
-      await expect(other).toHaveURL(`${LOG_IN_AGAIN}&ended=password_changed`);
-      await expect(other.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
-      await other.context().close();
-    });
-
-    test('[IHM-08] [DSN-33] [CL-IHM-06] [CL-IHM-10] warns before a logout that an unsent draft would be erased, then erases the device data and opens the login page, then Home', async ({
-      page,
-    }) => {
-      await page.goto(ACCOUNT);
-      await keepDeviceData(page);
-      await page.reload();
-      const logOut = page.getByRole('button', { name: 'Log out', exact: true });
-      await expect(logOut).toHaveAttribute('aria-haspopup', 'dialog');
-
-      await logOut.click();
-      const warning = page.getByRole('alertdialog', { name: 'Log out of this device?' });
-      await expect(warning).toContainText(
-        'Drafts already on the server stay retrievable from their request.',
-      );
-      // The warning, checked by the watch in the light theme above, then in the dark one.
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await expect(warning).toBeVisible();
-      await warning.getByRole('button', { name: 'Erase the draft and log out' }).click();
-
-      await expect(page).toHaveURL(LOG_IN_AGAIN);
-      await expect.poll(async () => deviceData(page)).toStrictEqual(NO_DEVICE_DATA);
-      await page.goto(ACCOUNT);
-      await expect(page).toHaveURL('/log-in?next=%2Fsettings%2Faccount');
-      await logInAsOwner(page);
-      await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
-    });
-
-    test('[IHM-08] [TRV-62] [CL-IHM-10] logs out of all devices, after which the other device erases its data at its next request, before the login page shows', async ({
-      page,
-      browser,
-      baseURL,
-      accessibility,
-    }) => {
-      test.setTimeout(TWO_DEVICES_JOURNEY_MS);
-      const other = await secondDevice(browser, baseURL, async (device) =>
-        accessibility.watch(device),
-      );
-      await keepDeviceData(other);
-
-      await page.goto(ACCOUNT);
-      await page.getByRole('button', { name: 'Log out of all devices' }).click();
-
-      await expect(page).toHaveURL(LOG_IN_AGAIN);
-      await expect.poll(async () => deviceData(page)).toStrictEqual(NO_DEVICE_DATA);
-      await other.reload();
-      await expect(other).toHaveURL(`${LOG_IN_AGAIN}&ended=logged_out`);
-      await expect(other.getByRole('status').filter({ hasText: 'Logged out' })).toBeVisible();
-      await expect.poll(async () => deviceData(other)).toStrictEqual(NO_DEVICE_DATA);
-      await other.context().close();
-    });
+  test.beforeEach(async ({ page }) => {
+    await logInAsOwner(page);
   });
-}
+
+  test.afterEach(async ({ page, request }) => {
+    if (changedTo === null) {
+      return;
+    }
+    const changed = changedTo;
+    changedTo = null;
+    await putBack(page, request, changed);
+  });
+
+  test('[IHM-09] [TRV-60] [CL-TRV-15] changes the password with the current one, after a refusal of one too short, and sends the other device to the login page while this one stays logged in', async ({
+    page,
+    browser,
+    baseURL,
+    accessibility,
+  }) => {
+    test.setTimeout(TWO_DEVICES_JOURNEY_MS);
+    const other = await secondDevice(browser, baseURL, async (device) =>
+      accessibility.watch(device),
+    );
+
+    await changePassword(page, ACCOUNT_PASSWORD, TOO_SHORT);
+    await expect(page.getByRole('alert', { name: 'Your password was not saved' })).toContainText(
+      'This password is too short: use at least 12 characters.',
+    );
+    // The refusal, checked by the watch in the light theme above, then in the dark one.
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(page.getByLabel('New password', { exact: true })).toHaveAccessibleDescription(
+      'Use at least 12 characters. Saving a new password logs out every other device. This password is too short: use at least 12 characters.',
+    );
+    changedTo = CHANGED_TO;
+    await changePassword(page, ACCOUNT_PASSWORD, CHANGED_TO);
+    await expect(page.getByText(SAVED)).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
+    await other.reload();
+    await expect(other).toHaveURL(`${LOG_IN_AGAIN}&ended=password_changed`);
+    await expect(other.getByRole('status').filter({ hasText: 'Password changed' })).toBeVisible();
+    await other.context().close();
+  });
+
+  test('[IHM-08] [DSN-33] [CL-IHM-06] [CL-IHM-10] warns before a logout that an unsent draft would be erased, then erases the device data and opens the login page, then Home', async ({
+    page,
+  }) => {
+    await page.goto(ACCOUNT);
+    await keepDeviceData(page);
+    await page.reload();
+    const logOut = page.getByRole('button', { name: 'Log out', exact: true });
+    await expect(logOut).toHaveAttribute('aria-haspopup', 'dialog');
+
+    await logOut.click();
+    const warning = page.getByRole('alertdialog', { name: 'Log out of this device?' });
+    await expect(warning).toContainText(
+      'Drafts already on the server stay retrievable from their request.',
+    );
+    // The warning, checked by the watch in the light theme above, then in the dark one.
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(warning).toBeVisible();
+    await warning.getByRole('button', { name: 'Erase the draft and log out' }).click();
+
+    await expect(page).toHaveURL(LOG_IN_AGAIN);
+    await expect.poll(async () => deviceData(page)).toStrictEqual(NO_DEVICE_DATA);
+    await page.goto(ACCOUNT);
+    await expect(page).toHaveURL('/log-in?next=%2Fsettings%2Faccount');
+    await logInAsOwner(page);
+    await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+  });
+
+  test('[IHM-08] [TRV-62] [CL-IHM-10] logs out of all devices, after which the other device erases its data at its next request, before the login page shows', async ({
+    page,
+    browser,
+    baseURL,
+    accessibility,
+  }) => {
+    test.setTimeout(TWO_DEVICES_JOURNEY_MS);
+    const other = await secondDevice(browser, baseURL, async (device) =>
+      accessibility.watch(device),
+    );
+    await keepDeviceData(other);
+
+    await page.goto(ACCOUNT);
+    await page.getByRole('button', { name: 'Log out of all devices' }).click();
+
+    await expect(page).toHaveURL(LOG_IN_AGAIN);
+    await expect.poll(async () => deviceData(page)).toStrictEqual(NO_DEVICE_DATA);
+    await other.reload();
+    await expect(other).toHaveURL(`${LOG_IN_AGAIN}&ended=logged_out`);
+    await expect(other.getByRole('status').filter({ hasText: 'Logged out' })).toBeVisible();
+    await expect.poll(async () => deviceData(other)).toStrictEqual(NO_DEVICE_DATA);
+    await other.context().close();
+  });
+});

@@ -173,6 +173,16 @@ function firstStartFiles(root: string): readonly string[] {
     );
 }
 
+// The browser and the device of a desktop project, in the light theme, and of a phone project,
+// in the dark one, as the projects table reads them.
+const ON_A_DESKTOP = {
+  browser: 'chromium',
+  isMobile: false,
+  hasTouch: false,
+  colorScheme: 'light',
+};
+const ON_A_PHONE = { browser: 'chromium', isMobile: true, hasTouch: true, colorScheme: 'dark' };
+
 /** The configuration, as Playwright loads it in a process whose environment is stubbed. */
 async function loadConfig(): Promise<PlaywrightTestConfig<SessionOptions>> {
   vi.resetModules();
@@ -271,9 +281,10 @@ describe('playwright.config.ts', () => {
     const { projects = [] } = await loadConfig();
 
     expect(
-      projects.map(({ name, testMatch, testIgnore, dependencies, use = {} }) => ({
+      projects.map(({ name, testMatch, workers, testIgnore, dependencies, use = {} }) => ({
         name,
         testMatch,
+        workers,
         testIgnore,
         dependencies,
         signedIn: use.signedIn,
@@ -287,94 +298,81 @@ describe('playwright.config.ts', () => {
       {
         name: 'desktop',
         testMatch: undefined,
+        workers: undefined,
         testIgnore: ['lot2/**', 'account/**', 'first-start/**'],
         dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43123',
-        browser: 'chromium',
-        isMobile: false,
-        hasTouch: false,
-        colorScheme: 'light',
+        ...ON_A_DESKTOP,
       },
       {
         name: 'phone',
         testMatch: undefined,
+        workers: undefined,
         testIgnore: ['lot2/**', 'account/**', 'first-start/**', 'hermetic-guard.spec.ts'],
         dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43123',
-        browser: 'chromium',
-        isMobile: true,
-        hasTouch: true,
-        colorScheme: 'dark',
+        ...ON_A_PHONE,
       },
       {
         name: 'account',
-        testMatch: 'account/journey-order.spec.ts',
+        testMatch: 'account/*.spec.ts',
+        workers: 1,
         testIgnore: undefined,
         dependencies: undefined,
         signedIn: false,
         baseURL: 'http://127.0.0.1:43124',
-        browser: 'chromium',
-        isMobile: false,
-        hasTouch: false,
-        colorScheme: 'light',
+        ...ON_A_DESKTOP,
       },
       {
         name: 'desktop-first-start',
         testMatch: 'first-start/**/*.spec.ts',
+        workers: undefined,
         testIgnore: undefined,
         dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43126',
-        browser: 'chromium',
-        isMobile: false,
-        hasTouch: false,
-        colorScheme: 'light',
+        ...ON_A_DESKTOP,
       },
       {
         name: 'phone-first-start',
         testMatch: 'first-start/**/*.spec.ts',
+        workers: undefined,
         testIgnore: undefined,
         dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43126',
-        browser: 'chromium',
-        isMobile: true,
-        hasTouch: true,
-        colorScheme: 'dark',
+        ...ON_A_PHONE,
       },
       {
         name: 'desktop-lot2',
         testMatch: 'lot2/**/*.spec.ts',
+        workers: undefined,
         testIgnore: undefined,
         dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43125',
-        browser: 'chromium',
-        isMobile: false,
-        hasTouch: false,
-        colorScheme: 'light',
+        ...ON_A_DESKTOP,
       },
       {
         name: 'phone-lot2',
         testMatch: 'lot2/**/*.spec.ts',
+        workers: undefined,
         testIgnore: undefined,
         dependencies: undefined,
         signedIn: undefined,
         baseURL: 'http://127.0.0.1:43125',
-        browser: 'chromium',
-        isMobile: true,
-        hasTouch: true,
-        colorScheme: 'dark',
+        ...ON_A_PHONE,
       },
     ]);
     // No other key: a dependency, a teardown, a grep or a timeout would couple the journeys.
+    // `workers` serves the account project alone, as the table above shows.
     expect(
       [...new Set(projects.flatMap((project) => Object.keys(project)))].toSorted((left, right) =>
         left.localeCompare(right, 'en'),
       ),
-    ).toStrictEqual(['name', 'testIgnore', 'testMatch', 'use']);
+    ).toStrictEqual(['name', 'testIgnore', 'testMatch', 'use', 'workers']);
   });
 
   it('gives the three phone projects a phone-sized viewport', async () => {
