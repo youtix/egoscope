@@ -565,17 +565,14 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it.each([
     { ok: true, deferred: true },
     { ok: false, error: { kind: 'inactive_task' } },
-  ] as const)(
-    '[CL-SEN-16] leads to the player page whatever the run request answers',
-    async (run) => {
-      const db = await servedDatabase();
-      const { player, event } = await historicalEvent(db);
-      vi.mocked(requestRun).mockResolvedValue(run);
+  ] as const)('leads to the player page whatever the run request answers', async (run) => {
+    const db = await servedDatabase();
+    const { player, event } = await historicalEvent(db);
+    vi.mocked(requestRun).mockResolvedValue(run);
 
-      await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toStrictEqual(
-        new harness.Redirected(`/players/${player.id}`),
-      );
-      await expect(getEvent(db, event.id)).resolves.toBeNull();
-    },
-  );
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toStrictEqual(
+      new harness.Redirected(`/players/${player.id}`),
+    );
+    await expect(getEvent(db, event.id)).resolves.toBeNull();
+  });
 });

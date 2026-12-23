@@ -125,6 +125,7 @@ export { nextValue } from './sequence';
 export type { SequenceName } from './sequence';
 export { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
 export { createTestDatabaseAt } from './test-database-at';
+export { serveTestDatabase } from './served-test-database';
 export { transaction } from './transaction';
 export type { Transaction } from './transaction';
 export { isUuid } from './uuid';

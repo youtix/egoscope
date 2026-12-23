@@ -184,7 +184,10 @@ gives no difference.
   `importOriginal`, and asserts the path its page passes it; it never runs the real guard, which
   `screen-guard.test.ts` proves on a database of its own. No test opens the process database that
   `getDb()` gives without a URL: a test that needs one takes it from `createTestDatabase()`, and
-  `vitest.database-guard.ts` fails a file that leaves one open.
+  `vitest.database-guard.ts` fails a file that leaves one open. A test of an action that runs in
+  `transaction()` serves its own database to `getDb()`, `getDirectDb()` and `transaction()` with
+  `onTestFinished(serveTestDatabase(database))` of `@/lib/db`, and never replaces `transaction` by
+  a double, which would prove the rollback of the double rather than the action's.
 - Coverage counts every file in `src/`: at least 90% per file for lines, branches, functions and
   statements, and 100% in `src/lib/stats-engine/`. Next.js route shells (`page.tsx`, `layout.tsx`
   and the others listed in `scripts/route-shells.ts`) are excluded, so lint keeps them thin: no
