@@ -237,7 +237,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Each sentence is in the present tense, from the words of ALE-16's bullets, with no number that the stored caveat does not carry (the type's name, the event and the labels of `KnownContextReason` may appear), no advice and none of the wordings that ALE-18 forbids.
   - The caveats section shows the kind's label as the caveat's name, then its sentence.
   - As built: the sentences are in the alerts group of `src/lib/wording/sentences/alerts.ts`, the group of the sensitivity, expected-game, caveats and outcome sections of the sheet: one `…Caveat` sentence for each of nine kinds (`smallSampleCaveat` to `confounderNotSeparableCaveat`), while `effect_direction` writes one of the two direction forms of CL-ALE-03 (`oppositeEffectPossible`, `effectEitherWay`), chosen by its section's verdict; `CaveatItem` of `sheet-caveats.tsx` (route `/alerts/[sheetId]`) shows `valueLabel('CaveatKind', kind)` as the caveat's name, then its sentence.
-- **Why:** a caveat must say what it warns about without forecasting (ALE-18), and one sentence per kind keeps the sheet and its glossary rows in step.
+- **Why:** a caveat must say what it warns about without forecasting (ALE-18), and one sentence per kind, and one of two direction forms for `effect_direction`, keep the sheet and its glossary rows in step.
 - **Owner review:** yes — are the nine caveat sentences and the two direction forms of CL-ALE-03, which are the coordinator's words since the specs give none, the ones the owner wants?
 
 ## CL-ALE-23 — The time remaining before a game
@@ -284,6 +284,38 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - As built: `writeClosure` writes, at one instant, the `outcome_recorded` entries, then `status_changed`, then `late_mark_changed` and `caveats_changed` when the mark changes; the outcome that a sheet shows for a case is that of the lowest event id among the events sharing it (`oncePerCase` of `sheet-values.ts`), and the other outcomes of the case get their own rows and stored values with no snapshot; an event of the sheet with no case counts as awaiting its game, so the sheet stays open (`caseStatus: row.caseStatus ?? 'awaiting_game'` in `close`).
 - **Why:** the profile after the case is what the case did to the profile when it was recorded (CL-ALE-12), and recording it again at a later closure would rewrite it.
 - **Owner review:** yes — should a closure keep an outcome recorded earlier with the profile frozen then, rather than record it again with the values of the closure?
+
+## CL-ALE-27 — When a section of the sheet is pending
+
+- **Affects:** ALE-05, ALE-09; CL-ALE-04
+- **Problem:** ALE-05 shows « profil en cours de calcul » and completes the sheet once the values are there, and ALE-09 freezes the profile's last values; nothing says which of the two holds when a profile exists while a recalculation that covers it is asked or running.
+- **Ruling:** as decided (coordinator decisions on the cut of AT-alert-production, 22 December):
+  - A section of a sheet shows "profile being computed" exactly when no profile of its pair exists and a recalculation that covers it is requested or running; otherwise it is frozen with the profile's last values, with "recalculation in progress" while a job covers it, or "no measured case for this type yet" when the profile has none.
+  - Not in the code on `main`: AT-alert-production (issue #154) and AT-alert-complete-values (issue #876) build it.
+- **Why:** a section waits only when there is nothing to show; a profile that exists is shown as it stands, with the mention that it moves.
+- **Owner review:** yes — should a section wait for its profile only when none exists and a calculation is asked or running?
+
+## CL-ALE-28 — Producing a sheet
+
+- **Affects:** ALE-01, ALE-02, ALE-05, ALE-24, TEL-11; CL-ALE-04, CL-TEL-13
+- **Problem:** ALE-01 and ALE-05 open a sheet for an event and complete it later; nothing says which code closes a sheet that is born closed, how an import made on the day of a game without a set time is judged against its start, nor when the alert fact is emitted for a sheet that waits for its values.
+- **Ruling:** as decided (coordinator decisions on the cut of AT-alert-production, 22 December):
+  1. A sheet that is born closed is closed by `close(tx, sheetId)` of `@/lib/alerts` inside the transaction of its placement.
+  2. At an import, a game whose time is to be determined counts from 00:00 US Eastern of its day, and an event with no known game counts as before the start.
+  3. The alert fact is emitted once the initial section's values are in, and none follows the values of a later section (`domain-model/alert-sheets.md` section 2.2).
+  - Not in the code on `main`: AT-alert-production (issue #154), AT-alert-pass-import (issue #875) and AT-alert-complete-values (issue #876) build it.
+- **Why:** one function closes every sheet, so a sheet born closed records its outcomes like the others; the start is the one that every other rule of the sheets uses (CL-ALE-20); and an alert tells the owner something only once its first section holds its values.
+- **Owner review:** no
+
+## CL-ALE-29 — A sheet canceled while its values were pending
+
+- **Affects:** ALE-05, TEL-11, TEL-18; CL-ALE-28
+- **Problem:** a sheet may be canceled while its initial section waits for its profile values; nothing says whether the values are still written when they come in, nor whether the alert that waited for them goes out.
+- **Ruling:** as decided (coordinator decisions on the cut of AT-alert-production, 22 December):
+  - When the values of a sheet's initial section come in after the sheet was canceled, they are still written, and no alert fact is emitted; if a new event brings the sheet back, its alert follows the rule of CL-ALE-28.
+  - Not in the code on `main`: AT-alert-complete-values (issue #876) builds it.
+- **Why:** an alert for a sheet the owner no longer sees would announce a case that does not count.
+- **Owner review:** yes — should a sheet canceled while it waited for its profile send no alert when its values come in?
 
 ## Passed to the glossary
 

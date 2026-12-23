@@ -265,7 +265,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** COL-49 has the owner read and filter the collection journal, and every run adds an entry to it; nothing says in which order its runs show, nor how a journal that grows without end shows on a phone.
 - **Ruling:** as decided (coordinator decision of 9 December, extended to the detection journal on 19 December):
   - The collection journal (COL-48, COL-49) shows its runs newest first, ties by task run id, in slices of `display.listPageSize` with `Pagination` of `@/lib/ui`, after its filters; a filter applies to every run, not only those of the slice shown.
-  - Not in the code on `main`: CD-screen-runs (issue #170) builds it.
+  - As built (pull request #874): `readJournalScreen` of `src/app/(app)/collection/runs/queries.ts` applies the source and the period in the read (`runs` of `@/lib/collection`), then the origin (`isKeptByOrigin`), sorts by `newestFirst` (the latest start first, and at one start the greater `taskRunId`), and only then cuts the slice of `display.listPageSize` entries (`kept.slice(start, start + pageSize)`).
 - **Why:** the latest run is the one the owner checks first, and a slice of the list's usual size keeps the screen light; filtering before slicing finds a run of a source in any slice.
 - **Owner review:** no
 
