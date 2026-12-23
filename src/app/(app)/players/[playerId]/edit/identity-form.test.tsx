@@ -3,6 +3,8 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { paths } from '@/lib/navigation';
+
 import { IdentityForm } from './identity-form';
 
 import type { IdentityAction } from './identity-form';
@@ -23,7 +25,7 @@ const IDENTITY: IdentityToEdit = {
     { kind: 'spelling', text: 'Varga', isAmbiguous: false },
   ],
   shown: { version: 3, birthday: { month: 10, day: 26 }, teamId: 7 },
-  playerPage: `/players/${PLAYER}`,
+  playerPage: paths.player(PLAYER),
   teams: [
     { value: '', label: 'Without team' },
     { value: '7', label: 'Harbor City Gulls' },
@@ -242,7 +244,7 @@ describe('IdentityForm', () => {
   it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, and names the other players', async () => {
     const user = userEvent.setup();
     const sharedNames = [
-      { text: 'Dario Castell', displayName: 'Dario Castell', page: `/players/${OTHER}` },
+      { text: 'Dario Castell', displayName: 'Dario Castell', page: paths.player(OTHER) },
     ];
     const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, saved: { sharedNames } });
     const { container } = renderForm(action);

@@ -5,6 +5,7 @@ import { parseIsoDate } from '@/lib/time';
 import type { BirthdayChangePreview } from '@/lib/calendar-events';
 import type { Birthday, NameVariantKind, NewNameVariant } from '@/lib/players';
 import type { FieldErrors, SelectOption } from '@/lib/ui';
+import type { Route } from 'next';
 
 // The names of the fields that the identity form sends and that its Server Action reads:
 // his display name, his current team, his day and month of birth, and each name variant's
@@ -74,13 +75,13 @@ export type IdentityToEdit = Readonly<{
   variants: readonly NewNameVariant[];
   shown: ShownIdentity;
   /** The address of his player page. */
-  playerPage: string;
+  playerPage: Route;
   /** "Without team", then the current teams. */
   teams: readonly SelectOption[];
 }>;
 
 /** A name of his that another followed player also has, and that player's name and page (JOU-09). */
-export type SharedName = Readonly<{ text: string; displayName: string; page: string }>;
+export type SharedName = Readonly<{ text: string; displayName: string; page: Route }>;
 
 /** The identity as it now stands, changed elsewhere since the form showed it (CL-IHM-18). */
 export type CurrentIdentity = Readonly<{
