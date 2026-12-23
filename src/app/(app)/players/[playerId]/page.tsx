@@ -2,6 +2,7 @@ import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { BacktestBlock } from './backtest-block';
 import { EventsBlock } from './events-block';
 import { ProfilesBlock } from './profiles-block';
 
@@ -27,7 +28,7 @@ export default async function PlayerPage({
 
       {/* --- Slot: games-block.tsx, which the statistics-sensitivity area adds --- */}
 
-      {/* --- Slot: backtest-block.tsx, which the backtest-import area adds --- */}
+      <BacktestBlock playerId={playerId} />
 
       <ProfilesBlock playerId={playerId} />
 
