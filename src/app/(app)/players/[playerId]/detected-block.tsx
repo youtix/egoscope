@@ -70,6 +70,8 @@ function confidenceText(line: DetectedEventLine): string {
  * One detected event: its type, linking to its page, with its status when dismissed, its
  * detection confidence or "You", the reason of a dismissal and its marks (DET-43, DET-25,
  * DET-32, DET-33, DET-58). The reason and the marks appear only when the event has them.
+ * The `first` line of the block opens the definitions of its terms, the later ones write
+ * them as text (IHM-15, CL-IHM-26).
  */
 function DetectedLine({
   line,
@@ -80,8 +82,7 @@ function DetectedLine({
     <DefinitionList
       items={[
         {
-          // The events block above already gives the first label of the term.
-          term: <GlossaryTerm term="eventType" plain />,
+          term: <GlossaryTerm term="eventType" plain={!first} />,
           key: 'type',
           details: (
             <span className="flex flex-wrap items-center gap-2">

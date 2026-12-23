@@ -46,6 +46,8 @@ const TODAY = userDay(AT, ZONE);
 const A_PLAYER = leaguePlayerId('p01');
 const ANOTHER_PLAYER = leaguePlayerId('p02');
 const UNKNOWN_PLAYER = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b';
+const DETECTED_EVENT_DEFINITION = 'An event that the daily detection found in the press.';
+const TYPE_DEFINITION = 'A category of events, defined by a type sheet you validated.';
 const DETECTION_CONFIDENCE_DEFINITION =
   "A score from 0 to 100 that the classification gives a fact, the model's own rating rather than a probability; below the detection threshold, no event is created.";
 const AFTER_TIP_OFF = 'Detected after tip-off';
@@ -58,6 +60,14 @@ async function blockOfLot(lot: '1' | '2') {
   vi.resetModules();
   const { DetectedBlock } = await import('./detected-block');
   return DetectedBlock;
+}
+
+/** The lines that hold a button of the name `name`, by their index, one entry for each button. */
+function linesOfButtons(name: string): readonly number[] {
+  const items = screen.getAllByRole('listitem');
+  return screen
+    .getAllByRole('button', { name })
+    .map((button) => items.findIndex((item) => item.contains(button)));
 }
 
 /** A database of the test's own, which the block reaches through `getDb()`, at the instant `at`. */
@@ -78,13 +88,18 @@ async function exposureShown(playerId: string): Promise<string | null> {
   return screen.getByText(/ citing this player, over the last /u).textContent;
 }
 
-/** Each listed event's facts, its label and its value, in the list's order. */
-function listedFacts(): readonly (readonly string[])[] {
-  return screen.getAllByRole('listitem').map((item) =>
-    within(item)
-      .getAllByRole('definition')
-      .map((value) => value.textContent),
-  );
+/** The words of a term's label, without the definition that a first label holds beside them. */
+const labelOf = (term: HTMLElement): string =>
+  (within(term).queryByRole('button') ?? term).textContent;
+
+/** Each listed event's facts, each as its label and its value, in the list's order. */
+function listedFacts(): readonly (readonly (readonly [string, string | undefined])[])[] {
+  return screen.getAllByRole('listitem').map((item) => {
+    const values = within(item).getAllByRole('definition');
+    return within(item)
+      .getAllByRole('term')
+      .map((term, index) => [labelOf(term), values[index]?.textContent] as const);
+  });
 }
 
 /** The first player, with the invented league's games, so that tip-offs are known. */
@@ -271,6 +286,20 @@ describe('DetectedBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       );
     });
 
+    it('[JOU-03] writes a count of a thousand articles and more with its thousands grouped', async () => {
+      const db = await servedDatabase();
+      const player = await insertPlayer(db);
+      await insertExposureCount(db, {
+        playerId: player.id,
+        countedOn: TODAY,
+        overrides: { articleCount: 1200 },
+      });
+
+      await expect(exposureShown(player.id)).resolves.toBe(
+        '1,200 articles citing this player, over the last 30 days',
+      );
+    });
+
     it('[JOU-03] writes 0 articles for a player that nothing cited', async () => {
       const db = await servedDatabase();
       const player = await insertPlayer(db);
@@ -352,10 +381,25 @@ describe('DetectedBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         within(block).getByRole('heading', { level: 2, name: 'Detected events' }),
       ).toBeVisible();
       expect(listedFacts()).toStrictEqual([
-        ['Media storm', '92', `Dating to verify, ${AFTER_TIP_OFF}`],
-        ['Media storm', 'You'],
-        ['Media stormDismissed', '81', 'Old fact, after tip-off'],
-        ['Media stormDismissed', '74', 'Not an event, before tip-off'],
+        [
+          ['Type', 'Media storm'],
+          ['Detection confidence', '92'],
+          ['Marks', `Dating to verify, ${AFTER_TIP_OFF}`],
+        ],
+        [
+          ['Type', 'Media storm'],
+          ['Detection confidence', 'You'],
+        ],
+        [
+          ['Type', 'Media stormDismissed'],
+          ['Detection confidence', '81'],
+          ['Dismissal reason', 'Old fact, after tip-off'],
+        ],
+        [
+          ['Type', 'Media stormDismissed'],
+          ['Detection confidence', '74'],
+          ['Dismissal reason', 'Not an event, before tip-off'],
+        ],
       ]);
       expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toStrictEqual(
         [rated, owners, after, before].map(({ id }) => `/events/${String(id)}`),
@@ -369,7 +413,9 @@ describe('DetectedBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       render(await DetectedBlock({ playerId: player.id }));
 
-      expect(screen.getByRole('heading', { name: 'No detected event yet' })).toBeVisible();
+      expect(
+        screen.getByRole('heading', { level: 3, name: 'No detected event yet' }),
+      ).toBeVisible();
       expect(
         screen.getByText(
           'The daily detection has found no event for this player in the press: the events it finds, dismissed ones included, appear here.',
@@ -425,21 +471,30 @@ describe('DetectedBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ).toHaveAttribute('href', `/detected-events?player=${player.id}`);
     });
 
-    it('[IHM-15] renders the first label of "detection confidence" as a glossary term, the later ones as text, and the heading as the term "detected event"', async () => {
+    it('[IHM-15] [CL-IHM-26] opens the definitions of "type" and "detection confidence" at their first labels in the block and writes the later ones as text', async () => {
       const db = await servedDatabase();
       const { player } = await everyKind(db);
       const DetectedBlock = await blockOfLot('2');
 
       render(await DetectedBlock({ playerId: player.id }));
 
-      expect(screen.getAllByRole('button', { name: 'Detection confidence' })).toHaveLength(1);
+      expect(screen.getAllByRole('listitem')).toHaveLength(4);
+      expect(linesOfButtons('Type')).toStrictEqual([0]);
+      expect(screen.getByText(TYPE_DEFINITION)).toBeInTheDocument();
+      expect(linesOfButtons('Detection confidence')).toStrictEqual([0]);
       expect(screen.getByText(DETECTION_CONFIDENCE_DEFINITION)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Type' })).not.toBeInTheDocument();
-      expect(
-        within(screen.getByRole('heading', { level: 2 })).getByRole('button', {
-          name: 'Detected events',
-        }),
-      ).toBeVisible();
+    });
+
+    it('[IHM-15] [CL-IHM-26] writes the heading as the glossary term "detected event", which opens its definition', async () => {
+      const db = await servedDatabase();
+      const player = await insertPlayer(db);
+      const DetectedBlock = await blockOfLot('2');
+
+      render(await DetectedBlock({ playerId: player.id }));
+
+      const heading = screen.getByRole('heading', { level: 2 });
+      expect(within(heading).getByRole('button', { name: 'Detected events' })).toBeVisible();
+      expect(within(heading).getByText(DETECTED_EVENT_DEFINITION)).toBeInTheDocument();
     });
 
     it.each([
