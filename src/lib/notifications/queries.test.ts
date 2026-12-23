@@ -1,12 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  createTestDatabase,
-  journalEntries,
-  journalTechnicalDetails,
-  parameterOverrides,
-} from '@/lib/db';
+import { createTestDatabase, journalEntries, journalTechnicalDetails } from '@/lib/db';
 import { list } from '@/lib/journal';
 import { createFakeTelegram } from '@/lib/telegram';
 import {
@@ -283,6 +278,7 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
 
     beforeEach(() => {
       fake = createFakeTelegram();
+      fake.deliver(CHAT, '/start');
     });
 
     const send = async (make: typeof callBot = callBot) =>
@@ -332,7 +328,9 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
         run: send,
         returns: { ok: true },
       },
-      ...(['blocked', 'chat_not_found', 'too_long'] as const).map((kind) => ({
+      ...(
+        ['blocked', 'chat_not_found', 'too_long', 'delete_refused', 'webhook_conflict'] as const
+      ).map((kind) => ({
         what: `a call that answers ${kind}`,
         run: async () => {
           fake.failNext('sendMessage', [{ kind }]);
@@ -346,21 +344,17 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
           fake.failNext('sendMessage', [{ kind: 'rate_limited', retryAfterMs: MINUTE_MS }]);
           return send();
         },
-        returns: { ok: false, error: { kind: 'deferred' } },
+        returns: { ok: false, error: { kind: 'failed', error: { kind: 'rate_limited' } } },
       },
       {
-        what: 'a call that the quota guard deferred, which was not made',
+        what: 'a call that the quota guard deferred after a refusal, which was not made',
         run: async () => {
-          await db.insert(parameterOverrides).values({
-            parameterKey: 'quotas.telegram.messagesPerSecond',
-            value: 1,
-            changedAt: new Date(NOW),
-          });
+          fake.failNext('sendMessage', [{ kind: 'rate_limited', retryAfterMs: MINUTE_MS }]);
           await send();
           fake.failNext('sendMessage', [{ kind: 'unreachable' }]);
           return send();
         },
-        returns: { ok: false, error: { kind: 'deferred' } },
+        returns: { ok: false, error: { kind: 'deferred', availableAt: NOW + MINUTE_MS } },
       },
     ])('[TRV-41] writes no entry for $what', async ({ run, returns }) => {
       expect(await run()).toMatchObject(returns);

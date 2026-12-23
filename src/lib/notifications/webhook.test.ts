@@ -364,25 +364,57 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
     );
 
-    it('[CL-TRV-31] writes no journal entry for any of the four calls of the installation check when it fails, the check answering the owner itself', async () => {
-      // Each of the four calls fails once: both reads, the deletion and the registration.
-      fake.failNext('getWebhookInfo', [{ kind: 'unreachable' }, { kind: 'unreachable' }]);
-      fake.failNext('deleteWebhook', [{ kind: 'unreachable' }]);
-      fake.failNext('setWebhook', [{ kind: 'unreachable' }]);
-      const answers = [await register(), await status()];
-      loaded = await load({ base: '' });
-      answers.push(await register());
-      loaded = await load();
-      answers.push(await register());
+    it.each<{
+      call: string;
+      prepare: (fail: FakeTelegram) => Promise<void>;
+      answer: () => Promise<unknown>;
+      returns: object;
+    }>([
+      {
+        call: 'the read of the registration',
+        prepare: async (bot) => {
+          await Promise.resolve();
+          bot.failNext('getWebhookInfo', [{ kind: 'unreachable' }]);
+        },
+        answer: register,
+        returns: failed('unreachable'),
+      },
+      {
+        call: 'the read of the status',
+        prepare: async (bot) => {
+          await Promise.resolve();
+          bot.failNext('getWebhookInfo', [{ kind: 'unreachable' }]);
+        },
+        answer: status,
+        returns: { mode: 'webhook', lastError: failed('unreachable') },
+      },
+      {
+        call: 'the deletion that falls back to polling',
+        prepare: async (bot) => {
+          loaded = await load({ base: '' });
+          bot.failNext('deleteWebhook', [{ kind: 'unreachable' }]);
+        },
+        answer: register,
+        returns: failed('unreachable'),
+      },
+      {
+        call: 'the registration',
+        prepare: async (bot) => {
+          await Promise.resolve();
+          bot.failNext('setWebhook', [{ kind: 'unreachable' }]);
+        },
+        answer: register,
+        returns: failed('unreachable'),
+      },
+    ])(
+      '[CL-TRV-31] writes no journal entry for $call when it fails, the installation check answering the owner itself',
+      async ({ prepare, answer, returns }) => {
+        await prepare(fake);
 
-      expect(answers).toStrictEqual([
-        failed('unreachable'),
-        { mode: 'webhook', lastError: failed('unreachable') },
-        failed('unreachable'),
-        failed('unreachable'),
-      ]);
-      expect(await db.select().from(journalEntries)).toStrictEqual([]);
-    });
+        expect(await answer()).toStrictEqual(returns);
+        expect(await db.select().from(journalEntries)).toStrictEqual([]);
+      },
+    );
 
     it('keeps the stored mode through a later link', async () => {
       fake.refuseWebhooks(REFUSAL);
