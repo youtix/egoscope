@@ -1,6 +1,6 @@
 // The probes of a statistics update's wait, added to the run they belong to by the counters
 // flush (module map §1.6 step 5, §1.9; CL-TRV-23, CL-TRV-25).
-import { and, eq, gte, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
 
 import { taskRuns } from '@/lib/db';
 
@@ -95,6 +95,7 @@ export async function countProbeCalls(
   const last = Math.max(...instants);
   const earliest = new Date(first);
   const latest = new Date(last);
+  // Both bounds only save rows: `callsByRun` judges each call against its run's own window.
   const notEndedBefore = or(isNull(taskRuns.finishedAt), gte(taskRuns.finishedAt, earliest));
   const candidates = await tx
     .select({ id: taskRuns.id, startedAt: taskRuns.startedAt, finishedAt: taskRuns.finishedAt })
@@ -103,19 +104,18 @@ export async function countProbeCalls(
       and(
         eq(taskRuns.taskKey, 'statistics-update'),
         eq(taskRuns.trigger, 'scheduled'),
-        isNotNull(taskRuns.startedAt),
         lte(taskRuns.startedAt, latest),
         notEndedBefore,
       ),
     );
   const runs = candidates.flatMap((run) => countedRun(run));
   for (const [id, calls] of callsByRun(runs, instants)) {
-    // The casts keep the sum an integer: Postgres types a bound parameter after the
-    // `smallint` column, and a `smallint` sum past 32,767 fails before `least` bounds it.
+    // The integer literal makes the sum an integer: `coalesce` of the `smallint` column and an
+    // integer is an integer, so a sum past 32,767 reaches `least` instead of failing.
     await tx
       .update(taskRuns)
       .set({
-        probeCount: sql`least(coalesce(${taskRuns.probeCount}, 0)::integer + ${calls}::integer, ${MAX_PROBE_COUNT}::integer)`,
+        probeCount: sql`least(coalesce(${taskRuns.probeCount}, 0) + ${calls}, ${MAX_PROBE_COUNT})`,
       })
       .where(eq(taskRuns.id, id));
   }
