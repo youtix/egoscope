@@ -71,8 +71,8 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 const CURRENT = 'current-heron-lantern-moss';
 const CHOSEN = 'chosen-meadow-violet-quartz';
 const ACCOUNT = '/settings/account';
-const SENT_BACK = `Redirected to ${ACCOUNT}`;
-const LOGGED_OUT = 'Redirected to /log-in?next=%2F';
+// The login page that a logout opens, Home to follow.
+const LOG_IN_THEN_HOME = '/log-in?next=%2F';
 // The cookie by which the login page has the device erase its data as it shows, for five minutes.
 const ERASE_COOKIE = [
   '__Host-egoscope-erase',
@@ -116,16 +116,19 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
     });
   });
 
-  it('[IHM-09] [IHM-10] checks the session before it reads the form, and sends a device without one back to the screen', async () => {
+  it('[IHM-09] [TRV-58] checks the session before it reads the form, and sends a device without one back to the screen', async () => {
     harness.requireSession.mockResolvedValue({
       ok: false,
       error: { kind: 'log-in', redirect: '/log-in?next=%2Fsettings%2Faccount', ended: null },
     });
 
     const unreadable = form({});
-    await expect(changePasswordAction(NOTHING_SENT, unreadable)).rejects.toThrow(SENT_BACK);
-    await expect(logOutThisDevice()).rejects.toThrow(SENT_BACK);
-    await expect(logOutAllDevices()).rejects.toThrow(SENT_BACK);
+    await expect(changePasswordAction(NOTHING_SENT, unreadable)).rejects.toHaveProperty(
+      'to',
+      ACCOUNT,
+    );
+    await expect(logOutThisDevice()).rejects.toHaveProperty('to', ACCOUNT);
+    await expect(logOutAllDevices()).rejects.toHaveProperty('to', ACCOUNT);
 
     expect({
       checked: harness.requireSession.mock.calls,
@@ -146,14 +149,15 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
     ]);
   });
 
-  it('[IHM-09] [TRV-60] refuses a new password too short beside its field, with the minimum length', async () => {
+  it('[IHM-09] [TRV-60] refuses a new password too short beside its field, with the minimum length in force', async () => {
+    // A minimum raised above the default of 12, which the refusal states as `changePassword` judged it.
     harness.changePassword.mockResolvedValue({
       ok: false,
-      error: { kind: 'too-short', minLength: 12 },
+      error: { kind: 'too-short', minLength: 16 },
     });
 
     await expect(changePasswordAction(NOTHING_SENT, typed())).resolves.toStrictEqual({
-      errors: { newPassword: 'This password is too short: use at least 12 characters.' },
+      errors: { newPassword: 'This password is too short: use at least 16 characters.' },
     });
   });
 
@@ -203,10 +207,10 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
     });
   });
 
-  it('[IHM-09] [IHM-10] sends a device whose session ended meanwhile back to the screen', async () => {
+  it('[IHM-09] [TRV-58] sends a device whose session ended meanwhile back to the screen', async () => {
     harness.changePassword.mockResolvedValue({ ok: false, error: { kind: 'no-session' } });
 
-    await expect(changePasswordAction(NOTHING_SENT, typed())).rejects.toThrow(SENT_BACK);
+    await expect(changePasswordAction(NOTHING_SENT, typed())).rejects.toHaveProperty('to', ACCOUNT);
   });
 
   it('[IHM-09] [TRV-64] says that the server cannot save the password now, and logs why without any password', async () => {
@@ -240,8 +244,8 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
   it('[IHM-08] [TRV-62] [DSN-33] ends this session for "Log out" and every session for "Log out of all devices", then opens the login page, which has the device erase its data', async () => {
     harness.logOut.mockResolvedValue({ ok: true, value: undefined });
 
-    await expect(logOutThisDevice()).rejects.toThrow(LOGGED_OUT);
-    await expect(logOutAllDevices()).rejects.toThrow(LOGGED_OUT);
+    await expect(logOutThisDevice()).rejects.toHaveProperty('to', LOG_IN_THEN_HOME);
+    await expect(logOutAllDevices()).rejects.toHaveProperty('to', LOG_IN_THEN_HOME);
 
     expect({
       scopes: harness.logOut.mock.calls,
@@ -255,7 +259,7 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
   it('[IHM-08] leaves a device whose session was already gone logged out all the same, its data erased', async () => {
     harness.logOut.mockResolvedValue({ ok: false, error: { kind: 'no-session' } });
 
-    await expect(logOutThisDevice()).rejects.toThrow(LOGGED_OUT);
+    await expect(logOutThisDevice()).rejects.toHaveProperty('to', LOG_IN_THEN_HOME);
 
     expect(harness.setCookie.mock.calls).toStrictEqual([ERASE_COOKIE]);
   });

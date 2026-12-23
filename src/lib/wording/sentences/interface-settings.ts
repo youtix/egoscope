@@ -49,7 +49,8 @@ export const interfaceSettingsSentences = {
   // settings, /settings/account (IHM-08, IHM-09, TRV-60, TRV-63, CL-IHM-10, CL-TRV-15): the
   // password change with its minimum length and the logout of the other devices, its
   // outcome, the procedure for a forgotten password, the two logouts, the warning before a
-  // logout that would erase a draft not yet sent, and a logout the server cannot make
+  // logout that would erase a draft not yet sent, the logouts unavailable until the device has
+  // read its drafts, and a logout the server cannot make
   accountSummary: 'Change your password, or log out of this device or of all devices.',
   openAccount: 'Open the account settings',
   displaySummary: 'Choose the time zone of every date and time, and your research tool address.',
@@ -79,6 +80,8 @@ export const interfaceSettingsSentences = {
     'This device holds a draft that has not reached the server yet: logging out erases it. Drafts already on the server stay retrievable from their request.',
   eraseDraftAndLogOut: 'Erase the draft and log out',
   stayLoggedIn: 'Stay logged in',
+  readingDrafts:
+    'Unavailable for a moment: the app is looking on this device for drafts that have not reached the server yet.',
   stillLoggedIn: 'You are still logged in',
   logOutNotDone: 'The app cannot log you out right now: try again in a few minutes.',
 

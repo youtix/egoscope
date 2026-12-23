@@ -30,7 +30,7 @@ function notStored(cause: string): PasswordChangeState {
 
 /**
  * Sends a device without an open session back to the account screen, whose guard sends it
- * to the login page with this screen to come back to (IHM-10, TRV-58): a Server Action is a
+ * to the login page with this screen to come back to (TRV-58): a Server Action is a
  * public endpoint, so it checks the session before it reads anything (module map section 1.5).
  */
 async function requireOwner(): Promise<void> {

@@ -22,24 +22,35 @@ export type LogOutFormsProps = Readonly<{
   allDevices: LogOutAction;
 }>;
 
+/**
+ * What the device holds of its drafts for a logout: `reading` until its store answers, on the
+ * server and before the page's code has loaded too; then `unsent` while a draft has not
+ * reached the server, which the logout would erase, or `none` (CL-IHM-10).
+ */
+type DraftCheck = 'reading' | 'unsent' | 'none';
+
 type LogOutFormProps = Readonly<{
   action: LogOutAction;
   label: string;
   /** The question of the warning, before a logout that would erase a draft not yet sent. */
   title: string;
-  hasUnsentDraft: boolean;
+  drafts: DraftCheck;
 }>;
 
 /**
- * What the device holds of its drafts for a logout: whether one has not reached the server
- * yet, which the logout would erase; read on the device, and again at each change of its
- * drafts, in this tab or another (CL-IHM-10).
+ * Reads the drafts of the device for a logout, then again at each change of its drafts, in
+ * this tab or another (CL-IHM-10). A store that cannot be opened holds no draft that the
+ * logout could erase, and a logout stays possible.
  */
-function useDraftCheck(): Readonly<{ hasUnsentDraft: boolean }> {
-  const [hasUnsentDraft, setHasUnsentDraft] = useState(false);
+function useDraftCheck(): DraftCheck {
+  const [drafts, setDrafts] = useState<DraftCheck>('reading');
   useEffect(() => {
     const look = async () => {
-      setHasUnsentDraft(await hasUnsentDeviceDrafts());
+      try {
+        setDrafts((await hasUnsentDeviceDrafts()) ? 'unsent' : 'none');
+      } catch {
+        setDrafts('none');
+      }
     };
     const stopWatching = watchDeviceDrafts(() => {
       void look();
@@ -47,16 +58,18 @@ function useDraftCheck(): Readonly<{ hasUnsentDraft: boolean }> {
     void look();
     return stopWatching;
   }, []);
-  return { hasUnsentDraft };
+  return drafts;
 }
 
 /**
  * One logout: its button, or, while the device holds a draft not yet sent to the server, a
  * confirmation that warns that the draft would be erased and that a draft already on the
- * server stays retrievable from its request (IHM-08, CL-IHM-10). Offline, either is
- * unavailable and says why: ending a session is the server's act (IHM-57).
+ * server stays retrievable from its request (IHM-08, CL-IHM-10). Until the device has read
+ * its drafts, the button is unavailable and says why, so that no logout erases a draft
+ * unwarned. Offline, either is unavailable and says why: ending a session is the server's
+ * act (IHM-57).
  */
-function LogOutForm({ action, label, title, hasUnsentDraft }: LogOutFormProps): ReactNode {
+function LogOutForm({ action, label, title, drafts }: LogOutFormProps): ReactNode {
   const [state, dispatch] = useActionState(action, NOTHING_SENT);
   const isOffline = useOnlineStatus() === 'offline';
   return (
@@ -65,7 +78,7 @@ function LogOutForm({ action, label, title, hasUnsentDraft }: LogOutFormProps): 
       message={state.message}
       errorSummaryTitle={sentence('interface.stillLoggedIn')}
     >
-      {hasUnsentDraft ? (
+      {drafts === 'unsent' ? (
         <ConfirmDialog
           triggerLabel={label}
           variant="danger"
@@ -76,7 +89,10 @@ function LogOutForm({ action, label, title, hasUnsentDraft }: LogOutFormProps): 
           {...(isOffline && { disabledReason: sentence('interface.unavailableOffline') })}
         />
       ) : (
-        <OnlineOnlySubmit label={label} />
+        <OnlineOnlySubmit
+          label={label}
+          {...(drafts === 'reading' && { disabledReason: sentence('interface.readingDrafts') })}
+        />
       )}
     </Form>
   );
@@ -87,20 +103,20 @@ function LogOutForm({ action, label, title, hasUnsentDraft }: LogOutFormProps): 
  * its sessions on the server, then opens the login page, which has this device erase its data.
  */
 export function LogOutForms({ thisDevice, allDevices }: LogOutFormsProps): ReactNode {
-  const { hasUnsentDraft } = useDraftCheck();
+  const drafts = useDraftCheck();
   return (
     <>
       <LogOutForm
         action={thisDevice}
         label={sentence('interface.logOut')}
         title={sentence('interface.logOutTitle')}
-        hasUnsentDraft={hasUnsentDraft}
+        drafts={drafts}
       />
       <LogOutForm
         action={allDevices}
         label={sentence('interface.logOutEverywhere')}
         title={sentence('interface.logOutEverywhereTitle')}
-        hasUnsentDraft={hasUnsentDraft}
+        drafts={drafts}
       />
     </>
   );

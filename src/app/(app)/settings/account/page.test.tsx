@@ -116,6 +116,10 @@ describe('AccountPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await user.type(screen.getByLabelText('Current password'), 'current-heron-lantern-moss');
     await user.type(screen.getByLabelText('New password'), 'chosen-meadow-violet-quartz');
     await user.click(screen.getByRole('button', { name: 'Save the password' }));
+    // The logouts wait until the device has read its drafts, none here.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Log out' })).toBeEnabled();
+    });
     await user.click(screen.getByRole('button', { name: 'Log out' }));
     await user.click(screen.getByRole('button', { name: 'Log out of all devices' }));
 

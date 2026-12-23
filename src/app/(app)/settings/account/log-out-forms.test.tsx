@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, waitFor, within } from '@testing-libra
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { IDBFactory } from 'fake-indexeddb';
+import { renderToString } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hasUnsentDeviceDrafts, usePasteDraft } from '@/lib/device-drafts';
@@ -20,6 +21,8 @@ const LOG_OUT_EVERYWHERE = 'Log out of all devices';
 const WARNING =
   'This device holds a draft that has not reached the server yet: logging out erases it. Drafts already on the server stay retrievable from their request.';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
+const READING_REASON =
+  'Unavailable for a moment: the app is looking on this device for drafts that have not reached the server yet.';
 const NOT_DONE = 'The app cannot log you out right now: try again in a few minutes.';
 const IMPORT: DraftTarget = { kind: 'research_result', requestId: 1 };
 const PASTED = 'EVENT 1: the Redwater Foxes forward changes agents.';
@@ -59,6 +62,14 @@ function renderForms(thisDevice: Action, allDevices: Action = vi.fn<Action>()) {
   render(<LogOutForms thisDevice={thisDevice} allDevices={allDevices} />);
 }
 
+/** Waits until the button `name` ends the session at once: the device has read its drafts, none unsent. */
+async function logOutButton(name: string): Promise<HTMLElement> {
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+  });
+  return screen.getByRole('button', { name });
+}
+
 /** Waits until the button `name` opens a confirmation: the device has read its drafts. */
 async function confirmationOf(name: string): Promise<HTMLElement> {
   await waitFor(() => {
@@ -79,11 +90,11 @@ describe('the logouts of the account settings', () => {
     const allDevices = vi.fn<Action>().mockResolvedValue({});
     renderForms(thisDevice, allDevices);
 
-    await user.click(screen.getByRole('button', { name: LOG_OUT }));
+    await user.click(await logOutButton(LOG_OUT));
     await waitFor(() => {
       expect(thisDevice).toHaveBeenCalledOnce();
     });
-    await user.click(screen.getByRole('button', { name: LOG_OUT_EVERYWHERE }));
+    await user.click(await logOutButton(LOG_OUT_EVERYWHERE));
     await waitFor(() => {
       expect(allDevices).toHaveBeenCalledOnce();
     });
@@ -117,6 +128,63 @@ describe('the logouts of the account settings', () => {
     expect(allDevices).not.toHaveBeenCalled();
   });
 
+  it('[IHM-08] [CL-IHM-10] keeps both logouts unavailable, and says why, until the device has read its drafts, so that a tap at once erases no draft unwarned', async () => {
+    const user = userEvent.setup();
+    await typeUnsentDraft();
+    const thisDevice = vi.fn<Action>().mockResolvedValue({});
+    const allDevices = vi.fn<Action>().mockResolvedValue({});
+    renderForms(thisDevice, allDevices);
+
+    // At once, before the device has read its drafts: a disabled button sends nothing.
+    const shownAtOnce = [LOG_OUT, LOG_OUT_EVERYWHERE].map((name) =>
+      screen.getByRole('button', { name, description: READING_REASON }).hasAttribute('disabled'),
+    );
+    expect(shownAtOnce).toStrictEqual([true, true]);
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+
+    await user.click(await confirmationOf(LOG_OUT));
+    expect(screen.getByRole('alertdialog', { name: 'Log out of this device?' })).toBeVisible();
+    expect(thisDevice).not.toHaveBeenCalled();
+    expect(allDevices).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-08] [CL-IHM-10] sends the page with both logouts unavailable, so that none can end a session before its code has loaded', () => {
+    const page = document.createElement('div');
+    page.innerHTML = renderToString(
+      <LogOutForms thisDevice={vi.fn<Action>()} allDevices={vi.fn<Action>()} />,
+    );
+
+    const buttons = within(page).getAllByRole('button');
+    expect(
+      buttons.map((button) => ({
+        name: button.textContent,
+        disabled: button.hasAttribute('disabled'),
+      })),
+    ).toStrictEqual([
+      { name: LOG_OUT, disabled: true },
+      { name: LOG_OUT_EVERYWHERE, disabled: true },
+    ]);
+    expect(within(page).getAllByText(READING_REASON)).toHaveLength(2);
+  });
+
+  it('[IHM-08] [TRV-62] keeps a logout possible on a device whose drafts cannot be read, which holds none to erase', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new DOMException('The store cannot be opened.', 'InvalidStateError');
+      },
+    });
+    const thisDevice = vi.fn<Action>().mockResolvedValue({});
+    renderForms(thisDevice);
+
+    await user.click(await logOutButton(LOG_OUT));
+
+    await waitFor(() => {
+      expect(thisDevice).toHaveBeenCalledOnce();
+    });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
   it('[IHM-08] [CL-IHM-10] warns about a draft typed in another screen after the settings opened', async () => {
     const user = userEvent.setup();
     renderForms(vi.fn<Action>().mockResolvedValue({}));
@@ -131,7 +199,7 @@ describe('the logouts of the account settings', () => {
     const user = userEvent.setup();
     renderForms(vi.fn<Action>().mockResolvedValue({ message: NOT_DONE }));
 
-    await user.click(screen.getByRole('button', { name: LOG_OUT }));
+    await user.click(await logOutButton(LOG_OUT));
 
     const summary = await screen.findByRole('alert', { name: 'You are still logged in' });
     expect(summary).toHaveTextContent(NOT_DONE);
