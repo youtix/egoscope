@@ -145,7 +145,9 @@ function CalculationFacts({ screen }: ScreenProps): ReactNode {
           items={[
             {
               term: sentence('sensitivity.lastParameterChange'),
-              details: <ParameterChange change={change} zone={screen.zone} />,
+              details: (
+                <ParameterChange change={change} zone={screen.zone} journalPath={paths.journal} />
+              ),
             },
           ]}
         />

@@ -240,7 +240,7 @@ function calculationFacts(profile: ProfileDetail, zone: string): readonly Defini
           {
             key: 'parameter',
             term: sentence('sensitivity.lastParameterChange'),
-            details: <ParameterChange change={change} zone={zone} />,
+            details: <ParameterChange change={change} zone={zone} journalPath={paths.journal} />,
           },
         ]),
   ];
