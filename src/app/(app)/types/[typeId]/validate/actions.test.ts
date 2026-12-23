@@ -43,7 +43,10 @@ class Redirected extends Error {
   }
 }
 
-vi.mock(import('@/lib/auth'), () => ({ requireSession: harness.requireSession }));
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requireSession: harness.requireSession,
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,

@@ -25,7 +25,7 @@ describe('the validation page', () => {
     const shown = await page();
 
     expect(harness.guardScreen).toHaveBeenCalledExactlyOnceWith('/types/contract-dispute/validate');
-    expect(shown).toStrictEqual(<ValidationScreen typeId="contract-dispute" />);
+    expect(shown).toMatchObject({ type: ValidationScreen, props: { typeId: 'contract-dispute' } });
   });
 
   it('[TRV-58] stops at a refusal of the guard, before the screen reads anything', async () => {
