@@ -18,6 +18,7 @@ import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import { caseEventOf, casesWhere } from './case-queries';
 import { coOccurringTypeIds } from './co-occurrence';
+import { possibleDecisionOf } from './decision-state';
 import { derivedGamesOf } from './derived-game';
 
 import type { CaseEvent, CaseLine } from './case-queries';
@@ -65,8 +66,12 @@ export type CaseCriterion = Readonly<{
   triggeringValues: Readonly<Record<string, string | number | boolean | null | readonly string[]>>;
 }>;
 
-/** A review flag on a case, raised on a game, acknowledged or not (SEN-16, SEN-17). */
+/**
+ * A review flag on a case, raised on a game, acknowledged or not, with the identifier that
+ * `acknowledgeReviewFlag` takes (SEN-16, SEN-17).
+ */
 export type CaseFlag = Readonly<{
+  id: number;
   flag: CaseReviewFlagRow['flag'];
   measuredGameId: number;
   raisedAt: EpochMs;
@@ -102,7 +107,9 @@ export type CaseHistoryItem = Readonly<{
  * mention; the playing-time threshold of its season and the team games missed before;
  * the notices that the opponent's level or the stakes could not be evaluated; its
  * criteria with their values; whether it is co-occurring, with the other types whose
- * cases share its game; its review flags; its manual decisions; its history.
+ * cases share its game; its review flags; its manual decisions; its history; and, for a
+ * manual decision on it, the version that the decision sends back (CL-IHM-18) and the one
+ * that it can take now, null for none (SEN-17).
  */
 export type CaseDetail = Omit<CaseLine, 'events' | 'criteria'> &
   Readonly<{
@@ -119,6 +126,8 @@ export type CaseDetail = Omit<CaseLine, 'events' | 'criteria'> &
     reviewFlags: readonly CaseFlag[];
     decisions: readonly CaseDecisionItem[];
     history: readonly CaseHistoryItem[];
+    rowVersion: number;
+    possibleDecision: CaseManualDecisionRow['kind'] | null;
   }>;
 
 // One triggering value: a number, a flag, a code value, or the other types of a
@@ -220,7 +229,8 @@ async function caseRecords(db: Reader, caseId: number) {
       condition,
       triggeringValues: TRIGGERING_VALUES.parse(triggeringValues),
     })),
-    reviewFlags: flags.map(({ flag, measuredGameId, raisedAt, acknowledgedAt }) => ({
+    reviewFlags: flags.map(({ id, flag, measuredGameId, raisedAt, acknowledgedAt }) => ({
+      id,
       flag,
       measuredGameId,
       raisedAt: at(raisedAt),
@@ -248,7 +258,9 @@ async function caseRecords(db: Reader, caseId: number) {
  * and condition (the `calculated` origin of an indication), whether it is co-occurring
  * with the other types that share its game, whatever the parameter that may make it
  * doubtful, its review flags, its manual decisions and the history of its status, game
- * and gap.
+ * and gap, its version and the decision it can take, which a decision made and not yet
+ * recalculated already changes (SEN-17, CL-IHM-18). The version is that of the row read
+ * first, so a decision made during the read is refused as stale, never applied unseen.
  */
 export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | null> {
   const [found] = await casesWhere(db, eq(cases.id, caseId));
@@ -273,5 +285,7 @@ export async function getCase(db: Reader, caseId: number): Promise<CaseDetail | 
     isCoOccurring: sharing.length > 0,
     coOccurringTypeIds: sharing,
     ...(await caseRecords(db, caseId)),
+    rowVersion: stored.rowVersion,
+    possibleDecision: await possibleDecisionOf(db, stored),
   };
 }

@@ -25,6 +25,7 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { getCase } from './case-detail';
+import { excludeCase } from './manual-decisions';
 
 import type { Database } from '@/lib/db';
 import type { PlayerWithEveryStatus } from '@/lib/testing';
@@ -128,6 +129,8 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       reviewFlags: [],
       decisions: [],
       history: [],
+      rowVersion: excluded.rowVersion,
+      possibleDecision: 'reinstate',
     });
     expect(detail?.events).toStrictEqual([
       {
@@ -191,21 +194,24 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         publicationDateOn: '2024-10-21',
       },
     ]);
-    await db.insert(caseReviewFlags).values([
-      {
-        caseId,
-        flag: 'ejection',
-        measuredGameId,
-        raisedAt: new Date(AT),
-        acknowledgedAt: new Date(AT),
-      },
-      {
-        caseId,
-        flag: 'manual_decision_to_review',
-        measuredGameId,
-        raisedAt: new Date(AT - HOUR_MS),
-      },
-    ]);
+    const [ejection, toReview] = await db
+      .insert(caseReviewFlags)
+      .values([
+        {
+          caseId,
+          flag: 'ejection',
+          measuredGameId,
+          raisedAt: new Date(AT),
+          acknowledgedAt: new Date(AT),
+        },
+        {
+          caseId,
+          flag: 'manual_decision_to_review',
+          measuredGameId,
+          raisedAt: new Date(AT - HOUR_MS),
+        },
+      ])
+      .returning({ id: caseReviewFlags.id });
     await db.insert(caseManualDecisions).values({
       caseId,
       decidedAt: new Date(AT - HOUR_MS),
@@ -245,12 +251,19 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     expect(detail?.reviewFlags).toStrictEqual([
       {
+        id: present(toReview).id,
         flag: 'manual_decision_to_review',
         measuredGameId,
         raisedAt: AT - HOUR_MS,
         acknowledgedAt: null,
       },
-      { flag: 'ejection', measuredGameId, raisedAt: AT, acknowledgedAt: AT },
+      {
+        id: present(ejection).id,
+        flag: 'ejection',
+        measuredGameId,
+        raisedAt: AT,
+        acknowledgedAt: AT,
+      },
     ]);
     expect(detail?.decisions).toStrictEqual([
       {
@@ -472,6 +485,47 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       isCoOccurring: detail?.isCoOccurring,
       types: detail?.coOccurringTypeIds,
     }).toStrictEqual({ isCoOccurring: false, types: [] });
+  });
+
+  it('[CL-IHM-18] gives the version of the case, which a decision sends back', async () => {
+    const { id: caseId, rowVersion } = present(world.profiled.cases[3]);
+    onTestFinished(async () => {
+      await db.update(cases).set({ rowVersion }).where(eq(cases.id, caseId));
+    });
+    await db.update(cases).set({ rowVersion: 7 }).where(eq(cases.id, caseId));
+
+    await expect(getCase(db, caseId)).resolves.toMatchObject({ rowVersion: 7 });
+  });
+
+  it('[SEN-17] [CL-SEN-12] gives the opposite decision and the next version once a decision is made, before any recalculation', async () => {
+    const { id: caseId, rowVersion } = present(world.profiled.cases[3]);
+    onTestFinished(async () => {
+      await db.delete(caseManualDecisions).where(eq(caseManualDecisions.caseId, caseId));
+      await db.update(cases).set({ rowVersion }).where(eq(cases.id, caseId));
+    });
+    await expect(getCase(db, caseId)).resolves.toMatchObject({ possibleDecision: 'exclude' });
+
+    const excluded = await db.transaction(async (tx) =>
+      excludeCase(tx, caseId, {
+        reason: 'playing_time',
+        comment: null,
+        expectedVersion: rowVersion,
+      }),
+    );
+
+    expect(excluded.ok).toBe(true);
+    await expect(getCase(db, caseId)).resolves.toMatchObject({
+      status: 'measured',
+      rowVersion: rowVersion + 1,
+      possibleDecision: 'reinstate',
+    });
+  });
+
+  it('[SEN-17] gives no decision for a case without a measured game', async () => {
+    await expect(getCase(db, world.notMeasurable.id)).resolves.toMatchObject({
+      measuredGame: null,
+      possibleDecision: null,
+    });
   });
 
   it('[IHM-25] answers null for a case that does not exist', async () => {
