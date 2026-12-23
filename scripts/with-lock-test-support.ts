@@ -1,13 +1,23 @@
 /**
  * The process helpers of the tests of the lock wrapper, scripts/with-lock.ts. They start
  * the wrapper as a process of its own, outside CI, on a lock folder that belongs to one
- * test, so that no test touches the real machine-wide lock, and with a fake `systemd-run`
- * first on its PATH, so that no test depends on the memory ceiling of the machine. They
+ * test, so that no test touches the real machine-wide lock, with a fake `systemd-run`
+ * first on its PATH, so that no test depends on the memory ceiling of the machine, and on a
+ * system folder of its own with ample memory, so that none depends on the machine's load. They
  * wait for what can be observed of it: the slots that runs hold and what the wrapper says.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir, totalmem } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -42,6 +52,10 @@ const ENDED = 'Z';
 // of 5 seconds (PROBE_TIMEOUT_MS of memory-ceiling.ts), so that without that limit the
 // probe is granted and the test of the limit fails instead of waiting.
 const SLOW_SCOPE_SECONDS = 6;
+// The available memory that a run finds unless its test says otherwise, as a multiple of
+// the installed memory: more than the runs of any test can set aside.
+const AMPLE_MEMORY = 4;
+const BYTES_PER_KIB = 1024;
 /**
  * The fake `systemd-run` of every run, in a folder of its own whose `calls` and
  * `priorities` files it writes to. It records its arguments as one line, and the kill
@@ -120,6 +134,33 @@ export function lockFolder(): string {
   return folder;
 }
 
+/**
+ * Makes `availableBytes`, rounded down to a KiB, the available memory that a run reads under
+ * the system folder `root`: written whole, by a rename, so that no poll reads half a file.
+ */
+export function setAvailable(root: string, availableBytes: number): void {
+  const file = path.join(root, 'proc', 'meminfo');
+  const kib = Math.floor(availableBytes / BYTES_PER_KIB);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, `MemTotal: 1 kB\nMemAvailable:   ${String(kib)} kB\n`);
+  renameSync(`${file}.tmp`, file);
+}
+
+/**
+ * A fresh folder that a run reads in place of `/` for the memory of the machine, removed
+ * when the test ends, with `availableBytes` available, or empty when it is undefined.
+ */
+export function systemFolder(availableBytes: number | undefined): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'egoscope-system-'));
+  onTestFinished(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  if (availableBytes !== undefined) {
+    setAvailable(root, availableBytes);
+  }
+  return root;
+}
+
 /** The lines of the file `file`, none when it is missing. */
 const linesOf = (file: string): readonly string[] =>
   existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(0, -1) : [];
@@ -154,8 +195,9 @@ function scopeFolder(): Readonly<{
 }
 
 /**
- * Starts the script outside CI and outside any held lock, with `extra` variables and the
- * fake `systemd-run` first on its PATH, before the PATH that `extra` may give.
+ * Starts the script outside CI and outside any held lock, with `extra` variables, ample
+ * memory unless they name another system folder, and the fake `systemd-run` first on its
+ * PATH, before the PATH that `extra` may give.
  */
 export function start(args: readonly string[], folder: string, extra: Env = {}): Run {
   const scope = scopeFolder();
@@ -170,6 +212,7 @@ export function start(args: readonly string[], folder: string, extra: Env = {}):
     NODE_OPTIONS: undefined,
     EGOSCOPE_LOCK_DIR: folder,
     EGOSCOPE_LOCK_OOM_FILE: scope.oomFile,
+    EGOSCOPE_LOCK_SYSTEM_ROOT: systemFolder(AMPLE_MEMORY * totalmem()),
     ...extra,
     PATH: `${scope.bin}:${extra['PATH'] ?? process.env['PATH'] ?? ''}`,
   };

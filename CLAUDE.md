@@ -484,9 +484,14 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   ceiling of a narrow command; it never waits for the heavy slots nor holds one, and they never
   wait for it. A commit whose lint has waited five minutes in line fails with status 75 and a
   sentence that says the machine is busy: commit again a few minutes later, never with
-  `--no-verify`. On Linux, every command that the wrapper starts has a raised out-of-memory kill
-  priority, so that when memory runs out the system ends a lint or a test run before anything
-  else.
+  `--no-verify`. The first command of each line starts whatever the memory; any other, on either
+  line, starts only while the available memory, less what the running commands may still take, holds
+  two thirds of its own ceiling. Until then it says that it waits for memory. A commit lint short of
+  memory for its five minutes fails with the same status 75 and a sentence that says so, and a
+  whole-project script that waits for memory keeps younger narrow ones behind it. Nothing waits for
+  memory where no ceiling is granted. On Linux, every command that the wrapper starts has a raised
+  out-of-memory kill priority, so that when memory runs out the system ends a lint or a test run
+  before anything else.
 - While developing, run `bun run check:changed` (format, lint and tests for what differs from
   `origin/main`, plus the whole-project type check) and targeted tests: `bun run test <path>`.
 - A targeted test run can also go to a GitHub runner, where it starts within seconds and takes no

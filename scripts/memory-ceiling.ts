@@ -6,14 +6,12 @@
  * - A whole-project command may take half of the installed memory, a narrow one a
  *   quarter, whichever slot it takes, and a commit lint a quarter too, all without swap,
  *   so that a runaway ends at once instead of stalling the machine in swap. The ceiling
- *   bounds each command; the number of slots bounds how many run: one
- *   whole-project and one narrow command, or two narrow ones, beside one commit lint per
- *   5 GiB of installed memory (scripts/commit-lint-line.ts). What fits is what they
- *   measure, not what their ceilings add up to: a whole-project run peaks at about 4.3
- *   GiB, a narrow lint at about 1.15 GiB and a commit lint at about 1.9 GB, so on a
- *   machine of 16 GB the two heavy slots and three commit lints leave about 4 GB to the
- *   rest. No variable switches the ceiling off or raises it: a command that passes it is
- *   a defect to find.
+ *   bounds each command. The number of slots bounds how many run: one whole-project and
+ *   one narrow command, or two narrow ones, beside one commit lint per 5 GiB of installed
+ *   memory (scripts/commit-lint-line.ts). The memory that the machine has left bounds them
+ *   further: the first command of each line always starts, and any other only while there
+ *   is room for two thirds of its ceiling (scripts/memory-admission.ts). No variable
+ *   switches the ceiling off or raises it: a command that passes it is a defect to find.
  * - The command starts as `systemd-run --user --scope … -- <command>`, in place: it keeps
  *   its process, its descriptors, its output and its exit status. With `OOMPolicy=kill`,
  *   the kernel ends the whole scope with SIGKILL as soon as it kills one of its processes.
@@ -70,7 +68,7 @@ const BYTES_PER_MIB = 2 ** MIB_EXPONENT;
  * as on the build machine without a ceiling.
  */
 const LARGEST_NODE_HEAP_MIB = 4096;
-// A line writes a ceiling in GiB with two decimals, such as 7.69.
+// A line writes bytes in GiB with two decimals, such as 7.69.
 const GIB_DECIMALS = 2;
 const SCOPE_PROGRAM = 'systemd-run';
 const NODE_OPTIONS = 'NODE_OPTIONS';
@@ -164,8 +162,8 @@ export function commandLine(
   return [SCOPE_PROGRAM, ...scopeFlags(limit.ceiling, settings), ...command];
 }
 
-/** Writes a ceiling's bytes in GiB, such as "7.69 GiB". */
-const inGib = ({ bytes }: Ceiling): string =>
+/** Writes `bytes` in GiB, such as "7.69 GiB". */
+export const inGib = (bytes: number): string =>
   `${(bytes / BYTES_PER_GIB).toFixed(GIB_DECIMALS)} GiB`;
 
 /** Writes a ceiling's share, such as "half of the installed memory, without swap". */
@@ -179,7 +177,9 @@ const shareOf = ({ share }: Ceiling): string =>
  */
 export function noticeFor({ ceiling, probe }: Limit, isAsked: boolean): string | undefined {
   if (probe.ok) {
-    return isAsked ? `[lock] Memory ceiling: ${inGib(ceiling)}, ${shareOf(ceiling)}.` : undefined;
+    return isAsked
+      ? `[lock] Memory ceiling: ${inGib(ceiling.bytes)}, ${shareOf(ceiling)}.`
+      : undefined;
   }
   return isAsked || !probe.missing
     ? `[lock] No memory ceiling here (${probe.error}): running the command without one.`
@@ -189,7 +189,7 @@ export function noticeFor({ ceiling, probe }: Limit, isAsked: boolean): string |
 /** The line for a command that ended by SIGKILL: none when it ran without a ceiling. */
 export function killNotice({ ceiling, probe }: Limit): string | undefined {
   return probe.ok
-    ? `[lock] The command was ended by SIGKILL under its memory ceiling of ${inGib(ceiling)} (${shareOf(ceiling)}): the system ends a command that passes its ceiling, and nothing else. Find what grows, such as an endless read or a copy per test; never raise the ceiling.`
+    ? `[lock] The command was ended by SIGKILL under its memory ceiling of ${inGib(ceiling.bytes)} (${shareOf(ceiling)}): the system ends a command that passes its ceiling, and nothing else. Find what grows, such as an endless read or a copy per test; never raise the ceiling.`
     : undefined;
 }
 
