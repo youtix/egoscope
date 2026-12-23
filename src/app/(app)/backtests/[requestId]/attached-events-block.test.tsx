@@ -351,7 +351,7 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
   });
 
   it('[IHM-16] says in words that the events cannot be read when the database fails, and logs the cause', async () => {
-    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'not_configured' } });
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
     await open(1);
 
@@ -360,7 +360,7 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     );
     expect(harness.logError).toHaveBeenCalledExactlyOnceWith(
       'The attached events of a request could not be read.',
-      { cause: 'not_configured' },
+      { cause: 'database-not-configured' },
     );
   });
 
