@@ -152,9 +152,12 @@ describe('occurrencesOf', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-18] [H-TAX-12] orders the occurrences recorded at one instant by their identifier, whatever row was written last', async () => {
-    await receive();
-    await add(REJECTED_TYPE, SECOND_FACT);
-    // The attach writes the proposal's row again, after the entry's own.
+    await db.transaction(async (tx) =>
+      receiveDetectionProposal(tx, { ...SUGGESTION, fact: SECOND_FACT }),
+    );
+    await add(REJECTED_TYPE, FIRST_FACT);
+    // The attach writes the proposal's row again, after the entry's own, and the player of the
+    // lower identifier comes second among the players: only the identifier gives this order.
     await db.transaction(async (tx) =>
       attachAsOccurrence(tx, CONTRACT_DISPUTE, { entryId: REJECTED_TYPE, expectedVersion: 1 }),
     );
