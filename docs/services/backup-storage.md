@@ -125,8 +125,10 @@ Plain HTTPS with `fetch`. Every call sends `Authorization: Bearer <BACKUP_GITHUB
    more than 100 are kept). The listing decides the rotation: each rotation first aligns the
    application's backup register with it, a row, from its name, for a listed asset the register
    lacks, and `deleted_at` on a row whose asset is gone, so that no backup outlives the count.
-   Then sort the assets by `created_at`, keep the newest N (`backups.kept`), all kinds
-   counted together, and delete an asset only when it is beyond that count:
+   Then sort the assets by the instant in their name, which carries the run's instant and survives
+   a re-upload, never by `created_at` (`backupName` and the sort of `src/lib/backups/prune.ts`, by
+   `startedAt` read from the name), keep the newest N (`backups.kept`), all kinds counted together,
+   and delete an asset only when it is beyond that count:
    `DELETE https://api.github.com/repos/{owner}/{repo}/releases/assets/{asset_id}` (expect `204`).
    Then confirm that the asset no longer appears in a new listing and that reading it by id answers
    `404` (CL-TRV-04). A failed or unverified deletion opens "backup failed" and the asset stays in the
