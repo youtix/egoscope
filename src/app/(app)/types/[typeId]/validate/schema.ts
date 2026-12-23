@@ -27,7 +27,7 @@ export const ACCEPTANCE_TARGET = z.strictObject({
 export type AcceptanceTarget = z.infer<typeof ACCEPTANCE_TARGET>;
 
 /** The proposal as it now stands, which a "changed elsewhere" notice shows (CL-IHM-18). */
-export type CurrentProposal = Readonly<{ version: number; sheet: SheetContent }>;
+type CurrentProposal = Readonly<{ version: number; sheet: SheetContent }>;
 
 /**
  * What the checklist form shows after an attempt: nothing yet; a refusal, with a message on

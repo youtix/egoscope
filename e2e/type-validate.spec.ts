@@ -13,7 +13,7 @@ const PRESS_DATING =
 const SCHEDULE_DATING =
   'The dating rule gives a single reference date, established by the schedule.';
 const NO_REAL_PERSON = 'The example names no real person.';
-// The eight points of TAX-12, the dating point aside.
+// The eight points of TAX-12, the dating point among them.
 const POINT_COUNT = 8;
 
 test.describe('the validation screen', () => {
@@ -68,7 +68,9 @@ test.describe('the validation screen', () => {
     await page.context().setOffline(false);
 
     await page.goto(`/types/${calendarDerived.id}/validate`);
-    await expect(page.getByText(calendarDerived.name, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('definition').filter({ hasText: calendarDerived.name }),
+    ).toBeVisible();
     const schedule = page.getByRole('group', { name: CHECKLIST });
     await expect(schedule.getByRole('checkbox', { name: SCHEDULE_DATING })).toBeVisible();
     await expect(schedule.getByRole('checkbox', { name: PRESS_DATING })).toHaveCount(0);
