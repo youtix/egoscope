@@ -89,6 +89,18 @@ const INSTANCE_SCHEMAS = {
     lateEntry: z.strictObject({ id: z.int(), messageKey: z.string() }),
     earlyEntry: z.strictObject({ id: z.int(), messageKey: z.string() }),
   }),
+  'own-lot2-event-everywhere': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    otherPlayer: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    event: z.strictObject({ id: z.int(), description: z.string() }),
+    otherEvent: z.strictObject({ id: z.int(), description: z.string() }),
+    firstArticle: z.strictObject({ id: z.int(), title: z.string() }),
+    sharedArticle: z.strictObject({ id: z.int(), title: z.string() }),
+    alertSheet: z.strictObject({ id: z.int() }),
+    trackedCase: z.strictObject({ id: z.int(), caseId: z.int() }),
+    oldMessage: z.strictObject({ id: z.int(), telegramMessageId: z.int() }),
+    recentMessage: z.strictObject({ id: z.int(), telegramMessageId: z.int() }),
+  }),
   'own-player-to-delete': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),

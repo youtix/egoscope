@@ -292,6 +292,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-bereavement-request-to-do',
       'own-detection-journal',
       OWN_JOURNAL_ENTRIES,
+      'own-lot2-event-everywhere',
       'own-player-to-delete',
       OWN_PROFILED_PLAYER,
       'own-request-to-do',
