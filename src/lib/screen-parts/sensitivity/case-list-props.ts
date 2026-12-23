@@ -28,6 +28,16 @@ type CasePath = `/cases/${string}`;
  */
 type CasePathOf = (caseId: number) => Route<CasePath>;
 
+/** The names of the players of a trend's cases, by their identifiers. */
+type PlayerNames = ReadonlyMap<string, string>;
+
+/** What a case of the list is written with: the owner's zone, the block's tracker, and the players' names on a trend's list alone. */
+type LineContext = Readonly<{
+  zone: string;
+  isPlain: IsPlain;
+  playerNames: PlayerNames | undefined;
+}>;
+
 /** The labels of the facts of a case that name no term. */
 type FactWords =
   | 'sensitivity.caseOrigin'
@@ -71,6 +81,21 @@ function whenOf(event: CaseEvent, zone: string): string {
     throw new Error(`Event ${String(event.id)} has neither a reference date nor an instant.`);
   }
   return formatDate(event.referenceDateOn);
+}
+
+/** The player of a case, on the list of a trend, which holds every player's cases; none on a profile's (SEN-28, SEN-40). */
+function playerFact(line: CaseLine, { isPlain, playerNames }: LineContext): CaseListFact[] {
+  const name = playerNames?.get(line.playerId);
+  return name === undefined
+    ? []
+    : [
+        {
+          key: 'player',
+          label: termLabel('followedPlayer', isPlain),
+          values: [name],
+          marks: [],
+        },
+      ];
 }
 
 /** Its reference instant, none for a type known in advance, marked when an uncertain precedence moved it (SEN-40, CL-SEN-02). */
@@ -127,9 +152,11 @@ function baselineFact(line: CaseLine, isPlain: IsPlain): CaseListFact[] {
 }
 
 /** The facts of a case, in the order of the list (SEN-40, IHM-24, IHM-46, IHM-48). */
-function factsOf(line: CaseLine, zone: string, isPlain: IsPlain): CaseListFact[] {
+function factsOf(line: CaseLine, context: LineContext): CaseListFact[] {
   const { statusReason, criteria, minutes, performanceIndex } = line;
+  const { zone, isPlain } = context;
   return [
+    ...playerFact(line, context),
     fact('origin', 'sensitivity.caseOrigin', [valueLabel('CaseOrigin', line.origin)]),
     ...(statusReason === null
       ? []
@@ -169,9 +196,10 @@ function factsOf(line: CaseLine, zone: string, isPlain: IsPlain): CaseListFact[]
 /** A case of the list: its events, its facts, and its gap, marked while provisional (SEN-09, IHM-52). */
 function itemOf(
   line: CaseLine,
-  { zone, isPlain, casePath }: Readonly<{ zone: string; isPlain: IsPlain; casePath: CasePathOf }>,
+  { casePath, ...context }: LineContext & Readonly<{ casePath: CasePathOf }>,
 ): CaseListItem<CasePath> {
-  const facts = factsOf(line, zone, isPlain);
+  const { zone, isPlain } = context;
+  const facts = factsOf(line, context);
   const gap = line.normalizedGap;
   return {
     key: String(line.id),
@@ -205,7 +233,9 @@ const caseCount = (groups: CaseGroups): number =>
  * way back while it applies and, above the four groups, why the list is empty when it
  * leaves none; each case opening its sheet at `casePath`; every date in the owner's
  * `zone`; and the first label of each term in the block opening its
- * definition, by the block's tracker `isPlain`, which its other parts share.
+ * definition, by the block's tracker `isPlain`, which its other parts share. On a trend,
+ * `playerNames` gives the player of each case, whose name comes first among its facts; a
+ * profile, whose cases are all of one player, passes none (SEN-28).
  */
 export function caseListProps<F extends string>(
   input: Readonly<{
@@ -215,9 +245,10 @@ export function caseListProps<F extends string>(
     casePath: CasePathOf;
     zone: string;
     isPlain: IsPlain;
+    playerNames?: PlayerNames;
   }>,
 ): CaseListProps<F, CasePath> {
-  const { origin, path, casePath, zone, isPlain } = input;
+  const { origin, path, casePath, zone, isPlain, playerNames } = input;
   const groups = keepOrigin(input.groups, origin);
   const shown = caseCount(groups);
   const heading = termLabel('case', isPlain, sentence('sensitivity.tallyCases'));
@@ -227,7 +258,7 @@ export function caseListProps<F extends string>(
       term === undefined ? { text: sentence(words) } : termLabel(term, isPlain, sentence(words)),
     count: formatCount(groups[key].length),
     empty: sentence('sensitivity.emptyCaseGroup'),
-    cases: groups[key].map((line) => itemOf(line, { zone, isPlain, casePath })),
+    cases: groups[key].map((line) => itemOf(line, { zone, isPlain, casePath, playerNames })),
   }));
   return {
     heading,
