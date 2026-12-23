@@ -199,7 +199,7 @@ type StatedEvent = CaseEvent &
 type ProfileCaseBase = Pick<OriginCase, 'caseId' | 'events' | 'isCoOccurring' | 'origin'>;
 
 /** The outcome of a case: as its profile counts it, and what its criteria give it. */
-type Outcome = Omit<CaseEvaluation, 'evaluated' | 'counting'> &
+type Outcome = Pick<CaseEvaluation, 'profileCase' | 'withoutDecision'> &
   Readonly<{ decided: DecidedValues }>;
 
 /** An event attached on its own and given its state and precedence (CL-SEN-05, CL-SEN-06). */

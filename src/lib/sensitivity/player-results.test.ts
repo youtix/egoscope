@@ -27,7 +27,15 @@ import {
   insertRequest,
   MEDIA_STORM,
 } from '@/lib/testing';
-import { addDays, endOfDayPacific, fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
+import {
+  addDays,
+  endOfDayPacific,
+  fixedClock,
+  installFakeClock,
+  now,
+  toEpochMs,
+  toIsoDate,
+} from '@/lib/time';
 
 import { processRecalculationJobs, requestFullRecalculation } from './full-recalculation';
 import { buildPlayerInput } from './inputs';
@@ -72,7 +80,7 @@ type World = Readonly<{
 
 /** His games of the season that he played, minutes on the court, in order. */
 async function playedOf(db: Database, playerId: string): Promise<readonly Played[]> {
-  return db
+  const rows = await db
     .select({ id: games.id, tipOff: games.scheduledStartAt, dayOn: games.gameDayOn })
     .from(boxScores)
     .innerJoin(games, eq(games.id, boxScores.gameId))
@@ -80,6 +88,7 @@ async function playedOf(db: Database, playerId: string): Promise<readonly Played
       and(eq(boxScores.playerId, playerId), eq(games.season, SEASON), gt(boxScores.minutes, 0)),
     )
     .orderBy(asc(games.scheduledStartAt));
+  return rows.map((row) => ({ ...row, dayOn: toIsoDate(row.dayOn) }));
 }
 
 /**
