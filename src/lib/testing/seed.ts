@@ -11,6 +11,8 @@ import { ownPlayerToDelete } from './instances/own-player-to-delete';
 import { ownProfiledPlayer } from './instances/own-profiled-player';
 import { ownRequestToDo } from './instances/own-request-to-do';
 import { ownRequestToEdit } from './instances/own-request-to-edit';
+import { ownTypeToEdit } from './instances/own-type-to-edit';
+import { ownTypeToModify } from './instances/own-type-to-modify';
 import { ownTypeToReject } from './instances/own-type-to-reject';
 import { ownTypeToWithdraw } from './instances/own-type-to-withdraw';
 import { ownTypesToMerge } from './instances/own-types-to-merge';
@@ -42,6 +44,8 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-profiled-player', ownProfiledPlayer],
   ['own-request-to-do', ownRequestToDo],
   ['own-request-to-edit', ownRequestToEdit],
+  ['own-type-to-edit', ownTypeToEdit],
+  ['own-type-to-modify', ownTypeToModify],
   ['own-type-to-reject', ownTypeToReject],
   ['own-type-to-withdraw', ownTypeToWithdraw],
   ['own-types-to-merge', ownTypesToMerge],
