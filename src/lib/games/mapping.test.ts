@@ -172,6 +172,20 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
     expect(await pendingRefs()).toStrictEqual([NAMESAKES]);
   });
 
+  it('[JOU-10] stores the candidates of each mapping to establish apart, a search replacing those of its own mapping alone', async () => {
+    await isDirectoryUpdated();
+    const first = await follow('p02');
+    await mark(first);
+    await mark(await follow('p03'));
+    const pending = await pendingMappings(db);
+    expect(
+      pending.map(({ playerId, candidates }) => [playerId === first, refsOf(candidates)]),
+    ).toStrictEqual([
+      [true, NAMESAKES],
+      [false, NAMESAKES],
+    ]);
+  });
+
   it("[JOU-10] [CL-STA-32] searches neither his nicknames nor another followed player's spelling variants", async () => {
     await isDirectoryUpdated();
     const playerId = await follow('p02');
