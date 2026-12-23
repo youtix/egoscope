@@ -108,7 +108,11 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
    * A run of the pass `passId` started at `startedAt`; written as finished, since its chunks
    * read only its start and its pass, and one task has one running run at most.
    */
-  async function startRun(passId = randomUUID(), startedAt: number = now(), parentRunId?: number) {
+  async function startRun(
+    passId: string = randomUUID(),
+    startedAt: number = now(),
+    parentRunId?: number,
+  ) {
     const at = new Date(startedAt);
     return insertCollectionRun(db, {
       overrides: { passId, startedAt: at, dueAt: at, parentRunId: parentRunId ?? null },
@@ -227,7 +231,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const stopped = await startRun();
     await expect(runChunk(stopped)).rejects.toThrow(CRASH);
     clock.advance(5 * MINUTE_MS);
-    const resumed = await startRun(stopped.passId ?? randomUUID(), now(), stopped.id);
+    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
     const result = await runChunk(resumed);
     expect({ result, reached }).toStrictEqual({
       result: SUCCEEDED,
