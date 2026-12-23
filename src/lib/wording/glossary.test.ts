@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { definition, GLOSSARY } from './glossary';
+import { definition, GLOSSARY, glossaryListing } from './glossary';
 
 const GLOSSARY_FILE = path.join(import.meta.dirname, '../../../docs/engineering/glossary.md');
 const GLOSSARY_TEXT = readFileSync(GLOSSARY_FILE, 'utf8');
@@ -119,6 +119,7 @@ describe('one-sentence definitions', () => {
   it('[IHM-15] gives a term the label that screens show it under, with its definition', () => {
     expect(definition('normalizedGap')).toStrictEqual({
       label: 'Gap',
+      name: 'Normalized gap',
       text: "How far the measured game's performance index is from the season mean, in season standard deviations.",
     });
     expect(definition('plausibleRange').label).toBe('Range');
@@ -132,5 +133,47 @@ describe('one-sentence definitions', () => {
     expect(definition('retainedDispersion')).toBeUndefined();
     // @ts-expect-error: a lot is never shown either
     expect(definition('lot')).toBeUndefined();
+  });
+});
+
+describe('the Help glossary', () => {
+  it('[IHM-15] lists every term of glossary section 7.7 in its order under its English term in sentence case', () => {
+    const listing = glossaryListing();
+
+    expect(SECTION_7_7).toHaveLength(62);
+    expect(listing.map(({ name }) => name)).toStrictEqual(
+      SECTION_7_7.map((cells) => sentenceCase(cells[2] ?? '')),
+    );
+    expect(listing.map(({ text }) => text)).toStrictEqual(
+      SECTION_7_7.map((cells) => cells[3] ?? ''),
+    );
+  });
+
+  it('[IHM-15] names a term in the list as "Followed player" and "Late sheet", not by the short form that a screen label uses', () => {
+    const names = new Map(glossaryListing().map(({ name, text }) => [name, text]));
+
+    expect(names.get('Followed player')).toBe('An NBA player you put on the follow list.');
+    expect(names.has('Player')).toBe(false);
+    expect(names.has('Late')).toBe(false);
+    expect(names.has('Late sheet')).toBe(true);
+  });
+
+  it('[IHM-15] stores a name beside the label only for a label that is not the English term of section 7.7', () => {
+    const labels = new Map(Object.entries(GLOSSARY).map(([term, entry]) => [term, entry.label]));
+    const stored = new Map<string, string>(
+      Object.entries(GLOSSARY).flatMap(([term, entry]): [string, string][] =>
+        'name' in entry ? [[term, entry.name]] : [],
+      ),
+    );
+    const differing = new Map<string, string>(
+      SECTION_7_7.flatMap((cells): [string, string][] => {
+        const name = sentenceCase(cells[2] ?? '');
+        const term = camelCase(cells[2] ?? '');
+        return labels.get(term) === name ? [] : [[term, name]];
+      }),
+    );
+
+    expect(stored.size).toBe(20);
+    expect(stored).toStrictEqual(differing);
   });
 });

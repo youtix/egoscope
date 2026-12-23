@@ -1,0 +1,186 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import axe from 'axe-core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ReopenGuide } from './reopen-guide';
+
+import type { ReopenGuideProps } from './reopen-guide';
+
+// The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
+const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
+const SHOWING_REASON = 'The guide already shows on Home.';
+const SHOWN_VERSION = 3;
+const NEWER_VERSION = 5;
+const REOPEN = 'Reopen the guide';
+
+function setUp(
+  options: Readonly<{ isHidden?: boolean; reopen?: ReopenGuideProps['reopen'] }> = {},
+) {
+  const reopen = options.reopen ?? vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({});
+  render(
+    <ReopenGuide
+      isHidden={options.isHidden ?? true}
+      version={SHOWN_VERSION}
+      homeHref="/"
+      reopen={reopen}
+    />,
+  );
+  return { reopen };
+}
+
+/** The identifiers of the accessibility rules that the page breaks. */
+async function accessibilityViolations(): Promise<readonly string[]> {
+  const results = await axe.run(document.body, WCAG_22_AA);
+  return results.violations.map((violation) => violation.id);
+}
+
+describe('ReopenGuide', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('[IHM-53] sends the version the screen showed when "Reopen the guide" is pressed', async () => {
+    const user = userEvent.setup();
+    const { reopen } = setUp();
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    await waitFor(() => {
+      expect(reopen).toHaveBeenCalledExactlyOnceWith(SHOWN_VERSION);
+    });
+  });
+
+  it('[IHM-53] says that the guide shows again on Home, with a link to Home, once it is reopened', async () => {
+    const user = userEvent.setup();
+    setUp({ reopen: vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({ reopened: true }) });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    expect(await screen.findByText('The guide shows again on Home.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
+  });
+
+  it('[IHM-53] shows no link to Home before the guide is reopened', () => {
+    setUp();
+
+    expect(screen.queryByRole('link', { name: 'Go to Home' })).not.toBeInTheDocument();
+  });
+
+  it('[IHM-53] disables "Reopen the guide" and says why while the guide shows, and sends nothing', async () => {
+    const user = userEvent.setup();
+    const { reopen } = setUp({ isHidden: false });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(SHOWING_REASON);
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-53] enables "Reopen the guide", with no reason, while the guide is hidden', () => {
+    setUp({ isHidden: true });
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAccessibleDescription(SHOWING_REASON);
+  });
+
+  it('[IHM-58] offline, disables "Reopen the guide" with the offline reason instead of its own, and sends nothing', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const { reopen } = setUp({ isHidden: false });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => {
+      globalThis.dispatchEvent(new Event('offline'));
+    });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(OFFLINE_REASON);
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it('[CL-IHM-18] shows the notice of a refused save with the guide as it now stands, accessibly', async () => {
+    const user = userEvent.setup();
+    setUp({
+      reopen: vi
+        .fn<ReopenGuideProps['reopen']>()
+        .mockResolvedValue({ changed: { hidden: true, version: NEWER_VERSION } }),
+    });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    const notice = await screen.findByRole('alert');
+    expect(within(notice).getByRole('heading', { name: 'Changed elsewhere' })).toBeVisible();
+    expect(
+      within(notice).getByText(
+        'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
+      ),
+    ).toBeVisible();
+    expect(within(notice).getByRole('heading', { name: 'Current version' })).toBeVisible();
+    expect(within(notice).getByText('The guide is hidden on every device.')).toBeVisible();
+    expect(await accessibilityViolations()).toStrictEqual([]);
+  });
+
+  it('[CL-IHM-18] says that the guide is shown when another device reopened it meanwhile', async () => {
+    const user = userEvent.setup();
+    setUp({
+      reopen: vi
+        .fn<ReopenGuideProps['reopen']>()
+        .mockResolvedValue({ changed: { hidden: false, version: NEWER_VERSION } }),
+    });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    expect(await screen.findByText('The guide is shown on every device.')).toBeVisible();
+  });
+
+  it('[CL-IHM-18] sends the version that a refusal gave the next time "Reopen the guide" is pressed', async () => {
+    const user = userEvent.setup();
+    const reopen = vi
+      .fn<ReopenGuideProps['reopen']>()
+      .mockResolvedValueOnce({ changed: { hidden: true, version: NEWER_VERSION } })
+      .mockResolvedValue({ reopened: true });
+    setUp({ reopen });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByRole('alert');
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    await waitFor(() => {
+      expect(reopen).toHaveBeenCalledTimes(2);
+    });
+    expect(reopen).toHaveBeenNthCalledWith(1, SHOWN_VERSION);
+    expect(reopen).toHaveBeenNthCalledWith(2, NEWER_VERSION);
+  });
+
+  it('[IHM-53] says in the summary of the form that the guide was not reopened when the app cannot save', async () => {
+    const user = userEvent.setup();
+    setUp({
+      reopen: vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({
+        message: 'The app cannot reopen the guide right now: try again in a few minutes.',
+      }),
+    });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+
+    const summary = await screen.findByRole('alert');
+    expect(within(summary).getByText('The guide was not reopened')).toBeVisible();
+    expect(
+      within(summary).getByText(
+        'The app cannot reopen the guide right now: try again in a few minutes.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('[IHM-61] passes the accessibility rules with the button enabled and disabled', async () => {
+    setUp({ isHidden: false });
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+  });
+});

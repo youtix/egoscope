@@ -312,5 +312,52 @@ export const interfaceSentences = {
   suggestionPlayerGone: 'This player no longer exists: reload Home to see what is left to do.',
   pauseNoLongerSuggested: 'Pausing {player} is no longer suggested',
 
+  // Help (IHM-02, IHM-15, IHM-53, TRV-79, CL-IHM-09): installing the app per browser, what the
+  // installed app brings, the guide that Help reopens, the version and the documentation link
+  helpInstallTitle: 'Install the app',
+  helpInstallBrings:
+    'Once installed, Egoscope has its own icon on your home screen, opens in full screen without the browser bar and starts on Home.',
+  helpYourBrowser: '{browser} (your browser)',
+  helpNoInstallation:
+    'If your browser is not listed or offers no installation, keep using Egoscope in a browser tab: you only miss the icon and the full screen.',
+  helpBrowserIosSafari: 'iPhone and iPad, Safari',
+  helpBrowserIosOther: 'iPhone and iPad, Chrome, Firefox and Edge',
+  helpBrowserAndroidChrome: 'Android, Chrome',
+  helpBrowserSamsungInternet: 'Android, Samsung Internet',
+  helpBrowserDesktopChrome: 'Computer, Chrome',
+  helpBrowserDesktopEdge: 'Computer, Edge',
+  helpStepIosSafariShare: 'Tap the Share button in the Safari bar.',
+  helpStepIosSafariAdd: 'Scroll down and tap "Add to Home Screen".',
+  helpStepIosSafariConfirm: 'Tap "Add".',
+  helpStepIosOtherShare: 'Tap the Share button next to the address bar.',
+  helpStepIosOtherAdd:
+    'Tap "Add to Home Screen", under "More" if you do not see it, then tap "Add".',
+  helpStepAndroidMenu: 'Tap the menu button, the three dots at the top right.',
+  helpStepAndroidInstall: 'Tap "Install app", or "Add to Home screen" if you do not see it.',
+  helpStepSamsungMenu: 'Tap the menu button, the three lines at the bottom right.',
+  helpStepSamsungAdd: 'Tap "Add page to", then "Home screen".',
+  helpStepSamsungConfirm: 'Confirm with "Add".',
+  helpStepChromeInstall:
+    'Click the install icon at the right end of the address bar, or open the menu and choose "Install Egoscope".',
+  helpStepEdgeInstall:
+    'Click the app icon at the right end of the address bar, or open the menu and choose "Apps", then "Install this site as an app".',
+  helpStepConfirmInstall: 'Confirm with "Install".',
+  helpGuideExplains:
+    'The guide hides on every device when you hide it on Home. You can reopen it here.',
+  helpReopenGuide: 'Reopen the guide',
+  helpGuideAlreadyShown: 'The guide already shows on Home.',
+  helpGuideReopened: 'The guide shows again on Home.',
+  helpGuideNotReopened: 'The guide was not reopened',
+  helpGuideNotReopenedMessage:
+    'The app cannot reopen the guide right now: try again in a few minutes.',
+  helpDocumentationTitle: 'Documentation and method',
+  helpDocumentation: 'Documentation (opens outside the app)',
+  helpDocumentationOffline: 'The documentation link needs a connection.',
+  helpAboutTitle: 'About Egoscope',
+  helpVersion: 'Version',
+  helpVersionUnknown: 'Your host gives no version for this deployment.',
+  helpDataSource: 'Data source',
+  helpGlossaryTitle: 'Glossary',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
