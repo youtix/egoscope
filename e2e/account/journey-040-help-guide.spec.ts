@@ -1,7 +1,7 @@
 // The journey of the getting-started guide that Help reopens: hiding it on Home is a setting of
 // the whole installation, which every Home journey reads, so it runs in the account project.
-// journey-order.spec.ts runs it after the journeys before it; it logs in with the password they
-// leave, and puts the guide back, shown, whatever step fails.
+// It runs after every journey of a lower number; it logs in with the password that the access
+// journeys leave, and puts the guide back, shown, whatever step fails.
 import { expect, test } from '../fixtures/test';
 import { logInAsOwner } from './account-state';
 
@@ -38,40 +38,35 @@ async function putBack(page: Page): Promise<void> {
   await expect(page.getByText('The guide shows again on Home.')).toBeVisible();
 }
 
-/** Declares the journey of the guide that Help reopens, in journey-order.spec.ts. */
-export function helpGuide(): void {
-  test.describe('the guide that Help reopens', () => {
-    test.beforeEach(async ({ page }) => {
-      await logInAsOwner(page);
-    });
-
-    test.afterEach(async ({ page }) => {
-      await putBack(page);
-    });
-
-    test('[IHM-53] hides the guide on Home, then reopens it from Help, and Home shows it again with its steps', async ({
-      page,
-    }) => {
-      await expect(page.getByRole('heading', { level: 2, name: GETTING_STARTED })).toBeVisible();
-      await page.getByRole('button', { name: HIDE }).click();
-      await expect(page.getByRole('heading', { level: 2, name: GETTING_STARTED })).toBeHidden();
-
-      await page.goto('/help');
-      await expect(page.getByRole('button', { name: REOPEN })).toBeEnabled();
-      await page.getByRole('button', { name: REOPEN }).click();
-
-      await expect(page.getByText('The guide shows again on Home.')).toBeVisible();
-      await expect(page.getByRole('button', { name: REOPEN })).toBeDisabled();
-      await page.getByRole('link', { name: 'Go to Home' }).click();
-
-      await expect(page).toHaveURL('/');
-      await expect(page.getByRole('heading', { level: 2, name: GETTING_STARTED })).toBeVisible();
-      for (const step of STEPS) {
-        await expect(
-          page.getByRole('listitem').filter({ hasText: stepPattern(step) }),
-        ).toBeVisible();
-      }
-      await expect(page.getByRole('button', { name: HIDE })).toBeVisible();
-    });
+test.describe('the guide that Help reopens', () => {
+  test.beforeEach(async ({ page }) => {
+    await logInAsOwner(page);
   });
-}
+
+  test.afterEach(async ({ page }) => {
+    await putBack(page);
+  });
+
+  test('[IHM-53] hides the guide on Home, then reopens it from Help, and Home shows it again with its steps', async ({
+    page,
+  }) => {
+    await expect(page.getByRole('heading', { level: 2, name: GETTING_STARTED })).toBeVisible();
+    await page.getByRole('button', { name: HIDE }).click();
+    await expect(page.getByRole('heading', { level: 2, name: GETTING_STARTED })).toBeHidden();
+
+    await page.goto('/help');
+    await expect(page.getByRole('button', { name: REOPEN })).toBeEnabled();
+    await page.getByRole('button', { name: REOPEN }).click();
+
+    await expect(page.getByText('The guide shows again on Home.')).toBeVisible();
+    await expect(page.getByRole('button', { name: REOPEN })).toBeDisabled();
+    await page.getByRole('link', { name: 'Go to Home' }).click();
+
+    await expect(page).toHaveURL('/');
+    await expect(page.getByRole('heading', { level: 2, name: GETTING_STARTED })).toBeVisible();
+    for (const step of STEPS) {
+      await expect(page.getByRole('listitem').filter({ hasText: stepPattern(step) })).toBeVisible();
+    }
+    await expect(page.getByRole('button', { name: HIDE })).toBeVisible();
+  });
+});

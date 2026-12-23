@@ -15,21 +15,30 @@ const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.
 const SHOWING_REASON = 'The guide already shows on Home.';
 const SHOWN_VERSION = 3;
 const NEWER_VERSION = 5;
+const REFRESHED_VERSION = 6;
 const REOPEN = 'Reopen the guide';
 
 function setUp(
   options: Readonly<{ isHidden?: boolean; reopen?: ReopenGuideProps['reopen'] }> = {},
 ) {
   const reopen = options.reopen ?? vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({});
-  render(
-    <ReopenGuide
-      isHidden={options.isHidden ?? true}
-      version={SHOWN_VERSION}
-      homeHref="/"
-      reopen={reopen}
-    />,
+  const screenOf = (isHidden: boolean, version: number) => (
+    <ReopenGuide isHidden={isHidden} version={version} homeHref="/" reopen={reopen} />
   );
-  return { reopen };
+  const view = render(screenOf(options.isHidden ?? true, SHOWN_VERSION));
+  // The screen as the server writes it again, which keeps the state of the form (IHM-04).
+  const refreshed = (isHidden: boolean, version: number): void => {
+    view.rerender(screenOf(isHidden, version));
+  };
+  return { reopen, refreshed };
+}
+
+/** A save that is first refused as changed elsewhere, then succeeds. */
+function refusedOnce(isNowHidden: boolean) {
+  return vi
+    .fn<ReopenGuideProps['reopen']>()
+    .mockResolvedValueOnce({ changed: { hidden: isNowHidden, version: NEWER_VERSION } })
+    .mockResolvedValue({});
 }
 
 /** The identifiers of the accessibility rules that the page breaks. */
@@ -203,6 +212,55 @@ describe('ReopenGuide', () => {
 
     expect(reopen).toHaveBeenCalledExactlyOnceWith(SHOWN_VERSION);
     expect(screen.queryByText('The guide shows again on Home.')).not.toBeInTheDocument();
+  });
+
+  it('[CL-IHM-18] drops a refusal that says the guide shows once the screen reads that it was hidden again', async () => {
+    const user = userEvent.setup();
+    const reopen = refusedOnce(false);
+    const { refreshed } = setUp({ reopen });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide is shown on every device.');
+
+    refreshed(true, REFRESHED_VERSION);
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAccessibleDescription(SHOWING_REASON);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(button);
+    await waitFor(() => {
+      expect(reopen).toHaveBeenCalledTimes(2);
+    });
+    expect(reopen).toHaveBeenNthCalledWith(2, REFRESHED_VERSION);
+  });
+
+  it('[CL-IHM-18] drops a refusal that says the guide is hidden once the screen reads that it shows again', async () => {
+    const user = userEvent.setup();
+    const reopen = refusedOnce(true);
+    const { refreshed } = setUp({ reopen });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide is hidden on every device.');
+
+    refreshed(false, REFRESHED_VERSION);
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(SHOWING_REASON);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(button);
+    expect(reopen).toHaveBeenCalledExactlyOnceWith(SHOWN_VERSION);
+  });
+
+  it('[CL-IHM-18] keeps the notice of a refusal when the screen reads the version that the refusal gave', async () => {
+    const user = userEvent.setup();
+    const { refreshed } = setUp({ reopen: refusedOnce(false) });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide is shown on every device.');
+
+    refreshed(false, NEWER_VERSION);
+
+    expect(screen.getByText('The guide is shown on every device.')).toBeVisible();
+    expect(screen.getByRole('button', { name: REOPEN })).toBeDisabled();
   });
 
   it('[IHM-61] passes the accessibility rules and says no betting word with the button enabled', async () => {
