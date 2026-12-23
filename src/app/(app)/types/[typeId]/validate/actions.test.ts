@@ -407,7 +407,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       await expectUnchanged();
     });
 
-    it('[TRV-14] answers that the type cannot be validated now when the database does not answer', async () => {
+    it('[TAX-12] answers that the type cannot be validated now when the database does not answer', async () => {
       const { validateType } = await load();
       harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
@@ -518,7 +518,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       expect(await requestsToDo(a)).toStrictEqual([]);
     });
 
-    it('[TRV-58] [TRV-14] sends a device without a session back to the screen, and answers when the database does not', async () => {
+    it('[TRV-58] [BKT-05] sends a device without a session back to the screen, and answers when the database does not', async () => {
       const { acceptTypeSupplement } = await load();
       const a = await profiled('p01');
       harness.requireSession.mockResolvedValueOnce({ ok: false, error: { kind: 'log-in' } });

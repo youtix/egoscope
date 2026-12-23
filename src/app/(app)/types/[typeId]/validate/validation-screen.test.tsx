@@ -213,7 +213,7 @@ describe('the reading of the type to validate', () => {
     DATABASE_TEST_TIMEOUT_MS,
   );
 
-  it('[TRV-14] fails, for the error screen to show, when the server has no database', async () => {
+  it('[TAX-12] fails, for the error screen to show, when the server has no database', async () => {
     harness.getDb
       .mockReset()
       .mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
