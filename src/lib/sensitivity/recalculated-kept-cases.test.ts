@@ -146,12 +146,29 @@ async function read(
   return db.transaction(async (tx) => recalculatedCasesOf(tx, { playerId: P01, ...query }));
 }
 
+/** The fields of an expected case as a test writes them: its stored case, events and instant. */
+type Fields = Readonly<{
+  caseId: number | null;
+  eventIds: readonly number[];
+  referenceInstantAt: number | null;
+}>;
+
+/** The fields of an expected case, typed as the answer types them. */
+function caseFieldsOf({ caseId, eventIds, referenceInstantAt }: Fields) {
+  const [first, ...rest] = eventIds;
+  if (first === undefined) {
+    throw new Error('An expected case has an event');
+  }
+  return {
+    caseId,
+    eventIds: [first, ...rest] as const,
+    referenceInstantAt: referenceInstantAt === null ? null : toEpochMs(referenceInstantAt),
+  };
+}
+
 /** The answer for a counted media storm measured on `game`, an established game. */
-const measuredOn = (
-  game: Game,
-  fields: Pick<RecalculatedCase, 'caseId' | 'eventIds' | 'referenceInstantAt'>,
-): RecalculatedCase => ({
-  ...fields,
+const measuredOn = (game: Game, fields: Fields): RecalculatedCase => ({
+  ...caseFieldsOf(fields),
   origin: 'tracked',
   counting: 'counted',
   status: 'measured',
@@ -161,10 +178,8 @@ const measuredOn = (
 });
 
 /** The answer for a kept media storm whose stored case awaits a game not played yet. */
-const keptAwaiting = (
-  fields: Pick<RecalculatedCase, 'caseId' | 'eventIds' | 'referenceInstantAt'>,
-): RecalculatedCase => ({
-  ...fields,
+const keptAwaiting = (fields: Fields): RecalculatedCase => ({
+  ...caseFieldsOf(fields),
   origin: 'tracked',
   counting: 'kept',
   status: 'awaiting_game',

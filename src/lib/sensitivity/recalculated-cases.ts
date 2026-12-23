@@ -9,6 +9,7 @@ import 'server-only';
 import { firstCoveredSeason } from '@/lib/games';
 import { ok } from '@/lib/result';
 import { evaluatePlayer } from '@/lib/stats-engine';
+import { toEpochMs } from '@/lib/time';
 
 import { present } from './case-rows';
 import { readState, targetsOf } from './case-store';
@@ -134,7 +135,7 @@ function measuredGameOf(
   }
   const teamGame = input.teamGames.find(({ game }) => game.id === gameId);
   const { scheduledStartAt } = present(teamGame, `team game ${String(gameId)}`).game;
-  return { gameId, scheduledStartAt };
+  return { gameId, scheduledStartAt: toEpochMs(scheduledStartAt) };
 }
 
 /** The state, reference instant and measured game of an evaluated case, as the write stores them. */
@@ -143,7 +144,7 @@ function evaluatedValues(evaluated: EvaluatedCase, input: PlayerEvaluationInput)
   return {
     status,
     statusReason,
-    referenceInstantAt,
+    referenceInstantAt: referenceInstantAt === null ? null : toEpochMs(referenceInstantAt),
     measuredGame: measuredGameOf(measuredGameId, input),
     isMeasuredGameEstablished: isMeasuredGameEstablished(evaluated),
   };
