@@ -3,6 +3,7 @@ import { err, ok } from '@/lib/result';
 import type { Result } from '@/lib/result';
 import type { ModificationKind, Qualification, SubstantiveChangeScope } from '@/lib/taxonomy';
 import type { FieldErrors } from '@/lib/ui';
+import type { Route } from 'next';
 
 // The names of the fields that are the screen's own, which the modification form sends and
 // its Server Action reads: the qualification, the scope of a substantive change and the
@@ -68,7 +69,10 @@ export type SaveResult = Readonly<
  * events to requalify (TAX-25, IHM-56). The server screen writes them, since the module
  * that builds them may not reach a browser.
  */
-export type ResultLinks = Readonly<{ typeSheet: string; eventsToReview: string }>;
+export type ResultLinks = Readonly<{
+  typeSheet: Route<`/types/${string}`>;
+  eventsToReview: Route<`/types/${string}/review-events`>;
+}>;
 
 /**
  * What a form of the screen shows after a submit: the errors of its fields or a message on

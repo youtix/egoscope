@@ -31,7 +31,7 @@ function savedSentence(result: SaveResult): string {
 function ResearchLines({
   effects,
   reviewHref,
-}: Readonly<{ effects: ResearchEffects; reviewHref: string }>): ReactNode {
+}: Readonly<{ effects: ResearchEffects; reviewHref: ResultLinks['eventsToReview'] }>): ReactNode {
   const { broadening, narrowing } = effects;
   return (
     <>
@@ -62,7 +62,7 @@ function ResearchLines({
 function EffectLines({
   result,
   reviewHref,
-}: Readonly<{ result: SaveResult; reviewHref: string }>): ReactNode {
+}: Readonly<{ result: SaveResult; reviewHref: ResultLinks['eventsToReview'] }>): ReactNode {
   if (result.kind !== 'substantive_change') {
     return null;
   }
