@@ -62,8 +62,13 @@ const SEASON = '2025-26';
 const WITHOUT_BOX_SCORES = '2025-26:r04:h4';
 const HOME_TEAM = '4';
 const AWAY_TEAM = '1';
+// That US date at noon UTC.
+const GAME_DAY = Date.UTC(2025, 9, 30, 12);
+// The default of `games.boxScoreUnavailableAfterDays`: past these counted days, a missing box
+// score is unavailable.
+const UNAVAILABLE_AFTER_DAYS = 30;
 // 29 November 2025 at noon UTC, in Paris the 30th counted day after that US date; a day later, the 31st.
-const LAST_AWAITED_DAY = toEpochMs(Date.UTC(2025, 10, 29, 12));
+const LAST_AWAITED_DAY = toEpochMs(GAME_DAY + UNAVAILABLE_AFTER_DAYS * DAY_MS);
 // 1 July 2026 at noon UTC, after the season 2025-26, which is not stored yet.
 const AFTER_SEASON = toEpochMs(Date.UTC(2026, 6, 1, 12));
 // The most games a baseline of the invented league holds, a team playing ten games a season.
@@ -382,7 +387,7 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     });
   });
 
-  it("[CA-IMP-10] [IMP-18] [CL-IMP-17] classifies the case of an event saved to verify, its player's schedule not stored, in the recalculation that the arrival of that schedule records, before the case is measured", async () => {
+  it("[CL-IMP-17] classifies the case of an event saved to verify, its player's schedule not stored, in the recalculation that the arrival of that schedule records, before the case is measured", async () => {
     holder.source = sourceOf({ line: false });
     onTestFinished(() => {
       holder.source = null;
@@ -402,15 +407,23 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       .from(games)
       .where(eq(games.season, SEASON))
       .orderBy(asc(games.id));
-    const [first] = await jobsOf(db);
-    expect({ outcome, first, requests: await requestsOf(db) }).toStrictEqual({
+    const played = await db
+      .select({ id: boxScores.gameId })
+      .from(boxScores)
+      .where(eq(boxScores.playerId, playerId))
+      .orderBy(asc(boxScores.gameId));
+    expect({ outcome, jobs: await jobsOf(db), requests: await requestsOf(db) }).toStrictEqual({
       outcome: SUCCEEDED,
-      first: {
-        ...JOB,
-        cause: 'baseline_updated',
-        playerIds: [playerId],
-        gameIds: stored.map(({ id }) => id),
-      },
+      // The schedule, then his lines, each a change of its own unit.
+      jobs: [
+        {
+          ...JOB,
+          cause: 'baseline_updated',
+          playerIds: [playerId],
+          gameIds: stored.map(({ id }) => id),
+        },
+        { ...JOB, cause: 'new_cases', playerIds: [playerId], gameIds: played.map(({ id }) => id) },
+      ],
       requests: [
         {
           kind: 'full',

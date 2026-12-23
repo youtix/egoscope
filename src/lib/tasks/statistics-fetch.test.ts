@@ -1,8 +1,9 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requestDerivation } from '@/lib/calendar-events';
 import {
+  boxScores,
   cases,
   createTestDatabase,
   fetchQueueItems,
@@ -83,11 +84,19 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const PASS = '2f8a4c6e-1d3b-4a57-9e20-7c5b3d1f8a64';
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
-// Monday 3 November 2025 at noon UTC, four days after the game listed without box scores.
-const T = toEpochMs(Date.UTC(2025, 10, 3, 12));
+// The final game of the invented league that the source lists without box scores, on
+// Thursday 30 October 2025 (US date), at noon UTC.
+const GAME_DAY = Date.UTC(2025, 9, 30, 12);
+// The default of `games.boxScoreUnavailableAfterDays`: past these counted days, a missing box
+// score is unavailable.
+const UNAVAILABLE_AFTER_DAYS = 30;
+// Saturday 29 November 2025 at noon UTC, in Paris the 30th counted day after that game: from
+// the next day on, a missing box score is unavailable unless the outage's days are left out.
+const T = toEpochMs(GAME_DAY + UNAVAILABLE_AFTER_DAYS * DAY_MS);
 const SEASON = '2025-26';
 const WITHOUT_BOX_SCORES = '2025-26:r04:h4';
 // The attempts of an outage with the default delays: the first, after 1 hour, then every 4 hours.
+// The last falls on 30 November in Paris, the 31st day after the game counted in calendar days.
 const ATTEMPTS = [0, 1, 5, 9, 13].map((hours) => toEpochMs(T + hours * HOUR_MS));
 const LAST_ATTEMPT = ATTEMPTS.at(-1);
 const RECOVERY = toEpochMs(T + 17 * HOUR_MS);
@@ -339,7 +348,7 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     expect(runs).toStrictEqual([{ trigger: 'on_demand', result: 'succeeded' }]);
   });
 
-  it('[CA-STA-12] [STA-36] [STA-37] [STA-40] keeps the cases pending through 12 hours of outage, which open the incident, then resumes the queue in STA-40 order and closes it', async () => {
+  it('[CA-STA-12] [STA-36] [STA-37] [STA-40] [CL-STA-11] keeps pending through 12 hours of outage the case whose box score the failed reads ask for, the outage’s days left out of its delay, then resumes the queue in STA-40 order and closes the incident', async () => {
     const { db, clock } = await database();
     const fake = createFakeStatsSource();
     const calls: Call[] = [];
@@ -361,6 +370,9 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       overrides: { publicationDateOn: '2025-10-29' },
     });
     await db.transaction(async (tx) => requestFullRecalculation(tx, 'recalculation'));
+    // The season's schedule, read before the outage: its box scores can then be asked for.
+    await enqueue(db, seasonFile('season_games', SEASON, 3));
+    await expect(fetchRun(db)).resolves.toStrictEqual(SUCCEEDED);
     const recalculate = async () => runRecalculation(await contextOf(db, 'recalculation'));
     await recalculate();
     const caseRows = async () =>
@@ -372,6 +384,12 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       .from(games)
       .where(eq(games.sourceGameRef, WITHOUT_BOX_SCORES));
     const pending = [{ status: 'awaiting_game', reason: 'statistics_pending', game: game?.id }];
+    // His line in that game, which no row holds while it is awaited.
+    const lineRows = async () =>
+      db
+        .select({ status: boxScores.status })
+        .from(boxScores)
+        .where(and(eq(boxScores.playerId, playerId), eq(boxScores.gameId, game?.id ?? 0)));
     await expect(caseRows()).resolves.toStrictEqual(pending);
     const incidentRows = async () =>
       db
@@ -383,9 +401,9 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
           closedAt: incidents.closedAt,
         })
         .from(incidents);
-    // Enqueued in the reverse of the order of STA-40.
+    // Enqueued in the reverse of the order of STA-40, the box scores of the case's season among them.
     await enqueue(db, seasonFile('season_games', '2024-25', 4));
-    await enqueue(db, seasonFile('season_games', SEASON, 4));
+    await enqueue(db, seasonFile('season_box_scores', SEASON, 4));
     await enqueue(db, seasonFile('season_players', SEASON, 3));
     fake.inject({ kind: 'outage', times: OUTAGE_CALLS });
 
@@ -415,6 +433,7 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       units: await unitsOf(db),
       failures: failures.length,
       jobs: await db.select().from(recalculationJobs),
+      line: await lineRows(),
     };
     await recalculate();
     const waiting = {
@@ -427,11 +446,12 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     expect({ ...afterOutage, cases: await caseRows() }).toStrictEqual({
       units: [
         { kind: 'season_games', season: '2024-25', ...waiting },
-        { kind: 'season_games', season: SEASON, ...waiting },
+        { kind: 'season_box_scores', season: SEASON, ...waiting },
         { kind: 'season_players', season: SEASON, ...waiting },
       ],
       failures: OUTAGE_CALLS,
       jobs: [],
+      line: [],
       cases: pending,
     });
 
@@ -442,16 +462,22 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       outcome: await fetchRun(db),
       calls: [...calls],
       incidents: await incidentRows(),
+      line: await lineRows(),
     };
     await recalculate();
     expect({ ...recovered, cases: await caseRows() }).toStrictEqual({
       outcome: SUCCEEDED,
       calls: [
         { operation: 'directory', season: SEASON },
-        { operation: 'games', season: SEASON },
+        // The lines, then the directory of the same download (STA-42).
+        { operation: 'box_scores', season: SEASON },
+        { operation: 'directory', season: SEASON },
         { operation: 'games', season: '2024-25' },
       ],
       incidents: [{ ...opened, status: 'closed', closedAt: new Date(RECOVERY) }],
+      // Read on the 31st calendar day after the game, its box score is still awaited: the two
+      // days of the incident do not count (CL-STA-11).
+      line: [],
       cases: pending,
     });
   });
