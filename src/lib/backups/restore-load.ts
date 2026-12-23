@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { sql } from 'drizzle-orm';
+import { getTableName, sql } from 'drizzle-orm';
 
 import { sequenceCounters } from '@/lib/db';
 
@@ -138,18 +138,38 @@ export async function tableCounts(
   return Object.fromEntries(rows.map((row) => [row.name, row.rows]));
 }
 
+/** The columns that the tables of the database of `tx` hold, read from its catalog, each written `<table>.<column>`. */
+async function columnsHeld(tx: Transaction): Promise<ReadonlySet<string>> {
+  const rows = await tx
+    .select({ table: sql<string>`table_name::text`, column: sql<string>`column_name::text` })
+    .from(sql`information_schema.columns`)
+    .where(sql`table_schema = 'public'`);
+  return new Set(rows.map((row) => `${row.table}.${row.column}`));
+}
+
 /**
  * The numbers that the database of `tx` has issued: its `sequence_counters` rows and the
  * identity sequences of the archived tables (operations.md §2.5 step 3, CL-TRV-06), read
- * from the target before a restore empties it, and from the previous database.
+ * from the target before a restore empties it, and from the previous database. That one may
+ * hold the structure of another version, on a return to the version before an update: a table
+ * or a column that it lacks gives no number, and the others are read, so that its withdrawal
+ * ledger is still carried over.
  */
 export async function issuedNumbers(tx: Transaction): Promise<IssuedNumbers> {
-  const counters = await tx
-    .select({ name: sequenceCounters.name, value: sequenceCounters.lastValue })
-    .from(sequenceCounters);
+  const held = await columnsHeld(tx);
+  const { name, lastValue } = sequenceCounters;
+  const table = getTableName(sequenceCounters);
+  const counters =
+    held.has(`${table}.${name.name}`) && held.has(`${table}.${lastValue.name}`)
+      ? await tx.select({ name, value: lastValue }).from(sequenceCounters)
+      : [];
+  const tables = archivedTables().filter(
+    (archived) =>
+      archived.identity !== undefined && held.has(`${archived.name}.${archived.identity}`),
+  );
   return {
     counters: Object.fromEntries(counters.map((counter) => [counter.name, counter.value])),
-    identities: await identitySequences(tx, archivedTables()),
+    identities: tables.length === 0 ? {} : await identitySequences(tx, tables),
   };
 }
 

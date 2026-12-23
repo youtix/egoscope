@@ -2,14 +2,36 @@ import { describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { checkText, refusalText, summaryLines } from './restore-texts';
+import { checkText, refusalText, stopText, summaryLines } from './restore-texts';
 
 import type { RestoreSummary } from '@/lib/backups';
 
 // Tuesday 1 December 2026, 09:00 UTC: the instant of the restore.
 const T = toEpochMs(Date.UTC(2026, 11, 1, 9));
 
+// A query that Postgres refused with `code`, as Drizzle gives it.
+const failedQuery = (code: string) =>
+  new Error('Failed query', { cause: Object.assign(new Error('refused'), { code }) });
+
 describe('the texts of the restore command', () => {
+  it.each(['42P01', '42703'])(
+    '[TRV-53] [CL-TRV-06] says that a previous database without the withdrawal ledger stopped the restore (%s), which a second run would not cure',
+    (code) => {
+      expect(stopText(failedQuery(code), true)).toBe(
+        `✖ restore: the restore stopped (${code}): the previous database does not hold the withdrawal ledger as this version reads it. Set PREVIOUS_DATABASE_URL_UNPOOLED to the database that the installation leaves, or unset it to restore without its ledger. Nothing was restored.`,
+      );
+    },
+  );
+
+  it.each([
+    ['another code', '40P01', true],
+    ['no previous database', '42P01', false],
+  ])('[TRV-53] says to run again a restore that stopped with %s', (_what, code, hasPrevious) => {
+    expect(stopText(failedQuery(code), hasPrevious)).toBe(
+      `✖ restore: the restore stopped (${code}); its transaction keeps all of it or none of it: run the command again.`,
+    );
+  });
+
   it.each([
     [
       { kind: 'not_authentic' as const },

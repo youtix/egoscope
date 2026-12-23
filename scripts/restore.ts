@@ -11,11 +11,13 @@
  * backup storage by name, into the database of DATABASE_URL_UNPOOLED: the current database,
  * whose application data it replaces, or a new empty one, which it migrates first. It never
  * changes the structure of a database that holds one, since no backup would precede the change
- * (CL-TRV-19): it refuses a target behind this version. The backup taken before an update holds
- * the structure of the version before it: restore it with that version, into a new empty
- * database when the update has changed the structure of the current one. The command never
- * overwrites the withdrawal ledger nor the account data. Stop the application and its
- * scheduled tasks first: whatever they write meanwhile is replaced or lost. Its environment:
+ * (CL-TRV-19): it refuses a target behind this version, and one that a later version has
+ * migrated. The backup taken before an update holds the structure of the version before it:
+ * restore it with that version, into a new empty database when the update has changed the
+ * structure of the current one. A version migrates an empty target before it opens the file, so
+ * a database where a later version refused the file is no longer empty: create another. The
+ * command never overwrites the withdrawal ledger nor the account data. Stop the application and
+ * its scheduled tasks first: whatever they write meanwhile is replaced or lost. Its environment:
  *
  * - DATABASE_URL and DATABASE_URL_UNPOOLED: the pooled and the direct connection strings of
  *   the target, as the deployment configuration holds them. Without both, the application
@@ -28,8 +30,10 @@
  * - PREVIOUS_DATABASE_URL_UNPOOLED: for a restore into a new database, the direct
  *   connection string of the database that the installation leaves, while it is still
  *   reachable: the restore first copies its withdrawal ledger and continues every number
- *   from it. Its fingerprints match the restored events only while FINGERPRINT_KEY is the
- *   same in both installations. Without it, events withdrawn after the file's date may come
+ *   from it. It may hold the structure of a later version: the identifiers of a table that
+ *   an update dropped or renamed there continue from the file's values alone. Its
+ *   fingerprints match the restored events only while FINGERPRINT_KEY is the same in both
+ *   installations. Without it, events withdrawn after the file's date may come
  *   back, and the summary says so; the summary of a later restore into the same database
  *   no longer says it, since that database then holds its account, so read the first one.
  * - the backup storage's variables, for `--backup`.
@@ -43,17 +47,18 @@ import { readFile } from 'node:fs/promises';
 
 import { backupStorage } from '@/lib/backup-storage';
 import { archiveOf, downloadBackup, restore, restoreSummary } from '@/lib/backups';
-import { getDirectDb, getPreviousDirectDb, migrateDatabase, migrationCounts } from '@/lib/db';
+import { getPreviousDirectDb } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
 import { copyLedger } from '@/lib/events';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
 
-import { checkText, refusalText, summaryLines } from './restore-texts';
+import { targetOf } from './restore-target';
+import { checkText, codeOf, refusalText, stopText, summaryLines } from './restore-texts';
 
 import type { LedgerReapplied, Restored, RestoreSteps } from '@/lib/backups';
-import type { Database, MigrationCounts } from '@/lib/db';
-import type { Secret, ServerEnv } from '@/lib/env';
+import type { Database } from '@/lib/db';
+import type { Secret } from '@/lib/env';
 import type { Result } from '@/lib/result';
 
 const USAGE =
@@ -83,13 +88,6 @@ const NOTHING_REAPPLIED: LedgerReapplied = {
  * below the backup's.
  */
 const reapplyLedger: RestoreSteps['reapplyLedger'] = () => NOTHING_REAPPLIED;
-
-/** What the command says when it has no Postgres server to restore into. */
-const NO_TARGET =
-  '✖ restore: no target database: set DATABASE_URL and DATABASE_URL_UNPOOLED to the connection strings of the database to restore into. Nothing was restored.';
-/** What the command says of a target that holds the structure of an earlier version. */
-const TARGET_BEHIND =
-  '✖ restore: the target database holds the structure of an earlier version, which only a deployment changes, after a backup: deploy this version first, or run the command with the version deployed. Nothing was restored.';
 
 /** Where the file comes from: a local path, or the name of a backup in the backup storage. */
 export type Source =
@@ -176,12 +174,6 @@ async function reported(db: Database, restored: Restored): Promise<number> {
   return restored.failedChecks.length === 0 ? 0 : 1;
 }
 
-/** The code of a connection lost or refused, never its message, which can name the host (TRV-64). */
-function codeOf(error: unknown): string {
-  const failure = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-  return failure instanceof Error && 'code' in failure ? String(failure.code) : 'unexpected';
-}
-
 /** What the command restores: its source, the backup key, and the steps it gives the restore. */
 export type Restoring = Readonly<{ source: Source; key: Secret | null; steps: RestoreSteps }>;
 
@@ -203,9 +195,7 @@ async function restoredFrom(
       ? restored
       : err(`✖ restore: ${refusalText(restored.error)} Nothing was restored.`);
   } catch (error) {
-    return err(
-      `✖ restore: the restore stopped (${codeOf(error)}); its transaction keeps all of it or none of it: run the command again.`,
-    );
+    return err(stopText(error, steps.previous !== null));
   }
 }
 
@@ -229,61 +219,6 @@ export async function restoreFrom(target: Database, restoring: Restoring): Promi
     );
     return 1;
   }
-}
-
-/** The bug of a connection "not configured", which both connection strings of a valid environment exclude. */
-const notConfigured = () =>
-  new Error('The target database is not configured, though both its connection strings are set.');
-
-/** The migrations that `target` has applied and those it has not, or what the command says when it cannot read them. */
-async function countsOf(target: Database): Promise<Result<MigrationCounts, string>> {
-  try {
-    return ok(await migrationCounts(target));
-  } catch (error) {
-    return err(
-      `✖ restore: the target database could not be read (${codeOf(error)}): nothing was restored.`,
-    );
-  }
-}
-
-/** Migrates the empty target `target`, or gives what the command says when the migration fails. */
-async function migrated(target: Database): Promise<Result<Database, string>> {
-  const migration = await migrateDatabase();
-  if (migration.ok) {
-    return ok(target);
-  }
-  if (migration.error.kind === 'database-not-configured') {
-    throw notConfigured();
-  }
-  return err(
-    `✖ restore: the target database could not be migrated (${migration.error.reason}): nothing was restored.`,
-  );
-}
-
-/**
- * The target of the command, the Postgres server of DATABASE_URL_UNPOOLED, in the structure of
- * this version, or what the command says instead. Without DATABASE_URL beside it, the
- * application would take a database in memory, which the command refuses. It migrates only a
- * database that no migration has reached, which holds nothing to back up, and refuses one that
- * lacks some of them: no structure changes without a backup first (CL-TRV-19).
- */
-async function targetOf(env: ServerEnv): Promise<Result<Database, string>> {
-  if (env.DATABASE_URL === undefined || env.DATABASE_URL_UNPOOLED === undefined) {
-    return err(NO_TARGET);
-  }
-  const target = await getDirectDb();
-  if (!target.ok) {
-    throw notConfigured();
-  }
-  const counts = await countsOf(target.db);
-  if (!counts.ok) {
-    return counts;
-  }
-  const { applied, pending } = counts.value;
-  if (applied === 0) {
-    return migrated(target.db);
-  }
-  return pending === 0 ? ok(target.db) : err(TARGET_BEHIND);
 }
 
 /** What the command restores and into which database, in the structure of this version. */

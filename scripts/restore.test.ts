@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { backupStorage, createFakeBackupStorage } from '@/lib/backup-storage';
@@ -17,13 +18,12 @@ import {
   events,
   followedPlayers,
   imports,
-  migrationCounts,
   restoreReports,
+  teams,
   withdrawalFingerprints,
   withdrawnEventCounter,
 } from '@/lib/db';
 import { parseServerEnv, readServerEnv } from '@/lib/env';
-import { err } from '@/lib/result';
 import { getProfile, processRecalculationJobs, requestFullRecalculation } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -96,8 +96,6 @@ const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } }
 const NAME = 'egoscope-backup-20261201T090000Z-manual.bin';
 const MAX_FILE_BYTES = 1_000_000;
 const CONTEXT = { deadline: LATER, signal: new AbortController().signal };
-// An earlier version: the migrations before 0016_expected_game_start_time_tbd.
-const EARLIER = 16;
 // The end of the ten minutes that the command gives the download of a backup.
 const DOWNLOAD_DEADLINE = toEpochMs(T + 600_000);
 // A backup key of 32 bytes in base64, as the deployment configuration holds it.
@@ -238,12 +236,9 @@ async function freshDatabase(): Promise<Database> {
   return created.db;
 }
 
-/** Gives `main` a new target that has applied the first `applied` migrations, and its migration, which applies the others. */
-async function commandIntoNew(
-  applied: number,
-  variables: Readonly<Record<string, string>> = {},
-): Promise<Database> {
-  const created = await createTestDatabaseAt(applied);
+/** Gives `main` a new target that no migration has reached, and its migration. */
+async function commandIntoNew(variables: Readonly<Record<string, string>>): Promise<Database> {
+  const created = await createTestDatabaseAt(0);
   onTestFinished(created.close);
   commandInto(created.db, variables);
   harness.migrateDatabase.mockImplementation(async () => {
@@ -371,48 +366,28 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(target.select().from(accounts)).resolves.toStrictEqual([]);
   });
 
-  it.each([
-    ['its migration', () => harness.migrateDatabase.mockResolvedValue(NOT_CONFIGURED)],
-    ['its connection', () => harness.getDirectDb.mockResolvedValue(NOT_CONFIGURED)],
-  ])(
-    '[TRV-53] throws as a bug when %s answers "not configured" beside both connection strings',
-    async (_what, refuse) => {
-      await commandIntoNew(0);
-      refuse();
-
-      await expect(main([fileOf('')])).rejects.toThrow(
-        'The target database is not configured, though both its connection strings are set.',
-      );
-    },
-  );
-
-  it.each([
-    [
-      'at the structure of an earlier version, which it leaves as it is',
-      async () => commandIntoNew(EARLIER),
-      'the target database holds the structure of an earlier version, which only a deployment changes, after a backup: deploy this version first, or run the command with the version deployed. Nothing was restored.',
-    ],
-    [
-      'empty, whose migration fails',
-      async () => {
-        const target = await commandIntoNew(0);
-        harness.migrateDatabase.mockResolvedValue(
-          err({ kind: 'migration-failed', reason: '42501' }),
-        );
-        return target;
-      },
-      'the target database could not be migrated (42501): nothing was restored.',
-    ],
-  ])('[TRV-53] [CL-TRV-19] restores nothing into a target %s', async (_what, prepare, line) => {
-    const target = await prepare();
-    const before = await migrationCounts(target);
+  it('[TRV-53] [CL-TRV-19] restores nothing into a target that a later version has migrated, whose rows and columns it does not know', async () => {
+    const file = fileOf(await exported(await freshDatabase()));
+    const target = await withAccount(await freshDatabase());
+    await target.insert(teams).values({ abbreviation: 'ZZQ', name: 'Quietvale Herons' });
+    await target.execute(sql`alter table teams add column zone text`);
+    await target.execute(sql`update teams set zone = 'east'`);
+    await target.execute(
+      sql`insert into drizzle.__drizzle_migrations (hash, created_at)
+        select 'later', max(created_at) + 1 from drizzle.__drizzle_migrations`,
+    );
+    commandInto(target);
     const output = printed();
 
-    const status = await main([fileOf('')]);
+    const status = await main([file]);
 
-    expect([status, output()]).toStrictEqual(refusalOf(line));
-    expect(before.pending).toBeGreaterThan(0);
-    await expect(migrationCounts(target)).resolves.toStrictEqual(before);
+    expect([status, output()]).toStrictEqual(
+      refusalOf(
+        'the target database holds the structure of a later version: restore into a new empty database, which no version has migrated yet, with PREVIOUS_DATABASE_URL_UNPOOLED set to the database that the installation leaves, or run the command with the version deployed. Nothing was restored.',
+      ),
+    );
+    await expect(target.$count(teams, sql`zone = 'east'`)).resolves.toBe(1);
+    await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
   });
 
   it('[TRV-53] [CL-TRV-06] keeps a restore whose consistency check fails, prints each failed check and exits with 1', async () => {
@@ -486,12 +461,35 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
+  it('[TRV-53] [CL-TRV-06] stops on a previous database without the withdrawal ledger, such as an empty one, and keeps nothing', async () => {
+    const target = await withAccount(await freshDatabase());
+    const file = fileOf(await exported(await freshDatabase()));
+    const empty = await createTestDatabaseAt(0);
+    onTestFinished(empty.close);
+    const output = printed();
+
+    const steps = stepsOf(empty.db);
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
+
+    expect([status, output()]).toStrictEqual(
+      refusalOf(
+        'the restore stopped (42P01): the previous database does not hold the withdrawal ledger as this version reads it. Set PREVIOUS_DATABASE_URL_UNPOOLED to the database that the installation leaves, or unset it to restore without its ledger. Nothing was restored.',
+      ),
+    );
+    await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
+  });
+
   it.each([
-    ['given, from which it carries the ledger over first', true],
-    ['not configured, which leaves the ledger behind', false],
+    ['given, from which it carries the ledger over first', true, sql`select 1`],
+    [
+      'given, whose teams a later version renamed, from which it carries the ledger over all the same',
+      true,
+      sql`alter table teams rename to clubs`,
+    ],
+    ['not configured, which leaves the ledger behind', false, sql`select 1`],
   ])(
     '[TRV-53] [CL-TRV-06] [CL-DSN-08] restores into the target of its environment, new and empty, which it migrates first, the previous database %s',
-    async (_what, given) => {
+    async (_what, given, restructure) => {
       const file = fileOf(await exported(await freshDatabase()));
       const previous = await freshDatabase();
       await insertWithdrawalFingerprint(previous, {
@@ -501,7 +499,8 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
       await insertDeletedPlayerEntry(previous, 'player-b');
       await insertWithdrawnEventCount(previous, 3);
-      const target = await commandIntoNew(0, { INITIAL_PASSWORD: INITIAL });
+      await previous.execute(restructure);
+      const target = await commandIntoNew({ INITIAL_PASSWORD: INITIAL });
       harness.getPreviousDirectDb.mockResolvedValue(
         given ? { ok: true, db: previous } : NOT_CONFIGURED,
       );

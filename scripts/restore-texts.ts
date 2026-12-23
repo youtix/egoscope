@@ -11,6 +11,28 @@ import type {
   SourceRefusal,
 } from '@/lib/backups';
 
+/** The code of a connection lost or refused, never its message, which can name the host (TRV-64). */
+export function codeOf(error: unknown): string {
+  const failure = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  return failure instanceof Error && 'code' in failure ? String(failure.code) : 'unexpected';
+}
+
+// Postgres's codes of a table and of a column that a database does not have.
+const MISSING_STRUCTURE = new Set(['42P01', '42703']);
+
+/**
+ * What the command says of a restore that `error` stopped, which its transaction undid whole.
+ * The target holds this version's structure, so a table or a column that a restore with a
+ * previous database misses is one of the withdrawal ledger there: a second run would stop at
+ * the same place (CL-TRV-06).
+ */
+export function stopText(error: unknown, hasPrevious: boolean): string {
+  const code = codeOf(error);
+  return hasPrevious && MISSING_STRUCTURE.has(code)
+    ? `✖ restore: the restore stopped (${code}): the previous database does not hold the withdrawal ledger as this version reads it. Set PREVIOUS_DATABASE_URL_UNPOOLED to the database that the installation leaves, or unset it to restore without its ledger. Nothing was restored.`
+    : `✖ restore: the restore stopped (${code}); its transaction keeps all of it or none of it: run the command again.`;
+}
+
 /** What the command says when the target has no account and cannot get one. */
 function accountText(error: Extract<RestoreRefusal, { kind: 'account' }>['error']): string {
   switch (error.kind) {

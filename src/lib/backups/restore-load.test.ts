@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import {
   accounts,
   createTestDatabase,
+  createTestDatabaseAt,
   sequenceCounters,
   taskRuns,
   teams,
@@ -110,6 +111,60 @@ describe('the load of a restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(numbers.counters).toStrictEqual(named(['import_sequence', 6]));
     expect([numbers.identities['teams'], numbers.identities['backups']]).toStrictEqual([4, 0]);
     expect(Object.keys(numbers.identities)).not.toContain('followed_players');
+  });
+
+  it.each([
+    [
+      'without a table renamed or moved to another schema, nor one whose identifier was renamed',
+      [
+        sql`alter table teams rename to clubs`,
+        sql`alter table backups rename column id to number`,
+        sql`create schema former`,
+        sql`alter table events set schema former`,
+      ],
+      { counters: named(['import_sequence', 6]), missing: ['backups', 'events', 'teams'] },
+    ],
+    [
+      'and no counter once their table is dropped',
+      [sql`drop table sequence_counters`],
+      { counters: {}, missing: [] },
+    ],
+    [
+      'and no counter once their name is renamed',
+      [sql`alter table sequence_counters rename column name to label`],
+      { counters: {}, missing: [] },
+    ],
+    [
+      'and no counter once their value is renamed',
+      [sql`alter table sequence_counters rename column last_value to reached`],
+      { counters: {}, missing: [] },
+    ],
+  ])(
+    '[TRV-53] [CL-TRV-06] reads the numbers of a database that another version restructured, %s',
+    async (_what, restructure, { counters, missing }) => {
+      const all = await db.transaction(async (tx) => issuedNumbers(tx));
+      const kept = Object.entries(all.identities).filter(([name]) => !missing.includes(name));
+      await db.insert(sequenceCounters).values({ name: 'import_sequence', lastValue: 6 });
+      await issued(db, 'imports', 3);
+      for (const change of restructure) {
+        await db.execute(change);
+      }
+
+      await expect(db.transaction(async (tx) => issuedNumbers(tx))).resolves.toStrictEqual({
+        counters,
+        identities: { ...Object.fromEntries(kept), imports: 3 },
+      });
+    },
+  );
+
+  it('[TRV-53] [CL-TRV-06] reads no number of a database that holds none of the tables', async () => {
+    const empty = await createTestDatabaseAt(0);
+    onTestFinished(empty.close);
+
+    await expect(empty.db.transaction(async (tx) => issuedNumbers(tx))).resolves.toStrictEqual({
+      counters: {},
+      identities: {},
+    });
   });
 
   it("[TRV-53] [CL-TRV-06] continues each counter and identity sequence from the largest of the values kept and the backup's", async () => {
