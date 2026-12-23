@@ -44,5 +44,49 @@ export const interfaceSettingsSentences = {
   switchToZone: 'Switch to {zone}',
   keepZone: 'Keep {zone}',
 
+  // The settings hub, /settings (IHM-37, CL-IHM-09): one sentence and one link for each
+  // section, Notifications in Lot 2 only, and Help, which the hub links to; and the account
+  // settings, /settings/account (IHM-08, IHM-09, TRV-60, TRV-63, CL-IHM-10, CL-TRV-15): the
+  // password change with its minimum length and the logout of the other devices, its
+  // outcome, the procedure for a forgotten password, the two logouts, the warning before a
+  // logout that would erase a draft not yet sent, the logouts unavailable until the device has
+  // read its drafts, and a logout the server cannot make
+  accountSummary: 'Change your password, or log out of this device or of all devices.',
+  openAccount: 'Open the account settings',
+  displaySummary: 'Choose the time zone of every date and time, and your research tool address.',
+  openDisplay: 'Open the display settings',
+  parametersSummary: 'Read and adjust each parameter of the app, with its default value.',
+  openParameters: 'Open the parameters',
+  notificationsSummary: 'Link your Telegram chat and choose the messages it receives.',
+  openNotifications: 'Open the notification settings',
+  helpSummary:
+    'Install the app, read the glossary, reopen the getting-started guide, or find the documentation and the version.',
+  openHelp: 'Open Help',
+  currentPassword: 'Current password',
+  passwordChangeHint:
+    'Use at least {k} {k|character|characters}. Saving a new password logs out every other device.',
+  passwordChanged: 'Password saved: every other device is logged out.',
+  forgottenPassword: 'Forgotten password',
+  forgottenPasswordProcedure:
+    'If you forget your password, put a new initial password in INITIAL_PASSWORD, in the deployment configuration, and redeploy the app, as the installation guide describes. Then log in with that initial password and choose a new one. There is no recovery by email.',
+  logout: 'Logout',
+  logOutHint:
+    'Logging out erases what this device keeps for you, its copies of screens and its drafts. Logging out of all devices also ends your session on every other device, which erases its data at its next contact.',
+  logOut: 'Log out',
+  logOutEverywhere: 'Log out of all devices',
+  logOutTitle: 'Log out of this device?',
+  logOutEverywhereTitle: 'Log out of all devices?',
+  unsentDraftWarning:
+    'This device holds a draft that has not reached the server yet: logging out erases it. Drafts already on the server stay retrievable from their request.',
+  eraseDraftAndLogOut: 'Erase the draft and log out',
+  uncheckedDraftsWarning:
+    'This device could not look for drafts that have not reached the server yet: logging out erases any it holds. Drafts already on the server stay retrievable from their request.',
+  eraseAnyDraftAndLogOut: 'Erase any draft and log out',
+  stayLoggedIn: 'Stay logged in',
+  readingDrafts:
+    'Unavailable for a moment: the app is looking on this device for drafts that have not reached the server yet.',
+  stillLoggedIn: 'You are still logged in',
+  logOutNotDone: 'The app cannot log you out right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
