@@ -42,8 +42,10 @@ vi.mock(import('@/lib/players'), async (importOriginal) => {
   return { ...actual, get: vi.fn(actual.get) };
 });
 
-// A second validated research type, which the coverage lists before the media storm.
+// A second validated research type, and a creation date at which the coverage, in the order of
+// the taxonomy, lists it before the media storm.
 const BEREAVEMENT = 'bereavement';
+const BEFORE_THE_MEDIA_STORM = Date.UTC(2020, 0, 1);
 // The first day of the periods asked, the last one asked, and the day a cut answer stopped at.
 const START = '2023-10-24';
 const PLANNED_END = '2026-11-02';
@@ -152,7 +154,11 @@ describe('trendScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[SEN-46] [CL-SEN-30] counts the players whose profile of the type is incomplete, a withdrawn one included, by the coverage of that type alone', async () => {
     const { db } = await trendDatabase();
-    await insertEventType(db, { id: BEREAVEMENT, name: 'Bereavement' });
+    await insertEventType(db, {
+      id: BEREAVEMENT,
+      name: 'Bereavement',
+      createdAt: new Date(BEFORE_THE_MEDIA_STORM),
+    });
     // Two answers were cut for the media storm, one of them of a player withdrawn since.
     await insertCoveredPlayer(db, 'p05', {
       planned: { media: PLANNED_END, bereavement: CUT_END },
