@@ -19,7 +19,7 @@ import {
   toIsoDate,
 } from '@/lib/time';
 
-import { competitionDayOf, nextProbeAt, refreshThreshold } from './daily-timing';
+import { competitionDayOf, isPast, nextProbeAt, refreshThreshold } from './daily-timing';
 
 import type { Database } from '@/lib/db';
 import type { NoQueryDatabase } from '@/lib/testing';
@@ -55,7 +55,9 @@ const THRESHOLD = utc(8, 3, 30);
 const REFRESHED_AT = utc(8, 12, 30);
 const VERSION = 'publication r1';
 const SOURCE = 'sportsdataverse_espn' as const;
-const WAITING = { id: 1, dueAt: AT, startedAt: AT };
+// Started on the 10th, after its due day: its competition day stays that of its due instant,
+// while the day before its start, the 9th, has no game.
+const WAITING = { id: 1, dueAt: AT, startedAt: utc(10, 14) };
 const PROBE: WakeProbe = {
   kind: 'stats-source-refresh',
   dueAt: AT,
@@ -124,6 +126,10 @@ describe('the timing of the daily update', () => {
       expect(inParis('2025-03-15', '06:30')).toBe(fifteenthOfMarch(5, 30));
     });
 
+    it('[CL-TRV-23] takes no refresh to be past where the refresh or the threshold is unknown', () => {
+      expect([isPast(REFRESHED_AT, null), isPast(null, THRESHOLD)]).toStrictEqual([false, false]);
+    });
+
     it('[CL-TRV-23] puts the next probe one interval later, strictly after the instant', () => {
       expect(nextProbeAt(AT, AT, HOUR)).toBe(AT + HOUR);
       expect(nextProbeAt(AT, toEpochMs(AT + HOUR - 1), HOUR)).toBe(AT + HOUR);
@@ -184,8 +190,8 @@ describe('the timing of the daily update', () => {
       expect(stub.attempts()).toStrictEqual([]);
     });
 
-    it('[CL-TRV-23] moves to its next call on its interval for a refresh at the threshold, an unchanged file or a failed call', async () => {
-      const { timing } = await load();
+    it('[CL-TRV-23] [CL-TRV-25] [STA-39] counts each call and moves to the next on its interval, for a refresh at the threshold, an unchanged file or a failed call', async () => {
+      const { timing, wakePlan } = await load();
       const { source, reads } = spiedSource();
       const probe = timing.publicationProbe(source);
       const atThreshold = { ...PROBE, state: { ...PROBE.state, threshold: REFRESHED_AT } };
@@ -194,23 +200,41 @@ describe('the timing of the daily update', () => {
       const read = await probe(atThreshold, toEpochMs(AT + 5 * MINUTE));
       const unchanged = await probe({ ...atThreshold, state: known }, toEpochMs(AT + HOUR));
       source.inject({ kind: 'outage', times: 1 });
-      const failed = await probe({ ...atThreshold, state: known }, AT);
+      const failed = await probe({ ...atThreshold, state: known }, toEpochMs(AT + 10 * MINUTE));
       // The shortest interval the plan may hold, a minute.
       const everyMinute = { ...known, intervalMinutes: 1 };
       const shortest = await probe({ ...atThreshold, state: everyMinute }, AT);
+      // A version that is no text is not one this module wrote: the read is unconditional.
+      const unnamed = await probe(
+        { ...atThreshold, state: { ...known, version: 3 } },
+        toEpochMs(AT + 20 * MINUTE),
+      );
 
-      expect([read, unchanged, failed, shortest]).toStrictEqual([
+      expect([read, unchanged, failed, shortest, unnamed]).toStrictEqual([
         { found: false, next: { ...atThreshold, dueAt: AT + HOUR, state: known } },
         { found: false, next: { ...atThreshold, dueAt: AT + 2 * HOUR, state: known } },
         { found: false, next: { ...atThreshold, dueAt: AT + HOUR, state: known } },
         { found: false, next: { ...atThreshold, dueAt: AT + MINUTE, state: everyMinute } },
+        { found: false, next: { ...atThreshold, dueAt: AT + HOUR, state: known } },
       ]);
       expect(reads.mock.calls.map(([, request]) => request.knownVersion)).toStrictEqual([
         null,
         VERSION,
         VERSION,
         VERSION,
+        null,
       ]);
+      // The read, "not modified" and the failed call alike, each a minute or more from the
+      // last, so that the instance writes each to the cache.
+      const calledAt = [AT + 5 * MINUTE, AT + HOUR, AT + 10 * MINUTE, AT, AT + 20 * MINUTE];
+      const probeCalls = calledAt.map((at) => ({
+        service: 'statsSource',
+        at,
+      }));
+      await expect(wakePlan.drainCounters()).resolves.toStrictEqual({
+        ok: true,
+        counters: { attempts: [], beyond: [], probeCalls },
+      });
       expect(stub.attempts()).toStrictEqual([]);
     });
 
@@ -402,6 +426,8 @@ describe('the timing of the daily update', () => {
         .set({ status: 'postponed', ...tipOff(utc(8, 4)) })
         .where(eq(games.id, moved?.id ?? 0));
       source.refresh(utc(8, 5));
+      // A read of the day before, off the grid of the check: the next probe counts from this one.
+      await store('publication r0', utc(7, 12, 30), AT - 90 * MINUTE);
 
       const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
 
@@ -444,7 +470,14 @@ describe('the timing of the daily update', () => {
     it('[CL-TRV-23] [STA-42] keeps the stored refresh on an unchanged file, and stores nothing when the call fails', async () => {
       const { source } = spiedSource();
       const check = loaded.timing.refreshReadiness(source);
-      await store(VERSION, utc(7, 12, 30), AT - 2 * HOUR);
+      // The file of a season's games, stored first: the check neither takes it for the
+      // publication nor moves its instant of read.
+      const otherFile = { resource: 'season_games', season: '2026-27' } as const;
+      const fetchedAt = new Date(utc(7, 9));
+      await db
+        .insert(statsSourceVersions)
+        .values({ statsSource: SOURCE, ...otherFile, version: 'v1', fetchedAt });
+      await store(VERSION, utc(7, 12, 30), AT - 90 * MINUTE);
       source.inject({ kind: 'outage', times: 1 });
 
       const failed = await check(db, WAITING, AT);
@@ -452,20 +485,60 @@ describe('the timing of the daily update', () => {
       const unchanged = await check(db, WAITING, AT);
 
       const state = { threshold: THRESHOLD, intervalMinutes: 60, version: VERSION };
+      // After the failed call, on the grid of the stored read; after "not modified", of this one.
       expect([failed, unchanged]).toStrictEqual([
-        { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state } },
+        { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + 30 * MINUTE, state } },
         { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state } },
       ]);
       expect(stored).toStrictEqual([
         {
           version: VERSION,
           refreshedAt: new Date(utc(7, 12, 30)),
-          fetchedAt: new Date(AT - 2 * HOUR),
+          fetchedAt: new Date(AT - 90 * MINUTE),
         },
       ]);
       await expect(publication()).resolves.toStrictEqual([
         { version: VERSION, refreshedAt: new Date(utc(7, 12, 30)), fetchedAt: new Date(AT) },
       ]);
+      await expect(
+        db
+          .select({ fetchedAt: statsSourceVersions.fetchedAt })
+          .from(statsSourceVersions)
+          .where(eq(statsSourceVersions.resource, 'season_games')),
+      ).resolves.toStrictEqual([{ fetchedAt }]);
     });
+
+    it('[CL-TRV-23] probes on the grid of the due instant while the publication was never read', async () => {
+      const { source } = spiedSource();
+      source.inject({ kind: 'outage', times: 1 });
+
+      const answer = await loaded.timing.refreshReadiness(source)(
+        db,
+        WAITING,
+        toEpochMs(AT + 10 * MINUTE),
+      );
+
+      expect(answer).toStrictEqual({
+        ready: false,
+        probe: {
+          kind: 'stats-source-refresh',
+          dueAt: AT + HOUR,
+          state: { threshold: THRESHOLD, intervalMinutes: 60 },
+        },
+      });
+      await expect(publication()).resolves.toStrictEqual([]);
+    });
+
+    it.each(['postponed', 'canceled'] as const)(
+      '[STA-32] [CL-STA-17] gives no threshold to a day whose games are all %s',
+      async (status) => {
+        await db.update(games).set({ status }).where(eq(games.gameDayOn, '2026-11-07'));
+
+        await expect(loaded.timing.dayTiming(db, day('2026-11-07'))).resolves.toStrictEqual({
+          threshold: null,
+          intervalMs: HOUR,
+        });
+      },
+    );
   });
 });

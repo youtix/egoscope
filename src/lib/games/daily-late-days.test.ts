@@ -23,9 +23,9 @@ const late = (on: string, trigger: RecentRun['trigger'] = 'scheduled'): RecentRu
   trigger,
   result: 'source_late',
 });
-const succeeded = (on: string): RecentRun => ({
+const succeeded = (on: string, trigger: RecentRun['trigger'] = 'scheduled'): RecentRun => ({
   competitionDayOn: day(on),
-  trigger: 'scheduled',
+  trigger,
   result: 'succeeded',
 });
 
@@ -52,6 +52,18 @@ describe('the late days of the daily update', () => {
     const dayless = { competitionDayOn: null, trigger: 'on_demand', result: 'failed' } as const;
     const runs = [late('2026-11-05'), late('2026-11-04'), dayless];
     expect(lateDays(day('2026-11-07'), runs, played)).toBe(3);
+  });
+
+  it('[CL-TRV-23] ends the series on a day whose manual run succeeded after its scheduled run ended source late', () => {
+    const played = new Set([day('2026-11-05')]);
+    const runs = [succeeded('2026-11-05', 'on_demand'), late('2026-11-05')];
+    expect(lateDays(day('2026-11-07'), runs, played)).toBe(1);
+  });
+
+  it('[CL-TRV-23] counts a late day whose manual run found no refresh either', () => {
+    const played = new Set([day('2026-11-05')]);
+    const runs = [late('2026-11-05', 'on_demand'), late('2026-11-05')];
+    expect(lateDays(day('2026-11-07'), runs, played)).toBe(2);
   });
 
   describe('the series in the database', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -117,13 +129,24 @@ describe('the late days of the daily update', () => {
       await expect(sourceLate()).resolves.toStrictEqual([]);
     });
 
-    it('[CL-TRV-23] [STA-37] takes a day whose games are all postponed or canceled for a day without games', async () => {
-      // The one game of the 5th postponed: late on the 4th and on the 7th.
-      await db.update(games).set({ status: 'postponed' }).where(eq(games.gameDayOn, '2026-11-05'));
+    it.each(['postponed', 'canceled'] as const)(
+      '[CL-TRV-23] [STA-37] takes a day whose games are all %s for a day without games',
+      async (status) => {
+        // The one game of the 5th is not played: late on the 4th and on the 7th.
+        await db.update(games).set({ status }).where(eq(games.gameDayOn, '2026-11-05'));
 
-      await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05'), late('2026-11-04')] });
+        await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05'), late('2026-11-04')] });
 
-      await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
+        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
+      },
+    );
+
+    it('[CL-TRV-23] opens nothing in a scheduled run whose refresh landed after a late day', async () => {
+      const landed = { found: 'refresh', hasLanded: true } as const;
+
+      await settle({ ...SERIES, ...landed, recentRuns: [late('2026-11-05')] });
+
+      await expect(sourceLate()).resolves.toStrictEqual([]);
     });
 
     it('[CL-TRV-23] [STA-37] opens the incident after the late days of its parameter, the day of the earliest run counted', async () => {

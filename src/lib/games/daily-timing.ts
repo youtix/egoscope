@@ -259,7 +259,8 @@ export async function readPublication(
  * The check of a database pass while the update waits (CL-TRV-23): ready at once after a
  * competition day without games, or once the stored publication holds a refresh past the
  * day's threshold; otherwise it reads the publication again when the last read is a probe
- * interval old, and gives the probe of the next tick, on the grid of that read.
+ * interval old, and gives the probe of the next tick, on the grid of that read, or of the
+ * run's due instant before any read, as the status line counts it.
  */
 export function refreshReadiness(
   source: StatsSource,
@@ -278,7 +279,7 @@ export function refreshReadiness(
     if (isPast(seen.refreshedAt, threshold)) {
       return READY;
     }
-    const dueAt = nextProbeAt(seen.readAt ?? at, at, intervalMs);
+    const dueAt = nextProbeAt(seen.readAt ?? run.dueAt, at, intervalMs);
     return {
       ready: false,
       probe: probeOf(dueAt, { threshold, intervalMs, version: seen.version }),

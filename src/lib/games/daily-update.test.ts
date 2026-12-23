@@ -279,6 +279,61 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(sourceLate()).resolves.toStrictEqual([{ openedAt: OPENED, status: 'open' }]);
   });
 
+  it('[CL-TRV-23] stores the publication it reads at the instant of the run', async () => {
+    await world(AT, ['2026-27']);
+
+    // The run's instant, five minutes after the instant of the clock.
+    await plan({ at: toEpochMs(AT + HOUR / 12) });
+
+    await expect(
+      db
+        .select({ fetchedAt: statsSourceVersions.fetchedAt })
+        .from(statsSourceVersions)
+        .where(eq(statsSourceVersions.resource, 'publication')),
+    ).resolves.toStrictEqual([{ fetchedAt: new Date(AT + HOUR / 12) }]);
+  });
+
+  it('[CL-STA-30] takes the season of the date of the run, not of its competition day: the day after the last game of a closed season, the next one', async () => {
+    // The last game of 2025-26 moved to 12 April 2026; the run of the 13th fetches that day.
+    const at = utc(4, 13, 13);
+    await world(at, ['2025-26', '2026-27']);
+    const [game] = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(and(eq(games.season, '2025-26'), eq(games.status, 'final')))
+      .limit(1);
+    await db
+      .update(games)
+      .set({ gameDayOn: toIsoDate('2026-04-12'), consolidatedAt: null })
+      .where(eq(games.id, game?.id ?? 0));
+
+    await plan({ at, competitionDay: toIsoDate('2026-04-12') });
+
+    await expect(units()).resolves.toStrictEqual([
+      ...DAILY,
+      unit('season_box_scores', '2025-26', 3),
+      RECORDS,
+    ]);
+  });
+
+  it('[CL-STA-30] reads no finished season again while the stored spans cannot tell the season', async () => {
+    await world(SUMMER, []);
+    // Only 2024-25 is stored, with games not yet consolidated: the season of July 2026 is
+    // 2025-26 or 2026-27, and no season is taken for the finished one.
+    await insertLeagueSeason(db, '2024-25');
+    await db.update(games).set({ consolidatedAt: null }).where(eq(games.season, '2024-25'));
+
+    await plan({ at: SUMMER, competitionDay: toIsoDate('2026-06-30') });
+
+    await expect(units()).resolves.toStrictEqual([
+      unit('season_games', '2025-26', 2),
+      unit('season_games', '2026-27', 2),
+      unit('season_box_scores', '2025-26', 3),
+      unit('season_box_scores', '2026-27', 3),
+      RECORDS,
+    ]);
+  });
+
   it('[CL-STA-29] [STA-42] [IMP-34] asks for the installation read until it is finished, then for each history, a pending case first', async () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     await insertLeagueSeason(db, '2026-27');

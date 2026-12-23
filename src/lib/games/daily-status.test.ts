@@ -145,6 +145,44 @@ describe('the status of the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }
     ]);
   });
 
+  it('[CL-TRV-23] [CL-TRV-30] counts the next attempt and the latest run from when a run started, not from when it was due', async () => {
+    // A manual run asked for at 14:57 in Paris on the 8th and started at 15:03, after the start
+    // time: the next attempt is the next day's.
+    const manual = await insertRun('on_demand', AT + 3 * MINUTE, 'source_late');
+    await setRun(manual, { dueAt: new Date(AT - 3 * MINUTE) });
+    // The day's run, due at 15:00 and started at 15:02, before the manual run started.
+    const daily = await insertRun('scheduled', AT + 2 * MINUTE, 'succeeded');
+    await setRun(daily, { dueAt: new Date(AT) });
+    // The stored publication, which gives the last refresh where the run saw none.
+    await db.insert(statsSourceVersions).values({
+      statsSource: SOURCE,
+      resource: 'publication',
+      version: 'publication r1',
+      sourceRefreshedAt: new Date(utc(8, 11)),
+      fetchedAt: new Date(AT),
+    });
+
+    await expect(state(AT + HOUR)).resolves.toStrictEqual({
+      kind: 'late',
+      lastRefreshAt: utc(8, 11),
+      nextAttemptAt: utc(9, 14),
+    });
+  });
+
+  it('[CL-TRV-23] takes the cut-off day and the probe grid of a waiting run from when it was due', async () => {
+    // Due at 15:00 in Paris on the 8th, started at 09:15 there on the 9th, nothing read yet.
+    const id = await insertRun('scheduled', utc(9, 8.25));
+    await setRun(id, { dueAt: new Date(AT) });
+
+    await expect(state(utc(9, 8.5))).resolves.toStrictEqual({
+      kind: 'waiting',
+      lastRefreshAt: null,
+      probes: 0,
+      nextProbeAt: utc(9, 9),
+      cutoffAt: utc(8, 19),
+    });
+  });
+
   it('[CL-TRV-23] gives the worked instants of 15 March 2025 in Paris and in Los Angeles', async () => {
     // Due at 15:00 in Paris, 14:00 UTC, and at 15:00 in Los Angeles, 22:00 UTC.
     const paris = await insertRun('scheduled', march(15, 14));
