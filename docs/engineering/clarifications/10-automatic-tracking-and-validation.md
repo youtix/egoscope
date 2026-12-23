@@ -163,10 +163,14 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - If the surviving case is tracked, the emptied case's decisions move to it, and it shows by its latest decision. Only the decisions move: the surviving case keeps its own forecast, category and results, and the emptied case's forecast versions, category history and transmitted results are deleted.
   - The exit of a regrouping is tied to the emptied case's earliest-recorded detected or calendar-derived event, that of a merge to the kept event (below). An erasure of the event an exit is tied to — its withdrawal, its erasure by requalification or split, the deletion of the player's data, the drop of a calendar-derived event by a derivation (CL-TAX-19) — removes the exit, as if the case had never existed; for a drop after the game started, what remains is the core's journal entry and the profile's tally (CL-SEN-25). An exit recorded earlier follows the kept event when two detected events are merged.
   - A regrouping before the scheduled start leaves nothing, since no result was known.
+  - A tracked case regrouped after its game's start but before its statistics are in still counts once among the cases now out of the counts, with no gap; a case with no game leaves nothing.
+  - The forecast that such a case keeps is the one the freeze would have chosen, recomputed from the value history (SUI-09), whenever the exit is recorded.
+  - The measured game of an exit is `cases.measured_game_id`, whatever the case's status: the exit is recorded when that game's last known scheduled start is at or before the instant of the regrouping, and none is recorded while it is null.
   - A merge of two detected events records one regrouping exit by the same rules — the rows the absorbed case belonged to, the sub-row by the rule of the freeze, the gap it had — tied to the kept event, when the absorbed event was the only event of its case, the kept event belongs to another case, the absorbed case is tracked and its measured game's last known scheduled start has passed. When the kept event's case is tracked, the absorbed case's decisions move to it. Before the scheduled start, or when the absorbed event shares its case with another event, the merge records nothing.
   - Stated limit: an exit needs a detected or calendar-derived event to be tied to, so that a later withdrawal can remove it, and none is recorded in two situations: a tracked case none of whose remaining events is detected or calendar-derived — all imported or entered by hand — which the manual deletion (IMP-33) or the replacement at import (IMP-29) of its last event later removes, those Lot 1 paths running no Lot 2 step (CL-TRV-24); and a regrouping that empties such a case. In both, the profile's tally still counts the deletion or the grouping (SEN-32, SEN-33).
+  - Not in the code on `main`: AT-tracking-references (issue #189) builds it.
 - **Why:** a sort made after the result was known stays visible, as SUI-17 requires, without inventing a case, whether a correction or a merge made it. Erasing the exit with the event keeps SEN-48 and SUI-30.
-- **Owner review:** yes — a case that no longer exists keeps counting in the table, with the gap it had when it was emptied.
+- **Owner review:** yes — a case that no longer exists keeps counting in the table, with the gap it had when it was emptied; and should a case regrouped after the start but before its statistics count with no gap, keeping the forecast that the freeze would have chosen?
 
 ## CL-SUI-17 — Withdrawing an event whose case holds other events
 
@@ -229,7 +233,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - While no forecast is frozen or stored, the forecast part shows "Awaiting game", the label of the case status `awaiting_game`, only while the case has that status, and nothing in any other status.
   - Once frozen or late: the forecast with its source and values, the late mark, and the timestamped versions it was chosen from (SUI-09).
   - As built for the case sheet: `TrackingForecast` (`src/app/(app)/cases/[caseId]/tracking-block-forecast.tsx`).
-  - Not in the code on `main`: AT-player-sheet-blocks (issue #159) builds the forecast column of the player sheet.
+  - As built for the player sheet (AT-player-sheet-blocks, #850): `forecastLabel` of `src/app/(app)/players/[playerId]/tracking-block.tsx` gives each tracked case one state: the label of its `ForecastState` ("Frozen forecast", "Late forecast" or "No forecast") when `forecast !== null`, otherwise "Awaiting game" when `status === 'awaiting_game'`, and nothing in any other status; the forecast's source, values and versions are on the case sheet, which each line links to.
 - **Why:** IHM-50 and glossary §8.1 allow the word "forecast" only in the terms of file 10, never to announce a coming game; the owner loses nothing, since the profile's verdict is on the alert sheet and the profile screen, as a measure of the past.
 - **Owner review:** yes — before the game, a tracked case shows no forecast.
 
@@ -267,6 +271,22 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Game tracking judges no position of a dismissal, which is the evaluation's (against STA-27's expected game, CL-DET-15) and the validation table's.
   - As built: `dueResult` of `src/lib/tracking/result-states.ts` answers `null` when `!state.hasLiveEvent`, the case having no event that `LIVE_EVENT` of `result-content.ts` keeps (`detected_status` null or other than `dismissed`), so `transmit` of `results.ts` stores no result and emits no `tracked_result_ready` fact for it.
 - **Why:** a result message about a case whose events the owner dismissed would report an event that no longer counts, and where the dismissal falls is already judged by the rules that place the case.
+- **Owner review:** no
+
+## CL-SUI-25 — What a tracked result holds, as built
+
+- **Affects:** SUI-11 to SUI-19, TEL-13; CL-SUI-22, CL-SUI-23
+- **Problem:** SUI-19 lists what a tracked result transmits and CL-SUI-22 orders the run that writes it, but leave open when a category entry is written, which reason an excluded case gives, what the baseline block holds before a baseline is ready, which events and sheets count, and what waits.
+- **Ruling:** as built by AT-tracking-results (#828) in `src/lib/tracking/`, by `runAfterStatsUpdate` of `results.ts` with `result-states.ts`, `result-content.ts` and `result-sheets.ts` beside it:
+  1. A category entry is written at every change of the category, the first one and a change to none included; while the case is measured, also at a change of its gap or of its gap's status (`isCategoryChange` of `result-states.ts`: `state.tracked.category !== category`, or `category !== null` and `lastGap` or `lastGapStatus` differs from the case's). Each entry is dated at the case's `computed_at` (`recordCategory`: `changedAt: due.row.computedAt`). The latest entry is the latest by instant (`caseStates`: `desc(changedAt)`, `limit(1)`).
+  2. The reason of an excluded case is the list of its triggered criteria, each once, in the stored order `playing_time_too_low`, `injury_return`, `unusual_stakes`, `opponent_strength`, `co_occurring`, `manual`; that of any other case is its `status_reason` (`statusReasonOf` of `result-content.ts`: `row.status !== 'excluded'`).
+  3. The baseline block is null without a baseline status (`baselineOf`: `row.baselineStatus === null`); otherwise it holds the case's mean, deviation and status as stored. While the baseline builds, the mean is null until it retains one game and the deviation until it retains two (`shortMoments` of `src/lib/stats-engine/baseline/season-baseline.ts`).
+  4. `playerEventIds` lists the case's events that are not dismissed (`LIVE_EVENT`: `detected_status` null or other than `dismissed`), earliest recorded first, ties by identifier (`liveEventIds`: `created_at`, then `id`); a calendar-derived event, which has no detection status, counts.
+  5. The sheets closed are the open ones of every event of the case, a dismissed one included, each once, in the order of their numbers, through `close` of `@/lib/alerts` (CL-SUI-22), which keeps open a sheet of which a case still awaits its game (`closeSheetsOfCase` of `result-sheets.ts`, called once the case's status is no longer `awaiting_game`: `hasSheetsToClose`).
+  6. The indicative comparison reads every stored season's regular-season baseline at the run's instant (`indicativeGapOf`: `seasonSpans`, then `baselineInputs` with `regularSeasonAt: at`), and the engine keeps the most recent final one that precedes the measured game (`mostRecentFinalBaseline` of `src/lib/stats-engine/baseline/indicative-comparison.ts`).
+  7. `noBacktestYet` is false for a calendar-derived type, otherwise it is the player's not being profiled (`!source.isCalendarType && !(await isProfiled(tx, row.playerId))`).
+  8. A case whose measured game is known waits while `forecast_state` is null (`isWaitingForForecast`): nothing is written for it, its category included. A result and a closure wait while no default-view profile of the player and the type is stored (`resultContent` answers null and `closeSheets` closes nothing when `getProfile` gives null), while the category is recorded.
+- **Why:** each point is a choice that the specs leave to the code; written here, the message (TEL-13), the case sheet and the validation table read a result the same way.
 - **Owner review:** no
 
 ## Passed to the glossary
