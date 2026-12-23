@@ -13,34 +13,21 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { rejectType, reopenType } from './sheet-block-actions';
 
-import type { Database, DatabaseError, Transaction } from '@/lib/db';
-import type { Result } from '@/lib/result';
+import type { Database } from '@/lib/db';
 
-const { requireSession, refresh, noDatabase } = vi.hoisted(() => ({
+const { requireSession, refresh, requestRun } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
-  // Whether the next transaction finds no database configured.
-  noDatabase: { next: false },
+  requestRun: vi.fn(),
 }));
-// The transaction of a decision runs on the served database; one test finds none.
-vi.mock(import('@/lib/db'), async (importOriginal) => {
-  const original = await importOriginal();
-  return {
-    ...original,
-    async transaction<T, E>(
-      work: (tx: Transaction) => Promise<Result<T, E>>,
-    ): Promise<Result<T, DatabaseError | E>> {
-      if (!noDatabase.next) {
-        return original.transaction(work);
-      }
-      noDatabase.next = false;
-      return { ok: false, error: { kind: 'database-not-configured' } };
-    },
-  };
-});
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   ...(await importOriginal()),
   requireSession,
+}));
+// Neither decision records work for a scheduled task, so neither asks for a run.
+vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requestRun,
 }));
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -179,6 +166,14 @@ const SHOWN_PROPOSAL = [
   ['Inclusion criteria', 'Three outlets or more write about the player within two days.'],
   ['Exclusion criteria', 'The routine coverage of a game.'],
   ['Dating rule', 'The day of the first article.'],
+  ['Known in advance', 'No'],
+  ['Coverage threshold, outlets', 'None'],
+  ['Coverage threshold, days', 'None'],
+  ['Example', 'A player leads every sports page for two days.'],
+  ['Documentation difficulty', 'Medium'],
+  ['Caution notes', 'None'],
+  ['Intimate subject', 'No'],
+  ['Criterion switched off', 'None'],
 ];
 
 describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -186,10 +181,11 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
     requireSession.mockReset();
     requireSession.mockResolvedValue(SESSION);
     refresh.mockReset();
+    requestRun.mockReset();
   });
 
   describe('rejectType', () => {
-    it('[TAX-10] [TAX-13] [CL-TAX-11] [CL-TAX-16] rejects a proposal with its reason and its trimmed comment, erases its sources, then refreshes the page', async () => {
+    it('[TAX-10] [TAX-13] [CL-TAX-11] [CL-TAX-16] rejects a proposal with its reason and its trimmed comment, erases its sources, then refreshes the page and asks for no run', async () => {
       const db = await servedDatabase();
       const type = await proposal(db);
 
@@ -201,6 +197,7 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       expect(state).toStrictEqual({ status: 'succeeded', message: 'Proposal rejected' });
       expect(requireSession).toHaveBeenCalledExactlyOnceWith('/types/sideline-dispute');
       expect(refresh).toHaveBeenCalledOnce();
+      expect(requestRun).toHaveBeenCalledTimes(0);
       await expect(traces(db)).resolves.toStrictEqual({
         type: [
           {
@@ -288,6 +285,27 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       },
     );
 
+    it('[CL-TAX-11] says each thing to put right in a comment, in one message for the form and one by one for its field', async () => {
+      const db = await servedDatabase();
+      const type = await proposal(db);
+      const comment = `"${'x'.repeat(MAX_LENGTH)}"`;
+      const messages = [
+        'The comment has 202 characters, more than the maximum of 200: shorten it.',
+        'The comment contains a quotation mark ("): remove it.',
+      ];
+
+      await expect(
+        rejectType(
+          { typeId: TYPE_ID, expectedVersion: type.rowVersion },
+          rejectionForm('not_clean', comment),
+        ),
+      ).resolves.toStrictEqual({
+        status: 'failed',
+        message: messages.join(' '),
+        fieldErrors: { comment: messages },
+      });
+    });
+
     it('[CL-IHM-18] refuses a stale version, even with a comment it would refuse, and shows the proposal as it now stands, unchanged', async () => {
       const db = await servedDatabase();
       const type = await proposal(db);
@@ -338,19 +356,6 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       });
     });
 
-    it('[CL-IHM-19] refuses a target that no page of the sheet sends as a type that no longer exists, without asking for the session', async () => {
-      await servedDatabase();
-
-      await expect(
-        rejectType({ typeId: TYPE_ID, expectedVersion: 1.5 }, rejectionForm('not_clean')),
-      ).resolves.toStrictEqual({
-        status: 'failed',
-        message: 'This item no longer exists',
-        fieldErrors: {},
-      });
-      expect(requireSession).not.toHaveBeenCalled();
-    });
-
     it('[TRV-58] sends a device without a session to the login page, which comes back to the sheet, and changes nothing', async () => {
       const db = await servedDatabase();
       const type = await proposal(db);
@@ -364,6 +369,26 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
         rejectType({ typeId: TYPE_ID, expectedVersion: type.rowVersion }, rejectionForm('other')),
       ).rejects.toStrictEqual(new Redirected(LOGIN));
       await expect(traces(db)).resolves.toStrictEqual(before);
+    });
+
+    it('[TRV-58] judges the session before the form: a rejection without a reason goes to the login page too, or cannot be saved when the session cannot be read', async () => {
+      requireSession.mockResolvedValue({
+        ok: false,
+        error: { kind: 'log-in', redirect: LOGIN, ended: null },
+      });
+
+      await expect(
+        rejectType({ typeId: TYPE_ID, expectedVersion: 1 }, rejectionForm()),
+      ).rejects.toStrictEqual(new Redirected(LOGIN));
+
+      requireSession.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+      await expect(
+        rejectType({ typeId: TYPE_ID, expectedVersion: 1 }, rejectionForm()),
+      ).resolves.toStrictEqual({
+        status: 'failed',
+        message: 'The decision could not be saved right now: try again in a few minutes.',
+        fieldErrors: {},
+      });
     });
 
     it('says that the decision could not be saved when the session cannot be read, and changes nothing', async () => {
@@ -382,26 +407,29 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       await expect(traces(db)).resolves.toStrictEqual(before);
     });
 
-    it('says that the decision could not be saved when no database is configured, and changes nothing', async () => {
-      const db = await servedDatabase();
-      const type = await proposal(db);
-      const before = await traces(db);
-      noDatabase.next = true;
+    it('says that the decision could not be saved when no database is configured', async () => {
+      // A preview with the fakes switch, the one valid Vercel configuration without a
+      // database URL, on a server that has opened no database: `transaction()` itself finds none.
+      vi.resetModules();
+      vi.stubGlobal(OPENED_DATABASES, undefined);
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      vi.stubEnv('EGOSCOPE_FAKES', 'all');
+      const server = await import('./sheet-block-actions');
 
       await expect(
-        rejectType({ typeId: TYPE_ID, expectedVersion: type.rowVersion }, rejectionForm('other')),
+        server.rejectType({ typeId: TYPE_ID, expectedVersion: 1 }, rejectionForm('other')),
       ).resolves.toStrictEqual({
         status: 'failed',
         message: 'The decision could not be saved right now: try again in a few minutes.',
         fieldErrors: {},
       });
+      expect(requireSession).toHaveBeenCalledExactlyOnceWith('/types/sideline-dispute');
       expect(refresh).not.toHaveBeenCalled();
-      await expect(traces(db)).resolves.toStrictEqual(before);
     });
   });
 
   describe('reopenType', () => {
-    it('[TAX-10] [TAX-14] reopens a rejected type as a proposal without its reason and comment, then refreshes the page', async () => {
+    it('[TAX-10] [TAX-14] reopens a rejected type as a proposal without its reason and comment, then refreshes the page and asks for no run', async () => {
       const db = await servedDatabase();
       const type = await rejected(db);
 
@@ -410,6 +438,7 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       expect(state).toStrictEqual({ status: 'succeeded', message: 'Type reopened as a proposal' });
       expect(requireSession).toHaveBeenCalledExactlyOnceWith('/types/sideline-dispute');
       expect(refresh).toHaveBeenCalledOnce();
+      expect(requestRun).toHaveBeenCalledTimes(0);
       await expect(traces(db)).resolves.toStrictEqual({
         type: [{ status: 'proposed', version: type.rowVersion + 1, reason: null, comment: null }],
         transitions: [{ from: 'rejected', to: 'proposed' }],

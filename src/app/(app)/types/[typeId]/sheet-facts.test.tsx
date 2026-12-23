@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
@@ -70,6 +70,15 @@ function facts(): readonly Fact[] {
 /** The value of the fact labeled `term`. */
 function factOf(term: string): string | null {
   return facts().find(([label]) => label === term)?.[1] ?? null;
+}
+
+/** What React writes to the console during the test, such as two items of a list under one key. */
+function reactErrorsOfTest() {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  onTestFinished(() => {
+    consoleError.mockRestore();
+  });
+  return consoleError;
 }
 
 describe('SheetFacts', () => {
@@ -147,6 +156,36 @@ describe('SheetFacts', () => {
     expect(factOf('Status changes')).toBe('None');
   });
 
+  it('[TAX-10] shows two changes of status recorded at the same instant, each on its line', () => {
+    const reactErrors = reactErrorsOfTest();
+    render(
+      <SheetFacts
+        type={{
+          ...TYPE,
+          transitions: [
+            { at: VALIDATED_AT, from: 'proposed', to: 'rejected' },
+            { at: VALIDATED_AT, from: 'rejected', to: 'proposed' },
+          ],
+        }}
+        zone={ZONE}
+      />,
+    );
+
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toStrictEqual([
+      'Proposed to Rejected, Wed 25 Nov 2026, 10:30',
+      'Rejected to Proposed, Wed 25 Nov 2026, 10:30',
+    ]);
+    expect(reactErrors).not.toHaveBeenCalled();
+  });
+
+  it('[TAX-01] [CL-TAX-20] marks a dating rule known in advance alone, when no calendar gives its dates', () => {
+    render(
+      <SheetFacts type={{ ...TYPE, sheet: { ...TYPE.sheet, knownInAdvance: true } }} zone={ZONE} />,
+    );
+
+    expect(factOf('Dating rule')).toBe('The day of the game of the argument.Known in advance');
+  });
+
   it('[TAX-01] [CL-TAX-20] marks the dating rule known in advance and derived from the calendar, and writes the other elements given', () => {
     render(
       <SheetFacts
@@ -222,7 +261,7 @@ describe('SheetFacts', () => {
     );
 
     expect(facts().slice(-2)).toStrictEqual([
-      ['Reason for the rejection', 'Duplicate of an existing type'],
+      ['Reason', 'Duplicate of an existing type'],
       ['Comment', 'Same as the media storm.'],
     ]);
 
@@ -234,7 +273,7 @@ describe('SheetFacts', () => {
     );
 
     expect(facts().slice(-2)).toStrictEqual([
-      ['Reason for the rejection', 'Not clean'],
+      ['Reason', 'Not clean'],
       ['Comment', 'None'],
     ]);
   });
@@ -253,10 +292,7 @@ describe('SheetFacts', () => {
     );
 
     expect(factOf('Status')).toBe('WithdrawnArchived');
-    expect(facts().at(-1)).toStrictEqual([
-      'Reason for the withdrawal',
-      'Covered by the media storm.',
-    ]);
+    expect(facts().at(-1)).toStrictEqual(['Reason', 'Covered by the media storm.']);
   });
 
   it('[CL-TAX-11] shows None for a withdrawal whose typed reason is missing', () => {
@@ -267,7 +303,7 @@ describe('SheetFacts', () => {
       />,
     );
 
-    expect(facts().at(-1)).toStrictEqual(['Reason for the withdrawal', 'None']);
+    expect(facts().at(-1)).toStrictEqual(['Reason', 'None']);
   });
 
   it('[CL-TAX-11] writes the withdrawal of a merge as "Merged into" its type, with a link to its sheet', () => {
@@ -330,7 +366,7 @@ describe('SheetFacts', () => {
       />,
     );
 
-    expect(facts().at(-1)).toStrictEqual(['Reason for the withdrawal', 'None']);
+    expect(facts().at(-1)).toStrictEqual(['Reason', 'None']);
   });
 });
 
@@ -383,5 +419,22 @@ describe('IllustrationSources', () => {
       'https://news.example.org/sideline',
     );
     await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
+  });
+
+  it('[TAX-03] shows two sources of one address, which an exploration may cite twice, each with its facts', () => {
+    const reactErrors = reactErrorsOfTest();
+    const [, source] = sources;
+    render(
+      <IllustrationSources
+        sources={source === undefined ? [] : [source, { ...source, outlet: 'Example Daily' }]}
+        zone={ZONE}
+      />,
+    );
+
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toStrictEqual([
+      'Linkhttps://news.example.org/sidelinePublishedWed 14 Oct 2026',
+      'Linkhttps://news.example.org/sidelineOutletExample DailyPublishedWed 14 Oct 2026',
+    ]);
+    expect(reactErrors).not.toHaveBeenCalled();
   });
 });

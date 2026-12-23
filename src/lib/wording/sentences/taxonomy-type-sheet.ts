@@ -17,9 +17,9 @@ export const taxonomyTypeSheetSentences = {
   statusSet: '{to}, {date}',
   hardTypeRisk:
     'The events found will mostly be those people remember, often because a big game followed, which threatens exhaustive counting.',
-  rejectionReason: 'Reason for the rejection',
+  rejectionReason: 'Reason',
   rejectionComment: 'Comment',
-  withdrawalReason: 'Reason for the withdrawal',
+  withdrawalReason: 'Reason',
   illustrationSources: 'Illustration sources',
   illustrationSourcesHint:
     'Real articles that the exploration cited for this proposal. They are erased once it is validated or rejected.',

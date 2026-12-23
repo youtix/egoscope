@@ -61,6 +61,17 @@ async function violations(element: Element): Promise<readonly unknown[]> {
   return results.violations;
 }
 
+/** What the summary of the refusal titled `title` says under its title: its message and the errors it links. */
+async function summaryOf(title: string) {
+  const summary = await screen.findByRole('alert', { name: title });
+  return {
+    text: summary.textContent.replace(title, ''),
+    links: within(summary)
+      .queryAllByRole('link')
+      .map((link) => link.textContent),
+  };
+}
+
 /** The rejection of a proposal, with sources or not, answering with `answers`. */
 function rejection(hasSources: boolean, answers: readonly DecisionState[] = []) {
   const { action, sent } = actionOf(answers);
@@ -99,13 +110,15 @@ async function reject(
 describe('RejectDecision', () => {
   it('[TAX-13] asks for a reason of the closed list, in its order, and an optional comment', async () => {
     const { container } = rejection(false);
-    const reasons = screen.getByRole('radiogroup', { name: /^Reason for the rejection/u });
+    const reasons = screen.getByRole('radiogroup', { name: 'Reason' });
 
     expect(
       within(reasons)
         .getAllByRole('radio')
         .map((radio) => [radio.getAttribute('value'), radio.getAttribute('name')]),
     ).toStrictEqual(REASONS.map(({ value }) => [value, 'reason']));
+    expect(reasons).toBeRequired();
+    expect(within(reasons).getByText('(required)')).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveAccessibleDescription(
       'Optional: a short note on why the proposal is rejected.',
     );
@@ -186,7 +199,7 @@ describe('RejectDecision', () => {
     });
   });
 
-  it('[TAX-13] [CL-IHM-19] shows a refusal of the comment beside it and keeps the owner input', async () => {
+  it('[TAX-13] [CL-TAX-11] shows a refusal of the comment beside it, once in the summary, and keeps the owner input', async () => {
     const user = userEvent.setup();
     const message = 'The comment contains a quotation mark ("): remove it.';
     const { container } = rejection(false, [
@@ -200,9 +213,28 @@ describe('RejectDecision', () => {
     await waitFor(() => {
       expect(comment).toHaveAccessibleDescription(/contains a quotation mark \("\): remove it\./u);
     });
+    await expect(summaryOf('The proposal was not rejected')).resolves.toStrictEqual({
+      text: message,
+      links: [message],
+    });
     expect(comment).toHaveValue('It says "never".');
     expect(screen.getByRole('radio', { name: 'Other' })).toBeChecked();
     await expect(violations(container)).resolves.toStrictEqual([]);
+  });
+
+  it('[CL-TAX-11] shows every message of a refused field as one error', async () => {
+    const user = userEvent.setup();
+    const messages = ['The comment is too long.', 'The comment has a quotation mark.'];
+    rejection(false, [
+      { status: 'failed', message: messages.join(' '), fieldErrors: { comment: messages } },
+    ]);
+
+    await reject(user, 'Other', false);
+
+    await expect(summaryOf('The proposal was not rejected')).resolves.toStrictEqual({
+      text: 'The comment is too long. The comment has a quotation mark.',
+      links: ['The comment is too long. The comment has a quotation mark.'],
+    });
   });
 
   it('[TAX-10] shows a refusal that no field explains in the summary', async () => {
@@ -213,8 +245,10 @@ describe('RejectDecision', () => {
 
     await reject(user, 'Other', false);
 
-    expect(await screen.findByText(message)).toBeVisible();
-    expect(screen.getByText('The proposal was not rejected')).toBeVisible();
+    await expect(summaryOf('The proposal was not rejected')).resolves.toStrictEqual({
+      text: message,
+      links: [],
+    });
   });
 
   it('[CL-IHM-18] shows the type as it now stands, then sends its version, or the page version when the page shows a later one', async () => {
@@ -238,6 +272,24 @@ describe('RejectDecision', () => {
 
     await waitFor(() => {
       expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([VERSION, 5, 7]);
+    });
+  });
+
+  it('[CL-IHM-18] keeps sending the version of the notice after a later refusal of another kind', async () => {
+    const user = userEvent.setup();
+    const { sent } = rejection(false, [
+      CHANGED,
+      { status: 'failed', message: 'Try again later.', fieldErrors: {} },
+    ]);
+
+    await reject(user, 'Other', false);
+    expect(await screen.findByText('Changed elsewhere')).toBeVisible();
+    await reject(user, 'Other', false);
+    expect(await screen.findByText('Try again later.')).toBeVisible();
+    await reject(user, 'Other', false);
+
+    await waitFor(() => {
+      expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([VERSION, 5, 5]);
     });
   });
 
@@ -278,6 +330,23 @@ describe('ReopenDecision', () => {
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
+  it('[TAX-10] says why the type was not reopened, and shows it as it now stands when it changed elsewhere', async () => {
+    const user = userEvent.setup();
+    const message = 'This item no longer exists';
+    const { action } = actionOf([{ status: 'failed', message, fieldErrors: {} }, CHANGED]);
+    render(<ReopenDecision typeId={TYPE_ID} version={VERSION} action={action} />);
+
+    await user.click(screen.getByRole('button', { name: 'Reopen this type' }));
+    await expect(summaryOf('The type was not reopened')).resolves.toStrictEqual({
+      text: message,
+      links: [],
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Reopen this type' }));
+    expect(await screen.findByText('Changed elsewhere')).toBeVisible();
+    expect(screen.queryByText('The type was not reopened')).not.toBeInTheDocument();
+  });
+
   it('[IHM-58] offline, reopening is unavailable and says why', () => {
     const { action } = actionOf([]);
     render(<ReopenDecision typeId={TYPE_ID} version={VERSION} action={action} />);
@@ -290,13 +359,13 @@ describe('ReopenDecision', () => {
 });
 
 describe('WithdrawDecision', () => {
-  it('[TAX-31] [SEN-19] asks for the reason, required, saying what the withdrawal keeps, and sends it with the version that the page showed', async () => {
+  it('[TAX-31] [SEN-19] asks for the reason, saying what the withdrawal keeps, and sends it with the version that the page showed', async () => {
     const user = userEvent.setup();
     const { action, sent } = actionOf([{ status: 'succeeded', message: 'Type withdrawn' }]);
     const { container } = render(
       <WithdrawDecision typeId={TYPE_ID} version={VERSION} action={action} />,
     );
-    const reason = screen.getByRole('textbox', { name: /^Reason for the withdrawal/u });
+    const reason = screen.getByRole('textbox', { name: 'Reason' });
 
     expect(reason).toHaveAccessibleDescription(
       'Its events and cases are kept, and its profiles and trend stay readable, marked archived.',
@@ -314,7 +383,7 @@ describe('WithdrawDecision', () => {
     ]);
   });
 
-  it('[CL-TAX-11] shows a missing reason beside its field', async () => {
+  it('[CL-TAX-11] marks the reason as required, and shows a missing one beside its field', async () => {
     const user = userEvent.setup();
     const message = 'Type the reason for the withdrawal.';
     const { action } = actionOf([
@@ -323,14 +392,52 @@ describe('WithdrawDecision', () => {
     const { container } = render(
       <WithdrawDecision typeId={TYPE_ID} version={VERSION} action={action} />,
     );
-    const reason = screen.getByRole('textbox', { name: /^Reason for the withdrawal/u });
+    const reason = screen.getByRole('textbox', { name: 'Reason' });
+
+    expect(reason).toBeRequired();
+    expect(screen.getByText('(required)')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Withdraw this type' }));
 
     await waitFor(() => {
       expect(reason).toHaveAccessibleDescription(/Type the reason for the withdrawal\./u);
     });
-    expect(screen.getByText('The type was not withdrawn')).toBeVisible();
+    await expect(summaryOf('The type was not withdrawn')).resolves.toStrictEqual({
+      text: message,
+      links: [message],
+    });
     await expect(violations(container)).resolves.toStrictEqual([]);
+  });
+
+  it('[TAX-10] [CL-IHM-18] says why the type was not withdrawn, then shows it as it now stands when it changed elsewhere, the typed reason kept', async () => {
+    const user = userEvent.setup();
+    const message = 'This item no longer exists';
+    const { action } = actionOf([{ status: 'failed', message, fieldErrors: {} }, CHANGED]);
+    render(<WithdrawDecision typeId={TYPE_ID} version={VERSION} action={action} />);
+    const reason = screen.getByRole('textbox', { name: 'Reason' });
+
+    await user.type(reason, 'Covered by the media storm.');
+    await user.click(screen.getByRole('button', { name: 'Withdraw this type' }));
+    await expect(summaryOf('The type was not withdrawn')).resolves.toStrictEqual({
+      text: message,
+      links: [],
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Withdraw this type' }));
+    expect(await screen.findByText('Changed elsewhere')).toBeVisible();
+    expect(reason).toHaveValue('Covered by the media storm.');
+  });
+
+  it('[IHM-58] offline, the withdrawal is unavailable and says why', () => {
+    const { action } = actionOf([]);
+    render(<WithdrawDecision typeId={TYPE_ID} version={VERSION} action={action} />);
+    connection(false);
+
+    expect(screen.getByRole('button', { name: 'Withdraw this type' })).toBeDisabled();
+    expect(screen.getByText(OFFLINE_REASON)).toBeVisible();
+
+    connection(true);
+
+    expect(screen.getByRole('button', { name: 'Withdraw this type' })).toBeEnabled();
   });
 });

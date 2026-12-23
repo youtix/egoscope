@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { notFound } from 'next/navigation';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, typeIllustrationSources } from '@/lib/db';
 import {
@@ -9,18 +10,43 @@ import {
   insertCalendarType,
   insertEventType,
   MEDIA_STORM,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { SheetBlock, sheetZoneStatement } from './sheet-block';
 
+import type { DecisionState, DecisionTarget } from './decision-run';
 import type { Database, DatabaseResult } from '@/lib/db';
 
-const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
+/** The fields that a form sent, by name. */
+type Sent = Readonly<Record<string, FormDataEntryValue>>;
+
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<() => Promise<DatabaseResult>>(),
+  // Which decision was sent, with what the block and its form gave it.
+  sent: [] as (readonly [decision: string, target: DecisionTarget, fields: Sent])[],
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
 }));
+/** An action that keeps what `decision` was sent with, and answers nothing yet. */
+const actionOf = vi.hoisted(
+  () =>
+    (decision: string) =>
+    async (target: DecisionTarget, formData: FormData): Promise<DecisionState> => {
+      harness.sent.push([decision, target, Object.fromEntries(formData)]);
+      await Promise.resolve();
+      return { status: 'idle' };
+    },
+);
+// The Server Actions, whose own tests are beside them: these see which one a decision calls.
+vi.mock(import('./sheet-block-actions'), () => ({
+  rejectType: actionOf('reject'),
+  reopenType: actionOf('reopen'),
+}));
+vi.mock(import('./withdrawal-actions'), () => ({ withdrawTypeAction: actionOf('withdraw') }));
 // What `notFound()` throws, so that a test sees the block give up on an address.
 const NOT_FOUND = new Error('not found');
 vi.mock(import('next/navigation'), async (importOriginal) => ({
@@ -34,6 +60,10 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const PROPOSAL = 'sideline-dispute';
+// The version of the type that the block reads, which its decision sends (CL-IHM-18).
+const VERSION = 4;
+// The buttons of the facts of every sheet: the terms that open their definitions (IHM-15).
+const TERMS = ['Type sheet', 'Dating rule'];
 
 /** A database of the test's own, which `getDb()` gives the block, read at a fixed instant. */
 async function served(): Promise<Database> {
@@ -51,6 +81,7 @@ async function proposal(db: Database, hasSource: boolean) {
     name: 'Sideline dispute',
     status: 'proposed',
     origin: 'exploration',
+    rowVersion: VERSION,
   });
   if (hasSource) {
     await db.insert(typeIllustrationSources).values({
@@ -76,11 +107,52 @@ function decisionLinks(): readonly (readonly [string | null, string | null])[] {
     .filter(([, href]) => href?.startsWith('/') === true);
 }
 
+/** The text of every button of the block, in order: the terms of its facts, then its decisions. */
+function buttons(): readonly (string | null)[] {
+  return screen.getAllByRole('button').map((button) => button.textContent);
+}
+
+/** Asks for the rejection of the proposal shown and agrees to its first question. */
+async function agreeToReject(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByRole('button', { name: 'Reject this proposal' }));
+  const question = await screen.findByRole('alertdialog', { name: 'Reject this proposal?' });
+  await user.click(within(question).getByRole('button', { name: 'Reject the proposal' }));
+}
+
 describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  beforeEach(() => {
+    harness.sent.length = 0;
+  });
+
   it('[CL-IHM-04] states the zone of its times, the owner zone', async () => {
     await served();
 
     await expect(sheetZoneStatement()).resolves.toBe('Times in Paris time');
+  });
+
+  it('[CL-IHM-04] writes the times of the sheet and of its sources in the zone that the owner chose', async () => {
+    const db = await served();
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    await insertEventType(db, {
+      id: PROPOSAL,
+      name: 'Sideline dispute',
+      status: 'proposed',
+      createdAt: new Date(AT),
+    });
+    await db.insert(typeIllustrationSources).values({
+      eventTypeId: PROPOSAL,
+      position: 1,
+      url: 'https://news.example.org/sideline',
+      publicationDateOn: '2026-10-15',
+      publicationAt: new Date(Date.UTC(2026, 9, 15, 18, 30)),
+      publicationOffsetMinutes: 120,
+    });
+
+    await shown(PROPOSAL);
+
+    await expect(sheetZoneStatement()).resolves.toBe('Times in New York time');
+    expect(screen.getByText('Wed 25 Nov 2026, 04:30')).toBeVisible();
+    expect(screen.getByText('Thu 15 Oct 2026, 14:30')).toBeVisible();
   });
 
   it('[IHM-15] [TAX-03] [CL-TAX-16] shows a proposal: its sheet under the term that opens its definition, and its sources', async () => {
@@ -100,59 +172,135 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
   });
 
-  it('[TAX-10] [TAX-13] offers a proposal its rejection and the links to validate and edit it, never its withdrawal', async () => {
+  it('[TAX-10] [TAX-13] offers a proposal its rejection and the links to validate and edit it, and no other decision', async () => {
     const db = await served();
     await proposal(db, true);
 
     await shown(PROPOSAL);
 
+    expect(buttons()).toStrictEqual([...TERMS, 'Reject this proposal']);
     expect(screen.getByRole('button', { name: 'Reject this proposal' })).toBeEnabled();
     expect(decisionLinks()).toStrictEqual([
       ['Validate this type', `/types/${PROPOSAL}/validate`],
       ['Edit the type sheet', `/types/${PROPOSAL}/edit`],
     ]);
-    expect(screen.queryByRole('button', { name: 'Withdraw this type' })).not.toBeInTheDocument();
   });
 
-  it('[TAX-03] shows no sources card for a proposal without sources', async () => {
+  it('[TAX-13] offers the reasons of the closed list of a rejection, in its order', async () => {
+    const db = await served();
+    await proposal(db, false);
+
+    await shown(PROPOSAL);
+
+    const reasons = within(screen.getByRole('radiogroup', { name: 'Reason' }));
+    const labeled = [
+      ['Not clean', 'not_clean'],
+      ['Not datable', 'not_datable'],
+      ['Duplicate of an existing type', 'duplicate_of_existing_type'],
+      ['Out of scope', 'out_of_scope'],
+      ['Other', 'other'],
+    ] as const;
+    expect(reasons.getAllByRole('radio').map((radio) => radio.getAttribute('value'))).toStrictEqual(
+      labeled.map(([, value]) => value),
+    );
+    expect(
+      labeled.map(([name]) => reasons.getByRole('radio', { name }).getAttribute('value')),
+    ).toStrictEqual(labeled.map(([, value]) => value));
+  });
+
+  it('[TAX-03] [CL-TAX-16] shows no sources card for a proposal without sources, and rejects it after one question, at the version read', async () => {
+    const user = userEvent.setup();
     const db = await served();
     await proposal(db, false);
 
     await shown(PROPOSAL);
 
     expect(screen.queryByRole('heading', { name: 'Illustration sources' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reject this proposal' })).toBeEnabled();
+
+    await user.click(screen.getByRole('radio', { name: 'Out of scope' }));
+    await agreeToReject(user);
+
+    await waitFor(() => {
+      expect(harness.sent).toStrictEqual([
+        [
+          'reject',
+          { typeId: PROPOSAL, expectedVersion: VERSION },
+          { reason: 'out_of_scope', comment: '' },
+        ],
+      ]);
+    });
+    expect(
+      screen.queryByRole('alertdialog', { name: 'Erase its illustration sources?' }),
+    ).not.toBeInTheDocument();
   });
 
-  it('[TAX-14] offers a rejected type its reopening alone', async () => {
+  it('[CL-TAX-16] asks a second question before it rejects a proposal with a source', async () => {
+    const user = userEvent.setup();
+    const db = await served();
+    await proposal(db, true);
+    await shown(PROPOSAL);
+
+    await agreeToReject(user);
+
+    expect(
+      await screen.findByRole('alertdialog', { name: 'Erase its illustration sources?' }),
+    ).toBeVisible();
+    expect(harness.sent).toStrictEqual([]);
+  });
+
+  it('[TAX-14] [CL-IHM-18] offers a rejected type its reopening alone, at the version read', async () => {
+    const user = userEvent.setup();
     const db = await served();
     await insertEventType(db, {
       id: PROPOSAL,
       name: 'Sideline dispute',
       status: 'rejected',
       rejectionReason: 'out_of_scope',
+      rowVersion: VERSION,
     });
 
     await shown(PROPOSAL);
 
-    expect(screen.getByRole('button', { name: 'Reopen this type' })).toBeEnabled();
+    expect(buttons()).toStrictEqual([...TERMS, 'Reopen this type']);
     expect(decisionLinks()).toStrictEqual([]);
     expect(screen.getByText('Out of scope')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Reopen this type' }));
+
+    await waitFor(() => {
+      expect(harness.sent).toStrictEqual([
+        ['reopen', { typeId: PROPOSAL, expectedVersion: VERSION }, {}],
+      ]);
+    });
   });
 
-  it('[TAX-10] [TAX-31] offers a validated type its withdrawal and the links to edit, review its events, its trend and split it', async () => {
+  it('[TAX-10] [TAX-31] [CL-IHM-18] offers a validated type its withdrawal alone, at the version read, and the links to edit, review its events, its trend and split it', async () => {
+    const user = userEvent.setup();
     const db = await served();
-    await insertEventType(db);
+    await insertEventType(db, { rowVersion: VERSION });
 
     await shown(MEDIA_STORM);
 
-    expect(screen.getByRole('button', { name: 'Withdraw this type' })).toBeEnabled();
+    expect(buttons()).toStrictEqual([...TERMS, 'Withdraw this type']);
     expect(decisionLinks()).toStrictEqual([
       ['Edit the type sheet', `/types/${MEDIA_STORM}/edit`],
       ['Review the events of this type', `/types/${MEDIA_STORM}/review-events`],
       ['Open the general trend', `/types/${MEDIA_STORM}/trend`],
       ['Split this type', `/types/${MEDIA_STORM}/split`],
     ]);
+
+    await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Covered by another type.');
+    await user.click(screen.getByRole('button', { name: 'Withdraw this type' }));
+
+    await waitFor(() => {
+      expect(harness.sent).toStrictEqual([
+        [
+          'withdraw',
+          { typeId: MEDIA_STORM, expectedVersion: VERSION },
+          { reason: 'Covered by another type.' },
+        ],
+      ]);
+    });
   });
 
   it('[CL-TAX-20] never offers to split a calendar-derived type, and marks its dating rule', async () => {
@@ -183,7 +331,7 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByText('Archived')).toBeVisible();
     expect(screen.getByText('Covered by another type.')).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Decisions' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /type|proposal/u })).not.toBeInTheDocument();
+    expect([buttons(), decisionLinks()]).toStrictEqual([TERMS, []]);
     await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
   });
 

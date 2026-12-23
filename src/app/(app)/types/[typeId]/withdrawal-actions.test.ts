@@ -274,6 +274,14 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           ['Inclusion criteria', 'Three outlets or more write about the player within two days.'],
           ['Exclusion criteria', 'The routine coverage of a game.'],
           ['Dating rule', 'The day of the first article.'],
+          ['Known in advance', 'No'],
+          ['Coverage threshold, outlets', 'None'],
+          ['Coverage threshold, days', 'None'],
+          ['Example', 'A player leads every sports page for two days.'],
+          ['Documentation difficulty', 'Medium'],
+          ['Caution notes', 'None'],
+          ['Intimate subject', 'No'],
+          ['Criterion switched off', 'None'],
         ],
       },
     });
@@ -288,6 +296,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       name: 'Courtside quarrel',
       status: 'proposed',
     });
+    const before = await traces(db);
 
     await expect(
       withdrawTypeAction(
@@ -301,6 +310,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       fieldErrors: {},
     });
     expect(requestRun).toHaveBeenCalledTimes(0);
+    await expect(traces(db)).resolves.toStrictEqual(before);
   });
 
   it('[CL-SEN-16] [CL-IHM-19] refuses a type that no longer exists and asks for no run', async () => {

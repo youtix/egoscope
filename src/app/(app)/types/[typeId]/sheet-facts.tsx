@@ -18,6 +18,14 @@ const HARD = 'hard';
 /** The text fields of a sheet, which read "None" while empty (TAX-01). */
 type TextField = 'definition' | 'inclusionCriteria' | 'exclusionCriteria' | 'genericExample';
 
+/** One item of a stored list and its position in it, from 1. */
+type Positioned<T> = Readonly<{ position: number; item: T }>;
+
+/** The items of a stored list with their positions, which tell two equal items apart. */
+function positioned<T>(items: readonly T[]): readonly Positioned<T>[] {
+  return items.map((item, index) => ({ position: index + 1, item }));
+}
+
 /** The fact of a text field of the sheet, "None" while it is empty. */
 function textFact(type: TypeDetail, field: TextField | 'cautionNotes'): DefinitionItem {
   return { term: sheetFieldLabel(field), details: type.sheet[field] ?? NONE };
@@ -172,8 +180,8 @@ export function SheetFacts({
           NONE
         ) : (
           <ol className="flex flex-col gap-1">
-            {type.transitions.map((transition) => (
-              <li key={transition.at}>{transitionText(transition, zone)}</li>
+            {positioned(type.transitions).map(({ position, item }) => (
+              <li key={position}>{transitionText(item, zone)}</li>
             ))}
           </ol>
         ),
@@ -242,9 +250,9 @@ export function IllustrationSources({
 }: Readonly<{ sources: readonly IllustrationSource[]; zone: string }>): ReactNode {
   return (
     <ol className="flex flex-col gap-4">
-      {sources.map((source) => (
-        <li key={source.url}>
-          <DefinitionList items={sourceItems(source, zone)} />
+      {positioned(sources).map(({ position, item }) => (
+        <li key={position}>
+          <DefinitionList items={sourceItems(item, zone)} />
         </li>
       ))}
     </ol>

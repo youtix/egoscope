@@ -8,7 +8,8 @@ import { requireSession } from '@/lib/auth';
 import { transaction } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { changedElsewhere, err, toActionState } from '@/lib/result';
-import { formatCount, label, sentence } from '@/lib/wording';
+import { sheetFieldLabel } from '@/lib/screen-parts';
+import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
 import { COMMENT_FIELD, REASON_FIELD } from './sheet-block-fields';
 
@@ -65,6 +66,8 @@ export type DecisionRun = (
 const NO_LONGER_EXISTS = { kind: 'no_longer_exists' } as const;
 const UNAVAILABLE = { kind: 'unavailable' } as const;
 const NONE = sentence('taxonomy.valueNone');
+const YES = sentence('taxonomy.valueYes');
+const NO = sentence('taxonomy.valueNo');
 const TARGET = z.strictObject({ typeId: z.string(), expectedVersion: z.int() });
 
 /** What a breach of the wording rules says, for the comment of a rejection or the reason of a withdrawal (DSN-20, DSN-21). */
@@ -128,17 +131,47 @@ function refusalMessage(refusal: DecisionRefusal): FailureMessage {
   }
 }
 
-/** The plain values of the type as it now stands, for the notice (CL-IHM-18). */
+/** The text of an element of a sheet, "None" while it is empty (TAX-01). */
+const textOf = (text: string | null): string => text ?? NONE;
+
+/** A number of the coverage threshold, "None" while the sheet has none (CL-TAX-14). */
+const countOf = (count: number | null): string => (count === null ? NONE : formatCount(count));
+
+/** A mark of a sheet, "Yes" or "No" (TAX-01). */
+const yesOrNo = (isSet: boolean): string => (isSet ? YES : NO);
+
+/**
+ * The plain values of the type as it now stands, for the notice: its status and every
+ * element of its sheet, so that the owner sees whichever changed (CL-IHM-18, TAX-01).
+ */
 function currentSheetOf(row: EventTypeRow): CurrentSheet {
   return {
     version: row.rowVersion,
     facts: [
       [sentence('taxonomy.typeStatus'), label('EventTypeStatus', row.status)],
-      [sentence('taxonomy.fieldName'), row.name],
-      [sentence('taxonomy.fieldDefinition'), row.definition ?? NONE],
-      [sentence('taxonomy.fieldInclusionCriteria'), row.inclusionCriteria ?? NONE],
-      [sentence('taxonomy.fieldExclusionCriteria'), row.exclusionCriteria ?? NONE],
-      [sentence('taxonomy.fieldDatingRule'), row.datingRule ?? NONE],
+      [sheetFieldLabel('name'), row.name],
+      [sheetFieldLabel('definition'), textOf(row.definition)],
+      [sheetFieldLabel('inclusionCriteria'), textOf(row.inclusionCriteria)],
+      [sheetFieldLabel('exclusionCriteria'), textOf(row.exclusionCriteria)],
+      [sheetFieldLabel('datingRule'), textOf(row.datingRule)],
+      [sheetFieldLabel('knownInAdvance'), yesOrNo(row.knownInAdvance)],
+      [sheetFieldLabel('coverageThresholdOutlets'), countOf(row.coverageThresholdOutlets)],
+      [sheetFieldLabel('coverageThresholdDays'), countOf(row.coverageThresholdDays)],
+      [sheetFieldLabel('genericExample'), textOf(row.genericExample)],
+      [
+        sheetFieldLabel('documentationDifficulty'),
+        row.documentationDifficulty === null
+          ? NONE
+          : valueLabel('DocumentationDifficulty', row.documentationDifficulty),
+      ],
+      [sheetFieldLabel('cautionNotes'), textOf(row.cautionNotes)],
+      [sheetFieldLabel('isIntimateSubject'), yesOrNo(row.isIntimateSubject)],
+      [
+        sheetFieldLabel('switchedOffCriterion'),
+        row.switchedOffCriterion === null
+          ? NONE
+          : valueLabel('DoubtfulCaseCriterion', row.switchedOffCriterion),
+      ],
     ],
   };
 }

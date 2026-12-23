@@ -23,7 +23,7 @@ test.describe('the withdrawal of a type from its sheet', () => {
 
     await expect(page.getByRole('heading', { level: 1, name: 'Type sheet' })).toBeVisible();
     await expect(page.getByText(type.name, { exact: true })).toBeVisible();
-    const reason = page.getByRole('textbox', { name: /^Reason for the withdrawal/u });
+    const reason = page.getByRole('textbox', { name: 'Reason', exact: true });
 
     await page.getByRole('button', { name: WITHDRAW }).click();
 
