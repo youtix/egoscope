@@ -83,7 +83,7 @@ const PROFILE_C = {
   validCaseThreshold: 8,
   confidenceStepDownReasons: ['fragile_verdict'],
   tallyReasons: { awaitingGame: {}, notMeasurable: {}, excluded: { [INJURY_RETURN]: 2 } },
-} as const;
+} satisfies Partial<typeof sensitivityProfiles.$inferInsert>;
 // Sheet A's general trend: +0.18 on 61 valid cases of 17 players, from -0.08 to +0.44, inconclusive.
 const TREND_A = {
   ...PROFILE_A,
