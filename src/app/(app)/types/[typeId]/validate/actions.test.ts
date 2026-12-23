@@ -72,6 +72,7 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 
 // 10:00 UTC on 11 November 2026, the 11th in Paris, the owner's zone by default.
 const NOW = toEpochMs(Date.UTC(2026, 10, 11, 10));
+const ONE_HOUR_MS = 3_600_000;
 const PROPOSAL = 'contract-dispute';
 const SESSION = {
   ok: true,
@@ -173,6 +174,13 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
     return player;
   }
 
+  /** A profiled player who also has a supplement to do, created at the instant `createdAt`. */
+  async function requesting(source: LeaguePlayer, createdAt: number): Promise<void> {
+    const { id: playerId } = await profiled(source);
+    const overrides = { kind: 'supplement', createdAt: new Date(createdAt) } as const;
+    await insertRequest(db, { playerId, overrides });
+  }
+
   /** The proposal of a research type, its sheet complete, with `overrides`. */
   async function proposal(overrides: Parameters<typeof insertEventType>[1] = {}) {
     return insertEventType(db, {
@@ -232,11 +240,12 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
   }
 
   describe('validateType', () => {
-    it('[CA-TAX-11] [TAX-20] [CL-BKT-25] [CL-SEN-16] validates a research type once each point is confirmed, records on version 1 one supplement proposed for each of the three profiled players, then asks for the recalculation after the commit', async () => {
+    it('[CA-TAX-11] [TAX-20] [BKT-05] [CL-BKT-25] [CL-BKT-26] [CL-SEN-16] validates a research type once each point is confirmed, records on version 1 one supplement proposed for each of the three profiled players, to create, to update or to wait for, then asks for the recalculation after the commit', async () => {
       const { validateType, proposedSupplements } = await load();
-      for (const source of ['p01', 'p02', 'p03'] as const) {
-        await profiled(source);
-      }
+      await profiled('p01');
+      // The request to do created before the validation is to update, the one at its instant to wait for.
+      await requesting('p02', NOW - ONE_HOUR_MS);
+      await requesting('p03', NOW);
       await insertPlayer(db, { source: 'p04' });
       await proposal();
 
@@ -259,6 +268,12 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
         runs: ['recalculation'],
         steps: ['committed', 'run requested'],
       });
+      const proposed = await proposedSupplements(db, { eventTypeId: PROPOSAL });
+      expect(
+        proposed
+          .map(({ offer }) => offer.action)
+          .toSorted((left, right) => left.localeCompare(right, 'en')),
+      ).toStrictEqual(['create', 'update', 'wait']);
       expect(await typeRow()).toMatchObject({ status: 'validated', currentVersionNumber: 1 });
       expect(harness.refresh).toHaveBeenCalledOnce();
       expect(harness.requireSession).toHaveBeenCalledExactlyOnceWith(
