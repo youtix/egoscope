@@ -3,6 +3,8 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { definition } from '@/lib/wording';
+
 import { ReviewRow } from './review-row';
 
 import type { ReviewState, ReviewTarget } from './actions';
@@ -110,7 +112,8 @@ describe('a row of the events to review', () => {
       link: screen.getByRole('link', { name: 'Read the event' }).getAttribute('href'),
     }).toStrictEqual({
       player: 'Ilario Venkman',
-      terms: ['Reference date', 'Sheet version'],
+      // The first sheet version opens its definition, which the page holds beside its label.
+      terms: ['Reference date', `Sheet version${definition('sheetVersion').text}`],
       facts: ['Wed 20 Nov 2024', '1'],
       link: '/events/7',
     });
