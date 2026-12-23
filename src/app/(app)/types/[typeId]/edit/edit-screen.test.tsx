@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, eventTypes, typeSheetChanges } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
@@ -17,6 +19,19 @@ import type { Database, getDb } from '@/lib/db';
 
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
 
+// The saves of the screen run for real, on the database of the test, but for the session
+// and the refresh, which need a request: a test renders the screen again in its place.
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requireSession: vi.fn().mockResolvedValue({
+    ok: true,
+    value: { id: 4, device: 'Phone', openedAt: 0, passwordStatus: 'chosen' },
+  }),
+}));
+vi.mock(import('next/cache'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  refresh: vi.fn(),
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
@@ -24,10 +39,16 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+// The key under which `@/lib/db` keeps the process database, which `transaction()` opens.
+const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 const TYPE_ID = 'bench-dispute';
 const CRITERION = 'Criterion switched off';
 const KNOWN_IN_ADVANCE = 'Known in advance';
 const SAVE_PROPOSAL = 'Save the proposal';
+const QUALIFY = 'Qualify the change';
+const SAVE_CHANGE = 'Save the change';
+const TYPED = 'A player and his coach argue in front of the bench during a game.';
+const ELSEWHERE = 'A player and an assistant coach argue on the bench.';
 
 /** The screen of `typeId`, rendered as the page renders it. */
 async function renderScreen(typeId: string = TYPE_ID): Promise<void> {
@@ -47,6 +68,41 @@ async function violations(): Promise<axe.Result[]> {
   return found;
 }
 
+/** The definition, the difficulty and both versions of the type. */
+async function stored(db: Database) {
+  const [row] = await db
+    .select({
+      definition: eventTypes.definition,
+      difficulty: eventTypes.documentationDifficulty,
+      version: eventTypes.currentVersionNumber,
+      rowVersion: eventTypes.rowVersion,
+    })
+    .from(eventTypes)
+    .where(eq(eventTypes.id, TYPE_ID));
+  return row;
+}
+
+/** Another device's save of the type at version 1, which changes two of its elements. */
+async function saveElsewhere(db: Database): Promise<void> {
+  await db
+    .update(eventTypes)
+    .set({ definition: ELSEWHERE, documentationDifficulty: 'hard', rowVersion: 2 })
+    .where(eq(eventTypes.id, TYPE_ID));
+}
+
+/** The text field named `name`. */
+const field = (name: RegExp) => screen.getByRole('textbox', { name });
+
+/** Empties the field `name`, then types `text` in it. */
+async function retype(
+  user: ReturnType<typeof userEvent.setup>,
+  name: RegExp,
+  text: string,
+): Promise<void> {
+  await user.clear(field(name));
+  await user.type(field(name), text);
+}
+
 describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
@@ -54,6 +110,7 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     const database = await createTestDatabase();
     db = database.db;
     harness.getDb.mockResolvedValue({ ok: true, db });
+    vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve({ db })]]));
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -131,18 +188,27 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     expect(screen.getByRole('textbox', { name: /^Definition/u })).toHaveValue(
       'Wide coverage of one player by the press in a short time.',
     );
-    expect(screen.queryByRole('combobox', { name: CRITERION })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Qualify the change' })).toBeInTheDocument();
+    expect([
+      screen.queryAllByRole('checkbox', { name: KNOWN_IN_ADVANCE }).length,
+      screen.queryAllByRole('combobox', { name: CRITERION }).length,
+      screen.queryAllByRole('button', { name: QUALIFY }).length,
+    ]).toStrictEqual([1, 0, 1]);
     await expect(violations()).resolves.toStrictEqual([]);
   });
 
-  it('[CL-TAX-20] leaves out the known-in-advance mark of a calendar-derived type', async () => {
-    await insertCalendarType(db);
+  it.each([
+    ['validated', {}],
+    ['proposed', { status: 'proposed' }],
+  ] as const)(
+    '[CL-TAX-20] leaves out the known-in-advance mark of a %s calendar-derived type',
+    async (_case, overrides) => {
+      await insertCalendarType(db, overrides);
 
-    await renderScreen('birthday');
+      await renderScreen('birthday');
 
-    expect(screen.queryByRole('checkbox', { name: KNOWN_IN_ADVANCE })).not.toBeInTheDocument();
-  });
+      expect(screen.queryByRole('checkbox', { name: KNOWN_IN_ADVANCE })).not.toBeInTheDocument();
+    },
+  );
 
   it.each([
     ['rejected', 'A rejected proposal keeps its sheet: reopen it to edit it again.'],
@@ -183,5 +249,115 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     await expect(EditScreen({ typeId: TYPE_ID })).rejects.toThrow(
       'The server cannot read the type to edit: database-not-configured.',
     );
+  });
+
+  describe('its saves', () => {
+    it.each([
+      ['proposed', [['button', SAVE_PROPOSAL]]],
+      [
+        'validated',
+        [
+          ['button', QUALIFY],
+          ['radio', 'Formal change'],
+          ['button', SAVE_CHANGE],
+        ],
+      ],
+    ] as const)(
+      '[CL-IHM-18] [IHM-04] shows a %s type as changed elsewhere though the screen refreshed around the typed text, and overwrites nothing',
+      async (status, clicks) => {
+        const user = userEvent.setup();
+        await insertEventType(db, {
+          id: TYPE_ID,
+          name: 'Bench dispute',
+          status,
+          documentationDifficulty: 'easy',
+        });
+        const { rerender } = render(await EditScreen({ typeId: TYPE_ID }));
+        await retype(user, /^Definition/u, TYPED);
+        await saveElsewhere(db);
+        // The owner returns to the app, which renders the screen again around his input.
+        rerender(await EditScreen({ typeId: TYPE_ID }));
+
+        for (const [role, name] of clicks) {
+          await user.click(await screen.findByRole(role, { name }));
+        }
+
+        expect(await screen.findByRole('heading', { name: 'Changed elsewhere' })).toBeVisible();
+        expect(screen.getByRole('alert')).toHaveTextContent(ELSEWHERE);
+        expect(field(/^Definition/u)).toHaveValue(TYPED);
+        await expect(stored(db)).resolves.toMatchObject({
+          definition: ELSEWHERE,
+          difficulty: 'hard',
+          rowVersion: 2,
+        });
+      },
+    );
+
+    it('[CL-IHM-18] saves twice in a row without a new rendering, the second save sending the version of the first', async () => {
+      const user = userEvent.setup();
+      await insertEventType(db, { id: TYPE_ID, name: 'Bench dispute', status: 'proposed' });
+      await renderScreen();
+      await retype(user, /^Definition/u, TYPED);
+      await user.click(screen.getByRole('button', { name: SAVE_PROPOSAL }));
+      await screen.findByText('Proposal saved. It still has no version.');
+
+      await retype(user, /^Example/u, 'A player shouts at his coach.');
+      await user.click(screen.getByRole('button', { name: SAVE_PROPOSAL }));
+
+      await vi.waitFor(async () => {
+        await expect(stored(db)).resolves.toMatchObject({ definition: TYPED, rowVersion: 3 });
+      });
+      expect(screen.queryByRole('heading', { name: 'Changed elsewhere' })).not.toBeInTheDocument();
+    });
+
+    /** The validated type, its example retyped, preset as formal, with the reason typed. */
+    async function presetFormal(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+      await insertEventType(db, { id: TYPE_ID, name: 'Bench dispute' });
+      await renderScreen();
+      await retype(user, /^Example/u, 'A player shouts at his coach.');
+      await user.click(screen.getByRole('button', { name: QUALIFY }));
+      expect(await screen.findByRole('radio', { name: 'Formal change' })).toBeChecked();
+      await user.type(field(/^Reason for the change/u), 'A clearer sheet.');
+    }
+
+    it('[TAX-22] [H-TAX-08] presets again a sheet whose definition changed after a formal preset, before it saves anything', async () => {
+      const user = userEvent.setup();
+      await presetFormal(user);
+      await retype(user, /^Definition/u, TYPED);
+
+      await user.click(screen.getByRole('button', { name: SAVE_CHANGE }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The sheet changed since the kind of change was preset, so nothing was saved',
+      );
+      expect(screen.getByRole('radio', { name: 'Substantive change' })).toBeChecked();
+      await expect(stored(db)).resolves.toMatchObject({ version: 1, rowVersion: 1 });
+
+      await user.click(screen.getByRole('radio', { name: 'Narrows the type' }));
+      await user.click(screen.getByRole('button', { name: SAVE_CHANGE }));
+
+      expect(
+        await screen.findByRole('link', { name: 'Review the events to requalify' }),
+      ).toHaveAttribute('href', '/types/bench-dispute/review-events');
+      await expect(stored(db)).resolves.toMatchObject({ definition: TYPED, version: 2 });
+    });
+
+    it('[CL-IHM-18] [TAX-22] presets the sheet again against the definition that another device saved, which no formal change then puts back', async () => {
+      const user = userEvent.setup();
+      await presetFormal(user);
+      await saveElsewhere(db);
+
+      await user.click(screen.getByRole('button', { name: SAVE_CHANGE }));
+
+      expect(await screen.findByRole('heading', { name: 'Changed elsewhere' })).toBeVisible();
+      expect(screen.getByRole('radio', { name: 'Substantive change' })).toBeChecked();
+      await user.click(screen.getByRole('button', { name: SAVE_CHANGE }));
+
+      expect(
+        await screen.findByRole('radiogroup', { name: 'Scope of the change' }),
+      ).toHaveAccessibleDescription(/Choose whether the substantive change broadens the type/u);
+      await expect(stored(db)).resolves.toMatchObject({ definition: ELSEWHERE, rowVersion: 2 });
+      await expect(db.select().from(typeSheetChanges)).resolves.toStrictEqual([]);
+    });
   });
 });

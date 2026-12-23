@@ -23,7 +23,7 @@ export function ChangedSheetNotice({
       message={sentence('interface.changedElsewhereMessage')}
       currentVersionTitle={sentence('interface.currentVersionTitle')}
     >
-      <DefinitionList items={current.facts.map(([term, details]) => ({ term, details }))} />
+      <DefinitionList items={current.map(([term, details]) => ({ term, details }))} />
     </ChangedElsewhereNotice>
   );
 }

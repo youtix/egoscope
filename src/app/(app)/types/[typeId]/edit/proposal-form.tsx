@@ -9,19 +9,20 @@ import { sentence } from '@/lib/wording';
 
 import { ChangedSheetNotice } from './changed-sheet-notice';
 import { ModificationResult } from './modification-result';
-import { NOTHING_SENT } from './schema';
 
 import type { EditState, ResultLinks } from './schema';
 import type { SheetDefaults } from '@/lib/screen-parts';
 import type { CoverageThresholdBounds } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
 
-/** A Server Action of the edit screen, its type and rendered version bound. */
+/** A Server Action of the edit screen, its type bound. */
 export type EditAction = (previous: EditState, formData: FormData) => Promise<EditState>;
 
 export type ProposalFormProps = Readonly<{
-  /** The save of the proposal, `saveProposal` with its type and the version the screen rendered. */
+  /** The save of the proposal, `saveProposal` with its type. */
   action: EditAction;
+  /** The version of the sheet that `defaults` holds, which the first save sends (CL-IHM-18). */
+  version: number;
   /** The sheet as the screen read it, with its switched-off criterion. */
   defaults: SheetDefaults;
   /** The addresses that the result of a save links to (TAX-25, IHM-56). */
@@ -38,17 +39,20 @@ export type ProposalFormProps = Readonly<{
  * The edit of a proposal (TAX-01, TAX-20): every element of its sheet, both marks, the
  * coverage threshold and the switched-off criterion, saved as they are, with no version;
  * the result of a save, or the sheet as it now stands beside the kept input when it changed
- * elsewhere (CL-IHM-18). Its submit needs the server (IHM-58).
+ * elsewhere. The state of the action holds the version that a save sends, so that a screen
+ * rendered again around the kept input never passes it off as current (CL-IHM-18, IHM-04).
+ * Its submit needs the server (IHM-58).
  */
 export function ProposalForm({
   action,
+  version,
   defaults,
   links,
   bounds,
   offersCoOccurring,
   showsKnownInAdvance,
 }: ProposalFormProps): ReactNode {
-  const [state, dispatch] = useActionState(action, NOTHING_SENT);
+  const [state, dispatch] = useActionState(action, { version });
   return (
     <Form
       action={dispatch}

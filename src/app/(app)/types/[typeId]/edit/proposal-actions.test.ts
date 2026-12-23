@@ -7,6 +7,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { saveProposal } from './proposal-actions';
 
+import type { EditState } from './schema';
 import type { Database } from '@/lib/db';
 
 const { requireSession, refresh } = vi.hoisted(() => ({
@@ -49,10 +50,22 @@ const SESSION = {
 } as const;
 const TYPE_ID = 'bench-dispute';
 const RENDERED = 1;
-// The bound argument of the form, the type and the version the screen rendered.
-const BOUND = { typeId: TYPE_ID, renderedVersion: RENDERED };
-const DEFINITION = 'A player and his coach argue in front of the bench during a game.';
-const SAVED = { result: { kind: 'proposal_saved', typeId: TYPE_ID } } as const;
+// The state of the form before its first submit.
+const FIRST: EditState = { version: RENDERED };
+// Every text of the sheet but its name, and its difficulty, each unlike the factories'.
+const EVERY_TEXT = {
+  definition: 'A player and his coach argue in front of the bench during a game.',
+  inclusionCriteria: 'At least one camera shows the argument.',
+  exclusionCriteria: 'A talk about the next play during a timeout.',
+  datingRule: 'The day of the game.',
+  genericExample: 'A player shouts at his coach as he leaves the court.',
+  documentationDifficulty: 'hard',
+  cautionNotes: 'Never name the coach.',
+};
+const SAVED: EditState = {
+  version: RENDERED + 1,
+  result: { kind: 'proposal_saved', typeId: TYPE_ID },
+};
 
 /** A database of the test's own at a fixed instant, served as the process database. */
 async function servedDatabase(): Promise<Database> {
@@ -97,7 +110,14 @@ async function stored(db: Database) {
     .select({
       name: eventTypes.name,
       definition: eventTypes.definition,
+      inclusionCriteria: eventTypes.inclusionCriteria,
+      exclusionCriteria: eventTypes.exclusionCriteria,
+      datingRule: eventTypes.datingRule,
+      genericExample: eventTypes.genericExample,
+      documentationDifficulty: eventTypes.documentationDifficulty,
+      cautionNotes: eventTypes.cautionNotes,
       knownInAdvance: eventTypes.knownInAdvance,
+      isIntimateSubject: eventTypes.isIntimateSubject,
       outlets: eventTypes.coverageThresholdOutlets,
       days: eventTypes.coverageThresholdDays,
       criterion: eventTypes.switchedOffCriterion,
@@ -130,12 +150,13 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await proposal(db);
 
     const state = await saveProposal(
-      BOUND,
-      {},
+      TYPE_ID,
+      FIRST,
       sheetForm({
         name: '  Bench argument ',
-        definition: DEFINITION,
+        ...EVERY_TEXT,
         knownInAdvance: 'on',
+        isIntimateSubject: 'on',
         coverageThresholdOutlets: '3',
         coverageThresholdDays: '2',
         switchedOffCriterion: 'injury_return',
@@ -147,8 +168,9 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(requireSession).toHaveBeenCalledWith('/types/bench-dispute/edit');
     await expect(stored(db)).resolves.toStrictEqual({
       name: 'Bench argument',
-      definition: DEFINITION,
+      ...EVERY_TEXT,
       knownInAdvance: true,
+      isIntimateSubject: true,
       outlets: 3,
       days: 2,
       criterion: 'injury_return',
@@ -164,18 +186,19 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await proposal(db);
 
     const refused = await saveProposal(
-      BOUND,
-      {},
+      TYPE_ID,
+      FIRST,
       sheetForm({ switchedOffCriterion: 'co_occurring' }),
     );
     await setOwnerParam(db, 'sensitivity.coOccurringCasesDoubtful', true);
     const saved = await saveProposal(
-      BOUND,
-      {},
+      TYPE_ID,
+      FIRST,
       sheetForm({ switchedOffCriterion: 'co_occurring' }),
     );
 
     expect(refused).toStrictEqual({
+      ...FIRST,
       errors: {
         switchedOffCriterion:
           'Co-occurring cases are not counted as doubtful at the moment, so they cannot be switched off: choose another criterion or none.',
@@ -189,9 +212,9 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const db = await servedDatabase();
     await proposal(db);
 
-    const state = await saveProposal(BOUND, {}, sheetForm({ name: ' '.repeat(3) }));
+    const state = await saveProposal(TYPE_ID, FIRST, sheetForm({ name: ' '.repeat(3) }));
 
-    expect(state).toStrictEqual({ errors: { name: 'Enter a name for the type.' } });
+    expect(state).toStrictEqual({ ...FIRST, errors: { name: 'Enter a name for the type.' } });
     expect(refresh).not.toHaveBeenCalled();
     await expect(stored(db)).resolves.toMatchObject({ name: 'Bench dispute', rowVersion: 1 });
   });
@@ -200,9 +223,14 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const db = await servedDatabase();
     await proposal(db);
 
-    const state = await saveProposal(BOUND, {}, sheetForm({ documentationDifficulty: 'extreme' }));
+    const state = await saveProposal(
+      TYPE_ID,
+      FIRST,
+      sheetForm({ documentationDifficulty: 'extreme' }),
+    );
 
     expect(state).toStrictEqual({
+      ...FIRST,
       errors: { documentationDifficulty: 'Choose one of the values in the list.' },
     });
     await expect(stored(db)).resolves.toMatchObject({ rowVersion: 1 });
@@ -222,11 +250,11 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       await proposal(db);
       await savedElsewhere(db);
 
-      const state = await saveProposal(BOUND, {}, sheetForm(fields));
+      const state = await saveProposal(TYPE_ID, FIRST, sheetForm(fields));
 
       expect(state.errors).toBeUndefined();
-      expect(state.current?.rowVersion).toBe(RENDERED + 1);
-      expect(state.current?.facts.slice(0, 2)).toStrictEqual([
+      expect(state.version).toBe(RENDERED + 1);
+      expect(state.current?.slice(0, 2)).toStrictEqual([
         ['Name', 'Bench quarrel'],
         ['Definition', 'Wide coverage of one player by the press in a short time.'],
       ]);
@@ -239,11 +267,11 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const db = await servedDatabase();
     await proposal(db);
     await savedElsewhere(db);
-    const shown = await saveProposal(BOUND, {}, sheetForm({ name: 'Bench argument' }));
+    const shown = await saveProposal(TYPE_ID, FIRST, sheetForm({ name: 'Bench argument' }));
 
-    const state = await saveProposal(BOUND, shown, sheetForm({ name: 'Bench argument' }));
+    const state = await saveProposal(TYPE_ID, shown, sheetForm({ name: 'Bench argument' }));
 
-    expect(state).toStrictEqual(SAVED);
+    expect(state).toStrictEqual({ ...SAVED, version: 3 });
     await expect(stored(db)).resolves.toMatchObject({ name: 'Bench argument', rowVersion: 3 });
   });
 
@@ -251,22 +279,19 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const db = await servedDatabase();
     await insertEventType(db, { id: TYPE_ID, name: 'Bench dispute' });
 
-    const validated = await saveProposal(BOUND, {}, sheetForm());
-    const gone = await saveProposal(
-      { typeId: 'no-such-type', renderedVersion: RENDERED },
-      {},
-      sheetForm(),
-    );
-    const forged = await saveProposal({ typeId: TYPE_ID, renderedVersion: 'one' }, {}, sheetForm());
+    const validated = await saveProposal(TYPE_ID, FIRST, sheetForm());
+    const gone = await saveProposal('no-such-type', FIRST, sheetForm());
+    const forged = await saveProposal(TYPE_ID, { version: 0.5 }, sheetForm());
 
     expect(validated).toStrictEqual({
+      ...FIRST,
       message:
         'This type is now Validated, so nothing was saved: reload the screen to see it as it stands.',
     });
     const goneMessage =
       'This type no longer exists, so nothing was saved: go back to the list of types.';
-    expect(gone).toStrictEqual({ message: goneMessage });
-    expect(forged).toStrictEqual({ message: goneMessage });
+    expect(gone).toStrictEqual({ ...FIRST, message: goneMessage });
+    expect(forged).toStrictEqual({ version: 0, message: goneMessage });
     expect(refresh).not.toHaveBeenCalled();
   });
 
@@ -283,9 +308,9 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         error: { kind: 'no_session', redirect: '/login' },
       });
 
-      await expect(
-        saveProposal({ typeId, renderedVersion: RENDERED }, {}, sheetForm({ name: 'X' })),
-      ).rejects.toMatchObject({ to: back });
+      await expect(saveProposal(typeId, FIRST, sheetForm({ name: 'X' }))).rejects.toMatchObject({
+        to: back,
+      });
       await expect(stored(db)).resolves.toMatchObject({ name: 'Bench dispute' });
     },
   );

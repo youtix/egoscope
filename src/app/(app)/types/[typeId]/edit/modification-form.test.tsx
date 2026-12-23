@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -25,7 +25,7 @@ function actionOf(answers: readonly EditState[]) {
   const action = vi.fn<EditAction>(async (_previous, formData) => {
     sent.push(Object.fromEntries(formData));
     await Promise.resolve();
-    return answers[sent.length - 1] ?? {};
+    return answers[sent.length - 1] ?? { version: 1 };
   });
   return { action, sent };
 }
@@ -35,6 +35,7 @@ function renderForm(action: EditAction) {
   return render(
     <ModificationForm
       action={action}
+      version={1}
       defaults={{
         name: 'Practice walkout',
         definition: 'A player leaves a practice before its end.',
@@ -69,6 +70,7 @@ describe('ModificationForm', () => {
     expect(screen.getByRole('textbox', { name: /^Definition/u })).toHaveValue(
       'A player leaves a practice before its end.',
     );
+    expect(screen.getByRole('textbox', { name: /^Definition/u })).toBeRequired();
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('combobox', { name: 'Criterion switched off' }),
@@ -77,7 +79,7 @@ describe('ModificationForm', () => {
 
   it('[TAX-21] [TAX-22] asks for the qualification first, preset as the first step answered and said why, keeping the input', async () => {
     const user = userEvent.setup();
-    const { action, sent } = actionOf([{ preset: 'substantive' }]);
+    const { action, sent } = actionOf([{ version: 1, preset: 'substantive' }]);
     const { container } = renderForm(action);
 
     await widenAndQualify(user);
@@ -102,8 +104,9 @@ describe('ModificationForm', () => {
   it('[TAX-22] [TAX-25] sends the qualification, the scope and the reason, then links a narrowing to the events to requalify', async () => {
     const user = userEvent.setup();
     const { action, sent } = actionOf([
-      { preset: 'formal' },
+      { version: 1, preset: 'formal' },
       {
+        version: 2,
         result: {
           kind: 'substantive_change',
           typeId: 'practice-walkout',
@@ -132,7 +135,7 @@ describe('ModificationForm', () => {
       scope: 'narrows',
       reason: REASON,
     });
-    expect(action.mock.calls[1]?.[0]).toStrictEqual({ preset: 'formal' });
+    expect(action.mock.calls[1]?.[0]).toStrictEqual({ version: 1, preset: 'formal' });
     await noViolations(container);
   });
 
@@ -140,8 +143,8 @@ describe('ModificationForm', () => {
     const user = userEvent.setup();
     const error = 'Enter the reason for the change.';
     const { action } = actionOf([
-      { preset: 'substantive' },
-      { preset: 'substantive', errors: { reason: error } },
+      { version: 1, preset: 'substantive' },
+      { version: 1, preset: 'substantive', errors: { reason: error } },
     ]);
     const { container } = renderForm(action);
 
@@ -156,5 +159,61 @@ describe('ModificationForm', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('The change was not saved');
     expect(screen.getByRole('button', { name: SAVE })).toBeInTheDocument();
     await noViolations(container);
+  });
+
+  it('[TAX-22] [CL-IHM-18] says that a preset no longer holds, choosing the new one and keeping the scope and the reason', async () => {
+    const user = userEvent.setup();
+    const message = 'The sheet changed since the kind of change was preset.';
+    const { action } = actionOf([
+      { version: 1, preset: 'formal' },
+      { version: 1, preset: 'substantive', message },
+    ]);
+    const { container } = renderForm(action);
+
+    await widenAndQualify(user);
+    await user.click(await screen.findByRole('radio', { name: 'Narrows the type' }));
+    await user.type(screen.getByRole('textbox', { name: /^Reason for the change/u }), REASON);
+    await user.click(screen.getByRole('button', { name: SAVE }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(
+      screen.getByRole('radiogroup', { name: /^Kind of change/u }),
+    ).toHaveAccessibleDescription(SUBSTANTIVE_HINT);
+    expect(
+      screen.getAllByRole('radio', { checked: true }).map((radio) => radio.getAttribute('value')),
+    ).toStrictEqual(['substantive', 'narrows']);
+    expect(screen.getByRole('textbox', { name: /^Reason for the change/u })).toHaveValue(REASON);
+    expect(screen.getByRole('textbox', { name: /^Definition/u })).toHaveValue(WIDER);
+    await noViolations(container);
+  });
+
+  it('[CL-IHM-18] shows the sheet as it now stands beside the kept input', async () => {
+    const user = userEvent.setup();
+    const { action } = actionOf([
+      { version: 1, preset: 'substantive' },
+      { version: 2, preset: 'substantive', current: [['Name', 'Practice exit']] },
+    ]);
+    const { container } = renderForm(action);
+
+    await widenAndQualify(user);
+    await user.click(await screen.findByRole('button', { name: SAVE }));
+
+    expect(await screen.findByRole('heading', { name: 'Changed elsewhere' })).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Current version.*Practice exit/u);
+    expect(screen.getByRole('textbox', { name: /^Definition/u })).toHaveValue(WIDER);
+    await noViolations(container);
+  });
+
+  it('[IHM-58] keeps the submit from running offline, and says why', () => {
+    renderForm(vi.fn<EditAction>());
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => {
+      globalThis.dispatchEvent(new Event('offline'));
+    });
+
+    expect(screen.getByRole('button', { name: QUALIFY })).toBeDisabled();
+    expect(screen.getByRole('button', { name: QUALIFY })).toHaveAccessibleDescription(
+      'Unavailable offline: connect to the internet to do this.',
+    );
   });
 });
