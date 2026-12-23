@@ -194,8 +194,7 @@ function SavedWithSharedNames({
   sharedNames,
 }: Readonly<{ playerPage: PlayerPage; sharedNames: readonly SharedName[] }>): ReactNode {
   return (
-    <div className="flex flex-col gap-4">
-      <Notice tone="success" message={sentence('players.identitySaved')} />
+    <div className="mt-4 flex flex-col gap-4">
       <Notice tone="warning" message={sentence('players.sharedNamesWarning')} />
       <ul className="flex flex-col gap-2">
         {sharedNames.map((shared) => (
@@ -229,49 +228,56 @@ export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode
     playerId: identity.playerId,
     shown: identity.shown,
   });
-  if (state.saved !== undefined) {
-    return (
-      <SavedWithSharedNames
-        playerPage={identity.playerPage}
-        sharedNames={state.saved.sharedNames}
-      />
-    );
-  }
+  const { saved } = state;
+  // The result's region is there before any save, so that screen readers announce it (`Notice`).
   return (
-    <Form
-      action={dispatch}
-      errors={state.errors}
-      message={state.message}
-      errorSummaryTitle={sentence('players.identityNotSaved')}
-    >
-      {state.current !== undefined && (
-        <CurrentVersion current={state.current} teams={identity.teams} />
-      )}
-      <FormField name={NAME_FIELD} label={sentence('players.name')}>
-        <TextInput defaultValue={identity.displayName} autoComplete="off" />
-      </FormField>
-      <VariantList variants={identity.variants} />
-      <FormField
-        name={TEAM_FIELD}
-        label={sentence('players.currentTeam')}
-        hint={sentence('players.currentTeamHint')}
-      >
-        <Select options={identity.teams} defaultValue={String(identity.shown.teamId ?? NONE)} />
-      </FormField>
-      <FormField
-        name={BIRTHDAY_FIELD}
-        label={sentence('players.birthday')}
-        hint={sentence('players.birthdayHint')}
-      >
-        <Select options={BIRTHDAY_OPTIONS} defaultValue={birthdayValue(identity.shown.birthday)} />
-      </FormField>
+    <div>
       <Notice
-        tone="info"
-        message={state.preview === undefined ? undefined : previewSentence(state.preview)}
+        tone="success"
+        message={saved === undefined ? undefined : sentence('players.identitySaved')}
       />
-      <div>
-        <OnlineOnlySubmit label={sentence('players.saveIdentity')} />
-      </div>
-    </Form>
+      {saved === undefined ? (
+        <Form
+          action={dispatch}
+          errors={state.errors}
+          message={state.message}
+          errorSummaryTitle={sentence('players.identityNotSaved')}
+        >
+          {state.current !== undefined && (
+            <CurrentVersion current={state.current} teams={identity.teams} />
+          )}
+          <FormField name={NAME_FIELD} label={sentence('players.name')}>
+            <TextInput defaultValue={identity.displayName} autoComplete="off" />
+          </FormField>
+          <VariantList variants={identity.variants} />
+          <FormField
+            name={TEAM_FIELD}
+            label={sentence('players.currentTeam')}
+            hint={sentence('players.currentTeamHint')}
+          >
+            <Select options={identity.teams} defaultValue={String(identity.shown.teamId ?? NONE)} />
+          </FormField>
+          <FormField
+            name={BIRTHDAY_FIELD}
+            label={sentence('players.birthday')}
+            hint={sentence('players.birthdayHint')}
+          >
+            <Select
+              options={BIRTHDAY_OPTIONS}
+              defaultValue={birthdayValue(identity.shown.birthday)}
+            />
+          </FormField>
+          <Notice
+            tone="info"
+            message={state.preview === undefined ? undefined : previewSentence(state.preview)}
+          />
+          <div>
+            <OnlineOnlySubmit label={sentence('players.saveIdentity')} />
+          </div>
+        </Form>
+      ) : (
+        <SavedWithSharedNames playerPage={identity.playerPage} sharedNames={saved.sharedNames} />
+      )}
+    </div>
   );
 }

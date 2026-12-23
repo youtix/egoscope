@@ -134,10 +134,11 @@ async function hasEnteredTeam(
 
 /**
  * The save of module map section 1.7, "Edit a player's identity", in the transaction `tx`
- * (JOU-12, CL-JOU-03, CL-TAX-19): the identity, then, when the birthday changed, a full
- * derivation with the cause `birthday_changed`, and when another team was chosen, its entry
- * and a full derivation with the cause `team_change_entered`, which joins the pending
- * request of the first.
+ * (JOU-12, CL-JOU-03, CL-TAX-19): the identity, then the entry of another team chosen, then a
+ * full derivation with the cause `birthday_changed` when the birthday changed and one with
+ * the cause `team_change_entered` when a team change was entered, which joins the pending
+ * request of the first. The map requests the birthday's derivation before the team entry;
+ * the table holds the same one pending request either way.
  */
 async function saveIn(
   tx: Transaction,
