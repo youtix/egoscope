@@ -221,16 +221,20 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     expect(kinds(sheet.caveats)).toContain('type_not_covered');
   });
 
-  it('[ALE-05] [TEL-18] [CL-ALE-09] emits no alert fact for a sheet produced while its profile is being computed', async () => {
+  it('[TEL-18] [CL-ALE-09] emits no alert fact for a sheet produced while its profile is being computed, after the owner’s action or a pass', async () => {
     await job();
-    const sheet = await produced(await detected(OF_TRADE));
-    expect(sheet.sections.map((section) => [section.profileState, section.profile])).toStrictEqual([
-      ['pending', null],
-    ]);
+    const owner = await produced(await detected(OF_TRADE), OWNER);
+    const later = new Date(nov10.scheduledStartAt + 1);
+    const pass = await produced(await detected({ ...OF_TRADE, referenceAt: later }));
+    expect(
+      [owner, pass].map((sheet) =>
+        sheet.sections.map((section) => [section.profileState, section.profile]),
+      ),
+    ).toStrictEqual([[['pending', null]], [['pending', null]]]);
     expect(await facts()).toStrictEqual([]);
   });
 
-  it('[ALE-05] [TEL-18] [CL-ALE-09] emits the alert at production of a frozen initial section, and none when a pending later section is added', async () => {
+  it('[TEL-18] [CL-ALE-09] emits the alert at production of a frozen initial section, and none when a pending later section is added', async () => {
     const sheet = await produced(await detected());
     await job();
     const later = await detected({ ...OF_TRADE, referenceAt: new Date(NOW + 1) });

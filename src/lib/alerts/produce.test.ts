@@ -377,7 +377,7 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
     expect(await addEvent(db, eventId, PASS_ID)).toStrictEqual([]);
   });
 
-  it('[ALE-06] numbers the sheets from one sequence and never reuses a number', async () => {
+  it('[ALE-06] [CL-ALE-11] numbers the sheets from one sequence and never reuses a number', async () => {
     const nov10 = await teamOneGameOn(db, '2026-11-10');
     const nov13 = await teamOneGameOn(db, '2026-11-13');
     const first = await place(await detected());
