@@ -248,6 +248,12 @@ describe('ProfileSummaryView', () => {
     await expectSoundScreen();
   });
 
+  it('[SEN-20] [CL-VUE-13] counts in the tally every valid case, the tracked ones with the historical', () => {
+    renderProfile(profileOf({}, valuesOf({}, { historicalValidCount: 5, trackedValidCount: 2 })));
+
+    expect(factsOf(['Valid cases'])).toStrictEqual(['7']);
+  });
+
   it('[CA-IHM-09] [IHM-46] splits the valid cases by origin, 5 historical and 2 tracked, and still splits those of one origin', async () => {
     const tracked = valuesOf({}, { historicalValidCount: 5, trackedValidCount: 2 });
     const { unmount } = renderProfile(profileOf({}, tracked));
@@ -395,11 +401,15 @@ describe('ProfileSummaryView', () => {
     await expectSoundScreen();
   });
 
-  it('[SEN-26] [CL-SEN-14] writes a fragile verdict alone when no case is named', async () => {
+  it('[SEN-26] [CL-SEN-14] writes a fragile verdict alone when no case is named, with no list of cases', async () => {
+    const { unmount } = renderProfile();
+    const listCount = screen.queryAllByRole('list').length;
+    unmount();
     renderProfile(profileOf({}, valuesOf({ isFragile: true })));
 
     expect(screen.getByRole('button', { name: 'Fragile' })).toBeVisible();
     expect(screen.queryByRole('link', { name: /no longer holds/u })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('list')).toHaveLength(listCount);
     await expectSoundScreen();
   });
 
