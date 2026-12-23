@@ -49,15 +49,6 @@ const NOTIFIED_KINDS = INCIDENT_KINDS.filter((kind) => !NEVER_NOTIFIED.has(kind)
 /** Whether the notified incidents of `kind` follow the cycle of TEL-15. */
 const isCycleKind = (kind: IncidentKind): boolean => kind !== 'export_reminder';
 
-/**
- * The kinds of the incidents of one press source, whose `cause_key` is the source's identifier
- * (operations.md §1.3).
- */
-export const PRESS_KINDS: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
-  'press_source_down',
-  'press_source_silent',
-]);
-
 const subject = alias(incidents, 'subject');
 const digest = alias(notificationMessages, 'digest');
 

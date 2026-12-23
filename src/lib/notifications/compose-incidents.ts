@@ -16,7 +16,7 @@ import { toEpochMs } from '@/lib/time';
 import { valueLabel } from '@/lib/wording';
 
 import { factState, instant, messageGame, present, teamName } from './compose-reads';
-import { doesEndCycle, PRESS_KINDS, readCycles } from './incident-cycles';
+import { doesEndCycle, readCycles } from './incident-cycles';
 
 import type { ComposeContext, ComposeOutcome, FactRow, Reader } from './compose-reads';
 import type { Cycle } from './incident-cycles';
@@ -38,6 +38,15 @@ const UNNOTIFIED: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
 function isNotified(kind: IncidentKind): kind is NotifiedIncidentKind {
   return !UNNOTIFIED.has(kind);
 }
+
+/**
+ * The kinds of the incidents of one press source, whose `cause_key` is the source's identifier
+ * (operations.md §1.3).
+ */
+const PRESS_KINDS: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
+  'press_source_down',
+  'press_source_silent',
+]);
 
 /** The incidents of the message's facts, in the order of their facts. */
 async function incidentsOf(

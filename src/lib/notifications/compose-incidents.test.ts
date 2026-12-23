@@ -12,6 +12,7 @@ import {
 import { classificationChain, classificationIncidentSummary } from '@/lib/detection';
 import { close, open } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
+import { withQuota } from '@/lib/quotas';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertArticle,
@@ -49,6 +50,13 @@ const OPENED = toEpochMs(NOW - 2 * HOUR_MS);
 const EARLIER = toEpochMs(NOW - 3 * HOUR_MS);
 const FIRST_OUTLET = 'Harbor Daily';
 const SECOND_OUTLET = 'Coastline Courier';
+// Workers AI's day ends at 00:00 UTC (CL-TRV-12): a refusal that asks for no delay holds until then.
+const NEXT_UTC_DAY = toEpochMs(Date.UTC(2026, 10, 9));
+// A server whose language model is Workers AI alone, with dummy values (DET-08).
+const WORKERS_AI_ONLY = {
+  CLOUDFLARE_ACCOUNT_ID: 'invented-compose-account',
+  CLOUDFLARE_AI_API_TOKEN: 'made-up-compose-workers-ai-token',
+};
 
 /** A classification summary and the game of its nearest player, which the tests' queue has. */
 function nearestGameOf(summary: Awaited<ReturnType<typeof classificationIncidentSummary>>) {
@@ -58,11 +66,34 @@ function nearestGameOf(summary: Awaited<ReturnType<typeof classificationIncident
   return { summary, game: summary.nearest.game };
 }
 
-/** The composer, loaded afresh with the deployment's address (TEL-07). */
-async function load() {
+/** The composer, loaded afresh with the deployment's address (TEL-07) and `variables`. */
+async function load(variables: Readonly<Record<string, string>>) {
   vi.resetModules();
   vi.stubEnv('APP_BASE_URL', BASE);
+  for (const [name, value] of Object.entries(variables)) {
+    vi.stubEnv(name, value);
+  }
   return import('./compose');
+}
+
+/** A refusal for quota of Workers AI that asks for no delay, as the quota guard records it. */
+async function refuseWorkersAi(db: Database): Promise<void> {
+  const call = {
+    httpRequests: 1,
+    tokens: 0,
+    neurons: 0,
+    requestsResetAt: null,
+    tokensResetAt: null,
+  };
+  const refused = {
+    ok: false as const,
+    error: { kind: 'quota_refused', retryAfterMs: null },
+    call,
+  };
+  await withQuota(db, { service: 'workersAi', estimate: {}, priority: false }, async () => {
+    await Promise.resolve();
+    return refused;
+  });
 }
 
 describe('the composition of an incident message', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -108,8 +139,12 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     return `${BASE}/journal?entry=${String(entry?.id)}`;
   };
 
-  const composeAt = async (messageId: number, at: EpochMs = NOW) => {
-    const { composeMessage } = await load();
+  const composeAt = async (
+    messageId: number,
+    at: EpochMs = NOW,
+    variables: Readonly<Record<string, string>> = {},
+  ) => {
+    const { composeMessage } = await load(variables);
     return db.transaction(async (tx) => composeMessage(tx, messageId, at), READ_ONLY);
   };
 
@@ -166,6 +201,32 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
           { factId: AN_ID, holds: true, hasGameStarted: false },
           { factId: AN_ID, holds: true, hasGameStarted: false },
         ],
+      },
+    });
+  });
+
+  it('[TEL-15] [CL-TEL-04] [CL-TEL-02] names the outlet of a silent source, with the link of the sources', async () => {
+    const source = await insertPressSource(db, { overrides: { outletName: SECOND_OUTLET } });
+    const silent = await opened({
+      kind: 'press_source_silent',
+      pressSourceId: source.id,
+      since: OPENED,
+    });
+    const message = await incidentMessage('incident_reminder', [silent]);
+    const expected: IncidentData = {
+      kind: 'incident_reminder',
+      incidentKind: 'press_source_silent',
+      subjects: [SECOND_OUTLET],
+      since: OPENED,
+      classification: null,
+      url: `${BASE}/collection/sources`,
+    };
+
+    await expect(composeAt(message.id)).resolves.toStrictEqual({
+      ok: true,
+      value: {
+        text: renderMessage(expected, zone),
+        facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
       },
     });
   });
@@ -237,6 +298,40 @@ describe('the composition of an incident message', { timeout: DATABASE_TEST_TIME
     const composed = await composeAt(message.id);
 
     expect(summary.eligible).toBe(1);
+    expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
+  });
+
+  it('[TEL-15] [CL-TEL-04] [CL-DET-05] plans the resumption of the classification incident at the quota reset of a provider of the configured chain', async () => {
+    await insertPlayer(db);
+    const { id: pressSourceId } = await insertPressSource(db);
+    const article = await insertArticle(db, { pressSourceId });
+    await insertArticlePart(db, { articleId: article.id, playerId: P01 });
+    const incidentId = await opened({
+      kind: 'quota_reached',
+      serviceRole: 'language_model',
+      quotaCauses: ['limit_reached'],
+      waitingArticles: 1,
+      since: OPENED,
+    });
+    await db.insert(classificationIncidentDetails).values({ incidentId, cause: 'limit_reached' });
+    await refuseWorkersAi(db);
+    const message = await incidentMessage('incident_start', [incidentId]);
+    const expected: IncidentData = {
+      kind: 'incident_start',
+      incidentKind: 'quota_reached',
+      subjects: ['Language model'],
+      since: OPENED,
+      classification: {
+        waitingArticles: 1,
+        nearestPlayer: null,
+        plannedResumeAt: NEXT_UTC_DAY,
+        cause: 'limit_reached',
+      },
+      url: await journalOf(incidentId),
+    };
+
+    const composed = await composeAt(message.id, NOW, WORKERS_AI_ONLY);
+
     expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
   });
 
