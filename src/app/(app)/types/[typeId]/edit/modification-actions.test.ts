@@ -5,6 +5,7 @@ import {
   createTestDatabase,
   events,
   eventTypes,
+  serveTestDatabase,
   typeSheetChanges,
   typeSheetVersions,
 } from '@/lib/db';
@@ -52,8 +53,6 @@ vi.mock(import('@/lib/taxonomy'), async (importOriginal) => {
   return { ...actual, recordProposedSupplements };
 });
 
-// The key under which `@/lib/db` keeps the process database, which `transaction()` opens.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // Friday 20 November 2026, 9:00 Paris time.
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 const SESSION = {
@@ -97,7 +96,7 @@ async function servedDatabase(): Promise<Database> {
   onTestFinished(installFakeClock(fixedClock(AT)));
   const database = await createTestDatabase();
   onTestFinished(database.close);
-  vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve({ db: database.db })]]));
+  onTestFinished(serveTestDatabase(database));
   return database.db;
 }
 
@@ -227,7 +226,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
 
     const state = await modifyType(
       TYPE_ID,
-      presetTo('formal'),
+      { ...presetTo('formal'), current: [['Name', 'Practice exit']] },
       qualified(FORMAL, { genericExample: example }),
     );
 
@@ -295,7 +294,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     await expect(stored(db)).resolves.toStrictEqual(UNCHANGED);
   });
 
-  it('[CL-TAX-20] asks for a run of the calendar derivation once a substantive change of a calendar-derived type has committed, and for no formal one', async () => {
+  it('[CL-TAX-20] asks for a run of the calendar derivation once a substantive change of a calendar-derived type has committed, and for no formal one, and shows the save although the run is refused', async () => {
     const db = await servedDatabase();
     const birthday = await insertCalendarType(db);
     const steps: string[] = [];
@@ -308,7 +307,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     requestRun.mockImplementation(async (on, _registry, task) => {
       steps.push(`${task} requested ${on === db ? 'there' : 'elsewhere'}`);
       await Promise.resolve();
-      return { ok: true, deferred: false };
+      return { ok: false, error: { kind: 'inactive_task' } };
     });
     const sheet = {
       ...IN_FORCE,
@@ -387,14 +386,14 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     },
   );
 
-  it('[TAX-21] [DSN-10] refuses a blank reason and a blank definition beside their fields, with the preset of the sheet sent', async () => {
+  it('[TAX-21] [DSN-10] refuses a missing reason and a blank definition beside their fields, with the preset of the sheet sent', async () => {
     const db = await servedDatabase();
     await researchType(db);
 
     const state = await modifyType(
       TYPE_ID,
       presetTo('formal'),
-      qualified({ ...SUBSTANTIVE('narrows'), reason: '  ' }, { definition: '' }),
+      qualified({ qualification: 'substantive', scope: 'narrows' }, { definition: '' }),
     );
 
     expect(state).toStrictEqual({
