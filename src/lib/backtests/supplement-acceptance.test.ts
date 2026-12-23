@@ -510,43 +510,51 @@ describe('the acceptance of a proposed supplement', { timeout: DATABASE_TEST_TIM
     expect([statements[lockAt], lockAt < insertAt]).toStrictEqual([lock, true]);
   });
 
-  it('[JOU-19] [CL-JOU-05] leaves out of an acceptance for all a listed player whom the lock finds withdrawn since the proposals were read', async () => {
-    const { player: a } = await profile('p01', 'Zeke Marlow');
-    const { player: b } = await profile('p02', 'Abel Quinto');
-    await addType(FEUD);
-    await validateFeud(OCT_1, 'proposed');
-    // His withdrawal commits after the proposals read him active: a policy plays it at the
-    // last read of the proposals, that of the types' validations.
-    await db.execute(sql`create role lock_watcher`);
-    await db.execute(sql`grant usage on schema public to lock_watcher`);
-    await db.execute(sql`grant all on all tables in schema public to lock_watcher`);
-    await db.execute(sql`grant all on all sequences in schema public to lock_watcher`);
-    await db.execute(
-      sql.raw(`create function withdraw_elsewhere() returns boolean language plpgsql as $$
+  it.each([
+    ['withdrawn', false],
+    ['withdrawn, then deleted,', true],
+  ])(
+    '[JOU-19] [CL-JOU-05] leaves out of an acceptance for all a listed player %s since the proposals were read',
+    async (_, deleted) => {
+      const { player: a } = await profile('p01', 'Zeke Marlow');
+      const { player: b } = await profile('p02', 'Abel Quinto');
+      await addType(FEUD);
+      await validateFeud(OCT_1, 'proposed');
+      // His withdrawal, and his deletion, commit after the proposals read him active: a policy
+      // plays them at the last read of the proposals, that of the types' validations. A player
+      // whom the lock no longer finds is left out too, or his insert would break a foreign key.
+      await db.execute(sql`create role lock_watcher`);
+      await db.execute(sql`grant usage on schema public to lock_watcher`);
+      await db.execute(sql`grant all on all tables in schema public to lock_watcher`);
+      await db.execute(sql`grant all on all sequences in schema public to lock_watcher`);
+      await db.execute(
+        sql.raw(`create function withdraw_elsewhere() returns boolean language plpgsql as $$
         begin
           update followed_players set status = 'withdrawn', row_version = row_version + 1
             where id = '${b.id}' and status <> 'withdrawn';
+          ${deleted ? `delete from followed_players where id = '${b.id}';` : ''}
           return true;
         end $$`),
-    );
-    await db.execute(sql`alter table event_type_status_changes enable row level security`);
-    await db.execute(
-      sql`create policy withdrawn_elsewhere on event_type_status_changes using (withdraw_elsewhere())`,
-    );
+      );
+      await db.execute(sql`alter table event_type_status_changes enable row level security`);
+      await db.execute(
+        sql`create policy withdrawn_elsewhere on event_type_status_changes using (withdraw_elsewhere())`,
+      );
 
-    const accepted = await db.transaction(async (tx) => {
-      await tx.execute(sql`set local role lock_watcher`);
-      return acceptSupplement(tx, { proposal: 'type_for_all', eventTypeId: FEUD });
-    });
+      const accepted = await db.transaction(async (tx) => {
+        await tx.execute(sql`set local role lock_watcher`);
+        return acceptSupplement(tx, { proposal: 'type_for_all', eventTypeId: FEUD });
+      });
 
-    const outcomes = accepted.ok ? accepted.value.map((one) => [one.playerId, one.action]) : [];
-    expect(outcomes).toStrictEqual([[a.id, 'created']]);
-    const toDo = await db
-      .select({ playerId: backtestRequests.playerId, kind: backtestRequests.kind })
-      .from(backtestRequests)
-      .where(eq(backtestRequests.status, 'to_do'));
-    expect(toDo).toStrictEqual([{ playerId: a.id, kind: 'supplement' }]);
-  });
+      const outcomes = accepted.ok ? accepted.value.map((one) => [one.playerId, one.action]) : [];
+      expect(outcomes).toStrictEqual([[a.id, 'created']]);
+      const toDo = await db
+        .select({ playerId: backtestRequests.playerId, kind: backtestRequests.kind })
+        .from(backtestRequests)
+        .where(eq(backtestRequests.status, 'to_do'));
+      expect(toDo).toStrictEqual([{ playerId: a.id, kind: 'supplement' }]);
+    },
+  );
 
   it.each([
     ['Europe/Paris', '2026-11-12'],

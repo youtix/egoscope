@@ -24,8 +24,9 @@ function byCodeUnits(left: string, right: string): number {
 /**
  * Locks the rows of the players named `playerIds` `FOR SHARE` until the caller's
  * transaction ends, and answers each locked player's status, read under the lock (JOU-19,
- * BKT-14, BKT-01, CL-JOU-05): every creator of a request to do calls it before it judges a
- * player's status. In PostgreSQL's conflict table of row-level locks, `FOR SHARE`
+ * BKT-14, BKT-01, CL-JOU-05): each creator of a request to do that the owner starts calls it
+ * before it judges a player's status, and the routing of a detected event will, with its
+ * first caller. In PostgreSQL's conflict table of row-level locks, `FOR SHARE`
  * conflicts with the `FOR NO KEY UPDATE` that a withdrawal's update of the status takes
  * and with a `FOR UPDATE`, which `FOR KEY SHARE` would not: a withdrawal that comes later
  * waits for the creator's commit, then cancels the request it made; a creator that comes
