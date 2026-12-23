@@ -14,4 +14,16 @@ export const TAXONOMY_VALUE_LABELS = {
     ['to_requalify', 'To requalify'],
     ['to_distribute', 'To distribute'],
   ],
+  TypeRejectionReason: [
+    ['not_clean', 'Not clean'],
+    ['not_datable', 'Not datable'],
+    ['duplicate_of_existing_type', 'Duplicate of an existing type'],
+    ['out_of_scope', 'Out of scope'],
+    ['other', 'Other'],
+  ],
+  // The value `entered` has no label: the sheet shows the reason that the owner typed.
+  TypeWithdrawalReasonKind: [
+    ['merged_into', 'Merged into {type}'],
+    ['split_into', 'Split into {types}'],
+  ],
 } as const;
