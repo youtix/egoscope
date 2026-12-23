@@ -72,5 +72,44 @@ export const detectionSentences = {
     "These instructions cannot be changed in the app: they change only with the app's versions.",
   instructionsNotRead: 'The model instructions could not be read: try again in a moment.',
 
+  // The fate of an article: its references, recognized players, results and attached events
+  // (DET-54, DET-53, DET-47, CL-DET-07, IHM-71).
+  articleReferences: 'References',
+  articleFirstCollected: 'First collected',
+  articleFate: 'Fate',
+  articleStatus: 'Status',
+  articleAttachedEvents: 'Attached events',
+  articleNoAttachedEvent: 'No event is attached to this article.',
+  articleOpenEvent: 'Open event {id}',
+  articleNotRelevantReasons: 'Reasons it is not relevant',
+  articleRecognizedPlayers: 'Recognized players',
+  articleNoRecognizedPlayer: 'No recognized player',
+  articleNoRecognizedPlayerReason:
+    'The daily detection has not read this article yet. Its players appear here once it has.',
+  articleNoRecognizedPlayerPrefilter: 'The prefilter found no followed player in this article.',
+  articlePartReason: 'Not relevant: {reason}',
+  articleResults: 'Classification results',
+  articleNoResult: 'No classification result',
+  articleNoResultReason:
+    'The classification has not run on this article yet. Its results appear here once it has.',
+  articleNoResultWaiting:
+    'The classification is waiting for this article. Its results appear here once it has run.',
+  articleNoResultNoPlayer:
+    'The prefilter found no followed player in this article, so the classification never ran on it.',
+  articleNoResultClosed:
+    'Every part of this article was closed before the classification ran on it, for the reason written with its player.',
+  articleNoResultStored: 'No classification result is stored for this article.',
+  articleResultTitle: 'Result {n}: {player}',
+  articleClassifiedAt: 'Classified at',
+  articleModel: 'Provider and model',
+  articlePlayerCorrection: 'Player correction',
+  articlePlayerCorrectedOn: 'You corrected the player on {instant}.',
+  articleFacts: 'Facts',
+  articleNoFact: 'This result holds no fact.',
+  articleEventType: 'Event type',
+  articleJustification: 'Justification',
+  articleOutcome: 'Outcome',
+  articleReason: 'Reason',
+  articleAttachedEvent: 'Attached event',
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

@@ -4,7 +4,7 @@ import { DETECTION_VALUE_LABELS } from './detection-value-labels';
 import { VALUE_LABELS, valueLabel } from './value-labels';
 
 describe('the value labels of news collection and event detection', () => {
-  it('[DET-56] [DET-25] [COL-48] are sets that VALUE_LABELS takes whole, so that valueLabel reads each of them', () => {
+  it('[DET-56] [DET-25] [DET-54] [COL-48] are sets that VALUE_LABELS takes whole, so that valueLabel reads each of them', () => {
     const sets = Object.entries(DETECTION_VALUE_LABELS);
     const taken = new Map<string, unknown>(Object.entries(VALUE_LABELS));
 
@@ -14,6 +14,9 @@ describe('the value labels of news collection and event detection', () => {
       'CollectionRunOrigin',
       'SourceReadOutcome',
       'SourceReadFailureReason',
+      'NotRelevantReason',
+      'PartRecognition',
+      'FactOutcome',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -66,5 +69,32 @@ describe('the value labels of news collection and event detection', () => {
       "The feed's content could not be read",
       'The address no longer leads to a news feed',
     ]);
+  });
+
+  it('[DET-54] [CL-DET-12] labels each reason why an article is not relevant, in the glossary order', () => {
+    expect(DETECTION_VALUE_LABELS.NotRelevantReason.map(([, label]) => label)).toStrictEqual([
+      'No followed player',
+      'No fact',
+      'Below threshold',
+      'Old fact',
+      'Already reported by a backtest',
+      'Type rejected or withdrawn',
+      'Proposal rejected',
+      'Detached by you',
+      'Below the coverage threshold',
+    ]);
+    expect(valueLabel('NotRelevantReason', 'detached_by_user')).toBe('Detached by you');
+  });
+
+  it('[DET-54] labels who recognized a player and what became of a fact', () => {
+    expect([
+      valueLabel('PartRecognition', 'prefilter'),
+      valueLabel('PartRecognition', 'owner'),
+    ]).toStrictEqual(['Found by the prefilter', 'Added by you']);
+    expect(
+      (['attached', 'linked_to_proposal', 'not_relevant', 'superseded'] as const).map((value) =>
+        valueLabel('FactOutcome', value),
+      ),
+    ).toStrictEqual(['Attached', 'Linked to a proposal', 'Not relevant', 'Superseded']);
   });
 });
