@@ -181,6 +181,9 @@ describe('Gallery', () => {
     expect(
       within(cases).getAllByRole('heading', { level: 3, name: 'Verdict history' }),
     ).toHaveLength(2);
+    // A journey finds the filter of the "Filters" section by its name on the whole page, and
+    // a name matches by substring: no filter of this section may hold it.
+    expect(screen.getAllByRole('search', { name: /Sample cases/u })).toHaveLength(1);
   });
 
   it(
