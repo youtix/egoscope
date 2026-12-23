@@ -64,6 +64,13 @@ export type SaveResult = Readonly<
 >;
 
 /**
+ * The addresses that the result of a save links to: the type's sheet and the review of its
+ * events to requalify (TAX-25, IHM-56). The server screen writes them, since the module
+ * that builds them may not reach a browser.
+ */
+export type ResultLinks = Readonly<{ typeSheet: string; eventsToReview: string }>;
+
+/**
  * What a form of the screen shows after a submit: the errors of its fields or a message on
  * the whole save; the sheet as it now stands, changed elsewhere, until a save succeeds
  * (CL-IHM-18); or the accepted save. The modification form also holds the qualification

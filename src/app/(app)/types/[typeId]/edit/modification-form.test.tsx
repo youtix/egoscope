@@ -40,6 +40,10 @@ function renderForm(action: EditAction) {
         definition: 'A player leaves a practice before its end.',
         datingRule: 'The day of the practice.',
       }}
+      links={{
+        typeSheet: '/types/practice-walkout',
+        eventsToReview: '/types/practice-walkout/review-events',
+      }}
       bounds={coverageThresholdBounds}
       showsKnownInAdvance
     />,

@@ -11,6 +11,10 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const TYPE_ID = 'practice-walkout';
 const SHEET_LINK = 'Open the type sheet';
 const REVIEW_LINK = 'Review the events to requalify';
+const LINKS = {
+  typeSheet: '/types/practice-walkout',
+  eventsToReview: '/types/practice-walkout/review-events',
+};
 
 /** A substantive change of a research type to version 3, with its broadening and narrowing. */
 function research(
@@ -36,7 +40,7 @@ function lines(): string[] {
 
 describe('ModificationResult', () => {
   it('[TAX-20] keeps its region empty until a save is accepted', () => {
-    render(<ModificationResult result={undefined} />);
+    render(<ModificationResult links={LINKS} result={undefined} />);
 
     expect(screen.getByRole('status')).toHaveTextContent('');
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
@@ -44,7 +48,7 @@ describe('ModificationResult', () => {
 
   it('[TAX-22] says that a formal change kept the version, and links to the sheet', async () => {
     const { container } = render(
-      <ModificationResult result={{ kind: 'formal_change', typeId: TYPE_ID }} />,
+      <ModificationResult links={LINKS} result={{ kind: 'formal_change', typeId: TYPE_ID }} />,
     );
 
     expect(screen.getByRole('status')).toHaveTextContent(
@@ -59,7 +63,7 @@ describe('ModificationResult', () => {
 
   it('[TAX-24] [BKT-05] gives the count of the supplementary requests that a broadening proposed, by formatCount', async () => {
     const { container } = render(
-      <ModificationResult result={research({ supplementsProposed: 1204 }, null)} />,
+      <ModificationResult links={LINKS} result={research({ supplementsProposed: 1204 }, null)} />,
     );
 
     expect(screen.getByRole('status')).toHaveTextContent('Substantive change saved as version 3.');
@@ -73,6 +77,7 @@ describe('ModificationResult', () => {
   it('[TAX-24] [TAX-25] gives both effects of a change that broadens and narrows, one request and no event', () => {
     render(
       <ModificationResult
+        links={LINKS}
         result={research({ supplementsProposed: 1 }, { markedToRequalify: 0 })}
       />,
     );
@@ -90,6 +95,7 @@ describe('ModificationResult', () => {
   it('[CL-TAX-20] says that the calendar derivation runs again for a calendar-derived type', async () => {
     const { container } = render(
       <ModificationResult
+        links={LINKS}
         result={{
           kind: 'substantive_change',
           typeId: 'birthday',
@@ -107,7 +113,9 @@ describe('ModificationResult', () => {
   });
 
   it('[TAX-20] says that a proposal was saved, still without a version', () => {
-    render(<ModificationResult result={{ kind: 'proposal_saved', typeId: TYPE_ID }} />);
+    render(
+      <ModificationResult links={LINKS} result={{ kind: 'proposal_saved', typeId: TYPE_ID }} />,
+    );
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Proposal saved. It still has no version.',
