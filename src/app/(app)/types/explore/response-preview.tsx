@@ -133,13 +133,11 @@ function Sources({ sources }: Readonly<{ sources: SourceChecks }>): ReactNode {
       {sources.warnings.map((warning) => (
         <li key={`${warning.kind}-${String(warning.position)}`}>
           {warning.kind === 'source_dropped'
-            ? sentence('taxonomy.exploreSourceDropped', {
+            ? valueLabel('ImportWarningKind', warning.kind, {
                 n: String(warning.position),
                 cause: valueLabel('SourceDropCause', warning.cause),
               })
-            : sentence('taxonomy.exploreSourceOutletOrTitleMissing', {
-                n: String(warning.position),
-              })}
+            : valueLabel('ImportWarningKind', warning.kind, { n: String(warning.position) })}
         </li>
       ))}
     </ul>

@@ -154,8 +154,6 @@ export const taxonomySentences = {
   explorePossibleOverlaps: 'Possible overlaps',
   exploreIllustrationSources: 'Illustration sources',
   exploreNoSource: 'No illustration source.',
-  exploreSourceDropped: 'Source {n} dropped: {cause}',
-  exploreSourceOutletOrTitleMissing: 'Outlet or title missing in source {n}',
   exploreDuplicatesTitle: 'Possible duplicates',
   exploreNoDuplicate: 'No possible duplicate.',
   closeNames: 'Close names',
