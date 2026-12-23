@@ -76,7 +76,7 @@ const CONFIGURED = [
 ];
 
 /** The route as a fresh server instance with `env` loads it, over fresh process fakes. */
-async function load(env: Env = FAKE_SERVER) {
+async function load(env: Env = FAKE_SERVER, { registered = true } = {}) {
   vi.resetModules();
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
   // A server that an earlier load of the test configured leaves nothing behind.
@@ -92,7 +92,9 @@ async function load(env: Env = FAKE_SERVER) {
   const { fakeTelegram } = await import('@/lib/telegram');
   const fake = fakeTelegram();
   const ctx = { deadline: toEpochMs(AT + CALL_BUDGET_MS), signal: new AbortController().signal };
-  await fake.setWebhook(ctx, { url: ENDPOINT, secretToken: SECRET });
+  if (registered) {
+    await fake.setWebhook(ctx, { url: ENDPOINT, secretToken: SECRET });
+  }
   return {
     fake,
     ctx,
@@ -146,6 +148,15 @@ async function startCode(
 
 const NOTHING_COUNTED = attemptsOf([]);
 
+const NOTHING_LOGGED = { debug: [], info: [], warn: [], error: [] };
+/** Every call that any level of the logger received since the test began. */
+const logged = () => ({
+  debug: logger.debug.mock.calls,
+  info: logger.info.mock.calls,
+  warn: logger.warn.mock.calls,
+  error: logger.error.mock.calls,
+});
+
 describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let clock: FixedClock;
 
@@ -179,8 +190,8 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       counted: await wakePlan.drainCounters(),
       db: getDb.mock.calls.length,
       queries: stub.attempts(),
-      warned: logger.warn.mock.calls.length,
-    }).toStrictEqual({ counted: NOTHING_COUNTED, db: 0, queries: [], warned: 0 });
+      logs: logged(),
+    }).toStrictEqual({ counted: NOTHING_COUNTED, db: 0, queries: [], logs: NOTHING_LOGGED });
   });
 
   it('[TRV-67] [TEL-31] answers 401 to a missing, wrong or near-miss secret token, in the fake and in the Bot API adapter, and does nothing else', async () => {
@@ -216,15 +227,15 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect({
       db: getDb.mock.calls.length,
       queries: stub.attempts(),
-      warned: logger.warn.mock.calls.length,
+      logs: logged(),
     }).toStrictEqual({
       db: 0,
       queries: [],
-      warned: 0,
+      logs: NOTHING_LOGGED,
     });
   });
 
-  it('[TRV-67] [TEL-31] answers 401 to every call while the bot is not configured or has no webhook secret, even to a header that names a secret', async () => {
+  it('[TRV-67] [TEL-31] answers 401 to every call while the bot is not configured, has no webhook secret or has no registered webhook, even to a header that names a secret', async () => {
     const stub = noQueryDatabase();
     getDb.mockResolvedValue({ ok: true, db: stub.db });
     const withoutToken = await load({
@@ -237,20 +248,25 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
       TELEGRAM_WEBHOOK_SECRET: '',
     });
+    // The fake of this load never had a webhook registered, so it knows no secret token.
+    const unregistered = await load(FAKE_SERVER, { registered: false });
     const body = { ['update_id']: 4 };
 
     const answers = [
       await withoutToken.route.POST(signed(body)),
       await withoutSecret.route.POST(signed(body)),
       await withoutSecret.route.POST(call(body, { [HEADER]: '' })),
+      await unregistered.route.POST(signed(unregistered.fake.deliver(PRIVATE_STRANGER, 'hello'))),
     ];
     await runAfterAnswers();
 
-    expect(answers.map(({ status }) => status)).toStrictEqual([401, 401, 401]);
-    expect({ db: getDb.mock.calls.length, queries: stub.attempts() }).toStrictEqual({
-      db: 0,
-      queries: [],
-    });
+    expect(answers.map(({ status }) => status)).toStrictEqual([401, 401, 401, 401]);
+    expect({
+      db: getDb.mock.calls.length,
+      queries: stub.attempts(),
+      counted: await unregistered.wakePlan.drainCounters(),
+      logs: logged(),
+    }).toStrictEqual({ db: 0, queries: [], counted: NOTHING_COUNTED, logs: NOTHING_LOGGED });
   });
 
   it('[CA-TEL-13] [CA-TRV-34] [TRV-67] [TEL-31] [CL-TRV-21] [CL-TEL-06] answers 200 to a chat that is not linked, which gets no reply and no data, opens no database, and the next database pass journals each attempt with its instant and kind of conversation', async () => {
@@ -272,10 +288,11 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       answers.map(({ status, headers, body }) => [status, headers.get('cache-control'), body]),
     ).toStrictEqual(answers.map(() => [200, 'no-store', null]));
     expect(STRANGERS.map(({ id }) => fake.inbox(id))).toStrictEqual(STRANGERS.map(() => []));
-    expect({ db: getDb.mock.calls.length, queries: stub.attempts() }).toStrictEqual({
-      db: 0,
-      queries: [],
-    });
+    expect({
+      db: getDb.mock.calls.length,
+      queries: stub.attempts(),
+      logs: logged(),
+    }).toStrictEqual({ db: 0, queries: [], logs: NOTHING_LOGGED });
     const counted = await wakePlan.drainCounters();
     expect(counted).toStrictEqual({
       ok: true,
@@ -343,10 +360,12 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect({
       db: getDb.mock.calls.length,
       queries: stub.attempts(),
+      logs: logged(),
       counted: await wakePlan.drainCounters(),
     }).toStrictEqual({
       db: 0,
       queries: [],
+      logs: NOTHING_LOGGED,
       counted: {
         ok: true,
         counters: {
@@ -373,10 +392,12 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       link: await database.db
         .select({ chat: telegramLinks.chatId, status: telegramLinks.status })
         .from(telegramLinks),
+      logs: logged(),
     }).toStrictEqual({
       status: 200,
       opened: [0, 1],
       link: [{ chat: OWNER.id, status: 'linked' }],
+      logs: NOTHING_LOGGED,
     });
   });
 
@@ -401,6 +422,7 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     ]);
     expect(await database.db.select().from(telegramLinks)).toStrictEqual(linked);
     expect(await wakePlan.drainCounters()).toStrictEqual(NOTHING_COUNTED);
+    expect(logged()).toStrictEqual(NOTHING_LOGGED);
   });
 
   it('[TEL-37] opens the database after the answer for the linked chat blocking the bot, which breaks the link', async () => {
@@ -420,6 +442,7 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect(
       await database.db.select({ status: telegramLinks.status }).from(telegramLinks),
     ).toStrictEqual([{ status: 'broken' }]);
+    expect(logged()).toStrictEqual(NOTHING_LOGGED);
   });
 
   it('[TRV-67] answers 200 at once and leaves the work for after the answer, which counts the arrival instant', async () => {
@@ -433,6 +456,7 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect(answer.status).toBe(200);
     expect(before).toStrictEqual(NOTHING_COUNTED);
     expect(await wakePlan.drainCounters()).toStrictEqual(attemptsOf(['private']));
+    expect(logged()).toStrictEqual(NOTHING_LOGGED);
   });
 
   it('[TEL-31] answers 200 to an update that names no chat, and counts nothing', async () => {
@@ -445,10 +469,11 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
 
     expect(answer.status).toBe(200);
     expect(await wakePlan.drainCounters()).toStrictEqual(NOTHING_COUNTED);
-    expect({ db: getDb.mock.calls.length, queries: stub.attempts() }).toStrictEqual({
-      db: 0,
-      queries: [],
-    });
+    expect({
+      db: getDb.mock.calls.length,
+      queries: stub.attempts(),
+      logs: logged(),
+    }).toStrictEqual({ db: 0, queries: [], logs: NOTHING_LOGGED });
   });
 
   it('[TRV-67] [CL-TEL-06] answers 200 to a body that is no JSON or no update, counts and journals nothing, and writes one warning that holds neither the body nor a header', async () => {
@@ -473,10 +498,7 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect(
       answers.map(({ status, headers }) => [status, headers.get('cache-control')]),
     ).toStrictEqual(bodies.map(() => [200, 'no-store']));
-    expect(logger.warn.mock.calls).toStrictEqual(bodies.map(() => [NOT_AN_UPDATE]));
-    expect(JSON.stringify(Object.values(logger).flatMap((level) => level.mock.calls))).not.toMatch(
-      /secret|not json/u,
-    );
+    expect(logged()).toStrictEqual({ ...NOTHING_LOGGED, warn: bodies.map(() => [NOT_AN_UPDATE]) });
     expect(await wakePlan.drainCounters()).toStrictEqual(NOTHING_COUNTED);
     expect({
       db: getDb.mock.calls.length,
