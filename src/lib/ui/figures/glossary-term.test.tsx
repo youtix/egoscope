@@ -3,7 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { GlossaryTerm } from './glossary-term';
+import { GlossaryTerm, TermDefinitionButton } from './glossary-term';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -236,5 +236,43 @@ describe('GlossaryTerm', () => {
 
       await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     });
+  });
+});
+
+describe('TermDefinitionButton', () => {
+  it("[IHM-15] [CL-IHM-26] is a button named by the label's words, which never sends a form and opens the definition of the term", () => {
+    render(<TermDefinitionButton term="detectedEvent" label="Detected events" />);
+
+    const button = screen.getByRole('button', { name: 'Detected events' });
+    const opened = screen.getByText(DETECTED_EVENT_DEFINITION, { exact: true });
+
+    expect(button).toHaveAttribute('type', 'button');
+    expect(button).toHaveAttribute('popovertarget', opened.id);
+    expect(opened).toHaveAttribute('popover', 'auto');
+    expect(button).not.toContainElement(opened);
+  });
+
+  it('[IHM-61] draws an icon hidden from screen readers beside its hidden words', () => {
+    render(<TermDefinitionButton term="normalizedGap" label="Gap" />);
+
+    const button = screen.getByRole('button', { name: 'Gap' });
+    expect(button).toHaveProperty(
+      'innerHTML',
+      expect.stringMatching(/^<svg aria-hidden="true" focusable="false"/u),
+    );
+    expect(within(button).getByText('Gap')).toHaveClass('sr-only');
+  });
+
+  it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules, closed, then shown', async () => {
+    const { container } = render(
+      <main>
+        <TermDefinitionButton term="normalizedGap" label="Gap" />
+      </main>,
+    );
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+
+    showDefinitions();
+
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 });

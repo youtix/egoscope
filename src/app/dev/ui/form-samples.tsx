@@ -30,6 +30,12 @@ const ZONES = [
   { value: 'America/New_York', label: 'New York time' },
 ];
 
+const CONFIDENCE_LEVELS = [
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+];
+
 const REASONS = [
   { value: 'wrong-date', label: 'Wrong date' },
   { value: 'duplicate', label: 'Duplicate' },
@@ -57,7 +63,9 @@ function check(formData: FormData): Answer {
  * Every kind of field in one form, whose sample action refuses a missing name,
  * reason and checked box: the error summary, the field errors and the kept input
  * show once Save is pressed with the form empty. The list of zones tells its choice
- * as it is made, before the form is sent.
+ * as it is made, before the form is sent. The research confidence, the first label
+ * of its glossary term on the gallery, opens its definition, and the check ignores
+ * its value.
  */
 export function FieldsSample(): ReactNode {
   const [state, dispatch] = useActionState(
@@ -91,6 +99,9 @@ export function FieldsSample(): ReactNode {
         <Select options={ZONES} defaultValue="Europe/Paris" onValueChange={setZone} />
       </FormField>
       <p>{`Chosen zone, before the form is sent: ${zone}`}</p>
+      <FormField name="researchConfidence" label="Research confidence" term="researchConfidence">
+        <Select options={CONFIDENCE_LEVELS} defaultValue="high" />
+      </FormField>
       <RadioGroup
         name="reason"
         legend="Reason"

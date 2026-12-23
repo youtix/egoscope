@@ -46,6 +46,11 @@ export function ToneIcon({ tone }: Readonly<{ tone: Tone }>): ReactNode {
   return <Icon paths={TONE_PATHS[tone]} />;
 }
 
+/** The circled "i" of the info tone, for the control that opens a term's definition. */
+export function DefinitionIcon(): ReactNode {
+  return <Icon paths={TONE_PATHS.info} />;
+}
+
 /** An arrow pointing down, for a select's list. */
 export function ChevronIcon(): ReactNode {
   return <Icon paths={['m6 9 6 6 6-6']} />;

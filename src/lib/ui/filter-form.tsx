@@ -15,6 +15,7 @@ import { TextInput } from './text-input';
 
 import type { FieldErrors } from './form-context';
 import type { SelectOption } from './select';
+import type { DefinedTerm } from '@/lib/wording';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
@@ -26,18 +27,36 @@ type DateBound = Readonly<{ name: string; label: string; value: string }>;
  * choice in a closed list, whose option that applies no filter has the value `''`
  * and comes first; a search by text; a period of two dates, each optional, named
  * by its legend; or a mark, which sends `on` when ticked and nothing otherwise.
+ * A choice, a search or a mark whose label is the first one of a term of glossary
+ * section 7.7 takes `term`, as a FormField does, and opens its definition beside
+ * the label (IHM-15, CL-IHM-26). A period takes none: its legend and its two dates
+ * are the shared "Period", "First day" and "Last day" of every screen, none of
+ * which is a term.
  */
 export type FilterField =
   | Readonly<{
       kind: 'choice';
       name: string;
       label: string;
+      term?: DefinedTerm | undefined;
       options: readonly SelectOption[];
       value: string;
     }>
-  | Readonly<{ kind: 'search'; name: string; label: string; value: string }>
+  | Readonly<{
+      kind: 'search';
+      name: string;
+      label: string;
+      term?: DefinedTerm | undefined;
+      value: string;
+    }>
   | Readonly<{ kind: 'period'; legend: string; hint?: string; from: DateBound; to: DateBound }>
-  | Readonly<{ kind: 'flag'; name: string; label: string; checked: boolean }>;
+  | Readonly<{
+      kind: 'flag';
+      name: string;
+      label: string;
+      term?: DefinedTerm | undefined;
+      checked: boolean;
+    }>;
 
 export type FilterFormProps<T extends string> = Readonly<{
   /** What the filter applies to, which names its search landmark. */
@@ -174,7 +193,7 @@ function FilterControl({ field }: FilterControlProps): ReactNode {
     case 'choice': {
       return (
         <div className={FIELD_CLASSES}>
-          <FormField name={field.name} label={field.label}>
+          <FormField name={field.name} label={field.label} term={field.term}>
             <Select options={field.options} defaultValue={field.value} />
           </FormField>
         </div>
@@ -183,7 +202,7 @@ function FilterControl({ field }: FilterControlProps): ReactNode {
     case 'search': {
       return (
         <div className={FIELD_CLASSES}>
-          <FormField name={field.name} label={field.label}>
+          <FormField name={field.name} label={field.label} term={field.term}>
             <TextInput type="search" defaultValue={field.value} enterKeyHint="search" />
           </FormField>
         </div>
@@ -199,7 +218,12 @@ function FilterControl({ field }: FilterControlProps): ReactNode {
     case 'flag': {
       return (
         <div className={FIELD_CLASSES}>
-          <Checkbox name={field.name} label={field.label} defaultChecked={field.checked} />
+          <Checkbox
+            name={field.name}
+            label={field.label}
+            term={field.term}
+            defaultChecked={field.checked}
+          />
         </div>
       );
     }

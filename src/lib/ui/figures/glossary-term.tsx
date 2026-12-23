@@ -2,6 +2,8 @@ import { useId } from 'react';
 
 import { definition } from '@/lib/wording';
 
+import { DefinitionIcon } from '../icons';
+
 import type { DefinedTerm } from '@/lib/wording';
 import type { ReactNode } from 'react';
 
@@ -27,6 +29,32 @@ export type GlossaryTermProps = Readonly<{
    */
   label?: string | undefined;
 }>;
+
+/**
+ * The classes of the row that holds a field's label and the button of its
+ * definition, the button beside the words.
+ */
+export const DEFINED_LABEL_ROW_CLASSES = 'flex flex-wrap items-center gap-x-1';
+
+/**
+ * The classes of a label in that row: no wider than the row less the button, a
+ * `min-w-touch` of 2.75rem, and the gap, so that its words wrap beside the
+ * button and never push it to a line of its own (IHM-60).
+ */
+export const DEFINED_LABEL_CLASSES = 'max-w-[calc(100%-3rem)]';
+
+/** The one-sentence definition that the button targeting `id` opens above the page. */
+function DefinitionPopover({ id, text }: Readonly<{ id: string; text: string }>): ReactNode {
+  return (
+    <span
+      id={id}
+      popover="auto"
+      className="m-auto max-w-[min(24rem,calc(100%-2rem))] rounded-xl border-2 border-line-strong bg-surface p-4 text-left text-base font-normal text-ink shadow-lg"
+    >
+      {text}
+    </span>
+  );
+}
 
 /**
  * The first label of a glossary term on a screen, which opens the term's
@@ -55,13 +83,41 @@ export function GlossaryTerm({ term, plain, label: words }: GlossaryTermProps): 
       >
         {label}
       </button>
-      <span
-        id={definitionId}
-        popover="auto"
-        className="m-auto max-w-[min(24rem,calc(100%-2rem))] rounded-xl border-2 border-line-strong bg-surface p-4 text-left text-base font-normal text-ink shadow-lg"
+      <DefinitionPopover id={definitionId} text={text} />
+    </>
+  );
+}
+
+type TermDefinitionButtonProps = Readonly<{
+  /** The term of glossary section 7.7 whose definition the button opens. */
+  term: DefinedTerm;
+  /** The words of the label beside the button, which name it. */
+  label: string;
+}>;
+
+/**
+ * The control that opens the definition of a term whose label labels a field or
+ * a filter, where the label itself cannot be a button (IHM-15, CL-IHM-26): it
+ * stands beside the `<label>`, never inside it, since a `<label>` holds no other
+ * labelable element than its control, and a definition inside it would join the
+ * field's name once open (IHM-62). It is an "i" on a target a thumb hits
+ * comfortably (IHM-61), named by a hidden copy of the label's words, never by
+ * `aria-labelledby` or `aria-label`, so that a field found by its label is still
+ * found alone. It never sends the form around it, and needs no script.
+ */
+export function TermDefinitionButton({ term, label }: TermDefinitionButtonProps): ReactNode {
+  const definitionId = useId();
+  return (
+    <>
+      <button
+        type="button"
+        popoverTarget={definitionId}
+        className="inline-flex min-h-touch min-w-touch shrink-0 cursor-help items-center justify-center rounded-lg text-accent hover:bg-surface-muted"
       >
-        {text}
-      </span>
+        <DefinitionIcon />
+        <span className="sr-only">{label}</span>
+      </button>
+      <DefinitionPopover id={definitionId} text={definition(term).text} />
     </>
   );
 }
