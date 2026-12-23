@@ -335,9 +335,9 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
         expect(await link()).toMatchObject([{ status: 'linked', chatId: OWNER.id }]);
         expect(fake.inbox(OWNER.id)).toHaveLength(confirmations);
-        const call = send.mock.calls[0]?.[0];
-        expect(call?.deadline).toBe(NOW - age + WEBHOOK_CALL_BUDGET_MS);
-        expect(call?.signal.aborted).toBe(false);
+        await new Promise((resolve) => setTimeout(resolve)); // past any timer set for the deadline
+        expect(send.mock.calls[0]?.[0].deadline).toBe(NOW - age + WEBHOOK_CALL_BUDGET_MS);
+        expect(send.mock.calls[0]?.[0].signal.aborted).toBe(false);
       },
     );
   });
