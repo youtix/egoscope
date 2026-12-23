@@ -33,6 +33,8 @@ export type { ResultsProgress, ResultsRun } from './results';
 export type { TrackedGameResult } from './result-content';
 // validation-table.ts: validationTable
 // references.ts: moveCaseReferences, moveEventReferences
+export { moveCaseReferences } from './references';
+export { moveEventReferences } from './merge-references';
 // queries.ts: trackedCase, trackedCasesOfPlayer, results
 export { results, trackedCase, trackedCasesOfPlayer } from './queries';
 export type {
