@@ -56,11 +56,11 @@ async function expireTraces(tx: Transaction, cutoff: Date): Promise<number> {
  * Step 2: deletes the not-relevant articles whose retention clock started
  * `collection.notRelevantRetentionDays` ago or earlier, leaving for each a trace of its
  * cleaned link and first collection that replaces an older trace of the same link, and
- * gives their number (COL-34, COL-36, COL-38, CL-COL-08). Only the status `not_relevant`
- * is deleted: an article to analyze, awaiting classification, linked to a proposal or
- * attached never is, whatever its age, and an attached article could not be (its
- * attachments restrict the deletion). The article's sightings, parts, results and facts go
- * by cascade.
+ * gives their number (COL-34, COL-36, COL-38, CL-COL-08). Only a not-relevant article has
+ * a clock (`articles_retention_clock_check`), so the term alone selects it: an article to
+ * analyze, awaiting classification, linked to a proposal or attached is never deleted,
+ * whatever its age, and an attached article could not be (its attachments restrict the
+ * deletion). The article's sightings, parts, results and facts go by cascade.
  */
 async function deleteNotRelevantArticles(
   tx: Transaction,
@@ -69,12 +69,7 @@ async function deleteNotRelevantArticles(
 ): Promise<number> {
   const deleted = await tx
     .delete(articles)
-    .where(
-      and(
-        eq(articles.processingStatus, 'not_relevant'),
-        lte(articles.retentionClockStartedAt, cutoff),
-      ),
-    )
+    .where(lte(articles.retentionClockStartedAt, cutoff))
     .returning({ link: articles.link, firstCollectedAt: articles.firstCollectedAt });
   if (deleted.length === 0) {
     return 0;
