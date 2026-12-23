@@ -2335,6 +2335,18 @@ On the event page, `{event}` in the label of `shared_link` is the other event, w
 | plafond atteint                               | `daily_cap_reached`      | Daily cap reached   |
 | avis à une conversation qui n'est plus reliée | `chat_unlinked_notice`   | —                   |
 
+`ServiceMessageKind` — TEL-16, TEL-34
+
+| French                                        | Code value             | UI label                                      |
+| --------------------------------------------- | ---------------------- | --------------------------------------------- |
+| confirmation de mise en relation              | `link_confirmation`    | The link confirmation                         |
+| message d'essai                               | `test_message`         | The test message                              |
+| message groupé d'un passage                   | `pass_digest`          | The digest of a pass                          |
+| message groupé de fin de plage de silence     | `quiet_hours_digest`   | The digest of the quiet hours                 |
+| message de rattrapage                         | `catch_up`             | The catch-up message                          |
+| plafond atteint                               | `daily_cap_reached`    | The daily cap message                         |
+| avis à une conversation qui n'est plus reliée | `chat_unlinked_notice` | The notice to a chat that is no longer linked |
+
 `SendFailureKind` — TEL-35, TEL-37
 
 | French           | Code value  | UI label |

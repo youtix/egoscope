@@ -27,6 +27,7 @@ const SAMPLES: Readonly<Record<ParamKind, unknown>> = {
   refusal: 'syntax_error',
   cause: 'new_cases',
   notificationCategory: 'alerts',
+  serviceMessage: 'catch_up',
   code: 'suspended',
 };
 // Every reference of an entry, each naming something.
@@ -152,6 +153,80 @@ describe('the closed list of journal messages', () => {
       messageOf('password_change_refused')?.level,
       messageOf('password_change_refused_while_locked')?.level,
     ]).toStrictEqual(['warning', 'warning']);
+  });
+
+  it('[TEL-34] [TRV-42] names each message without a category by its kind in the entry of its sending', () => {
+    const rest = 'was sent on Telegram. What it announced stays in the app. What to do: nothing.';
+
+    expect(
+      [
+        'link_confirmation',
+        'test_message',
+        'pass_digest',
+        'quiet_hours_digest',
+        'catch_up',
+        'daily_cap_reached',
+        'chat_unlinked_notice',
+      ].map((message) => storedText('telegram_service_message_sent', { message })),
+    ).toStrictEqual([
+      `The link confirmation ${rest}`,
+      `The test message ${rest}`,
+      `The digest of a pass ${rest}`,
+      `The digest of the quiet hours ${rest}`,
+      `The catch-up message ${rest}`,
+      `The daily cap message ${rest}`,
+      `The notice to a chat that is no longer linked ${rest}`,
+    ]);
+  });
+
+  it('[TEL-34] journals a failed or discarded message without a category, a failure as a warning', () => {
+    expect([
+      storedText('telegram_service_message_failed', { message: 'pass_digest' }),
+      storedText('telegram_service_message_failed', { message: 'link_confirmation' }),
+      storedText('telegram_service_message_discarded', { message: 'quiet_hours_digest' }),
+      storedText('telegram_service_message_discarded', { message: 'link_confirmation' }),
+    ]).toStrictEqual([
+      'The digest of a pass could not be sent on Telegram. What it announces stays in the app. What to do: nothing; if the link is broken, link Telegram again in the notification settings.',
+      'The link confirmation could not be sent on Telegram. What it announces stays in the app. What to do: nothing; if the link is broken, link Telegram again in the notification settings.',
+      'The digest of the quiet hours was not sent on Telegram. What it would have announced stays in the app. What to do: nothing.',
+      'The link confirmation was not sent on Telegram. What it would have announced stays in the app. What to do: nothing.',
+    ]);
+  });
+
+  it('[TEL-34] [TRV-41] files each entry of a message without a category under the Telegram messages, about the message that has a row', () => {
+    const filed = [
+      'telegram_service_message_sent',
+      'telegram_service_message_failed',
+      'telegram_service_message_discarded',
+    ].map((key) => {
+      const message = messageOf(key);
+      return [message?.category, message?.level, message?.subject];
+    });
+
+    expect(filed).toStrictEqual([
+      ['telegram_message', 'info', 'notificationMessage'],
+      ['telegram_message', 'warning', 'notificationMessage'],
+      ['telegram_message', 'info', 'notificationMessage'],
+    ]);
+  });
+
+  it('[TEL-34] [CL-TEL-19] journals a failed test message, which leaves no row, in an entry about nothing', () => {
+    const message = messageOf('telegram_test_message_failed');
+
+    expect(storedText('telegram_test_message_failed', {})).toBe(
+      'The test message could not be sent on Telegram. It is not tried again. What to do: check the Telegram link in the notification settings, then send another test.',
+    );
+    expect([message?.category, message?.level, message?.subject]).toStrictEqual([
+      'telegram_message',
+      'warning',
+      'none',
+    ]);
+  });
+
+  it('[TEL-34] shows a kind that has a category as it is stored, rather than by words it does not have', () => {
+    expect(storedText('telegram_service_message_sent', { message: 'alerts' })).toBe(
+      '"alerts" was sent on Telegram. What it announced stays in the app. What to do: nothing.',
+    );
   });
 
   it('[CL-TRV-10] names a subject that exists, and says what became of one erased', () => {
