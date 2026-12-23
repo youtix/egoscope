@@ -125,12 +125,7 @@ async function register(db: Database, call: BotCall, info: WebhookInfo): Registe
   // The secret is revealed only to pass it on to Telegram, which returns it with every update.
   const registration = { url: target.value.url, secretToken: target.value.secret.reveal() };
   const { bot, ctx } = call;
-  const answer = await callBotForOwner(
-    db,
-    0,
-    async () => bot.setWebhook(ctx, registration),
-    'counted_only',
-  );
+  const answer = await callBotForOwner(db, 0, async () => bot.setWebhook(ctx, registration));
   if (!answer.ok) {
     return answer;
   }
