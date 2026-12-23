@@ -7,6 +7,7 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 
 import { requireSession } from '@/lib/auth';
+import { getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { sheetFieldLabel, sheetRefusalErrors } from '@/lib/screen-parts';
 import { coverageThresholdBounds, sheetContent } from '@/lib/taxonomy';
@@ -15,7 +16,7 @@ import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 import { MODIFICATION_KINDS, REASON_FIELD } from './schema';
 
 import type { CurrentSheet, EditState, QualificationRefusal } from './schema';
-import type { DatabaseError } from '@/lib/db';
+import type { Database, DatabaseError } from '@/lib/db';
 import type { TextProblem } from '@/lib/events';
 import type { SheetField, SheetParseRefusal } from '@/lib/screen-parts';
 import type {
@@ -92,6 +93,20 @@ export function saveTarget(bound: unknown, previous: unknown): SaveTarget | null
     expectedVersion: current?.rowVersion ?? target.data.renderedVersion,
     carried: { ...(current !== undefined && { current }), ...(preset !== undefined && { preset }) },
   };
+}
+
+/**
+ * Runs `step` of a save of `target` on the database, or says that nothing was saved when
+ * the server has none (TRV-14), carrying on what the form showed.
+ */
+export async function withDatabase(
+  target: SaveTarget,
+  step: (db: Database) => Promise<EditState>,
+): Promise<EditState> {
+  const database = await getDb();
+  return database.ok
+    ? step(database.db)
+    : { ...target.carried, message: sentence('taxonomy.editUnavailable') };
 }
 
 /** The answer to bound arguments that name no type the screen rendered. */
