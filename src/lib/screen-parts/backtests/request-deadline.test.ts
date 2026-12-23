@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
-import { requestDeadlineText } from './request-deadline';
+import { requestDeadlineShortText, requestDeadlineText } from './request-deadline';
 
 import type { ShownDeadline } from './request-deadline';
 import type { NoNextGameReason } from '@/lib/stats-engine';
@@ -104,5 +104,35 @@ describe('the deadline of a request to do', () => {
         'Not known: the player of this request could not be found. Reload the screen to see the request as it stands.',
       timeRemaining: null,
     });
+  });
+});
+
+describe('the deadline text of a list of games, in the short form', () => {
+  it('[BKT-18] [CL-IHM-04] [IHM-14] writes the game in the short form in the owner zone, with the time remaining before it', () => {
+    expect(requestDeadlineShortText(GAME, toEpochMs(TIP_OFF - 320 * MINUTE), PARIS)).toStrictEqual({
+      deadline: 'Wed 11 Nov 2026, 01:30 — Tuesday evening in the US',
+      timeRemaining: 'in 5 h 20',
+    });
+    expect(requestDeadlineShortText(GAME, TIP_OFF, NEW_YORK)).toStrictEqual({
+      deadline: 'Tue 10 Nov 2026, 19:30',
+      timeRemaining: null,
+    });
+  });
+
+  it('[BKT-18] [CL-BKT-24] writes a time to be determined as its short date and "time TBD"', () => {
+    expect(requestDeadlineShortText(TO_BE_DETERMINED, DAY_BEFORE, PARIS)).toStrictEqual({
+      deadline: 'Tue 10 Nov 2026, time TBD',
+      timeRemaining: 'tomorrow',
+    });
+  });
+
+  it('[CL-BKT-23] says why there is no game as the full form does, with no time remaining', () => {
+    expect(
+      requestDeadlineShortText(
+        { kind: 'no_game_scheduled', reason: 'team_eliminated' },
+        TIP_OFF,
+        PARIS,
+      ),
+    ).toStrictEqual({ deadline: 'No game scheduled: Team eliminated', timeRemaining: null });
   });
 });

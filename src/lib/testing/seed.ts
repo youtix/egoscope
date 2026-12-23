@@ -6,6 +6,7 @@ import { ownBereavementEvent } from './instances/own-bereavement-event';
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
 import { ownCopiedRequests } from './instances/own-copied-requests';
 import { ownDetectionJournal } from './instances/own-detection-journal';
+import { ownDetectionRequest } from './instances/own-detection-request';
 import { ownDirectoryIdentity } from './instances/own-directory-identity';
 import { ownEventsToReview } from './instances/own-events-to-review';
 import { ownJournalEntries } from './instances/own-journal-entries';
@@ -46,6 +47,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
   ['own-copied-requests', ownCopiedRequests],
   ['own-detection-journal', ownDetectionJournal],
+  ['own-detection-request', ownDetectionRequest],
   ['own-directory-identity', ownDirectoryIdentity],
   ['own-events-to-review', ownEventsToReview],
   ['own-journal-entries', ownJournalEntries],

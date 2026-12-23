@@ -46,6 +46,11 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
 });
 // An illustration source of a proposal, as `own-type-to-reject` answers it.
 const SOURCE = z.strictObject({ url: z.string(), outlet: z.string(), title: z.string() });
+// The parts that the answer of `own-detection-request` repeats: a paused player, a request
+// with its reference and a detected event with its description.
+const PAUSED_PLAYER = NAMED_PLAYER.extend({ status: z.literal('paused') });
+const REQUEST = z.strictObject({ id: z.int(), reference: z.string() });
+const EVENT = z.strictObject({ id: z.int(), description: z.string() });
 
 // An event of own-bereavement-event, which it answers in a list.
 const OWN_BEREAVEMENT_EVENT = z.strictObject({
@@ -134,6 +139,16 @@ const INSTANCE_SCHEMAS = {
       quotaCallsLeft: z.int(),
     }),
     modelId: z.string(),
+  }),
+  'own-detection-request': z.strictObject({
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    urgent: z.strictObject({
+      player: PAUSED_PLAYER,
+      request: REQUEST,
+      playedEvent: EVENT,
+      upcomingEvent: EVENT,
+    }),
+    settled: z.strictObject({ player: PAUSED_PLAYER, request: REQUEST, playedEvent: EVENT }),
   }),
   'own-directory-identity': z.strictObject({
     identity: z.strictObject({

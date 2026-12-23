@@ -8,8 +8,12 @@
 export { AlertLine } from './alerts/alert-line';
 
 // --- backtests: the deadline of a request to do and its time remaining ---
-export { requestDeadlineText } from './backtests/request-deadline';
+export { requestDeadlineShortText, requestDeadlineText } from './backtests/request-deadline';
 export type { RequestDeadlineText, ShownDeadline } from './backtests/request-deadline';
+
+// --- backtests: the line of a detected event attached to a request (BKT-18) ---
+export { attachedEventText } from './backtests/attached-event';
+export type { AttachedEventText } from './backtests/attached-event';
 
 // --- backtests: the supplementary requests proposed for one type ---
 export { allSupplementsRefusal, SupplementAcceptAll } from './backtests/supplement-accept-all';
