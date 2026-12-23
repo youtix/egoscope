@@ -7,7 +7,7 @@ import { changePassword, logOut, requireSession, SESSION_COOKIE_OPTIONS } from '
 import { getDb } from '@/lib/db';
 import { logger } from '@/lib/log';
 import { paths } from '@/lib/navigation';
-import { ERASE_DEVICE_DATA_COOKIE } from '@/lib/offline';
+import { ERASE_DEVICE_DATA_COOKIE, ERASE_DEVICE_DATA_COOKIE_SECONDS } from '@/lib/offline';
 import { getParam } from '@/lib/params';
 import { formatInstant } from '@/lib/time';
 import { formatCount, sentence } from '@/lib/wording';
@@ -17,10 +17,6 @@ import { CURRENT_PASSWORD_FIELD, NEW_PASSWORD_FIELD, passwordChangeInputOf } fro
 import type { LogOutState, PasswordChangeState } from './form-input';
 import type { LogOutScope, PasswordRefusal, ReadyError } from '@/lib/auth';
 import type { EpochMs } from '@/lib/time';
-
-// How long the login page has the device erase its data in script after a logout, in
-// seconds: enough for the login page that the logout opens, as for the login page's erase step.
-const ERASE_IN_SCRIPT_SECONDS = 300;
 
 /** The answer while the server cannot save a password, whose cause only the server log names (TRV-64). */
 function notStored(cause: string): PasswordChangeState {
@@ -118,11 +114,14 @@ export async function changePasswordAction(
 /**
  * Ends this device's session, or every session, `scope` (IHM-08, TRV-62), then opens the
  * login page, which has the device erase its copies of screens, its drafts and its storage
- * as it shows, after which Home opens (CL-IHM-10, CL-IHM-06, DSN-33). The logout removed the
- * session cookie, so the login page's erase step would find no session to erase for, and an
- * action that returned instead would see its screen shown again without a session, whose
- * guard sends the device to the login page without the erasure. A session already gone
- * leaves the device logged out all the same.
+ * as it shows, after which Home opens (CL-IHM-10, CL-IHM-06, DSN-33). The logout removes the
+ * session cookie only once the database has answered, so that a logout the server could not
+ * make leaves the device logged in, with `interface.logOutNotDone`, and a database that throws
+ * reaches the error boundary of the `(app)` group. Once the cookie is removed, the login
+ * page's erase step would find no session to erase for, and an action that returned instead
+ * would see its screen shown again without a session, whose guard sends the device to the
+ * login page without the erasure. A session already gone leaves the device logged out all
+ * the same.
  */
 async function logOutOf(scope: LogOutScope): Promise<LogOutState> {
   await requireOwner();
@@ -134,7 +133,7 @@ async function logOutOf(scope: LogOutScope): Promise<LogOutState> {
   const jar = await cookies();
   jar.set(ERASE_DEVICE_DATA_COOKIE, '1', {
     ...SESSION_COOKIE_OPTIONS,
-    maxAge: ERASE_IN_SCRIPT_SECONDS,
+    maxAge: ERASE_DEVICE_DATA_COOKIE_SECONDS,
   });
   redirect(paths.logIn(paths.home()));
 }

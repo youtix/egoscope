@@ -39,7 +39,11 @@ export { DeviceShell } from './device-shell';
 export type { DeviceShellProps } from './device-shell';
 
 // device-data.ts: clearDeviceData (F-offline)
-export { clearDeviceData, ERASE_DEVICE_DATA_COOKIE } from './device-data';
+export {
+  clearDeviceData,
+  ERASE_DEVICE_DATA_COOKIE,
+  ERASE_DEVICE_DATA_COOKIE_SECONDS,
+} from './device-data';
 
 // erase-device-data.tsx: the login page's erasure for a browser that ignores Clear-Site-Data (F-offline)
 export { EraseDeviceData } from './erase-device-data';

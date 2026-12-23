@@ -1,16 +1,17 @@
 export { ensureAccount } from './account';
 export type { AccountError, ReadyError } from './account';
 export type { LoginRefusal } from './lockout';
+export { logOut } from './log-out';
+export type { LogOutScope } from './log-out';
 export {
   changePassword,
   choosePassword,
   currentSession,
   lockoutStatus,
   logIn,
-  logOut,
   requireSession,
 } from './requests';
-export type { LoginAttempt, LogOutScope, PasswordRefusal, SessionRefusal } from './requests';
+export type { LoginAttempt, PasswordRefusal, SessionRefusal } from './requests';
 export { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from './session-cookie';
 export { endAllSessions, purgeExpired } from './sessions';
 export type {

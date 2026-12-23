@@ -14,6 +14,13 @@ import { SCREEN_COPIES_CACHE } from './screen-copies';
 export const ERASE_DEVICE_DATA_COOKIE = '__Host-egoscope-erase';
 
 /**
+ * How long, in seconds, the login page has the device erase its data in script after a
+ * session that the owner ended: enough for the login page that the logout or the erase step
+ * opens (IHM-08, DSN-33, CL-IHM-10).
+ */
+export const ERASE_DEVICE_DATA_COOKIE_SECONDS = 300;
+
+/**
  * Erases every piece of data that this device keeps for the owner: the copies of the
  * screens, the device copies of the drafts, and its storage, the last screen and its
  * scroll position among them (IHM-08, IHM-59, DSN-33, CL-IHM-06, CL-IHM-10). Each part is
