@@ -1,9 +1,8 @@
 import 'server-only';
 
-import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray } from 'drizzle-orm';
 
-import { eventTypes, eventTypeStatusChanges, typeOccurrences } from '@/lib/db';
-import { record } from '@/lib/journal';
+import { eventTypes, typeOccurrences } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
@@ -66,14 +65,6 @@ export type EntryRefusal =
   | Readonly<{ kind: 'not_an_entry'; status: EventTypeStatus }>
   | Readonly<{ kind: 'handled_by_calendar' }>;
 
-/** Why a proposal cannot be attached as an occurrence of another entry (TAX-18, H-TAX-12). */
-export type AttachRefusal =
-  | NoLongerExists
-  | Readonly<{ kind: 'not_proposed'; status: EventTypeStatus }>
-  | Readonly<{ kind: 'not_from_detection' }>
-  | Readonly<{ kind: 'same_type' }>
-  | Readonly<{ kind: 'invalid_entry'; refusal: EntryRefusal }>;
-
 /** Why an occurrence cannot be detached into a distinct proposal (TAX-18, H-TAX-12). */
 export type DetachRefusal =
   | NoLongerExists
@@ -83,14 +74,17 @@ export type DetachRefusal =
 
 const NO_LONGER_EXISTS = { kind: 'no_longer_exists' } as const;
 
-/** The type `typeId`, locked until the end of the transaction, if it exists. */
-async function lockedType(tx: Transaction, typeId: string): Promise<EventTypeRow | undefined> {
+/** The type `typeId`, locked until the end of the transaction, if it exists (TAX-18). */
+export async function lockedType(
+  tx: Transaction,
+  typeId: string,
+): Promise<EventTypeRow | undefined> {
   const [type] = await tx.select().from(eventTypes).where(eq(eventTypes.id, typeId)).for('update');
   return type;
 }
 
 /** Why `type` takes no occurrence, if it does not (TAX-18, CL-TAX-21). */
-function entryRefusal(type: EventTypeRow | undefined): EntryRefusal | undefined {
+export function entryRefusal(type: EventTypeRow | undefined): EntryRefusal | undefined {
   if (type === undefined) {
     return NO_LONGER_EXISTS;
   }
@@ -180,73 +174,6 @@ export async function addOccurrence(
   }
   await tx.insert(typeOccurrences).values(occurrenceColumns(entryId, fact, false));
   return ok({ typeId: entryId, created: false });
-}
-
-/** Why the detection proposal `proposal` cannot be attached to `entry`, if it cannot. */
-function attachRefusal(
-  proposal: EventTypeRow | undefined,
-  entry: EventTypeRow | undefined,
-): AttachRefusal | undefined {
-  if (proposal === undefined) {
-    return NO_LONGER_EXISTS;
-  }
-  if (proposal.status !== 'proposed') {
-    return { kind: 'not_proposed', status: proposal.status };
-  }
-  if (proposal.origin !== 'detection') {
-    return { kind: 'not_from_detection' };
-  }
-  if (proposal.id === entry?.id) {
-    return { kind: 'same_type' };
-  }
-  const refusal = entryRefusal(entry);
-  return refusal === undefined ? undefined : { kind: 'invalid_entry', refusal };
-}
-
-/** Rejects the proposal `typeId` as a duplicate of an existing type, with its dated transition (TAX-13). */
-async function rejectAsDuplicate(tx: Transaction, typeId: string): Promise<void> {
-  const changedAt = new Date(now());
-  await tx
-    .update(eventTypes)
-    .set({
-      status: 'rejected',
-      rejectionReason: 'duplicate_of_existing_type',
-      rowVersion: sql`${eventTypes.rowVersion} + 1`,
-    })
-    .where(eq(eventTypes.id, typeId));
-  await tx
-    .insert(eventTypeStatusChanges)
-    .values({ eventTypeId: typeId, changedAt, fromStatus: 'proposed', toStatus: 'rejected' });
-  await record(tx, { messageKey: 'type_rejected', eventTypeId: typeId });
-}
-
-/**
- * Attaches the pending detection proposal `proposalId` as an occurrence of the entry
- * `entryId`, in the caller's transaction `tx` (TAX-18, H-TAX-12, TAX-02, TAX-13): its
- * occurrences, the originating one included, move to that entry as ordinary occurrences,
- * and it is rejected as a duplicate of an existing type, with its dated transition, so
- * that its identifier stays taken; the rejection is journaled. The composed action then
- * moves its facts on the detection side. Refused when the proposal is gone, is no longer
- * proposed or does not come from detection, when both are the same type, and when the
- * entry takes no occurrence. Returns the number of occurrences moved.
- */
-export async function attachAsOccurrence(
-  tx: Transaction,
-  proposalId: string,
-  entryId: string,
-): Promise<Result<number, AttachRefusal>> {
-  const proposal = await lockedType(tx, proposalId);
-  const refusal = attachRefusal(proposal, await lockedType(tx, entryId));
-  if (refusal !== undefined) {
-    return err(refusal);
-  }
-  const moved = await tx
-    .update(typeOccurrences)
-    .set({ eventTypeId: entryId, isOriginatingFact: false })
-    .where(eq(typeOccurrences.eventTypeId, proposalId))
-    .returning({ id: typeOccurrences.id });
-  await rejectAsDuplicate(tx, proposalId);
-  return ok(moved.length);
 }
 
 /**
