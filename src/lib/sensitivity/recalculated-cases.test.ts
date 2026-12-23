@@ -17,6 +17,7 @@ import {
   DATABASE_TEST_TIMEOUT_MS,
   insertBoxScores,
   insertDetectedEvent,
+  insertEventSource,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -52,6 +53,8 @@ const LATER = toEpochMs(T + 3_600_000);
 const HOUR_MS = 3_600_000;
 const SEASON = '2024-25';
 const P01 = leaguePlayerId('p01');
+// An imported event's source, dated before every game of the season, so that it precedes the measured one.
+const PUBLISHED = { publicationDateOn: '2024-10-01' } as const;
 // An identifier that names no event of any test.
 const NO_EVENT = 999_999;
 
@@ -116,6 +119,15 @@ async function twoGames(db: Database): Promise<readonly [Game, Game]> {
   return [first, second];
 }
 
+/** Takes the lines of the started `game` away, so that his participation in it is unknown. */
+async function unpublish(db: Database, game: Game) {
+  await db.delete(boxScores).where(eq(boxScores.gameId, game.id));
+  await db
+    .update(games)
+    .set({ homeLinesPublished: false, awayLinesPublished: false })
+    .where(eq(games.id, game.id));
+}
+
 /** Writes a detected media storm of p01, recorded and dated at `at`; `overrides` replaces any column. */
 async function detected(db: Database, at: number, overrides: Columns = {}) {
   const { playerId = P01, ...columns } = overrides;
@@ -124,8 +136,8 @@ async function detected(db: Database, at: number, overrides: Columns = {}) {
 }
 
 /** Writes a detected event at `at` with its own case, as the routing does: its id and its case's. */
-async function routed(db: Database, at: number) {
-  const event = await detected(db, at);
+async function routed(db: Database, at: number, overrides: Columns = {}) {
+  const event = await detected(db, at, overrides);
   const caseId = await db.transaction(async (tx) => createCaseOfDetectedEvent(tx, event.id));
   return { eventId: event.id, caseId };
 }
@@ -147,6 +159,47 @@ async function recalculate(db: Database) {
   const scope = { kind: 'event_or_case_change', playerIds: [P01] } as const;
   await db.transaction(async (tx) => requestRecalculation(tx, scope, 'new_cases'));
   return processRecalculationJobs({ db, budget: { endsAt: LATER } }, []);
+}
+
+/** Writes a media storm of p01 that an import brought, recorded and dated to the minute at `at`. */
+async function historical(db: Database, at: number) {
+  const request = await insertRequest(db, { playerId: P01 });
+  const { id: originImportId } = await insertImport(db, { request });
+  const event = await insertHistoricalEvent(db, {
+    playerId: P01,
+    originImportId,
+    overrides: {
+      referenceAt: new Date(at),
+      referenceOffsetMinutes: 0,
+      referenceDatePrecision: 'exact',
+      createdAt: new Date(at),
+    },
+  });
+  await insertEventSource(db, { playerEventId: event.id, overrides: PUBLISHED });
+  return event;
+}
+
+/**
+ * Two media storms before his first game, in one case once recalculated, that of the first
+ * recorded, `holder`; the second, `leaving`, is then moved onto his second game, and is
+ * detected when the first is imported, imported when it is detected.
+ */
+async function leavingWorld(leavingOrigin: 'detected' | 'historical') {
+  const db = await database();
+  const [first, second] = await twoGames(db);
+  const [holderAt, leavingAt] = [first.tipOff - 3 * HOUR_MS, first.tipOff - 2 * HOUR_MS];
+  const [writeHolder, writeLeaving] =
+    leavingOrigin === 'detected' ? [historical, detected] : [detected, historical];
+  const { id: holder } = await writeHolder(db, holderAt);
+  const { id: leaving } = await writeLeaving(db, leavingAt);
+  await recalculate(db);
+  const joined = eq(events.id, leaving);
+  const [row] = await db.select({ caseId: events.caseId }).from(events).where(joined);
+  await db
+    .update(events)
+    .set({ referenceAt: new Date(second.tipOff - 2 * HOUR_MS) })
+    .where(joined);
+  return { db, first, second, holder, leaving, caseId: row?.caseId ?? 0 };
 }
 
 /** The read of p01's cases in a transaction of its own. */
@@ -329,25 +382,35 @@ describe(
       // His second game, since his team at his first comes from no earlier line.
       const [, game] = await twoGames(db);
       const { eventId, caseId } = await routed(db, game.tipOff - 2 * HOUR_MS);
-      const ofGame = eq(games.id, game.id);
-      await db.delete(boxScores).where(eq(boxScores.gameId, game.id));
-      await db
-        .update(games)
-        .set({ homeLinesPublished: false, awayLinesPublished: false })
-        .where(ofGame);
+      await unpublish(db, game);
 
       const pending = await read(db, { eventIds: [eventId] });
       await insertBoxScores(db, { playerId: P01, source: 'p01', season: SEASON });
       await db
         .update(games)
         .set({ homeLinesPublished: true, awayLinesPublished: true })
-        .where(ofGame);
+        .where(eq(games.id, game.id));
       const measured = await read(db, { eventIds: [eventId] });
 
       const fields = { caseId, eventIds: [eventId], referenceInstantAt: game.tipOff - 2 * HOUR_MS };
       const onGame = awaiting({ ...fields, statusReason: 'statistics_pending' }, game);
       expect(pending).toStrictEqual(answered([[eventId, onGame]]));
       expect(measured).toStrictEqual(answered([[eventId, measuredOn(game, fields)]]));
+    });
+
+    it('[CL-DET-15] [CL-SEN-05] gives a kept case the measured game of its stored row, not established while his participation is unknown', async () => {
+      const db = await database();
+      const [, game] = await twoGames(db);
+      const { eventId, caseId } = await routed(db, game.tipOff - 2 * HOUR_MS);
+      await unpublish(db, game);
+      await recalculate(db);
+      const assumedDismissals = new Map([[eventId, toEpochMs(game.tipOff - 1)]]);
+
+      const answers = await read(db, { eventIds: [eventId], assumedDismissals });
+
+      const fields = { caseId, eventIds: [eventId], referenceInstantAt: game.tipOff - 2 * HOUR_MS };
+      const pending = awaiting({ ...fields, statusReason: 'statistics_pending' }, game);
+      expect(answers).toStrictEqual(answered([[eventId, { ...pending, counting: 'kept' }]]));
     });
 
     it('[CL-VUE-03] gives an event without a case no stored case, the rest evaluated', async () => {
@@ -369,7 +432,9 @@ describe(
       const db = await database();
       const [first, second] = await twoGames(db);
       const stayed = await routed(db, first.tipOff - 3 * HOUR_MS);
-      const moving = await routed(db, second.tipOff - 3 * HOUR_MS);
+      // Recorded first, so that the case already on the game wins over its own.
+      const recorded = { createdAt: new Date(first.tipOff - 4 * HOUR_MS) };
+      const moving = await routed(db, second.tipOff - 3 * HOUR_MS, recorded);
       const left = await routed(db, second.tipOff - 2 * HOUR_MS);
       await recalculate(db);
       const moved = toEpochMs(first.tipOff - 2 * HOUR_MS);
@@ -396,6 +461,50 @@ describe(
           [left.eventId, behind],
         ]),
       );
+    });
+
+    it.each([
+      { leavingOrigin: 'detected', stays: 'historical', becomes: 'tracked' },
+      { leavingOrigin: 'historical', stays: 'tracked', becomes: 'historical' },
+    ] as const)(
+      '[CL-VUE-03] gives a $leavingOrigin event that leaves a $stays case a new case, $becomes as its own origin makes it, and the event that stays the stored case with its origin',
+      async ({ leavingOrigin, stays, becomes }) => {
+        const { db, first, second, holder, leaving, caseId } = await leavingWorld(leavingOrigin);
+
+        const answers = await read(db, { eventIds: [holder, leaving] });
+
+        const kept = measuredOn(first, {
+          caseId,
+          eventIds: [holder],
+          referenceInstantAt: first.tipOff - 3 * HOUR_MS,
+        });
+        const created = measuredOn(second, {
+          caseId: null,
+          eventIds: [leaving],
+          referenceInstantAt: second.tipOff - 2 * HOUR_MS,
+        });
+        expect(answers).toStrictEqual(
+          answered([
+            [holder, { ...kept, origin: stays }],
+            [leaving, { ...created, origin: becomes }],
+          ]),
+        );
+      },
+    );
+
+    it('[CL-VUE-03] [CL-DET-15] gives a kept case the origin of its stored case, a historical one that its event was in', async () => {
+      const { db, first, leaving, caseId } = await leavingWorld('detected');
+      const assumedDismissals = new Map([[leaving, first.tipOff]]);
+
+      const answers = await read(db, { eventIds: [leaving], assumedDismissals });
+
+      const ofHolder = measuredOn(first, {
+        caseId,
+        eventIds: [leaving],
+        referenceInstantAt: first.tipOff - 3 * HOUR_MS,
+      });
+      const kept = { ...ofHolder, origin: 'historical', counting: 'kept' } as const;
+      expect(answers).toStrictEqual(answered([[leaving, kept]]));
     });
 
     it('[CL-SEN-12] gives the case that the owner excluded its exclusion, on its established game', async () => {
@@ -453,12 +562,7 @@ describe(
 
     it('gives an empty answer for no event without a statement, and throws on an assumption about an event that is not one of his detected events', async () => {
       const db = await database();
-      const request = await insertRequest(db, { playerId: P01 });
-      const imported = await insertImport(db, { request });
-      const historical = await insertHistoricalEvent(db, {
-        playerId: P01,
-        originImportId: imported.id,
-      });
+      const { id: imported } = await historical(db, T);
       const statements: string[] = [];
 
       const empty = await db.transaction(async (tx) => {
@@ -468,9 +572,9 @@ describe(
 
       expect(empty).toStrictEqual(ok(new Map()));
       expect(statements).toStrictEqual([]);
-      for (const assumed of [historical.id, NO_EVENT]) {
+      for (const assumed of [imported, NO_EVENT]) {
         await expect(
-          read(db, { eventIds: [historical.id], assumedDismissals: new Map([[assumed, T]]) }),
+          read(db, { eventIds: [imported], assumedDismissals: new Map([[assumed, T]]) }),
         ).rejects.toThrow(`Event ${String(assumed)} is not one of the player's detected events`);
       }
     });

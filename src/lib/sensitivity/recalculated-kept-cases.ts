@@ -14,7 +14,7 @@ import { present } from './case-rows';
 import type { CaseStatusReason } from './calculation-values';
 import type { CaseStatus } from './case-queries';
 import type { Transaction } from '@/lib/db';
-import type { CaseId, CaseOrigin, DismissedCase, GameId } from '@/lib/stats-engine';
+import type { CaseId, CaseOrigin, DismissedCase, GameId, PlayerEventId } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** A measured game and its scheduled start. */
@@ -30,25 +30,16 @@ type StoredKeptCase = Readonly<{
   measuredGame: MeasuredGameStart | null;
 }>;
 
-/** The stored case of a dismissed case's earliest-recorded event, null when that event has none. */
-export type StoredCaseReader = (dismissed: DismissedCase) => StoredKeptCase | null;
+/** The stored case of a kept case's earliest-recorded event, null when that event has none. */
+export type StoredCaseReader = (keptCase: DismissedCase) => StoredKeptCase | null;
 
 /** The instant of a stored date, none for none. */
 const instantOf = (at: Date | null): EpochMs | null =>
   at === null ? null : toEpochMs(at.getTime());
 
-/**
- * Reads, in one statement of the caller's transaction `tx`, the stored case of each event
- * of the `dismissed` cases with its measured game, and gives for each of these cases the
- * stored case of its earliest-recorded event, by creation instant then id as the case
- * writer orders them, as it is, or null when that event has no case (CL-DET-15,
- * CL-VUE-03, SEN-48). Locks nothing.
- */
-export async function storedCasesOf(
-  tx: Transaction,
-  dismissed: readonly DismissedCase[],
-): Promise<StoredCaseReader> {
-  const rows = await tx
+/** Each of the events `eventIds` with its stored case and that case's measured game, in the order they were recorded. */
+async function rowsOf(tx: Transaction, eventIds: readonly PlayerEventId[]) {
+  return tx
     .select({
       eventId: events.id,
       stored: {
@@ -63,13 +54,23 @@ export async function storedCasesOf(
     .from(events)
     .leftJoin(cases, eq(cases.id, events.caseId))
     .leftJoin(games, eq(games.id, cases.measuredGameId))
-    .where(
-      inArray(
-        events.id,
-        dismissed.flatMap(({ eventIds }) => eventIds),
-      ),
-    )
+    .where(inArray(events.id, eventIds))
     .orderBy(asc(events.createdAt), asc(events.id));
+}
+
+/**
+ * Reads, in one statement of the caller's transaction `tx`, the stored case of each event
+ * of the `keptCases` with its measured game, and gives for each of these cases the
+ * stored case of its earliest-recorded event, by creation instant then id as the case
+ * writer orders them, as it is, or null when that event has no case (CL-DET-15,
+ * CL-VUE-03, SEN-48). Locks nothing, and sends no statement when no case is kept.
+ */
+export async function storedCasesOf(
+  tx: Transaction,
+  keptCases: readonly DismissedCase[],
+): Promise<StoredCaseReader> {
+  const keptEventIds = keptCases.flatMap(({ eventIds }) => eventIds);
+  const rows = keptEventIds.length === 0 ? [] : await rowsOf(tx, keptEventIds);
   return ({ eventIds }) => {
     const earliest = rows.find(({ eventId }) => eventIds.includes(eventId));
     const { stored, game } = present(earliest, `stored event among ${eventIds.join(', ')}`);

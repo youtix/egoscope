@@ -11,7 +11,7 @@ import { ok } from '@/lib/result';
 import { evaluatePlayer } from '@/lib/stats-engine';
 import { toEpochMs } from '@/lib/time';
 
-import { present } from './case-rows';
+import { originOf, present } from './case-rows';
 import { readState, targetsOf } from './case-store';
 import { buildPlayerInput } from './inputs';
 import { storedCasesOf } from './recalculated-kept-cases';
@@ -205,7 +205,7 @@ function answerOf(
   return {
     caseId: kept === null ? null : kept.id,
     eventIds: evaluated.eventIds,
-    origin: evaluated.origin,
+    origin: originOf(target),
     counting: isApart ? 'measured_apart' : 'counted',
     ...evaluatedValues(evaluated, of.input),
   };
@@ -221,7 +221,8 @@ function answerOf(
  * statement is a `select` that locks no row, and it opens no savepoint.
  *
  * Each answer gives the stored case that the write keeps, null for a new case; the case's
- * events; its origin; how it counts, `counted`, `measured_apart` when all its events are
+ * events; its origin, the stored case's own or, for a new case, that of its
+ * earliest-recorded event; how it counts, `counted`, `measured_apart` when all its events are
  * dismissed, the last at or after the scheduled start of its expected game, or `kept`
  * otherwise; its status, reason and reference instant; its measured game, the very value
  * that the write puts in `cases.measured_game_id`, whatever the status, with that game's
@@ -265,7 +266,8 @@ export async function recalculatedCasesOf(
   const { cases: evaluatedCases, dismissedCases } = evaluation;
   const results = { playerId, cases: evaluatedCases };
   const targets = targetsOf(results, await readState(tx, results));
-  const storedCaseOf = await storedCasesOf(tx, dismissedCases);
+  const keptCases = dismissedCases.filter(({ counting }) => counting === 'kept');
+  const storedCaseOf = await storedCasesOf(tx, keptCases);
   const of = { targets, dismissedCases, storedCaseOf, input };
   return ok(new Map(eventIds.map((eventId) => [eventId, answerOf(eventId, of)])));
 }

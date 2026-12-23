@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import fc from 'fast-check';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -9,9 +9,13 @@ import {
   DATABASE_TEST_TIMEOUT_MS,
   insertBoxScores,
   insertDetectedEvent,
+  insertEventSource,
   insertEventType,
+  insertHistoricalEvent,
+  insertImport,
   insertLeagueSeason,
   insertPlayer,
+  insertRequest,
   leaguePlayerId,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -44,8 +48,10 @@ const SEASON = '2024-25';
 const P01 = leaguePlayerId('p01');
 const CONTRACT = 'contract-signing';
 const OF_CONTRACT = { eventTypeId: CONTRACT, sheetEventTypeId: CONTRACT } as const;
-// Few runs, since each builds and recalculates a database of its own.
-const PROPERTY_RUNS = 4;
+// An imported event's source, dated before every game of the season, so that it precedes the measured one.
+const PUBLISHED = { publicationDateOn: '2024-10-01' } as const;
+// Few runs, since each builds and recalculates a database of its own; the first ones are the `EXAMPLES`.
+const PROPERTY_RUNS = 25;
 
 /** One of his games: its identifier and its scheduled start. */
 type Game = Readonly<{ id: number; tipOff: EpochMs }>;
@@ -55,16 +61,6 @@ type Columns = Partial<typeof events.$inferInsert>;
 
 // A dismissal, without the version that `dismissAt` reads.
 const DISMISS = { kind: 'dismiss', dismissal: { reason: 'not_an_event' } } as const;
-
-/** Runs `run` with the clock at `at`, then puts the clock back. */
-async function during<R>(at: number, run: () => Promise<R>): Promise<R> {
-  const restore = installFakeClock(fixedClock(toEpochMs(at)));
-  try {
-    return await run();
-  } finally {
-    restore();
-  }
-}
 
 /** Writes the media storm, the season and p01 with his lines. */
 async function seed(db: Database): Promise<Database> {
@@ -105,9 +101,8 @@ async function twoGames(db: Database): Promise<readonly [Game, Game]> {
 
 /** Writes a detected media storm of p01, recorded and dated at `at`; `overrides` replaces any column. */
 async function detected(db: Database, at: number, overrides: Columns = {}) {
-  const { playerId = P01, ...columns } = overrides;
   const dated = { referenceAt: new Date(at), createdAt: new Date(at) };
-  return insertDetectedEvent(db, { playerId, overrides: { ...dated, ...columns } });
+  return insertDetectedEvent(db, { playerId: P01, overrides: { ...dated, ...overrides } });
 }
 
 /** Writes a detected event at `at` with its own case, as the routing does: its id and its case's. */
@@ -118,8 +113,9 @@ async function routed(db: Database, at: number, overrides: Columns = {}) {
 }
 
 /** The owner's dismissal of the event at the instant `at`, on the version stored. */
-async function dismissAt(db: Database, eventId: number, at: number) {
-  await during(at, async () => {
+async function dismissAt(db: Database, eventId: number, at: EpochMs) {
+  const restore = installFakeClock(fixedClock(at));
+  try {
     const [row] = await db.select().from(events).where(eq(events.id, eventId));
     const expectedVersion = row?.rowVersion ?? 0;
     const saved = await db.transaction(async (tx) =>
@@ -128,7 +124,9 @@ async function dismissAt(db: Database, eventId: number, at: number) {
     if (!saved.ok) {
       throw new Error(`The change of event ${String(eventId)} was refused`);
     }
-  });
+  } finally {
+    restore();
+  }
 }
 
 /** Records a job of p01 with `cause` and runs every job (CL-SEN-16). */
@@ -139,10 +137,7 @@ async function recalculate(db: Database, cause: RecalculationCause = 'new_cases'
 }
 
 /** The read of p01's cases in a transaction of its own. */
-async function read(
-  db: Database,
-  query: Omit<RecalculatedCasesQuery, 'playerId'> & Readonly<{ playerId?: string }>,
-) {
+async function read(db: Database, query: Omit<RecalculatedCasesQuery, 'playerId'>) {
   return db.transaction(async (tx) => recalculatedCasesOf(tx, { playerId: P01, ...query }));
 }
 
@@ -270,28 +265,46 @@ describe(
       expect(answers).toStrictEqual(answered([[event.id, null]]));
     });
 
-    it('[CL-VUE-03] [CL-DET-15] gives a kept case of two events the stored case of its earliest-recorded event, by creation instant before id', async () => {
+    it('[CL-VUE-03] [CL-DET-15] gives a kept case of two events the stored case of its earliest-recorded event, by creation instant then id, whatever their reference instants', async () => {
       const db = await database();
       const [game] = await twoGames(db);
-      const stored = toEpochMs(game.tipOff - 2 * HOUR_MS);
-      // Stored first, recorded last.
-      const later = await routed(db, game.tipOff - HOUR_MS, { createdAt: new Date(stored) });
-      const earlier = await routed(db, stored, { createdAt: new Date(stored - 1) });
+      const recorded = game.tipOff - 5 * HOUR_MS;
+      // The lowest id and the earliest reference instant, but recorded last.
+      const last = await routed(db, game.tipOff - 3 * HOUR_MS, {
+        createdAt: new Date(recorded + 1),
+      });
+      const createdAt = new Date(recorded);
+      const earliest = await routed(db, game.tipOff - HOUR_MS, { createdAt });
+      const tied = await routed(db, game.tipOff - 2 * HOUR_MS, { createdAt });
+      const eventIds = [last.eventId, tied.eventId, earliest.eventId];
       const dismissedAt = toEpochMs(game.tipOff - 1);
-      const dismissals = new Map([
-        [later.eventId, dismissedAt],
-        [earlier.eventId, dismissedAt],
-      ]);
+      const assumedDismissals = new Map(eventIds.map((eventId) => [eventId, dismissedAt]));
 
-      const answers = await read(db, { eventIds: [later.eventId], assumedDismissals: dismissals });
+      const answers = await read(db, { eventIds: [last.eventId], assumedDismissals });
 
-      const fields = {
-        caseId: earlier.caseId,
-        eventIds: [earlier.eventId, later.eventId],
-        referenceInstantAt: stored,
+      const { caseId } = earliest;
+      const kept = keptAwaiting({ caseId, eventIds, referenceInstantAt: game.tipOff - HOUR_MS });
+      expect(answers).toStrictEqual(answered([[last.eventId, kept]]));
+    });
+
+    it('[CL-DET-15] reads the stored rows of kept cases in one statement, and sends none when the dismissed case is measured apart', async () => {
+      const db = await database();
+      const [game] = await twoGames(db);
+      const { eventId } = await routed(db, game.tipOff - 2 * HOUR_MS);
+      const statementsAt = async (dismissedAt: number) => {
+        const statements: string[] = [];
+        const assumedDismissals = new Map([[eventId, toEpochMs(dismissedAt)]]);
+        await db.transaction(async (tx) => {
+          recordStatements(tx, statements);
+          await recalculatedCasesOf(tx, { playerId: P01, eventIds: [eventId], assumedDismissals });
+        });
+        return statements.filter((statement) => statement.includes('left join "cases"')).length;
       };
-      const kept = keptAwaiting(fields);
-      expect(answers).toStrictEqual(answered([[later.eventId, kept]]));
+
+      const ofKept = await statementsAt(game.tipOff - 1);
+      const ofApart = await statementsAt(game.tipOff);
+
+      expect({ ofKept, ofApart }).toStrictEqual({ ofKept: 1, ofApart: 0 });
     });
 
     it('[CL-DET-15] [CL-VUE-03] gives a kept case its stored row, a reference instant of a type known in advance included, and counts it again once assumed reinstated', async () => {
@@ -300,7 +313,7 @@ describe(
       const [game] = await twoGames(db);
       const { eventId, caseId } = await routed(db, game.tipOff - 2 * HOUR_MS, OF_CONTRACT);
       await recalculate(db);
-      await dismissAt(db, eventId, game.tipOff - HOUR_MS);
+      await dismissAt(db, eventId, toEpochMs(game.tipOff - HOUR_MS));
       await recalculate(db, 'event_dismissed');
 
       const stored = await read(db, { eventIds: [eventId] });
@@ -353,7 +366,9 @@ describe(
       });
 
       const written = seen.sent.filter((statement) => !statement.startsWith('select '));
-      const locking = seen.sent.filter((statement) => /for (?:update|share)/i.test(statement));
+      const locking = seen.sent.filter((statement) =>
+        /\bfor (?:no key update|update|key share|share)\b/i.test(statement),
+      );
       expect(seen.sent.length).toBeGreaterThan(0);
       expect(written).toStrictEqual([]);
       expect(locking).toStrictEqual([]);
@@ -362,13 +377,22 @@ describe(
   },
 );
 
-/** An event of a run: before his first game or between his first two, and its dismissal. */
+/**
+ * An event of a run: detected or imported; whether a detected one has its own case before
+ * any job, as the routing gives it; before his first game or between his first two; how long
+ * before his first game it is recorded; whether its date is moved onto the other game before
+ * the read; and the dismissal of a detected one.
+ */
 const runEvent = fc.record({
+  origin: fc.constantFrom('detected', 'historical'),
+  isRouted: fc.boolean(),
   slot: fc.constantFrom('before_first', 'between'),
+  recordedHoursBefore: fc.integer({ min: 4, max: 6 }),
+  isMoved: fc.boolean(),
   dismissal: fc.constantFrom('none', 'before_first_start', 'at_first_start'),
 });
 
-/** The events of a run, at most three, and whether a job attaches their cases before the read. */
+/** The events of a run, at most three, and whether a job writes their cases before the moves and the read. */
 const scenario = fc.record({
   runEvents: fc.array(runEvent, { minLength: 1, maxLength: 3 }),
   isRecalculatedFirst: fc.boolean(),
@@ -377,44 +401,107 @@ const scenario = fc.record({
 /** The value that an arbitrary draws. */
 type Drawn<A> = A extends fc.Arbitrary<infer V> ? V : never;
 
-/** A written event of a run and the instant of its dismissal, null when it is not dismissed. */
-type RunEvent = Readonly<{ eventId: number; dismissedAt: EpochMs | null }>;
+/** A detected event of a run with its own case, recorded first, neither moved nor dismissed; `drawn` replaces any value. */
+const example = (drawn: Partial<Drawn<typeof runEvent>> = {}): Drawn<typeof runEvent> => ({
+  origin: 'detected',
+  isRouted: true,
+  slot: 'before_first',
+  recordedHoursBefore: 6,
+  isMoved: false,
+  dismissal: 'none',
+  ...drawn,
+});
 
-/**
- * Writes the events of a run, each with its own case and recorded before his first game,
- * so that every dismissal follows it.
- */
-async function writeRun(
-  db: Database,
-  runEvents: readonly Drawn<typeof runEvent>[],
-  [first, second]: readonly [Game, Game],
-): Promise<readonly RunEvent[]> {
-  const written: RunEvent[] = [];
-  const createdAt = new Date(first.tipOff - 4 * HOUR_MS);
-  for (const [index, { slot, dismissal }] of runEvents.entries()) {
-    const tipOff = slot === 'before_first' ? first.tipOff : second.tipOff;
-    const { eventId } = await routed(db, tipOff - (index + 1) * HOUR_MS, { createdAt });
-    const offset = dismissal === 'before_first_start' ? -1 : 0;
-    const dismissedAt = dismissal === 'none' ? null : toEpochMs(first.tipOff + offset);
-    written.push({ eventId, dismissedAt });
-  }
-  return written;
-}
+const IMPORTED = example({ origin: 'historical' });
+// An event that joins the case of one recorded before it, then leaves it for the other game.
+const LEAVING = { isRouted: false, recordedHoursBefore: 5, isMoved: true } as const;
+// An event that joins, from the other game, the case of one recorded no earlier.
+const JOINING = example({ slot: 'between', isMoved: true });
+const BEFORE_START = { dismissal: 'before_first_start' } as const;
 
-/** What the property compares: a stored case, its measured game's start, and a kept case's whole row. */
-type Compared = Readonly<{
-  caseId: number | 'new';
-  status: string;
-  statusReason: string | null;
-  measuredGameId: number | null;
-  origin: string;
-  referenceInstantAt: number | null;
-  scheduledStartAt: number | null;
-  keptRow: unknown;
+/** The runs that every execution holds: each kind of answer, whatever the seed draws. */
+const EXAMPLES: [Drawn<typeof scenario>][] = [
+  // A new tracked case left by a historical one, then a new historical case left by a tracked one.
+  [{ runEvents: [IMPORTED, example(LEAVING)], isRecalculatedFirst: true }],
+  [{ runEvents: [example(), { ...IMPORTED, ...LEAVING }], isRecalculatedFirst: true }],
+  // A historical case that keeps its origin when a detected event recorded first joins it.
+  [{ runEvents: [JOINING, IMPORTED], isRecalculatedFirst: true }],
+  // A kept case: its row rewritten by the case that keeps it, its row as it was, and none.
+  [{ runEvents: [IMPORTED, example({ ...LEAVING, ...BEFORE_START })], isRecalculatedFirst: true }],
+  [{ runEvents: [example(BEFORE_START)], isRecalculatedFirst: true }],
+  [{ runEvents: [example({ ...BEFORE_START, isRouted: false })], isRecalculatedFirst: false }],
+  // A case measured apart.
+  [{ runEvents: [example({ dismissal: 'at_first_start' })], isRecalculatedFirst: false }],
+];
+
+/** A written event of a run: the game its case is on at the read, and its dismissal's instant, null for none. */
+type RunEvent = Readonly<{
+  eventId: number;
+  gameId: number;
+  recordedHoursBefore: number;
+  dismissedAt: EpochMs | null;
+  move: (() => Promise<unknown>) | null;
 }>;
 
-/** What the answer says the run writes; a kept case's row is the one before the run. */
-function expectedOf(answer: RecalculatedCase, before: readonly CaseRow[]): Compared {
+/** Writes the `index`th event of a run, with its own case when it is routed. */
+async function writeRunEvent(
+  db: Database,
+  drawn: Drawn<typeof runEvent>,
+  at: Readonly<{ index: number; games: readonly [Game, Game]; originImportId: number }>,
+): Promise<RunEvent> {
+  const [first, second] = at.games;
+  const { origin, slot, recordedHoursBefore, isMoved, dismissal } = drawn;
+  const [from, other] = slot === 'before_first' ? [first, second] : [second, first];
+  const dateOn = (game: Game) => ({
+    referenceAt: new Date(game.tipOff - (at.index + 1) * HOUR_MS),
+  });
+  const columns = {
+    ...dateOn(from),
+    createdAt: new Date(first.tipOff - recordedHoursBefore * HOUR_MS),
+  };
+  const isDetected = origin === 'detected';
+  const { id } = isDetected
+    ? await insertDetectedEvent(db, { playerId: P01, overrides: columns })
+    : await insertHistoricalEvent(db, {
+        playerId: P01,
+        originImportId: at.originImportId,
+        overrides: { ...columns, referenceOffsetMinutes: 0, referenceDatePrecision: 'exact' },
+      });
+  if (!isDetected) {
+    await insertEventSource(db, { playerEventId: id, overrides: PUBLISHED });
+  } else if (drawn.isRouted) {
+    await db.transaction(async (tx) => createCaseOfDetectedEvent(tx, id));
+  }
+  const offset = dismissal === 'before_first_start' ? -1 : 0;
+  return {
+    eventId: id,
+    gameId: isMoved ? other.id : from.id,
+    recordedHoursBefore,
+    dismissedAt: isDetected && dismissal !== 'none' ? toEpochMs(first.tipOff + offset) : null,
+    move: isMoved
+      ? async () => db.update(events).set(dateOn(other)).where(eq(events.id, id))
+      : null,
+  };
+}
+
+/** The answer of the read for each event of a run. */
+type Answers = ReadonlyMap<number, RecalculatedCase | null>;
+
+/** Whether the run leaves the row of the kept case `answer` as it was: no evaluated case keeps it. */
+const isRowLeft = (answer: RecalculatedCase, answers: Answers): boolean =>
+  answer.counting === 'kept' &&
+  [...answers.values()].every(
+    (other) => other?.caseId !== answer.caseId || other.counting === 'kept',
+  );
+
+/** What the answer says the run writes, null for no case; the row of a case left as it was is the one before the run. */
+function expectedOf(
+  answer: RecalculatedCase | null,
+  of: Readonly<{ answers: Answers; before: readonly CaseRow[] }>,
+) {
+  if (answer === null) {
+    return null;
+  }
   const { caseId, status, statusReason, origin, referenceInstantAt, measuredGame } = answer;
   return {
     caseId: caseId ?? 'new',
@@ -424,38 +511,27 @@ function expectedOf(answer: RecalculatedCase, before: readonly CaseRow[]): Compa
     origin,
     referenceInstantAt,
     scheduledStartAt: measuredGame?.scheduledStartAt ?? null,
-    keptRow: answer.counting === 'kept' ? before.find(({ id }) => id === caseId) : null,
+    keptRow: isRowLeft(answer, of.answers) ? of.before.find(({ id }) => id === caseId) : null,
   };
 }
 
 /**
- * The stored case of `eventId` after the run, or, for a kept case, that of its
- * earliest-recorded event, by creation instant then id.
+ * What the run left in the stored case of the event `eventId`, null when it has none; a case
+ * that did not exist before is new.
  */
-async function storedCaseIdOf(db: Database, eventId: number, answer: RecalculatedCase) {
-  const ofCase = answer.counting === 'kept' ? answer.eventIds : [eventId];
-  const [earliest] = await db
-    .select({ caseId: events.caseId })
-    .from(events)
-    .where(inArray(events.id, [...ofCase]))
-    .orderBy(asc(events.createdAt), asc(events.id));
-  return earliest?.caseId ?? 0;
-}
-
-/** What the run wrote in the stored case of `eventId`; a case that did not exist before is new. */
 async function actualOf(
   db: Database,
   eventId: number,
-  of: Readonly<{ answer: RecalculatedCase; before: readonly CaseRow[] }>,
-): Promise<Compared> {
-  const caseId = await storedCaseIdOf(db, eventId, of.answer);
+  of: Readonly<{ isRowCompared: boolean; before: readonly CaseRow[] }>,
+) {
   const [stored] = await db
     .select({ row: cases, scheduledStartAt: games.scheduledStartAt })
-    .from(cases)
+    .from(events)
+    .innerJoin(cases, eq(cases.id, events.caseId))
     .leftJoin(games, eq(games.id, cases.measuredGameId))
-    .where(eq(cases.id, caseId));
+    .where(eq(events.id, eventId));
   if (stored === undefined) {
-    throw new Error(`Event ${String(eventId)} has no case after the run`);
+    return null;
   }
   const { row, scheduledStartAt } = stored;
   return {
@@ -466,47 +542,68 @@ async function actualOf(
     origin: row.origin,
     referenceInstantAt: row.referenceInstantAt?.getTime() ?? null,
     scheduledStartAt: scheduledStartAt?.getTime() ?? null,
-    keptRow: of.answer.counting === 'kept' ? row : null,
+    keptRow: of.isRowCompared ? row : null,
   };
 }
 
-/** The answer for `eventId`, which every event of a run has. */
-function answerOf(answers: Awaited<ReturnType<typeof read>>, eventId: number): RecalculatedCase {
-  const answer = answers.ok ? answers.value.get(eventId) : null;
-  if (answer === undefined || answer === null) {
-    throw new Error(`No answer for event ${String(eventId)}`);
+/** The earliest-recorded event of those on the game of `event`, by creation instant then id: his cases have one type. */
+function earliestWith(event: RunEvent, written: readonly RunEvent[]): number {
+  const [earliest = event] = written
+    .filter(({ gameId }) => gameId === event.gameId)
+    .toSorted((one, other) => other.recordedHoursBefore - one.recordedHoursBefore);
+  return earliest.eventId;
+}
+
+/** Writes the events of a run and their cases, a job's when it runs first, then moves those that move. */
+async function writeRun(db: Database, { runEvents, isRecalculatedFirst }: Drawn<typeof scenario>) {
+  const request = await insertRequest(db, { playerId: P01 });
+  const { id: originImportId } = await insertImport(db, { request });
+  const ofGames = await twoGames(db);
+  const written: RunEvent[] = [];
+  for (const [index, drawn] of runEvents.entries()) {
+    written.push(await writeRunEvent(db, drawn, { index, games: ofGames, originImportId }));
   }
-  return answer;
+  if (isRecalculatedFirst) {
+    await recalculate(db);
+  }
+  for (const { move } of written) {
+    await move?.();
+  }
+  return written;
 }
 
 /**
  * One run of the property, on a database of its own: the read, then the dismissals and the
- * job; gives what the job wrote and what the read answered, event by event.
+ * job; gives, event by event, what the read answered and what the job left in its case, or,
+ * for a kept case and for no case, in that of the earliest-recorded event of its game.
  */
-async function runOf({ runEvents, isRecalculatedFirst }: Drawn<typeof scenario>) {
+async function runOf(drawn: Drawn<typeof scenario>) {
   const created = await createTestDatabase();
   try {
     const db = await seed(created.db);
-    const written = await writeRun(db, runEvents, await twoGames(db));
-    if (isRecalculatedFirst) {
-      await recalculate(db);
-    }
-    const eventIds = written.map(({ eventId }) => eventId);
+    const written = await writeRun(db, drawn);
     const assumed = written.flatMap(({ eventId, dismissedAt }) =>
       dismissedAt === null ? [] : [[eventId, dismissedAt] as const],
     );
-    const answers = await read(db, { eventIds, assumedDismissals: new Map(assumed) });
+    const eventIds = written.map(({ eventId }) => eventId);
+    const seen = await read(db, { eventIds, assumedDismissals: new Map(assumed) });
+    const answers: Answers = seen.ok ? seen.value : new Map();
     const before = await db.select().from(cases).orderBy(asc(cases.id));
     for (const [eventId, at] of assumed) {
       await dismissAt(db, eventId, at);
     }
     await recalculate(db, 'event_dismissed');
 
-    const actual: Compared[] = [];
-    for (const eventId of eventIds) {
-      actual.push(await actualOf(db, eventId, { answer: answerOf(answers, eventId), before }));
+    const actual: Awaited<ReturnType<typeof actualOf>>[] = [];
+    const expected: ReturnType<typeof expectedOf>[] = [];
+    for (const event of written) {
+      const answer = answers.get(event.eventId) ?? null;
+      const isWritten = answer !== null && answer.counting !== 'kept';
+      const eventId = isWritten ? event.eventId : earliestWith(event, written);
+      const isRowCompared = answer !== null && isRowLeft(answer, answers);
+      actual.push(await actualOf(db, eventId, { isRowCompared, before }));
+      expected.push(expectedOf(answer, { answers, before }));
     }
-    const expected = eventIds.map((eventId) => expectedOf(answerOf(answers, eventId), before));
     return { actual, expected };
   } finally {
     await created.close();
@@ -514,7 +611,7 @@ async function runOf({ runEvents, isRecalculatedFirst }: Drawn<typeof scenario>)
 }
 
 describe('the read and the recalculation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[SEN-48] [CL-DET-15] [CL-SEN-16] [CL-VUE-03] answers for each event what the recalculation then writes in its stored case', async () => {
+  it('[SEN-48] [CL-DET-15] [CL-SEN-16] [CL-VUE-03] answers for each event what the recalculation then writes in its stored case, a new one included, whatever its origin', async () => {
     onTestFinished(installFakeClock(fixedClock(T)));
 
     await fc.assert(
@@ -522,7 +619,7 @@ describe('the read and the recalculation', { timeout: DATABASE_TEST_TIMEOUT_MS }
         const { actual, expected } = await runOf(drawn);
         expect(actual).toStrictEqual(expected);
       }),
-      { numRuns: PROPERTY_RUNS },
+      { numRuns: PROPERTY_RUNS, examples: EXAMPLES },
     );
   });
 });
