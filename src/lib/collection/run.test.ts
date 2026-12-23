@@ -12,6 +12,7 @@ import {
   incidents,
   journalEntries,
   pressSources,
+  taskRuns,
 } from '@/lib/db';
 import { setParam } from '@/lib/params';
 import { fakePressFeeds } from '@/lib/press-feeds';
@@ -26,8 +27,11 @@ import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
 import type { FakeFeed, FakePressFeeds, PressFeedsError } from '@/lib/press-feeds';
+import type { RunRequest, ScheduledTask } from '@/lib/scheduler';
 import type { FixedClock } from '@/lib/time';
 
+// An on-demand run asked in a test starts no pass of its own.
+vi.mock(import('next/server'), () => ({ after: vi.fn() }));
 vi.mock(import('node:timers/promises'), async (importOriginal) => ({
   ...(await importOriginal()),
   setTimeout: vi.fn(),
@@ -54,6 +58,12 @@ const story = (name: string, at: number) => ({
 /** `count` stories of Ridgeway, one every `everyMs` after `from`, the oldest first. */
 const posts = (from: number, count: number, everyMs: number) =>
   Array.from({ length: count }, (_, rank) => story('ridgeway', from + (rank + 1) * everyMs));
+
+/** A schedule's next occurrence, due at AT in every pass, so that a pass starts a scheduled run. */
+async function dueAtAt() {
+  await Promise.resolve();
+  return AT;
+}
 
 /** The run module of a fresh process, over the fake press feeds or, misconfigured, without them. */
 async function load(hasFakes: boolean) {
@@ -109,18 +119,26 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }
 
   /**
-   * A run of the pass `passId` started at `startedAt`; written as finished, since its chunks
-   * read only its start and its pass, and one task has one running run at most.
+   * A run of the pass `passId` started at `startedAt` by `trigger`; written as finished,
+   * since its chunks read only its rows, and one task has one running run at most.
    */
   async function startRun(
     passId: string = randomUUID(),
     startedAt: number = now(),
-    parentRunId?: number,
+    trigger: 'scheduled' | 'on_demand' = 'scheduled',
   ) {
     const at = new Date(startedAt);
-    return insertCollectionRun(db, {
-      overrides: { passId, startedAt: at, dueAt: at, parentRunId: parentRunId ?? null },
-    });
+    return insertCollectionRun(db, { overrides: { passId, startedAt: at, dueAt: at, trigger } });
+  }
+
+  /**
+   * The resumption of `stopped` as the scheduler writes it (TRV-30): `stopped` closed as
+   * interrupted, then a new row of its pass, its parent and its trigger, started now.
+   */
+  async function resume(stopped: Awaited<ReturnType<typeof startRun>>) {
+    const interrupted = { result: 'interrupted' } as const;
+    await db.update(taskRuns).set(interrupted).where(eq(taskRuns.id, stopped.id));
+    return startRun(stopped.passId ?? '', now(), stopped.trigger);
   }
 
   /** Runs one chunk of `run` from `cursor` with a budget ending at `endsAt`. */
@@ -239,7 +257,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const stopped = await startRun();
     await expect(runChunk(stopped)).rejects.toThrow(CRASH);
     clock.advance(5 * MINUTE_MS);
-    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    const resumed = await resume(stopped);
     const result = await runChunk(resumed);
     expect({ result, reached }).toStrictEqual({
       result: SUCCEEDED,
@@ -273,7 +291,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     // The process stopped before the scheduler wrote the result: a new row of the pass
     // resumes from the cursor that the scheduler saved.
     clock.advance(5 * MINUTE_MS);
-    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    const resumed = await resume(stopped);
     expect(await runChunk(resumed, undefined, cursor)).toStrictEqual(SUCCEEDED);
     const rows = await reads();
     expect({
@@ -307,7 +325,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     // source; a new row of the pass resumes.
     clock.advance(5 * MINUTE_MS);
     await source('lakeshore');
-    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    const resumed = await resume(stopped);
     expect(await runChunk(resumed)).toStrictEqual(SUCCEEDED);
     expect({
       reached: [...reached],
@@ -332,6 +350,85 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await source('ridgeway', { publicSportsPressAttestedAt: new Date(AT + 1) });
     expect(await collectOnce()).toStrictEqual(SUCCEEDED);
     expect(reached).toStrictEqual([feedAt('bayside')]);
+  });
+
+  it('[COL-13] [CL-COL-20] reads every source again in each run of a pass that resumes none, an on-demand run then a scheduled one, with a source added during the pass', async () => {
+    const [bayside, lakeshore] = [await source('bayside'), await source('lakeshore')];
+    crashAt = feedAt('lakeshore');
+    const stopped = await startRun();
+    await expect(runChunk(stopped)).rejects.toThrow(CRASH);
+    clock.advance(MINUTE_MS);
+    const resumed = await resume(stopped);
+    expect(await runChunk(resumed)).toStrictEqual(SUCCEEDED);
+    clock.advance(MINUTE_MS);
+    const harbor = await source('harbor');
+    clock.advance(MINUTE_MS);
+    const onDemand = await startRun(stopped.passId ?? '', now(), 'on_demand');
+    expect(await runChunk(onDemand)).toStrictEqual(SUCCEEDED);
+    clock.advance(MINUTE_MS);
+    const scheduled = await startRun(stopped.passId ?? '');
+    expect(await runChunk(scheduled)).toStrictEqual(SUCCEEDED);
+    const every = [bayside, lakeshore, harbor];
+    const again = every.map(({ feedUrl }) => feedUrl);
+    const rows = await reads();
+    expect({ reached, rows: rows.map(({ runId, sourceId }) => [runId, sourceId]) }).toStrictEqual({
+      reached: [feedAt('bayside'), feedAt('lakeshore'), ...again, ...again],
+      rows: [
+        [stopped.id, bayside.id],
+        [resumed.id, lakeshore.id],
+        ...[onDemand, scheduled].flatMap((run) => every.map(({ id }) => [run.id, id])),
+      ],
+    });
+  });
+
+  it('[CA-COL-24] [COL-14] [COL-13] defers an on-demand collection asked during a scheduled one, then reads every source again in the same pass without a duplicate', async () => {
+    await source('bayside');
+    const { execute } = await import('@/lib/scheduler');
+    const { requestOnDemand } = await import('./on-demand');
+    const taps: RunRequest[] = [];
+    const collection: ScheduledTask = {
+      key: 'news-collection',
+      schedules: [{ kind: 'computed', nextDueAt: dueAtAt }],
+      run: async ({ runId, passId, cursor, budget }) => {
+        if (taps.length === 0) {
+          taps.push(await requestOnDemand(db, [collection]));
+        }
+        const signal = new AbortController().signal;
+        return loaded.runCollection(db, { runId, passId, cursor, endsAt: budget.endsAt, signal });
+      },
+    };
+    readMs = 1;
+    expect(await execute(db, [collection])).toMatchObject({ ok: true });
+    const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
+    const [first, second] = runs;
+    const counts = await db
+      .select({ items: collectionSourceReads.itemsRead, new: collectionSourceReads.newArticles })
+      .from(collectionSourceReads)
+      .orderBy(asc(collectionSourceReads.id));
+    const stored = await db.select({ id: articles.id }).from(articles);
+    expect({
+      taps,
+      runs: runs.map(({ trigger, result }) => [trigger, result]),
+      samePass: first?.passId === second?.passId,
+      after: (second?.startedAt?.getTime() ?? 0) >= (first?.finishedAt?.getTime() ?? Infinity),
+      reached,
+      counts,
+      stored: stored.length,
+    }).toStrictEqual({
+      taps: [{ ok: true, deferred: true }],
+      runs: [
+        ['scheduled', 'succeeded'],
+        ['on_demand', 'succeeded'],
+      ],
+      samePass: true,
+      after: true,
+      reached: [feedAt('bayside'), feedAt('bayside')],
+      counts: [
+        { items: 1, new: 1 },
+        { items: 1, new: 0 },
+      ],
+      stored: 1,
+    });
   });
 
   it('[COL-24] admits an item exactly 3 days old at the parameter’s default, and counts one a millisecond older as too old', async () => {
