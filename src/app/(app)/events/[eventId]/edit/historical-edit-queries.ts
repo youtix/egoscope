@@ -9,6 +9,7 @@ import {
   formatDate,
   formatInstant,
   formatZoneName,
+  listTimeZones,
   localOccurrenceInstant,
   toEpochMs,
   toZoned,
@@ -59,10 +60,9 @@ function offsetZone(offsetMinutes: number): string | null {
 }
 
 /**
- * Whether the day and time at which the instant `at` was written, `written`, give `at`
- * back when typed in `zone`: not when `zone` had another offset then, nor in the repeated
- * hour of a fall-back, which a typed time reads as its first occurrence, nor for a time
- * written with seconds.
+ * Whether the day and time at which the instant `at`, a whole minute, was written,
+ * `written`, give `at` back when typed in `zone`: not when `zone` had another offset then,
+ * nor in the repeated hour of a fall-back, which a typed time reads as its first occurrence.
  */
 function isGivenBack(zone: string, at: EpochMs, written: LocalDateTime): boolean {
   return localOccurrenceInstant(written.on, written.time, zone) === at;
@@ -70,24 +70,28 @@ function isGivenBack(zone: string, at: EpochMs, written: LocalDateTime): boolean
 
 /**
  * A stored date as the form shows it (CL-IMP-31, CL-IMP-09): a date alone with no time;
- * an instant at the day and time it was written, so that saving it unchanged changes
- * nothing (IMP-32), with no zone when the owner's zone names it, otherwise in the first
+ * an instant at the day and time it was written, cut to the minute that the form's time
+ * holds, so that saving it unchanged changes nothing (IMP-32) and typing it again keeps
+ * its day and offset, with no zone when the owner's zone names it, otherwise in the first
  * zone that does: that of its whole-hour offset, then any zone of the database, such as
- * one at +05:30 for that offset; an instant that no zone gives back, such as one written
- * with seconds, shows in the owner's zone, and a save that leaves it as shown leaves it
- * out (`shownDates`).
+ * one at +05:30 for that offset; an instant written with seconds is named by the minute
+ * that holds it, its seconds alone lost once the owner changes its row or another source
+ * row, and one that no zone gives back shows in the owner's zone, and a save that leaves
+ * either as shown leaves it out (`shownDates`).
  */
 function dateFields(date: DateOrInstant, zone: string): DateFields {
   if (date.at === null) {
     return { on: date.on, time: '', zone: '' };
   }
   const { at } = date;
-  const written = toZoned(toEpochMs(at + date.offsetMinutes * MS_PER_MINUTE), UTC);
-  if (isGivenBack(zone, at, written)) {
+  const minute = toEpochMs(at - (((at % MS_PER_MINUTE) + MS_PER_MINUTE) % MS_PER_MINUTE));
+  const written = toZoned(toEpochMs(minute + date.offsetMinutes * MS_PER_MINUTE), UTC);
+  if (isGivenBack(zone, minute, written)) {
     return { ...written, zone: '' };
   }
-  const named = [offsetZone(date.offsetMinutes), ...Intl.supportedValuesOf('timeZone')].find(
-    (candidate): candidate is string => candidate !== null && isGivenBack(candidate, at, written),
+  const named = [offsetZone(date.offsetMinutes), ...listTimeZones()].find(
+    (candidate): candidate is string =>
+      candidate !== null && isGivenBack(candidate, minute, written),
   );
   return named === undefined ? { ...toZoned(at, zone), zone: '' } : { ...written, zone: named };
 }

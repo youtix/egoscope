@@ -178,7 +178,8 @@ async function refusedState(
 /**
  * Saves the posted correction in one transaction (IMP-32, CL-IMP-31, CL-IMP-37), then,
  * once it is committed, starts the recalculation that it recorded (CL-SEN-16) and opens the
- * event page; a refused one requests no run and answers what the form shows.
+ * event page; a save that changed nothing recorded none and requests no run, nor does a
+ * refused one, which answers what the form shows.
  */
 export async function save(target: Target, formData: FormData): Promise<EditState> {
   const posted = postedCorrection(formData, target.version);
@@ -187,7 +188,9 @@ export async function save(target: Target, formData: FormData): Promise<EditStat
     return correctHistorical(tx, target.eventId, leftAsShown(posted.correction, shown));
   });
   if (result.ok) {
-    await requestRun(target.db, registry(), 'recalculation');
+    if (result.value.changed.length > 0) {
+      await requestRun(target.db, registry(), 'recalculation');
+    }
     redirect(paths.event(target.eventId));
   }
   return refusedState(target, result, posted);

@@ -133,6 +133,19 @@ describe('save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
+  it('[IMP-32] [CL-SEN-16] opens the event page and requests no run for a save that changes nothing', async () => {
+    const unchanged = new FormData();
+    unchanged.append('injuryReturn', historical.injuryReturn);
+    unchanged.append('gameStakes', historical.gameStakes);
+
+    await expect(
+      save({ db, eventId: historical.id, version: historical.rowVersion }, unchanged),
+    ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+    expect(requestedTasks()).toStrictEqual([]);
+    const [row] = await db.select().from(events).where(eq(events.id, historical.id));
+    expect(row).toStrictEqual(historical);
+  });
+
   it('[CL-IHM-18] [CL-SEN-16] requests no run for a version the page no longer shows', async () => {
     await expect(saveContext(historical, historical.rowVersion + 1)).resolves.toMatchObject({
       status: 'changed_elsewhere',

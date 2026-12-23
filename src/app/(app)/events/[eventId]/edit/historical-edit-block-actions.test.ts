@@ -50,12 +50,13 @@ const LATER = toEpochMs(AT + 3_600_000);
 const PLAN = { computedAt: AT, entries: [{ task: 'purge', dueAt: LATER }], probes: [] } as const;
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
 const SECOND_LINK = 'https://daily.example.org/2024/11/20/storm';
-// Three instants that no form field holds at the owner's offset in New York, each with its
-// day and its offset as written: at +05:30, in the repeated hour of a fall-back, and with
-// seconds.
+// Four instants that no form field holds at the owner's offset in New York, each with its
+// day and its offset as written: at +05:30, in the repeated hour of a fall-back, with
+// seconds, and with seconds at +05:30, 01:30:15 on 22 November.
 const AT_INDIA_OFFSET = { on: '2024-11-22', at: Date.UTC(2024, 10, 21, 20), offset: 330 };
 const FALL_BACK_SECOND = { on: '2024-11-03', at: Date.UTC(2024, 10, 3, 6, 30), offset: -300 };
 const WITH_SECONDS = { on: '2024-11-20', at: Date.UTC(2024, 10, 20, 14, 5, 30), offset: 0 };
+const INDIA_SECONDS = { on: '2024-11-22', at: Date.UTC(2024, 10, 21, 20, 0, 15), offset: 330 };
 const SESSION = {
   ok: true,
   value: { id: 4, device: 'Phone', openedAt: AT, passwordStatus: 'chosen' },
@@ -347,6 +348,7 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['at +05:30', AT_INDIA_OFFSET],
       ['in the repeated hour of a fall-back', FALL_BACK_SECOND],
       ['with seconds', WITH_SECONDS],
+      ['with seconds at +05:30', INDIA_SECONDS],
     ])(
       '[IMP-32] [CL-IMP-31] [CL-IHM-04] changes nothing when a public date and a source written %s are saved as the form shows them',
       async (_case, written) => {
@@ -362,11 +364,12 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     it.each([
-      ['at +05:30', AT_INDIA_OFFSET],
-      ['in the repeated hour of a fall-back', FALL_BACK_SECOND],
+      ['at +05:30', AT_INDIA_OFFSET, AT_INDIA_OFFSET.at],
+      ['in the repeated hour of a fall-back', FALL_BACK_SECOND, FALL_BACK_SECOND.at],
+      ['with seconds at +05:30, but for its seconds', INDIA_SECONDS, AT_INDIA_OFFSET.at],
     ])(
       '[IMP-32] [CL-IMP-31] keeps a source written %s as it is when the owner adds another',
-      async (_case, written) => {
+      async (_case, written, keptAt) => {
         const before = await writtenAt(written);
         const formData = await shownForm(historical.id);
         appendSource(formData, 7, { url: SECOND_LINK, outlet: '', title: '', date: written.on });
@@ -374,7 +377,8 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         await savesAndOpens(formData);
 
         const [kept, added] = await sourcesOf(historical.id);
-        expect(kept).toStrictEqual(before.sources[0]);
+        // The day and the offset as written, which the stored row holds before the save.
+        expect(kept).toStrictEqual({ ...before.sources[0], publicationAt: new Date(keptAt) });
         expect(added).toMatchObject({ url: SECOND_LINK, publicationDateOn: written.on });
       },
     );

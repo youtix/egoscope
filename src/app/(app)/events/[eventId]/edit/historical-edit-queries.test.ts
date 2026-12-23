@@ -35,6 +35,10 @@ const IN_AN_INDIA_ZONE: unknown = expect.stringMatching(/^Asia\/(?:Calcutta|Colo
 const FALL_BACK_SECOND = toEpochMs(Date.UTC(2024, 10, 3, 6, 30));
 // 20 November 2024 at 14:05:30 UTC, written with its seconds, which no form field holds.
 const WITH_SECONDS = toEpochMs(Date.UTC(2024, 10, 20, 14, 5, 30));
+// 21 November 2024 at 20:00:15 UTC, written 01:30:15 the next day at +05:30.
+const INDIA_WITH_SECONDS = toEpochMs(Date.UTC(2024, 10, 21, 20, 0, 15));
+// 20 November 1965 at 14:05:30 UTC, an instant before 1970 written with its seconds.
+const BEFORE_1970_WITH_SECONDS = toEpochMs(Date.UTC(1965, 10, 20, 14, 5, 30));
 // An offset that no zone of the database has: past +14:00.
 const BEYOND_ANY_ZONE = 900;
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
@@ -207,12 +211,27 @@ describe('readEventEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { on: '2024-11-03', time: '01:30', zone: 'Etc/GMT+5' },
     ],
     [
-      'a time written with seconds, which no zone gives back, in that zone',
-      { at: WITH_SECONDS, offsetMinutes: 0 },
+      'a time written with seconds at the owner’s offset, at its minute, with no zone',
+      { at: WITH_SECONDS, offsetMinutes: NEW_YORK_OFFSET },
       { on: '2024-11-20', time: '09:05', zone: '' },
     ],
+    [
+      'a time written with seconds, at its minute, in the zone of its offset',
+      { at: WITH_SECONDS, offsetMinutes: 0 },
+      { on: '2024-11-20', time: '14:05', zone: 'UTC' },
+    ],
+    [
+      'a time written with seconds at +05:30, at its day and minute, in a zone that has it then',
+      { at: INDIA_WITH_SECONDS, offsetMinutes: INDIA_OFFSET },
+      { on: '2024-11-22', time: '01:30', zone: IN_AN_INDIA_ZONE },
+    ],
+    [
+      'a time before 1970 written with seconds, at the minute that holds it',
+      { at: BEFORE_1970_WITH_SECONDS, offsetMinutes: 0 },
+      { on: '1965-11-20', time: '14:05', zone: 'UTC' },
+    ],
   ])(
-    '[IMP-32] [CL-IMP-31] shows an owner in New York only a zone that gives back the stored instant: %s',
+    '[IMP-32] [CL-IMP-31] shows an owner in New York only a zone that gives back the stored instant, to the minute: %s',
     async (_case, { at, offsetMinutes }, shown) => {
       await expect(publicDateOf(offsetMinutes, at, 'America/New_York')).resolves.toStrictEqual(
         shown,
