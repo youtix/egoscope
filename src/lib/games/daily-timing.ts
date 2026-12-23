@@ -108,6 +108,10 @@ export function nextProbeAt(from: EpochMs, at: EpochMs, intervalMs: number): Epo
   return toEpochMs(from + steps * intervalMs);
 }
 
+/** Whether `refreshedAt` is a refresh made after `threshold`, holding a day's games (CL-TRV-23). */
+export const isPast = (refreshedAt: EpochMs | null, threshold: EpochMs | null): boolean =>
+  refreshedAt !== null && threshold !== null && refreshedAt > threshold;
+
 /** The context of one call of the publication: a short deadline, and a signal of its own. */
 const callContext = (at: EpochMs) => ({
   deadline: toEpochMs(at + PUBLICATION_CALL_MS),
@@ -154,7 +158,7 @@ export function publicationProbe(
     await bumpCounter({ probeCall: 'statsSource' }, at)();
     const outcome = await source.getPublication(callContext(at), { knownVersion: state.version });
     const read = outcome.ok && outcome.value.kind === 'read' ? outcome.value : null;
-    if (read !== null && read.data.refreshedAt > state.threshold) {
+    if (read !== null && isPast(read.data.refreshedAt, state.threshold)) {
       return FOUND;
     }
     const version = read === null ? state.version : read.version;
@@ -190,10 +194,6 @@ export async function dayTiming(
     intervalMs: params.get('scheduler.statsProbeIntervalMinutes') * MINUTE_MS,
   };
 }
-
-/** Whether `refreshedAt` is a refresh made after `threshold`, holding a day's games (CL-TRV-23). */
-export const isPast = (refreshedAt: EpochMs | null, threshold: EpochMs | null): boolean =>
-  refreshedAt !== null && threshold !== null && refreshedAt > threshold;
 
 /** The publication as the `publication` row stores it, or nothing read yet. */
 export async function storedPublication(db: Database | Transaction): Promise<SeenPublication> {
