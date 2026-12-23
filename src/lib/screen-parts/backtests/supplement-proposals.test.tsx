@@ -3,6 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { paths } from '@/lib/navigation';
 import { Button, EmptyState, GlossaryTerm, Notice } from '@/lib/ui';
 
 import { SupplementProposals } from './supplement-proposals';
@@ -32,7 +33,7 @@ function lines(accept: () => void): readonly SupplementProposalLine[] {
       player: 'Abel Quinto',
       offer: {
         action: 'update',
-        request: { href: '/backtests/7', reference: 'REQ-2026-0007' },
+        request: { href: paths.request(7), reference: 'REQ-2026-0007' },
         text: UPDATE,
       },
     },
@@ -41,7 +42,7 @@ function lines(accept: () => void): readonly SupplementProposalLine[] {
       player: 'Nico Ferrand',
       offer: {
         action: 'wait',
-        request: { href: '/backtests/9', reference: 'REQ-2026-0009' },
+        request: { href: paths.request(9), reference: 'REQ-2026-0009' },
         text: WAITS,
       },
     },

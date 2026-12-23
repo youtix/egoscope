@@ -1,7 +1,7 @@
 import { Card, TextLink } from '@/lib/ui';
 
 import type { SupplementOffer } from '@/lib/backtests';
-import type { Href } from '@/lib/ui';
+import type { Route } from 'next';
 import type { ReactElement, ReactNode } from 'react';
 
 /**
@@ -13,7 +13,7 @@ export type SupplementLineOffer =
   | Readonly<{ action: 'create'; accept: ReactNode }>
   | Readonly<{
       action: Exclude<SupplementOffer['action'], 'create'>;
-      request: Readonly<{ href: Href<string>; reference: string }>;
+      request: Readonly<{ href: Route<`/backtests/${string}`>; reference: string }>;
       text: string;
     }>;
 

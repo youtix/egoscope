@@ -11,11 +11,16 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: harness.guardScreen,
 }));
-vi.mock(import('./validation-screen'), () => ({ ValidationScreen: vi.fn(() => null) }));
+vi.mock(import('./validation-screen'), () => ({
+  ValidationScreen: vi.fn<typeof ValidationScreen>(),
+}));
 
 /** The page of the proposal `contract-dispute`. */
 async function page() {
-  return ValidationPage({ params: Promise.resolve({ typeId: 'contract-dispute' }) });
+  return ValidationPage({
+    params: Promise.resolve({ typeId: 'contract-dispute' }),
+    searchParams: Promise.resolve({}),
+  });
 }
 
 describe('the validation page', () => {
