@@ -41,6 +41,7 @@ export type ParamKind =
   | 'refusal'
   | 'cause'
   | 'notificationCategory'
+  | 'serviceMessage'
   | 'code';
 
 /**

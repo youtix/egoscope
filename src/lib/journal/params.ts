@@ -10,6 +10,7 @@ import {
   codesOf,
   CONVERSATION_WORDS,
   NOTIFICATION_CATEGORY_WORDS,
+  SERVICE_MESSAGE_WORDS,
   SERVICE_WORDS,
   TRIGGER_WORDS,
   wordsFor,
@@ -45,6 +46,7 @@ const PARAM_SCHEMAS = {
   refusal: z.enum(codesOf(BLOCKING_ERROR_WORDS)),
   cause: z.enum(codesOf(CAUSE_WORDS)),
   notificationCategory: z.enum(codesOf(NOTIFICATION_CATEGORY_WORDS)),
+  serviceMessage: z.enum(codesOf(SERVICE_MESSAGE_WORDS)),
   code: z.string(),
 } as const satisfies Readonly<Record<ParamKind, z.ZodType>>;
 
@@ -97,6 +99,9 @@ const WRITERS: Readonly<Record<ParamKind, Writer>> = {
   cause: writer(PARAM_SCHEMAS.cause, (value) => wordsFor(CAUSE_WORDS, value)),
   notificationCategory: writer(PARAM_SCHEMAS.notificationCategory, (value) =>
     wordsFor(NOTIFICATION_CATEGORY_WORDS, value),
+  ),
+  serviceMessage: writer(PARAM_SCHEMAS.serviceMessage, (value) =>
+    wordsFor(SERVICE_MESSAGE_WORDS, value),
   ),
   code: writer(PARAM_SCHEMAS.code, (value) => value),
 };
