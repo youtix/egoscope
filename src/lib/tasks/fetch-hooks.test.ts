@@ -6,6 +6,7 @@ import {
   calendarDerivationRequests,
   cases,
   createTestDatabase,
+  events,
   games,
   recalculationJobs,
   taskRuns,
@@ -387,7 +388,7 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     });
   });
 
-  it("[CL-IMP-17] classifies the case of an event saved to verify, its player's schedule not stored, in the recalculation that the arrival of that schedule records, before the case is measured", async () => {
+  it("[CA-IMP-10] [IMP-18] [CL-IMP-17] classifies the case of an event saved to verify and the event's precedence, its player's schedule not stored, in the recalculation that the arrival of that schedule records, before the case is measured", async () => {
     holder.source = sourceOf({ line: false });
     onTestFinished(() => {
       holder.source = null;
@@ -395,9 +396,15 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const { db, playerId } = await base(AFTER_SEASON, 'p05');
     await setOwnerParam(db, 'games.minBaselineGames', LEAGUE_BASELINE_GAMES);
     await stormOn(db, { playerId, day: EVENT_DAY, precedence: 'to_verify' });
+    const precedenceOf = async () =>
+      db
+        .select({ precedence: events.precedence })
+        .from(events)
+        .where(eq(events.playerId, playerId));
     await expect(caseOf(db)).resolves.toStrictEqual([
       { status: 'awaiting_game', statusReason: 'precedence_to_verify', measuredGameId: null },
     ]);
+    await expect(precedenceOf()).resolves.toStrictEqual([{ precedence: 'to_verify' }]);
 
     await enqueue(db, seasonFile('season_games', 4));
     await enqueue(db, seasonFile('season_box_scores', 4));
@@ -452,5 +459,7 @@ describe('the hooks of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await expect(caseOf(db)).resolves.toStrictEqual([
       { status: 'measured', statusReason: null, measuredGameId: measured?.id },
     ]);
+    // Its source, dated on the event's day, precedes the US date of the measured game.
+    await expect(precedenceOf()).resolves.toStrictEqual([{ precedence: 'established' }]);
   });
 });

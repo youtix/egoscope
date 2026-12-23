@@ -1,5 +1,5 @@
 // Every case and every profile of one followed player, from his data (SEN-01 to SEN-27,
-// SEN-32, SEN-36, CL-SEN-05, CL-SEN-06): each event attached to its measured game on its
+// SEN-32, SEN-36, IMP-18, CL-SEN-05, CL-SEN-06): each event attached to its measured game on its
 // own and given its state, the events grouped into cases, each case measured against its
 // season baseline, judged by the doubtful-case criteria and the owner's manual decisions
 // and given its review flags (evaluate-cases.ts, evaluate-game.ts), then the profile of
@@ -12,7 +12,8 @@ import { evaluateCases } from './evaluate-cases';
 import { casesByView, hasProfiles, hasTallyEvent } from './evaluate-trend';
 import { profileViewValues } from './profile-view';
 
-import type { EngineParams, EventTypeId } from '../types';
+import type { Precedence } from '../measured-game/precedence';
+import type { EngineParams, EventTypeId, PlayerEventId } from '../types';
 import type { DismissedCase } from './case-counting';
 import type {
   CaseEvaluation,
@@ -30,14 +31,18 @@ export type PlayerProfile = Readonly<{
 }>;
 
 /**
- * A player's evaluation (SEN-05, SEN-48, CL-SEN-05, CL-VUE-03): his cases, those that count
- * and those measured apart, in the order of their earliest events; his profiles; and his
- * cases all of whose events are dismissed, measured apart or kept, in the same order.
+ * A player's evaluation (SEN-05, SEN-48, IMP-18, CL-SEN-05, CL-VUE-03, CL-IMP-17): his
+ * cases, those that count and those measured apart, in the order of their earliest events;
+ * his profiles; his cases all of whose events are dismissed, measured apart or kept, in the
+ * same order; and the precedence of each of his historical events, the class that its
+ * case's attachment used, to verify when a rule before the walk decides its case, in the
+ * order of his cases, then of each case's events.
  */
 export type PlayerEvaluation = Readonly<{
   cases: readonly EvaluatedCase[];
   profiles: readonly PlayerProfile[];
   dismissedCases: readonly DismissedCase[];
+  precedences: ReadonlyMap<PlayerEventId, Precedence>;
 }>;
 
 /**
@@ -101,7 +106,9 @@ function dismissedCaseOf({ counting, evaluated }: CaseEvaluation): readonly Dism
  * event not dismissed counts from those events; a case all of whose events are dismissed
  * counts in no profile, and is named in `dismissedCases`, measured apart among his cases
  * when the last dismissal came at or after its expected game's scheduled start, kept and
- * among none of them otherwise.
+ * among none of them otherwise. Each historical event gets the precedence its case was
+ * decided with (IMP-18, CL-IMP-17), never classified a second time; a calendar-derived or
+ * a detected event gets none.
  */
 export function evaluatePlayer(
   input: PlayerEvaluationInput,
@@ -116,5 +123,6 @@ export function evaluatePlayer(
       .map(({ evaluated }) => evaluated),
     profiles: input.types.flatMap((type) => profileOf(type, counted, setting) ?? []),
     dismissedCases: evaluations.flatMap((evaluation) => dismissedCaseOf(evaluation)),
+    precedences: new Map(evaluations.flatMap(({ precedences }) => precedences)),
   };
 }
