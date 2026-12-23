@@ -1,11 +1,8 @@
 import { eq } from 'drizzle-orm';
-import { revalidatePath } from 'next/cache';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { requireSession } from '@/lib/auth';
-import { inProgress } from '@/lib/backtests';
-import { backtestRequests, createTestDatabase, getDb, transaction } from '@/lib/db';
-import { logger } from '@/lib/log';
+import { hideInProgressBanner, inProgress } from '@/lib/backtests';
+import { backtestRequests, createTestDatabase, getDb, serveTestDatabase } from '@/lib/db';
 import { getUiSetting, setParam } from '@/lib/params';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import {
@@ -21,21 +18,28 @@ import { hideInProgressBannerAction } from './in-progress-banner-actions';
 
 import type { Database } from '@/lib/db';
 
-// The session check, the database behind `getDb()` and `transaction()` (which opens the
-// process database, so a test runs it on its own), and the refresh of the screens that a
-// save asks for.
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
-vi.mock(import('@/lib/db'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getDb: vi.fn(),
-  transaction: vi.fn(),
-}));
-vi.mock(import('@/lib/log'), () => ({
+// The session check, the log and the refresh of the screens that a save asks for are
+// replaced. The save and the read of the database are the real ones, watched, so that a test
+// sees whether the save ran, or has one of them answer for a case that a test database
+// cannot play.
+const { requireSession, revalidatePath, logger } = vi.hoisted(() => ({
+  requireSession: vi.fn(),
+  revalidatePath: vi.fn(),
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
+vi.mock(import('@/lib/auth'), () => ({ requireSession }));
+vi.mock(import('@/lib/backtests'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, hideInProgressBanner: vi.fn(actual.hideInProgressBanner) };
+});
+vi.mock(import('@/lib/db'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, getDb: vi.fn(actual.getDb) };
+});
+vi.mock(import('@/lib/log'), () => ({ logger }));
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
-  revalidatePath: vi.fn(),
+  revalidatePath,
 }));
 
 // Monday 23 November 2026, 10:00 in Paris, and a minute.
@@ -50,12 +54,10 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   beforeEach(async () => {
     vi.clearAllMocks();
     const database = await createTestDatabase();
+    onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
-    vi.mocked(getDb).mockResolvedValue({ ok: true, db });
-    vi.mocked(transaction).mockImplementation(async (work) =>
-      db.transaction(async (tx) => work(tx)),
-    );
-    vi.mocked(requireSession).mockResolvedValue(ok(SESSION));
+    requireSession.mockResolvedValue(ok(SESSION));
     await insertEventType(db);
     await insertPlayer(db, { source: 'p04' });
     const request = await insertRequest(db, { playerId: leaguePlayerId('p04') });
@@ -64,11 +66,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       .update(backtestRequests)
       .set({ lastCopiedAt: new Date(NOW - 12 * MINUTE) })
       .where(eq(backtestRequests.id, request.id));
-    const restoreClock = installFakeClock(fixedClock(NOW));
-    return async () => {
-      restoreClock();
-      await database.close();
-    };
+    onTestFinished(installFakeClock(fixedClock(NOW)));
   }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[IHM-40] [CL-IHM-13] hides the banner for every device, at the instant of "Later", and refreshes Home', async () => {
@@ -90,7 +88,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   ] as const)(
     '[IHM-40] [IHM-08] hides nothing for %s, and has the device load the login page again',
     async (_name, refusal) => {
-      vi.mocked(requireSession).mockResolvedValue(err(refusal));
+      requireSession.mockResolvedValue(err(refusal));
 
       const state = await hideInProgressBannerAction();
 
@@ -104,7 +102,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   );
 
   it('[IHM-40] says the banner could not be hidden, and logs why, when the session cannot be checked', async () => {
-    vi.mocked(requireSession).mockResolvedValue(err({ kind: 'database-not-configured' }));
+    requireSession.mockResolvedValue(err({ kind: 'database-not-configured' }));
 
     const state = await hideInProgressBannerAction();
 
@@ -112,14 +110,25 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     expect(logger.error).toHaveBeenCalledExactlyOnceWith('The banner was not hidden.', {
       cause: 'database-not-configured',
     });
-    expect(transaction).not.toHaveBeenCalled();
+    expect(hideInProgressBanner).not.toHaveBeenCalled();
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it('[IHM-40] says the banner could not be hidden, and logs why, on a server without a database', async () => {
-    vi.mocked(transaction).mockResolvedValue(err({ kind: 'database-not-configured' }));
+    // A preview with the fakes switch: the one valid Vercel configuration without a URL.
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('EGOSCOPE_FAKES', 'all');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    });
+    // The environment is read once, when it loads: the action is loaded afresh, with the
+    // real database module, since the watched one above keeps the environment it was built on.
+    vi.doUnmock(import('@/lib/db'));
+    vi.resetModules();
+    const fresh = await import('./in-progress-banner-actions');
 
-    const state = await hideInProgressBannerAction();
+    const state = await fresh.hideInProgressBannerAction();
 
     expect(state).toStrictEqual({ message: NOT_HIDDEN_NOW });
     expect(logger.error).toHaveBeenCalledExactlyOnceWith('The banner was not hidden.', {
@@ -130,7 +139,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
 
   describe('when the interface settings changed meanwhile', () => {
     it('[CL-IHM-18] [IHM-40] gives the instant at which the banner now stands hidden, in the owner’s zone', async () => {
-      vi.mocked(transaction).mockResolvedValue(
+      vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
         err(changedElsewhere({ value: NOW - 90 * MINUTE, version: 3 })),
       );
 
@@ -144,7 +153,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       await db.transaction(async (tx) =>
         setParam(tx, { key: 'display.timeZone', value: 'America/New_York', expectedVersion: 0 }),
       );
-      vi.mocked(transaction).mockResolvedValue(
+      vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
         err(changedElsewhere({ value: NOW - 90 * MINUTE, version: 3 })),
       );
 
@@ -154,7 +163,9 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     });
 
     it('[CL-IHM-18] [IHM-40] says that the banner is not hidden when the other save left it shown', async () => {
-      vi.mocked(transaction).mockResolvedValue(err(changedElsewhere({ value: null, version: 3 })));
+      vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
+        err(changedElsewhere({ value: null, version: 3 })),
+      );
 
       const state = await hideInProgressBannerAction();
 
@@ -162,10 +173,13 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     });
 
     it('[CL-IHM-18] [IHM-40] says the banner could not be hidden when the setting cannot be read again', async () => {
-      vi.mocked(transaction).mockResolvedValue(
+      vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
         err(changedElsewhere({ value: NOW - 90 * MINUTE, version: 3 })),
       );
-      vi.mocked(getDb).mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+      vi.mocked(getDb).mockResolvedValueOnce({
+        ok: false,
+        error: { kind: 'database-not-configured' },
+      });
 
       const state = await hideInProgressBannerAction();
 

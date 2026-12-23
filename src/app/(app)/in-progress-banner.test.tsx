@@ -2,11 +2,11 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireSession } from '@/lib/auth';
 import { recordPromptCopied } from '@/lib/backtests';
-import { backtestRequests, createTestDatabase, getDb, transaction } from '@/lib/db';
+import { backtestRequests, createTestDatabase, getDb, serveTestDatabase } from '@/lib/db';
 import { getUiSetting } from '@/lib/params';
 import { ok } from '@/lib/result';
 import {
@@ -26,15 +26,14 @@ import type { LeaguePlayer } from '@/lib/testing';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
-// The session check, the database behind `getDb()` and `transaction()` (which opens the
-// process database, so a test runs it on its own) and the refresh that a save asks for: the
-// banner and its action are the code under test.
+// The session check and the refresh that a save asks for are replaced, and the banner and its
+// action run on a test database served as the process one: they are the code under test. The
+// read of the database is the real one, watched, so that a test can have it refuse.
 vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
-vi.mock(import('@/lib/db'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getDb: vi.fn(),
-  transaction: vi.fn(),
-}));
+vi.mock(import('@/lib/db'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, getDb: vi.fn(actual.getDb) };
+});
 vi.mock(import('@/lib/log'), () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -55,20 +54,17 @@ describe('InProgressBanner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     const database = await createTestDatabase();
+    onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
-    vi.mocked(getDb).mockResolvedValue({ ok: true, db });
-    vi.mocked(transaction).mockImplementation(async (work) =>
-      db.transaction(async (tx) => work(tx)),
-    );
     vi.mocked(requireSession).mockResolvedValue(
       ok({ id: 4, device: 'Phone', openedAt: NOW, passwordStatus: 'chosen' }),
     );
     await insertEventType(db);
     restoreClock = installFakeClock(fixedClock(NOW));
-    return async () => {
+    return () => {
       restoreClock();
       vi.restoreAllMocks();
-      await database.close();
     };
   }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -200,7 +196,10 @@ describe('InProgressBanner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-40] fails the block, for the error screen to show, on a server without a database', async () => {
-    vi.mocked(getDb).mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+    vi.mocked(getDb).mockResolvedValueOnce({
+      ok: false,
+      error: { kind: 'database-not-configured' },
+    });
 
     await expect(InProgressBanner()).rejects.toThrow(
       'The server cannot read the request in progress: database-not-configured.',

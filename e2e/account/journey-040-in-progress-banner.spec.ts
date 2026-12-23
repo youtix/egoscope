@@ -3,14 +3,29 @@
 // instance isolates that. It runs after every journey of a lower number and logs in with the
 // password that the access journeys leave. Its first two tests leave the banner shown, its
 // third hides it, and the banner stays hidden after this journey: the app has no way to undo
-// "Later", so a later journey of this project that needs the banner makes its own copy after
-// moving the server's clock forward. The exact count, the choice of the most recent request
+// "Later". So each test moves the server's clock forward before it makes its copies, past any
+// "Later" left at the instant at which the clock stands, and a later journey of this project
+// that needs the banner does the same. The exact count, the choice of the most recent request
 // and the return at the next copy are proved against a database in
 // src/app/(app)/in-progress-banner.test.tsx, not here.
 import { expect, test } from '../fixtures/test';
 import { logInAsOwner } from './account-state';
 
-import type { Page } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
+
+/**
+ * How far each test moves the server's clock before it copies its prompts: the banner shows
+ * only for a copy made strictly after the instant of the latest "Later".
+ */
+const PAST_THE_LATEST_LATER_MS = 60_000;
+
+/** Moves the server's clock forward, as account-state.ts asks before a state compared with it. */
+async function movePastTheLatestLater(request: APIRequestContext): Promise<void> {
+  const answer = await request.post('/api/test/clock', {
+    data: { advanceMs: PAST_THE_LATEST_LATER_MS },
+  });
+  expect(answer.status(), 'The clock control refused the command').toBe(200);
+}
 
 /** The banner of Home, whose text starts with "Backtest in progress". */
 const bannerOf = (page: Page) =>
@@ -33,6 +48,10 @@ async function keptCopies(page: Page): Promise<string[]> {
 }
 
 test.describe('the backtest in progress banner', () => {
+  test.beforeEach(async ({ request }) => {
+    await movePastTheLatestLater(request);
+  });
+
   test('[IHM-40] [CL-IHM-13] [IMP-01] names the request copied last, with the others in progress, and opens it to paste its result', async ({
     page,
     instance,
