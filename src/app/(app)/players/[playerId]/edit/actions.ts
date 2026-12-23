@@ -22,7 +22,7 @@ import {
   variantField,
 } from './schema';
 
-import type { IdentityFormState, IdentityInput, StateInput } from './schema';
+import type { IdentityFormState, IdentityInput, SharedName, StateInput } from './schema';
 import type { DerivationRefusal, FullCause } from '@/lib/calendar-events';
 import type { Database, DatabaseError, Transaction } from '@/lib/db';
 import type {
@@ -175,6 +175,15 @@ async function runDerivationIfRequested(db: Database, saved: Saved): Promise<voi
   }
 }
 
+/** The names he shares with other followed players, with the page of each of them (JOU-09). */
+function sharedNamesOf(sharedVariants: readonly SharedVariant[]): readonly SharedName[] {
+  return sharedVariants.map(({ text, playerId, displayName }) => ({
+    text,
+    displayName,
+    page: paths.player(playerId),
+  }));
+}
+
 /** The errors of the refused fields, under the names of their fields, in their order (JOU-08, CL-JOU-13, CL-JOU-17). */
 function fieldErrorsOf(fields: IdentityFieldErrors): FieldErrors {
   const variants = (fields.variants ?? []).map(({ index, problem }): [string, string] => [
@@ -260,5 +269,5 @@ export async function saveIdentity(
   if (saved.value.sharedVariants.length === 0) {
     redirect(paths.player(target.playerId));
   }
-  return { ...kept(previous), saved: { sharedVariants: saved.value.sharedVariants } };
+  return { ...kept(previous), saved: { sharedNames: sharedNamesOf(saved.value.sharedVariants) } };
 }

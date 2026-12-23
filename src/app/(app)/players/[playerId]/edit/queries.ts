@@ -2,6 +2,7 @@ import 'server-only';
 
 import { getDb } from '@/lib/db';
 import { teams } from '@/lib/games';
+import { paths } from '@/lib/navigation';
 import { get } from '@/lib/players';
 import { sentence } from '@/lib/wording';
 
@@ -31,6 +32,7 @@ export async function identityToEdit(playerId: string): Promise<IdentityToEdit |
     displayName: player.displayName,
     variants: player.variants.map(({ kind, text, isAmbiguous }) => ({ kind, text, isAmbiguous })),
     shown: { version: player.rowVersion, birthday: player.birthday, teamId: player.currentTeamId },
+    playerPage: paths.player(player.id),
     teams: [
       { value: NONE, label: sentence('players.withoutTeam') },
       ...teamNames.map((team) => ({

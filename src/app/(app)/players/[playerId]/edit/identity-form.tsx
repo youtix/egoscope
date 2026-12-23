@@ -2,7 +2,6 @@
 
 import { useActionState, useState } from 'react';
 
-import { paths } from '@/lib/navigation';
 import { OnlineOnlySubmit } from '@/lib/offline';
 import { formatDayAndMonth } from '@/lib/time';
 import {
@@ -32,8 +31,14 @@ import {
   variantField,
 } from './schema';
 
-import type { BirthdayPreview, CurrentIdentity, IdentityFormState, IdentityToEdit } from './schema';
-import type { Birthday, NewNameVariant, SharedVariant } from '@/lib/players';
+import type {
+  BirthdayPreview,
+  CurrentIdentity,
+  IdentityFormState,
+  IdentityToEdit,
+  SharedName,
+} from './schema';
+import type { Birthday, NewNameVariant } from '@/lib/players';
 import type { SelectOption } from '@/lib/ui';
 import type { ReactNode } from 'react';
 
@@ -112,7 +117,7 @@ function CurrentVersion({
             ),
           },
           { term: sentence('players.birthday'), details: writtenBirthday(current.birthday) },
-          { term: sentence('players.currentTeam'), details: team?.label ?? '' },
+          { term: sentence('players.currentTeam'), details: team?.label },
         ]}
       />
     </ChangedElsewhereNotice>
@@ -184,26 +189,26 @@ function VariantList({ variants }: Readonly<{ variants: readonly NewNameVariant[
 
 /** A save that shares some of his names with other followed players: saved, and flagged with their names (JOU-09). */
 function SavedWithSharedNames({
-  playerId,
-  sharedVariants,
-}: Readonly<{ playerId: string; sharedVariants: readonly SharedVariant[] }>): ReactNode {
+  playerPage,
+  sharedNames,
+}: Readonly<{ playerPage: string; sharedNames: readonly SharedName[] }>): ReactNode {
   return (
     <div className="flex flex-col gap-4">
       <Notice tone="success" message={sentence('players.identitySaved')} />
       <Notice tone="warning" message={sentence('players.sharedNamesWarning')} />
       <ul className="flex flex-col gap-2">
-        {sharedVariants.map((shared) => (
-          <li key={`${shared.text}-${shared.playerId}`} className="flex flex-wrap gap-x-2">
+        {sharedNames.map((shared) => (
+          <li key={`${shared.text}-${shared.page}`} className="flex flex-wrap gap-x-2">
             <span>{shared.text}</span>
             <TextLink
-              href={paths.player(shared.playerId)}
+              href={shared.page}
               label={sentence('players.sharedWith', { player: shared.displayName })}
             />
           </li>
         ))}
       </ul>
       <div>
-        <LinkButton href={paths.player(playerId)} label={sentence('players.openPlayerPage')} />
+        <LinkButton href={playerPage} label={sentence('players.openPlayerPage')} />
       </div>
     </div>
   );
@@ -226,8 +231,8 @@ export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode
   if (state.saved !== undefined) {
     return (
       <SavedWithSharedNames
-        playerId={identity.playerId}
-        sharedVariants={state.saved.sharedVariants}
+        playerPage={identity.playerPage}
+        sharedNames={state.saved.sharedNames}
       />
     );
   }

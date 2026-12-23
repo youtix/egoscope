@@ -8,7 +8,6 @@ import {
   getDb,
   journalEntries,
   playerTeamChanges,
-  transaction,
 } from '@/lib/db';
 import { teams } from '@/lib/games';
 import { enterTeamChange, get } from '@/lib/players';
@@ -27,7 +26,8 @@ import { saveIdentity } from './actions';
 import { variantField } from './schema';
 
 import type { IdentityFormState } from './schema';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
+import type { Result } from '@/lib/result';
 
 /** What `redirect()` throws in these tests: the address it sends the device to. */
 class Redirected extends Error {
@@ -50,12 +50,20 @@ vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
   ...(await importOriginal()),
   requestRun: vi.fn(),
 }));
+// Set by a test whose next transaction finds no database, as a server without one would.
+const nextTransaction = vi.hoisted(() => ({ finds: true }));
 vi.mock(import('@/lib/db'), async (importOriginal) => {
   const original = await importOriginal();
   return {
     ...original,
     getDb: vi.fn(original.getDb),
-    transaction: vi.fn(original.transaction),
+    transaction: async <T, E>(work: (tx: Transaction) => Promise<Result<T, E>>) => {
+      if (nextTransaction.finds) {
+        return original.transaction(work);
+      }
+      nextTransaction.finds = true;
+      return err({ kind: 'database-not-configured' } as const);
+    },
   };
 });
 vi.mock(import('@/lib/players'), async (importOriginal) => {
@@ -449,7 +457,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(answer).toStrictEqual({
       state: {
         ...state,
-        saved: { sharedVariants: [{ text: DARIO, playerId: other.id, displayName: DARIO }] },
+        saved: { sharedNames: [{ text: DARIO, displayName: DARIO, page: `/players/${other.id}` }] },
       },
     });
     await expect(playerOf(db, playerId)).resolves.toMatchObject({
@@ -479,7 +487,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       error: { kind: 'database-not-configured' },
     });
     const withoutDatabase = await submit(state, formOf({ name: 'Renamed' }));
-    vi.mocked(transaction).mockResolvedValueOnce(err({ kind: 'database-not-configured' }));
+    nextTransaction.finds = false;
     const transactionRefused = await submit(state, formOf({ name: 'Renamed' }));
 
     const answers = [
