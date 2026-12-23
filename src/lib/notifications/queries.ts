@@ -6,6 +6,7 @@
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 
 import { notificationMessages, telegramLinkCodes, telegramLinks } from '@/lib/db';
+import { record } from '@/lib/journal';
 import { withQuota } from '@/lib/quotas';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
@@ -63,12 +64,45 @@ const epoch = (date: Date): EpochMs => toEpochMs(date.getTime());
 const epochOrNull = (date: Date | null): EpochMs | null => (date === null ? null : epoch(date));
 
 /**
- * Makes `call` to the bot within the quota of Telegram, counting the `messageCount` messages it sends
- * (TRV-03, TRV-04): its answer, or why it gave none.
+ * What a call to the bot records beside the call itself. `journaled`: a failed call is journaled
+ * (TRV-41). `counted_only`: the quota guard counts the call, and a failed one is not journaled,
+ * since the call answers the owner at once and keeps no work to try again (TRV-42, CL-TRV-31).
  */
-export async function callBot<T>(
+type BotRecording = 'journaled' | 'counted_only';
+
+/** What a call to the bot sends and records: the messages it counts and what it writes. */
+type BotCallSpec = Readonly<{ messageCount: number; recording: BotRecording }>;
+
+/**
+ * Whether `error` is a failed call of the bot (TRV-41): the service could not be reached or
+ * failed, or refused the token the app sent. Another answer is no failure: `rate_limited` is a
+ * refusal for quota (TRV-06), `blocked` and `chat_not_found` are the state of the chat, which
+ * breaks the link (TEL-37), and `too_long`, `delete_refused` and `webhook_conflict` answer about
+ * the request.
+ */
+function isFailedCall(error: TelegramError): boolean {
+  return (
+    error.kind === 'unreachable' ||
+    error.kind === 'timeout' ||
+    error.kind === 'unauthorized' ||
+    error.kind === 'bot_deactivated'
+  );
+}
+
+/** Journals a failed call of the bot in a transaction of its own, which holds no data (TRV-41, TRV-44). */
+async function journalFailedCall(db: Database, error: TelegramError): Promise<void> {
+  await db.transaction(async (tx) =>
+    record(tx, {
+      messageKey: 'service_call_failed',
+      params: { service: 'notifications' },
+      technicalDetails: { service: 'notifications', errorCode: error.kind },
+    }),
+  );
+}
+
+async function guardedCall<T>(
   db: Database,
-  messageCount: number,
+  { messageCount, recording }: BotCallSpec,
   call: () => Promise<TelegramOutcome<T>>,
 ): Promise<Result<T, BotUnavailable>> {
   const guarded = await withQuota(
@@ -80,18 +114,57 @@ export async function callBot<T>(
     return err({ kind: 'deferred', availableAt: guarded.error.availableAt });
   }
   const outcome = guarded.value;
-  return outcome.ok ? ok(outcome.value) : err({ kind: 'failed', error: outcome.error });
+  if (outcome.ok) {
+    return ok(outcome.value);
+  }
+  if (recording === 'journaled' && isFailedCall(outcome.error)) {
+    await journalFailedCall(db, outcome.error);
+  }
+  return err({ kind: 'failed', error: outcome.error });
+}
+
+/**
+ * Makes `call` to the bot within the quota of Telegram, counting the `messageCount` messages it sends
+ * (TRV-03, TRV-04): its answer, or why it gave none. A call that failed (`unreachable`,
+ * `timeout`, `unauthorized` or `bot_deactivated`) is journaled once as `service_call_failed`, in a
+ * transaction of its own after the quota guard recorded the call, and its failure is returned
+ * unchanged (TRV-41, TRV-44); a deferred call was not made and writes none. Every caller that
+ * keeps work to try again uses it, so that a new caller cannot forget the entry; a call that
+ * answers the owner at once uses `callBotForOwner` (TRV-42, CL-TRV-31).
+ */
+export async function callBot<T>(
+  db: Database,
+  messageCount: number,
+  call: () => Promise<TelegramOutcome<T>>,
+): Promise<Result<T, BotUnavailable>> {
+  return guardedCall(db, { messageCount, recording: 'journaled' }, call);
+}
+
+/**
+ * Makes `call` to the bot as `callBot` does, with the writer off: the quota guard counts the call
+ * and a failed one is not journaled, since the call answers the owner at once and keeps no work to
+ * try again, so that the sentence of the entry, "the work that needs it is kept and tried again
+ * later", would be false of it (TRV-41, TRV-42, CL-TRV-31). The installation check, the read of
+ * the bot's name and the owner's "I tapped Start" make their calls through it.
+ */
+export async function callBotForOwner<T>(
+  db: Database,
+  messageCount: number,
+  call: () => Promise<TelegramOutcome<T>>,
+): Promise<Result<T, BotUnavailable>> {
+  return guardedCall(db, { messageCount, recording: 'counted_only' }, call);
 }
 
 /**
  * The bot's username, read with `getMe` within the quota of Telegram, which the deep link
- * names and the installation check shows (TEL-29, TRV-03).
+ * names and the installation check shows (TEL-29, TRV-03). It answers the owner at once, so a
+ * failed read is counted and not journaled (TRV-42).
  */
 export async function botUsername(
   db: Database,
   { bot, ctx }: BotCall,
 ): Promise<Result<string, BotUnavailable>> {
-  const answer = await callBot(db, 0, async () => bot.getMe(ctx));
+  const answer = await callBotForOwner(db, 0, async () => bot.getMe(ctx));
   return answer.ok ? ok(answer.value.username) : answer;
 }
 
