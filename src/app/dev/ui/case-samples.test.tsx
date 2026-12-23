@@ -75,14 +75,12 @@ describe('CaseSamples', () => {
       'Index',
       'Season baseline',
       'Gap',
-      'Verdict',
-      'Profile confidence',
     ]) {
       expect(screen.getAllByRole('button', { name })).toHaveLength(1);
     }
-    expect(
-      within(screen.getByRole('list', { name: 'Verdict history' })).getAllByRole('listitem'),
-    ).toHaveLength(3);
+    const history = within(screen.getByRole('list', { name: 'Verdict history' }));
+    expect(history.getAllByRole('listitem')).toHaveLength(3);
+    expect(history.queryAllByRole('button')).toStrictEqual([]);
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules', async () => {

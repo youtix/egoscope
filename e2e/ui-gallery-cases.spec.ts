@@ -6,11 +6,9 @@ import type { Locator, Page } from '@playwright/test';
 // every test here runs in both, on the desktop and on the phone.
 const THEMES = ['light', 'dark'] as const;
 
-// The definitions of glossary section 7.7 that the first labels of the two figures open.
+// The definitions of glossary section 7.7 that the first labels of the case list open.
 const CASE_DEFINITION = 'An event and its measured game, the unit every calculation counts.';
 const MEASURED_GAME_DEFINITION = 'The first game the player played after the event became public.';
-const VERDICT_DEFINITION =
-  'The conclusion of a profile or a trend: probable, possible or inconclusive.';
 
 /** The section of the gallery that shows the case list and the verdict history. */
 function casesSection(page: Page): Locator {
@@ -57,14 +55,15 @@ for (const colorScheme of THEMES) {
       ).not.toHaveCount(0);
     });
 
-    test('[IHM-15] [CL-IHM-26] [SEN-37] opens the definition of the verdict from the first change of the history alone', async ({
+    test('[IHM-15] [CL-IHM-26] [SEN-37] writes the terms of the verdict history plain, the verdict figure above having opened them', async ({
       page,
     }) => {
       const section = casesSection(page);
-      const verdict = section.getByRole('button', { name: 'Verdict', exact: true });
-      await expect(verdict).toHaveCount(1);
-      await tapOpensAndCloses(page, verdict, VERDICT_DEFINITION);
-      await expect(section.getByRole('term').filter({ hasText: /^Verdict$/u })).toHaveCount(2);
+      const history = section.getByRole('list', { name: 'Verdict history' });
+      await expect(history.getByRole('listitem')).toHaveCount(3);
+      await expect(history.getByRole('button')).toHaveCount(0);
+      await expect(history.getByRole('term').filter({ hasText: /^Verdict$/u })).toHaveCount(3);
+      await expect(page.getByRole('button', { name: 'Verdict', exact: true })).toHaveCount(1);
     });
   });
 }

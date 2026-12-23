@@ -249,9 +249,11 @@ const NO_MATCH: Samples = {
   },
 };
 
+// The verdict figures of the section above open these two terms first on the gallery's
+// page, so that the history writes them plain (CL-IHM-26).
 const HISTORY_LABELS: VerdictHistoryProps['labels'] = {
-  verdict: { text: 'Verdict', term: 'verdict', plain: false },
-  confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: false },
+  verdict: { text: 'Verdict', term: 'verdict', plain: true },
+  confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: true },
   before: 'Before',
   after: 'After',
   cause: 'Cause',
@@ -299,7 +301,8 @@ const NO_HISTORY: VerdictHistoryProps = { ...HISTORY, entries: [] };
  * instant, its game's time to be determined; every group empty; a filter by origin
  * with its total and its way back; a filter that leaves no case; a history of changes
  * of several causes, and one without a change. As on a screen, only the first label
- * of each term opens its definition; the others are plain (CL-IHM-26).
+ * of each term on the gallery's page opens its definition; the others are plain, the
+ * history's verdict and profile confidence among them (CL-IHM-26).
  */
 export function CaseSamples(): ReactNode {
   return (

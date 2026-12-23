@@ -55,9 +55,18 @@ test.describe('the cases of a profile', () => {
     await expect(
       main.getByRole('definition').filter({ hasText: /^Historical$/u, visible: true }),
     ).toHaveCount(10);
-    await expect(shown('Unusual stakes')).toBeVisible();
-    await expect(shown('Season not covered by the source')).toBeVisible();
-    await expect(shown('Precedence to verify')).toBeVisible();
+    // The summary above names the same reasons in its tally: each is read in its group.
+    const region = (name: string) =>
+      main.getByRole('region', { name: new RegExp(`^${name}`, 'u') });
+    await expect(
+      region('Excluded cases').getByText('Unusual stakes', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      region('Cases not measurable').getByText('Season not covered by the source', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      region('Cases awaiting their game').getByText('Precedence to verify', { exact: true }),
+    ).toBeVisible();
     await expect(main.getByRole('link', { name: 'Open the case' })).toHaveCount(10);
     const history = main.getByRole('list', { name: 'Verdict history' });
     await expect(history.getByRole('listitem')).toHaveCount(1);
