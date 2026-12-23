@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { refresh } from 'next/cache';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireSession } from '@/lib/auth';
 import {
@@ -8,6 +9,7 @@ import {
   getDb,
   journalEntries,
   playerTeamChanges,
+  serveTestDatabase,
 } from '@/lib/db';
 import { teams } from '@/lib/games';
 import { enterTeamChange, get, updateIdentity } from '@/lib/players';
@@ -70,6 +72,10 @@ vi.mock(import('@/lib/players'), async (importOriginal) => {
   const original = await importOriginal();
   return { ...original, enterTeamChange: vi.fn(original.enterTeamChange) };
 });
+vi.mock(import('next/cache'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  refresh: vi.fn(),
+}));
 vi.mock(import('next/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   redirect: (to: string) => {
@@ -77,9 +83,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
   },
 }));
 
-// The registry of the process's databases, which `getDb()` and `transaction()` read: each
-// test puts its own database there, as a server that opened it would hold it.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // 9 November 2026, noon UTC, after the birthday game of 26 October and the game of the 23rd.
 const NOW = toEpochMs(Date.UTC(2026, 10, 9, 12));
 const SEASON = '2026-27';
@@ -201,25 +204,22 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let playerId: string;
 
   beforeEach(async () => {
-    const restoreClock = installFakeClock(fixedClock(NOW));
+    onTestFinished(installFakeClock(fixedClock(NOW)));
     const database = await createTestDatabase();
+    onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
-    const opening = Promise.resolve({ db, migrate: vi.fn() });
-    vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', opening]]));
     vi.mocked(requireSession).mockResolvedValue(
       ok({ id: 4, device: 'Phone', openedAt: NOW, passwordStatus: 'chosen' }),
     );
     committed.mockClear();
+    vi.mocked(refresh).mockClear();
     vi.mocked(requestRun).mockResolvedValue({ ok: true, deferred: false });
     const player = await insertPlayer(db, { source: 'p01' });
     playerId = player.id;
-    return async () => {
-      restoreClock();
-      await database.close();
-    };
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[JOU-12] renames him, keeps his former name as a spelling variant and opens his page, with no run to ask for', async () => {
+  it('[JOU-12] renames him, keeps his former name as a spelling variant and opens his page, the kept screens to be read again, with no run to ask for', async () => {
     const answer = await submit(await opened(db, playerId), formOf({ name: 'Ansel V. Varga' }));
 
     expect(answer).toStrictEqual({ redirectedTo: `/players/${playerId}` });
@@ -233,6 +233,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       requests: [],
     });
     expect(runsRequested()).toStrictEqual([]);
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it('[JOU-12] [JOU-09] keeps the variants sent with their kind and ambiguous mark, in entry order', async () => {
@@ -359,18 +360,11 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await submit(await opened(db, playerId), formOf({ name: ANSEL, team: '' }));
     const afterRelease = await written(db);
 
-    const derivation = [{ kind: 'full', cause: 'team_change_entered' }];
-    expect(afterTrade).toMatchObject({
-      teamChanges: [{ newTeamId: team.id, origin: 'entered' }],
-      requests: derivation,
-    });
-    expect(afterRelease).toMatchObject({
-      teamChanges: [
-        { newTeamId: team.id, origin: 'entered' },
-        { newTeamId: null, origin: 'entered' },
-      ],
-      requests: derivation,
-    });
+    const requests = [{ kind: 'full', cause: 'team_change_entered' }];
+    const trade = { newTeamId: team.id, origin: 'entered' };
+    const release = { newTeamId: null, origin: 'entered' };
+    expect(afterTrade).toMatchObject({ teamChanges: [trade], requests });
+    expect(afterRelease).toMatchObject({ teamChanges: [trade, release], requests });
     await expect(playerOf(db, playerId)).resolves.toMatchObject({ teamId: null });
     expect(runsRequested()).toStrictEqual(['calendar-derivation', 'calendar-derivation']);
   });
@@ -456,6 +450,8 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const dirty = { ...nextState(previewed, state), ...LAST_REFUSAL };
     const stale = await submit(dirty, formOf({ name: '' }));
+    // One refresh, that of the save made elsewhere: none for the preview nor for the refusal.
+    expect(refresh).toHaveBeenCalledOnce();
     const again = await submit(nextState(stale, state), formOf({ name: 'Ansel R. Varga' }));
 
     expect(stale).toStrictEqual({
@@ -539,6 +535,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(playerOf(db, playerId)).resolves.toMatchObject({
       variants: [['spelling', 'the anchor', false]],
     });
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it('[TRV-58] writes nothing without an open session, and sends the device back to the screen', async () => {

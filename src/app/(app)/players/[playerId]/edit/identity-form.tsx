@@ -1,6 +1,7 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useActionState, useEffectEvent, useLayoutEffect, useState } from 'react';
 
 import { OnlineOnlySubmit } from '@/lib/offline';
 import { formatDayAndMonth } from '@/lib/time';
@@ -230,20 +231,32 @@ function SavedWithSharedNames({
 }
 
 /**
- * The identity of a followed player (JOU-12, JOU-09, CL-JOU-16, CL-JOU-20): his name, his
- * name variants with their kind and ambiguous mark, his current team or "Without team", and
- * his day and month of birth, never a year. A birthday change shows first what it adds and
- * drops, and the next submission saves it (CL-JOU-16). A stale save shows the player as he
- * now stands beside the owner's kept input (CL-IHM-18); a save that shares one of his names
- * with another followed player names that player (JOU-09). Offline, the save says why it is
- * unavailable (IHM-58).
+ * The form of one visit of the screen, which starts from `identity` and keeps the owner's
+ * input from then on. Once it has said that a save was made, it calls `onSavedLeft` when the
+ * owner leaves the screen.
  */
-export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode {
+function VisitedForm({
+  action,
+  identity,
+  onSavedLeft,
+}: IdentityFormProps & Readonly<{ onSavedLeft: () => void }>): ReactNode {
   const [state, dispatch] = useActionState(action, {
     playerId: identity.playerId,
     shown: identity.shown,
   });
   const { saved } = state;
+  const leave = useEffectEvent(() => {
+    if (saved !== undefined) {
+      onSavedLeft();
+    }
+  });
+  // React runs this cleanup when Next.js hides the screen that the owner leaves.
+  useLayoutEffect(
+    () => () => {
+      leave();
+    },
+    [],
+  );
   // The result's region is there before any save, so that screen readers announce it (`Notice`).
   return (
     <div>
@@ -297,5 +310,34 @@ export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode
         <SavedWithSharedNames playerPage={identity.playerPage} sharedNames={saved.sharedNames} />
       )}
     </div>
+  );
+}
+
+/**
+ * The identity of a followed player (JOU-12, JOU-09, CL-JOU-16, CL-JOU-20): his name, his
+ * name variants with their kind and ambiguous mark, his current team or "Without team", and
+ * his day and month of birth, never a year. A birthday change shows first what it adds and
+ * drops, and the next submission saves it (CL-JOU-16). A stale save shows the player as he
+ * now stands beside the owner's kept input (CL-IHM-18); a save that shares one of his names
+ * with another followed player names that player (JOU-09). Offline, the save says why it is
+ * unavailable (IHM-58).
+ *
+ * Next.js hides a screen that the owner leaves and keeps its state, so the form starts afresh
+ * from the stored identity at each new visit, which `bfcacheId` names, and once he has left
+ * the notice of a save. A refresh of the screen keeps that name, and so the owner's input,
+ * whatever changed elsewhere meanwhile (CL-IHM-18).
+ */
+export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode {
+  const { bfcacheId } = useRouter();
+  const [savesLeft, setSavesLeft] = useState(0);
+  return (
+    <VisitedForm
+      key={`${bfcacheId}${String(savesLeft)}`}
+      action={action}
+      identity={identity}
+      onSavedLeft={() => {
+        setSavesLeft((count) => count + 1);
+      }}
+    />
   );
 }

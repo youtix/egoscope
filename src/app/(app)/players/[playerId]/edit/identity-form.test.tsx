@@ -1,7 +1,9 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { describe, expect, it, vi } from 'vitest';
+import { useRouter } from 'next/navigation';
+import { Activity } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { paths } from '@/lib/navigation';
 
@@ -9,6 +11,11 @@ import { IdentityForm } from './identity-form';
 
 import type { IdentityAction } from './identity-form';
 import type { IdentityFormState, IdentityToEdit } from './schema';
+
+vi.mock(import('next/navigation'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRouter: vi.fn(),
+}));
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -34,6 +41,48 @@ const IDENTITY: IdentityToEdit = {
 };
 const OPENED: IdentityFormState = { playerId: PLAYER, shown: IDENTITY.shown };
 
+// The player once a save has renamed him, as the server then gives him to the screen.
+const RENAMED: IdentityToEdit = {
+  ...IDENTITY,
+  displayName: 'Ansel Varga Jr',
+  variants: [...IDENTITY.variants, { kind: 'spelling', text: 'Ansel Varga', isAmbiguous: false }],
+  shown: { version: 4, birthday: { month: 3, day: 14 }, teamId: 9 },
+};
+// The names that Next.js gives two visits of the screen: a link or a redirect opens another
+// visit, while Back and a refresh keep the one they had.
+const FIRST_VISIT = '_b_1_';
+const SECOND_VISIT = '_b_2_';
+
+/** Has Next.js name the visit of the screen `bfcacheId`. */
+function visit(bfcacheId: string): void {
+  vi.mocked(useRouter).mockReturnValue({
+    back: vi.fn(),
+    forward: vi.fn(),
+    prefetch: vi.fn(),
+    push: vi.fn(),
+    refresh: vi.fn(),
+    replace: vi.fn(),
+    bfcacheId,
+  });
+}
+
+/** The form as Next.js keeps it: hidden, never unmounted, while the owner is on another screen. */
+function KeptForm({
+  action,
+  identity = IDENTITY,
+  mode = 'visible',
+}: Readonly<{
+  action: IdentityAction;
+  identity?: IdentityToEdit;
+  mode?: 'visible' | 'hidden';
+}>) {
+  return (
+    <Activity mode={mode}>
+      <IdentityForm action={action} identity={identity} />
+    </Activity>
+  );
+}
+
 /** The form for `IDENTITY`, sending its submissions to `action`. */
 function renderForm(action: IdentityAction, identity: IdentityToEdit = IDENTITY) {
   return render(<IdentityForm action={action} identity={identity} />);
@@ -53,6 +102,16 @@ function variantOf(position: number) {
   ];
 }
 
+/** What the fields of the form show: the name, the texts of the variants, the team, the birthday. */
+const shownFields = () => [
+  screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value,
+  screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Text' }).map((text) => text.value),
+  screen.getByRole<HTMLSelectElement>('combobox', { name: 'Current team' }).value,
+  screen.getByRole<HTMLSelectElement>('combobox', { name: 'Birthday' }).value,
+];
+// What they show of `RENAMED`.
+const RENAMED_FIELDS = ['Ansel Varga Jr', ['The Anchor', 'Varga', 'Ansel Varga'], '9', '03-14'];
+
 /** Submits the form and gives what the action was sent: its state and its fields. */
 async function submitted(
   user: ReturnType<typeof userEvent.setup>,
@@ -67,6 +126,10 @@ async function submitted(
 }
 
 describe('IdentityForm', () => {
+  beforeEach(() => {
+    visit(FIRST_VISIT);
+  });
+
   it('[JOU-12] [JOU-09] shows his name and his variants with their kind and ambiguous mark', async () => {
     const { container } = renderForm(vi.fn<IdentityAction>());
 
@@ -331,6 +394,60 @@ describe('IdentityForm', () => {
       null,
     ]);
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[JOU-12] [CL-IHM-18] opened again by a link, starts from the stored identity and saves from its version', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<IdentityAction>().mockResolvedValue(OPENED);
+    const { rerender } = render(<KeptForm action={action} />);
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), ' Jr');
+
+    rerender(<KeptForm action={action} mode="hidden" />);
+    visit(SECOND_VISIT);
+    rerender(<KeptForm action={action} identity={RENAMED} />);
+
+    expect(shownFields()).toStrictEqual(RENAMED_FIELDS);
+    const { previous } = await submitted(user, action);
+    expect(previous).toStrictEqual({ playerId: PLAYER, shown: RENAMED.shown });
+  });
+
+  it('[CL-IHM-18] keeps the owner’s input, and the version it was made from, when the screen is refreshed or left and opened again by Back', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<IdentityAction>().mockResolvedValue(OPENED);
+    const { rerender } = render(<KeptForm action={action} />);
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), ' the Third');
+
+    rerender(<KeptForm action={action} identity={RENAMED} />);
+    rerender(<KeptForm action={action} identity={RENAMED} mode="hidden" />);
+    rerender(<KeptForm action={action} identity={RENAMED} />);
+
+    expect(shownFields()).toStrictEqual([
+      'Ansel Varga the Third',
+      ['The Anchor', 'Varga'],
+      '7',
+      '10-26',
+    ]);
+    const { previous } = await submitted(user, action);
+    expect(previous).toStrictEqual(OPENED);
+  });
+
+  it('[JOU-12] [JOU-09] keeps the notice of a save that shares his names through a refresh, and shows the stored identity once the owner has left it, by Back too', async () => {
+    const user = userEvent.setup();
+    const sharedNames = [
+      { text: 'The Anchor', displayName: 'Dario Castell', page: paths.player(OTHER) },
+    ];
+    const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, saved: { sharedNames } });
+    const { rerender } = render(<KeptForm action={action} />);
+    await submitted(user, action);
+    await screen.findByText('Identity saved.');
+
+    rerender(<KeptForm action={action} identity={RENAMED} />);
+    expect(screen.getByText('Identity saved.')).toBeVisible();
+    rerender(<KeptForm action={action} identity={RENAMED} mode="hidden" />);
+    rerender(<KeptForm action={action} identity={RENAMED} />);
+
+    expect(screen.queryByText('Identity saved.')).not.toBeInTheDocument();
+    expect(shownFields()).toStrictEqual(RENAMED_FIELDS);
   });
 
   it('[IHM-58] offline, says why the save is unavailable, and sends nothing', async () => {
