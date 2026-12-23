@@ -32,14 +32,10 @@ export type Reader = Database | Transaction;
 /**
  * Why a message cannot be composed now: it no longer exists, its fact is gone, the
  * deployment gives no address for its links, an alert's profile values are not in its sheet
- * yet (TEL-11, CL-TEL-13), or a pass digest whose task has no name to show.
+ * yet (TEL-11, CL-TEL-13).
  */
 export type ComposeRefusal =
-  | 'message_not_found'
-  | 'fact_not_found'
-  | 'app_base_url_missing'
-  | 'profile_pending'
-  | 'task_name_unavailable';
+  'message_not_found' | 'fact_not_found' | 'app_base_url_missing' | 'profile_pending';
 
 /**
  * Whether a fact of the message still holds, and whether its game has started, which the
@@ -69,6 +65,9 @@ export type ComposeContext = Readonly<{
   facts: readonly NotificationMessageFactRow[];
   // the events that the message's rows hold, the only ones its text may name (§1.5)
   eventIds: readonly number[];
+  // composed for its line in a digest, whose text is its first line alone (TEL-19): a grouped
+  // message has no event rows, since the digest carries them (CL-TEL-31)
+  isDigestLine: boolean;
   // the absolute address of a screen of the app (TEL-07)
   url: (path: string) => string;
 }>;
