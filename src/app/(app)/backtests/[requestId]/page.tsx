@@ -5,6 +5,7 @@ import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader, Skeleton } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { AttachedEventsBlock } from './attached-events-block';
 import { PromptBlock } from './prompt-block';
 import { RequestBlock, requestZoneStatement } from './request-block';
 import { requestIdOf } from './request-id';
@@ -37,7 +38,9 @@ export default async function RequestPage({
 
       <PromptBlock requestId={id} />
 
-      {/* --- Slot: attached-events-block.tsx (Lot 2), which the backtest-import area adds --- */}
+      <Suspense fallback={<Skeleton label={sentence('interface.loadingScreen')} />}>
+        <AttachedEventsBlock requestId={id} />
+      </Suspense>
     </div>
   );
 }

@@ -36,4 +36,9 @@ export const BACKTEST_VALUE_LABELS = {
     ['unprofiled', 'No backtest yet'],
     ['profiled', 'Profiled'],
   ],
+  // Whether the measured game of an event attached to a request is ahead (BKT-18, CL-BKT-23).
+  MeasuredGameTiming: [
+    ['upcoming', 'Upcoming'],
+    ['played', 'Played'],
+  ],
 } as const;

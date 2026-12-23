@@ -14,6 +14,7 @@ describe('the value labels of the backtests', () => {
       'RequestCancellationReason',
       'ImportRefusalReason',
       'PlayerCoverageSituation',
+      'MeasuredGameTiming',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -33,6 +34,12 @@ describe('the value labels of the backtests', () => {
     expect(valueLabel('ImportRefusalReason', 'public_date_malformed')).toBe(
       'Public date not in an accepted form',
     );
+  });
+
+  it('[BKT-18] labels the measured game of an attached event as upcoming or played', () => {
+    expect(
+      (['upcoming', 'played'] as const).map((timing) => valueLabel('MeasuredGameTiming', timing)),
+    ).toStrictEqual(['Upcoming', 'Played']);
   });
 
   it('[BKT-01] [BKT-10] labels a player by his coverage', () => {
