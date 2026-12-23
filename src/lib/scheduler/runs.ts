@@ -111,7 +111,8 @@ async function missesOf(db: Database) {
     .groupBy(task);
 }
 
-const epochOrNull = (date: Date | null | undefined): EpochMs | null =>
+/** A run's instant as an `EpochMs`, or null when the run has none (TRV-26). */
+export const epochOrNull = (date: Date | null | undefined): EpochMs | null =>
   date === null || date === undefined ? null : epochOf(date);
 
 /**

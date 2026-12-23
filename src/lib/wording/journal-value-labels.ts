@@ -1,13 +1,14 @@
 // The sets that the screens of the journal, the scheduled tasks and the incidents show, in
 // the shape of `VALUE_LABELS`, which takes this table whole: each set by the glossary's type
 // name, with the label of each value in the order of its table. The levels and categories of
-// the journal and the results of a task run come from glossary section 4.1, the names of the
-// scheduled tasks from section 9.1 and those of the incident kinds from section 9.2; the two
+// the journal, the triggers and results of a task run and the days of a weekly schedule,
+// which are those of the backup, come from glossary section 4.1, the names of the scheduled
+// tasks from section 9.1 and those of the incident kinds from section 9.2; the two
 // quota kinds take the name before " — {service function}", which their writer adds: "Quota
 // reached — Language model".
 
 /**
- * The sets of glossary sections 4.1 (the journal), 9.1 (the scheduled tasks) and 9.2 (the
+ * The sets of glossary sections 4.1 (the journal and the task runs), 9.1 (the scheduled tasks) and 9.2 (the
  * incident kinds), by type name: stored value, English label (TRV-26, TRV-41, TRV-43).
  */
 export const JOURNAL_VALUE_LABELS = {
@@ -30,11 +31,25 @@ export const JOURNAL_VALUE_LABELS = {
     ['telegram_message', 'Telegram message'],
     ['trigger_refused', 'Refused trigger'],
   ],
+  TaskRunTrigger: [
+    ['scheduled', 'Scheduled'],
+    ['on_demand', 'On demand'],
+  ],
   TaskRunResult: [
     ['succeeded', 'Succeeded'],
     ['failed', 'Failed'],
     ['interrupted', 'Interrupted'],
     ['source_late', 'Source late'],
+  ],
+  BackupDay: [
+    ['monday', 'Monday'],
+    ['tuesday', 'Tuesday'],
+    ['wednesday', 'Wednesday'],
+    ['thursday', 'Thursday'],
+    ['friday', 'Friday'],
+    ['saturday', 'Saturday'],
+    ['sunday', 'Sunday'],
+    ['every_day', 'every day'],
   ],
   // --- Scheduled tasks (section 9.1) and incident kinds (section 9.2) ----------------
   TaskKey: [

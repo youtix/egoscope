@@ -12,6 +12,7 @@ const nov = (day: number, hour: number, minute = 0) =>
   toEpochMs(Date.UTC(2026, 10, day, hour, minute));
 const AT = nov(25, 10);
 const PASS = '00000000-0000-4000-8000-000000000002';
+const EARLIER_PASS = '00000000-0000-4000-8000-000000000001';
 
 /** The scheduler as a deployment loads it, over the process's fake cache. */
 async function load() {
@@ -38,7 +39,7 @@ const task = (key: ScheduledTask['key'], time: string): ScheduledTask => ({
 
 describe('the status of the tasks and of the trigger', () => {
   it(
-    "[TRV-26] [TRV-28] lists each task's last run with its result, none while it runs, the run asked meanwhile and the next scheduled run",
+    "[TRV-26] [TRV-28] [TRV-32] lists each task's last run with its pass and its result, none while it runs, the end of its last success, the run asked meanwhile and the next scheduled run",
     { timeout: DATABASE_TEST_TIMEOUT_MS },
     async () => {
       const database = await createTestDatabase();
@@ -54,6 +55,15 @@ describe('the status of the tasks and of the trigger', () => {
           passId: PASS,
         },
         { taskKey: 'purge', trigger: 'on_demand', dueAt: new Date(nov(25, 9)) },
+        {
+          taskKey: 'backup',
+          trigger: 'scheduled',
+          dueAt: new Date(nov(23, 22)),
+          startedAt: new Date(nov(23, 22)),
+          finishedAt: new Date(nov(23, 22, 4)),
+          result: 'succeeded',
+          passId: EARLIER_PASS,
+        },
         {
           taskKey: 'backup',
           trigger: 'scheduled',
@@ -77,7 +87,9 @@ describe('the status of the tasks and of the trigger', () => {
             startedAt: nov(25, 3),
             finishedAt: null,
             result: null,
+            passId: PASS,
           },
+          lastSuccessAt: null,
           isRunning: true,
           requestedAt: nov(25, 9),
           nextRunAt: nov(26, 3),
@@ -89,7 +101,9 @@ describe('the status of the tasks and of the trigger', () => {
             startedAt: nov(24, 22),
             finishedAt: nov(24, 22, 5),
             result: 'failed',
+            passId: PASS,
           },
+          lastSuccessAt: nov(23, 22, 4),
           isRunning: false,
           requestedAt: null,
           nextRunAt: nov(25, 22),
@@ -97,6 +111,7 @@ describe('the status of the tasks and of the trigger', () => {
         {
           task: 'link-check',
           lastRun: null,
+          lastSuccessAt: null,
           isRunning: false,
           requestedAt: null,
           nextRunAt: nov(25, 4),
