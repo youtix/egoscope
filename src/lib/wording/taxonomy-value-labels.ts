@@ -10,4 +10,8 @@ export const TAXONOMY_VALUE_LABELS = {
     ['medium', 'Medium'],
     ['hard', 'Hard'],
   ],
+  EventTypeLinkMark: [
+    ['to_requalify', 'To requalify'],
+    ['to_distribute', 'To distribute'],
+  ],
 } as const;

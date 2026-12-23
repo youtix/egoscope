@@ -1,8 +1,11 @@
+import { Suspense } from 'react';
+
 import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
 import { FirstLaunch } from './first-launch';
+import { TodoListBlock } from './todo-list';
 
 import type { ReactNode } from 'react';
 
@@ -24,6 +27,9 @@ export default async function HomePage(): Promise<ReactNode> {
       {/* --- Slot: system-banners.tsx, which the interface area adds --- */}
 
       {/* --- Slot: todo-list.tsx, which the interface area adds --- */}
+      <Suspense fallback={null}>
+        <TodoListBlock />
+      </Suspense>
 
       {/* --- Slot: open-alerts.tsx (Lot 2), which the alerts-tracking-telegram area adds --- */}
 

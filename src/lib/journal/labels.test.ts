@@ -11,7 +11,6 @@ import {
   CAUSE_WORDS,
   codesOf,
   NOTIFICATION_CATEGORY_WORDS,
-  SERVICE_LABELS,
   SERVICE_WORDS,
   TRIGGER_WORDS,
   wordsFor,
@@ -95,8 +94,7 @@ describe('the words of the journal', () => {
     expect(incidentNames).toStrictEqual(namesOf('9.2', '9.3'));
   });
 
-  it('labels every service role as the glossary does, and names each inside a sentence', () => {
-    expect(SERVICE_LABELS).toStrictEqual(setLabels('ServiceRole'));
+  it('names every service role and every run trigger inside a sentence', () => {
     expect(inOrder(SERVICE_WORDS.keys())).toStrictEqual(inOrder(incidents.serviceRole.enumValues));
     expect(inOrder(TRIGGER_WORDS.keys())).toStrictEqual(inOrder(taskRuns.trigger.enumValues));
   });

@@ -1,9 +1,9 @@
-// The English words of the journal's entries. From the glossary, as it writes them: the
-// service-role labels (section 4.1; the category and level labels are read by
-// `valueLabel` of `@/lib/wording`); and, with their first letter in lower case, the labels
-// of the refusals, causes and notification categories that a message names inside a
-// sentence. The task names (section 9.1) and the incident names (section 9.2) are those of
-// `valueLabel` of `@/lib/wording`, the sets `TaskKey` and `IncidentKind`. The journal's own
+// The English words of the journal's entries. From the glossary, as it writes them, with
+// their first letter in lower case: the labels of the refusals, causes and notification
+// categories that a message names inside a sentence. The service-role, category and level
+// labels (section 4.1), the task names (section 9.1) and the incident names (section 9.2)
+// are those of `valueLabel` of `@/lib/wording`, the sets `ServiceRole`,
+// `JournalEntryCategory`, `JournalLevel`, `TaskKey` and `IncidentKind`. The journal's own
 // words name the run triggers, the services and the Telegram conversations inside a
 // sentence. Each table lists the codes of its stored set as pairs, code then words; the
 // tests compare them with the glossary.
@@ -53,18 +53,6 @@ export const SERVICE_WORDS = words<ServiceRole>([
   ['notifications', 'notification service'],
   ['trigger_service', 'task trigger'],
   ['backup_storage', 'backup storage'],
-]);
-
-// The labels of the service roles, which end the names of the quota incidents.
-export const SERVICE_LABELS = words<ServiceRole>([
-  ['hosting', 'Hosting'],
-  ['database', 'Database'],
-  ['stats_source', 'Stats source'],
-  ['language_model', 'Language model'],
-  ['news_feeds', 'News feeds'],
-  ['notifications', 'Notifications'],
-  ['trigger_service', 'Task trigger'],
-  ['backup_storage', 'Backup storage'],
 ]);
 
 export const CONVERSATION_WORDS = words<ConversationKind>([

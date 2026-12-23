@@ -7,6 +7,10 @@
 // --- alerts: the line of an alert sheet (IHM-22, IHM-33) ---
 export { AlertLine } from './alerts/alert-line';
 
+// --- backtests: the deadline of a request to do and its time remaining ---
+export { requestDeadlineText } from './backtests/request-deadline';
+export type { RequestDeadlineText, ShownDeadline } from './backtests/request-deadline';
+
 // --- sensitivity: the verdicts chance alone would produce and the last parameter change ---
 export { ChanceVerdicts } from './sensitivity/chance-verdicts';
 export { ParameterChange } from './sensitivity/parameter-change';
