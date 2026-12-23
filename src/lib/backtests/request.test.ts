@@ -15,6 +15,7 @@ import {
   typeSheetVersions,
 } from '@/lib/db';
 import { setParam } from '@/lib/params';
+import { withdraw } from '@/lib/players';
 import { err } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { cancelRequestToDo } from './edit';
 import { createRequest } from './request';
 
 import type { ProfiledRequestKind } from './request';
@@ -331,6 +333,30 @@ describe('the creation of backtest requests', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(await create('not-a-player')).toStrictEqual({ ok: false, error: 'player_not_found' });
     expect(await requestCount()).toBe(1);
   });
+
+  /** The withdrawal of a player's page: his status, then his request to do (module map 1.7). */
+  async function withdrawAndCancel(playerId: string) {
+    return db.transaction(async (tx) => {
+      const withdrawn = await withdraw(tx, playerId, { expectedVersion: 1 });
+      await cancelRequestToDo(tx, playerId, 'player_withdrawn');
+      return withdrawn;
+    });
+  }
+
+  const canceled = { status: 'canceled', cancellationReasonCode: 'player_withdrawn' };
+  it.each([
+    ['creation', [create, withdrawAndCancel], [[{ ok: true }, { ok: true }], [canceled]]],
+    ['withdrawal', [withdrawAndCancel, create], [[{ ok: true }, err('player_withdrawn')], []]],
+  ] as const)(
+    '[JOU-19] [CA-JOU-12] [BKT-14] [CA-BKT-09] leaves a withdrawn player no request to do, whichever of a creation and a withdrawal commits first (the %s first)',
+    async (_, [first, second], [outcomes, rows]) => {
+      await insertEventType(db);
+      expect([await first(player.id), await second(player.id)]).toMatchObject(outcomes);
+      expect(await db.select().from(backtestRequests)).toMatchObject(
+        rows.map((row) => ({ playerId: player.id, ...row })),
+      );
+    },
+  );
 
   it('[BKT-02] [CL-BKT-03] [CA-TAX-04] creates nothing while no research type is validated, a calendar-derived one included', async () => {
     await insertCalendarType(db);

@@ -4,16 +4,15 @@
 // calendar dates written YYYY-MM-DD.
 import 'server-only';
 
-import { firstNbaGame } from '@/lib/games';
 import { record } from '@/lib/journal';
 import { getParam } from '@/lib/params';
-import { get as getPlayer, statusGates } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 import { initialExtent, supplementExtent } from '@/lib/stats-engine';
 import { validatedSheets, versionCounters } from '@/lib/taxonomy';
 import { now, userDay } from '@/lib/time';
 
 import { coverage, isProfiled } from './coverage';
+import { requestablePlayer } from './request-player';
 import { insertRequest, requestToDo } from './request-write';
 
 import type { SheetedType } from './prompt';
@@ -50,26 +49,6 @@ export type CreateRequestRefusal =
   | 'career_not_started';
 
 type PromptPlayer = NewRequest['player'];
-
-/** The player as his prompt names him, or why no request can be made for him (BKT-01). */
-async function requestablePlayer(
-  tx: Transaction,
-  playerId: string,
-): Promise<Result<PromptPlayer, 'player_not_found' | 'player_withdrawn'>> {
-  const player = await getPlayer(tx, playerId);
-  if (player === null) {
-    return err('player_not_found');
-  }
-  if (!statusGates(player.status).manualBacktestRequests) {
-    return err('player_withdrawn');
-  }
-  const firstGame = await firstNbaGame(tx, playerId);
-  return ok({
-    id: playerId,
-    displayName: player.displayName,
-    firstNbaGameOn: firstGame?.firstNbaGameOn ?? null,
-  });
-}
 
 /**
  * Each validated research type with the player's coverage of it and its latest
@@ -179,8 +158,9 @@ async function manualRequest(
  * "Redo"; asked by hand, it researches the validated research types only, a proposed or
  * calendar-derived type never (TAX-11, CL-BKT-03), and is journaled with the request as
  * its only reference (CL-TRV-10), no fact being notified (TEL-18). When the player has a
- * request to do, it is given back and nothing is created. Nothing calls the research
- * tool: the request waits for the owner (VUE-07).
+ * request to do, it is given back and nothing is created. Its first statement locks the
+ * player's row, so that a withdrawal never leaves him a request to do (JOU-19, BKT-14).
+ * Nothing calls the research tool: the request waits for the owner (VUE-07).
  */
 export async function createRequest(
   tx: Transaction,
