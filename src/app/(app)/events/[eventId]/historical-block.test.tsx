@@ -6,6 +6,8 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { requireSession } from '@/lib/auth';
 import { createTestDatabase, eventImportWarnings, events, tallyExits } from '@/lib/db';
 import { getEvent } from '@/lib/events';
+import { requestRun } from '@/lib/scheduler';
+import { registry } from '@/lib/tasks';
 import { getType } from '@/lib/taxonomy';
 import {
   birthdayOnNextGameDay,
@@ -50,11 +52,18 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
     throw new harness.Redirected(to);
   },
 }));
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requireSession: vi.fn(),
+}));
 vi.mock(import('@/lib/events'), async (importOriginal) => {
   const original = await importOriginal();
   return { ...original, getEvent: vi.fn(original.getEvent) };
 });
+vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requestRun: vi.fn<typeof requestRun>(),
+}));
 vi.mock(import('@/lib/taxonomy'), async (importOriginal) => {
   const taxonomy = await importOriginal();
   return { ...taxonomy, getType: vi.fn(taxonomy.getType) };
@@ -63,6 +72,8 @@ vi.mock(import('@/lib/taxonomy'), async (importOriginal) => {
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 9));
+// What the deletion's transaction and the run request did, in order.
+const steps: string[] = [];
 const IDLE: DeletionState = { status: 'idle' };
 const NOTE = 'The day of the first report could not be checked.';
 const OPEN_SESSION = {
@@ -91,6 +102,18 @@ async function servedDatabase(): Promise<Database> {
   onTestFinished(installFakeClock(fixedClock(AT)));
   const database = await createTestDatabase();
   onTestFinished(database.close);
+  steps.length = 0;
+  const transaction = database.db.transaction.bind(database.db);
+  vi.spyOn(database.db, 'transaction').mockImplementation(async (callback, config) => {
+    const committed = await transaction(callback, config);
+    steps.push('committed');
+    return committed;
+  });
+  vi.mocked(requestRun).mockImplementation(async () => {
+    steps.push('run requested');
+    await Promise.resolve();
+    return { ok: true, deferred: false };
+  });
   harness.getDb.mockResolvedValue({ ok: true, db: database.db });
   vi.mocked(requireSession).mockResolvedValue(OPEN_SESSION);
   return database.db;
@@ -341,6 +364,25 @@ describe('HistoricalBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 });
 
 describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CL-SEN-16] starts the recalculation that the deletion recorded once its transaction has committed', async () => {
+    const db = await servedDatabase();
+    const { event } = await historicalEvent(db);
+    steps.length = 0;
+
+    await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toBeInstanceOf(
+      harness.Redirected,
+    );
+
+    expect(steps).toStrictEqual(['committed', 'run requested']);
+    expect(
+      vi.mocked(requestRun).mock.calls.map(([database, tasks, task]) => ({
+        served: database === db,
+        tasks,
+        task,
+      })),
+    ).toStrictEqual([{ served: true, tasks: registry(), task: 'recalculation' }]);
+  });
+
   it('[CA-IMP-20] [IMP-33] deletes the event for the chosen reason, with the precision of Other, then leads to the player page', async () => {
     const db = await servedDatabase();
     const { player, event } = await historicalEvent(db);
@@ -371,6 +413,7 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toStrictEqual(
       new harness.Redirected(login),
     );
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(getEvent(db, event.id)).resolves.not.toBeNull();
   });
 
@@ -472,6 +515,7 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(
       deletion(event.id, event.rowVersion + 1, form('duplicate')),
     ).resolves.toStrictEqual(gone);
+    expect(requestRun).toHaveBeenCalledTimes(0);
   });
 
   it('[IMP-33] refuses a calendar-derived event, which only a withdrawal removes, at any version', async () => {
@@ -514,6 +558,24 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ],
       },
     });
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(getEvent(db, event.id)).resolves.not.toBeNull();
   });
+
+  it.each([
+    { ok: true, deferred: true },
+    { ok: false, error: { kind: 'inactive_task' } },
+  ] as const)(
+    '[CL-SEN-16] leads to the player page whatever the run request answers',
+    async (run) => {
+      const db = await servedDatabase();
+      const { player, event } = await historicalEvent(db);
+      vi.mocked(requestRun).mockResolvedValue(run);
+
+      await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toStrictEqual(
+        new harness.Redirected(`/players/${player.id}`),
+      );
+      await expect(getEvent(db, event.id)).resolves.toBeNull();
+    },
+  );
 });
