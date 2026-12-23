@@ -33,8 +33,9 @@ const PROPOSAL = 'contract-dispute';
 const CHECKLIST = 'Clean and datable checklist';
 const VALIDATE = 'Validate this type';
 const ACCEPT = 'Accept the supplement';
+const OPEN_SHEET = 'Open the type sheet';
 const INCOMPLETE = 'This proposal cannot be validated until its sheet is complete. Missing:';
-const TO_FILL = 'Edit the type sheet to fill them in.';
+const TO_FILL = 'Edit the type sheet to complete it.';
 const PRESS_DATING =
   'The dating rule gives a single reference date, established by a dated press source.';
 const SCHEDULE_DATING =
@@ -142,7 +143,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(hasPoints([...POINTS_AROUND_DATING, SCHEDULE_DATING, ...LAST_POINTS])).toBe(true);
   });
 
-  it('[CA-TAX-11] [TAX-20] lists, for a validated research type, a supplementary request to accept for each of the three players whose backtest was imported', async () => {
+  it('[CA-TAX-11] [TAX-20] lists, for a validated research type, a supplementary request to accept for each of the three players whose backtest was imported, then leads to its sheet', async () => {
     const names: string[] = [];
     for (const source of ['p01', 'p02', 'p03'] satisfies LeaguePlayer[]) {
       const player = await insertPlayer(db, { source });
@@ -160,21 +161,30 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       names.map((name) => `${name}${ACCEPT}`).toSorted(byName),
     );
     expect(screen.queryByRole('group', { name: CHECKLIST })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: OPEN_SHEET })).toHaveAttribute(
+      'href',
+      '/types/contract-dispute',
+    );
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
-  it('[CL-TAX-20] [CL-TAX-19] says that a validated calendar-derived type started its derivation, and proposes no supplement', async () => {
+  it('[CL-TAX-20] [CL-TAX-19] says that a validated calendar-derived type started its derivation, proposes no supplement, and leads to its sheet', async () => {
     const player = await insertPlayer(db, { source: 'p01' });
     await insertImport(db, { request: await insertRequest(db, { playerId: player.id }) });
     await insertCalendarType(db);
 
-    await renderScreen('birthday');
+    const { container } = await renderScreen('birthday');
 
     expect(screen.getAllByRole('status').map((status) => status.textContent)).toStrictEqual([
       'This type is validated.',
       'Its events are derived from the schedule: their derivation for the followed players started at its validation.',
     ]);
     expect(screen.queryByRole('button', { name: ACCEPT })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: OPEN_SHEET })).toHaveAttribute(
+      'href',
+      '/types/birthday',
+    );
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
   it.each([
@@ -185,7 +195,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     async (status, written, columns) => {
       await proposal({ status, ...columns });
 
-      await renderScreen();
+      const { container } = await renderScreen();
 
       expect(screen.getByRole('status')).toHaveTextContent(
         `This type is no longer a proposal, so it cannot be validated here. Its status: ${written}.`,
@@ -194,6 +204,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         screen.queryByRole('group', { name: CHECKLIST }),
         screen.queryByRole('button', { name: ACCEPT }),
       ]).toStrictEqual([null, null]);
+      await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     },
   );
 });

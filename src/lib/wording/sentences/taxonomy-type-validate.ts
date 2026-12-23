@@ -10,7 +10,7 @@ export const taxonomyTypeValidateSentences = {
   // of the sheet under validation, a type gone or no longer a proposal, {status} being the
   // label of its status, the title of a refusal and a server that cannot answer
   validationSheetIncomplete:
-    'This proposal cannot be validated until its sheet is complete. Missing: {elements}. Edit the type sheet to fill them in.',
+    'This proposal cannot be validated until its sheet is complete. Missing: {elements}. Edit the type sheet to complete it.',
   validationSheetTitle: 'Sheet to validate',
   validationTypeGone: 'This type no longer exists: open the types list to find those left.',
   validationNotProposed:
@@ -19,10 +19,11 @@ export const taxonomyTypeValidateSentences = {
   validationUnavailable: 'The type could not be validated right now: try again in a few minutes.',
 
   // What a validated type leads to (TAX-20, CL-TAX-19, CL-TAX-20, CL-BKT-25, CL-BKT-26,
-  // CL-IHM-31): the type validated, the derivation that a calendar-derived type started,
-  // the supplementary requests proposed to the players whose imported backtest lacks a
+  // CL-IHM-31): the type validated, the link to its sheet, the derivation that a
+  // calendar-derived type started, the supplementary requests proposed to the players whose imported backtest lacks a
   // research type, none, and the hint of an offer to update a request to do
   typeValidated: 'This type is validated.',
+  validationOpenTypeSheet: 'Open the type sheet',
   validationDerivationStarted:
     'Its events are derived from the schedule: their derivation for the followed players started at its validation.',
   supplementaryRequests: 'Supplementary requests',
