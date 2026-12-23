@@ -255,19 +255,17 @@ function DistributeChoices({ targets, ...props }: ChoicesProps): ReactNode {
 export function ReviewRow({ action, typeId, event, targets, isFirst }: ReviewRowProps): ReactNode {
   /** What the row sends: the form it came from and the form's data. */
   type Sent = Readonly<{ from: SentFrom; formData: FormData }>;
-  const [attempt, dispatch] = useActionState(
-    async (previous: Attempt, sent: Sent): Promise<Attempt> => {
-      // A row's version only grows: the newer of the list's and the last notice's is settled.
-      const version = Math.max(event.version, versionShown(previous));
-      const state = await action(
-        { typeId, eventId: event.eventId, expectedVersion: version },
-        previous.state,
-        sent.formData,
-      );
-      return { from: sent.from, state, version };
-    },
-    { from: 'keep', state: IDLE, version: event.version },
-  );
+  const initial: Attempt = { from: 'keep', state: IDLE, version: event.version };
+  const [attempt, dispatch] = useActionState<Attempt, Sent>(async (previous, sent) => {
+    // A row's version only grows: the newer of the list's and the last notice's is settled.
+    const version = Math.max(event.version, versionShown(previous));
+    const state = await action(
+      { typeId, eventId: event.eventId, expectedVersion: version },
+      previous.state,
+      sent.formData,
+    );
+    return { from: sent.from, state, version };
+  }, initial);
   const { state } = attempt;
   const submit = useMemo<Submit>(
     () => (from, choice) => (formData) => {

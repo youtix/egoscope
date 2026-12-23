@@ -170,7 +170,7 @@ async function settled(
   target: ReviewTarget,
   request: ReviewRequest,
 ): Promise<Result<ReviewOutcome, ReviewRefusal | ScopeRefusal | DatabaseError>> {
-  return transaction(async (tx) => {
+  return transaction<ReviewOutcome, ReviewRefusal | ScopeRefusal>(async (tx) => {
     const outcome = await chosen(tx, target, request);
     if (!outcome.ok || outcome.value.kind === 'settled') {
       return outcome;
