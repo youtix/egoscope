@@ -1,19 +1,18 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { EditScreen } from './edit-screen';
 import EditTypeSheetPage from './page';
 
 // The guard proves itself on a database of its own (screen-guard.test.ts): the page owns the
 // path it passes, and that a refusal of the guard stops it. The screen below the header,
-// which edit-screen.test.tsx proves, stands in as the type it is given.
+// which edit-screen.test.tsx proves, is only asked for the type it is given.
 const harness = vi.hoisted(() => ({ guardScreen: vi.fn() }));
 vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: harness.guardScreen,
 }));
-vi.mock(import('./edit-screen'), () => ({
-  EditScreen: ({ typeId }: Readonly<{ typeId: string }>) => <p>The screen of {typeId}</p>,
-}));
+vi.mock(import('./edit-screen'), () => ({ EditScreen: vi.fn<typeof EditScreen>() }));
 
 const TYPE_ID = 'bench-dispute';
 
@@ -35,7 +34,9 @@ describe('the edit page of a type sheet', () => {
 
     expect(harness.guardScreen).toHaveBeenCalledWith('/types/bench-dispute/edit');
     expect(screen.getByRole('heading', { level: 1, name: 'Edit the type sheet' })).toBeVisible();
-    expect(screen.getByText('The screen of bench-dispute')).toBeInTheDocument();
+    expect(vi.mocked(EditScreen).mock.calls.map(([props]) => props)).toStrictEqual([
+      { typeId: TYPE_ID },
+    ]);
   });
 
   it('[TRV-58] renders nothing when the guard sends the device away', async () => {
