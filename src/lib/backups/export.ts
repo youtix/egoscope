@@ -27,6 +27,7 @@ import {
   validCaseCount,
 } from './queries';
 import { snapshotStream } from './snapshot';
+import { trackedCaseColumns } from './tracked-case-columns';
 import { zip } from './zip';
 
 import type { CsvColumns, ExportKind, PartialExportKind } from './queries';
@@ -130,10 +131,7 @@ const CASE_COLUMNS: CsvColumns = [
       caseTriggeredCriteria.id,
     ),
   ],
-  // Lot 2 slot: the columns of a tracked case, empty for any other, read from the
-  // tracking tables: recorded_in_time, forecast_source, forecast_level,
-  // forecast_direction, forecast_announced_gap, forecast_late, category (SUI-06, SUI-10,
-  // SUI-22, TRV-52). The alerts-tracking-telegram area fills it.
+  // Lot 2: the columns of a tracked case follow, chosen at each export by `columnsOf`.
 ];
 
 // profiles.csv, one row per profile (operations.md §5.3).
@@ -159,6 +157,11 @@ const CSV_COLUMNS: Readonly<Record<PartialExportKind, CsvColumns>> = {
   cases: CASE_COLUMNS,
   profiles: PROFILE_COLUMNS,
 };
+
+/** The columns of the CSV file of `kind`, a tracked case's after the cases' own in Lot 2 (TRV-52). */
+function columnsOf(kind: PartialExportKind): CsvColumns {
+  return kind === 'cases' ? [...CASE_COLUMNS, ...trackedCaseColumns()] : CSV_COLUMNS[kind];
+}
 
 /**
  * One value as a CSV field (RFC 4180): instants in ISO 8601 UTC, numbers with a decimal point.
@@ -191,7 +194,7 @@ function field(value: unknown): string {
  * @yields {Uint8Array} The header line, then the lines of each page.
  */
 async function* csvParts(tx: Transaction, kind: PartialExportKind): AsyncGenerator<Uint8Array> {
-  const columns = CSV_COLUMNS[kind];
+  const columns = columnsOf(kind);
   const headers = columns.map(([header]) => header);
   yield encoder.encode(`${headers.join(',')}${CRLF}`);
   for await (const page of partialPages(tx, kind, columns)) {
