@@ -1,13 +1,12 @@
 import 'server-only';
 
-import { and, eq, isNotNull, lt, lte, not, sql } from 'drizzle-orm';
+import { lt } from 'drizzle-orm';
 
-import { articles, collectionSourceReads, dedupTraces, pressSourceDailyCounts } from '@/lib/db';
+import { collectionSourceReads, pressSourceDailyCounts } from '@/lib/db';
 import { getParams } from '@/lib/params';
 import { addDays, userDay } from '@/lib/time';
 
-import { linkDigest } from './dedup';
-import { linkedToAProposal } from './erase';
+import { deleteNotRelevantArticles, eraseExcerpts, expireTraces } from './purge-articles';
 
 import type { Transaction } from '@/lib/db';
 import type { EpochMs, IsoDate } from '@/lib/time';
@@ -37,84 +36,6 @@ const DAILY_COUNT_RETENTION_DAYS = 90;
 
 /** The instant `days` days before `at`, as a column compares it. */
 const daysBefore = (at: EpochMs, days: number): Date => new Date(at - days * MS_PER_DAY);
-
-/**
- * Step 1: deletes the deduplication traces that expired, `collection.dedupTraceRetentionDays`
- * after the deletion of their article, and gives their number (COL-34). It runs before the
- * traces of the pass are written, so that an old trace is counted as expired and then
- * replaced.
- */
-async function expireTraces(tx: Transaction, cutoff: Date): Promise<number> {
-  const expired = await tx
-    .delete(dedupTraces)
-    .where(lte(dedupTraces.articleDeletedAt, cutoff))
-    .returning({ id: dedupTraces.id });
-  return expired.length;
-}
-
-/**
- * Step 2: deletes the not-relevant articles whose retention clock started
- * `collection.notRelevantRetentionDays` ago or earlier, leaving for each a trace of its
- * cleaned link and first collection that replaces an older trace of the same link, and
- * gives their number (COL-34, COL-36, COL-38, CL-COL-08). Only a not-relevant article has
- * a clock (`articles_retention_clock_check`), so the term alone selects it: an article to
- * analyze, awaiting classification, linked to a proposal or attached is never deleted,
- * whatever its age, and an attached article could not be (its attachments restrict the
- * deletion). The article's sightings, parts, results and facts go by cascade.
- */
-async function deleteNotRelevantArticles(
-  tx: Transaction,
-  cutoff: Date,
-  deletedAt: Date,
-): Promise<number> {
-  const deleted = await tx
-    .delete(articles)
-    .where(lte(articles.retentionClockStartedAt, cutoff))
-    .returning({ link: articles.link, firstCollectedAt: articles.firstCollectedAt });
-  if (deleted.length === 0) {
-    return 0;
-  }
-  const traces = deleted.map(({ link, firstCollectedAt }) => ({
-    linkSha256: linkDigest(link),
-    firstCollectedAt,
-    articleDeletedAt: deletedAt,
-  }));
-  await tx
-    .insert(dedupTraces)
-    .values(traces)
-    .onConflictDoUpdate({
-      target: dedupTraces.linkSha256,
-      set: {
-        firstCollectedAt: sql`excluded.first_collected_at`,
-        articleDeletedAt: sql`excluded.article_deleted_at`,
-      },
-    });
-  return deleted.length;
-}
-
-/**
- * Step 3: erases the excerpt of each attached article whose first collection was
- * `collection.notRelevantRetentionDays` ago or earlier, and moves its version on, unless a
- * fact of the article is linked to a pending proposal: that excerpt waits for the
- * decision (COL-37, DSN-09, CL-COL-08, CL-DSN-12). A part still pending does not hold it:
- * it is classified without the excerpt. Gives the number of excerpts erased.
- */
-async function eraseExcerpts(tx: Transaction, cutoff: Date): Promise<number> {
-  const waitsForProposal = linkedToAProposal(tx);
-  const erased = await tx
-    .update(articles)
-    .set({ excerpt: null, rowVersion: sql`${articles.rowVersion} + 1` })
-    .where(
-      and(
-        eq(articles.processingStatus, 'attached'),
-        isNotNull(articles.excerpt),
-        lte(articles.firstCollectedAt, cutoff),
-        not(waitsForProposal),
-      ),
-    )
-    .returning({ id: articles.id });
-  return erased.length;
-}
 
 /**
  * Deletes the source reads older than `journal.retentionDays`; the collection gaps and

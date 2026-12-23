@@ -58,7 +58,7 @@ export type { OwnerSourceDate, OwnerSourceInstant } from './dating';
 // exposed); feed-check.ts, its press feeds in the installation check
 export { checkFeeds } from './feed-check';
 export type { FeedCheck, FeedCheckLine, FeedCheckStatus } from './feed-check';
-// purge.ts: the Lot 2 step of the daily purge, with no caller until the task wires it
+// purge.ts: the Lot 2 step of the daily purge
 export { purgeExpired } from './purge';
 export type { CollectionPurge } from './purge';
 // queries.ts, with setArticleStatus and countPrefilterKept, and collection-journal.ts
