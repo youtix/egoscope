@@ -23,8 +23,9 @@ export type FirstViewOutcome = 'recorded' | 'already_recorded' | 'no_session' | 
  * checks the session first, as every Server Action does (module map section 1.5), and
  * writes only while no instant is recorded, with the version it read, so that a later
  * visit never moves it; a save that another device's record outran is refused, which rolls
- * the transaction back, and is done all the same (CL-IHM-18). Without a session nothing is written, and the screen itself sends the
- * device to the login page, so the path given to the check is never followed.
+ * the transaction back, and is done all the same (CL-IHM-18). Without a session nothing is
+ * written, and the screen itself sends the device to the login page, so the path given to
+ * the check is never followed.
  */
 export async function recordFirstProfileView(): Promise<FirstViewOutcome> {
   const session = await requireSession(paths.home());
