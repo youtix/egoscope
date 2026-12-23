@@ -108,7 +108,7 @@ function listOf(
           name: 'origin',
           label: 'Origin',
           options: [
-            { value: '', label: 'Every origin' },
+            { value: '', label: 'All origins' },
             { value: 'tracked', label: 'Tracked' },
           ],
           value: '',

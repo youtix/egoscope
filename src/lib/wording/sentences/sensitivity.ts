@@ -203,7 +203,7 @@ export const sensitivitySentences = {
   awaitingGameCases: 'Cases awaiting their game',
   emptyCaseGroup: 'No case in this group.',
   caseOriginFilter: 'Cases by origin',
-  everyOrigin: 'Every origin',
+  allOrigins: 'All origins',
   showTheCases: 'Show the cases',
   casesOfOrigin: '{k} "{origin}" {k|case|cases} of {total}',
   noCaseOfOrigin: 'No case of this origin',

@@ -32,7 +32,7 @@ export function originField(origin: CaseOrigin | null): FilterField {
     name: ORIGIN_PARAM,
     label: sentence('sensitivity.caseOrigin'),
     options: [
-      { value: '', label: sentence('sensitivity.everyOrigin') },
+      { value: '', label: sentence('sensitivity.allOrigins') },
       ...ORIGINS.map((value) => ({ value, label: valueLabel('CaseOrigin', value) })),
     ],
     value: origin ?? '',

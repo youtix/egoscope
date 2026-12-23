@@ -380,7 +380,7 @@ describe('caseListProps', () => {
           name: 'origin',
           label: 'Origin',
           options: [
-            { value: '', label: 'Every origin' },
+            { value: '', label: 'All origins' },
             { value: 'historical', label: 'Historical' },
             { value: 'tracked', label: 'Tracked' },
           ],
