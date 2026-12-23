@@ -88,9 +88,12 @@ function disappearing(): readonly (readonly [string | null, string | null])[] {
 /** The limits, in their order. */
 const limits = () => screen.getAllByRole('listitem').map((item) => item.textContent.trim());
 
+/** The button that asks the questions, read again each time: it is another element once its reason shows. */
+const trigger = () => screen.getByRole('button', { name: BUTTON });
+
 /** Agrees to the first question, and gives the second one. */
 async function agreeOnce(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
-  await user.click(screen.getByRole('button', { name: BUTTON }));
+  await user.click(trigger());
   const first = await screen.findByRole('alertdialog', { name: FIRST_QUESTION });
   await user.click(within(first).getByRole('button', { name: 'Continue the withdrawal' }));
   return screen.findByRole('alertdialog', { name: SECOND_QUESTION });
@@ -221,7 +224,7 @@ describe('what the owner reads before a withdrawal', () => {
 
     expect(limits()).toStrictEqual([BACKUPS, EXPORTS, DEVICES, `${DRAFT} ${DRAFT_COPY}`, RETURN]);
 
-    await user.click(screen.getByRole('button', { name: BUTTON }));
+    await user.click(trigger());
     const question = await screen.findByRole('alertdialog', { name: FIRST_QUESTION });
     expect(within(question).getByText(DRAFT)).toBeVisible();
   });
@@ -232,7 +235,7 @@ describe('the confirmation of a withdrawal', () => {
     const user = userEvent.setup();
     const { action } = shown(HISTORICAL, WITHDRAWN);
 
-    await user.click(screen.getByRole('button', { name: BUTTON }));
+    await user.click(trigger());
     const first = await screen.findByRole('alertdialog', { name: FIRST_QUESTION });
     expect(first).toHaveAccessibleDescription(
       'Everything listed on this screen as disappearing is erased, and the profiles are calculated again without the event.',
@@ -253,15 +256,14 @@ describe('the confirmation of a withdrawal', () => {
 
   it('[IHM-57] [IHM-58] is unavailable offline and says why, and available again online', () => {
     shown(HISTORICAL);
-    const button = screen.getByRole('button', { name: BUTTON });
-    expect(button).toBeEnabled();
+    expect(trigger()).toBeEnabled();
 
     connection(false);
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(OFFLINE_REASON);
+    expect(trigger()).toBeDisabled();
+    expect(trigger()).toHaveAccessibleDescription(OFFLINE_REASON);
 
     connection(true);
-    expect(button).toBeEnabled();
+    expect(trigger()).toBeEnabled();
   });
 
   it('[CL-DSN-05] tells why nothing was withdrawn, and keeps the screen', async () => {

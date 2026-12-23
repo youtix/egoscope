@@ -76,7 +76,10 @@ async function importDraftOf(db: Database, playerId: string): Promise<string | n
   return player?.displayName ?? null;
 }
 
-/** The internal form of `previewWithdrawal`, over the preview list `entries`. */
+/**
+ * The internal form of `previewWithdrawal`, over the preview list `entries`, which it reads
+ * only while Lot 2 is active.
+ */
 export async function previewWith(
   db: Database,
   eventId: number,
@@ -90,7 +93,9 @@ export async function previewWith(
     heldCaseOf(db, eventId),
     importDraftOf(db, event.playerId),
     fingerprintHorizon(db),
-    Promise.all(entries.map(async (entry) => entry(db, { kind: 'event', eventId }))),
+    Promise.all(
+      (isLotActive(2) ? entries : []).map(async (entry) => entry(db, { kind: 'event', eventId })),
+    ),
   ]);
   return {
     description: event.description,
@@ -114,5 +119,5 @@ export async function previewWithdrawal(
   db: Database,
   eventId: number,
 ): Promise<WithdrawalPreview | null> {
-  return previewWith(db, eventId, isLotActive(2) ? LOT2_PREVIEW_ENTRIES : []);
+  return previewWith(db, eventId, LOT2_PREVIEW_ENTRIES);
 }
