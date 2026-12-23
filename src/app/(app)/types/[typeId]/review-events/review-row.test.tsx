@@ -27,6 +27,7 @@ const DESCRIPTION = 'Every outlet writes about his trade request.';
 const eventOf = (mark: ShownEvent['mark'] = 'to_requalify'): ShownEvent => ({
   eventId: EVENT_ID,
   playerName: 'Ilario Venkman',
+  href: '/events/7',
   mark,
   version: VERSION,
   referenceDate: 'Wed 20 Nov 2024',

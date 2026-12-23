@@ -5,12 +5,14 @@
 // carries no formatter of its own.
 import 'server-only';
 
+import { paths } from '@/lib/navigation';
 import { sheetVersionLabel } from '@/lib/screen-parts';
 import { formatDate, formatInstant, toEpochMs, toIsoDate } from '@/lib/time';
 
 import type { EventRow } from '@/lib/events';
 import type { EventToReview, StatusGroup, TypeLinkMark } from '@/lib/taxonomy';
 import type { EpochMs, IsoDate } from '@/lib/time';
+import type { Route } from 'next';
 
 /**
  * An event as its row shows it, in written values: its version, which the next choice
@@ -26,7 +28,13 @@ export type CurrentEvent = Readonly<{
 
 /** An event of the list as its row shows it: what the notice shows, its mark, its player and its page. */
 export type ShownEvent = CurrentEvent &
-  Readonly<{ mark: TypeLinkMark; eventId: number; playerName: string }>;
+  Readonly<{
+    mark: TypeLinkMark;
+    eventId: number;
+    playerName: string;
+    /** The address of the event's page, written here: the row's client code imports no route module. */
+    href: Route<`/events/${string}`>;
+  }>;
 
 /** The names of the types, by identifier, which name the sheet of another type (CL-TAX-08). */
 export type TypeNames = ReadonlyMap<string, string>;
@@ -97,6 +105,7 @@ export function shownEvent(event: EventToReview, zone: string, names: TypeNames)
     mark: event.mark,
     eventId: event.eventId,
     playerName: event.player.displayName,
+    href: paths.event(event.eventId),
   };
 }
 

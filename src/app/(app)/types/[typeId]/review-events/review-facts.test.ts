@@ -46,6 +46,7 @@ describe('what a row of the events to review shows', () => {
       eventId: 7,
       mark: 'to_requalify',
       playerName: 'Ilario Venkman',
+      href: '/events/7',
       version: 3,
       referenceDate: 'Wed 20 Nov 2024',
       sheetVersion: '1',
