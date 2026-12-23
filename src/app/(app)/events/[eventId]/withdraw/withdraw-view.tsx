@@ -70,7 +70,7 @@ export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode
 export type EventWithdrawalProps = Readonly<{
   event: Pick<WithdrawalPreview, 'description' | 'origin'>;
   /** The case that holds the event, with its address, or null when it is in none. */
-  heldCase: Readonly<{ isRebuilt: boolean; path: Route }> | null;
+  heldCase: Readonly<{ isRebuilt: boolean; path: Route<`/cases/${string}`> }> | null;
   /** The name of the player whose import draft will be discarded, or null without one. */
   importDraftOf: string | null;
   /** The fingerprint horizon, "56 days", and the day it ends for a withdrawal made now, both written. */

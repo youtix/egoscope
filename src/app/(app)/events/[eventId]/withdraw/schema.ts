@@ -16,7 +16,7 @@ type Withdrawn = Readonly<{
   /** What the Telegram step gave, which Lot 2 shows (CL-DSN-13). */
   outcome: DeletionOutcome;
   /** The address of the event's player, which the result leads to without naming him. */
-  playerPath: Route;
+  playerPath: Route<`/players/${string}`>;
 }>;
 
 /** What the withdrawal screen shows after an attempt: nothing yet, why nothing was withdrawn, or the result. */

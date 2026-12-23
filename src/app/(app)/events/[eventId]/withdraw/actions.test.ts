@@ -105,7 +105,7 @@ async function twoEvents(db: Database) {
   const event = await insertHistoricalEvent(db, own);
   const other = await insertHistoricalEvent(db, {
     ...own,
-    overrides: { triggerAt: new Date(Date.UTC(2025, 0, 14, 18)) },
+    overrides: { referenceDateOn: '2025-01-14' },
   });
   return { player, event, other };
 }
@@ -174,7 +174,7 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { event, other } = await twoEvents(db);
     vi.mocked(requireSession).mockResolvedValue({
       ok: false,
-      error: { kind: 'logged_out', redirect: '/log-in?next=%2Fevents%2F1%2Fwithdraw' },
+      error: { kind: 'log-in', redirect: '/log-in?next=%2Fevents%2F1%2Fwithdraw', ended: null },
     });
 
     await expect(withdrawEventAction(event.id)).rejects.toMatchObject({
@@ -191,11 +191,11 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { event, other } = await twoEvents(db);
     vi.mocked(requireSession).mockResolvedValueOnce({
       ok: false,
-      error: { kind: 'not_configured' },
+      error: { kind: 'database-not-configured' },
     });
     await expect(withdrawEventAction(event.id)).resolves.toStrictEqual(UNAVAILABLE);
 
-    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'not_configured' } });
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
     await expect(withdrawEventAction(event.id)).resolves.toStrictEqual(UNAVAILABLE);
 
     await expect(eventIds(db)).resolves.toStrictEqual([event.id, other.id]);
