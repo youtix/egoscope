@@ -236,7 +236,10 @@ describe('ResponsePaste', () => {
         screen.getByRole('button', { name: 'Check the response' }),
       ).toHaveAccessibleDescription(TOO_LARGE);
     });
-    expect(await screen.findAllByText(TOO_LARGE)).toHaveLength(2);
+    // The button says it at once; the server's refusal of the draft comes after its call.
+    await waitFor(() => {
+      expect(screen.getAllByText(TOO_LARGE)).toHaveLength(2);
+    });
     expect(fake.submitted).toBe(0);
   });
 
