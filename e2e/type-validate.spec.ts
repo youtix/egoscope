@@ -28,7 +28,7 @@ test.describe('the validation screen', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Validation' })).toBeVisible();
     await expect(page.getByText(undated.name, { exact: true })).toBeVisible();
     await expect(page.getByRole('status')).toHaveText(
-      'This proposal cannot be validated until its sheet is complete. Missing: Dating rule. Edit the type sheet to fill them in.',
+      'This proposal cannot be validated until its sheet is complete. Missing: Dating rule. Edit the type sheet to complete it.',
     );
     await expect(page.getByRole('link', { name: 'Edit the type sheet' })).toHaveAttribute(
       'href',

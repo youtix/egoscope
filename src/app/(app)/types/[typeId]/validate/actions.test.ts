@@ -336,7 +336,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       expect(state).toStrictEqual({
         status: 'failed',
         message:
-          'This proposal cannot be validated until its sheet is complete. Missing: Dating rule, Example. Edit the type sheet to fill them in.',
+          'This proposal cannot be validated until its sheet is complete. Missing: Dating rule, Example. Edit the type sheet to complete it.',
         errors: {},
       });
       await expectUnchanged();

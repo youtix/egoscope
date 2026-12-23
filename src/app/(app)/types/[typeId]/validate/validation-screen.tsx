@@ -49,7 +49,8 @@ function Proposal({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
 
 /**
  * A validated type: the derivation that a calendar-derived type started (CL-TAX-19,
- * CL-TAX-20), or the supplementary requests that a research type proposes (TAX-20, BKT-05).
+ * CL-TAX-20), or the supplementary requests that a research type proposes (TAX-20, BKT-05),
+ * then the link to its sheet (TAX-12).
  */
 function Validated({
   type,
@@ -63,6 +64,10 @@ function Validated({
       ) : (
         <Notice tone="info" message={sentence('taxonomy.validationDerivationStarted')} />
       )}
+      <LinkButton
+        href={paths.typeSheet(type.id)}
+        label={sentence('taxonomy.validationOpenTypeSheet')}
+      />
     </>
   );
 }

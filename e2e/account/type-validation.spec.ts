@@ -38,6 +38,10 @@ export function typeValidation(): void {
       await line.getByRole('button', { name: ACCEPT }).click();
 
       await expect(line.getByRole('button', { name: ACCEPT })).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Open the type sheet' })).toHaveAttribute(
+        'href',
+        `/types/${research.id}`,
+      );
     });
   });
 }

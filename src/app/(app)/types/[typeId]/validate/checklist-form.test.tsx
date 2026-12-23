@@ -145,6 +145,7 @@ describe('ChecklistForm', () => {
       .mockResolvedValue({ status: 'succeeded' });
     const { container } = renderForm(action);
     const user = userEvent.setup();
+    await user.click(screen.getByRole('checkbox', { name: PUBLIC_FACT }));
 
     await user.click(screen.getByRole('button', { name: VALIDATE }));
 
@@ -158,6 +159,7 @@ describe('ChecklistForm', () => {
       ['Dating rule', 'None'],
       [],
     ]);
+    expect(screen.getByRole('checkbox', { name: PUBLIC_FACT })).toBeChecked();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     await user.click(screen.getByRole('button', { name: VALIDATE }));
     await waitFor(() => {

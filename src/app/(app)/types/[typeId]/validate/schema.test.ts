@@ -39,7 +39,7 @@ describe('the shared names of the validation screen', () => {
 
   it('[CA-TAX-01] [TAX-01] names each missing element of a sheet by its label, in the order of the sheet', () => {
     expect(incompleteSheetSentence(['datingRule'])).toBe(
-      'This proposal cannot be validated until its sheet is complete. Missing: Dating rule. Edit the type sheet to fill them in.',
+      'This proposal cannot be validated until its sheet is complete. Missing: Dating rule. Edit the type sheet to complete it.',
     );
     expect(
       incompleteSheetSentence([
@@ -52,7 +52,7 @@ describe('the shared names of the validation screen', () => {
         'documentationDifficulty',
       ]),
     ).toBe(
-      'This proposal cannot be validated until its sheet is complete. Missing: Name, Definition, Inclusion criteria, Exclusion criteria, Dating rule, Example, Documentation difficulty. Edit the type sheet to fill them in.',
+      'This proposal cannot be validated until its sheet is complete. Missing: Name, Definition, Inclusion criteria, Exclusion criteria, Dating rule, Example, Documentation difficulty. Edit the type sheet to complete it.',
     );
   });
 });
