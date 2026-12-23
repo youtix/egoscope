@@ -227,7 +227,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const stopped = await startRun();
     await expect(runChunk(stopped)).rejects.toThrow(CRASH);
     clock.advance(5 * MINUTE_MS);
-    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    const resumed = await startRun(stopped.passId ?? randomUUID(), now(), stopped.id);
     const result = await runChunk(resumed);
     expect({ result, reached }).toStrictEqual({
       result: SUCCEEDED,
