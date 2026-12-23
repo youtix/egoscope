@@ -159,6 +159,7 @@ const exitOf = (playerEventId: number, overallSubrow: string | null, gap: number
 describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   type CaseColumns = Partial<typeof cases.$inferInsert>;
   type TrackedColumns = Partial<typeof trackedCases.$inferInsert>;
+  type ProfileValues = typeof POSSIBLE | typeof PROBABLE_DECREASE;
   let db: Database;
   let clock: FixedClock;
   let gameId: number;
@@ -202,14 +203,17 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     });
     return event.id;
   };
-  /** A version of his historical-only profile, effective at `at` and written by a job then. */
-  const addValues = async (values: typeof POSSIBLE | typeof PROBABLE_DECREASE, at: number) =>
+  /**
+   * A version of his historical-only profile, effective at `at` and written by a job at
+   * `recordedAt`, then too unless a replacement dates it back (CL-SEN-18).
+   */
+  const addValues = async (values: ProfileValues, at: number, recordedAt = at) =>
     db.insert(profileValueVersions).values({
       sensitivityProfileId: profileId,
       validCaseThreshold: THRESHOLD,
       ...values,
       effectiveAt: new Date(at),
-      recordedAt: new Date(at),
+      recordedAt: new Date(recordedAt),
     });
   /** The reaction run at `at`, in a transaction of its own. */
   const regroupAt = async (at: number, regrouping: Regrouping) => {
@@ -224,16 +228,12 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
   ) => regroupAt(AFTER, { emptiedCaseId, emptiedEventIds, survivingCaseId });
   /** The exits, each matched on every column but its identifier. */
   const exits = async () => db.select().from(regroupingExits).orderBy(asc(regroupingExits.id));
-  const decisions = async () =>
-    db
-      .select({
-        id: trackedCaseDecisions.id,
-        trackedCaseId: trackedCaseDecisions.trackedCaseId,
-        playerEventId: trackedCaseDecisions.playerEventId,
-        replacedGameStartAt: trackedCaseDecisions.replacedGameStartAt,
-      })
-      .from(trackedCaseDecisions)
-      .orderBy(asc(trackedCaseDecisions.id));
+  /** The decisions in their order of recording, with what a move keeps of each. */
+  const decisions = async () => {
+    const { id, trackedCaseId, playerEventId, replacedGameStartAt } = trackedCaseDecisions;
+    const columns = { id, trackedCaseId, playerEventId, replacedGameStartAt };
+    return db.select(columns).from(trackedCaseDecisions).orderBy(asc(id));
+  };
   /** A decision on the tracked case, as `decisions` reads it. */
   const decided = async (trackedCaseId: number, overrides = {}) => {
     const { id, playerEventId, replacedGameStartAt } = await insertTrackedDecision(db, {
@@ -392,44 +392,58 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     },
   );
 
-  it('[SUI-17] [CL-SUI-16] takes the version in force at the start of a case whose game started before its freeze, the one the refresh freezes for a twin, and writes no version', async () => {
-    await addValues(POSSIBLE, CREATED + HOUR_MS);
-    await addValues(PROBABLE_DECREASE, TIP_OFF + HOUR_MS);
-    const emptied = await emptiedCase();
-    const surviving = await survivingCase();
-    const moved = await detectedIn(surviving.caseId);
-    const [other] = await db
-      .select({ id: games.id })
-      .from(games)
-      .where(ne(games.id, gameId))
-      .limit(1);
-    const twinGame = required(other).id;
-    await db
-      .update(games)
-      .set({ scheduledStartAt: new Date(TIP_OFF) })
-      .where(eq(games.id, twinGame));
-    const twin = await emptiedCase({ ...MEASURED, measuredGameId: twinGame });
+  // His profile's histories that no refresh has followed: each version as its values, its
+  // effective instant and the instant of the job that wrote it.
+  it.each([
+    {
+      name: 'a version before the start, not one effective at the start itself',
+      history: [
+        [POSSIBLE, CREATED + HOUR_MS, CREATED + HOUR_MS],
+        [PROBABLE_DECREASE, TIP_OFF, TIP_OFF],
+      ],
+      exit: ['possible_profile', 0.5],
+      frozen: { forecastState: 'frozen', forecastLevel: 'possible', forecastDirection: 'increase' },
+    },
+    {
+      name: 'no forecast, not a replacement written after the start and dated back',
+      history: [[PROBABLE_DECREASE, CREATED - DAY_MS, TIP_OFF + HOUR_MS]],
+      exit: [null, null],
+      frozen: { forecastState: 'none', forecastLevel: null, forecastDirection: null },
+    },
+  ] as const)(
+    '[SUI-17] [CL-SUI-13] [CL-SUI-16] takes for a case whose game started before its freeze the forecast that the refresh freezes for a twin, $name, and writes no version',
+    async ({ history, exit, frozen: twinFrozen }) => {
+      const [overallSubrow, gap] = exit;
+      for (const [values, at, recordedAt] of history) {
+        await addValues(values, at, recordedAt);
+      }
+      const emptied = await emptiedCase();
+      const surviving = await survivingCase();
+      const moved = await detectedIn(surviving.caseId);
+      const [other] = await db.select().from(games).where(ne(games.id, gameId)).limit(1);
+      const twinGame = required(other).id;
+      await db
+        .update(games)
+        .set({ scheduledStartAt: new Date(TIP_OFF) })
+        .where(eq(games.id, twinGame));
+      const twin = await emptiedCase({ ...MEASURED, measuredGameId: twinGame });
 
-    await regroup(emptied.caseId, [moved], surviving.caseId);
-    const versions = await db
-      .select({ effectiveAt: forecastVersions.effectiveAt })
-      .from(forecastVersions)
-      .where(eq(forecastVersions.trackedCaseId, emptied.trackedCaseId));
-    await db.transaction(async (tx) => refreshForecasts(tx));
-    const [frozen] = await db
-      .select()
-      .from(trackedCases)
-      .where(eq(trackedCases.id, twin.trackedCaseId));
+      await regroup(emptied.caseId, [moved], surviving.caseId);
+      const versions = await db
+        .select({ effectiveAt: forecastVersions.effectiveAt })
+        .from(forecastVersions)
+        .where(eq(forecastVersions.trackedCaseId, emptied.trackedCaseId));
+      await db.transaction(async (tx) => refreshForecasts(tx));
+      const [frozen] = await db
+        .select()
+        .from(trackedCases)
+        .where(eq(trackedCases.id, twin.trackedCaseId));
 
-    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'possible_profile', 0.5)]);
-    expect(versions).toStrictEqual([{ effectiveAt: new Date(CREATED) }]);
-    expect(frozen).toMatchObject({
-      forecastState: 'frozen',
-      forecastSource: 'player_profile',
-      forecastLevel: 'possible',
-      forecastDirection: 'increase',
-    });
-  });
+      await expect(exits()).resolves.toMatchObject([exitOf(moved, overallSubrow, gap)]);
+      expect(versions).toStrictEqual([{ effectiveAt: new Date(CREATED) }]);
+      expect(frozen).toMatchObject(twinFrozen);
+    },
+  );
 
   it('[SUI-17] [CL-SUI-16] reads the stored versions alone of a case that the refresh does not follow, which had no forecast at the start', async () => {
     await addValues(POSSIBLE, CREATED + HOUR_MS);
@@ -474,12 +488,14 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     const imported = await importedIn(surviving.caseId);
     const other = await survivingCase();
     const detected = await detectedIn(other.caseId);
+    const others = await decided(required(other.trackedCaseId));
     const exclusion = await decided(emptied.trackedCaseId);
 
     await regroup(emptied.caseId, [imported, detected], surviving.caseId);
 
     await expect(exits()).resolves.toMatchObject([exitOf(detected, 'probable_profile', -0.5)]);
     await expect(decisions()).resolves.toStrictEqual([
+      others,
       { ...exclusion, trackedCaseId: surviving.trackedCaseId },
     ]);
   });
@@ -554,14 +570,9 @@ describe(
           gapInForecastDirection: null,
         },
       ]);
-      await expect(
-        db
-          .select({
-            id: trackedCaseDecisions.id,
-            trackedCaseId: trackedCaseDecisions.trackedCaseId,
-          })
-          .from(trackedCaseDecisions),
-      ).resolves.toStrictEqual([{ id: decision.id, trackedCaseId: into.id }]);
+      await expect(db.select().from(trackedCaseDecisions)).resolves.toMatchObject([
+        { id: decision.id, trackedCaseId: into.id },
+      ]);
     });
   },
 );
