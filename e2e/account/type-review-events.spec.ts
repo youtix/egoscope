@@ -65,6 +65,7 @@ export function typeReviewEvents(): void {
         .getByRole('combobox', { name: 'Validated type' })
         .selectOption({ label: target.name });
       await move.getByRole('button', { name: 'Save the choice' }).click();
+      await expect.soft(move).toHaveText('');
       await expect(move).toHaveCount(0);
 
       await erase(page, rowOf(page, erased.description));
