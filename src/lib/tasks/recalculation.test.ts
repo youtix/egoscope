@@ -297,7 +297,12 @@ describe('the recalculation task handler', { timeout: DATABASE_TEST_TIMEOUT_MS }
       jobs: before,
     });
 
-    await expect(requestRun(db, registry(1), 'recalculation')).resolves.toStrictEqual({
+    // Without the statistics update, due in the same pass, which records jobs of its own.
+    const tasks = registry(1, {
+      ...PRODUCTION_HANDLERS,
+      'statistics-update': { run: notYetImplemented },
+    });
+    await expect(requestRun(db, tasks, 'recalculation')).resolves.toStrictEqual({
       ok: true,
       deferred: false,
     });

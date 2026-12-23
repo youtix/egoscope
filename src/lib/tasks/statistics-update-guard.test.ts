@@ -499,10 +499,10 @@ describe('the runs of the statistics update', { timeout: DATABASE_TEST_TIMEOUT_M
       trigger: 'scheduled',
       runId: cut?.id ?? 0,
     });
-    // The scheduler keeps the cursor of each chunk; the process then dies.
+    // The scheduler keeps the cursor of each chunk and marks its progress; the process then dies.
     await db
       .update(taskRuns)
-      .set({ cursor: first.kind === 'more' ? first.cursor : null })
+      .set({ cursor: first.kind === 'more' ? first.cursor : null, progressAt: startedAt })
       .where(eq(taskRuns.taskKey, 'statistics-update'));
     expect(files).not.toHaveBeenCalled();
 

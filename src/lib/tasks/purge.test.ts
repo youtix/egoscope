@@ -52,8 +52,14 @@ async function load() {
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
   vi.stubGlobal(PROCESS_FAKE, undefined);
   const { execute } = await import('@/lib/scheduler');
-  const { registry } = await import('./registry');
-  return { execute, registry };
+  const { PRODUCTION_HANDLERS, registry } = await import('./registry');
+  const { notYetImplemented } = await import('./not-yet-implemented');
+  // Without the statistics update, due in the same pass, whose calls of the source count as usage.
+  const tasks = registry(1, {
+    ...PRODUCTION_HANDLERS,
+    'statistics-update': { run: notYetImplemented },
+  });
+  return { execute, tasks };
 }
 
 describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -224,9 +230,9 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it("[TRV-48] [TRV-25] [CL-SEN-18] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {
     await seedEveryArea();
-    const { execute, registry } = await load();
+    const { execute, tasks } = await load();
 
-    await execute(db, registry(1));
+    await execute(db, tasks);
 
     const runs = await purgeRuns();
     expect(runs).toStrictEqual([{ id: runs[0]?.id, result: 'succeeded' }]);
@@ -247,9 +253,9 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TRV-25] writes no data_purged entry when nothing was past its retention, the run still succeeding', async () => {
-    const { execute, registry } = await load();
+    const { execute, tasks } = await load();
 
-    await execute(db, registry(1));
+    await execute(db, tasks);
 
     const runs = await purgeRuns();
     expect(runs.map(({ result }) => result)).toStrictEqual(['succeeded']);
