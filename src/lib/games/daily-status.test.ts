@@ -166,6 +166,40 @@ describe('the status of the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }
     ]);
   });
 
+  it('[CL-TRV-23] [CL-TRV-30] takes the days of the runs in the zone passed in, where they differ from the UTC dates, and reads the runs of the update alone', async () => {
+    const zone = 'Pacific/Honolulu';
+    // A manual run started at 14:30 on the 8th in Honolulu, 00:30 UTC on the 9th.
+    await insertRun('on_demand', utc(9, 0.5), 'source_late');
+    const late = await state(utc(9, 0.75), zone);
+    // The day's run, due at 15:00 on the 8th there, still waits at 00:30 on the 9th there.
+    await insertRun('scheduled', utc(9, 1));
+    const waiting = await state(utc(9, 10.5), zone);
+    // A run of another task that started after it.
+    await db.insert(taskRuns).values({
+      taskKey: 'purge',
+      passId: PASS_ID,
+      trigger: 'scheduled',
+      dueAt: new Date(utc(9, 10.75)),
+      startedAt: new Date(utc(9, 10.75)),
+      finishedAt: new Date(utc(9, 10.8)),
+      result: 'succeeded',
+    });
+    const besideAnother = await state(utc(9, 10.9), zone);
+
+    const waitingLine = {
+      kind: 'waiting',
+      lastRefreshAt: null,
+      probes: 0,
+      nextProbeAt: utc(9, 11),
+      cutoffAt: utc(9, 6),
+    } as const;
+    expect([late, waiting, besideAnother]).toStrictEqual([
+      { kind: 'late', lastRefreshAt: null, nextAttemptAt: utc(9, 1) },
+      waitingLine,
+      waitingLine,
+    ]);
+  });
+
   it('[CL-TRV-23] reads the start, the cut-off and the probe interval from their parameters', async () => {
     await setOwnerParam(db, 'scheduler.statsUpdateCutoff', '21:00');
     await setOwnerParam(db, 'scheduler.statsUpdateTime', '16:00');
