@@ -1,8 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { toEpochMs } from '@/lib/time';
+import { createTestDatabase, games } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS, insertLeagueSeason } from '@/lib/testing';
+import { toEpochMs, toIsoDate } from '@/lib/time';
 
-import { coverageContext, coverageOf, postseasonStateOf } from './stored-schedule';
+import {
+  coverageContext,
+  coverageOf,
+  currentSeasonOf,
+  postseasonStateOf,
+  seasonSpans,
+} from './stored-schedule';
 
 import type { SeasonRead } from './stored-schedule';
 import type { PhaseGame, PhaseSeries, SeasonSchedule, SeasonSpan } from '@/lib/stats-engine';
@@ -52,8 +61,8 @@ const SCHEDULED_FINALS_GAME: PhaseGame = {
 };
 const UNFINISHED = { finished: false, lastGameConsolidated: false };
 
-const scheduleOf = (games: readonly PhaseGame[], series: readonly PhaseSeries[]) =>
-  ({ games, series, hasLaterSeasonGame: false }) satisfies SeasonSchedule;
+const scheduleOf = (phaseGames: readonly PhaseGame[], series: readonly PhaseSeries[]) =>
+  ({ games: phaseGames, series, hasLaterSeasonGame: false }) satisfies SeasonSchedule;
 
 describe('the coverage of a season whose games are not read', () => {
   it('[STA-45] [CL-SEN-05] is pending while the season is in progress', () => {
@@ -103,5 +112,65 @@ describe('the postseason state of a team', () => {
       finished: true,
       lastGameConsolidated: true,
     });
+  });
+});
+
+describe('the current season of a day', () => {
+  // 1 November and 1 July 2025, in 2025-26 and between 2024-25 and 2025-26.
+  const IN_SEASON_ON = toIsoDate('2025-11-01');
+  const IN_SUMMER_ON = toIsoDate('2025-07-01');
+
+  it.each<{ what: string; spans: readonly SeasonSpan[]; todayOn: string; season: string }>([
+    {
+      what: 'the season in progress',
+      spans: [ENDED, STORED],
+      todayOn: IN_SEASON_ON,
+      season: '2025-26',
+    },
+    {
+      what: 'the season in progress on the day of its first game',
+      spans: [ENDED, STORED],
+      todayOn: STORED.firstGameOn,
+      season: '2025-26',
+    },
+    {
+      what: 'the season that ended last, between seasons once the coming schedule is stored',
+      spans: [ENDED, STORED],
+      todayOn: IN_SUMMER_ON,
+      season: '2024-25',
+    },
+    {
+      what: 'the season that ended last, between seasons while the coming schedule is not stored',
+      spans: [ENDED],
+      todayOn: IN_SUMMER_ON,
+      season: '2024-25',
+    },
+  ])('[CL-STA-21] gives $what', ({ spans, todayOn, season }) => {
+    expect(currentSeasonOf(spans, toIsoDate(todayOn))).toStrictEqual({ ok: true, value: season });
+  });
+
+  it('[CL-STA-28] refuses a day whose season no stored span tells, with its two candidates', () => {
+    expect(currentSeasonOf([], IN_SUMMER_ON)).toStrictEqual({
+      ok: false,
+      error: { kind: 'schedule_not_read', candidates: ['2024-25', '2025-26'] },
+    });
+  });
+});
+
+describe('the spans of the stored seasons', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CL-STA-17] [STA-48] starts a season at its first game that counts, its opening games postponed without a make-up in one season and canceled in the other', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    await insertLeagueSeason(db, '2024-25');
+    await insertLeagueSeason(db, '2025-26');
+    // The league plays a round every three days: the second rounds open each season then.
+    await db.update(games).set({ status: 'postponed' }).where(eq(games.gameDayOn, '2024-10-22'));
+    await db.update(games).set({ status: 'canceled' }).where(eq(games.gameDayOn, '2025-10-21'));
+
+    await expect(seasonSpans(db)).resolves.toStrictEqual([
+      { season: '2024-25', firstGameOn: '2024-10-25', lastGameOn: '2024-11-18' },
+      { season: '2025-26', firstGameOn: '2025-10-24', lastGameOn: null },
+    ]);
   });
 });

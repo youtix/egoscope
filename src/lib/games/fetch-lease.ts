@@ -6,10 +6,11 @@ import { and, asc, desc, eq, inArray, isNull, lte, ne, notExists, or, sql } from
 import { alias } from 'drizzle-orm/pg-core';
 
 import { fetchQueueItems } from '@/lib/db';
+import { FUNCTION_LIMIT_MS } from '@/lib/quotas';
 import { seasonOfDate } from '@/lib/stats-engine';
 import { gameDay } from '@/lib/time';
 
-import { seasonSpans } from './queries';
+import { seasonSpans } from './stored-schedule';
 
 import type { FetchQueueItemRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
@@ -24,7 +25,7 @@ export const FETCH_TASK = 'statistics-fetch';
  * Hobby (module map §1.6, hosting sheet), past which the invocation that leased it is over,
  * so that no other one reads the unit meanwhile (TRV-30).
  */
-const LEASE_MS = 300_000;
+const LEASE_MS = FUNCTION_LIMIT_MS;
 
 /** The kinds that the queue reads; the publication probe is the daily update's own (`publicationProbe`). */
 export const READ_KINDS = [

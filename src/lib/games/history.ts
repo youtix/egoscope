@@ -20,8 +20,7 @@ import { holdsData } from './fetch-ingest';
 import { currentSeason } from './fetch-lease';
 import { enqueueAll } from './fetch-queue';
 import { firstCoveredSeason } from './first-covered-season';
-import { seasonSpans } from './queries';
-import { seasonFrom } from './stored-schedule';
+import { seasonFrom, seasonSpans } from './stored-schedule';
 
 import type { FetchNeed } from './fetch-queue';
 import type { Database, Transaction } from '@/lib/db';
@@ -59,15 +58,22 @@ export type SeasonCounts = Readonly<{
 /** A season where the directory lists the player: whether his lines of it are stored, and whether a unit of it is pending. */
 type CareerSeason = Readonly<{ season: Season; isStored: boolean; isPending: boolean }>;
 
-/** How far the installation read is: its seasons, newest first, and those whose two files are stored. */
+// The two files of a season that the installation reads: its games, with its teams, and its directory.
+const INSTALLATION_FILES = ['season_games', 'season_players'] as const;
+
+/** A file of a season that the installation reads. */
+type InstallationFile = Readonly<{ kind: (typeof INSTALLATION_FILES)[number]; season: Season }>;
+
+/**
+ * How far the installation read is: its seasons, newest first, those whose two files are
+ * stored, and the files of its seasons that are not stored yet, newest season first.
+ */
 type InstallationRead = Readonly<{
   seasons: readonly Season[];
   read: ReadonlySet<Season>;
+  missing: readonly InstallationFile[];
   isFinished: boolean;
 }>;
-
-// The two files of a season that the installation reads: its games, with its teams, and its directory.
-const INSTALLATION_FILES = ['season_games', 'season_players'] as const;
 
 /**
  * The seasons, newest first, where the stored directory lists the player under his
@@ -218,21 +224,21 @@ export async function installationRead(
         inArray(statsSourceVersions.season, seasons),
       ),
     );
-  const read = new Set(
-    seasons.filter((season) =>
-      INSTALLATION_FILES.every((file) =>
-        rows.some((row) => row.season === season && row.resource === file),
-      ),
-    ),
+  const missing = seasons.flatMap((season) =>
+    INSTALLATION_FILES.filter((kind) =>
+      rows.every((row) => row.season !== season || row.resource !== kind),
+    ).map((kind) => ({ kind, season })),
   );
+  const read = new Set(seasons.filter((season) => missing.every((file) => file.season !== season)));
   const isFinished = seasons.every((season) => season === current || read.has(season));
-  return ok({ seasons, read, isFinished });
+  return ok({ seasons, read, missing, isFinished });
 }
 
 /**
  * Queues the installation read of CL-STA-29 (STA-42): the games, with the teams, and the
- * directory of every covered season not read yet, newest first, at level 5. Idempotent: one
- * unit per scope, and a finished read queues nothing. Gives the earliest next attempt of its
+ * directory of every covered season not read yet, newest first, at level 5, each file only
+ * while it is not stored, so that a stored file is never asked again. Idempotent: one unit
+ * per scope, and a finished read queues nothing. Gives the earliest next attempt of its
  * units, or null once the read is finished.
  */
 export async function requestInstallationRead(
@@ -242,18 +248,14 @@ export async function requestInstallationRead(
   if (!state.ok) {
     return state;
   }
-  const { seasons, read, isFinished } = state.value;
+  const { missing, isFinished } = state.value;
   if (isFinished) {
     return ok(null);
   }
-  const notRead = seasons.filter((season) => !read.has(season));
-  const needs: readonly FetchNeed[] = notRead.flatMap((season) =>
-    INSTALLATION_FILES.map((kind) => ({
-      kind,
-      season,
-      isManualRefetch: false,
-      priority: CAREER_LEVEL,
-    })),
-  );
+  const needs: readonly FetchNeed[] = missing.map((file) => ({
+    ...file,
+    isManualRefetch: false,
+    priority: CAREER_LEVEL,
+  }));
   return ok(await enqueueAll(db, needs));
 }

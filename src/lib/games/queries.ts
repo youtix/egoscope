@@ -16,25 +16,24 @@ import {
   nextGameOf,
   phaseState,
   playingTimeThreshold,
-  seasonOfDate,
-  seasonSpan,
   teamGames,
 } from '@/lib/stats-engine';
 import { gameDay } from '@/lib/time';
 
+import { STATS_SOURCE } from './directory';
 import {
   baselineGameOf,
   coverageContext,
   coverageOf,
-  finalsOf,
+  currentSeasonOf,
   gamesOf,
   membershipOf,
   playerGameOf,
   postseasonStateOf,
   recordsOf,
   scheduleOf,
-  seasonDays,
   seasonFrom,
+  seasonSpans,
   storedGame,
   teamScheduleAfter,
 } from './stored-schedule';
@@ -59,13 +58,11 @@ import type {
   PlayerId,
   PlayerIndicators,
   SeasonBaseline,
-  SeasonNotRead,
-  SeasonSpan,
   TeamGame,
   TeamId,
   TeamWinLossRecord,
 } from '@/lib/stats-engine';
-import type { EpochMs, IsoDate } from '@/lib/time';
+import type { EpochMs } from '@/lib/time';
 
 /**
  * Why a read cannot answer: the followed player is unknown, or the stored spans cannot
@@ -98,50 +95,6 @@ const SEASON_READ = {
   phasesWithLines: seasons.phasesWithLines,
   coverageFetchedAt: seasons.coverageFetchedAt,
 };
-
-/**
- * The span of every stored season, a season counting as stored once its schedule is read
- * (STA-48, CL-STA-18, CL-STA-28, CL-STA-30): seasonSpan over one grouped read of the games
- * and one read of the Finals, never every game. Its Finals are over once a game of a later
- * season is stored, or once phaseState says a team of its Finals finished its postseason.
- */
-export async function seasonSpans(db: Reader): Promise<readonly SeasonSpan[]> {
-  const days = await seasonDays(db);
-  const finals = await finalsOf(db);
-  return days.flatMap((row, index) => {
-    const hasLaterSeasonGame = index < days.length - 1;
-    const ofFinals = finals.get(row.season);
-    const schedule = ofFinals && { ...ofFinals, series: [ofFinals.finals], hasLaterSeasonGame };
-    const isFinalsOver =
-      hasLaterSeasonGame ||
-      (schedule !== undefined &&
-        phaseState(schedule, { postseasonTeamId: schedule.finals.teamAId })?.finished === true);
-    return seasonSpan({ ...row, isFinalsOver }) ?? [];
-  });
-}
-
-const notRead = ({ error }: SeasonNotRead): ReadRefusal => ({
-  kind: 'schedule_not_read',
-  candidates: error.candidates,
-});
-
-/**
- * The season in progress on `todayOn` or, between seasons, the one that ended last
- * (CL-STA-21), once the spans tell the season of that day (CL-STA-28).
- */
-function currentSeasonOf(
-  spans: readonly SeasonSpan[],
-  todayOn: IsoDate,
-): Result<string, ReadRefusal> {
-  const today = seasonOfDate(todayOn, spans);
-  if (!today.ok) {
-    return err(notRead(today));
-  }
-  const hasBegun = spans.some(
-    ({ season, firstGameOn }) => season === today.season && firstGameOn <= todayOn,
-  );
-  return ok(hasBegun ? today.season : seasonFrom(today.season, -1));
-}
 
 /**
  * A followed player's next game at `at` (STA-26, STA-28, CL-STA-20): nextGameOf over the
@@ -258,7 +211,11 @@ export async function teamRecords(
   };
 }
 
-/** His stored indicators of the player page (STA-46, JOU-02, JOU-21), null until first stored. */
+/**
+ * His stored indicators of the player page (STA-46, JOU-02, JOU-21), null until first
+ * stored and while his mapping for the source in use is not established: they describe the
+ * identity that a confirmed mapping names, and a change of mapping deletes them (CL-JOU-11).
+ */
 export async function indicators(db: Reader, playerId: PlayerId): Promise<PlayerIndicators | null> {
   const [row] = await db
     .select({
@@ -270,11 +227,23 @@ export async function indicators(db: Reader, playerId: PlayerId): Promise<Player
       consecutiveTeamGamesMissed: playerIndicators.consecutiveTeamGamesMissed,
     })
     .from(playerIndicators)
+    .innerJoin(
+      statsSourceMappings,
+      and(
+        eq(statsSourceMappings.playerId, playerIndicators.playerId),
+        eq(statsSourceMappings.statsSource, STATS_SOURCE),
+        eq(statsSourceMappings.status, 'established'),
+      ),
+    )
     .where(eq(playerIndicators.playerId, playerId));
   return row ?? null;
 }
 
-/** His stored first NBA game (STA-47): null for « date inconnue », "date unknown". */
+/**
+ * His stored first NBA game (STA-47): null for « date inconnue », "date unknown", which it
+ * also is after a change of his mapping, whose row it deletes, until the identity then
+ * confirmed is read: the first game of an identity not confirmed yet is not known.
+ */
 export async function firstNbaGame(db: Reader, playerId: PlayerId): Promise<FirstNbaGame | null> {
   const [row] = await db
     .select({ id: playerIndicators.firstNbaGameId, on: playerIndicators.firstNbaGameOn })

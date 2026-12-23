@@ -97,8 +97,8 @@ type RecordsAsked = Readonly<{
 
 // What one call is expected to use: one file request (CL-STA-15).
 const ONE_FILE = { requests: 1 };
-// The highest level that may use the reserve of the quota (STA-39, STA-40).
-const LAST_RESERVED_LEVEL = 2;
+/** The highest level of STA-40 that may use the reserve of the quota (STA-39). */
+export const LAST_RESERVED_LEVEL = 2;
 // The cursor of a player-file unit: the identities that no file lists, asked no more.
 const NOT_LISTED = z.array(z.string());
 

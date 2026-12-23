@@ -12,7 +12,7 @@ import { wakeAt } from '@/lib/wake-plan';
 
 import { STATS_SOURCE } from './directory';
 import { FETCH_TASK, putBack } from './fetch-lease';
-import { storedVersion } from './fetch-read';
+import { LAST_RESERVED_LEVEL, storedVersion } from './fetch-read';
 import { retryTiming } from './outage';
 
 import type { StoreRefusal } from './fetch-ingest';
@@ -32,7 +32,11 @@ type UnitRequest = Pick<
  * Records the requests in one statement, whatever their number: the unit of each scope,
  * raised to its level when one is pending already, then pulls the wake plan once, to the
  * earliest next attempt of those units (STA-40, TRV-25); gives that earliest next attempt.
- * Their scopes are distinct, since one statement updates a unit once.
+ * A unit raised from a later level to level 1 or 2, which may use the reserve of the quota,
+ * is due at once when it waits for no setback, as a unit that the quota guard deferred
+ * before the reserve waits (STA-39, CL-STA-15); a unit that waits after an outage or for a
+ * quota answer of the source keeps its next attempt (STA-36). Their scopes are distinct,
+ * since one statement updates a unit once.
  */
 export async function request(
   db: Database | Transaction,
@@ -60,6 +64,11 @@ export async function request(
       set: {
         priority: sql`least(${fetchQueueItems.priority}, excluded.priority)`,
         requestedAt: sql`greatest(${fetchQueueItems.requestedAt}, excluded.requested_at)`,
+        nextAttemptAt: sql`case when ${fetchQueueItems.waitReason} is null
+          and ${fetchQueueItems.priority} > ${LAST_RESERVED_LEVEL}
+          and excluded.priority <= ${LAST_RESERVED_LEVEL}
+          then least(${fetchQueueItems.nextAttemptAt}, excluded.next_attempt_at)
+          else ${fetchQueueItems.nextAttemptAt} end`,
       },
     })
     .returning({ nextAttemptAt: fetchQueueItems.nextAttemptAt });

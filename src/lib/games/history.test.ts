@@ -202,14 +202,13 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(statements).toHaveLength(forThreeSeasons);
   });
 
-  it('[CL-STA-29] [CL-STA-30] queues the seasons whose two files are not both stored, and is finished once every season before the current one is read', async () => {
+  it('[CL-STA-29] [CL-STA-30] [STA-42] queues the files not stored of the seasons whose two files are not both stored, never a stored one, and is finished once every season before the current one is read', async () => {
     await stored('2024-25', ['season_games', 'season_players']);
     await stored('2025-26', ['season_games']);
 
     const queued = [
       level5('2026-27', 'season_games'),
       level5('2026-27', 'season_players'),
-      level5('2025-26', 'season_games'),
       level5('2025-26', 'season_players'),
     ];
 

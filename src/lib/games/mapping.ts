@@ -9,13 +9,19 @@ import {
   followedPlayers,
   mappingCandidates,
   playerDirectoryEntries,
-  playerNameVariants,
+  playerIndicators,
   statsSourceMappings,
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
 
-import { candidatesIn, linkedPlayers, readSearchIndex, STATS_SOURCE } from './directory';
+import {
+  candidatesIn,
+  linkedPlayers,
+  readSearchIndex,
+  searchNamesOf,
+  STATS_SOURCE,
+} from './directory';
 
 import type { Candidate, SearchIndex } from './directory';
 import type { Database, Transaction } from '@/lib/db';
@@ -103,23 +109,12 @@ async function isInDirectory(tx: Transaction, ref: SourcePlayerId): Promise<bool
   return rows.length > 0;
 }
 
-/** The names that the search uses for the followed player `playerId`: his display name and his spelling variants. */
-async function searchNamesOf(tx: Transaction, playerId: PlayerId): Promise<readonly string[]> {
-  const players = await tx
-    .select({ name: followedPlayers.displayName })
-    .from(followedPlayers)
-    .where(eq(followedPlayers.id, playerId));
-  const variants = await tx
-    .select({ name: playerNameVariants.text })
-    .from(playerNameVariants)
-    .where(and(eq(playerNameVariants.playerId, playerId), eq(playerNameVariants.kind, 'spelling')));
-  return [...players, ...variants].map((row) => row.name);
-}
-
 /**
  * Replaces the stored candidates of the mapping `mappingId` with `candidates`, found
- * now, carrying the crosswalk's preselection over while its candidate is still among
- * them, and records the search; gives those it did not hold before (JOU-10, CL-TRV-14).
+ * now, and records the search; gives those it did not hold before (JOU-10). The
+ * candidate that a replacement source's crosswalk preselected keeps its row, its stored
+ * description and its mark until a mapping is confirmed, whether the search finds him
+ * again or not: listed after those found when it does not, and never new (CL-TRV-14).
  */
 async function storeCandidates(
   tx: Transaction,
@@ -127,30 +122,32 @@ async function storeCandidates(
   candidates: readonly Candidate[],
 ): Promise<readonly Candidate[]> {
   const previous = await tx
-    .select({
-      ref: mappingCandidates.sourcePlayerRef,
-      isPreselected: mappingCandidates.isPreselected,
-    })
-    .from(mappingCandidates)
-    .where(eq(mappingCandidates.mappingId, mappingId));
-  const preselected = previous.find((row) => row.isPreselected)?.ref;
-  const held = new Set(previous.map((row) => row.ref));
+    .delete(mappingCandidates)
+    .where(eq(mappingCandidates.mappingId, mappingId))
+    .returning();
+  const preselected = previous.find((row) => row.isPreselected);
+  const held = new Set(previous.map((row) => row.sourcePlayerRef));
   const at = new Date(now());
-  await tx.delete(mappingCandidates).where(eq(mappingCandidates.mappingId, mappingId));
-  if (candidates.length > 0) {
-    await tx.insert(mappingCandidates).values(
-      candidates.map((candidate) => ({
-        mappingId,
-        sourcePlayerRef: candidate.sourcePlayerRef,
-        displayName: candidate.displayName,
-        currentTeamId: candidate.currentTeamId,
-        firstSeason: candidate.firstSeason,
-        lastSeason: candidate.lastSeason,
-        teamIds: [...candidate.teamIds],
-        foundAt: at,
-        isPreselected: candidate.sourcePlayerRef === preselected,
-      })),
-    );
+  const rowOf = (candidate: Omit<Candidate, 'followedAs'>, foundAt: Date) => ({
+    mappingId,
+    sourcePlayerRef: candidate.sourcePlayerRef,
+    displayName: candidate.displayName,
+    currentTeamId: candidate.currentTeamId,
+    firstSeason: candidate.firstSeason,
+    lastSeason: candidate.lastSeason,
+    teamIds: [...candidate.teamIds],
+    foundAt,
+    isPreselected: candidate.sourcePlayerRef === preselected?.sourcePlayerRef,
+  });
+  const isFound = candidates.some(
+    ({ sourcePlayerRef }) => sourcePlayerRef === preselected?.sourcePlayerRef,
+  );
+  // The preselected candidate that this search misses comes back last, as he was stored.
+  const kept =
+    preselected === undefined || isFound ? [] : [rowOf(preselected, preselected.foundAt)];
+  const rows = [...candidates.map((candidate) => rowOf(candidate, at)), ...kept];
+  if (rows.length > 0) {
+    await tx.insert(mappingCandidates).values(rows);
   }
   await tx
     .update(statsSourceMappings)
@@ -270,6 +267,7 @@ export async function markMappingToEstablish(
   if (!(await isFollowed(tx, playerId))) {
     return err(PLAYER_NOT_FOUND);
   }
+  // A new to_establish row, with no source_player_ref and a null established_at.
   await tx
     .insert(statsSourceMappings)
     .values({ playerId, statsSource: STATS_SOURCE, status: 'to_establish' })
@@ -289,14 +287,17 @@ export async function markMappingToEstablish(
  * Reopens, in the caller's transaction `tx`, the search and confirmation of the
  * player's mapping (JOU-12): it is "mapping to establish" again, nothing being fetched
  * for him until another identity is confirmed, with the candidates found now; his lines
- * stay until `confirmMapping` confirms another identity, which deletes them, and what
- * the player file gave at its last read is forgotten, since it described the former
- * identity (STA-03, CL-JOU-11, CL-JOU-25).
+ * stay until `confirmMapping` confirms another identity, which deletes them, while what
+ * the player file gave at its last read and his stored indicators, first NBA game
+ * included, are forgotten, since they described the former identity, until the
+ * indicators are computed again for the new one (STA-03, STA-46, CL-JOU-11, CL-JOU-25).
  */
 export async function changeMapping(
   tx: Transaction,
   { playerId }: Readonly<{ playerId: PlayerId }>,
 ): Promise<Result<MappingToEstablish, MappingNotFound>> {
+  // Clears the identity and its instant with the status: the row check
+  // stats_source_mappings_established_check ties both to the status established.
   const [mapping] = await tx
     .update(statsSourceMappings)
     .set({
@@ -311,6 +312,7 @@ export async function changeMapping(
   if (mapping === undefined) {
     return err({ kind: 'mapping_not_found' });
   }
+  await tx.delete(playerIndicators).where(eq(playerIndicators.playerId, playerId));
   const { candidates } = await searchForMapping(tx, { mappingId: mapping.id, playerId });
   return ok({ mappingId: mapping.id, candidates });
 }

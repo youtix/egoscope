@@ -1,29 +1,33 @@
-// What the reads of queries.ts and expected-games.ts share: the stored games and box-score
-// lines as the statistics core reads them, the season frames read from a few aggregates, and
-// the pure steps that turn stored rows into the core's inputs (STA-43: stored data only, the
-// statistics source is never asked).
+// What the reads of queries.ts and expected-games.ts and the indicators share: the stored
+// games and box-score lines as the statistics core reads them, the season spans read from a
+// few aggregates, and the pure steps that turn stored rows into the core's inputs (STA-43:
+// stored data only, the statistics source is never asked).
 import 'server-only';
 
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 
 import { boxScores, games, playerTeamChanges, series } from '@/lib/db';
+import { err, ok } from '@/lib/result';
 import {
   classifyGame,
   performanceIndex,
   phaseState,
   seasonOfDate,
+  seasonSpan,
   teamMembership,
   teamRecord,
   verifyBoxScore,
 } from '@/lib/stats-engine';
 import { gameDay, toEpochMs } from '@/lib/time';
 
-import type { GameRow } from './types';
+import type { BoxScoreRow, GameRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
+import type { Result } from '@/lib/result';
 import type {
   BaselineGame,
   BoxScoreLine,
   GameId,
+  IndicatorLine,
   LinesGame,
   NextGameCandidate,
   PhaseSeries,
@@ -62,6 +66,15 @@ export type StoredSchedule = Readonly<{
 /** His box-score lines and his stints with teams (CL-STA-05). */
 export type Membership = Readonly<{ stints: readonly TeamStint[]; lines: readonly PlayerLine[] }>;
 
+/** His membership, each line with the US day and the overtimes of its game (CL-STA-05). */
+export type IndicatorMembership = Membership & Readonly<{ lines: readonly IndicatorLine[] }>;
+
+/** The stored spans cannot tell the season of a day, whose two candidate seasons these are (CL-STA-28). */
+type ScheduleNotRead = Readonly<{
+  kind: 'schedule_not_read';
+  candidates: readonly [string, string];
+}>;
+
 /** A season's coverage by the source (STA-45, CL-STA-22): pending while its games are not read. */
 export type SeasonCoverage = 'covered' | 'not_covered' | 'pending';
 
@@ -90,7 +103,7 @@ const CENTURY = 100;
 const SHORT_YEAR_DIGITS = 2;
 
 /** The instant of a `timestamptz` read back, in epoch milliseconds (TRV-68). */
-const instant = (at: Date): EpochMs => toEpochMs(at.getTime());
+export const instant = (at: Date): EpochMs => toEpochMs(at.getTime());
 
 /** The season `offset` seasons after `season` (STA-48): 2025-26 for 2024-25 and 1, 2023-24 for -1. */
 export function seasonFrom(season: string, offset: number): string {
@@ -138,9 +151,7 @@ export async function scheduleOf(db: Reader, season: string): Promise<StoredSche
  * CL-STA-17): its first regular-season game and its last game over the games that count,
  * and its last final playoff game.
  */
-export async function seasonDays(
-  db: Reader,
-): Promise<readonly Omit<SeasonSpanInput, 'isFinalsOver'>[]> {
+async function seasonDays(db: Reader): Promise<readonly Omit<SeasonSpanInput, 'isFinalsOver'>[]> {
   const day = games.gameDayOn;
   const firstRegular = sql`min(${day}) FILTER (WHERE ${games.phase} = 'regular_season' AND ${COUNTED})`;
   const lastPlayoff = sql`max(${day}) FILTER (WHERE ${games.phase} = 'playoffs' AND ${games.status} = 'final')`;
@@ -158,7 +169,7 @@ export async function seasonDays(
 }
 
 /** The Finals of each season whose Finals games are stored, with those games (CL-STA-18). */
-export async function finalsOf(
+async function finalsOf(
   db: Reader,
 ): Promise<ReadonlyMap<string, Readonly<{ finals: PhaseSeries; games: StoredGame[] }>>> {
   const rows = await db
@@ -175,11 +186,109 @@ export async function finalsOf(
   return bySeason;
 }
 
-function boxScoreLine(row: typeof boxScores.$inferSelect): BoxScoreLine {
+/**
+ * The span of every stored season, a season counting as stored once its schedule is read
+ * (STA-48, CL-STA-18, CL-STA-28, CL-STA-30): seasonSpan over one grouped read of the games
+ * and one read of the Finals, never every game. Its Finals are over once a game of a later
+ * season is stored, or once phaseState says a team of its Finals finished its postseason.
+ */
+export async function seasonSpans(db: Reader): Promise<readonly SeasonSpan[]> {
+  const days = await seasonDays(db);
+  const finals = await finalsOf(db);
+  return days.flatMap((row, index) => {
+    const hasLaterSeasonGame = index < days.length - 1;
+    const ofFinals = finals.get(row.season);
+    const schedule = ofFinals && { ...ofFinals, series: [ofFinals.finals], hasLaterSeasonGame };
+    const isFinalsOver =
+      hasLaterSeasonGame ||
+      (schedule !== undefined &&
+        phaseState(schedule, { postseasonTeamId: schedule.finals.teamAId })?.finished === true);
+    return seasonSpan({ ...row, isFinalsOver }) ?? [];
+  });
+}
+
+/**
+ * The season in progress on `todayOn` or, between seasons, the one that ended last
+ * (CL-STA-21), once the spans tell the season of that day (CL-STA-28): the reads of the next
+ * game take it.
+ */
+export function currentSeasonOf(
+  spans: readonly SeasonSpan[],
+  todayOn: IsoDate,
+): Result<string, ScheduleNotRead> {
+  const today = seasonOfDate(todayOn, spans);
+  if (!today.ok) {
+    return err({ kind: 'schedule_not_read', candidates: today.error.candidates });
+  }
+  const hasBegun = spans.some(
+    ({ season, firstGameOn }) => season === today.season && firstGameOn <= todayOn,
+  );
+  return ok(hasBegun ? today.season : seasonFrom(today.season, -1));
+}
+
+function boxScoreLine(row: BoxScoreRow): BoxScoreLine {
   const { minutes, seconds, hasRoundedMinutes, ...counts } = row;
   return hasRoundedMinutes
     ? { ...counts, minutesPrecision: 'whole_minutes', minutes, seconds: null }
     : { ...counts, minutesPrecision: 'seconds', minutes, seconds };
+}
+
+// What a line takes of its game: its start, its US day and its overtimes (CL-STA-03, CL-TRV-03).
+const LINE_GAME = {
+  scheduledStartAt: games.scheduledStartAt,
+  gameDayOn: games.gameDayOn,
+  overtimeCount: games.overtimeCount,
+};
+
+/** The stored box-score rows of some players, each with what its line takes of its game, and their team-history rows (CL-STA-05). */
+export type MembershipRows = Readonly<{
+  lines: readonly Readonly<{ row: BoxScoreRow; game: Pick<GameRow, keyof typeof LINE_GAME> }>[];
+  history: readonly (typeof playerTeamChanges.$inferSelect)[];
+}>;
+
+/**
+ * The stored box-score rows of `playerIds`, each with what its line takes of its game, and
+ * their team-history rows (CL-STA-05): two reads, whatever the number of players.
+ */
+export async function membershipRowsOf(
+  db: Reader,
+  playerIds: readonly PlayerId[],
+): Promise<MembershipRows> {
+  return {
+    lines: await db
+      .select({ row: boxScores, game: LINE_GAME })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(inArray(boxScores.playerId, playerIds)),
+    history: await db
+      .select()
+      .from(playerTeamChanges)
+      .where(inArray(playerTeamChanges.playerId, playerIds)),
+  };
+}
+
+/**
+ * His box-score lines among `rows`, the placeholder of an unavailable sheet being none, each
+ * with the US day and the overtimes of its game, and his stints from them and from his team
+ * history (STA-08, CL-STA-05, CL-JOU-03): what the reads and the indicators both build.
+ */
+export function membershipFrom(rows: MembershipRows, playerId: PlayerId): IndicatorMembership {
+  const lines = rows.lines.flatMap(({ row, game }) =>
+    row.playerId !== playerId || row.teamId === null
+      ? []
+      : {
+          gameId: row.gameId,
+          scheduledStartAt: instant(game.scheduledStartAt),
+          teamId: row.teamId,
+          gameDayOn: game.gameDayOn,
+          overtimeCount: game.overtimeCount,
+          line: boxScoreLine(row),
+        },
+  );
+  const changes = rows.history
+    .filter((change) => change.playerId === playerId)
+    .map((change) => ({ ...change, changedAt: instant(change.changedAt) }));
+  return { stints: teamMembership(lines, changes), lines };
 }
 
 /**
@@ -187,27 +296,7 @@ function boxScoreLine(row: typeof boxScores.$inferSelect): BoxScoreLine {
  * from them and from his team history (STA-08, CL-STA-05, CL-JOU-03).
  */
 export async function membershipOf(db: Reader, playerId: PlayerId): Promise<Membership> {
-  const rows = await db
-    .select({ row: boxScores, startAt: games.scheduledStartAt })
-    .from(boxScores)
-    .innerJoin(games, eq(games.id, boxScores.gameId))
-    .where(eq(boxScores.playerId, playerId));
-  const lines = rows.flatMap(({ row, startAt }) =>
-    row.teamId === null
-      ? []
-      : {
-          gameId: row.gameId,
-          scheduledStartAt: instant(startAt),
-          teamId: row.teamId,
-          line: boxScoreLine(row),
-        },
-  );
-  const history = await db
-    .select()
-    .from(playerTeamChanges)
-    .where(eq(playerTeamChanges.playerId, playerId));
-  const changes = history.map((change) => ({ ...change, changedAt: instant(change.changedAt) }));
-  return { stints: teamMembership(lines, changes), lines };
+  return membershipFrom(await membershipRowsOf(db, [playerId]), playerId);
 }
 
 /**

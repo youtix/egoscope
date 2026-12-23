@@ -12,7 +12,8 @@ import { phaseState, teamGames } from '@/lib/stats-engine';
 import { endOfLocalDay, startOfLocalDay, toEpochMs, userDay } from '@/lib/time';
 
 import { STATS_SOURCE } from './directory';
-import { instant, linesGameOf, mappedPlayers } from './indicators';
+import { linesGameOf, mappedPlayers } from './indicators';
+import { instant } from './stored-schedule';
 
 import type { CasesChange, CasesChanges, GameRow } from './types';
 import type { Database, Transaction } from '@/lib/db';

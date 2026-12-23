@@ -53,6 +53,10 @@ export type NewPlayerDirectoryEntryRow = typeof playerDirectoryEntries.$inferIns
 export type PlayerDirectoryTeamRow = typeof playerDirectoryTeams.$inferSelect;
 export type NewPlayerDirectoryTeamRow = typeof playerDirectoryTeams.$inferInsert;
 
+/** A resource whose absence from the source can mean a changed format: a file of a season. */
+export type FileResource =
+  'season_games' | 'season_box_scores' | 'season_players' | 'player_records';
+
 /**
  * The cases whose recalculation a fetch unit's changes call for, as the scope of a
  * statistics update's job: the cases of these players that these new or modified games

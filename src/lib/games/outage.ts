@@ -7,13 +7,13 @@
 // The state of the source lives in the units of the queue: a unit waiting after an outage has
 // `wait_reason = 'outage'`, counts its failed attempts and records in `failing_since` when the
 // first of them failed; a unit whose file answered with a changed format records when in
-// `schema_changed_at`, which an outage or a quota wait keeps, until the file reads again.
+// `schema_changed_at`, which an outage or a quota wait keeps, until the file reads again. A
+// deferral of the quota guard made no call, so it moves the unit's next attempt alone.
 import { and, asc, eq, isNotNull, lte } from 'drizzle-orm';
 
 import { fetchQueueItems } from '@/lib/db';
 import { close, open } from '@/lib/incidents';
 import { getParams } from '@/lib/params';
-import { nextAvailableAt } from '@/lib/quotas';
 import {
   gameDay,
   gameDayStart,
@@ -23,9 +23,11 @@ import {
   toIsoDate,
 } from '@/lib/time';
 
+import { quotaWaitEnd, settleDeferral } from './outage-deferral';
 import { journalFailedCall } from './outage-journal';
 
-import type { FetchQueueItemRow, NewFetchQueueItemRow } from './types';
+import type { QuotaWait } from './outage-deferral';
+import type { FetchQueueItemRow, FileResource, NewFetchQueueItemRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { ParamReader } from '@/lib/params';
 import type { Deferred } from '@/lib/quotas';
@@ -52,7 +54,8 @@ export type Unit = Pick<FetchQueueItemRow, 'id' | 'attempts' | 'waitReason' | 'f
 /**
  * What an answer of the source is (CL-STA-15): `normal` for anything but the others, a
  * missing resource and players that no file lists included; an `outage`; a `quota` answer
- * or deferral, with the reset when it gives one; a `schema_changed` file; a file
+ * of the source, with the reset when it gives one; a call `deferred` by the quota guard,
+ * which made no call, with the instant the guard gives; a `schema_changed` file; a file
  * `not_published`; or `interrupted`, when the call's own signal stopped it and the source
  * said nothing.
  */
@@ -60,6 +63,7 @@ export type AnswerClass =
   | Readonly<{ kind: 'normal' }>
   | Readonly<{ kind: 'outage' }>
   | Readonly<{ kind: 'quota'; resumeAt: EpochMs | null }>
+  | Readonly<{ kind: 'deferred'; availableAt: EpochMs | null }>
   | Readonly<{ kind: 'schema_changed' }>
   | Readonly<{ kind: 'not_published' }>
   | Readonly<{ kind: 'interrupted' }>;
@@ -84,14 +88,14 @@ function answerOfFailure(error: StatsSourceError): AnswerClass {
 /**
  * Classifies what a guarded call gave back (CL-STA-15): a network error, a timeout (a call
  * that outlasts its deadline answers so), a server error, an unreadable file, and
- * credentials the source refuses are outages; a call deferred by the quota guard or refused
- * for quota is a quota answer; the rest is data.
+ * credentials the source refuses are outages; a call refused for quota is a quota answer,
+ * and a call that the quota guard deferred is a deferral; the rest is data.
  */
 export function classifyAnswer(
   reading: Result<StatsSourceOutcome<unknown>, Deferred>,
 ): AnswerClass {
   if (!reading.ok) {
-    return { kind: 'quota', resumeAt: reading.error.availableAt };
+    return { kind: 'deferred', availableAt: reading.error.availableAt };
   }
   const outcome = reading.value;
   return outcome.ok ? { kind: 'normal' } : answerOfFailure(outcome.error);
@@ -123,9 +127,6 @@ export function retryTiming(values: ParamReader): RetryTiming {
 export function retryAt(failures: number, at: EpochMs, timing: RetryTiming): EpochMs {
   return toEpochMs(at + (failures <= 1 ? timing.firstDelayMs : timing.intervalMs));
 }
-
-/** A resource whose absence from the source can mean a changed format: a file of a season. */
-type FileResource = 'season_games' | 'season_box_scores' | 'season_players' | 'player_records';
 
 /**
  * What tells a file that the source does not publish from a changed format (CL-STA-15,
@@ -293,20 +294,12 @@ async function settleChangedFormat(
 }
 
 /**
- * A quota answer: the unit waits for the reset that the answer gave, or else for the next
- * period of the quota the owner entered, as the quota guard computes it, which has opened
- * "quota reached" itself (STA-39, TRV-06); with no reset to come the unit waits the retry
- * interval, so that a refusal that no limit explains never makes it due at once.
+ * A quota answer of the source, which ends the failures in a row: the unit waits for the end
+ * of its wait for the quota, and the quota guard has opened "quota reached" itself (STA-36,
+ * STA-39, TRV-06).
  */
-async function settleQuota(
-  db: Database,
-  unit: Unit,
-  waiting: Readonly<{ resumeAt: EpochMs | null; intervalMs: number }>,
-): Promise<Settled> {
-  const resume = waiting.resumeAt ?? (await nextAvailableAt(db, 'statsSource'));
-  const at = now();
-  const nextAttemptAt =
-    resume !== null && resume > at ? resume : toEpochMs(at + waiting.intervalMs);
+async function settleQuota(db: Database, unit: Unit, waiting: QuotaWait): Promise<Settled> {
+  const nextAttemptAt = await quotaWaitEnd(db, waiting);
   return db.transaction(async (tx) =>
     wait(tx, unit, {
       attempts: unit.attempts,
@@ -361,12 +354,13 @@ export type Answered = Readonly<{ unit: Unit; answer: Setback; file: FileFacts }
  * Settles the unit that got an answer that is not a normal one (CL-STA-15): an outage
  * reschedules it after 1 hour, then every 4 hours, and opens "Stats source unavailable"
  * after 12 hours of continuous failure (STA-36, STA-37); a quota answer makes it wait for
- * the reset (STA-39, TRV-06); a changed format, or a file missing when it should be there,
- * opens "Stats source format changed" and ingests nothing; a file not yet published between
- * seasons is the normal off-season state, so the unit is done; an interrupted call leaves
- * the unit due as it was. An outage also journals the failed call, once per attempt
- * (TRV-41). Rescheduling is a due instant, never a wait, and the caller records it in the
- * wake plan.
+ * the reset (STA-39, TRV-06) and a deferral of the quota guard moves its next attempt
+ * alone, its failures in a row kept (STA-36, STA-39); a changed format, or a file missing
+ * when it should be there, opens "Stats source format changed" and ingests nothing; a file
+ * not yet published between seasons is the normal off-season state, so the unit is done;
+ * an interrupted call leaves the unit due as it was. An outage also journals the failed
+ * call, once per attempt (TRV-41). Rescheduling is a due instant, never a wait, and the
+ * caller records it in the wake plan.
  */
 export async function settleUnit(db: Database, { unit, answer, file }: Answered): Promise<Settled> {
   const timing = retryTiming(await getParams(db));
@@ -375,6 +369,10 @@ export async function settleUnit(db: Database, { unit, answer, file }: Answered)
   }
   if (answer.kind === 'quota') {
     return settleQuota(db, unit, { resumeAt: answer.resumeAt, intervalMs: timing.intervalMs });
+  }
+  if (answer.kind === 'deferred') {
+    const waiting = { resumeAt: answer.availableAt, intervalMs: timing.intervalMs };
+    return { kind: 'waiting', nextAttemptAt: await settleDeferral(db, unit.id, waiting) };
   }
   if (answer.kind === 'interrupted') {
     return release(db, unit);

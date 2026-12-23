@@ -298,7 +298,7 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         .from(fetchQueueItems)
         .orderBy(asc(fetchQueueItems.id)),
     ).resolves.toStrictEqual(
-      ['2026-27', '2025-26', '2024-25'].map((season) => ({ season, waitReason: 'quota' })),
+      ['2026-27', '2025-26', '2024-25'].map((season) => ({ season, waitReason: null })),
     );
     // Three units at 22 files a day from the renewal: by the end of that day. The deferred
     // units wait for the renewal, not for the retry interval.

@@ -17,6 +17,7 @@ import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, leaguePlayerId } from '@/lib/te
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { StoreRefusal } from './fetch-ingest';
+import type { FetchPriority } from './fetch-queue';
 import type { postpone } from './fetch-requests';
 import type { FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
@@ -34,6 +35,15 @@ const RUNNING = {
   passId: '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58',
 } as const;
 const FAR = toEpochMs(NOW + 3 * DAY);
+// The renewal of the quota's day that follows NOW, to which the quota guard defers a unit.
+const RENEWAL = toEpochMs(Date.UTC(2026, 10, 26));
+// The states a unit waits in: deferred by the guard or put back, which records no reason,
+// after outages in a row, or for a quota answer of the source (STA-36, STA-39).
+const WAITS = {
+  deferred: { waitReason: null, attempts: 0, failingSince: null },
+  outage: { waitReason: 'outage', attempts: 2, failingSince: new Date(NOW - HOUR) },
+  quota: { waitReason: 'quota', attempts: 0, failingSince: null },
+} as const;
 // The wake plan a pass left: only the purge is due, three days later.
 const PLAN = { computedAt: NOW, entries: [{ task: 'purge', dueAt: FAR }], probes: [] } as const;
 // The default retry interval of the statistics source (STA-36).
@@ -311,6 +321,45 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
+  // A unit raised from a later level to 1 or 2 that waits for no setback is due at once;
+  // a unit already at level 2 had the reserve, and a retry or a source's quota is kept.
+  it.each<{
+    wait: keyof typeof WAITS;
+    from: FetchPriority;
+    to: FetchPriority;
+    until: number;
+    due: number;
+    when: string;
+  }>([
+    { wait: 'deferred', from: 3, to: 2, until: RENEWAL, due: NOW, when: 'now' },
+    { wait: 'deferred', from: 3, to: 3, until: RENEWAL, due: RENEWAL, when: 'kept' },
+    { wait: 'deferred', from: 2, to: 1, until: RENEWAL, due: RENEWAL, when: 'kept' },
+    { wait: 'deferred', from: 4, to: 1, until: NOW - HOUR, due: NOW - HOUR, when: 'kept' },
+    { wait: 'outage', from: 3, to: 1, until: NOW + HOUR, due: NOW + HOUR, when: 'kept' },
+    { wait: 'quota', from: 3, to: 1, until: RENEWAL, due: RENEWAL, when: 'kept' },
+  ])(
+    '[STA-39] [STA-40] [STA-36] [CL-STA-15] requests a unit at level $from that waits as $wait again at level $to, its next attempt $when and the wake plan pulled to it',
+    async ({ wait, from, to, until, due }) => {
+      const scope = { kind: 'season_games', season: PAST_SEASON, isManualRefetch: false } as const;
+      await db.insert(fetchQueueItems).values({
+        ...scope,
+        ...WAITS[wait],
+        statsSource: 'sportsdataverse_espn',
+        priority: from,
+        nextAttemptAt: new Date(until),
+      });
+
+      await expect(loaded.queue.enqueue(db, { ...scope, priority: to })).resolves.toBe(due);
+      await expect(units()).resolves.toMatchObject([
+        { ...scope, ...WAITS[wait], priority: to, nextAttemptAt: new Date(due) },
+      ]);
+      await expect(planEntries()).resolves.toStrictEqual([
+        { task: 'purge', dueAt: FAR },
+        { task: 'statistics-fetch', dueAt: due },
+      ]);
+    },
+  );
+
   it('[JOU-13] [STA-36] requests, for a player file that names a team not stored yet, the games of the season it read, its unit having none', async () => {
     await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
     const pending = await units();
@@ -383,12 +432,12 @@ describe('the requests of the fetch queue', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await insertPlayer(db, { source: 'p01' });
     await failUntilIncident();
     const incidentBefore = await openIncidents();
-    // The games of the player file's season wait for a later attempt, which its request
-    // keeps (STA-36), so that no other answer of the run records the recovery.
+    // The games of the player file's season wait for the source's quota, which its request
+    // keeps (STA-36, STA-39), so that no other answer of the run records the recovery.
     await enqueue('season_games', COMING_SEASON, 3);
     await db
       .update(fetchQueueItems)
-      .set({ nextAttemptAt: new Date(FAR) })
+      .set({ waitReason: 'quota', nextAttemptAt: new Date(FAR) })
       .where(eq(fetchQueueItems.season, COMING_SEASON));
     await loaded.queue.enqueue(db, { kind: 'player_records', isManualRefetch: false, priority: 2 });
 

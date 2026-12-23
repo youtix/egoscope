@@ -80,7 +80,7 @@ describe('the classification of an answer', () => {
     {
       what: 'a call that the guard deferred',
       reading: deferred,
-      expected: { kind: 'quota', resumeAt: NEXT_UTC_DAY },
+      expected: { kind: 'deferred', availableAt: NEXT_UTC_DAY },
     },
     {
       what: 'a changed layout',

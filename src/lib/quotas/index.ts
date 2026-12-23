@@ -3,7 +3,7 @@ export { computeEstimate, recordDatabaseActivity } from './compute';
 export type { ComputeEstimate } from './compute';
 export { nextAvailableAt, withQuota } from './guard';
 export type { Deferred, QuotaRequest } from './guard';
-export { QUOTA_SERVICES } from './limits';
+export { FUNCTION_LIMIT_MS, QUOTA_SERVICES } from './limits';
 export type { LimitKey, Measure, QuotaService } from './limits';
 export { periodUse } from './period-use';
 export type { PeriodUse } from './period-use';

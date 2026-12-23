@@ -53,7 +53,7 @@ const FAR = toEpochMs(NOW + 3 * DAY);
 // The level-3 directory of the quota tests, deferred to the quota's renewal (STA-39).
 const DEFERRED_FOR_QUOTA = {
   kind: 'season_players',
-  waitReason: 'quota',
+  waitReason: null,
   nextAttemptAt: new Date(NEXT_UTC_DAY),
   leaseExpiresAt: null,
 };

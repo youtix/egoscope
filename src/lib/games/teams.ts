@@ -186,8 +186,9 @@ export async function handOn(
  * Hands `players.recordTeamChange`, in the fetch unit's transaction `tx`, once his box
  * scores are stored, the first game of each run of games he played for one team since
  * the latest change of his team history, in order: an observed change is dated by his
- * first game with the new team, and the last one handed is his most recent game played,
- * by scheduled start (JOU-13, STA-25, CL-JOU-02). Each comes with his membership at his
+ * first game with the new team, and the last one handed is the first game of his latest
+ * run, whose team is that of his most recent game played, by scheduled start (JOU-13,
+ * STA-25, CL-JOU-02, CL-JOU-26). Each comes with his membership at his
  * latest entered change, so that the first game after an entered change judges it
  * (CL-JOU-03, CL-STA-05). A box score older than that change, fetched later, is handed
  * nothing and changes nothing. Gives whether a void entry or an unconfirmed end changed
