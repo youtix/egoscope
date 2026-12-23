@@ -23,12 +23,13 @@ import { modifyType } from './modification-actions';
 
 import type { EditState } from './schema';
 import type { Database } from '@/lib/db';
+import type { requestRun as RequestRun } from '@/lib/scheduler';
 import type { recordProposedSupplements as RecordProposedSupplements } from '@/lib/taxonomy';
 
 const { requireSession, refresh, requestRun, recordProposedSupplements } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
-  requestRun: vi.fn(),
+  requestRun: vi.fn<typeof RequestRun>(),
   recordProposedSupplements: vi.fn<typeof RecordProposedSupplements>(),
 }));
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
@@ -172,6 +173,9 @@ async function stored(db: Database) {
   return { type, versions, history, marks };
 }
 
+// The tasks whose run the saves asked for, without the database, which no failure prints.
+const runsAsked = () => requestRun.mock.calls.map((call) => call[2]);
+
 const UNCHANGED = {
   type: { definition: IN_FORCE.definition, version: 1, rowVersion: 1 },
   versions: [{ number: 1, isBroadening: false, supplements: 0 }],
@@ -225,7 +229,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
 
     expect(state).toStrictEqual({ result: { kind: 'formal_change', typeId: TYPE_ID } });
     expect(refresh).toHaveBeenCalledOnce();
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(runsAsked()).toStrictEqual([]);
     await expect(stored(db)).resolves.toStrictEqual({
       ...UNCHANGED,
       type: { ...UNCHANGED.type, rowVersion: 2 },
@@ -262,7 +266,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
         { number: 1, isBroadening: false, supplements: 0 },
         { number: 2, isBroadening: true, supplements: 1 },
       ]);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(runsAsked()).toStrictEqual([]);
     },
   );
 
@@ -282,7 +286,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
       versionNumber: 2,
       effects: { kind: 'research', broadening: null, narrowing: { markedToRequalify: 1 } },
     });
-    expect(recordProposedSupplements).not.toHaveBeenCalled();
+    expect(recordProposedSupplements.mock.calls.map((call) => call[2])).toStrictEqual([]);
     await expect(stored(db)).resolves.toMatchObject({
       versions: [
         { number: 1, supplements: 0 },
@@ -321,7 +325,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
       presetTo('formal'),
       qualified(FORMAL, { ...sheet, cautionNotes: 'Only for a known birth date.' }),
     );
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(runsAsked()).toStrictEqual([]);
     const substantive = await modifyType(
       { typeId: birthday.id, renderedVersion: 2 },
       presetTo('substantive'),
@@ -340,12 +344,10 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
         effects: { kind: 'calendar_derivation' },
       },
     });
-    expect(requestRun).toHaveBeenCalledExactlyOnceWith(
-      db,
-      expect.any(Array),
-      'calendar-derivation',
-    );
-    expect(recordProposedSupplements).not.toHaveBeenCalled();
+    expect(requestRun.mock.calls.map(([on, , task]) => [on === db, task])).toStrictEqual([
+      [true, 'calendar-derivation'],
+    ]);
+    expect(recordProposedSupplements.mock.calls.map((call) => call[2])).toStrictEqual([]);
   });
 
   it.each([
@@ -380,7 +382,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
         rowVersion: RENDERED + 1,
         definition: ['Definition', WIDER],
       });
-      expect([requestRun, refresh].map((mock) => mock.mock.calls.length)).toStrictEqual([0, 0]);
+      expect([runsAsked().length, refresh.mock.calls.length]).toStrictEqual([0, 0]);
     },
   );
 
