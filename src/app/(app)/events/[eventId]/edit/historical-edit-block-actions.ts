@@ -4,12 +4,12 @@ import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { eventIdOf } from '@/lib/events';
 import { logger } from '@/lib/log';
 import { paths } from '@/lib/navigation';
 import { sentence } from '@/lib/wording';
 
 import { failed, save } from './historical-edit-block-save';
-import { eventIdOf } from './historical-edit-fields';
 
 import type { EditState } from './historical-edit-fields';
 import type { ReadyError, SessionRefusal } from '@/lib/auth';

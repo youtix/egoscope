@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 
+import { eventIdOf } from '@/lib/events';
 import { guardScreen, paths } from '@/lib/navigation';
 import { formatZoneStatement } from '@/lib/time';
 import { PageHeader } from '@/lib/ui';
@@ -7,7 +8,6 @@ import { sentence } from '@/lib/wording';
 
 import { HistoricalEditBlock } from './historical-edit-block';
 import { correctEventAction } from './historical-edit-block-actions';
-import { eventIdOf } from './historical-edit-fields';
 import { readEventEdit } from './historical-edit-queries';
 
 import type { ReactNode } from 'react';

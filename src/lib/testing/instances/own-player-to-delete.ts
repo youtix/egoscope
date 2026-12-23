@@ -11,6 +11,7 @@ import {
   teamSourceRefs,
 } from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
+import { withdrawnEventCount } from '@/lib/events';
 import { gameDay, gameDayStart, now, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { insertImport, insertRequest } from '../factories/backtests';
@@ -265,7 +266,7 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerToDelete>
     target: { kind: 'research_result', requestId: requestToDo.id },
     text: DRAFT_TEXT,
     updatedAt: toEpochMs(now()),
-    knownWithdrawnEventCount: null,
+    knownWithdrawnEventCount: await withdrawnEventCount(db),
     originDevice: DRAFT_DEVICE,
   });
   if (!saved.ok) {
