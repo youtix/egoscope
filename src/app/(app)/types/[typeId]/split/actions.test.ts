@@ -353,6 +353,16 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(runsRequested()).toStrictEqual([]);
   });
 
+  it('[CL-IHM-18] splits a type at a later row version when the form sends that version', async () => {
+    await db.update(eventTypes).set({ rowVersion: 3 }).where(eq(eventTypes.id, FEUD));
+    const { splitTypeAction } = await load();
+
+    const state = await splitTypeAction({ typeId: FEUD, expectedVersion: 3 }, IDLE, form());
+
+    expect(state).toMatchObject({ status: 'split' });
+    expect(await typeOf(FEUD)).toMatchObject({ status: 'withdrawn', rowVersion: 4 });
+  });
+
   it('[TAX-12] [TAX-29] refuses a sheet whose point is not confirmed, by its position and on its box, and saves nothing', async () => {
     const formData = form();
     formData.delete(checklistFieldName('no_real_person', sheetPrefix(1)));
@@ -379,7 +389,7 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ...sheetFields(3, 'Answer to a columnist'),
       ...sheetFields(2, 'Answer to a referee'),
     });
-    formData.delete(checklistFieldName('no_real_person', sheetPrefix(2)));
+    formData.delete(checklistFieldName('no_real_person', sheetPrefix(3)));
     const forged = formOf({
       ...sheetFields(0, 'Answer to a coach'),
       ...sheetFields(3, 'Answer to a columnist'),
@@ -395,9 +405,9 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(states).toStrictEqual([
       {
         status: 'failed',
-        message: 'Sheet 3 cannot be validated yet: put right what is listed below.',
+        message: 'Sheet 2 cannot be validated yet: put right what is listed below.',
         errors: {
-          'sheet-2-confirmed-no_real_person':
+          'sheet-3-confirmed-no_real_person':
             'Confirm this point before you go on: The example names no real person.',
         },
       },
@@ -466,12 +476,13 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { splitTypeAction } = await load();
     const gone = notDone('This type no longer exists: open the types list to choose another.');
 
-    await expect(
-      splitTypeAction({ typeId: 'not-a-type', expectedVersion: 1 }, IDLE, form()),
-    ).resolves.toStrictEqual(gone);
-    await expect(
-      splitTypeAction({ typeId: FEUD, expectedVersion: 1.5 }, IDLE, form()),
-    ).resolves.toStrictEqual(gone);
+    const states = [
+      await splitTypeAction({ typeId: 'not-a-type', expectedVersion: 1 }, IDLE, form()),
+      await splitTypeAction({ typeId: FEUD, expectedVersion: 1.5 }, IDLE, form()),
+      await splitTypeAction({ typeId: '', expectedVersion: 1 }, IDLE, form()),
+    ];
+
+    expect(states).toStrictEqual([gone, gone, gone]);
     // The forged target stops before the session is checked.
     expect(harness.requireSession).toHaveBeenCalledExactlyOnceWith('/types/not-a-type/split');
     expect(await rowsAfter()).toStrictEqual(nothingSplit());

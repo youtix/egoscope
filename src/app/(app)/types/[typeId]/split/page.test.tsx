@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import { redirect } from 'next/navigation';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -8,6 +9,7 @@ import { setParam } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS, insertCalendarType, insertEventType } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
+import { splitTypeAction } from './actions';
 import SplitPage from './page';
 
 import type { Database, DatabaseResult } from '@/lib/db';
@@ -64,6 +66,49 @@ describe('SplitPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       }),
     ).toStrictEqual([]);
     expect(screen.getByRole('button', { name: SPLIT_TYPE })).toBeVisible();
+  });
+
+  it('[TAX-29] [TAX-12] [CL-IHM-18] shows the type as stored, asks each sheet for its elements, and binds the form to the version read', async () => {
+    const user = userEvent.setup();
+    const db = await signedIn();
+    await insertEventType(db, {
+      id: FEUD,
+      name: 'Public feud',
+      definition: 'A dispute in public.',
+      rowVersion: 4,
+    });
+    vi.mocked(splitTypeAction).mockResolvedValue({ status: 'idle' });
+
+    render(await pageOf(FEUD));
+
+    expect(screen.getByText('A dispute in public.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open the sheet of this type' })).toHaveAttribute(
+      'href',
+      '/types/public-feud',
+    );
+    const sheet = within(screen.getByRole('region', { name: 'Sheet 2' }));
+    expect(sheet.getByRole('textbox', { name: 'Definition' })).toBeRequired();
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    expect(splitTypeAction).toHaveBeenCalledExactlyOnceWith(
+      { typeId: FEUD, expectedVersion: 4 },
+      { status: 'idle' },
+      expect.any(FormData),
+    );
+  });
+
+  it('[CL-TAX-20] [TAX-29] says why a withdrawn type offers no split, with no form', async () => {
+    const db = await signedIn();
+    await insertEventType(db, {
+      id: FEUD,
+      name: 'Public feud',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'split_into',
+    });
+
+    render(await pageOf(FEUD));
+
+    expect(screen.getByText('Withdrawn type: only a validated type can be split.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: SPLIT_TYPE })).not.toBeInTheDocument();
   });
 
   it('[CL-TAX-17] offers co-occurring cases to each sheet while they are counted as doubtful', async () => {

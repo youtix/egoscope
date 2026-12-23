@@ -48,9 +48,24 @@ function shown(original: OriginalType, ...answers: readonly SplitState[]) {
     await Promise.resolve();
     return answers[sent.length - 1] ?? IDLE;
   });
-  const view = render(<SplitScreen action={action} original={original} {...splitFields(false)} />);
-  return { ...view, sent };
+  const screenAt = (read: OriginalType) => (
+    <SplitScreen action={action} original={read} {...splitFields(false)} />
+  );
+  const view = render(screenAt(original));
+  // The page read again, which shows the type at a later version.
+  const readAgain = (version: number) => {
+    view.rerender(screenAt({ ...original, version }));
+  };
+  return { ...view, sent, readAgain };
 }
+
+// The answer of an attempt on a version that is no longer the type's: the type now stands at 5.
+const CHANGED: SplitState = {
+  status: 'changed_elsewhere',
+  message:
+    'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
+  current: { version: 5, name: 'Public feud', definition: 'A dispute in public.' },
+};
 
 /** The WCAG 2.2 AA violations of `element`. */
 async function violations(element: Element): Promise<readonly unknown[]> {
@@ -211,11 +226,10 @@ describe('the split screen', () => {
 
   it('[CL-IHM-18] shows the type as it now stands after a change elsewhere, then splits the version it showed', async () => {
     const user = userEvent.setup();
-    const { container, sent } = shown(FEUD, {
-      status: 'changed_elsewhere',
-      message:
-        'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
-      current: { version: 5, name: 'Public feud', definition: 'A dispute in public.' },
+    const { container, sent } = shown(FEUD, CHANGED, {
+      status: 'failed',
+      message: 'Sheet 1 cannot be validated yet: put right what is listed below.',
+      errors: {},
     });
 
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
@@ -225,8 +239,22 @@ describe('the split screen', () => {
     expect(await violations(container)).toStrictEqual([]);
 
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    expect(await screen.findByText(/^Sheet 1 cannot be validated yet/u)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
 
-    expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([3, 5]);
+    expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([3, 5, 5]);
+  });
+
+  it('[CL-IHM-18] splits the version that the page shows once it is later than the one the notice showed', async () => {
+    const user = userEvent.setup();
+    const { sent, readAgain } = shown(FEUD, CHANGED);
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    expect(await screen.findByText('A dispute in public.')).toBeVisible();
+
+    readAgain(7);
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+
+    expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([3, 7]);
   });
 
   it.each([
