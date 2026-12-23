@@ -17,6 +17,7 @@ import { sensitiveDataSentences } from './sentences/sensitive-data';
 import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
+import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
 import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
@@ -26,7 +27,7 @@ import type { FillArgs } from './template';
 const SENTENCES = {
   overview: overviewSentences,
   players: playersSentences,
-  taxonomy: taxonomySentences,
+  taxonomy: { ...taxonomySentences, ...taxonomyTypesMergeSentences },
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
