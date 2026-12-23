@@ -1,49 +1,14 @@
-'use client';
-
-import { useActionState } from 'react';
-
 import { paths } from '@/lib/navigation';
-import { OnlineOnlySubmit } from '@/lib/offline';
 import { SupplementProposals } from '@/lib/screen-parts';
-import { EmptyState, Form, GlossaryTerm } from '@/lib/ui';
+import { EmptyState, GlossaryTerm } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
-import type { AcceptanceState, AcceptanceTarget } from './schema';
+import { AcceptForm } from './accept-form';
+
+import type { AcceptAction } from './accept-form';
 import type { SupplementOffer, SupplementProposal } from '@/lib/backtests';
 import type { SupplementLineOffer, SupplementProposalLine } from '@/lib/screen-parts';
 import type { ReactNode } from 'react';
-
-/** The Server Action that accepts one player's supplement for the type. */
-type AcceptAction = (
-  target: AcceptanceTarget,
-  previous: AcceptanceState,
-  formData: FormData,
-) => Promise<AcceptanceState>;
-
-const IDLE: AcceptanceState = { status: 'idle' };
-
-/**
- * The acceptance of one player's supplement, the owner's own act (BKT-05, CL-BKT-25): one
- * button, unavailable offline, and the refusal of the last attempt.
- */
-function AcceptForm({
-  action,
-  target,
-}: Readonly<{ action: AcceptAction; target: AcceptanceTarget }>): ReactNode {
-  const [state, dispatch] = useActionState(
-    async (previous: AcceptanceState, formData: FormData) => action(target, previous, formData),
-    IDLE,
-  );
-  return (
-    <Form
-      action={dispatch}
-      message={state.status === 'failed' ? state.message : undefined}
-      errorSummaryTitle={sentence('backtests.supplementNotAccepted')}
-    >
-      <OnlineOnlySubmit label={sentence('backtests.acceptSupplement')} />
-    </Form>
-  );
-}
 
 /**
  * What a line offers (CL-BKT-26): the acceptance of a creation, or the player's request to
