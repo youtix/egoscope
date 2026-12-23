@@ -5,7 +5,6 @@ import { z } from 'zod';
 
 import { endAllSessions, lockOrCreateAccount } from '@/lib/auth';
 import { restoreReportEvents, restoreReports } from '@/lib/db';
-import { eraseAllDrafts } from '@/lib/drafts';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
 
@@ -188,6 +187,10 @@ export async function restore(
   if (!archive.ok) {
     return archive;
   }
+  // Loaded only by a restore: `drafts` reads the barrel of `device-drafts`, whose client hook
+  // does not load under React's server condition, and the deploy step loads this module's
+  // barrel under it for the backup before a migration (TRV-55, scripts/migrate.ts).
+  const { eraseAllDrafts } = await import('@/lib/drafts');
   const { previous } = steps;
   const kept = previous === null ? [] : [await previous.transaction(issuedNumbers)];
   return db.transaction(async (tx) => {
