@@ -3,7 +3,7 @@
 // a request to the source (STA-43), and the read of the followed players' stored lines and
 // team membership that the derivations of completeness.ts share. Split from completeness.ts,
 // which the plan gives these derivations, to keep each file within the size limit.
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, sql } from 'drizzle-orm';
 
 import {
   games,
@@ -15,13 +15,14 @@ import {
 import { firstNbaGameOf, indicatorsOf } from '@/lib/stats-engine';
 import { gameDay } from '@/lib/time';
 
-import { establishedMappings } from './mapping';
+import { STATS_SOURCE } from './directory';
 import { instant, membershipFrom, membershipRowsOf, seasonSpans } from './stored-schedule';
 
 import type { IndicatorMembership } from './stored-schedule';
 import type { GameRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { CareerSeasons, LinesGame, PlayerId } from '@/lib/stats-engine';
+import type { SourcePlayerId } from '@/lib/stats-source';
 import type { EpochMs } from '@/lib/time';
 
 type Executor = Database | Transaction;
@@ -46,17 +47,55 @@ export const linesGameOf = (row: GameRow): LinesGame => ({
 });
 
 /**
+ * The established mappings of the source in use, in ascending player id, read `FOR SHARE`
+ * in the caller's transaction: the read of `establishedMappings`, with a lock that
+ * conflicts with the row locks of the writes that change a mapping (STA-46, STA-47,
+ * CL-JOU-11, CL-STA-12). `FOR KEY SHARE` would not conflict with the update of
+ * `changeMapping`, which leaves the key columns alone.
+ */
+async function lockedMappings(tx: Transaction): Promise<ReadonlyMap<PlayerId, SourcePlayerId>> {
+  const rows = await tx
+    .select({
+      playerId: statsSourceMappings.playerId,
+      ref: sql<SourcePlayerId>`${statsSourceMappings.sourcePlayerRef}`,
+    })
+    .from(statsSourceMappings)
+    .where(
+      and(
+        eq(statsSourceMappings.statsSource, STATS_SOURCE),
+        eq(statsSourceMappings.status, 'established'),
+      ),
+    )
+    .orderBy(asc(statsSourceMappings.playerId))
+    .for('share');
+  return new Map(rows.map((row) => [row.playerId, row.ref]));
+}
+
+/**
  * Every followed player with an established mapping, in id order, with his stored lines and
  * his team membership from them and from his team history (CL-STA-05), as the reads build
- * them. Three queries.
+ * them. Three queries, the first of which reads the mappings `FOR SHARE` until the caller's
+ * transaction ends, before any line (STA-46, STA-47, CL-JOU-11, CL-STA-12): a derivation
+ * writes rows for the identities it read, and a `changeMapping` or a `confirmMapping` that
+ * comes meanwhile would otherwise let it store, for a player whose mapping is to establish,
+ * the indicators and the first NBA game of the former identity, which readers that do not
+ * join the mapping, such as `firstNbaGame`, would then give. The share locks come with the
+ * derivations' first read of the mappings, after every write of the ingestion in the same
+ * transaction (the unit's rows, which lock and update the mapping row of a player file), and
+ * in ascending player id; a change that comes after waits for the unit's commit, then deletes
+ * the row that the refresh wrote, and a confirmation waits too, then its new mapping is the
+ * one the next derivation reads. A derivation that comes after a change committed reads the
+ * mapping as to establish and writes nothing for that player. Lock order: the mapping row
+ * first, then the indicators row, as `changeMapping` takes them (its update of the mapping,
+ * then its delete of the row).
  */
-export async function mappedPlayers(db: Executor): Promise<readonly MappedPlayer[]> {
-  const mappings = await establishedMappings(db);
+export async function mappedPlayers(tx: Transaction): Promise<readonly MappedPlayer[]> {
+  const mappings = await lockedMappings(tx);
   const playerIds = Array.from(mappings, ([playerId]) => playerId);
   if (playerIds.length === 0) {
     return [];
   }
-  const rows = await membershipRowsOf(db, playerIds);
+  const rows = await membershipRowsOf(tx, playerIds);
   return Array.from(mappings, ([playerId, sourcePlayerRef]) => ({
     playerId,
     sourcePlayerRef,
@@ -140,7 +179,14 @@ const EXCLUDED = {
  * "date unknown" while the box scores of a season listing him are not stored or when his
  * earliest listed season is `firstCoveredSeason`, the stats-source port's constant (STA-47,
  * CL-STA-12); from stored data only (STA-43). A player whose season the stored spans cannot
- * tell keeps his row as it is (CL-STA-28).
+ * tell keeps his row as it is (CL-STA-28). The mappings it reads are locked for share until
+ * the caller's transaction ends (see `mappedPlayers`): the table holds a row only for a player
+ * whose mapping is established, computed from the identity that the mapping names, so that no
+ * reader takes the former identity's values (STA-46, STA-47, CL-JOU-11, CL-STA-12). The share
+ * locks come before the upsert of the rows and after the ingestion's writes, in ascending
+ * player id; a `changeMapping` waits for the commit and then deletes the row written, a
+ * `confirmMapping` waits and its new mapping is read by the next derivation. Both sides take
+ * the mapping row before the indicators row.
  */
 export async function refreshIndicators(
   tx: Transaction,
