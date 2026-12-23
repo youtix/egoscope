@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, incidents, telegramLinks } from '@/lib/db';
+import { createTestDatabase, incidents, notificationMessages, telegramLinks } from '@/lib/db';
 import { emit } from '@/lib/outbox';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -12,13 +12,14 @@ import {
   insertNotificationMessage,
   insertTelegramLink,
   MEDIA_STORM,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { nextDueAt } from './dispatch-due';
 
 import type { Database } from '@/lib/db';
-import type { FixedClock } from '@/lib/time';
+import type { EpochMs, FixedClock } from '@/lib/time';
 
 // A Friday, 13:00 in Paris, and the end of that night's quiet hours, 08:00 in Paris.
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 12));
@@ -150,5 +151,78 @@ describe('the next instant of the notifications', { timeout: DATABASE_TEST_TIMEO
     await insert({ kind: 'alert', status: 'deferred', scheduledSendAt: new Date(QUIET_END) });
 
     expect([reminder, await due()]).toStrictEqual([AT + REMINDER_PERIOD, QUIET_END]);
+  });
+
+  it('[TEL-28] [TRV-25] gives no sending instant while the link row is not linked, whatever its failed messages and pending catch-up', async () => {
+    await insert({ kind: 'alert', status: 'failed', ...failedAt(AT - HOUR, ATTEMPTS + 1) });
+    await insert({ kind: 'catch_up', createdAt: new Date(AT - HOUR) });
+    const withoutChat = { chatId: null, linkedAt: null } as const;
+    const links = [
+      { status: 'not_linked', ...withoutChat },
+      { status: 'awaiting_confirmation', ...withoutChat },
+      { status: 'broken' },
+    ] as const;
+    const results: (EpochMs | null)[] = [];
+    for (const overrides of links) {
+      await db.delete(telegramLinks).where(eq(telegramLinks.id, 1));
+      await insertTelegramLink(db, { overrides });
+      results.push(await due());
+    }
+    await db.delete(telegramLinks).where(eq(telegramLinks.id, 1));
+    await insertTelegramLink(db);
+
+    expect([...results, await due()]).toStrictEqual([null, null, null, AT]);
+  });
+
+  it('[TEL-36] [TRV-25] gives no instant for a catch-up that was sent or discarded', async () => {
+    await insertTelegramLink(db);
+    const sent = {
+      status: 'sent',
+      sentAt: new Date(AT - HOUR),
+      text: 'Sent.',
+      chatId: 700_000_001,
+      telegramMessageId: 1,
+    } as const;
+    await insert({ kind: 'catch_up', createdAt: new Date(AT - 2 * HOUR), ...sent });
+    await insert({
+      kind: 'catch_up',
+      createdAt: new Date(AT - 2 * HOUR),
+      status: 'discarded',
+      discardReason: 'moot',
+    });
+    const settled = await due();
+    await insert({ kind: 'catch_up', createdAt: new Date(AT - HOUR) });
+
+    expect([settled, await due()]).toStrictEqual([null, AT]);
+  });
+
+  it('[TEL-20] [TEL-35] [TEL-36] reads the retry intervals, the catch-up interval, the quiet hours and the zone in force', async () => {
+    await insertTelegramLink(db);
+    await setOwnerParam(db, 'notifications.retryIntervalsMinutes', [10, 20]);
+    await insert({ kind: 'alert', createdAt: new Date(AT - 2 * HOUR), ...failedAt(AT, 2) });
+    const retry = await due();
+    await db.delete(notificationMessages).where(eq(notificationMessages.kind, 'alert'));
+    await setOwnerParam(db, 'notifications.catchUpIntervalMinutes', 30);
+    await insert({ kind: 'catch_up', createdAt: new Date(AT - 2 * HOUR), ...failedAt(AT, 1) });
+    const catchUp = await due();
+    await setOwnerParam(db, 'notifications.quietHours', { start: '12:00', end: '14:00' });
+    const quiet = await due();
+    await setOwnerParam(db, 'notifications.quietHours', { start: '06:00', end: '08:00' });
+    const parisMorning = await due();
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+
+    expect([retry, catchUp, quiet, parisMorning, await due()]).toStrictEqual([
+      AT + 20 * MINUTE,
+      AT + 30 * MINUTE,
+      AT + HOUR,
+      AT + 30 * MINUTE,
+      AT + HOUR,
+    ]);
+  });
+
+  it('[TEL-36] gives a catch-up that never failed at its creation, never before', async () => {
+    await insertTelegramLink(db);
+    await insert({ kind: 'catch_up', createdAt: new Date(AT + 10 * MINUTE) });
+    expect(await due()).toBe(AT + 10 * MINUTE);
   });
 });
