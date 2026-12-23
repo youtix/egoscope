@@ -310,7 +310,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     await expect(stored(db)).resolves.toStrictEqual(UNCHANGED);
   });
 
-  it('[CL-TAX-20] [C-38] asks for a run of the calendar derivation once a substantive change of a calendar-derived type is saved, and for no formal one', async () => {
+  it('[CL-TAX-20] asks for a run of the calendar derivation once a substantive change of a calendar-derived type is saved, and for no formal one', async () => {
     const db = await servedDatabase();
     const birthday = await insertCalendarType(db);
     const sheet = {
