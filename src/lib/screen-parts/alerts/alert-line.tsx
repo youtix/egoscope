@@ -23,7 +23,7 @@ type AlertLineProps = Readonly<{
    * passes in: the barrel of `@/lib/navigation` carries server-only code, and client
    * components import this part's barrel.
    */
-  sheetPath: (sheetNumber: number) => Route;
+  sheetPath: (sheetNumber: number) => Route<`/alerts/${string}`>;
 }>;
 
 type VerdictValue = ComponentProps<typeof Verdict>['verdict'];

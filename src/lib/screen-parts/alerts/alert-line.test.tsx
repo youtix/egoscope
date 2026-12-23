@@ -8,7 +8,6 @@ import { toEpochMs } from '@/lib/time';
 import { AlertLine } from './alert-line';
 
 import type { AlertSheetLine, ExpectedGameEntry, SheetSnapshot } from '@/lib/alerts';
-import type { Route } from 'next';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -94,8 +93,8 @@ function factsOf(view: HTMLElement): readonly (readonly [string | null, string |
     .map((term, index) => [term.textContent, values[index]?.textContent ?? null] as const);
 }
 
-/** Another address than the application's own, which only the route can have given. */
-const elsewhere = (sheetNumber: number): Route => `/elsewhere/${String(sheetNumber)}` as Route;
+/** Another address than the sheet's own, which only the prop can have given. */
+const elsewhere: typeof paths.alertSheet = (sheetNumber) => paths.alertSheet(sheetNumber + 100);
 
 describe('AlertLine', () => {
   it('[IHM-22] [IHM-33] shows the number linking to its sheet, its status, its types, its game in the owner zone and the verdict with its valid cases at issue', () => {
@@ -121,7 +120,7 @@ describe('AlertLine', () => {
 
     expect(screen.getByRole('link', { name: 'Sheet no. 12' })).toHaveAttribute(
       'href',
-      '/elsewhere/12',
+      '/alerts/112',
     );
   });
 

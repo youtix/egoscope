@@ -14,8 +14,8 @@ import { toEpochMs } from '@/lib/time';
 import type { Route } from 'next';
 
 const CHANGED_AT = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
-/** Another address than the application's own, which only the prop can have given. */
-const elsewhere = (entryId: number): Route => `/elsewhere/${String(entryId)}` as Route;
+/** Another address than the entry's own, which only the prop can have given. */
+const elsewhere = (entryId: number): Route => `/journal?entry=${String(entryId + 100)}`;
 
 /** The factory of a mock that refuses to load `marker`. */
 const refuse = (marker: string) => (): never => {
@@ -55,7 +55,7 @@ describe('the barrel of screen-parts, loaded with every server module refused', 
       }),
     );
 
-    expect(html).toContain('href="/elsewhere/12"');
+    expect(html).toContain('href="/journal?entry=112"');
   });
 
   it.each([
