@@ -197,6 +197,7 @@ describe('playwright.config.ts', () => {
     vi.stubEnv('EGOSCOPE_E2E_ACCOUNT_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_FIRST_START_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_LOT2_PORT', '');
+    vi.stubEnv('EGOSCOPE_E2E_GROUP', '');
   });
 
   it('builds and starts the hermetic server of Lot 1, with EGOSCOPE_LOT=1 set explicitly and no credential, then starts that build again for the account journeys and again for the first-start journeys, then builds and starts the one of Lot 2, with EGOSCOPE_LOT=2, into a folder of its own', async () => {

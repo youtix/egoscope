@@ -17,12 +17,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # One runner per group of scripts/e2e-groups.ts, the table of the groups: a group is a set
+  # of whole projects of playwright.config.ts, and starts only the servers they need. A group
+  # that passes 10 minutes on `main`, half of the limit, is split again, as that file says; the
+  # limit is never raised. A matrix gives the final job one result, a success only when every
+  # group succeeded, and a group that fails cancels no other.
   playwright:
     name: playwright
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [desktop, phone, other-servers]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,17 +45,26 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - name: Install Chromium, unless restored, and the system libraries it needs
-        run: bun x --no-install playwright install --with-deps --only-shell chromium
-      - name: Build the app and run the end-to-end tests
+      # No system package is installed: the runner's image holds every library that Chromium
+      # needs, and the package mirror, when it is slow, holds a job up for many minutes. If an
+      # image drops a library, Playwright names it: the cure is `playwright install-deps
+      # chromium` in a step of its own, with its own `timeout-minutes`.
+      - name: Install Chromium, unless restored
+        timeout-minutes: 3
+        run: bun x --no-install playwright install --only-shell chromium
+      - name: Build the app and run the end-to-end tests of the group
+        env:
+          EGOSCOPE_E2E_GROUP: ${{ matrix.group }}
         run: bun run e2e
+      # A re-run of a failed group uploads its report again, under the same name.
       - name: Upload the report and the traces of the failed tests
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.group }}
           path: reports/e2e/
           retention-days: 14
+          overwrite: true
 
   e2e:
     name: e2e

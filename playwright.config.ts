@@ -9,12 +9,17 @@ import {
   serverUrl,
 } from './e2e/fixtures/hermetic-server';
 import { ACCOUNT_JOURNEYS_MATCH } from './scripts/account-journeys';
+import { entriesOfGroup } from './scripts/e2e-groups';
 
 import type { SessionOptions } from './e2e/fixtures/test';
 
 // Several agents share one small machine: locally, the tests use at most half the
 // cores. CI runners are dedicated, so CI keeps Playwright's default.
 const isCi = process.env['CI'] === 'true';
+
+// The group of projects that this job of CI runs, with its servers (scripts/e2e-groups.ts):
+// unset, every project runs, against every server.
+const group = process.env['EGOSCOPE_E2E_GROUP'];
 
 // Each spec runs on the server of its own lot only.
 const LOT_2_SPECS = 'lot2/**';
@@ -60,7 +65,7 @@ export default defineConfig<SessionOptions>({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  webServer: [
+  webServer: entriesOfGroup(group, 'servers', [
     hermeticServer(1),
     // Started once the Lot 1 server listens, on the build that it made.
     accountServer(),
@@ -70,8 +75,8 @@ export default defineConfig<SessionOptions>({
     // A second hermetic server, with EGOSCOPE_LOT=2, on a port of its own, from a build
     // in a folder of its own, which it makes once the servers of the Lot 1 build listen.
     hermeticServer(2),
-  ],
-  projects: [
+  ]),
+  projects: entriesOfGroup(group, 'projects', [
     {
       name: 'desktop',
       testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, FIRST_START_SPECS],
@@ -117,5 +122,5 @@ export default defineConfig<SessionOptions>({
       testMatch: `${LOT_2_SPECS}/*.spec.ts`,
       use: { ...PHONE, baseURL: serverUrl(2) },
     },
-  ],
+  ]),
 });
