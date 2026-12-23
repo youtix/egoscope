@@ -50,7 +50,13 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 - **Affects:** IHM-14, H-IHM-02, TRV-27; ADR 0010
 - **Problem:** H-IHM-02 justified the Paris default by the French interface, which no longer exists, and IHM-14's offer to adopt the phone's zone has no rule for declines or repeats.
-- **Ruling:** the register's reading is confirmed: Paris time (`Europe/Paris`) is the default and the setting of IHM-14 stays. When the device's zone differs from the setting, the app offers once, in a banner, to adopt the device's zone; accepting goes through TRV-27's announcement (task hours move with the zone) before saving; declining hides the offer on that device until the device's zone changes to yet another value, which only that device's storage remembers.
+- **Ruling:**
+  - The register's reading is confirmed: Paris time (`Europe/Paris`) is the default and the setting of IHM-14 stays. When the device's zone differs from the setting, the app offers once, in a banner, to adopt the device's zone; accepting goes through TRV-27's announcement (task hours move with the zone) before saving; declining hides the offer on that device until the device's zone changes to yet another value, which only that device's storage remembers.
+  - As built for the display settings (UI-display-settings, #812), in `src/app/(app)/settings/display/`:
+    - the notice of a setting changed elsewhere writes the setting as the registry writes it, "none" included for an empty research tool address (`state.current.written` in `zone-form.tsx` and `address-form.tsx`, the `written` of `listRegistry`);
+    - the announcement of TRV-27 names the tasks by their labels of glossary section 9.1 (`announcement` of `announcement.ts`);
+    - the schedules of Lot 2 are announced only while Lot 2 is active: `displaySettings(db, activeLot())` of `queries.ts` reads them from `listRegistry(db, lot)`, and without `collection.times` the announcement has no line on the news collection or the detection;
+    - quiet hours are not announced: `SCHEDULE_KEYS` of `announcement.ts` does not hold them.
 - **Why:** ADR 0010 keeps the setting; an offer repeated at every opening would nag an owner who travels.
 - **Owner review:** no
 
@@ -102,6 +108,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Logging out of a device erases that device's copy only; the server copy stays retrievable from its request until the import is saved, the draft discarded or expired (CL-IHM-11). Before logout the app warns when the device holds a draft not yet sent to the server, which would be lost, and says that a draft already on the server stays retrievable.
   - Logging out of all devices erases every device copy and keeps the server copy the same way.
   - As built: the device erases its data for a session that ended with `logged_out`, `password_changed`, `reset` or `restored`, never `expired`, which keeps the drafts for after the login (IHM-11): `OWNER_ENDINGS` of `src/lib/offline/server-contact.ts` holds those four, and `useRefreshOnReturn` (`refresh-on-return.ts`) calls `clearDeviceData` when `contact.endedByOwner`. The login page's erase step, `src/app/(auth)/log-in/erase/route.ts`, sends Clear-Site-Data and sets the marker cookie `ERASE_DEVICE_DATA_COOKIE` when `ended !== null && ended !== 'expired'`; a browser that ignores Clear-Site-Data is erased by the login page, which finds that cookie (`sent.has(ERASE_DEVICE_DATA_COOKIE)` in `log-in-screen.tsx`) and renders `EraseDeviceData`.
+  - The logout action ends the session, sets the cookie `ERASE_DEVICE_DATA_COOKIE` of `@/lib/offline` for 300 seconds and redirects to `/log-in?next=%2F`, whose login page finds the cookie and renders `EraseDeviceData`, which erases the device's data; no `reloadAt` is involved. As built (UI-settings-account, #870): `logOutOf(scope)` of `src/app/(app)/settings/account/actions.ts`, for this device's session or every session. The action first checks the session (`requireOwner`): one already gone at that check sends the device back to `/settings/account`, with no logout and no cookie set, and the screen's guard sends it to the login page, whose erase step erases as the point above says, so nothing for an `expired` session. One that ends between that check and `logOut` (`no-session`) goes the same way as a logout done, and a logout that fails for any other reason (`ended.error.kind !== 'no-session'`) sets no cookie and says that it was not done.
 - **Why:** the draft exists so that another device can resume it (H-IHM-08), and DSN-32 limits where it may live, not that it lives on the server.
 - **Owner review:** no
 
@@ -257,10 +264,15 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 ## CL-IHM-28 — The guide's step on event types
 
 - **Affects:** IHM-53; CL-BKT-03
-- **Problem:** the step "Validate at least one event type" of the start guide (IHM-53) does not say which validated types check it.
+- **Problem:** the step "Validate at least one event type" of the start guide (IHM-53) does not say which validated types check it, nor does IHM-53 say which stored facts check the steps that follow it.
 - **Ruling:**
   - The step is checked by a validated research type only, as CL-BKT-03 reads "validated type" for the request; a validated calendar-derived type does not check it.
   - As built (UI-home-guide, #811): `hasResearchType` of `src/app/(app)/first-launch-steps.ts` checks the step when one type has `eventTypes.status` `validated` and a null `calendarDerivation`.
+  - As built for the other steps, by `guideSteps` of the same file:
+    - the step of the prompt is checked by a request to do whose prompt was copied (`last_copied_at` not null) or by an imported request, a canceled request counting for nothing (`requestsOfGuide`: `copied?.id ?? imported?.id`);
+    - the step of the paste is checked by an imported request (`imported !== undefined`);
+    - the step of the first profile is checked by `firstProfileViewedAt` of the interface state (`firstViewed.value !== null`);
+    - the install step leads to `paths.help()` and carries no answer (`done: null`), since only the device can tell.
 - **Why:** the guide leads to the first backtest, which only a research type opens.
 - **Owner review:** no
 
@@ -270,7 +282,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** IHM-08 offers logging out on this device and on every device, without saying what the button does offline.
 - **Ruling:**
   - Logging out, on this device and on every device, is disabled offline and says why, like every action that needs the server (IHM-58).
-  - Not in the code on `main`: UI-settings-account (issue #183) builds it.
+  - As built (UI-settings-account, #870): offline, each logout button is disabled with `disabledReason`, the sentence `interface.unavailableOffline`. `LogOutForm` of `src/app/(app)/settings/account/log-out-forms.tsx` gives it to the trigger of its `ConfirmDialog` when `useOnlineStatus() === 'offline'`, while the device holds an unsent draft or cannot tell, and otherwise renders `OnlineOnlySubmit` of `@/lib/offline`, which gives it itself.
 - **Why:** ending a session is the server's act, and clearing the device alone would leave the session open behind a screen that says otherwise.
 - **Owner review:** no
 
@@ -292,7 +304,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - Such a proposal is neither an item of the to-do list nor counted in the Home badge: the only action it awaits is that of the request's own item; the player page shows it with its mention.
   - As built: `supplementItems` of `src/lib/todo/supplements.ts` makes no item of a proposal whose `offer.action` is `wait` (`offerItemOf` answers `null`), and `todoCount` of `src/lib/todo/todo-list.ts`, the count of the Home badge, is the `count` of that list.
-  - Not in the code on `main`: BI-screen-backtest-block (issue #194) shows the proposal on the player page.
+  - As built for the player page (BI-screen-backtest-block, #827): `SupplementsSection` of `src/app/(app)/players/[playerId]/backtest-block-sections.tsx`, in the backtest block, lists every proposal of the player, and `ProposalAction` shows one whose `offer.action` is `wait` with the link to the request to do and the mention "Available once the current request is imported or canceled." (`backtests.supplementWaits`), without a button.
 - **Why:** an item the owner cannot act on would stand in the list for nothing.
 - **Owner review:** yes — a reading that narrows a list of IHM-20: a proposed supplement that waits for the player's request stays out of the to-do list and the Home badge.
 
@@ -318,7 +330,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The verdict history shows, as text, the fields that SEN-37 stores at each change, and no count of valid cases, since none is stored then: this is no breach of VUE-05, whose verdict is the one the summary shows.
   - The links to the sources that SEN-40 names are reached through each case's sheet, IHM-24 fixing what a row shows.
   - The four groups of cases are always shown with their count, an empty group says so (IHM-48), and an empty filtered list offers the link that clears the filter (IHM-56).
-  - Not in the code on `main`: SS-screen-profile-cases (issue #232) builds it.
+  - As built (SS-screen-profile-cases, #896): `ProfileCases` of `profile-cases.tsx`, in `src/app/(app)/players/[playerId]/profiles/[typeId]/`, renders `caseListProps` and `verdictHistoryProps` of `@/lib/screen-parts`. `caseListProps` gives the four groups of `GROUPS` whatever they hold, each with its count and the sentence it shows when empty, each case with the link to its sheet, and, when the filter by origin leaves no case (`origin !== null && shown === 0`), a notice above the groups with the link that clears it. `verdictHistoryProps` gives each change its instant, the verdict and the profile confidence before and after, and its cause.
 - **Why:** the screen shows what is stored, and the case sheet already holds each case's sources.
 - **Owner review:** yes — possible change: storing the count of valid cases at each verdict change, which needs a column and a change of the writer of `@/lib/sensitivity`, so that the history can show it.
 
@@ -328,6 +340,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** a save can be stale and wrong at once, and CL-IHM-18 does not say which refusal the owner reads first: a remark on values typed against a version that changed elsewhere would answer a question about a sheet the screen did not show.
 - **Ruling:**
   - An operation that takes an expected version judges, against the stored state, in this order: the object is gone, then its status, then its version, then the content, a save of the same value included. The first problem found is the one answered, so the "changed elsewhere" notice (CL-IHM-18) comes before any remark on the typed values.
+  - The state asked for is the operation, so a state already held is judged with the status, before the version.
   - What the reader of a form refuses without reading the database (a form it cannot read, a value outside the fixed bounds of its key) is refused before the operation is called: that is no stale check.
   - No screen writes a stale check of its own.
   - As built: `validate` (`src/lib/taxonomy/validate.ts`) refuses a type that is gone (`before === undefined`), then one that is not proposed (`before.status !== 'proposed'`), and reads the content (`refusalOf`) only when `before.rowVersion === validation.expectedVersion`, leaving a stale version to `updateVersioned`, which refuses it as `changed_elsewhere` with the type as it now stands.
@@ -368,7 +381,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - It shows neither the trigger of a type proposal (validated, reactivated or broadened) nor a period for it: the player's page shows the proposal where it is accepted.
   - The item reads what `proposedSupplements` of `@/lib/backtests` gives, a `SupplementProposal` whose `offer.action` is `create` or `update` and which carries no trigger; one whose `offer.action` is `wait` stays off Home.
   - As built: `supplementItems` of `src/lib/todo/supplements.ts` gives one `SupplementTodoItem` per proposal the owner can act on, with its `player`, its `proposal` (`type` with its `eventType`, or `incomplete_import` with its `importId` and its `types`, each `UncoveredType` with its `firstUncoveredOn`) and its `offer` (`create`, or `update` with the request to do); a proposal whose `offer.action` is `wait` gives none (`offerItemOf` answers `null`).
-  - Not in the code on `main`: UI-home-todo (issue #272) shows the item on Home.
+  - As built for Home (UI-home-todo, #871): `SupplementItem` of `src/app/(app)/todo-list-backtests.tsx` shows the player, whose name links to his page, then the type of a type proposal (`item.proposal === 'type'`) or, for an incomplete import, each type with its first uncovered day (the name alone when `firstUncoveredOn` is null), and what accepting does, by `item.offer.action`: `create`, or `update` with the reference of the request; no trigger and no period.
 - **Why:** Home says what to do and where; the detail of a proposal belongs to the player's page, where it is accepted.
 - **Owner review:** yes — should the item of a proposed supplement on Home leave out the trigger and the period of a type proposal? The other choice shows the trigger and the period on Home, which needs a small backtests task.
 
@@ -393,7 +406,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The journal pages by cursor, with a link to the newest entries and no page numbers.
   - A line about an incident or a run leads to the status screen; one about an article or a message (Lot 2) has no link yet.
   - As built: the period of `JournalQuery` takes an open bound (`JournalFilterPeriod`), while the export (`exportText`) keeps `JournalPeriod` with both; the screen pages by the cursor `after` (`JournalCursor`, an instant and an id), newest first, with a link back to the newest entries and the count shown; the route's keys are `category`, `from`, `to`, `details`, `after` and `entry` (`src/app/(app)/journal/schema.ts`); a line about an incident or a run leads to `paths.status()`.
-  - A line about an article leads to its fate screen once that screen exists: not in the code on `main`, a journal follow-up, a task to come, adds that link after CD-screen-article-fate.
+  - A line about an article leads to its fate screen, `/collection/articles/[articleId]` (CD-screen-article-fate, #867): not in the code on `main`, a journal follow-up, a task to come, adds that link.
 - **Why:** an export names the days it covers, so a helper reads a closed period; a cursor keeps pages stable while new entries arrive.
 - **Owner review:** yes — should the export of the journal wait until both days of its period are set? The other choice exports an open period.
 
@@ -407,6 +420,20 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - A session still on the initial password gets a 401 with `ended: null`, and the device erases nothing: the route `src/app/api/health/route.ts` answers `unauthorized(null)` for `choose-password`, which `OWNER_ENDINGS` does not hold (CL-IHM-10).
 - **Why:** the owner sees the same offline screens whatever cut him off, and a session that nothing ended keeps the device's data.
 - **Owner review:** no
+
+## CL-IHM-40 — The alert history and its filters
+
+- **Affects:** IHM-18, IHM-33, IHM-49, ALE-29
+- **Problem:** IHM-33 gives the alert history three sections and five filters, and IHM-18 loads the long lists in slices; nothing says whether the history is sliced from its first version, on which instant its period filters, what a verdict filter does with a sheet whose profile is not computed yet, nor what the total of IHM-49 counts.
+- **Ruling:**
+  - The alert history shows every sheet at once at first, and is cut into slices of `display.listPageSize` by a later task.
+  - The period filters on the production instant.
+  - A sheet whose profile is being computed matches no verdict filter.
+  - The total of IHM-49 counts sheets.
+  - As built for the read: `list(db, filters)` of `src/lib/alerts/queries.ts` gives every sheet that the filters keep, with no slice; `filtersOf` compares `producedAt` with the period, its start included and its end excluded, and the verdict with that of the sheet's initial profile at issue (`eq(issuedProfile.verdictLevel, verdict)`), which a sheet whose profile is being computed does not have.
+  - Not in the code on `main`: AT-alerts-screen (issue #185) builds the screen; F-followups-alert-history-slices, a task to come, cuts it into slices.
+- **Why:** the history starts short, so it can be read whole at first; the production instant is the one that every sheet has; and a sheet without its profile has no verdict to compare.
+- **Owner review:** yes — may the alert history show whole until its slices come?
 
 ## Passed to the glossary
 
