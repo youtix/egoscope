@@ -208,6 +208,22 @@ describe('IdentityForm', () => {
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
+  it('[CL-IHM-19] says in the summary why a save wrote nothing, keeping the owner’s input', async () => {
+    const user = userEvent.setup();
+    const message = 'This item no longer exists';
+    const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, message });
+    const { container } = renderForm(action);
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), ' Jr');
+
+    await submitted(user, action);
+
+    const summary = await screen.findByRole('alert');
+    expect(summary).toHaveTextContent('The identity was not saved');
+    expect(summary).toHaveTextContent(message);
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga Jr');
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
   it('[CL-IHM-18] shows the player as he now stands beside the owner’s kept input', async () => {
     const user = userEvent.setup();
     const current = {
@@ -263,10 +279,10 @@ describe('IdentityForm', () => {
     ).toStrictEqual(['Ansel Varga', '', '14 March', 'Without team']);
   });
 
-  it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, in a region there before it, and names the other players', async () => {
+  it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, in a region there before it, and names each shared name and the other player who has it', async () => {
     const user = userEvent.setup();
     const sharedNames = [
-      { text: 'Dario Castell', displayName: 'Dario Castell', page: paths.player(OTHER) },
+      { text: 'The Anchor', displayName: 'Dario Castell', page: paths.player(OTHER) },
     ];
     const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, saved: { sharedNames } });
     const { container } = renderForm(action);
@@ -281,11 +297,15 @@ describe('IdentityForm', () => {
     expect(
       screen.getByText('Some of his names are also names of other followed players.'),
     ).toBeVisible();
-    expect(
+    expect([
+      screen.getAllByRole('listitem').map((item) => item.textContent),
       screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
-    ).toStrictEqual([
-      ['Shared with Dario Castell', `/players/${OTHER}`],
-      ['Open the player page', `/players/${PLAYER}`],
+    ]).toStrictEqual([
+      ['The AnchorShared with Dario Castell'],
+      [
+        ['Shared with Dario Castell', `/players/${OTHER}`],
+        ['Open the player page', `/players/${PLAYER}`],
+      ],
     ]);
     expect(screen.queryByRole('button', { name: SAVE })).not.toBeInTheDocument();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);

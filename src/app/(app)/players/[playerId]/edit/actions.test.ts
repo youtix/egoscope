@@ -29,15 +29,8 @@ import type { IdentityFormState } from './schema';
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 
-/** What `redirect()` throws in these tests: the address it sends the device to. */
-class Redirected extends Error {
-  readonly to: string;
-
-  constructor(to: string) {
-    super(`Redirected to ${to}`);
-    this.to = to;
-  }
-}
+/** What `redirect()` throws in these tests: its message is the address it sends to. */
+class Redirected extends Error {}
 
 // The session check is proven by @/lib/auth; the run after the commit by @/lib/scheduler,
 // whose answer the form never shows. `getDb()`, `transaction()` and `enterTeamChange` stay
@@ -94,12 +87,16 @@ const ANSEL = 'Ansel Varga';
 const DARIO = 'Dario Castell';
 const ON_THE_26TH = { month: 10, day: 26 };
 const ON_THE_23RD = { month: 10, day: 23 };
+const ON_THE_24TH = { month: 10, day: 24 };
+const ANCHOR = { kind: 'nickname', text: 'The Anchor', isAmbiguous: true } as const;
 const NOT_STORED = 'The app cannot save this identity right now: try again in a few minutes.';
 const GONE = 'This item no longer exists';
 const NAME_REQUIRED = 'Enter his name as the press most often writes it.';
 const NO_CHANGE = { eventsAdded: 0, casesAdded: 0, eventsDropped: 0, casesDropped: 0 };
 const UNKNOWN_PLAYER = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9fff';
 const TEAM_ENTERED = 'player_team_change_entered';
+// What the last answer of the form said, which the next answer never keeps.
+const LAST_REFUSAL = { errors: { displayName: NAME_REQUIRED }, message: NOT_STORED };
 
 type Variant = Readonly<{ kind: string; text: string; isAmbiguous?: boolean }>;
 type Sent = Readonly<{
@@ -141,7 +138,7 @@ async function submit(state: IdentityFormState, form: FormData) {
     return { state: await saveIdentity(state, form) };
   } catch (error) {
     if (error instanceof Redirected) {
-      return { redirectedTo: error.to };
+      return { redirectedTo: error.message };
     }
     throw error;
   }
@@ -239,10 +236,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[JOU-12] [JOU-09] keeps the variants sent with their kind and ambiguous mark, in entry order', async () => {
-    const variants = [
-      { kind: 'nickname', text: 'The Anchor', isAmbiguous: true },
-      { kind: 'spelling', text: 'Varga' },
-    ];
+    const variants = [ANCHOR, { kind: 'spelling', text: 'Varga' }];
 
     await submit(await opened(db, playerId), formOf({ name: ANSEL, variants }));
 
@@ -254,7 +248,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[CL-JOU-13] refuses a blank name, a blank variant and one equal to another of his names, writing nothing', async () => {
+  it('[CL-JOU-13] refuses a blank name, a blank variant and one equal to another of his names, writing nothing and keeping no error of the last answer', async () => {
     const state = await opened(db, playerId);
     const variants = [
       { kind: 'spelling', text: ' ' },
@@ -263,13 +257,13 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ];
     const before = await everything(db, playerId);
 
-    const blankName = await submit(state, formOf({ name: ' ' }));
-    const blankAndDuplicate = await submit(state, formOf({ name: ANSEL, variants }));
+    const blankName = await submit({ ...state, ...LAST_REFUSAL }, formOf({ name: ' ' }));
+    const duplicates = await submit(nextState(blankName, state), formOf({ name: ANSEL, variants }));
 
     expect(blankName).toStrictEqual({
       state: { ...state, errors: { displayName: NAME_REQUIRED } },
     });
-    expect(blankAndDuplicate).toStrictEqual({
+    expect(duplicates).toStrictEqual({
       state: {
         ...state,
         errors: {
@@ -338,15 +332,19 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(playerOf(db, playerId)).resolves.toMatchObject({ birthday: ON_THE_23RD });
   });
 
-  it('[CL-JOU-16] previews again a birthday other than the one last previewed, and the removal of his birthday', async () => {
+  it('[CL-JOU-16] previews a new birthday without the errors of a refused save, then again a birthday other than the one last previewed, and the removal of his birthday', async () => {
     const state = await opened(db, playerId);
-    const first = await submit(state, formOf({ name: ANSEL, birthday: '10-23' }));
+    const refused = await submit(state, formOf({ name: ' ' }));
 
+    const newBirthday = formOf({ name: ANSEL, birthday: '10-23' });
+    const first = await submit(nextState(refused, state), newBirthday);
     const removal = await submit(nextState(first, state), formOf({ name: ANSEL, birthday: '' }));
 
-    expect(removal).toStrictEqual({
-      state: { ...state, preview: { birthday: null, counts: NO_CHANGE } },
-    });
+    expect([refused.state?.errors, first, removal]).toStrictEqual([
+      { displayName: NAME_REQUIRED },
+      { state: { ...state, preview: { birthday: ON_THE_23RD, counts: NO_CHANGE } } },
+      { state: { ...state, preview: { birthday: null, counts: NO_CHANGE } } },
+    ]);
     await expect(playerOf(db, playerId)).resolves.toMatchObject({ birthday: ON_THE_26TH });
   });
 
@@ -450,20 +448,23 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(runsRequested()).toStrictEqual([]);
   });
 
-  it('[CL-IHM-18] refuses a stale save, even of a blank name, with the player as he now stands and his version for the next save', async () => {
+  it('[CL-IHM-18] refuses a stale save, even of a blank name, with the player as he now stands and his version for the next save, keeping no error of the last answer', async () => {
     const state = await opened(db, playerId);
-    await submit(state, formOf({ name: 'Ansel Q. Varga' }));
+    const previewed = await submit(state, formOf({ name: ANSEL, birthday: '10-23' }));
+    await submit(state, formOf({ name: 'Ansel Q. Varga', variants: [ANCHOR] }));
     const now = await opened(db, playerId);
 
-    const stale = await submit(state, formOf({ name: '' }));
+    const dirty = { ...nextState(previewed, state), ...LAST_REFUSAL };
+    const stale = await submit(dirty, formOf({ name: '' }));
     const again = await submit(nextState(stale, state), formOf({ name: 'Ansel R. Varga' }));
 
     expect(stale).toStrictEqual({
       state: {
         ...now,
+        preview: { birthday: ON_THE_23RD, counts: NO_CHANGE },
         current: {
           displayName: 'Ansel Q. Varga',
-          variants: [{ kind: 'spelling', text: ANSEL, isAmbiguous: false }],
+          variants: [ANCHOR, { kind: 'spelling', text: ANSEL, isAmbiguous: false }],
           birthday: ON_THE_26TH,
           teamId: null,
         },
@@ -473,29 +474,30 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(playerOf(db, playerId)).resolves.toMatchObject({ displayName: 'Ansel R. Varga' });
   });
 
-  it('[CL-IHM-18] [CL-JOU-16] [CL-JOU-20] judges the next saves against the birthday and team changed elsewhere, keeping the current version shown', async () => {
+  it('[CL-IHM-18] [CL-JOU-16] [CL-JOU-20] judges the next saves against the birthday and team changed elsewhere, previewing again a birthday previewed before, keeping the current version shown', async () => {
     const team = await firstTeam(db);
     const state = await opened(db, playerId);
+    const keptInput = formOf({ name: ANSEL, birthday: '10-24', team: '' });
+    const first = await submit(state, keptInput);
     await db.transaction(async (tx) => {
       const change = { displayName: ANSEL, variants: [], birthday: ON_THE_23RD };
       await updateIdentity(tx, playerId, { ...change, expectedVersion: state.shown.version });
       await enterTeamChange(tx, playerId, team.id);
     });
     const now = await opened(db, playerId);
-    const keptInput = formOf({ name: ANSEL, birthday: '10-26', team: '' });
 
-    const stale = await submit(state, keptInput);
+    const stale = await submit(nextState(first, state), keptInput);
     const preview = await submit(nextState(stale, state), keptInput);
     const saved = await submit(nextState(preview, state), keptInput);
 
     const current = { displayName: ANSEL, variants: [], birthday: ON_THE_23RD, teamId: team.id };
     expect([stale, preview]).toStrictEqual([
       { state: { ...now, current } },
-      { state: { ...now, current, preview: { birthday: ON_THE_26TH, counts: NO_CHANGE } } },
+      { state: { ...now, current, preview: { birthday: ON_THE_24TH, counts: NO_CHANGE } } },
     ]);
     expect(saved).toStrictEqual({ redirectedTo: `/players/${playerId}` });
     await expect(everything(db, playerId)).resolves.toMatchObject({
-      player: { birthday: ON_THE_26TH, teamId: null },
+      player: { birthday: ON_THE_24TH, teamId: null },
       teamChanges: [
         { newTeamId: team.id, origin: 'entered' },
         { newTeamId: null, origin: 'entered' },
@@ -503,33 +505,39 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[CL-IHM-19] says that a player who is not followed no longer exists, at the preview and at the save', async () => {
-    const state = { playerId: UNKNOWN_PLAYER, shown: { version: 0, birthday: null, teamId: null } };
+  it('[CL-IHM-19] says that a player who is not followed no longer exists, at the preview and at the save, keeping no error of the last answer', async () => {
+    const clean = { playerId: UNKNOWN_PLAYER, shown: { version: 0, birthday: null, teamId: null } };
+    const state = { ...clean, ...LAST_REFUSAL };
 
     const preview = await submit(state, formOf({ name: ANSEL, birthday: '10-23' }));
     const save = await submit(state, formOf({ name: ANSEL, birthday: '' }));
 
     expect([preview, save]).toStrictEqual([
-      { state: { ...state, message: GONE } },
-      { state: { ...state, message: GONE } },
+      { state: { ...clean, message: GONE } },
+      { state: { ...clean, message: GONE } },
     ]);
   });
 
-  it('[JOU-09] [CA-JOU-06] saves a variant shared with another followed player and stays, naming him', async () => {
+  it('[JOU-09] [CA-JOU-06] saves a variant shared with a nickname of another followed player and stays, naming him, with no error of the last answer', async () => {
     const other = await insertPlayer(db, { source: 'p02' });
+    const change = { displayName: DARIO, variants: [ANCHOR], birthday: null };
+    await db.transaction(async (tx) =>
+      updateIdentity(tx, other.id, { ...change, expectedVersion: other.rowVersion }),
+    );
     const state = await opened(db, playerId);
-    const variants = [{ kind: 'spelling', text: DARIO }];
+    const variants = [{ kind: 'spelling', text: 'the anchor' }];
 
-    const answer = await submit(state, formOf({ name: ANSEL, variants }));
+    const answer = await submit({ ...state, ...LAST_REFUSAL }, formOf({ name: ANSEL, variants }));
 
+    const page = `/players/${other.id}`;
     expect(answer).toStrictEqual({
       state: {
         ...state,
-        saved: { sharedNames: [{ text: DARIO, displayName: DARIO, page: `/players/${other.id}` }] },
+        saved: { sharedNames: [{ text: 'the anchor', displayName: DARIO, page }] },
       },
     });
     await expect(playerOf(db, playerId)).resolves.toMatchObject({
-      variants: [['spelling', DARIO, false]],
+      variants: [['spelling', 'the anchor', false]],
     });
   });
 
@@ -545,22 +553,19 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(getDb).not.toHaveBeenCalled();
   });
 
-  it('saves nothing of a state or a form that no screen sends, nor without a database', async () => {
+  it('saves nothing of a state or a form that no screen sends, nor without a database, keeping no error of the last answer', async () => {
     const state = await opened(db, playerId);
     const malformedState = { ...state, playerId: 'not-a-player' };
     const unknownKind = formOf({ name: 'Renamed', variants: [{ kind: 'alias', text: 'Varga' }] });
     const unknownTeam = formOf({ name: 'Renamed', team: '007' });
-    vi.mocked(getDb).mockResolvedValueOnce({
-      ok: false,
-      error: { kind: 'database-not-configured' },
-    });
+    vi.mocked(getDb).mockResolvedValueOnce(err({ kind: 'database-not-configured' } as const));
     const withoutDatabase = await submit(state, formOf({ name: 'Renamed' }));
     nextTransaction.finds = false;
     const transactionRefused = await submit(state, formOf({ name: 'Renamed' }));
 
     const answers = [
       await submit(malformedState, formOf({ name: 'Renamed' })),
-      await submit(state, unknownKind),
+      await submit({ ...state, ...LAST_REFUSAL }, unknownKind),
       await submit(state, unknownTeam),
       withoutDatabase,
       transactionRefused,
