@@ -7,6 +7,10 @@ import { logInAsOwner } from './account-state';
 
 import type { Locator, Page } from '@playwright/test';
 
+// The change, the way to it from a profile to the journal and the restore, on pages that the
+// accessibility watch checks, the long parameters screen among them: three times Playwright's
+// thirty seconds.
+const CHANGE_JOURNEY_MS = 90_000;
 // The scenario of the statistics and sensitivity world that writes a profiled player with
 // cases of every status: Ansel Varga, whose media storms make a profile.
 const EVERY_STATUS = 'player-with-cases-of-every-status';
@@ -79,6 +83,7 @@ test.describe('the change of a calculation parameter', () => {
   test('[CA-IHM-17] [CA-TRV-11] [IHM-37] [TRV-41] changes the "possible" threshold once its recalculation is confirmed, and finds the change in the journal from a profile', async ({
     page,
   }) => {
+    test.setTimeout(CHANGE_JOURNEY_MS);
     const seeded = await page.request.post('/api/test/seed', {
       data: { scenarios: [EVERY_STATUS] },
     });
