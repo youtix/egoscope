@@ -5,7 +5,17 @@
 // that the browser's graph is clean, since Vitest resolves with Node's conditions and the
 // suite checks these four markers only: `next build` of a client component that imports the
 // barrel is the final proof, and scripts/eslint-screen-parts.ts the early warning.
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { toEpochMs } from '@/lib/time';
+
+import type { Route } from 'next';
+
+const CHANGED_AT = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
+/** Another address than the application's own, which only the prop can have given. */
+const elsewhere = (entryId: number): Route => `/elsewhere/${String(entryId)}` as Route;
 
 /** The factory of a mock that refuses to load `marker`. */
 const refuse = (marker: string) => (): never => {
@@ -32,6 +42,20 @@ describe('the barrel of screen-parts, loaded with every server module refused', 
 
     expect(barrel).toHaveProperty('AlertLine');
     expect(barrel).toHaveProperty('ParameterChange');
+  });
+
+  it('gives a parameter change that links to the address it is given', async () => {
+    const { ParameterChange } = await import('.');
+
+    const html = renderToStaticMarkup(
+      createElement(ParameterChange, {
+        change: { changedAt: CHANGED_AT, journalEntryId: 12 },
+        zone: 'Europe/Paris',
+        journalPath: elsewhere,
+      }),
+    );
+
+    expect(html).toContain('href="/elsewhere/12"');
   });
 
   it.each([
