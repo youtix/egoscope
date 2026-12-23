@@ -35,8 +35,8 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 const actionOf = vi.hoisted(
   () =>
     (decision: string) =>
-    async (target: DecisionTarget, formData: FormData): Promise<DecisionState> => {
-      harness.sent.push([decision, target, Object.fromEntries(formData)]);
+    async (target: DecisionTarget, formData?: FormData): Promise<DecisionState> => {
+      harness.sent.push([decision, target, Object.fromEntries(formData ?? new FormData())]);
       await Promise.resolve();
       return { status: 'idle' };
     },
