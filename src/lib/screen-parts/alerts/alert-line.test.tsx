@@ -7,7 +7,13 @@ import { toEpochMs } from '@/lib/time';
 
 import { AlertLine } from './alert-line';
 
-import type { AlertSheetLine, ExpectedGameEntry, SheetSnapshot } from '@/lib/alerts';
+import type {
+  AlertSheetLine,
+  ExpectedGameEntry,
+  OutcomeSummary,
+  SheetSnapshot,
+} from '@/lib/alerts';
+import type { ComponentProps } from 'react';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -76,6 +82,7 @@ function sheetLine(overrides: Partial<AlertSheetLine> = {}): AlertSheetLine {
       { id: 'trade-request', name: 'Trade request' },
     ],
     issuedProfile: ISSUED,
+    isProfilePending: false,
     expectedGame: CURRENT_GAME,
     status: 'open',
     cancellationReason: null,
@@ -85,12 +92,49 @@ function sheetLine(overrides: Partial<AlertSheetLine> = {}): AlertSheetLine {
   };
 }
 
+/** A measured outcome of a closed sheet, its gap final and its category refuted. */
+function outcome(eventId: number, overrides: Partial<OutcomeSummary> = {}): OutcomeSummary {
+  return {
+    eventId,
+    caseId: eventId + 100,
+    gap: -0.8,
+    gapStatus: 'final',
+    category: 'refuted',
+    ...overrides,
+  };
+}
+
+/** The full line of a sheet, as the history shows it, its terms plain unless `plain` opens them. */
+function renderFull(
+  overrides: Partial<AlertSheetLine>,
+  plain: Partial<ComponentProps<typeof AlertLine>['plain']> = {},
+) {
+  const allPlain = { ...PLAIN, followedPlayer: true, normalizedGap: true, caseCategory: true };
+  return render(
+    <AlertLine
+      line={sheetLine(overrides)}
+      zone={ZONE}
+      sheetPath={paths.alertSheet}
+      plain={{ ...allPlain, ...plain }}
+      isFull
+    />,
+  );
+}
+
+/** The labels of the terms that open their definition, in their order. */
+const openTerms = () => screen.queryAllByRole('button').map((button) => button.textContent);
+
 /** The facts of the line in their order: each label and the text of its value. */
 function factsOf(view: HTMLElement): readonly (readonly [string | null, string | null])[] {
   const values = within(view).getAllByRole('definition');
   return within(view)
     .getAllByRole('term')
     .map((term, index) => [term.textContent, values[index]?.textContent ?? null] as const);
+}
+
+/** The text of each list of facts, an empty one included, which no role finds. */
+function listTexts(container: HTMLElement): readonly (string | null)[] {
+  return Array.from(container.querySelectorAll('dl'), (list) => list.textContent);
 }
 
 /** Another address than the sheet's own, which only the prop can have given. */
@@ -190,7 +234,7 @@ describe('AlertLine', () => {
   it('[ALE-05] says that the profile is being computed while the sheet has no values at issue', () => {
     render(
       <AlertLine
-        line={sheetLine({ issuedProfile: null })}
+        line={sheetLine({ issuedProfile: null, isProfilePending: true })}
         zone={ZONE}
         sheetPath={paths.alertSheet}
         plain={PLAIN}
@@ -284,6 +328,128 @@ describe('AlertLine', () => {
     ).toThrow('The expected-game entry 3 holds neither a game nor a reason.');
   });
 
+  it('[CL-ALE-27] [IHM-33] says of a sheet without a profile whether it is being computed or its type has no measured case yet, and shows a profile that exists whatever the state', () => {
+    const shown = [
+      { issuedProfile: null, isProfilePending: true },
+      { issuedProfile: null, isProfilePending: false },
+      { issuedProfile: ISSUED, isProfilePending: false },
+      { issuedProfile: ISSUED, isProfilePending: true },
+    ].map((state) => {
+      const { container, unmount } = render(
+        <AlertLine
+          line={sheetLine({ ...state, expectedGame: null })}
+          zone={ZONE}
+          sheetPath={paths.alertSheet}
+          plain={PLAIN}
+        />,
+      );
+      const text = container.textContent;
+      unmount();
+      return text;
+    });
+
+    const head = 'Sheet no. 12OpenTypeMedia storm, Trade request';
+    expect(shown).toStrictEqual([
+      `${head}Profile being computed`,
+      `${head}No measured case for this type yet`,
+      `${head}${VERDICT_TEXT}`,
+      `${head}${VERDICT_TEXT}`,
+    ]);
+  });
+
+  it('[IHM-33] writes the player of a full line before its types', () => {
+    const { container } = renderFull({});
+
+    expect(factsOf(container)).toStrictEqual([
+      ['Player', 'Rowan Quill'],
+      ['Type', 'Media storm, Trade request'],
+      ['Expected game', GAME_IN_FULL],
+    ]);
+  });
+
+  it('[IHM-33] [ALE-22] [CL-ALE-13] says on a full line why its sheet was canceled', () => {
+    const reasons = (
+      ['all_events_dismissed', 'attachment_corrected', 'event_no_longer_applies'] as const
+    ).map((cancellationReason) => {
+      const { container, unmount } = renderFull({ status: 'canceled', cancellationReason });
+      const facts = factsOf(container);
+      unmount();
+      return facts.at(-1);
+    });
+
+    expect(reasons).toStrictEqual([
+      ['Reason', 'All events dismissed'],
+      ['Reason', 'Attachment corrected'],
+      ['Reason', 'Event no longer applies'],
+    ]);
+  });
+
+  it('[IHM-33] [CA-ALE-16] [SUI-22] [CL-ALE-12] writes on a full line the gap and the category of each outcome, provisional while they are, and nothing for a case that has neither', () => {
+    const { container } = renderFull({
+      status: 'closed',
+      expectedGame: null,
+      outcomes: [
+        outcome(1, { gap: null, gapStatus: null, category: null }),
+        outcome(2),
+        outcome(3, { gap: 0.42, gapStatus: 'provisional', category: 'confirmed' }),
+        outcome(4, { gap: 0.1, category: null }),
+        outcome(5, { gap: null, gapStatus: null, category: 'no_forecast' }),
+      ],
+    });
+
+    // One list for the facts of the sheet, then one per outcome that has something to show.
+    expect(listTexts(container).slice(1)).toStrictEqual([
+      'Gap−0.80CategoryRefuted',
+      'Gap+0.42ProvisionalCategoryConfirmedProvisional',
+      'Gap+0.10',
+      'CategoryNo forecast',
+    ]);
+  });
+
+  it('[IHM-22] leaves the player, the cancellation reason and the outcomes out of a line that is not full', () => {
+    const { container } = render(
+      <AlertLine
+        line={sheetLine({
+          status: 'canceled',
+          cancellationReason: 'all_events_dismissed',
+          outcomes: [outcome(1)],
+        })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
+    );
+
+    expect(factsOf(container)).toStrictEqual([
+      ['Type', 'Media storm, Trade request'],
+      ['Expected game', GAME_IN_FULL],
+    ]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] opens on a full line the definition of the player, and of the gap and the category at their first outcome', () => {
+    const outcomes = [
+      outcome(1, { gap: null, gapStatus: null }),
+      outcome(2),
+      outcome(3, { category: 'confirmed' }),
+    ];
+    const opened = (['followedPlayer', 'normalizedGap', 'caseCategory'] as const).map((term) => {
+      const { unmount } = renderFull({ status: 'closed', outcomes }, { [term]: false });
+      const terms = openTerms();
+      unmount();
+      return terms;
+    });
+    expect(opened).toStrictEqual([['Player'], ['Gap'], ['Category']]);
+
+    const { container } = renderFull(
+      { status: 'closed', expectedGame: null, outcomes },
+      { normalizedGap: false, caseCategory: false },
+    );
+    const labels = within(container).getAllByRole('term').slice(2);
+    expect(
+      labels.map((term) => within(term).queryByRole('button')?.textContent ?? null),
+    ).toStrictEqual(['Category', 'Gap', null, null, null]);
+  });
+
   it('[IHM-61] passes the WCAG 2.2 AA rules in each state', async () => {
     const { container } = render(
       <ul>
@@ -297,10 +463,28 @@ describe('AlertLine', () => {
         </li>
         <li>
           <AlertLine
-            line={sheetLine({ number: 13, issuedProfile: null, expectedGame: UNKNOWN_GAME })}
+            line={sheetLine({
+              number: 13,
+              issuedProfile: null,
+              isProfilePending: true,
+              expectedGame: UNKNOWN_GAME,
+            })}
             zone={ZONE}
             sheetPath={paths.alertSheet}
             plain={PLAIN}
+          />
+        </li>
+        <li>
+          <AlertLine
+            line={sheetLine({
+              number: 14,
+              status: 'closed',
+              outcomes: [outcome(1), outcome(2, { gapStatus: 'provisional' })],
+            })}
+            zone={ZONE}
+            sheetPath={paths.alertSheet}
+            plain={PLAIN}
+            isFull
           />
         </li>
       </ul>,

@@ -52,5 +52,23 @@ export const alertsSentences = {
   outcome: 'Outcome',
   openCase: 'Open the case',
 
+  // The alert history screen (IHM-33, IHM-49, IHM-56, ALE-22, ALE-28): the filter of the
+  // late sheets and the button that applies the filters; the count of the sheets shown over
+  // the total, and the total alone while no filter applies; why a canceled sheet is; what
+  // each section says when it holds no sheet, and the list that the filters empty
+  lateSheetsOnly: 'Late sheets only',
+  showSheets: 'Show the alert sheets',
+  sheetsShown: '{k} {k|alert sheet|alert sheets} of {total}',
+  sheetTotal: '{total} {total|alert sheet|alert sheets} in all',
+  cancellationReason: 'Reason',
+  noOpenSheet:
+    'No open sheet in this list: a sheet is open while one of its events awaits its game.',
+  noClosedSheet:
+    'No closed sheet in this list: a sheet closes once the cases of its events are measured, excluded or not measurable.',
+  noCanceledSheet:
+    'No canceled sheet in this list: a sheet is canceled when none of its events still counts for this player.',
+  noSheetToShow: 'No alert sheet to show',
+  noSheetMatches: 'No alert sheet matches these filters: clear them to see every sheet.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

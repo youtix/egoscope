@@ -239,6 +239,7 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           computedAt: AT,
           detail: {},
         },
+        isProfilePending: false,
         expectedGame: {
           id: live.id,
           state: 'current',
@@ -343,6 +344,7 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       state: 'unknown',
       gameId: null,
       scheduledStartAt: null,
+      isStartTimeTbd: false,
       unknownReason: 'schedule_not_published',
     });
   });
@@ -415,6 +417,8 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       probable: await kept({ verdict: 'probable' }),
       possible: await kept({ verdict: 'possible' }),
       period: await kept({ period: { from: instantAt(2), to: instantAt(6) } }),
+      openEnd: await kept({ period: { from: instantAt(2), to: null } }),
+      openStart: await kept({ period: { from: null, to: instantAt(2) } }),
       late: await kept({ lateOnly: true }),
       notOnlyLate: await kept({ lateOnly: false }),
       together: await kept({ playerId: p02, lateOnly: true, verdict: 'possible' }),
@@ -425,6 +429,8 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       probable: [ofP01],
       possible: [ofP02, withTrade],
       period: [ofP02, withTrade],
+      openEnd: [ofP02, withTrade, pending],
+      openStart: [ofP01],
       late: [ofP02],
       notOnlyLate: [ofP01, ofP02, withTrade, pending],
       together: [ofP02],
@@ -435,6 +441,32 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expectedGame: null,
       eventTypes: [{ id: 'media-storm' }],
     });
+  });
+
+  it('[CL-ALE-27] says that a profile is being computed only while the initial section waits for it, never for a section frozen without a profile', async () => {
+    const pendingSection = { profileState: 'pending', frozenAt: null } as const;
+    const { id: pending } = await insertAlertSheet(db, { playerId: p01 });
+    await insertSheetSection(db, { alertSheetId: pending, overrides: pendingSection });
+    const { id: withoutProfile } = await insertAlertSheet(db, { playerId: p01 });
+    await insertSheetSection(db, { alertSheetId: withoutProfile });
+    // Its later section waits for its own profile, which the line does not show.
+    await insertSheetSection(db, {
+      alertSheetId: withoutProfile,
+      overrides: { kind: 'later_event', eventTypeId: TRADE_REQUEST, ...pendingSection },
+    });
+    const withProfile = await sheet({ playerId: p01 });
+
+    const { open } = await list(db);
+
+    expect(
+      open
+        .toSorted((a, b) => a.number - b.number)
+        .map((line) => [line.number, line.isProfilePending, line.issuedProfile?.validCount]),
+    ).toStrictEqual([
+      [pending, true, undefined],
+      [withoutProfile, false, undefined],
+      [withProfile, false, 7],
+    ]);
   });
 
   it('sends as many statements for thirty open and thirty closed sheets as for three of each, in the history and the open sheets', async () => {
