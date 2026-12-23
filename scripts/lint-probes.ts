@@ -17,8 +17,9 @@
  *   and the rules of the `egoscope` plugin that have no file of their own;
  * - scripts/vitest-names.test.ts, vitest-holders.test.ts, eslint-time-rules.test.ts,
  *   eslint-format-rule.test.ts, eslint-module-order.test.ts,
- *   eslint-hermetic-routes.test.ts, eslint-raw-elements.test.ts and
- *   eslint-database-hooks.test.ts: the plugin's rules of the files that they test.
+ *   eslint-hermetic-routes.test.ts, eslint-raw-elements.test.ts,
+ *   eslint-database-hooks.test.ts and eslint-drizzle-classes.test.ts: the plugin's rules of
+ *   the files that they test.
  * typescript-estree's automatic single-run mode is off: under CI=true it would
  * reuse an isolated program across the many lints of one probe path.
  * The TypeScript program of the probe project holds the probe files, the caller's own files

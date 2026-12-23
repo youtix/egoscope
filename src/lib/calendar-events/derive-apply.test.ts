@@ -4,11 +4,13 @@ import { asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  calendarDerivationRequests,
   cases,
   createTestDatabase,
   events,
   eventSources,
   eventTypes,
+  followedPlayers,
   games,
   journalEntries,
   parameterOverrides,
@@ -29,6 +31,7 @@ import {
 } from '@/lib/testing';
 import { addDays, fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
+import { processDerivations } from './derive';
 import { unblocked, writePlayer } from './derive-apply';
 
 import type { Creation, Drop } from './derive-plan';
@@ -43,6 +46,8 @@ const FORMER_TEAM = 'former-team';
 const SECOND_VERSION = 2;
 // A description cap that his birthday text fits under and his former-team text does not.
 const SHORTEST_CAP = 80;
+// The deadline of a run of the derivation, after its pinned instant.
+const RUN_DEADLINE = toEpochMs(NOW + 60_000);
 
 /** Reactions that do nothing. */
 const none = () => vi.fn<DerivationReactions<string>>().mockResolvedValue(ok(undefined));
@@ -329,6 +334,34 @@ describe('the writes of a calendar derivation', { timeout: DATABASE_TEST_TIMEOUT
     ).resolves.toStrictEqual(err('reaction_failed'));
     await expect(derived()).resolves.toHaveLength(1);
     await expect(journal()).resolves.toStrictEqual([]);
+  });
+
+  // inTransaction, in derive.ts.
+  it('[CL-TAX-19] throws the driver’s error, not the reactions’ failure, when the rollback of a failed player ends in another error', async () => {
+    await db
+      .update(followedPlayers)
+      .set({ birthdayMonth: 1, birthdayDay: 1 })
+      .where(eq(followedPlayers.id, world.player.id));
+    await db.insert(calendarDerivationRequests).values({
+      kind: 'full',
+      cause: 'birthday_changed',
+      playerId: world.player.id,
+      followsOwnerChange: false,
+      requestedAt: new Date(NOW),
+    });
+    const reactions = vi.fn<DerivationReactions<string>>().mockImplementation(async (tx) => {
+      vi.spyOn(tx, 'rollback').mockImplementation(() => {
+        throw new Error('Connection lost');
+      });
+      await Promise.resolve();
+      return err('reaction_failed');
+    });
+    const ctx = { db, deadline: RUN_DEADLINE, taskRunId };
+
+    await expect(processDerivations(ctx, reactions)).rejects.toThrow('Connection lost');
+
+    expect(reactions).toHaveBeenCalledOnce();
+    await expect(derived()).resolves.toMatchObject([{ id: world.event.id }]);
   });
 
   it('[CL-TAX-22] gives the kept events the version in force', async () => {

@@ -8,6 +8,8 @@
  * - `no-skipped-tests`: tests switched off while the suite runs.
  * - `database-hook-timeout`, in eslint-database-hooks.ts: a `beforeEach` or `beforeAll`
  *   that builds a test database without a timeout of its own.
+ * - `no-drizzle-instanceof`, in eslint-drizzle-classes.ts: `instanceof` with a class of
+ *   drizzle-orm, which answers no for an object of another copy of the package.
  * - `no-local-time`, `no-ambient-time` and `no-default-locale`, in
  *   eslint-time-rules.ts: local time in the pure core, the clock, the machine's
  *   time zone, date parsing and default locales, whose results depend on the
@@ -30,6 +32,7 @@ import { AST_NODE_TYPES, AST_TOKEN_TYPES, ASTUtils, ESLintUtils } from '@typescr
 import ts from 'typescript';
 
 import { databaseHookTimeout } from './eslint-database-hooks';
+import { noDrizzleInstanceof } from './eslint-drizzle-classes';
 import { noAdHocFormat } from './eslint-format-rule';
 import { hermeticTestRoutes } from './eslint-hermetic-routes';
 import { layerImports, lotBoundary, moduleOrder } from './eslint-module-order';
@@ -401,6 +404,7 @@ const rules = {
   'no-ambient-time': noAmbientTime,
   'no-coverage-hints': noCoverageHints,
   'no-default-locale': noDefaultLocale,
+  'no-drizzle-instanceof': noDrizzleInstanceof,
   'no-local-time': noLocalTime,
   'no-raw-elements': noRawElements,
   'no-skipped-tests': noSkippedTests,
