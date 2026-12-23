@@ -188,7 +188,7 @@ describe('what the owner reads before a withdrawal', () => {
     expect(screen.getByRole('button', { name: 'Case' })).toBeVisible();
   });
 
-  it('[CA-DSN-11] [DSN-28] [CL-DSN-07] [CL-DSN-19] shows the Lot 1 limits in their order, the horizon in days and its end', () => {
+  it('[DSN-28] [CL-DSN-07] [CL-DSN-19] shows the Lot 1 limits in their order, the horizon in days and its end', () => {
     shown(HISTORICAL);
 
     expect(
