@@ -31,6 +31,8 @@ export type {
 export { handleInbound, processUpdate } from './inbound';
 export type { InboundOutcome } from './inbound';
 // polling.ts: pollUpdates, checkLinkNow
+export { checkLinkNow, pollingProbeState, pollUpdates, probeUpdates } from './polling';
+export type { PollingProbeOutcome, PollReport } from './polling';
 // compose.ts: the composition of each message kind (no operation of its own exposed)
 // restraint.ts: the restraint rules of the sending (no operation of its own exposed)
 // dispatch.ts: dispatch

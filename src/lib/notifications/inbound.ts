@@ -34,7 +34,7 @@ type ChatUpdate = Exclude<InboundUpdate, Readonly<{ kind: 'start' }>>;
 // The only row of telegram_links (TEL-01).
 const LINK_ID = 1;
 // How long Telegram keeps an update, and so redelivers it: 24 hours (Bot API, `getUpdates`).
-const REDELIVERY_WINDOW_MS = 86_400_000;
+export const REDELIVERY_WINDOW_MS = 86_400_000;
 // The time left to the bot's calls of a webhook delivery, after its answer: four of the
 // five minutes that the function runs at most.
 const WEBHOOK_CALL_BUDGET_MS = 240_000;
