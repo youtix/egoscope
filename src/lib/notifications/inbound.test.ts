@@ -326,7 +326,7 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['four minutes', 0, WEBHOOK_CALL_BUDGET_MS],
       ['four minutes and a moment', 0, WEBHOOK_CALL_BUDGET_MS + 1],
     ])(
-      '[TEL-29] calls the bot until four minutes after the update arrived, its call aborted then: an update received %s ago gets %i confirmation',
+      '[TEL-29] calls the bot until four minutes after the update arrived: an update received %s ago gets %i confirmation',
       async (_, confirmations, age) => {
         const code = await issueCode();
         const send = vi.spyOn(fake, 'sendMessage');
@@ -335,9 +335,9 @@ describe('the Telegram updates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
         expect(await link()).toMatchObject([{ status: 'linked', chatId: OWNER.id }]);
         expect(fake.inbox(OWNER.id)).toHaveLength(confirmations);
-        await vi.waitFor(() => {
-          expect(send.mock.calls[0]?.[0].signal.aborted).toBe(true);
-        });
+        await new Promise((resolve) => setTimeout(resolve)); // past any timer set for the deadline
+        expect(send.mock.calls[0]?.[0].deadline).toBe(NOW - age + WEBHOOK_CALL_BUDGET_MS);
+        expect(send.mock.calls[0]?.[0].signal.aborted).toBe(false);
       },
     );
   });

@@ -224,14 +224,14 @@ async function stopsOnceAborted({ bot, chat }: TelegramHarness): Promise<Problem
     bot.getUpdates(ctx, { offset: null }),
   ]);
   return problem(
-    'calls whose signal aborted not answered timeout without a request',
+    'calls whose signal aborted not answered aborted without a request',
     outcomes
       .map((outcome, index) => ({
         index,
         answer: told(outcome),
         requests: outcome.call.httpRequests,
       }))
-      .filter(({ answer, requests }) => answer !== 'timeout' || requests !== 0),
+      .filter(({ answer, requests }) => answer !== 'aborted' || requests !== 0),
   );
 }
 
@@ -263,7 +263,7 @@ export const TELEGRAM_CONTRACT: readonly ContractCase[] = [
     check: parsesUpdates,
   },
   {
-    title: 'answers timeout without a request to every call once the signal has aborted',
+    title: 'answers aborted without a request to every call once the signal has aborted',
     check: stopsOnceAborted,
   },
 ];

@@ -164,6 +164,7 @@ export async function handleInbound(
     return;
   }
   const deadline = toEpochMs(at + WEBHOOK_CALL_BUDGET_MS);
-  const ctx = { deadline, signal: AbortSignal.timeout(Math.max(0, deadline - now())) };
+  // The port stops a call at the deadline by itself: no signal of the delivery's own.
+  const ctx = { deadline, signal: new AbortController().signal };
   await processUpdate(opened.db, { bot, ctx }, update);
 }

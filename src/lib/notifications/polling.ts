@@ -129,7 +129,8 @@ async function pollWith(db: Database, poller: Poller): Promise<Result<PollReport
  * webhook mode, where `getUpdates` would conflict, calls nothing. A failed or deferred call
  * stops the pass with its cause; the updates already handled stay handled. A call that fails is
  * journaled (TRV-41, CL-TRV-31): the pass belongs to the dispatch, whose work is kept and tried
- * again.
+ * again. An interrupted call (`aborted`), such as one past the deadline, stops the pass as a
+ * failed one does and writes no entry (CL-TRV-31).
  */
 export async function pollUpdates(
   db: Database,

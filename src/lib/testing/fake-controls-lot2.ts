@@ -120,6 +120,7 @@ const TELEGRAM_OPERATIONS = everyOf<FakeTelegramOperation>()([
 const BARE_TELEGRAM_ERRORS = everyOf<Exclude<TelegramErrorKind, 'rate_limited'>>()([
   'unreachable',
   'timeout',
+  'aborted',
   'blocked',
   'chat_not_found',
   'bot_deactivated',

@@ -36,7 +36,8 @@ const DEADLINE_MS = 5000;
 const SHORT_DEADLINE_MS = 20;
 const ONE_REQUEST = { httpRequests: 1, messages: 0 };
 const TIMED_OUT = { ok: false, error: { kind: 'timeout' }, call: ONE_REQUEST };
-const TIMED_OUT_AT_ONCE = { ...TIMED_OUT, call: { httpRequests: 0, messages: 0 } };
+const ABORTED = { ok: false, error: { kind: 'aborted' }, call: ONE_REQUEST };
+const ABORTED_AT_ONCE = { ...ABORTED, call: { httpRequests: 0, messages: 0 } };
 const HELLO = { chat: OWNER.id, text: 'Hello' };
 const WEBHOOK_URL = 'https://egoscope.example.test/api/telegram/webhook';
 
@@ -417,23 +418,34 @@ describe('createBotApiTelegram', () => {
     expect(JSON.stringify(outcomes) + logged()).not.toContain(TOKEN);
   });
 
-  it('[TEL-35] [TRV-64] answers timeout without a request past its deadline, and with one that its deadline or its caller stops', async () => {
+  it('[CL-TRV-31] [TRV-64] answers aborted, without a request once its signal has aborted or its deadline passed, and with one when its caller stops the request in flight', async () => {
     const replay = new Replay();
     const startedAt = now();
     onTestFinished(installFakeClock(fixedClock(startedAt)));
+    const gone = { ...open(), signal: AbortSignal.abort() };
     const caller = new AbortController();
     const stopped = create(stalled).getMe({ ...open(FORTY_EIGHT_HOURS_MS), signal: caller.signal });
     caller.abort();
     const outcomes = [
+      await create(replay.fetch).getMe(gone),
       await create(replay.fetch).getMe(open(-1)),
       await create(replay.fetch).getMe(open(0)),
-      await create(stalled).getMe(open(SHORT_DEADLINE_MS)),
       await stopped,
     ];
 
-    expect(outcomes).toStrictEqual([TIMED_OUT_AT_ONCE, TIMED_OUT_AT_ONCE, TIMED_OUT, TIMED_OUT]);
+    expect(outcomes).toStrictEqual([ABORTED_AT_ONCE, ABORTED_AT_ONCE, ABORTED_AT_ONCE, ABORTED]);
     expect(replay.seen).toStrictEqual([]);
     expect(JSON.stringify(outcomes) + logged()).not.toContain(TOKEN);
+  });
+
+  it('[TEL-35] [TRV-64] answers timeout, with one request, when its deadline stops the request in flight', async () => {
+    const ctx = open(SHORT_DEADLINE_MS);
+
+    const outcome = await create(stalled).getMe(ctx);
+
+    expect(outcome).toStrictEqual(TIMED_OUT);
+    expect(ctx.signal.aborted).toBe(false);
+    expect(JSON.stringify(outcome) + logged()).not.toContain(TOKEN);
   });
 
   it('[TEL-35] answers timeout, and throws nothing, when its deadline passes as the call starts', async () => {
