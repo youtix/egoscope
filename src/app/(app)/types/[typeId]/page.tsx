@@ -4,14 +4,15 @@ import { guardScreen, paths } from '@/lib/navigation';
 import { PageHeader, Skeleton } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { SheetBlock, sheetZoneStatement } from './sheet-block';
 import { TrendBlock } from './trend-block';
 import { VersionsBlock } from './versions-block';
 
 import type { ReactNode } from 'react';
 
 /**
- * The placeholder of a screen of module map section 3.3, until its task replaces it:
- * /types/[typeId].
+ * The sheet of a type, /types/[typeId] (module map section 3.3, IHM-31): the statement of
+ * the zone its times are written in (CL-IHM-04), then its blocks.
  */
 export default async function TypeSheetPage({
   params,
@@ -22,10 +23,11 @@ export default async function TypeSheetPage({
     <div className="flex flex-col gap-6">
       <PageHeader
         title={sentence('interface.typeSheet')}
-        // --- Slot: the statement of the zone in use, "Times in Paris time" (CL-IHM-04),
-        // a description that this page's area writes
+        description={await sheetZoneStatement()}
       />
-      {/* --- Slot: sheet-block.tsx, which the players-taxonomy area adds --- */}
+      <Suspense fallback={<Skeleton label={sentence('interface.loadingScreen')} />}>
+        <SheetBlock typeId={typeId} />
+      </Suspense>
 
       <Suspense fallback={<Skeleton label={sentence('interface.loadingScreen')} />}>
         <VersionsBlock typeId={typeId} />

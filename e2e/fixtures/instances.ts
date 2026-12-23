@@ -44,6 +44,8 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
   typeId: z.string(),
   description: z.string(),
 });
+// An illustration source of a proposal, as `own-type-to-reject` answers it.
+const SOURCE = z.strictObject({ url: z.string(), outlet: z.string(), title: z.string() });
 
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
@@ -160,6 +162,13 @@ const INSTANCE_SCHEMAS = {
     types: z.array(OWN_TYPE_TO_MERGE),
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     events: z.array(OWN_EVENT_TO_MERGE),
+  }),
+  'own-type-to-reject': z.strictObject({
+    type: z.strictObject({ id: z.string(), name: z.string() }),
+    sources: z.tuple([SOURCE, SOURCE]),
+  }),
+  'own-type-to-withdraw': z.strictObject({
+    type: z.strictObject({ id: z.string(), name: z.string() }),
   }),
 };
 

@@ -299,6 +299,8 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       OWN_PROFILED_PLAYER,
       'own-request-to-do',
       'own-request-to-edit',
+      'own-type-to-reject',
+      'own-type-to-withdraw',
       'own-types-to-merge',
     ]);
     expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);

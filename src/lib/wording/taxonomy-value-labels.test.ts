@@ -11,6 +11,8 @@ describe('the value labels of the event types', () => {
     expect(sets.map(([set]) => set)).toStrictEqual([
       'DocumentationDifficulty',
       'EventTypeLinkMark',
+      'TypeRejectionReason',
+      'TypeWithdrawalReasonKind',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -28,5 +30,28 @@ describe('the value labels of the event types', () => {
       valueLabel('EventTypeLinkMark', 'to_requalify'),
       valueLabel('EventTypeLinkMark', 'to_distribute'),
     ]).toStrictEqual(['To requalify', 'To distribute']);
+  });
+
+  it('[TAX-13] labels each reason of the closed list of a rejection, in its order', () => {
+    expect(
+      (
+        ['not_clean', 'not_datable', 'duplicate_of_existing_type', 'out_of_scope', 'other'] as const
+      ).map((value) => valueLabel('TypeRejectionReason', value)),
+    ).toStrictEqual([
+      'Not clean',
+      'Not datable',
+      'Duplicate of an existing type',
+      'Out of scope',
+      'Other',
+    ]);
+  });
+
+  it('[CL-TAX-11] writes the reason of a merge or a split with the types it names', () => {
+    expect([
+      valueLabel('TypeWithdrawalReasonKind', 'merged_into', { type: 'Media storm' }),
+      valueLabel('TypeWithdrawalReasonKind', 'split_into', {
+        types: 'Public feud, Locker-room feud',
+      }),
+    ]).toStrictEqual(['Merged into Media storm', 'Split into Public feud, Locker-room feud']);
   });
 });
