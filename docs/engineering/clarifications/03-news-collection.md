@@ -283,14 +283,14 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 ## CL-COL-28 — A source's first successful read and the runs that resume
 
-- **Affects:** COL-24, COL-45, COL-46, CA-COL-13; CL-COL-13, CL-COL-27
-- **Problem:** CL-COL-04 and CL-COL-13 measure a catch-up and a gap from a source's reference instant, and a collection run may be cut and resumed; nothing says what a source that was never read successfully gets at its first successful read after reactivations, from which start a run measures its catch-up, which sources a resumed run reads, when a moved feed is journaled, nor which earlier read the silent-source warning needs.
+- **Affects:** COL-24, COL-45, COL-46, CA-COL-13; CL-COL-04, CL-COL-13, CL-COL-27
+- **Problem:** CL-COL-04 and CL-COL-13 measure a catch-up and a gap from a source's reference instant, and a collection run may be cut and resumed; nothing says what a source that was never read successfully gets at its first successful read after reactivations, from which start a run measures its catch-up, which sources a resumed run reads, when a moved feed is journaled, nor which earlier read the "add a collection time" warning needs.
 - **Ruling:** as decided (coordinator settlement of the launch check of CD-collection-run, 22 December):
   1. A source that has never been read successfully gets no catch-up and no gap test at its first successful read, whatever its reactivations before it: there is no earlier read for a gap to follow.
   2. A run's catch-up is measured from that run's own start, `task_runs.started_at`.
   3. A run that resumes reads only the sources that the same pass (`pass_id`) has not read yet.
   4. `press_feed_moved` is journaled only when the address of the feed changes.
-  5. The silent-source warning needs a successful read of the source in the previous pass, and no `task_run_missed` between the two.
+  5. The "add a collection time" warning (COL-46, last point of CL-COL-13) needs a successful read of the source in the previous pass, and no `task_run_missed` between the two. The silent-source warning has no such condition (CL-COL-06).
   - Not in the code on `main`: CD-collection-run (issue #279) builds it.
 - **Why:** a gap is only known after a read that came before it, and a resumed run must neither read a source twice nor count a pass it did not make.
 - **Owner review:** yes — should a source never read successfully start without a catch-up or a gap test at its first successful read, even after reactivations?
