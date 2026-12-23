@@ -38,8 +38,7 @@ test.describe('the edit screen of a proposal', () => {
     await page.getByRole('textbox', { name: /^Definition/u }).fill(DEFINITION);
     await page.getByRole('button', { name: SAVE }).click();
 
-    const summary = page.getByRole('alert');
-    await expect(summary).toContainText('The proposal was not saved');
+    const summary = page.getByRole('alert').filter({ hasText: 'The proposal was not saved' });
     await expect(summary).toContainText('Enter a name for the type.');
     await expect(name).toHaveAccessibleDescription('Enter a name for the type.');
     await expect(page.getByRole('textbox', { name: /^Definition/u })).toHaveValue(DEFINITION);
