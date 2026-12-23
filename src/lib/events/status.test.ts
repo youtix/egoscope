@@ -90,6 +90,26 @@ describe('the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return db.transaction(async (tx) => setDetectedStatus(tx, eventId, statusChange));
   }
 
+  /** The version of each event of `ids`, with its counts of status changes and of marks. */
+  async function traces(ids: readonly number[]) {
+    return Promise.all(
+      ids.map(async (id) => {
+        const [row] = await db
+          .select({ rowVersion: events.rowVersion })
+          .from(events)
+          .where(eq(events.id, id));
+        return {
+          rowVersion: row?.rowVersion,
+          statusChanges: await db.$count(
+            eventStatusChanges,
+            eq(eventStatusChanges.playerEventId, id),
+          ),
+          marks: await db.$count(eventMarks, eq(eventMarks.playerEventId, id)),
+        };
+      }),
+    );
+  }
+
   it('[DSN-06] [DET-30] [CL-DET-07] [CL-DET-27] stores a detected event with exactly its DSN-06 items and the status detected', async () => {
     const outcome = await create(detected());
     const owners = await created({
@@ -379,5 +399,80 @@ describe('the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(rows).toMatchObject([
       { mark: 'possible_historical_duplicate', status: 'lifted', resolvedAt: new Date(liftedAt) },
     ]);
+  });
+
+  it('[CL-IHM-18] [CL-IHM-34] [CL-IHM-19] [DET-43] [DET-45] judges a change on the event gone, then its origin and its status, then its version, before its comment and its mark', async () => {
+    const oldFact = { kind: 'dismiss', dismissal: { reason: 'old_fact' } } as const;
+    const datingToVerify = { kind: 'set_mark', mark: 'dating_to_verify' } as const;
+    const dismissed = await created();
+    await change(dismissed.playerEventId, { ...oldFact, expectedVersion: 1 });
+    const marked = await created();
+    await change(marked.playerEventId, { ...datingToVerify, expectedVersion: 1 });
+    const fresh = await created();
+    const ids = [historical.id, dismissed.playerEventId, marked.playerEventId, fresh.playerEventId];
+    const before = await traces(ids);
+    const stale = historical.rowVersion + 1;
+
+    const judged = [
+      await change(historical.id, { ...oldFact, expectedVersion: stale }),
+      await change(historical.id, { ...datingToVerify, expectedVersion: stale }),
+      await change(dismissed.playerEventId, { ...oldFact, expectedVersion: 1 }),
+      await change(fresh.playerEventId, { kind: 'reinstate', expectedVersion: 0 }),
+      await change(0, { kind: 'reinstate', expectedVersion: 0 }),
+    ];
+    const staleContent = [
+      await change(fresh.playerEventId, {
+        kind: 'dismiss',
+        dismissal: { reason: 'other', comment: 'A satire site, "reporting" nothing.' },
+        expectedVersion: 0,
+      }),
+      await change(marked.playerEventId, { ...datingToVerify, expectedVersion: 1 }),
+    ];
+
+    expect(judged).toStrictEqual([
+      { ok: false, error: { kind: 'not_detected' } },
+      { ok: false, error: { kind: 'not_detected' } },
+      { ok: false, error: { kind: 'status_unchanged', detectedStatus: 'dismissed' } },
+      { ok: false, error: { kind: 'status_unchanged', detectedStatus: 'detected' } },
+      { ok: false, error: { kind: 'no_longer_exists' } },
+    ]);
+    expect(staleContent).toMatchObject([
+      {
+        ok: false,
+        error: { kind: 'changed_elsewhere', current: { id: fresh.playerEventId, rowVersion: 1 } },
+      },
+      {
+        ok: false,
+        error: { kind: 'changed_elsewhere', current: { id: marked.playerEventId, rowVersion: 2 } },
+      },
+    ]);
+    expect(await traces(ids)).toStrictEqual(before);
+  });
+
+  it('[CL-IHM-18] [CL-IHM-34] refuses a stale change as changed elsewhere whatever reason or mark it sends, writing nothing', async () => {
+    const event = await created();
+    const before = await traces([event.playerEventId]);
+    const changedElsewhere = {
+      ok: false,
+      error: { kind: 'changed_elsewhere', current: { id: event.playerEventId, rowVersion: 1 } },
+    };
+
+    await expect(
+      change(event.playerEventId, {
+        kind: 'dismiss',
+        // @ts-expect-error -- a reason that the column refuses, sent stale on purpose.
+        dismissal: { reason: 'not_a_reason' },
+        expectedVersion: 0,
+      }),
+    ).resolves.toMatchObject(changedElsewhere);
+    await expect(
+      change(event.playerEventId, {
+        kind: 'set_mark',
+        // @ts-expect-error -- a mark that the column refuses, sent stale on purpose.
+        mark: 'not_a_mark',
+        expectedVersion: 0,
+      }),
+    ).resolves.toMatchObject(changedElsewhere);
+    expect(await traces([event.playerEventId])).toStrictEqual(before);
   });
 });

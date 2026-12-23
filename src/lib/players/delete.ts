@@ -2,7 +2,7 @@ import 'server-only';
 
 import { and, eq } from 'drizzle-orm';
 
-import { followedPlayers } from '@/lib/db';
+import { followedPlayers, isUuid } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 
 import { get } from './queries';
@@ -38,6 +38,10 @@ export async function deleteRows(
   playerId: string,
   expectedVersion: number,
 ): Promise<Result<undefined, DeleteRowsRefusal>> {
+  // A malformed identifier names no player, and would make Postgres throw.
+  if (!isUuid(playerId)) {
+    return err(staleRefusal(null));
+  }
   // One statement decides and deletes; a refusal then reads why: gone, his status, his version.
   const deleted = await tx
     .delete(followedPlayers)

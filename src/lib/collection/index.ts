@@ -24,11 +24,9 @@ export type {
   PressSourceRow,
 } from './types';
 
-// sources.ts, with source-trial.ts, its trial read
-export { addSource, editSource, setSourceActivation, withdrawSource } from './sources';
+// sources.ts, with source-activation.ts, its activation, and source-trial.ts, its trial read
+export { addSource, editSource } from './sources';
 export type {
-  ActivationChange,
-  ActivationRefusal,
   AddRefusal,
   EditRefusal,
   InvalidFields,
@@ -37,6 +35,8 @@ export type {
   SourceField,
   SourceWithdrawn,
 } from './sources';
+export { setSourceActivation, withdrawSource } from './source-activation';
+export type { ActivationChange, ActivationRefusal } from './source-activation';
 export { previewTrial, sourceRefusalMessage, trialRead } from './source-trial';
 export type {
   AlreadyRegistered,

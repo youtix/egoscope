@@ -129,12 +129,16 @@ async function checkedSheet(
 
 /**
  * Each of `sheets` with its identifier, each one free of the types and of the identifiers
- * of the sheets before it, or the refusal of the first sheet that cannot be validated.
+ * of the sheets before it; or the refusal of fewer than two sheets, then that of the first
+ * sheet that cannot be validated.
  */
 async function checkedSheets(
   tx: Transaction,
   sheets: readonly SplitSheet[],
 ): Promise<Result<readonly CheckedSheet[], SplitRefusal>> {
+  if (sheets.length < MIN_SHEETS) {
+    return err(TOO_FEW_SHEETS);
+  }
   const checked: CheckedSheet[] = [];
   for (const [sheetIndex, splitSheet] of sheets.entries()) {
     const given = checked.map((done) => done.id);
@@ -243,10 +247,10 @@ async function applySplit(
 /**
  * Splits the validated research type `typeId` into the new types of `request.sheets`, in
  * the caller's transaction `tx`, only if its version is still `request.expectedVersion`
- * (TAX-29, CL-IHM-18). Refused with no write, in this order: fewer than two sheets; the
- * type gone, not validated, or calendar-derived (CL-TAX-20); its version moved on, with
- * the type as it now stands, so that no sheet is judged against a type the screen did not
- * show; and the first sheet that cannot be validated, by its index: its fields as a
+ * (TAX-29, CL-IHM-18). Refused with no write, in this order (CL-IHM-34): the type gone,
+ * not validated, or calendar-derived (CL-TAX-20); its version moved on, with the type as
+ * it now stands, so that no sheet is judged against a type the screen did not show; fewer
+ * than two sheets; and the first sheet that cannot be validated, by its index: its fields as a
  * proposal's, its completeness and the points of its checklist that the owner did not
  * confirm (TAX-01, TAX-12, CL-TAX-17). A split withdraws the type, `split_into`, its
  * reason built from the links, with a dated transition; creates each new type validated,
@@ -265,9 +269,6 @@ export async function split(
   typeId: string,
   request: Split,
 ): Promise<Result<SplitMade, SplitRefusal>> {
-  if (request.sheets.length < MIN_SHEETS) {
-    return err(TOO_FEW_SHEETS);
-  }
   const [before] = await tx
     .select()
     .from(eventTypes)

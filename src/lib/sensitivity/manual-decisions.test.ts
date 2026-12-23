@@ -421,10 +421,14 @@ describe('the manual decisions on a case', { timeout: DATABASE_TEST_TIMEOUT_MS }
       { ok: false, error: { kind: 'no_longer_exists' } },
       notAllowed('measured'),
     ]);
-    await caseWith(measured.id, { status: 'excluded' });
+    const excluded = await caseWith(measured.id, { status: 'excluded' });
     await expect(exclude(decision('playing_time', null, 0))).resolves.toStrictEqual(
       notAllowed('excluded'),
     );
+    await expect(reinstate(decision('lost_the_game', null, 0))).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'changed_elsewhere', current: excluded },
+    });
     await expect(written()).resolves.toStrictEqual(NOTHING_WRITTEN);
   });
 

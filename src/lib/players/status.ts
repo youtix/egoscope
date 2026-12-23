@@ -2,7 +2,7 @@ import 'server-only';
 
 import { and, eq, isNull, lt, or } from 'drizzle-orm';
 
-import { followedPlayers, playerStatusChanges, updateVersioned } from '@/lib/db';
+import { followedPlayers, isUuid, playerStatusChanges, updateVersioned } from '@/lib/db';
 import { record } from '@/lib/journal';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
@@ -14,7 +14,7 @@ import type { MaximumReached } from './add';
 import type { PlayerDetail, PlayerStatus } from './queries';
 import type { PlayerNotFound } from './teams';
 import type { PlayerStatusChangeRow } from './types';
-import type { NoLongerExists, Transaction } from '@/lib/db';
+import type { NoLongerExists, Transaction, VersionedChange } from '@/lib/db';
 import type { ChangedElsewhere, Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
 
@@ -99,34 +99,62 @@ function judged(player: PlayerDetail | null, target: Target): Result<PlayerDetai
   return player.rowVersion === target.expectedVersion ? ok(player) : err(changedElsewhere(player));
 }
 
-/** The change of `playerId` to `to` that JOU-15 allows, judged as `judged` says. */
+/**
+ * The player `playerId`, read once his row is locked until the caller's transaction ends,
+ * so that no other change of his commits between this read and the write that follows: two
+ * changes at once answer as if one had run after the other (CL-IHM-18); null when he is gone
+ * (CL-IHM-19).
+ */
+async function lockedPlayer(tx: Transaction, playerId: string): Promise<PlayerDetail | null> {
+  // A malformed identifier names no player, and would make Postgres throw.
+  if (!isUuid(playerId)) {
+    return null;
+  }
+  // `for update`, never a weaker strength: under `for share` two changes at once would both
+  // pass the judgment, then deadlock on their writes. No test on one connection can tell.
+  await tx
+    .select({ id: followedPlayers.id })
+    .from(followedPlayers)
+    .where(eq(followedPlayers.id, playerId))
+    .for('update');
+  return get(tx, playerId);
+}
+
+/** Saves `set` on the player `playerId`, locked by `lockedPlayer` and judged at `expectedVersion`. */
+async function saveLocked(
+  tx: Transaction,
+  playerId: string,
+  change: Omit<VersionedChange<typeof followedPlayers>, 'where'>,
+): Promise<void> {
+  const saved = await updateVersioned(tx, followedPlayers, {
+    where: eq(followedPlayers.id, playerId),
+    ...change,
+  });
+  if (!saved.ok) {
+    throw new Error('The followed player locked for his change could not be written.');
+  }
+}
+
+/** The change of `playerId` to `to` that JOU-15 allows, read locked and judged as `judged` says. */
 async function allowedChange(
   tx: Transaction,
   playerId: string,
   { to, expectedVersion }: Readonly<{ to: PlayerStatus; expectedVersion: number }>,
 ): Promise<Result<PlayerDetail, StatusRefusal>> {
-  return judged(await get(tx, playerId), {
+  return judged(await lockedPlayer(tx, playerId), {
     to,
     expectedVersion,
     allows: (from) => isAllowed(from, to),
   });
 }
 
-/** Writes the status `to` of `before`, its dated history row and its journal entry. */
+/** Writes the status `to` of `before`, locked and judged, its dated history row and its journal entry. */
 async function writeStatus(
   tx: Transaction,
   before: PlayerDetail,
   { to, change }: Readonly<{ to: PlayerStatus; change: StatusChange }>,
-): Promise<Result<undefined, StaleRefusal>> {
-  const saved = await updateVersioned(tx, followedPlayers, {
-    where: eq(followedPlayers.id, before.id),
-    expectedVersion: change.expectedVersion,
-    set: { status: to },
-  });
-  if (!saved.ok) {
-    // Saved elsewhere between the read and the write: the player as he now stands.
-    return err(staleRefusal(await get(tx, before.id)));
-  }
+): Promise<Result<undefined, never>> {
+  await saveLocked(tx, before.id, { expectedVersion: change.expectedVersion, set: { status: to } });
   await tx.insert(playerStatusChanges).values({
     playerId: before.id,
     changedAt: new Date(now()),
@@ -187,8 +215,7 @@ export async function withdraw(
  * and no derivation request: the next regular derivation covers the gap from his
  * `last_calendar_derivation_at` (CL-TAX-19). Refused, in this order, for a player gone
  * (CL-IHM-19), from active, or when the screen showed an older version (CL-IHM-18), all
- * three judged again once the lock is held, so that of two reactivations of his at once the
- * second meets an active player.
+ * three judged on his locked row, then again once the lock of the active list is held.
  */
 export async function reactivate(
   tx: Transaction,
@@ -201,7 +228,7 @@ export async function reactivate(
     return err(before.error);
   }
   const full = await fullListUnderLock(tx);
-  // Judged again under the lock: another reactivation of his may have filled the list meanwhile.
+  // Judged again under the lock of the list, after his row's: nothing of his changes in between.
   const locked = await allowedChange(tx, playerId, { to, expectedVersion: change.expectedVersion });
   if (!locked.ok) {
     return err(locked.error);
@@ -222,7 +249,7 @@ export async function declinePauseSuggestion(
   playerId: string,
   expectedVersion: number,
 ): Promise<Result<undefined, StatusRefusal>> {
-  const player = judged(await get(tx, playerId), {
+  const player = judged(await lockedPlayer(tx, playerId), {
     to: 'paused',
     expectedVersion,
     allows: (status) => statusGates(status).pauseSuggestion,
@@ -230,14 +257,10 @@ export async function declinePauseSuggestion(
   if (!player.ok) {
     return err(player.error);
   }
-  const saved = await updateVersioned(tx, followedPlayers, {
-    where: eq(followedPlayers.id, playerId),
+  await saveLocked(tx, playerId, {
     expectedVersion,
     set: { pauseSuggestionDeclinedAt: new Date(now()) },
   });
-  if (!saved.ok) {
-    return err(staleRefusal(await get(tx, playerId)));
-  }
   await record(tx, { messageKey: 'pause_suggestion_declined', playerId });
   return ok(undefined);
 }

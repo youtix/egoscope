@@ -158,11 +158,12 @@ describe('the deletion of a withdrawn player’s rows', { timeout: DATABASE_TEST
     expect(await isFollowed(player.id)).toBe(true);
   });
 
-  it('[CL-IHM-18] [CL-IHM-19] refuses a deletion sent with a stale version, with the player as he now stands, and one for a player gone', async () => {
+  it('[CL-IHM-18] [CL-IHM-19] [JOU-24] refuses a deletion sent with a stale version, with the player as he now stands, and one for a player gone or a malformed identifier', async () => {
     await follow(ARDEN, 'withdrawn', 4);
 
     const stale = await deleteOf(ARDEN, 3);
     const gone = await deleteOf(NOBODY, 1);
+    const malformed = await deleteOf('not-a-player', 1);
 
     expect(stale).toMatchObject({
       ok: false,
@@ -171,7 +172,10 @@ describe('the deletion of a withdrawn player’s rows', { timeout: DATABASE_TEST
         current: { id: ARDEN, status: 'withdrawn', rowVersion: 4 },
       },
     });
-    expect(gone).toStrictEqual({ ok: false, error: { kind: 'no_longer_exists' } });
+    expect([gone, malformed]).toStrictEqual([
+      { ok: false, error: { kind: 'no_longer_exists' } },
+      { ok: false, error: { kind: 'no_longer_exists' } },
+    ]);
     expect(await isFollowed(ARDEN)).toBe(true);
   });
 

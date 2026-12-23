@@ -1,32 +1,20 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import {
-  articles,
-  createTestDatabase,
-  journalEntries,
-  pressSourceDeactivations,
-  pressSources,
-} from '@/lib/db';
-import {
-  DATABASE_TEST_TIMEOUT_MS,
-  insertArticle,
-  insertDeactivation,
-  insertPressSource,
-} from '@/lib/testing';
+import { articles, createTestDatabase, journalEntries, pressSources } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS, insertArticle } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { addSource, editSource, setSourceActivation, withdrawSource } from './sources';
+import { setSourceActivation, withdrawSource } from './source-activation';
+import { addSource, editSource } from './sources';
 
 import type { Trial } from './source-trial';
 import type { NewSource, SourceEdit } from './sources';
 import type { PressSourceRow } from './types';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
-import type { FixedClock } from '@/lib/time';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
-const HOUR_MS = 3_600_000;
 const COURTSIDE = 'https://courtside.example.test/rss.xml';
 const COURTSIDE_KEY = COURTSIDE;
 const BASELINE = 'https://baseline.example.test/nba.xml';
@@ -73,11 +61,9 @@ const entry = (messageKey: string, id: number) => ({ messageKey, kind: 'press_so
 
 describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
-  let clock: FixedClock;
 
   beforeEach(async () => {
-    clock = fixedClock(AT);
-    onTestFinished(installFakeClock(clock));
+    onTestFinished(installFakeClock(fixedClock(AT)));
     const database = await createTestDatabase();
     db = database.db;
     onTestFinished(database.close);
@@ -99,15 +85,6 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
     );
 
   const stored = async () => db.select().from(pressSources).orderBy(asc(pressSources.id));
-  const periods = async () =>
-    db
-      .select({
-        pressSourceId: pressSourceDeactivations.pressSourceId,
-        deactivatedAt: pressSourceDeactivations.deactivatedAt,
-        reactivatedAt: pressSourceDeactivations.reactivatedAt,
-      })
-      .from(pressSourceDeactivations)
-      .orderBy(asc(pressSourceDeactivations.id));
   const journaled = async () =>
     db
       .select({
@@ -314,35 +291,47 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
       expect([moved.feedUrl, moved.rowVersion]).toStrictEqual([PROPOSED, 3]);
     });
 
-    it('[COL-08] [CL-IHM-18] refuses a save carrying an older version as changed elsewhere, with the source as it stands', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      const saved = await must(
-        edit(source.id, { ...keeping(source), outletName: 'Courtside Weekly' }),
-      );
+    it.each<[string, Partial<SourceEdit>]>([
+      ['another outlet name', { outletName: 'Courtside Monthly' }],
+      ['a blank outlet name', { outletName: ' ' }],
+      ['a language other than English and French', { language: 'de' }],
+      ['an unknown outlet zone', { outletTimeZone: 'Mars/Olympus' }],
+      ['a silence period that is not a whole number of days', { silencePeriodDays: 2.5 }],
+      ['a trial that no trial read gives', { addressTrial: { feedUrl: PROPOSED } }],
+      ['the address of another source', { addressTrial: trialOf(BASELINE) }],
+    ])(
+      '[COL-08] [CL-IHM-18] [CL-IHM-34] refuses a save carrying an older version as changed elsewhere, with the source as it stands, whatever its fields say: %s',
+      async (_, fields) => {
+        const source = await must(add(entered(COURTSIDE)));
+        const baseline = await must(add(entered(BASELINE, 'Baseline')));
+        const saved = await must(
+          edit(source.id, { ...keeping(source), outletName: 'Courtside Weekly' }),
+        );
 
-      expect(
-        await edit(source.id, { ...keeping(source), outletName: 'Courtside Monthly' }),
-      ).toStrictEqual({
-        ok: false,
-        error: { kind: 'changed_elsewhere', current: saved },
-      });
-      expect(await stored()).toStrictEqual([saved]);
-      const entries = await journaled();
-      expect(entries.map(({ messageKey }) => messageKey)).toStrictEqual([
-        'press_source_added',
-        'press_source_edited',
-      ]);
-    });
+        expect(await edit(source.id, { ...keeping(source), ...fields })).toStrictEqual({
+          ok: false,
+          error: { kind: 'changed_elsewhere', current: saved },
+        });
+        expect(await stored()).toStrictEqual([saved, baseline]);
+        const entries = await journaled();
+        expect(entries.map(({ messageKey }) => messageKey)).toStrictEqual([
+          'press_source_added',
+          'press_source_added',
+          'press_source_edited',
+        ]);
+      },
+    );
 
-    it('[COL-08] [COL-10] edits neither a source that no longer exists nor a withdrawn one', async () => {
+    it('[COL-08] [COL-10] [CL-IHM-34] edits neither a source that no longer exists nor a withdrawn one, whatever its fields say', async () => {
       const source = await must(add(entered(COURTSIDE)));
       await withdraw(source);
+      const invalid = { ...keeping(source), outletName: ' ', addressTrial: { feedUrl: PROPOSED } };
 
-      expect(await edit(source.id + 1, keeping(source))).toStrictEqual({
+      expect(await edit(source.id + 1, invalid)).toStrictEqual({
         ok: false,
         error: { kind: 'no_longer_exists' },
       });
-      expect(await edit(source.id, keeping(source))).toStrictEqual({
+      expect(await edit(source.id, invalid)).toStrictEqual({
         ok: false,
         error: { kind: 'withdrawn' },
       });
@@ -379,189 +368,6 @@ describe('the press sources that the owner manages', { timeout: DATABASE_TEST_TI
         ok: false,
         error: { kind: 'invalid_trial' },
       });
-    });
-  });
-
-  describe('deactivating, reactivating and withdrawing', () => {
-    it('[COL-10] opens a deactivation period and closes its own at each reactivation, journaling each change', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      const other = await must(add(entered(BASELINE, 'Baseline')));
-      await activate(other, false);
-
-      const off = await must(activate(source, false));
-      clock.advance(HOUR_MS);
-      const on = await must(activate(off, true));
-      clock.advance(HOUR_MS);
-      const offAgain = await must(activate(on, false));
-
-      expect(
-        [off, on, offAgain].map((row) => [row.activationStatus, row.rowVersion]),
-      ).toStrictEqual([
-        ['deactivated', 2],
-        ['active', 3],
-        ['deactivated', 4],
-      ]);
-      expect(await periods()).toStrictEqual([
-        { pressSourceId: other.id, deactivatedAt: new Date(AT), reactivatedAt: null },
-        {
-          pressSourceId: source.id,
-          deactivatedAt: new Date(AT),
-          reactivatedAt: new Date(AT + HOUR_MS),
-        },
-        {
-          pressSourceId: source.id,
-          deactivatedAt: new Date(AT + 2 * HOUR_MS),
-          reactivatedAt: null,
-        },
-      ]);
-      clock.advance(HOUR_MS);
-      await activate(offAgain, true);
-      const closed = await periods();
-      expect(closed.map((period) => period.reactivatedAt)).toStrictEqual([
-        null,
-        new Date(AT + HOUR_MS),
-        new Date(AT + 3 * HOUR_MS),
-      ]);
-      const entries = await journaled();
-      expect(entries.slice(3)).toStrictEqual([
-        entry('press_source_deactivated', source.id),
-        entry('press_source_activated', source.id),
-        entry('press_source_deactivated', source.id),
-        entry('press_source_activated', source.id),
-      ]);
-    });
-
-    it('[COL-09] reactivates a source at the instant of its deactivation, or after the clock stepped back, each period opening where the last one closed and closing after it opened', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      const off = await must(activate(source, false));
-
-      const on = await must(activate(off, true));
-      const offAgain = await must(activate(on, false));
-      const onAgain = await must(activate(offAgain, true));
-      const offThird = await must(activate(onAgain, false));
-      clock.advance(-HOUR_MS);
-      const onThird = await must(activate(offThird, true));
-
-      const statuses = [on, onAgain, onThird].map((row) => row.activationStatus);
-      expect(statuses).toStrictEqual(['active', 'active', 'active']);
-      const spans = await periods();
-      expect(spans.map((span) => [span.deactivatedAt, span.reactivatedAt])).toStrictEqual([
-        [new Date(AT), new Date(AT + 1)],
-        [new Date(AT + 1), new Date(AT + 2)],
-        [new Date(AT + 2), new Date(AT + 3)],
-      ]);
-      const toggle = ['press_source_deactivated', 'press_source_activated'];
-      const entries = await journaled();
-      expect(entries.slice(1)).toStrictEqual(
-        [...toggle, ...toggle, ...toggle].map((key) => entry(key, source.id)),
-      );
-      const other = await must(add(entered(BASELINE, 'Baseline')));
-      await must(activate(other, false));
-      expect(await periods()).toContainEqual({
-        pressSourceId: other.id,
-        deactivatedAt: new Date(AT - HOUR_MS),
-        reactivatedAt: null,
-      });
-    });
-
-    it('[COL-09] reactivates a deactivated source that holds no open period', async () => {
-      const off = await insertPressSource(db, { overrides: { activationStatus: 'deactivated' } });
-
-      const on = await must(activate(off, true));
-
-      expect([on.activationStatus, on.rowVersion]).toStrictEqual(['active', off.rowVersion + 1]);
-      expect(await periods()).toStrictEqual([]);
-    });
-
-    it('[COL-10] leaves a source already in the state asked as it is', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      expect(await activate(source, true)).toStrictEqual({ ok: true, value: source });
-
-      const off = await must(activate(source, false));
-      expect(await activate(off, false)).toStrictEqual({ ok: true, value: off });
-      expect(await periods()).toHaveLength(1);
-      expect(await journaled()).toHaveLength(2);
-    });
-
-    it('[COL-10] refuses to open a second deactivation period', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      await insertDeactivation(db, { pressSourceId: source.id });
-
-      expect(await activate(source, false)).toStrictEqual({
-        ok: false,
-        error: { kind: 'deactivation_open' },
-      });
-      expect(await stored()).toStrictEqual([source]);
-    });
-
-    it('[COL-10] [CL-IHM-18] refuses an activation change carrying an older version, or of a source that no longer exists', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      const renamed = await must(
-        edit(source.id, { ...keeping(source), outletName: 'Courtside Weekly' }),
-      );
-
-      expect(await activate(source, false)).toStrictEqual({
-        ok: false,
-        error: { kind: 'changed_elsewhere', current: renamed },
-      });
-      expect(await activate({ ...renamed, id: renamed.id + 1 }, false)).toStrictEqual({
-        ok: false,
-        error: { kind: 'no_longer_exists' },
-      });
-      expect(await periods()).toStrictEqual([]);
-    });
-
-    it('[COL-10] [CL-COL-15] withdraws a source for good, keeping its articles with their outlet and link', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      const article = await insertArticle(db, { pressSourceId: source.id });
-      const off = await must(activate(source, false));
-      clock.advance(HOUR_MS);
-
-      const result = await withdraw(off);
-
-      const withdrawn: PressSourceRow = {
-        ...off,
-        activationStatus: 'withdrawn',
-        withdrawnAt: new Date(AT + HOUR_MS),
-        rowVersion: 3,
-      };
-      expect(result).toStrictEqual({ ok: true, value: withdrawn });
-      expect(await db.select().from(articles)).toStrictEqual([article]);
-      expect(await periods()).toStrictEqual([
-        { pressSourceId: source.id, deactivatedAt: new Date(AT), reactivatedAt: null },
-      ]);
-      const refused = { ok: false, error: { kind: 'withdrawn' } };
-      expect([await activate(withdrawn, true), await withdraw(withdrawn)]).toStrictEqual([
-        refused,
-        refused,
-      ]);
-      const entries = await journaled();
-      expect(entries.slice(1)).toStrictEqual([
-        entry('press_source_deactivated', source.id),
-        entry('press_source_withdrawn', source.id),
-      ]);
-    });
-
-    it('[COL-10] [CL-IHM-18] refuses a withdrawal carrying an older version, or of a source that no longer exists', async () => {
-      const source = await must(add(entered(COURTSIDE)));
-      const renamed = await must(
-        edit(source.id, { ...keeping(source), outletName: 'Courtside Weekly' }),
-      );
-
-      expect(await withdraw(source)).toStrictEqual({
-        ok: false,
-        error: { kind: 'changed_elsewhere', current: renamed },
-      });
-      expect(await withdraw({ ...renamed, id: renamed.id + 1 })).toStrictEqual({
-        ok: false,
-        error: { kind: 'no_longer_exists' },
-      });
-      expect(await stored()).toStrictEqual([renamed]);
-      const entries = await journaled();
-      expect(entries.map(({ messageKey }) => messageKey)).toStrictEqual([
-        'press_source_added',
-        'press_source_edited',
-      ]);
     });
   });
 });
