@@ -114,7 +114,6 @@ async function savedElsewhere(
  */
 async function refusedAfterItsWrites(db: Database, refusal: SaveRefusal<'display.timeZone'>) {
   // Only the save of this test's copy of the parameters refuses; the others keep the real one.
-  // @ts-expect-error -- a mock of the generic save of a parameter loses its type parameter.
   vi.doMock(import('@/lib/params'), async (importOriginal) => {
     const actual = await importOriginal();
     const refusingSave = vi.fn(actual.setParam).mockImplementationOnce(async (tx, change) => {
