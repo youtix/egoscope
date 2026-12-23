@@ -88,11 +88,16 @@ describe('the late days of the daily update', () => {
       lastRefreshAt: utc(6, 12, 30),
     } as const;
 
-    it('[CL-TRV-23] [STA-37] opens the incident on the second late day, a day without games between, since the last refresh', async () => {
+    it('[CL-TRV-23] [STA-37] opens the incident on the second late day, a day without games between, whose run settles no late day, since the last refresh', async () => {
       // Late on the 5th, no game on the 6th, whose run succeeded, late on the 7th.
-      const recentRuns = [succeeded('2026-11-06'), late('2026-11-05'), succeeded('2026-11-04')];
+      const beforeSixth = [late('2026-11-05'), succeeded('2026-11-04')];
+      const recentRuns = [succeeded('2026-11-06'), ...beforeSixth];
 
       await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05')] });
+      await expect(sourceLate()).resolves.toStrictEqual([]);
+      // The run of the 6th, a day without games, after the late 5th: nothing opens yet.
+      const sixth = { found: 'no_competition_day', competitionDay: day('2026-11-06') } as const;
+      await settle({ ...SERIES, ...sixth, recentRuns: beforeSixth });
       await expect(sourceLate()).resolves.toStrictEqual([]);
       await settle({ ...SERIES, recentRuns });
 
