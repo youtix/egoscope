@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import { boxScores, followedPlayers, games, statsSourceMappings } from '@/lib/db';
 import { addDays, now, toIsoDate } from '@/lib/time';
@@ -10,6 +10,7 @@ import { insertUnmappedPlayer } from '../factories/players';
 import { insertProfile, insertTrend, insertValueVersion } from '../factories/profiles';
 import { insertValidCase } from '../factories/sensitivity';
 import { insertEventType } from '../factories/taxonomy';
+import { firstRow } from '../rows';
 
 import type { ImportRow } from '../factories/backtests';
 import type { InstanceKey, InstanceScenario } from '../instance-scenario';
@@ -72,14 +73,14 @@ async function establishMapping(db: Database, playerId: string, key: InstanceKey
     .where(eq(boxScores.playerId, playerId));
 }
 
-/** His games of `GAME_DAYS`, in their order. */
-async function measuredGames(db: Database, playerId: string) {
-  return db
-    .select({ id: games.id, gameDayOn: games.gameDayOn })
+/** The game of his lines on the US date `day`. */
+async function gameOfDay(db: Database, playerId: string, day: IsoDate): Promise<number> {
+  const rows = await db
+    .select({ id: games.id })
     .from(boxScores)
     .innerJoin(games, eq(games.id, boxScores.gameId))
-    .where(and(eq(boxScores.playerId, playerId), inArray(games.gameDayOn, GAME_DAYS)))
-    .orderBy(asc(games.scheduledStartAt));
+    .where(and(eq(boxScores.playerId, playerId), eq(games.gameDayOn, day)));
+  return firstRow(rows, `his game of ${day}`).id;
 }
 
 /** What a case of his is measured at, and the import that recorded its event. */
@@ -158,9 +159,8 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerWithCases
   const request = await insertRequest(db, { playerId: player.id, types: periods });
   const imported = await insertImport(db, { request, covered: periods });
   const written: OwnPlayerWithCases['cases'][number][] = [];
-  const hisGames = await measuredGames(db, player.id);
-  for (const { id: gameId, gameDayOn } of hisGames) {
-    const gameDay = toIsoDate(gameDayOn);
+  for (const gameDay of GAME_DAYS) {
+    const gameId = await gameOfDay(db, player.id, gameDay);
     written.push(await measureCase(db, { imported, key, gameId, gameDay }));
   }
   await calculate(db, player.id, eventType.id);

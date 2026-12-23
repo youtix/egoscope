@@ -23,7 +23,8 @@ import {
 import { excludeCase, processRecalculationJobs, requestRecalculation } from '@/lib/sensitivity';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { insertLeagueSeason } from '../factories/games';
+import { insertBoxScores, insertLeagueSeason } from '../factories/games';
+import { insertPlayer } from '../factories/players';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { ownPlayerWithCases } from './own-player-with-cases';
 
@@ -219,6 +220,28 @@ describe('ownPlayerWithCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(db.select().from(caseTriggeredCriteria)).resolves.toStrictEqual([]);
   });
 
+  it('measures his cases on the games of his own lines, among the lines of another player', async () => {
+    await insertLeagueSeason(db, '2024-25');
+    const other = await insertPlayer(db, { source: 'p01' });
+    await insertBoxScores(db, { playerId: other.id, source: 'p01', season: '2024-25' });
+
+    const written = await ownPlayerWithCases.write(db, A);
+
+    const measured = await db
+      .select({ gameId: cases.measuredGameId })
+      .from(cases)
+      .where(eq(cases.playerId, written.player.id))
+      .orderBy(asc(cases.id));
+    const own = await db
+      .select({ gameId: boxScores.gameId })
+      .from(boxScores)
+      .where(eq(boxScores.playerId, written.player.id));
+    const ownGames = new Set(own.map(({ gameId }) => gameId));
+    expect(measured.map(({ gameId }) => ownGames.has(present(gameId)))).toStrictEqual(
+      GAPS.map(() => true),
+    );
+  });
+
   it('gives him the established mapping under his own reference, his lines under it, and the import of his validated type', async () => {
     const written = await ownPlayerWithCases.write(db, A);
 
@@ -398,6 +421,14 @@ describe('ownPlayerWithCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       gameDays: GAME_DAYS,
       distinctCases: 10,
     });
+    const refs = await db
+      .selectDistinct({ player: boxScores.playerId, ref: boxScores.sourcePlayerRef })
+      .from(boxScores)
+      .orderBy(asc(boxScores.sourcePlayerRef));
+    expect(refs).toStrictEqual([
+      { player: mine.player.id, ref: 'own-player-with-cases-188785e9f1' },
+      { player: theirs.player.id, ref: 'own-player-with-cases-d97933a0b4' },
+    ]);
     const after = await calculationsOf(db, mine);
     expect([after.cases, after.profile, after.trend]).toStrictEqual([
       before.cases,
