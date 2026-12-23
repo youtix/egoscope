@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
+import { logger } from '@/lib/log';
 import { guardScreen } from '@/lib/navigation';
 import { getUiSetting, setUiSetting } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
@@ -28,6 +29,11 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: vi.fn(),
 }));
+
+vi.mock(import('@/lib/log'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, logger: { ...original.logger, error: vi.fn() } };
+});
 
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -62,6 +68,7 @@ describe('reopenGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
     vi.mocked(guardScreen).mockReset();
     vi.mocked(refresh).mockReset();
+    vi.mocked(logger.error).mockReset();
   });
 
   it('[IHM-53] stores the guide as shown for every device, with the version the screen showed, and refreshes the screen', async () => {
@@ -144,5 +151,9 @@ describe('reopenGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       message: 'The app cannot reopen the guide right now: try again in a few minutes.',
     });
     expect(refresh).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      'The getting-started guide could not be reopened.',
+      { cause: 'database-not-configured' },
+    );
   });
 });
