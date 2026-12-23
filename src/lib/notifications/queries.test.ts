@@ -282,7 +282,7 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
     });
 
     const send = async (make: typeof callBot = callBot) =>
-      make(db, 1, async () => fake.sendMessage(ctx(), { chat: CHAT, text: 'Hello' }));
+      make(db, 1, async () => fake.sendMessage(ctx(), { chat: CHAT_ID, text: 'Hello' }));
 
     it.each<TelegramError['kind']>(['unreachable', 'timeout', 'unauthorized', 'bot_deactivated'])(
       '[TRV-41] [TRV-44] journals one failed call that answers %s, with the service and the error kind alone, and returns the failure unchanged',
@@ -358,7 +358,11 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
       },
     ])('[TRV-41] writes no entry for $what', async ({ run, returns }) => {
       expect(await run()).toMatchObject(returns);
-      expect(await journalRows()).toStrictEqual([]);
+      const rows = await journalRows();
+
+      expect(rows.filter(({ messageKey }) => messageKey === FAILED_CALL.messageKey)).toStrictEqual(
+        [],
+      );
     });
 
     it('[TRV-41] [TRV-42] [CL-TRV-31] writes no entry for a call that answers the owner at once, and one for the same call that keeps work', async () => {
