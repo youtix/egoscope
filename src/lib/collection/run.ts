@@ -3,10 +3,10 @@
 // and the health of the failed sources applied once every source is read.
 import 'server-only';
 
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gt, lte, min, notExists, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { collectionSourceReads, pressSources, taskRuns } from '@/lib/db';
+import { collectionSourceReads, pressSourceDeactivations, pressSources, taskRuns } from '@/lib/db';
 import { getParams, valueAt } from '@/lib/params';
 import { pressFeeds } from '@/lib/press-feeds';
 import { now, toEpochMs } from '@/lib/time';
@@ -44,17 +44,35 @@ export type CollectionChunk = Readonly<{
   signal: AbortSignal;
 }>;
 
-/** The start of the run `runId`, from which it measures the time since each source's R (CL-COL-04). */
-async function runStart(db: Database, runId: number): Promise<EpochMs> {
+/**
+ * The starts of the chunk's run: its own row's, from which it measures the time since each
+ * source's R (CL-COL-04), and its pass's, the start of the pass's first run, at which the
+ * pass takes the sources it reads (COL-15).
+ */
+type RunStarts = Readonly<{ startedAt: EpochMs; passStartedAt: EpochMs }>;
+
+/** The starts of the run `runId` of the pass `passId`; a run that has not started throws. */
+async function runStarts(db: Database, runId: number, passId: string): Promise<RunStarts> {
+  const passStart = db
+    .select({ at: min(taskRuns.startedAt) })
+    .from(taskRuns)
+    .where(eq(taskRuns.passId, passId));
   const [run] = await db
-    .select({ startedAt: taskRuns.startedAt })
+    .select({
+      startedAt: taskRuns.startedAt,
+      passStartedAt: sql<Date>`least(${taskRuns.startedAt}, (${passStart}))`.mapWith(
+        taskRuns.startedAt,
+      ),
+    })
     .from(taskRuns)
     .where(eq(taskRuns.id, runId));
-  const startedAt = run?.startedAt ?? null;
-  if (startedAt === null) {
+  if (run === undefined || run.startedAt === null) {
     throw new Error(`The collection run ${String(runId)} has not started.`);
   }
-  return toEpochMs(startedAt.getTime());
+  return {
+    startedAt: toEpochMs(run.startedAt.getTime()),
+    passStartedAt: toEpochMs(run.passStartedAt.getTime()),
+  };
 }
 
 /**
@@ -106,8 +124,25 @@ const cursorSources = (cursor: string | null): ReadonlySet<number> =>
 const isHealthApplied = (reads: PassReads, listed: ReadonlySet<number>): boolean =>
   reads.latest !== null && !listed.has(reads.latest);
 
-/** The active sources, in the order they were added: deactivated and withdrawn ones are not read (COL-09, COL-10). */
-async function activeSources(db: Database): Promise<readonly RunSource[]> {
+/**
+ * The sources that the pass started at `passStartedAt` reads, in the order they were added:
+ * those active now that were already active at its start, added (attested) by then and
+ * reactivated since by no change; deactivated and withdrawn ones are not read (COL-09,
+ * COL-10). A source that the owner adds or reactivates during a pass waits for the next
+ * one: the set that the pass reads can then only shrink, so that no source appears unread
+ * after the read that applied the pass's health, which would apply it twice (COL-15, COL-41).
+ */
+async function passSources(db: Database, passStartedAt: EpochMs): Promise<readonly RunSource[]> {
+  const start = new Date(passStartedAt);
+  const reactivatedSince = db
+    .select({ id: pressSourceDeactivations.id })
+    .from(pressSourceDeactivations)
+    .where(
+      and(
+        eq(pressSourceDeactivations.pressSourceId, pressSources.id),
+        gt(pressSourceDeactivations.reactivatedAt, start),
+      ),
+    );
   return db
     .select({
       id: pressSources.id,
@@ -117,13 +152,22 @@ async function activeSources(db: Database): Promise<readonly RunSource[]> {
       outletTimeZone: pressSources.outletTimeZone,
     })
     .from(pressSources)
-    .where(eq(pressSources.activationStatus, 'active'))
+    .where(
+      and(
+        eq(pressSources.activationStatus, 'active'),
+        lte(pressSources.publicSportsPressAttestedAt, start),
+        notExists(reactivatedSince),
+      ),
+    )
     .orderBy(asc(pressSources.id));
 }
 
 /** The run of the chunk, with its start, the maximum age in force then and the parameters (CL-COL-04). */
-async function sourceRun(db: Database, chunk: CollectionChunk): Promise<SourceRun> {
-  const startedAt = await runStart(db, chunk.runId);
+async function sourceRun(
+  db: Database,
+  chunk: CollectionChunk,
+  startedAt: EpochMs,
+): Promise<SourceRun> {
   const maxAgeDays = await valueAt(db, 'collection.maxArticleAgeDays', startedAt);
   return {
     runId: chunk.runId,
@@ -131,6 +175,7 @@ async function sourceRun(db: Database, chunk: CollectionChunk): Promise<SourceRu
     startedAt,
     maxAgeMs: maxAgeDays * DAY_MS,
     params: await getParams(db),
+    endsAt: chunk.endsAt,
     signal: chunk.signal,
   };
 }
@@ -181,8 +226,8 @@ async function readSources(
 
 /**
  * Runs one chunk of a collection run (module map §4 `news-collection`; COL-13, COL-15,
- * COL-41, COL-44, TRV-30): reads, one after the other, each active source that no run of the
- * chunk's pass has read, each with `collectSource`, as long as the budget leaves room for
+ * COL-41, COL-44, TRV-30): reads, one after the other, each active source that was already
+ * active when the chunk's pass started and that no run of the pass has read, each with `collectSource`, as long as the budget leaves room for
  * its reads with their pauses (`collection.readAttempts` of them) before `chunk.endsAt`, and
  * answers `more` with a cursor that lists the sources the pass has read when it does not.
  * The sources that the pass read are those of its read rows, which each read commits with
@@ -201,9 +246,10 @@ export async function runCollection(db: Database, chunk: CollectionChunk): Promi
   if (!access.ok) {
     return FAILED;
   }
-  const run = await sourceRun(db, chunk);
+  const starts = await runStarts(db, chunk.runId, chunk.passId);
+  const run = await sourceRun(db, chunk, starts.startedAt);
   const reads = await passReads(db, chunk.passId);
-  const sources = await activeSources(db);
+  const sources = await passSources(db, starts.passStartedAt);
   const unread = sources.filter((source) => !reads.outcomes.has(source.id));
   if (unread.length > 0) {
     return readSources(db, access.feeds, { run, unread, outcomes: reads.outcomes, chunk });

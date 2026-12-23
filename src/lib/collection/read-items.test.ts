@@ -1,13 +1,14 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { articles, articleSightings, createTestDatabase } from '@/lib/db';
+import { articles, articleSightings, createTestDatabase, dedupTraces } from '@/lib/db';
 import { getParams } from '@/lib/params';
 import { createFakePressFeeds } from '@/lib/press-feeds';
 import { DATABASE_TEST_TIMEOUT_MS, insertCollectionRun, insertPressSource } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import fixtures from '@data/fixtures/collection/run-feeds.json';
 
+import { linkDigest } from './dedup';
 import { recordItems } from './read-items';
 
 import type { ItemsRead } from './read-items';
@@ -205,6 +206,21 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
       { pressSourceId: second.source.id },
     ]);
     expect(await stored()).toStrictEqual([expect.objectContaining({ runId: first.run.id })]);
+  });
+
+  it('[COL-34] [COL-48] counts an item whose link a deduplication trace holds as a duplicate, and stores nothing of it', async () => {
+    const link = 'https://bayside.example.test/a/erased';
+    const erased = new Date(AT - DAY_MS);
+    const trace = {
+      linkSha256: linkDigest(link),
+      firstCollectedAt: erased,
+      articleDeletedAt: erased,
+    };
+    await db.insert(dedupTraces).values(trace);
+    const item = { link, title: 'Bayside story erased since', published: '2026-11-20T21:00:00Z' };
+    const { counters } = await record(await itemsOf({ items: [item] }));
+    expect(counters).toStrictEqual({ ...NO_COUNT, itemsRead: 1, duplicates: 1 });
+    expect(await stored()).toStrictEqual([]);
   });
 
   it('cuts a stripped title to 500 characters', async () => {

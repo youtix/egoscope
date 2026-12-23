@@ -92,6 +92,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       startedAt: toEpochMs(startedAt.getTime()),
       maxAgeMs: MAX_AGE_MS,
       params: await getParams(db),
+      endsAt: toEpochMs(AT + DAY_MS),
       signal: new AbortController().signal,
     };
     const outcome = await collectSource(db, feeds, { source, run, finish });
@@ -181,14 +182,15 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(await movesSoFar()).toStrictEqual(proposal(MOVED_AGAIN, 2));
   });
 
-  it('[COL-48] [COL-41] [COL-13] records a source whose every read failed, with the last reason and one journal entry, and no health change yet', async () => {
+  it('[COL-48] [COL-41] [COL-13] records a source whose every read failed, dated at its read, with the last reason and one journal entry, and no health change yet', async () => {
     const source = await sourceOf({ items: [ITEM] });
     feeds.failNext(FEED, [
       { kind: 'unreachable' },
       { kind: 'unreachable' },
       { kind: 'http_error', status: 503 },
     ]);
-    const { outcome, read } = await collect(source);
+    // The run started an hour before the read: the outcome dates the read, not the run.
+    const { outcome, read } = await collect(source, HOUR_MS);
     expect(outcome).toStrictEqual({ pressSourceId: source.id, outcome: 'failure', readAt: AT });
     expect(read).toMatchObject({
       readAt: new Date(AT),
@@ -324,16 +326,19 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(stored).toStrictEqual([{ title: items[0]?.title }]);
   });
 
-  it('[COL-21] [COL-46] dates a date-only item and ends the gap at the end of its day in the outlet’s zone', async () => {
+  it('[COL-21] [COL-46] dates a date-only item, ends the gap at the end of its day in the outlet’s zone and dates the gap at the read', async () => {
     const source = await sourceOf({ items: [{ ...ITEM, published: '2026-11-18' }] }, 6 * DAY_MS);
-    await collect({ ...source, outletTimeZone: 'America/New_York' });
+    // The run started an hour before the read, which detects the gap.
+    await collect({ ...source, outletTimeZone: 'America/New_York' }, HOUR_MS);
     // 23:59:59.999 on 18 November in New York, at UTC−5.
     const endOfDay = new Date(Date.UTC(2026, 10, 19, 4, 59, 59, 999));
     const stored = await db.select({ at: articles.retainedPublishedAt }).from(articles);
-    const gaps = await db.select({ end: collectionGaps.gapEndAt }).from(collectionGaps);
+    const gaps = await db
+      .select({ end: collectionGaps.gapEndAt, detectedAt: collectionGaps.detectedAt })
+      .from(collectionGaps);
     expect({ stored, gaps }).toStrictEqual({
       stored: [{ at: endOfDay }],
-      gaps: [{ end: endOfDay }],
+      gaps: [{ end: endOfDay, detectedAt: new Date(AT) }],
     });
   });
 

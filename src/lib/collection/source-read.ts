@@ -18,6 +18,7 @@ import type {
   PressFeedsError,
   PressFeedsOutcome,
 } from '@/lib/press-feeds';
+import type { EpochMs } from '@/lib/time';
 
 // The longest that one read waits for the feed's server: past it the read fails as
 // unreachable, and a retry follows if one is left.
@@ -27,8 +28,16 @@ const READ_TIMEOUT_MS = 15_000;
 // at most, and 9 seconds at its default of three (CL-COL-09).
 const RETRY_PAUSE_STEP_MS = 3000;
 
-/** The address of a source to read, the signal of its calls and the reads allowed in the run. */
-export type FeedReadRequest = Readonly<{ url: string; signal: AbortSignal; attempts: number }>;
+/**
+ * The address of a source to read, the end of the run's budget, the signal of its calls and
+ * the reads allowed in the run.
+ */
+export type FeedReadRequest = Readonly<{
+  url: string;
+  endsAt: EpochMs;
+  signal: AbortSignal;
+  attempts: number;
+}>;
 
 /**
  * How the reads of a source ended: its feed with the address that a permanent redirect
@@ -48,14 +57,18 @@ export function readsDurationMs(attempts: number): number {
   return attempts * READ_TIMEOUT_MS + (RETRY_PAUSE_STEP_MS * attempts * (attempts - 1)) / 2;
 }
 
-/** One read of `request.url` without a known version, counted by the quota guard, which never defers the press feeds (C-10). */
+/**
+ * One read of `request.url` without a known version, counted by the quota guard, which never
+ * defers the press feeds (C-10), its deadline 15 seconds away and never past the end of the
+ * run's budget (TRV-30).
+ */
 async function readOnce(
   db: Database,
   feeds: PressFeeds,
   request: FeedReadRequest,
 ): Promise<PressFeedsOutcome<FeedRead>> {
   const context: CallContext = {
-    deadline: toEpochMs(now() + READ_TIMEOUT_MS),
+    deadline: toEpochMs(Math.min(now() + READ_TIMEOUT_MS, request.endsAt)),
     signal: request.signal,
   };
   const guarded = await withQuota(
@@ -73,7 +86,7 @@ async function readOnce(
  * Reads the feed at `request.url` up to `request.attempts` times in all, the first read
  * included (COL-13, CL-COL-09): each read goes through the press-feeds port and
  * `quotas.withQuota` (counted, never deferred) as a read without a known version, with a
- * deadline 15 seconds away; after a failed read a retry follows the pause of its rank, 3
+ * deadline 15 seconds away and never past `request.endsAt`; after a failed read a retry follows the pause of its rank, 3
  * seconds before the second read, then 3 seconds more before each next one. The first read
  * that succeeds ends them; when every read failed, the last error is the read's. A
  * deferral, and a `not_modified` answer to a read without a known version, are bugs that

@@ -18,6 +18,7 @@ import { fakePressFeeds } from '@/lib/press-feeds';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCollectionRun,
+  insertDeactivation,
   insertPressSource,
   insertSourceRead,
 } from '@/lib/testing';
@@ -297,6 +298,54 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await streakOf(failing.id)).toStrictEqual([{ runs: 1, since: new Date(AT + 3) }]);
   });
 
+  it('[COL-15] [COL-41] resumed after the pass’s last read, leaves a source added since to the next pass and counts no failure twice', async () => {
+    const failing = await source('bayside');
+    feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
+    const stopped = await startRun();
+    expect(await runChunk(stopped)).toStrictEqual(SUCCEEDED);
+    // The process stopped before the scheduler wrote the result, then the owner added a
+    // source; a new row of the pass resumes.
+    clock.advance(5 * MINUTE_MS);
+    await source('lakeshore');
+    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    expect(await runChunk(resumed)).toStrictEqual(SUCCEEDED);
+    expect({
+      reached: [...reached],
+      reads: await reads(),
+      streak: await streakOf(failing.id),
+    }).toStrictEqual({
+      reached: EVERY_READ_FAILS.map(() => feedAt('bayside')),
+      reads: [{ runId: stopped.id, sourceId: failing.id, outcome: 'failure' }],
+      streak: [{ runs: 1, since: new Date(AT) }],
+    });
+    expect(await collectOnce()).toStrictEqual(SUCCEEDED);
+    expect(reached.slice(-2)).toStrictEqual([feedAt('bayside'), feedAt('lakeshore')]);
+  });
+
+  it('[COL-09] [COL-15] reads in a pass the sources active at its start, one reactivated at that instant included, never one added or reactivated after it', async () => {
+    const period = { deactivatedAt: new Date(AT - DAY_MS), reactivatedAt: new Date(AT) };
+    const atStart = await source('bayside');
+    await insertDeactivation(db, { pressSourceId: atStart.id, overrides: period });
+    const later = await source('lakeshore');
+    const afterStart = { ...period, reactivatedAt: new Date(AT + 1) };
+    await insertDeactivation(db, { pressSourceId: later.id, overrides: afterStart });
+    await source('ridgeway', { publicSportsPressAttestedAt: new Date(AT + 1) });
+    expect(await collectOnce()).toStrictEqual(SUCCEEDED);
+    expect(reached).toStrictEqual([feedAt('bayside')]);
+  });
+
+  it('[COL-24] admits an item exactly 3 days old at the parameter’s default, and counts one a millisecond older as too old', async () => {
+    const items = [story('bayside', AT - 3 * DAY_MS), story('bayside', AT - 3 * DAY_MS - 1)];
+    await source('bayside', {}, { items });
+    expect(await collectOnce()).toStrictEqual(SUCCEEDED);
+    const [read] = await db.select().from(collectionSourceReads);
+    const stored = await db.select({ title: articles.title }).from(articles);
+    expect({ read, stored }).toMatchObject({
+      read: { itemsRead: 2, newArticles: 1, tooOld: 1 },
+      stored: [{ title: items[0]?.title }],
+    });
+  });
+
   it('throws for a cursor that no chunk of a collection wrote, which is a bug of its handler', async () => {
     await source('bayside');
     const run = await startRun();
@@ -344,7 +393,8 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[COL-24] [CL-COL-04] applies the maximum age in force at the run’s start, not a change made since', async () => {
     const items = [story('bayside', AT - 2 * DAY_MS), story('bayside', AT - 4 * DAY_MS)];
-    await source('bayside', {}, { items });
+    // Added before the run started, which reads only the sources active at its start.
+    await source('bayside', { publicSportsPressAttestedAt: new Date(AT - DAY_MS) }, { items });
     const run = await startRun(randomUUID(), AT - HOUR_MS);
     const change = { key: 'collection.maxArticleAgeDays', value: 5, expectedVersion: 0 } as const;
     expect(await db.transaction(async (tx) => setParam(tx, change))).toMatchObject({ ok: true });

@@ -39,7 +39,8 @@ export type RunSource = Pick<
 
 /**
  * The run that reads a source: its row and pass, the start from which it measures the time
- * since R, the maximum age in force then, the parameters, and its calls' signal (CL-COL-04).
+ * since R, the maximum age in force then, the parameters, the end of its budget, before
+ * which every read's deadline falls, and its calls' signal (CL-COL-04, TRV-30).
  */
 export type SourceRun = Readonly<{
   runId: number;
@@ -47,6 +48,7 @@ export type SourceRun = Readonly<{
   startedAt: EpochMs;
   maxAgeMs: number;
   params: ParamReader;
+  endsAt: EpochMs;
   signal: AbortSignal;
 }>;
 
@@ -264,6 +266,7 @@ export async function collectSource(
 ): Promise<SourceOutcome> {
   const reads = await readFeed(db, feeds, {
     url: source.feedUrl,
+    endsAt: run.endsAt,
     signal: run.signal,
     attempts: run.params.get('collection.readAttempts'),
   });
