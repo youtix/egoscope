@@ -140,6 +140,11 @@ const INSTANCE_SCHEMAS = {
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
   }),
+  'own-types-to-validate': z.strictObject({
+    undated: z.strictObject({ id: z.string(), name: z.string() }),
+    research: z.strictObject({ id: z.string(), name: z.string() }),
+    calendarDerived: z.strictObject({ id: z.string(), name: z.string() }),
+  }),
 };
 
 // What each per-caller scenario answers, by name, and the schema of each answer as a plain

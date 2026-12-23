@@ -19,12 +19,13 @@ import { sensitiveDataSentences } from './sentences/sensitive-data';
 import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
+import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
 import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
 const SENTENCES_FOLDER = path.join(import.meta.dirname, 'sentences');
-// The names of the module map, section 2.1: one file per spec file, 00 to 14, and a second
-// file for 12, whose sentences pass the cap of one file.
+// The names of the module map, section 2.1: one file per spec file, 00 to 14, and further
+// files of an area whose sentences pass the cap of one file or belong to one screen.
 const SPEC_FILES = [
   'alerts.ts',
   'backtests.ts',
@@ -40,6 +41,7 @@ const SPEC_FILES = [
   'sensitive-data.ts',
   'sensitivity.ts',
   'statistics.ts',
+  'taxonomy-type-validate.ts',
   'taxonomy.ts',
   'tracking.ts',
 ];
@@ -51,7 +53,7 @@ const AREA_SLOT =
 const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   overview: overviewSentences,
   players: playersSentences,
-  taxonomy: taxonomySentences,
+  taxonomy: { ...taxonomySentences, ...taxonomyTypeValidateSentences },
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
@@ -64,6 +66,11 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
   interface: { ...interfaceSentences, ...interfaceSettingsSentences },
   sensitiveData: sensitiveDataSentences,
   crossCutting: crossCuttingSentences,
+};
+// The files of each area that `sentence` reads from more than one file, under one prefix.
+const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, string>>[]>> = {
+  taxonomy: [taxonomySentences, taxonomyTypeValidateSentences],
+  interface: [interfaceSentences, interfaceSettingsSentences],
 };
 // Every fixed sentence, by its key: `sensitivity.possible`.
 const TEMPLATES: readonly (readonly [string, string])[] = Object.entries(SENTENCE_FILES).flatMap(
@@ -240,6 +247,20 @@ function madeUpGlossary(english: string, extraRows: readonly string[] = []): str
   ].join('\n');
 }
 
+/** The names that two of the files of `area` both hold, each written `<area>.<name>`. */
+function sharedNames(area: string, files: readonly object[]): readonly string[] {
+  const seen = new Set<string>();
+  const shared: string[] = [];
+  const names = files.flatMap((file) => Object.keys(file));
+  for (const name of names) {
+    if (seen.has(name)) {
+      shared.push(`${area}.${name}`);
+    }
+    seen.add(name);
+  }
+  return shared;
+}
+
 describe('fixed sentences', () => {
   it('keeps one sentences file per spec file, each ending with the slot of the areas', () => {
     const files = readdirSync(SENTENCES_FOLDER).toSorted((left, right) =>
@@ -253,12 +274,10 @@ describe('fixed sentences', () => {
     expect(withoutSlot).toStrictEqual([]);
   });
 
-  it('keeps each name of 12 Interface and access in one of its two files, so that neither replaces the other', () => {
-    const settingsNames = new Set(Object.keys(interfaceSettingsSentences));
+  it('keeps each name of an area in one of its files, so that none replaces another', () => {
+    const shared = Object.entries(AREA_FILES).flatMap(([area, files]) => sharedNames(area, files));
 
-    expect(Object.keys(interfaceSentences).filter((name) => settingsNames.has(name))).toStrictEqual(
-      [],
-    );
+    expect(shared).toStrictEqual([]);
   });
 
   it('[VUE-08] fills every placeholder of every fixed sentence, and leaves no brace to reach a screen', () => {
