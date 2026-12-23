@@ -136,6 +136,18 @@ async function catalogArchive(
   }, SNAPSHOT);
 }
 
+/** The archive that the catalog of `db` describes and the one that the schema writes, read in one snapshot. */
+async function bothArchives(db: Database) {
+  return db.transaction(async (tx) => {
+    const catalog = await readCatalog(tx, FORMER_TABLES);
+    if (!catalog.ok) {
+      throw new Error(`The catalog was refused: ${JSON.stringify(catalog.error)}.`);
+    }
+    const fromCatalog = await readAll(catalogEntries(tx, catalog.value, AT));
+    return { fromCatalog, fromSchema: await readAll(archiveEntries(tx, AT, 'before_update')) };
+  }, SNAPSHOT);
+}
+
 /** The refusal of the catalog of `db`, or null when it is archived. */
 async function refusalOf(db: Database) {
   const catalog = await db.transaction(async (tx) => readCatalog(tx, FORMER_TABLES), SNAPSHOT);
@@ -313,14 +325,7 @@ describe('the archive read from the catalog', { timeout: DATABASE_TEST_TIMEOUT_M
     await expect(applyScenarios(db, [...scenarios.keys()])).resolves.toMatchObject({ ok: true });
     await seedEveryKindOfValue(db);
 
-    const [fromCatalog, fromSchema] = await db.transaction(async (tx) => {
-      const catalog = await readCatalog(tx, FORMER_TABLES);
-      if (!catalog.ok) {
-        throw new Error(`The catalog was refused: ${JSON.stringify(catalog.error)}.`);
-      }
-      const read = await readAll(catalogEntries(tx, catalog.value, AT));
-      return [read, await readAll(archiveEntries(tx, AT, 'before_update'))];
-    }, SNAPSHOT);
+    const { fromCatalog, fromSchema } = await bothArchives(db);
 
     expect({
       names: fromCatalog.map((entry) => entry.name),
@@ -341,13 +346,8 @@ describe('the archive read from the catalog', { timeout: DATABASE_TEST_TIMEOUT_M
   it("[TRV-55] [TRV-53] names, for a column of two foreign keys, the reference of the first key that holds it, in the catalog's archive and the schema's", async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
-    const { db } = database;
 
-    const fromCatalog = await catalogArchive(db);
-    const fromSchema = await db.transaction(
-      async (tx) => readAll(archiveEntries(tx, AT, 'before_update')),
-      SNAPSHOT,
-    );
+    const { fromCatalog, fromSchema } = await bothArchives(database.db);
 
     expect({
       catalog: sharedKeyReferences(fromCatalog),
@@ -444,6 +444,78 @@ describe('the archive read from the catalog', { timeout: DATABASE_TEST_TIMEOUT_M
       'note_by_hand',
     ]);
     expect(entries.at(-1)?.text).not.toContain('pg.dropped');
+  });
+
+  it("[TRV-55] [CL-TRV-19] writes a column that a migration added after the others in the build's declared place, as the schema's archive does, byte for byte", async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    // Added again, physically last as ADD COLUMN puts it, though the build declares it earlier.
+    await db.execute(sql`alter table restore_reports drop column older_than_horizon`);
+    await db.execute(
+      sql`alter table restore_reports add column older_than_horizon boolean not null default false`,
+    );
+    await db.execute(REPORT);
+    const physical = await db
+      .select({ name: sql<string>`attname` })
+      .from(sql`pg_catalog.pg_attribute`)
+      .where(sql`attrelid = 'restore_reports'::regclass and attnum > 0 and not attisdropped`)
+      .orderBy(sql`attnum`);
+
+    const { fromCatalog, fromSchema } = await bothArchives(db);
+
+    expect(physical.at(-1)?.name).toBe('older_than_horizon');
+    expect(rowsOf(fromCatalog, 'restore_reports')).toStrictEqual([REPORT_ROW]);
+    expect(differences(fromCatalog, fromSchema)).toStrictEqual([]);
+  });
+
+  it("[TRV-55] reads the columns and foreign keys of the application's schema alone, never those of a table of the same name in another schema", async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    await db.execute(sql`create schema hand_schema`);
+    await db.execute(
+      sql`create table hand_schema.restore_reports (amount numeric, team_id integer references public.teams (id))`,
+    );
+    await db.execute(REPORT);
+
+    const { fromCatalog, fromSchema } = await bothArchives(db);
+
+    expect(differences(fromCatalog, fromSchema)).toStrictEqual([]);
+  });
+
+  it('[TRV-51] [TRV-53] [TRV-55] pages a table by its primary key in the order of the key, not of its columns, and writes the columns of a key of several columns in that order', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+    await db.execute(sql`create table hand_pairs (a integer not null, b integer not null, parent_a integer, parent_b integer,
+      primary key (b, a), foreign key (parent_b, parent_a) references hand_pairs (b, a))`);
+    await db.execute(
+      sql`insert into hand_pairs (a, b, parent_a, parent_b) values (1, 2, null, null), (2, 1, 1, 2)`,
+    );
+
+    const archived = await catalogArchive(db, { archived: ['hand_pairs'], outside: [] });
+
+    expect({
+      rows: rowsOf(archived, 'hand_pairs'),
+      table: tableOf(archived, 'hand_pairs'),
+    }).toStrictEqual({
+      rows: [
+        { a: 2, b: 1, parentA: 1, parentB: 2 },
+        { a: 1, b: 2, parentA: null, parentB: null },
+      ],
+      table: {
+        name: 'hand_pairs',
+        rows: 2,
+        columns: [
+          { name: 'a', type: 'integer', nullable: false, references: null },
+          { name: 'b', type: 'integer', nullable: false, references: null },
+          { name: 'parent_a', type: 'integer', nullable: true, references: 'hand_pairs.a' },
+          { name: 'parent_b', type: 'integer', nullable: true, references: 'hand_pairs.b' },
+        ],
+        secondPassColumns: ['parent_b', 'parent_a'],
+      },
+    });
   });
 
   it('[TRV-55] [CL-TRV-19] refuses a table created by hand, naming it, archives it once listed as archived, and leaves it out once listed outside', async () => {
