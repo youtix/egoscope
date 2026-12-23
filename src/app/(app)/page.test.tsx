@@ -93,8 +93,12 @@ describe('HomePage', () => {
     const title = screen.getByRole('heading', { level: 1, name: 'Home' });
     const banner = await screen.findByText('Backtest in progress: a stand-in');
     const todoList = await screen.findByText('The to-do list block');
+    const firstLaunch = screen.getByText('The first-launch block');
+    // Home's order is fixed (IHM-19): the title, the banner, then the other blocks. "After the
+    // title" alone would hold for a banner moved below the blocks.
     expect(title.compareDocumentPosition(banner)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(banner.compareDocumentPosition(todoList)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(banner.compareDocumentPosition(firstLaunch)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('[IHM-10] sends a device without a session to the login page, which returns to Home', async () => {
