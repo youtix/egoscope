@@ -195,7 +195,7 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[ALE-05] [ALE-16] gives a pending section, without values yet, the direction either way alone', async () => {
+  it('[ALE-16] [CL-ALE-09] gives a pending section, without values yet, the direction either way alone', async () => {
     const { sheet } = await sheetWith({ snapshots: [] });
     expect(await caveatsOf(sheet)).toStrictEqual([EITHER_WAY]);
   });

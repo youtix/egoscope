@@ -272,7 +272,7 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     ]).toStrictEqual([2, 1.4, 'inconclusive', null]);
   });
 
-  it('[ALE-05] [CL-ALE-09] leaves pending, without a snapshot, the section of a player whose profile of the type is being computed', async () => {
+  it('[CL-ALE-09] [ALE-09] leaves pending, without a snapshot, the section of a player whose profile of the type is being computed', async () => {
     await profiled();
     await trendA();
     await db
