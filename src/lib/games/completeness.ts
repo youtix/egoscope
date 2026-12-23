@@ -95,7 +95,10 @@ export async function completeness(db: Executor, day: IsoDate): Promise<DayCompl
  * stops ingestion from the stats source was open at some moment of it, as the stored
  * incident periods say (CL-STA-11).
  */
-async function awaitedFrom(db: Executor, { now, timeZone }: DerivationContext): Promise<IsoDate> {
+export async function awaitedFrom(
+  db: Executor,
+  { now, timeZone }: DerivationContext,
+): Promise<IsoDate> {
   const params = await getParams(db);
   const afterDays = params.get('games.boxScoreUnavailableAfterDays');
   const periods = await db

@@ -93,6 +93,20 @@ export type { FetchNeed, FetchPriority, FetchQueueRun, FetchScope } from './fetc
 export type { FetchQueueContext } from './fetch-lease';
 
 // daily-update.ts: planDailyUpdate, publicationProbe, dailyUpdateState, lastUpdateAt
+export { planDailyUpdate } from './daily-update';
+export type { DailyUpdateFinding, DailyUpdateRun } from './daily-update';
+//   daily-status.ts, split from daily-update.ts: the status lines and the home screen
+export { dailyUpdateState, lastUpdateAt } from './daily-status';
+export type { DailyUpdateState } from './daily-status';
+//   daily-timing.ts, split from daily-update.ts: the wait for the source's refresh
+export { competitionDayOf, publicationProbe, refreshReadiness } from './daily-timing';
+export type {
+  Readiness,
+  RecentRun,
+  RefreshFinding,
+  RefreshProbeOutcome,
+  WaitingUpdate,
+} from './daily-timing';
 
 // history.ts: requestHistory, seasonsComplete
 export { requestHistory, requestInstallationRead, seasonsComplete } from './history';
