@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+
+import { qualificationErrors, refusedState, saveTarget, sheetParseErrors } from './save-answers';
+
+import type { CurrentSheet } from './schema';
+
+const TYPE_ID = 'bench-dispute';
+const CURRENT: CurrentSheet = { rowVersion: 7, facts: [['Name', 'Bench dispute']] };
+const RELOAD = 'reload the screen to see it as it stands.';
+const CHOOSE_LISTED = 'Choose one of the values in the list.';
+
+describe('the target of a save', () => {
+  it('[CL-IHM-18] sends the version that the screen rendered, and carries nothing on a first save', () => {
+    expect(saveTarget({ typeId: TYPE_ID, renderedVersion: 3 }, {})).toStrictEqual({
+      typeId: TYPE_ID,
+      expectedVersion: 3,
+      carried: {},
+    });
+  });
+
+  it('[CL-IHM-18] [TAX-22] sends the version of the sheet shown as changed elsewhere, and carries it on with the preset', () => {
+    expect(
+      saveTarget(
+        { typeId: TYPE_ID, renderedVersion: 3 },
+        { current: CURRENT, preset: 'substantive' },
+      ),
+    ).toStrictEqual({
+      typeId: TYPE_ID,
+      expectedVersion: 7,
+      carried: { current: CURRENT, preset: 'substantive' },
+    });
+  });
+
+  it.each([
+    [{ current: { rowVersion: -1, facts: [] } }],
+    [{ current: { rowVersion: 7 } }],
+    [{ preset: 'cosmetic' }],
+    ['a forged state'],
+    [null],
+  ])(
+    '[CL-IHM-18] carries nothing from a last state that no screen gives, and sends the rendered version: %j',
+    (previous) => {
+      expect(saveTarget({ typeId: TYPE_ID, renderedVersion: 3 }, previous)).toStrictEqual({
+        typeId: TYPE_ID,
+        expectedVersion: 3,
+        carried: {},
+      });
+    },
+  );
+
+  it.each([
+    [{ typeId: 42, renderedVersion: 3 }],
+    [{ typeId: TYPE_ID, renderedVersion: -1 }],
+    [{ typeId: TYPE_ID, renderedVersion: 2.5 }],
+    [{ typeId: TYPE_ID, renderedVersion: '3' }],
+    [{ typeId: TYPE_ID, renderedVersion: 3, extra: true }],
+    [TYPE_ID],
+  ])('[CL-IHM-18] refuses a bound argument that no screen renders: %j', (bound) => {
+    expect(saveTarget(bound, {})).toBeNull();
+  });
+});
+
+describe('the answer to a refused save', () => {
+  it.each([
+    ['not_proposed', 'validated', `This type is now Validated, so nothing was saved: ${RELOAD}`],
+    ['not_validated', 'withdrawn', `This type is now Withdrawn, so nothing was saved: ${RELOAD}`],
+  ] as const)(
+    '[CL-IHM-18] says that a type %s meanwhile changed state, written by its label, and carries the rest on',
+    (kind, status, message) => {
+      expect(refusedState({ kind, status }, { current: CURRENT, preset: 'formal' })).toStrictEqual({
+        current: CURRENT,
+        preset: 'formal',
+        message,
+      });
+    },
+  );
+
+  it('[CL-IHM-19] says that a type gone meanwhile was not saved, and where to go', () => {
+    expect(refusedState({ kind: 'no_longer_exists' }, {})).toStrictEqual({
+      message: 'This type no longer exists, so nothing was saved: go back to the list of types.',
+    });
+  });
+
+  it('[TRV-14] says that nothing was saved when the database is out of reach', () => {
+    expect(refusedState({ kind: 'database-not-configured' }, { preset: 'formal' })).toStrictEqual({
+      preset: 'formal',
+      message: 'Nothing was saved because the server cannot be reached: try again later.',
+    });
+  });
+
+  it('[TAX-01] [TAX-21] [DSN-10] gives each field its error, the sheet in its order then the reason', () => {
+    const state = refusedState(
+      {
+        kind: 'invalid_fields',
+        fields: { reason: 'required', definition: 'required', name: 'required' },
+      },
+      {},
+    );
+
+    expect(state).toStrictEqual({
+      errors: {
+        name: 'Enter a name for the type.',
+        definition: 'Definition is needed for a validated type: fill it in.',
+        reason: 'Enter the reason for the change.',
+      },
+    });
+    expect(Object.keys(state.errors ?? {})).toStrictEqual(['name', 'definition', 'reason']);
+  });
+
+  it('[TAX-21] [DSN-20] [DSN-21] writes each rule that the reason breaks, the counts by formatCount', () => {
+    const state = refusedState(
+      {
+        kind: 'invalid_fields',
+        fields: {
+          reason: [
+            { kind: 'too_long', length: 1204, maxLength: 1000 },
+            { kind: 'quotation_mark', character: '«' },
+          ],
+        },
+      },
+      {},
+    );
+
+    expect(state.errors).toStrictEqual({
+      reason:
+        'The reason has 1,204 characters, more than the maximum of 1,000: shorten it. ' +
+        'The reason contains a quotation mark («): remove it.',
+    });
+  });
+
+  it('[TAX-01] [CL-TAX-14] [CL-TAX-17] names the threshold and the criterion that a proposal cannot take', () => {
+    expect(
+      refusedState(
+        {
+          kind: 'invalid_fields',
+          fields: { coverageThreshold: 'out_of_range', switchedOffCriterion: 'not_offered' },
+        },
+        {},
+      ).errors,
+    ).toStrictEqual({
+      coverageThresholdOutlets:
+        'Give the coverage threshold in whole numbers, 2 to 10 outlets within 1 to 7 days, or leave both empty.',
+      switchedOffCriterion:
+        'Co-occurring cases are not counted as doubtful at the moment, so they cannot be switched off: choose another criterion or none.',
+    });
+  });
+});
+
+describe('the errors of a form that no screen sends', () => {
+  it('[TAX-01] names the choice of the sheet outside its list', () => {
+    expect(
+      sheetParseErrors({ kind: 'unknown_choice', fields: ['documentationDifficulty'] }),
+    ).toStrictEqual({ documentationDifficulty: CHOOSE_LISTED });
+  });
+
+  it('[TAX-22] asks for the scope of a substantive change, and refuses a choice outside its list', () => {
+    expect(qualificationErrors({ field: 'scope', problem: 'required' })).toStrictEqual({
+      scope: 'Choose whether the substantive change broadens the type, narrows it or both.',
+    });
+    expect(
+      qualificationErrors({ field: 'qualification', problem: 'unknown_choice' }),
+    ).toStrictEqual({ qualification: CHOOSE_LISTED });
+  });
+});

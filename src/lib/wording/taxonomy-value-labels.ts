@@ -26,4 +26,14 @@ export const TAXONOMY_VALUE_LABELS = {
     ['merged_into', 'Merged into {type}'],
     ['split_into', 'Split into {types}'],
   ],
+  SubstantiveChangeScope: [
+    ['broadens', 'Broadens the type'],
+    ['narrows', 'Narrows the type'],
+    ['both', 'Both'],
+  ],
+  TypeSheetChangeKind: [
+    ['formal', 'Formal change'],
+    ['substantive', 'Substantive change'],
+    ['criterion_switch', 'Criterion switch changed'],
+  ],
 } as const;
