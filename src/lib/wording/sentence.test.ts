@@ -20,6 +20,7 @@ import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
 import { taxonomyTypeSheetSentences } from './sentences/taxonomy-type-sheet';
+import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
 import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
 import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
@@ -43,6 +44,7 @@ const SPEC_FILES = [
   'sensitivity.ts',
   'statistics.ts',
   'taxonomy-type-sheet.ts',
+  'taxonomy-type-validate.ts',
   'taxonomy-types-merge.ts',
   'taxonomy.ts',
   'tracking.ts',
@@ -55,7 +57,12 @@ const AREA_SLOT =
 const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   overview: overviewSentences,
   players: playersSentences,
-  taxonomy: { ...taxonomySentences, ...taxonomyTypesMergeSentences, ...taxonomyTypeSheetSentences },
+  taxonomy: {
+    ...taxonomySentences,
+    ...taxonomyTypesMergeSentences,
+    ...taxonomyTypeSheetSentences,
+    ...taxonomyTypeValidateSentences,
+  },
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
@@ -72,7 +79,12 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
 // The files of each area that more than one file holds, spread into one table of names by
 // `sentence`, so that a name in two of them would replace one sentence with another.
 const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, string>>[]>> = {
-  taxonomy: [taxonomySentences, taxonomyTypesMergeSentences, taxonomyTypeSheetSentences],
+  taxonomy: [
+    taxonomySentences,
+    taxonomyTypesMergeSentences,
+    taxonomyTypeSheetSentences,
+    taxonomyTypeValidateSentences,
+  ],
   interface: [interfaceSentences, interfaceSettingsSentences],
 };
 // Every fixed sentence, by its key: `sensitivity.possible`.

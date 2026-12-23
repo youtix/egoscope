@@ -185,6 +185,11 @@ const INSTANCE_SCHEMAS = {
   'own-type-to-withdraw': z.strictObject({
     type: z.strictObject({ id: z.string(), name: z.string() }),
   }),
+  'own-types-to-validate': z.strictObject({
+    undated: z.strictObject({ id: z.string(), name: z.string() }),
+    research: z.strictObject({ id: z.string(), name: z.string() }),
+    calendarDerived: z.strictObject({ id: z.string(), name: z.string() }),
+  }),
 };
 
 // What each per-caller scenario answers, by name, and the schema of each answer as a plain

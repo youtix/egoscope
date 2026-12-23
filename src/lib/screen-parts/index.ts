@@ -11,6 +11,14 @@ export { AlertLine } from './alerts/alert-line';
 export { requestDeadlineText } from './backtests/request-deadline';
 export type { RequestDeadlineText, ShownDeadline } from './backtests/request-deadline';
 
+// --- backtests: the supplementary requests proposed for one type ---
+export { SupplementProposals } from './backtests/supplement-proposals';
+export type {
+  SupplementLineOffer,
+  SupplementProposalLine,
+  SupplementProposalsProps,
+} from './backtests/supplement-proposals';
+
 // --- sensitivity: the verdicts chance alone would produce and the last parameter change ---
 export { ChanceVerdicts } from './sensitivity/chance-verdicts';
 export { ParameterChange } from './sensitivity/parameter-change';
