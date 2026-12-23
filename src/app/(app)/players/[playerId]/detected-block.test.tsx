@@ -70,11 +70,12 @@ async function servedDatabase(at: EpochMs = AT): Promise<Database> {
   return database.db;
 }
 
-/** Renders the block of `playerId` in Lot 2 and gives the text that the indicator shows. */
+/** Renders the block of `playerId` in Lot 2 and gives the text that the indicator shows under its label. */
 async function exposureShown(playerId: string): Promise<string | null> {
   const DetectedBlock = await blockOfLot('2');
   render(await DetectedBlock({ playerId }));
-  return screen.getByRole('term', { name: 'Exposure' }).nextElementSibling?.textContent ?? null;
+  expect(screen.getByText('Exposure', { exact: true })).toBeVisible();
+  return screen.getByText(/ citing this player, over the last /u).textContent;
 }
 
 /** Each listed event's facts, its label and its value, in the list's order. */
@@ -346,7 +347,10 @@ describe('DetectedBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       render(await DetectedBlock({ playerId: player.id }));
 
-      expect(screen.getByRole('heading', { level: 2, name: 'Detected events' })).toBeVisible();
+      const block = screen.getByRole('region', { name: 'Detected events' });
+      expect(
+        within(block).getByRole('heading', { level: 2, name: 'Detected events' }),
+      ).toBeVisible();
       expect(listedFacts()).toStrictEqual([
         ['Media storm', '92', `Dating to verify, ${AFTER_TIP_OFF}`],
         ['Media storm', 'You'],

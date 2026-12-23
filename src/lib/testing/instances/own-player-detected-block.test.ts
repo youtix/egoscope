@@ -86,6 +86,15 @@ describe('ownPlayerDetectedBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await expect(exposure(db, written.player.id)).resolves.toBe(5);
   });
 
+  it('[JOU-03] leaves out of the answer the count of exactly the period’s length ago, which the indicator leaves out too', async () => {
+    await setOwnerParam(db, 'players.exposureWindowDays', 10);
+
+    const written = await ownPlayerDetectedBlock.write(db, A);
+
+    expect(written.exposure).toStrictEqual({ articleCount: 5, windowDays: 10 });
+    await expect(exposure(db, written.player.id)).resolves.toBe(5);
+  });
+
   it('[JOU-26] [DET-43] [DET-25] [DET-32] writes the three detected events that the block lists, newest first: the model’s with its mark, the dismissed one and the owner’s', async () => {
     const written = await ownPlayerDetectedBlock.write(db, A);
 
