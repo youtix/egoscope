@@ -212,6 +212,17 @@ function optionsOf(name: string): readonly (readonly [string | null, string | nu
   return options.map((option) => [option.getAttribute('value'), option.textContent] as const);
 }
 
+/**
+ * The calls of `mock`, the test's database written "db", so that a failing assertion prints
+ * the arguments that matter and never the whole database.
+ */
+function callsOf(
+  mock: Readonly<{ mock: Readonly<{ calls: readonly (readonly unknown[])[] }> }>,
+  db: Database,
+): readonly (readonly unknown[])[] {
+  return mock.mock.calls.map((call) => call.map((argument) => (argument === db ? 'db' : argument)));
+}
+
 /** The WCAG 2.2 AA violations of `element`. */
 async function violations(element: Element): Promise<readonly unknown[]> {
   const results = await axe.run(element, WCAG_22_AA);
@@ -237,7 +248,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Home or away', 'Away'],
       ['Phase', 'Regular season'],
     ]);
-    expect(vi.mocked(team)).toHaveBeenCalledWith(db, OPPONENT.teamId, '2024-25');
+    expect(callsOf(vi.mocked(team), db)).toContainEqual(['db', OPPONENT.teamId, '2024-25']);
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
@@ -259,7 +270,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await block(player.id);
 
     expect(valueOf('Opponent')).toBe('Unknown');
-    expect(vi.mocked(team)).not.toHaveBeenCalled();
+    expect(callsOf(vi.mocked(team), db)).toStrictEqual([]);
   });
 
   it('[CA-STA-16] [JOU-21] [JOU-02] [STA-46] shows his games and minutes of the season, five games missed in a row and his last game, never a cause', async () => {
@@ -314,11 +325,13 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['SD', '0.120'],
       ['Status', 'Finalpartial'],
     ]);
-    expect(vi.mocked(seasonBaseline)).toHaveBeenCalledExactlyOnceWith(
-      db,
-      { playerId: player.id, season: SEASON, phase: { regularSeasonAt: AT } },
-      expect.any(Object),
-    );
+    expect(callsOf(vi.mocked(seasonBaseline), db)).toStrictEqual([
+      [
+        'db',
+        { playerId: player.id, season: SEASON, phase: { regularSeasonAt: AT } },
+        expect.any(Object),
+      ],
+    ]);
     await user.click(screen.getByRole('button', { name: 'Season baseline' }));
     expect(await screen.findByText(BASELINE_DEFINITION)).toBeInTheDocument();
     await expect(violations(container)).resolves.toStrictEqual([]);
@@ -346,11 +359,11 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Baseline', 'Postseason1 game'],
       ['Status', 'Being built'],
     ]);
-    expect(vi.mocked(seasonBaseline)).toHaveBeenLastCalledWith(
-      db,
+    expect(callsOf(vi.mocked(seasonBaseline), db).at(-1)).toStrictEqual([
+      'db',
       { playerId: player.id, season: SEASON, phase: { postseasonTeamId: 7 } },
       expect.any(Object),
-    );
+    ]);
     // The first label of the baseline status opens its definition, the second is plain.
     expect(screen.getAllByRole('button', { name: 'Status' })).toHaveLength(1);
     await expect(violations(container)).resolves.toStrictEqual([]);
@@ -372,7 +385,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(valueOf('Career fetch')).toBe('9 of 14 seasons');
     expect(valueOf('Estimated end')).toBe('Sun 29 Nov 2026');
-    expect(vi.mocked(fetchProgress)).toHaveBeenCalledWith(db, player.id);
+    expect(callsOf(vi.mocked(fetchProgress), db)).toContainEqual(['db', player.id]);
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
@@ -416,15 +429,19 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await block(player.id);
 
-    expect(vi.mocked(gameLog)).toHaveBeenCalledWith(
-      db,
+    expect(callsOf(vi.mocked(gameLog), db)).toContainEqual([
+      'db',
       player.id,
       gameDayStart(toIsoDate('2026-10-20')) - 1,
-    );
-    expect(vi.mocked(seasonsOf)).toHaveBeenCalledWith(db, player.id, {
-      at: AT,
-      firstCoveredSeason: '1993-94',
-    });
+    ]);
+    expect(callsOf(vi.mocked(seasonsOf), db)).toContainEqual([
+      'db',
+      player.id,
+      {
+        at: AT,
+        firstCoveredSeason: '1993-94',
+      },
+    ]);
     expect(optionsOf('Season')).toStrictEqual([
       ['2025-26', '2025-26'],
       [SEASON, SEASON],
@@ -455,7 +472,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await block(player.id);
 
-    expect(vi.mocked(gameLog)).not.toHaveBeenCalled();
+    expect(callsOf(vi.mocked(gameLog), db)).toStrictEqual([]);
     expect(screen.queryByRole('combobox', { name: 'Game' })).not.toBeInTheDocument();
   });
 
@@ -485,6 +502,26 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(screen.queryByText('Mapping to establish')).not.toBeInTheDocument();
     expect(valueOf('Games played')).toBe('14');
+  });
+
+  it('[STA-48] names the seasons whose schedule is not read, and still reads his statistics', async () => {
+    const db = await servedDatabase();
+    const player = await insertPlayer(db);
+    vi.mocked(nextGame).mockResolvedValueOnce(
+      err({ kind: 'schedule_not_read', candidates: ['2025-26', SEASON] }),
+    );
+
+    await block(player.id);
+
+    expect(facts()).toStrictEqual([
+      [
+        'Next game',
+        'Not known yet: the schedule of 2025-26 or 2026-27 is not read from the stats source.',
+      ],
+    ]);
+    expect(
+      screen.getByRole('heading', { name: 'No statistics yet', level: 3 }),
+    ).toBeInTheDocument();
   });
 
   it('[CL-IHM-19] shows the one generic page for an identifier that matches no player', async () => {

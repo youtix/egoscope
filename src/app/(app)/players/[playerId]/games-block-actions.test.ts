@@ -158,6 +158,17 @@ async function servedPlayer(): Promise<Readonly<{ db: Database; playerId: string
   return { db: database.db, playerId: player.id };
 }
 
+/**
+ * The calls of `mock`, the test's database written "db", so that a failing assertion prints
+ * the arguments that matter and never the whole database.
+ */
+function callsOf(
+  mock: Readonly<{ mock: Readonly<{ calls: readonly (readonly unknown[])[] }> }>,
+  db: Database,
+): readonly (readonly unknown[])[] {
+  return mock.mock.calls.map((call) => call.map((argument) => (argument === db ? 'db' : argument)));
+}
+
 /** The units of the fetch queue, in their order: kind, season, level and manual mark. */
 async function queued(db: Database) {
   return db
@@ -206,7 +217,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { kind: 'season_box_scores', season: CURRENT, priority: 3, isManualRefetch: true },
       ],
     ]);
-    expect(requestRun).toHaveBeenCalledExactlyOnceWith(db, registry(), 'statistics-fetch');
+    expect(callsOf(requestRun, db)).toStrictEqual([['db', registry(), 'statistics-fetch']]);
     expect(refresh).toHaveBeenCalledOnce();
   });
 
@@ -234,7 +245,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { kind: 'season_games', season: CURRENT, priority: 5, isManualRefetch: true },
       { kind: 'season_box_scores', season: CURRENT, priority: 5, isManualRefetch: true },
     ]);
-    expect(gameLog).not.toHaveBeenCalled();
+    expect(callsOf(gameLog, db)).toStrictEqual([]);
   });
 
   it('[STA-44] [STA-40] [CL-STA-33] refetches one final game of his season at level 3', async () => {
@@ -246,9 +257,16 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       message: REQUESTED,
     });
 
-    expect(requestRefetch).toHaveBeenCalledWith(db, { kind: 'game', gameId: 80, priority: 3 });
-    expect(requestRun).toHaveBeenCalledWith(db, registry(), 'statistics-fetch');
-    expect(gameLog).toHaveBeenCalledWith(db, playerId, gameDayStart(toIsoDate('2026-10-20')) - 1);
+    expect(callsOf(requestRefetch, db)).toContainEqual([
+      'db',
+      { kind: 'game', gameId: 80, priority: 3 },
+    ]);
+    expect(callsOf(requestRun, db)).toContainEqual(['db', registry(), 'statistics-fetch']);
+    expect(callsOf(gameLog, db)).toContainEqual([
+      'db',
+      playerId,
+      gameDayStart(toIsoDate('2026-10-20')) - 1,
+    ]);
   });
 
   it('[STA-44] [STA-40] refetches his whole history at level 5', async () => {
@@ -260,7 +278,10 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       message: REQUESTED,
     });
 
-    expect(requestRefetch).toHaveBeenCalledWith(db, { kind: 'history', playerId, priority: 5 });
+    expect(callsOf(requestRefetch, db)).toContainEqual([
+      'db',
+      { kind: 'history', playerId, priority: 5 },
+    ]);
     expect(requestRun).toHaveBeenCalledOnce();
     expect(requireSession).toHaveBeenCalledWith(`/players/${playerId}`);
   });
@@ -280,7 +301,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ).resolves.toStrictEqual({ status: 'succeeded', message: REQUESTED });
 
       await expect(queued(db)).resolves.toHaveLength(2);
-      expect(requestRun).toHaveBeenCalledWith(db, registry(), 'statistics-fetch');
+      expect(callsOf(requestRun, db)).toContainEqual(['db', registry(), 'statistics-fetch']);
     },
   );
 
@@ -295,7 +316,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     await expect(queued(db)).resolves.toStrictEqual([]);
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(callsOf(requestRun, db)).toStrictEqual([]);
     expect(refresh).not.toHaveBeenCalled();
   });
 
@@ -385,7 +406,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     await expect(queued(db)).resolves.toStrictEqual([]);
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(callsOf(requestRun, db)).toStrictEqual([]);
   });
 
   it('says the refetch cannot be requested when the session cannot be checked or the database fails', async () => {
