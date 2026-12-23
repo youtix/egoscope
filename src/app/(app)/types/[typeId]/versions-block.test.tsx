@@ -187,7 +187,7 @@ describe('the versions block of the type sheet', { timeout: DATABASE_TEST_TIMEOU
       .set({ createdAt: hourOf(0) })
       .where(eq(typeSheetVersions.versionNumber, 1));
     return database.close;
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[CA-TAX-14] [TAX-26] reads two erased for the version whose requalification erased two events', async () => {
     await addVersion(db, 2, {

@@ -424,7 +424,8 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   that the next test of the file takes it in milliseconds, while a database left open holds about
   200 MB and costs the next test a full start. A database test uses the named timeout
   `DATABASE_TEST_TIMEOUT_MS` of
-  `@/lib/testing`, for its suite and for the hook that builds its database.
+  `@/lib/testing`, for its suite and for the hook that builds its database: lint refuses such a
+  hook without a timeout.
 - `next dev` migrates the PGlite of `.pglite/` at its first query, then keeps it through every
   reload until it stops: restart `next dev` after `bun run db:generate` to apply a new migration.
 - No test reaches the database that the shell running it points to, which may export the

@@ -59,7 +59,7 @@ describe('GET /api/exports/[kind]', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
     harness.getDirectDb.mockReset().mockResolvedValue({ ok: true, db });
     harness.requireSession.mockReset().mockResolvedValue({ ok: true, value: SESSION });
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[TRV-56] sends a request without a session to the login page, which brings it back, and exports nothing', async () => {
     const redirect = '/login?next=%2Fapi%2Fexports%2Ffull';

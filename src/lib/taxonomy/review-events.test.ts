@@ -240,7 +240,7 @@ describe(
         restoreClock();
         await database.close();
       };
-    });
+    }, DATABASE_TEST_TIMEOUT_MS);
 
     describe('requalifyEvent', () => {
       it('[TAX-25] [TAX-26] [CL-TAX-07] conforms: the current version, the mark cleared, one conforming on the new version, a recalculation', async () => {

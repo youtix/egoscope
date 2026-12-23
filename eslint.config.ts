@@ -1112,6 +1112,7 @@ const composed = defineConfig(
         },
       ],
       'egoscope/no-skipped-tests': 'error',
+      'egoscope/database-hook-timeout': 'error',
       // A test that checks types alone asserts by `expectTypeOf` or `assertType`. The
       // plugin's `typecheck` setting would count them too, but it also lets
       // vitest/valid-title pass a title held in a variable, which its pattern then never

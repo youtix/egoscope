@@ -151,7 +151,7 @@ describe('the taxonomy read API', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       restoreClock();
       await database.close();
     };
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('validatedSheets', () => {
     it.each(['research_prompt', 'import', 'classification'] as const)(

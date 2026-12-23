@@ -166,7 +166,7 @@ describe('the archive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const created = await createTestDatabase();
     onTestFinished(created.close);
     db = created.db;
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[TRV-52] holds a readme first, one JSON Lines file per table that the schema exports, and the manifest last', async () => {
     const { player } = await profiledPlayer(db);

@@ -33,7 +33,7 @@ describe('the collection factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       restoreClock();
       await database.close();
     };
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('writes an active, never-read source of an invented outlet, each with its own feed', async () => {
     const first = await insertPressSource(db);

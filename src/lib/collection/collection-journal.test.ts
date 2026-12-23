@@ -329,7 +329,7 @@ describe('the collection journal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       restoreClock();
       await database.close();
     };
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[COL-48] [CL-COL-07] lists the collection runs newest first, each with its origin, catch-up, reads, totals and gaps', async () => {
     const { firstEntry, secondEntry, thirdEntry } = await entries(db);
