@@ -194,7 +194,10 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       .where(and(eq(typeSheetVersions.eventTypeId, id), eq(typeSheetVersions.versionNumber, 1)));
   }
 
-  /** The tasks whose runs were asked, in order, each of the served database. */
+  /**
+   * The tasks whose runs were asked, in order, each of the served database: a failure prints
+   * these names, never the calls, whose database and registry would exhaust the heap.
+   */
   function runsAsked(): readonly string[] {
     return harness.requestRun.mock.calls.map(([database, , task]) =>
       database === db ? task : `${task} of another database`,
@@ -209,7 +212,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       currentVersionNumber: null,
     });
     expect(await firstVersionCount()).toStrictEqual([]);
-    expect(harness.requestRun).not.toHaveBeenCalled();
+    expect(runsAsked()).toStrictEqual([]);
     expect(harness.refresh).not.toHaveBeenCalled();
   }
 
@@ -366,7 +369,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
           'This type is no longer a proposal, so it cannot be validated here. Its status: Rejected.',
         errors: {},
       });
-      expect(harness.requestRun).not.toHaveBeenCalled();
+      expect(runsAsked()).toStrictEqual([]);
     });
 
     it('[CL-IHM-19] refuses a type that no longer exists, and a target that names none without asking for the session', async () => {
@@ -392,7 +395,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
         [0, 1, 2].map(() => ({ status: 'failed', message: GONE, errors: {} })),
       );
       expect(harness.requireSession).toHaveBeenCalledOnce();
-      expect(harness.requestRun).not.toHaveBeenCalled();
+      expect(runsAsked()).toStrictEqual([]);
     });
 
     it('[TRV-58] sends a device without a session back to the screen, without touching the database', async () => {
@@ -418,7 +421,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       );
 
       expect(state).toStrictEqual({ status: 'failed', message: NOT_VALIDATED_NOW, errors: {} });
-      expect(harness.requestRun).not.toHaveBeenCalled();
+      expect(runsAsked()).toStrictEqual([]);
     });
 
     it('[TAX-20] [CL-BKT-25] rolls the validation back when a step after it fails: the type stays a proposal at its version, with no count and no run asked', async () => {
@@ -470,7 +473,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
         [],
       ]);
       expect(harness.refresh).toHaveBeenCalledOnce();
-      expect(harness.requestRun).not.toHaveBeenCalled();
+      expect(runsAsked()).toStrictEqual([]);
       expect(harness.requireSession).toHaveBeenCalledExactlyOnceWith(
         '/types/contract-dispute/validate',
       );
