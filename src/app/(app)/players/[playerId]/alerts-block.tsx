@@ -1,6 +1,6 @@
 import { list } from '@/lib/alerts';
 import { getDb, isUuid } from '@/lib/db';
-import { isLotActive } from '@/lib/navigation';
+import { isLotActive, paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { AlertLine } from '@/lib/screen-parts';
 import { Card, EmptyState } from '@/lib/ui';
@@ -48,6 +48,7 @@ export async function AlertsBlock({
               <AlertLine
                 line={line}
                 zone={zone}
+                sheetPath={paths.alertSheet}
                 plain={{ eventType: index > 0, verdict: index !== firstVerdict }}
               />
             </li>

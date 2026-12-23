@@ -1,10 +1,10 @@
-import { paths } from '@/lib/navigation';
 import { formatGameTime } from '@/lib/time';
 import { Badge, DefinitionList, GlossaryTerm, StatusPill, TextLink, Verdict } from '@/lib/ui';
 import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
 import type { AlertSheetLine, ExpectedGameEntry, SheetSnapshot } from '@/lib/alerts';
 import type { DefinitionItem } from '@/lib/ui';
+import type { Route } from 'next';
 import type { ComponentProps, ReactNode } from 'react';
 
 /**
@@ -18,6 +18,12 @@ type AlertLineProps = Readonly<{
   /** The owner's zone, `display.timeZone`, in which the game is written. */
   zone: string;
   plain: AlertLinePlainTerms;
+  /**
+   * The address of an alert sheet, `paths.alertSheet` of `@/lib/navigation`, which the route
+   * passes in: the barrel of `@/lib/navigation` carries server-only code, and client
+   * components import this part's barrel.
+   */
+  sheetPath: (sheetNumber: number) => Route;
 }>;
 
 type VerdictValue = ComponentProps<typeof Verdict>['verdict'];
@@ -64,7 +70,7 @@ function gameItem(entry: ExpectedGameEntry, zone: string): DefinitionItem {
  * confidence and valid cases, or "Profile being computed" while its profile has no values
  * yet (ALE-05, ALE-06, ALE-24, ALE-26).
  */
-export function AlertLine({ line, zone, plain }: AlertLineProps): ReactNode {
+export function AlertLine({ line, zone, plain, sheetPath }: AlertLineProps): ReactNode {
   const { issuedProfile: profile, expectedGame } = line;
   const types: DefinitionItem = {
     term: <GlossaryTerm term="eventType" plain={plain.eventType} />,
@@ -75,7 +81,7 @@ export function AlertLine({ line, zone, plain }: AlertLineProps): ReactNode {
     <div className="flex flex-col gap-2">
       <p className="flex flex-wrap items-center gap-2">
         <TextLink
-          href={paths.alertSheet(line.number)}
+          href={sheetPath(line.number)}
           label={sentence('tracking.sheetNumber', { n: formatCount(line.number) })}
         />
         <StatusPill label={label('AlertSheetStatus', line.status)} />
