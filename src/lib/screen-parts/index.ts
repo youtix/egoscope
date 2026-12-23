@@ -43,3 +43,11 @@ export {
   sheetFieldLabel,
   switchedOffCriterionOptions,
 } from './taxonomy/sheet-labels';
+
+// --- backtests: the supplementary requests proposed for one type ---
+export { SupplementProposals } from './backtests/supplement-proposals';
+export type {
+  SupplementLineOffer,
+  SupplementProposalLine,
+  SupplementProposalsProps,
+} from './backtests/supplement-proposals';
