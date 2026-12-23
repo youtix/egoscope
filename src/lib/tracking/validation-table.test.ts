@@ -71,7 +71,6 @@ const ONE_CONFIRMING = {
 const WITHDRAWN_EVENTS = 3;
 // A stored value or an identifier, never a sentence (SUI-29).
 const IDENTIFIER = /^[a-z\d_-]+$/u;
-const BUDGET = DAY;
 
 const PROFILE: Forecast = {
   source: 'player_profile',
@@ -279,6 +278,18 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(change?.journalEntryId).not.toBe(before.lastCalculationChange?.journalEntryId);
   });
 
+  it('[SUI-29] [CL-SUI-20] reads the whole table in one read-only repeatable-read snapshot', async () => {
+    await measuredCase(db, { game: games.first });
+    const snapshots = vi.spyOn(db, 'transaction');
+
+    await validationTable(db, { player: P01 });
+
+    expect(snapshots).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+  });
+
   it('[SUI-23] [CL-SUI-20] keeps the rows that name the chosen player, type or both, with the overall rows computed over every case', async () => {
     await insertEventType(db, { id: ARENA, name: 'Arena change' });
     await insertPlayer(db, { source: 'p02' });
@@ -384,8 +395,7 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CA-SUI-13] [CL-DET-09] leaves out a case whose event was dismissed before the game, and shows one dismissed after it as an exit with its gap in the forecast direction', async () => {
-    const start = FOURTH_TIP_OFF;
-    await measuredCase(db, { game: games.fourth, event: dismissedAt(start - HOUR) });
+    await measuredCase(db, { game: games.fourth, event: dismissedAt(FOURTH_TIP_OFF - HOUR) });
     const before = await validationTable(db);
     await measuredCase(db, { game: games.first, event: dismissedAt(NOW - HOUR) });
 
@@ -408,14 +418,13 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CA-SUI-14] [CL-SUI-10] counts a case dismissed before tip-off and reinstated after the game among the cases now in by an entry, never as confirmed or refuted', async () => {
-    const start = FOURTH_TIP_OFF;
     const { trackedCaseId, eventId } = await measuredCase(db, { game: games.fourth });
     await insertTrackedDecision(db, {
       trackedCaseId,
       overrides: {
         kind: 'event_dismissed',
         playerEventId: eventId,
-        decidedAt: new Date(start - HOUR),
+        decidedAt: new Date(FOURTH_TIP_OFF - HOUR),
       },
     });
     await insertTrackedDecision(db, {
@@ -424,7 +433,7 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         kind: 'event_reinstated',
         effect: 'entry',
         playerEventId: eventId,
-        decidedAt: new Date(start + DAY),
+        decidedAt: new Date(FOURTH_TIP_OFF + DAY),
       },
     });
 
@@ -494,10 +503,8 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const first = await validationTable(db);
     const second = await validationTable(db);
     await db.transaction(async (tx) => requestFullRecalculation(tx, 'recalculation'));
-    const recalculated = await processRecalculationJobs(
-      { db, budget: { endsAt: NOW + BUDGET } },
-      [],
-    );
+    const budget = { endsAt: NOW + DAY };
+    const recalculated = await processRecalculationJobs({ db, budget }, []);
     const afterRecalculation = await validationTable(db);
 
     expect(recalculated).toStrictEqual({ ok: true, value: { kind: 'done' } });
