@@ -20,6 +20,7 @@ import { format, resolveConfig } from 'prettier';
 
 import { createTestDatabase } from '@/lib/db';
 import { listRegistry } from '@/lib/params';
+import { valueLabel } from '@/lib/wording';
 
 import type { ParameterOrigin, RegistryRow } from '@/lib/params';
 
@@ -57,17 +58,7 @@ export async function registryRows(): Promise<readonly RegistryRow[]> {
 
 /** The label of an origin, as the glossary's `ParameterOrigin` writes it. */
 function originLabel(origin: ParameterOrigin): string {
-  switch (origin) {
-    case 'journal_decision': {
-      return 'Decision';
-    }
-    case 'journal_hypothesis': {
-      return 'Hypothesis';
-    }
-    case 'local_hypothesis': {
-      return 'Local hypothesis, to be confirmed';
-    }
-  }
+  return valueLabel('ParameterOrigin', origin);
 }
 
 function parameterSection(row: RegistryRow): readonly string[] {
