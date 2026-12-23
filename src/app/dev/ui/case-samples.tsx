@@ -211,7 +211,7 @@ const filtered = (list: Samples): Samples['filter'] => ({
 });
 
 const FILLED = listOf(
-  'Sample cases',
+  'Listed cases',
   groupsOf(
     {
       valid: [GROUPED],
@@ -224,11 +224,11 @@ const FILLED = listOf(
   { heading: { text: 'Cases', term: 'case', plain: false } },
 );
 const NONE = listOf(
-  'Sample cases, none yet',
+  'Listed cases, none yet',
   groupsOf({ valid: [], excluded: [], notMeasurable: [], awaiting: [] }, true),
 );
 const TRACKED_BASE = listOf(
-  'Sample cases, filtered',
+  'Listed cases, filtered',
   groupsOf({ valid: [], excluded: [], notMeasurable: [], awaiting: [CALENDAR] }, true),
 );
 const TRACKED: Samples = {
@@ -237,7 +237,7 @@ const TRACKED: Samples = {
   filterStatus: '1 "Tracked" case of 4',
 };
 const NO_MATCH_BASE = listOf(
-  'Sample cases, filtered to none',
+  'Listed cases, filtered to none',
   groupsOf({ valid: [], excluded: [], notMeasurable: [], awaiting: [] }, true),
 );
 const NO_MATCH: Samples = {

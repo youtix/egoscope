@@ -40,10 +40,10 @@ describe('CaseSamples', () => {
     expect(
       screen.getAllByRole('search').map((filter) => filter.getAttribute('aria-label')),
     ).toStrictEqual([
-      'Sample cases',
-      'Sample cases, none yet',
-      'Sample cases, filtered',
-      'Sample cases, filtered to none',
+      'Listed cases',
+      'Listed cases, none yet',
+      'Listed cases, filtered',
+      'Listed cases, filtered to none',
     ]);
   });
 
