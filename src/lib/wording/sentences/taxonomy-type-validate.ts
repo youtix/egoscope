@@ -21,8 +21,7 @@ export const taxonomyTypeValidateSentences = {
   // What a validated type leads to (TAX-20, CL-TAX-19, CL-TAX-20, CL-BKT-25, CL-BKT-26,
   // CL-IHM-31): the type validated, the derivation that a calendar-derived type started,
   // the supplementary requests proposed to the players whose imported backtest lacks a
-  // research type, none, the hint of an offer to update a request to do, and the refusals
-  // of an acceptance
+  // research type, none, and the hint of an offer to update a request to do
   typeValidated: 'This type is validated.',
   validationDerivationStarted:
     'Its events are derived from the schedule: their derivation for the followed players started at its validation.',
@@ -33,13 +32,6 @@ export const taxonomyTypeValidateSentences = {
   noSupplementsReason:
     'No player with an imported backtest lacks this type, so there is nothing to request for it now.',
   supplementUpdateHint: 'Open his request to do and update it: the update adds this type.',
-  supplementNotAccepted: 'Supplement not accepted',
-  supplementNoLongerProposed:
-    'This supplement is no longer proposed: reload the screen to see those left.',
-  supplementCareerNotStarted:
-    "This player's first NBA game is still to come, so there is nothing to research for him yet.",
-  supplementUnavailable:
-    'The supplement could not be accepted right now: try again in a few minutes.',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

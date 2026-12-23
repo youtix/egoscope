@@ -111,6 +111,8 @@ const STORED_SHEET = {
   coverageThresholdDays: null,
 };
 const NOT_VALIDATED_NOW = 'The type could not be validated right now: try again in a few minutes.';
+// A player identifier that no followed player carries.
+const GONE_PLAYER = '6f1c2a4e-9b7d-4c3a-8e5f-1a2b3c4d5e6f';
 const GONE = 'This type no longer exists: open the types list to find those left.';
 
 /** A form of the checklist with the boxes of `points` checked. */
@@ -230,7 +232,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
   }
 
   describe('validateType', () => {
-    it('[CA-TAX-11] [TAX-20] [CL-BKT-25] validates a research type once each point is confirmed, records on version 1 one supplement proposed for each of the three profiled players, then asks for the recalculation after the commit [CL-SEN-16]', async () => {
+    it('[CA-TAX-11] [TAX-20] [CL-BKT-25] [CL-SEN-16] validates a research type once each point is confirmed, records on version 1 one supplement proposed for each of the three profiled players, then asks for the recalculation after the commit', async () => {
       const { validateType, proposedSupplements } = await load();
       for (const source of ['p01', 'p02', 'p03'] as const) {
         await profiled(source);
@@ -484,7 +486,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       const unprofiled = await insertPlayer(db, { source: 'p04' });
       await validatedType();
       const notProposed =
-        'This supplement is no longer proposed: reload the screen to see those left.';
+        'This supplement is no longer proposed. Reload the page to see what is proposed now.';
 
       const states = [
         await acceptTypeSupplement({ typeId: PROPOSAL, playerId: unprofiled.id }),
@@ -494,6 +496,33 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       expect(states).toStrictEqual([0, 1].map(() => ({ status: 'failed', message: notProposed })));
       expect(await requestsToDo(unprofiled)).toStrictEqual([]);
       expect(harness.refresh).not.toHaveBeenCalled();
+    });
+
+    it('[BKT-01] [BKT-05] refuses the supplement of a player withdrawn or no longer followed, as the backtest block of a player says it', async () => {
+      const { acceptTypeSupplement } = await load();
+      const withdrawn = await insertPlayer(db, {
+        source: 'p03',
+        overrides: { status: 'withdrawn' },
+      });
+      await validatedType();
+
+      const states = [
+        await acceptTypeSupplement({ typeId: PROPOSAL, playerId: withdrawn.id }),
+        await acceptTypeSupplement({ typeId: PROPOSAL, playerId: GONE_PLAYER }),
+      ];
+
+      expect(states).toStrictEqual([
+        {
+          status: 'failed',
+          message:
+            'This player is withdrawn, so nothing can be requested for him. Reactivate him first.',
+        },
+        {
+          status: 'failed',
+          message: 'This player is no longer followed. Open the players list to choose another.',
+        },
+      ]);
+      expect(await requestsToDo(withdrawn)).toStrictEqual([]);
     });
 
     it('[CL-BKT-10] refuses the supplement of a player whose first NBA game comes after today', async () => {
@@ -516,7 +545,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       expect(state).toStrictEqual({
         status: 'failed',
         message:
-          "This player's first NBA game is still to come, so there is nothing to research for him yet.",
+          "The player's first NBA game comes after today, so there is nothing to research yet.",
       });
       expect(await requestsToDo(a)).toStrictEqual([]);
     });
@@ -533,7 +562,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
       harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
       expect(await acceptTypeSupplement({ typeId: PROPOSAL, playerId: a.id })).toStrictEqual({
         status: 'failed',
-        message: 'The supplement could not be accepted right now: try again in a few minutes.',
+        message: 'The app could not do this now. Try again, and if it fails again, try later.',
       });
     });
   });
