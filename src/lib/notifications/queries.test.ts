@@ -284,7 +284,12 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
     const send = async (make: typeof callBot = callBot) =>
       make(db, 1, async () => fake.sendMessage(ctx(), { chat: CHAT_ID, text: 'Hello' }));
 
-    it.each<TelegramError['kind']>(['unreachable', 'timeout', 'unauthorized', 'bot_deactivated'])(
+    it.each<'unreachable' | 'timeout' | 'unauthorized' | 'bot_deactivated'>([
+      'unreachable',
+      'timeout',
+      'unauthorized',
+      'bot_deactivated',
+    ])(
       '[TRV-41] [TRV-44] journals one failed call that answers %s, with the service and the error kind alone, and returns the failure unchanged',
       async (kind) => {
         fake.failNext('sendMessage', [{ kind }]);
