@@ -10,7 +10,7 @@ const HOW_TO = [
 
 // On this shared server the journeys only generate prompts, which store nothing, and read
 // the paste area: the paste, the preview and the creation, which change the drafts that every
-// device shares, run in the account project (e2e/account/types-explore.spec.ts).
+// device shares, run in the account project (e2e/account/journey-040-types-explore.spec.ts).
 test.describe('Explore new types', () => {
   test('[IHM-31] [TAX-16] [IHM-39] starts at the choice of the mode and gives the general prompt with its how-to and its copy button', async ({
     page,
