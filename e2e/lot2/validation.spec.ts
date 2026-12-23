@@ -6,16 +6,18 @@ import type { Locator, Page } from '@playwright/test';
 
 // The scenarios that this journey reads and leaves as they are: a table with a case of the
 // sixth player in every part and the archived row of the eighth, whom no other journey uses;
-// a stored profile of the first player's birthday; and a late sheet of his.
+// the stored media-storm profile of the first player, a tracked media storm of his, which
+// gives him that pair, and a late sheet of his.
 const SCENARIOS = [
   'validation-table',
   'player-with-cases-of-every-status',
+  'closed-sheet-with-outcome',
   'late-and-canceled-sheets',
 ];
 const QUILL = { id: '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f06', name: 'Teodor Quill' };
 const VARGA = { id: '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f01', name: 'Ansel Varga' };
 const HELLER = 'Bram Heller';
-const BIRTHDAY = "Player's birthday";
+const STORM = 'Media storm';
 const ONE_CASE = 'too few tracked cases to conclude (1 of 10)';
 
 /** Chooses `player` in the filter, applies it and waits for its address, as the owner does. */
@@ -70,7 +72,7 @@ test.describe('the validation table', () => {
 
     const player = await openRow(page, QUILL.name);
     await expect(player.getByRole('link', { name: 'Player page' })).toBeVisible();
-    const pair = await openRow(page, `${QUILL.name}, Media storm`);
+    const pair = await openRow(page, `${QUILL.name}, ${STORM}`);
     for (const row of [player, pair]) {
       await expect(row.getByText(ONE_CASE, { exact: true }).first()).toBeVisible();
       // Confirmed, refuted, neutral and without a forecast: his testing set, then his late part.
@@ -110,10 +112,10 @@ test.describe('the validation table', () => {
         .getByRole('link', { name: /^Sheet no\. \d/u })
         .first(),
     ).toHaveAttribute('href', /^\/alerts\/\d+$/u);
-    const pair = await openRow(page, `${VARGA.name}, ${BIRTHDAY}`);
-    await pair.getByRole('link', { name: `Open the profile of ${BIRTHDAY}` }).click();
+    const pair = await openRow(page, `${VARGA.name}, ${STORM}`);
+    await pair.getByRole('link', { name: `Open the profile of ${STORM}` }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/players/${VARGA.id}/profiles/birthday$`, 'u'));
+    await expect(page).toHaveURL(new RegExp(`/players/${VARGA.id}/profiles/media-storm$`, 'u'));
     await expect(page.getByRole('heading', { level: 1, name: 'Profile detail' })).toBeVisible();
   });
 });
