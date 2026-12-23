@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { sentence } from '@/lib/wording';
+import { definition, sentence } from '@/lib/wording';
 
 import { ChangedElsewhereSample, FieldsSample, PendingSample } from './form-samples';
 
@@ -21,6 +21,16 @@ describe('FieldsSample', () => {
     expect(button).toHaveAttribute('popovertarget');
     expect(screen.getByLabelText('Research confidence')).toHaveValue('high');
     expect(screen.getByRole('combobox', { name: 'Research confidence' })).toBeVisible();
+  });
+
+  it('[IHM-15] labels a field of a narrow column by its term, whose definition button stands beside it', () => {
+    render(<FieldsSample />);
+
+    expect(screen.getByRole('button', { name: 'Playing-time threshold' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('playingTimeThreshold').text).id,
+    );
+    expect(screen.getByRole('textbox', { name: 'Playing-time threshold' })).toBeVisible();
   });
 
   it('refuses an empty name, reason and box, in the summary and beside each field', async () => {

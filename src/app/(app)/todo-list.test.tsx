@@ -29,12 +29,13 @@ import {
   setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
-import { todoCount } from '@/lib/todo';
+import { todoCount, todoList } from '@/lib/todo';
 import { definition } from '@/lib/wording';
 
 import { TodoListBlock } from './todo-list';
 
 import type { Database, getDb } from '@/lib/db';
+import type { EventReviewTodoItem } from '@/lib/todo';
 
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
 
@@ -43,6 +44,10 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
 }));
+vi.mock(import('@/lib/todo'), async (importOriginal) => {
+  const todo = await importOriginal();
+  return { ...todo, todoList: vi.fn(todo.todoList) };
+});
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
   refresh: vi.fn(),
@@ -252,7 +257,7 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       'Tattoo revealExplorationProposed on Monday 23 November 2026, 23:00 New York time',
     ]);
     expect(itemsOf('Events and cases to review')).toStrictEqual([
-      'To requalify: an event of Ansel Varga (Media storm)Reference date: Wednesday 20 November 2024',
+      'To requalify: an event of Ansel Varga (Media storm)Reference dateWednesday 20 November 2024',
       'Ejected during the game: a case of Ansel Varga (Media storm)Game of Tuesday 22 October 2024',
     ]);
     expect(itemsOf('Backtest requests to do')[0]).toContain('Prompt copied');
@@ -432,16 +437,50 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
     expect(linksOf('Incidents')[0]).toStrictEqual(['Quota warning — Database', '/status']);
     expect(itemsOf('Events and cases to review')).toStrictEqual([
-      `To requalify: an event of ${player.displayName} (Media storm)Reference date: Tuesday 24 November 2026, 06:00 Paris time`,
+      `To requalify: an event of ${player.displayName} (Media storm)Reference dateTuesday 24 November 2026, 06:00 Paris time`,
     ]);
+    const review = within(sectionOf('Events and cases to review'));
+    expect(review.getByRole('term')).toHaveTextContent(/^Reference date$/u);
+    expect(review.getByRole('definition')).toHaveTextContent(
+      /^Tuesday 24 November 2026, 06:00 Paris time$/u,
+    );
 
     view.unmount();
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
     await shown();
 
     expect(itemsOf('Events and cases to review')).toStrictEqual([
-      `To requalify: an event of ${player.displayName} (Media storm)Reference date: Tuesday 24 November 2026, 00:00 New York time`,
+      `To requalify: an event of ${player.displayName} (Media storm)Reference dateTuesday 24 November 2026, 00:00 New York time`,
     ]);
+  });
+
+  it('[IHM-20] writes no reference date for an event to review that has none', async () => {
+    await servedDatabase();
+    // Both date columns are nullable, though the checks of `events` give every event one:
+    // only the read of the list can hand the block an item with neither.
+    const undated: EventReviewTodoItem = {
+      ref: { kind: 'type_review', id: 'media-storm' },
+      mark: 'to_requalify',
+      eventId: 1,
+      type: { id: 'media-storm', name: 'Media storm' },
+      player: { id: '5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f', displayName: 'Darnell Quayle' },
+      referenceDateOn: null,
+      referenceAt: null,
+      version: { typeId: 'media-storm', versionNumber: 1 },
+    };
+    vi.mocked(todoList).mockResolvedValueOnce({
+      sections: [{ section: 'events_and_cases_to_review', items: [undated], hiddenCount: 0 }],
+      count: 1,
+    });
+
+    await shown();
+
+    expect(itemsOf('Events and cases to review')).toStrictEqual([
+      'To requalify: an event of Darnell Quayle (Media storm)',
+    ]);
+    expect(
+      within(sectionOf('Events and cases to review')).queryByRole('term'),
+    ).not.toBeInTheDocument();
   });
 
   it('[IHM-20] fails, for the error screen to show, when the database cannot be reached', async () => {

@@ -39,6 +39,9 @@ const CONFIDENCE_WORDS = {
   high: 'sensitivity.highConfidence',
 } as const satisfies Record<FigureProfileConfidence, SentenceKey>;
 
+// Which of the figure's two labels are written as plain text.
+type PlainLabels = Readonly<{ verdict: boolean; profileConfidence: boolean }>;
+
 export type VerdictProps = Readonly<{
   /** The verdict: inconclusive, or possible or probable with its direction (SEN-23, SEN-24). */
   verdict: VerdictValue;
@@ -49,9 +52,11 @@ export type VerdictProps = Readonly<{
   /**
    * Whether the labels "Verdict" and "Profile confidence" are written as plain text,
    * for a later occurrence of the terms on the screen; absent, they open their
-   * definitions, as the first occurrence does (IHM-15, CL-IHM-26).
+   * definitions, as the first occurrence does. A boolean governs both labels; an object
+   * governs each alone, for a screen where an earlier label, such as a filter's, opened
+   * one of the two terms only (IHM-15, CL-IHM-26).
    */
-  plain?: boolean;
+  plain?: boolean | PlainLabels;
 }>;
 
 /** The verdict's level, followed by its direction when it has one: "possible, increase". */
@@ -69,17 +74,20 @@ function verdictWords(verdict: VerdictValue): string {
  * A verdict as every screen shows it, always with its profile confidence and its
  * number of valid cases (SEN-38, IHM-45), its direction written in full (IHM-47).
  * The labels of the verdict and of the profile confidence open their definitions,
- * unless `plain` writes them as text (IHM-15, CL-IHM-26).
+ * unless `plain` writes them as text: both with `true`, or each on its own with an
+ * object, when an earlier label of the screen opened one of the two terms (IHM-15,
+ * CL-IHM-26).
  */
 export function Verdict({ verdict, confidence, validCount, plain }: VerdictProps): ReactNode {
+  const labels = typeof plain === 'object' ? plain : { verdict: plain, profileConfidence: plain };
   return (
     <div className="flex flex-col gap-1">
       <p className="flex flex-wrap items-baseline gap-x-2">
-        <GlossaryTerm term="verdict" plain={plain} />
+        <GlossaryTerm term="verdict" plain={labels.verdict} />
         <span className="text-lg font-semibold">{verdictWords(verdict)}</span>
       </p>
       <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-        <GlossaryTerm term="profileConfidence" plain={plain} />
+        <GlossaryTerm term="profileConfidence" plain={labels.profileConfidence} />
         <span className="font-medium">{sentence(CONFIDENCE_WORDS[confidence])}</span>
       </p>
       <p className="text-sm">

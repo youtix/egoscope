@@ -6,7 +6,7 @@ import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { formatDate, formatInstant, now } from '@/lib/time';
 import { todoList } from '@/lib/todo';
-import { Card, GlossaryTerm } from '@/lib/ui';
+import { Card, DefinitionList, GlossaryTerm } from '@/lib/ui';
 import { formatCount, sentence, valueLabel } from '@/lib/wording';
 
 import { hideIncident } from './todo-list-actions';
@@ -88,7 +88,9 @@ function EventReviewItem({ item, context }: ItemProps<EventReviewTodoItem>): Rea
           type: item.type.name,
         })}
       />
-      {date !== null && <p>{sentence('interface.eventReferenceDate', { date })}</p>}
+      {date !== null && (
+        <DefinitionList items={[{ term: sentence('sensitivity.referenceDate'), details: date }]} />
+      )}
     </>
   );
 }

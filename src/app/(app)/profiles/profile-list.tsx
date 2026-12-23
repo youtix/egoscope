@@ -21,7 +21,7 @@ import type { ProfilesQuery } from './schema';
 import type { ProfileLine } from '@/lib/sensitivity';
 import type { VerdictLevel } from '@/lib/stats-engine';
 import type { FilterField, ListItem } from '@/lib/ui';
-import type { SentenceKey } from '@/lib/wording';
+import type { DefinedTerm, SentenceKey } from '@/lib/wording';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
@@ -35,21 +35,26 @@ const LEVEL_WORDS = {
   probable: 'sensitivity.probable',
 } as const satisfies Record<VerdictLevel, SentenceKey>;
 
-/** A choice of the filter: its parameter, its label, the label of the option that applies none, its options and the value applied, null for none. */
+/** A choice of the filter: its parameter, the glossary term that labels it, the label of the option that applies none, its options and the value applied, null for none. */
 type Choice = Readonly<{
   name: string;
-  label: string;
+  term: DefinedTerm;
   every: string;
   options: readonly FilterOption[];
   value: string | null;
 }>;
 
-/** The field of a choice: the option that applies none first, then one per option, the value that the address applies selected. */
-function choiceField({ name, label, every, options, value }: Choice): FilterField {
+/**
+ * The field of a choice: its term's label, the first one of the screen, which opens the term's
+ * definition (IHM-15, CL-IHM-26), the option that applies none first, then one per option, the
+ * value that the address applies selected.
+ */
+function choiceField({ name, term, every, options, value }: Choice): FilterField {
   return {
     kind: 'choice',
     name,
-    label,
+    label: definition(term).label,
+    term,
     options: [
       { value: '', label: every },
       ...options.map((option) => ({ value: option.id, label: option.name })),
@@ -67,21 +72,21 @@ function filterFields({ query, players, types }: ProfilesScreen): readonly Filte
   return [
     choiceField({
       name: PARAMS.verdict,
-      label: definition('verdict').label,
+      term: 'verdict',
       every: sentence('sensitivity.allVerdicts'),
       options: levels,
       value: query.verdict,
     }),
     choiceField({
       name: PARAMS.player,
-      label: definition('followedPlayer').label,
+      term: 'followedPlayer',
       every: sentence('sensitivity.allPlayers'),
       options: players,
       value: query.playerId,
     }),
     choiceField({
       name: PARAMS.type,
-      label: definition('eventType').label,
+      term: 'eventType',
       every: sentence('sensitivity.allTypes'),
       options: types,
       value: query.eventTypeId,
@@ -163,8 +168,9 @@ function CalculationFacts({ screen }: ScreenProps): ReactNode {
  * A profile of the list: its player and type, its archived mark, its verdict with its
  * profile confidence and valid cases, or, below the case threshold of its own
  * calculation, "inconclusive for this player" with its valid cases and the threshold
- * (SEN-19, SEN-31, SEN-38), and the link to its detail. `isPlain` writes the labels of the
- * verdict as text, once an earlier line opened their definitions (IHM-15, CL-IHM-26).
+ * (SEN-19, SEN-31, SEN-38), and the link to its detail. The label of the verdict is text,
+ * since the filter above opens its definition; `isPlain` writes that of the profile
+ * confidence as text too, once an earlier line opened its definition (IHM-15, CL-IHM-26).
  */
 function ProfileItem({
   line,
@@ -192,7 +198,7 @@ function ProfileItem({
           verdict={values.verdict}
           confidence={values.profileConfidence}
           validCount={validCount}
-          plain={isPlain}
+          plain={{ verdict: true, profileConfidence: isPlain }}
         />
       )}
       <LinkButton
@@ -203,7 +209,7 @@ function ProfileItem({
   );
 }
 
-/** The items of the list, the first verdict shown opening the definitions of its labels. */
+/** The items of the list, the first verdict shown opening the definition of its profile confidence. */
 function listItems(lines: readonly ProfileLine[]): readonly ListItem[] {
   const firstVerdict = lines.findIndex(
     ({ values }) => values.tally.validCount >= values.validCaseThreshold,

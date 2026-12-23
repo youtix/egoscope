@@ -7,6 +7,14 @@ import type { Page } from '@playwright/test';
 const OWN_PROFILED_PLAYER = 'own-profiled-player';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 const FIELDS_REFUSED = 'Correct the fields marked below, then save again.';
+// The terms that label fields of the form, each with its definition of glossary section 7.7.
+const FIELD_TERMS = [
+  ['Type', 'A category of events, defined by a type sheet you validated.'],
+  [
+    'Research confidence',
+    "The level, high, medium or low, that the research AI gives each historical event under the prompt's rule.",
+  ],
+] as const;
 
 /** Opens the correction of the event `eventId`. */
 async function openCorrection(page: Page, eventId: number): Promise<void> {
@@ -63,6 +71,22 @@ test.describe('the correction of a historical event', () => {
     );
     await expect(source.getByLabel('Link')).toHaveValue(added);
     await expect(page.getByLabel('Description')).toHaveValue('');
+  });
+
+  test('[IHM-15] [CL-IHM-26] opens the definitions of the type and of the research confidence beside their labels', async ({
+    page,
+    instance,
+  }) => {
+    const { event } = await instance.seed(OWN_PROFILED_PLAYER);
+    await openCorrection(page, event.id);
+
+    for (const [name, definition] of FIELD_TERMS) {
+      const text = page.getByText(definition, { exact: true });
+      await page.getByRole('button', { name, exact: true }).click();
+      await expect(text).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(text).toBeHidden();
+    }
   });
 
   test('[IHM-58] [CL-IHM-18] disables the save offline, and says why', async ({
