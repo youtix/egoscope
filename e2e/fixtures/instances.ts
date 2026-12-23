@@ -35,9 +35,22 @@ export function instanceKey({
     .slice(0, KEY_DIGITS);
 }
 
+// A player that a scenario answers: his identifier and his invented name.
+const NAMED_PLAYER = z.strictObject({ id: z.uuid(), name: z.string() });
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
+  'own-article-fate': z.strictObject({
+    article: z.strictObject({
+      id: z.int(),
+      title: z.string(),
+      outlet: z.string(),
+      link: z.string(),
+    }),
+    players: z.strictObject({ recognized: NAMED_PLAYER, added: NAMED_PLAYER }),
+    event: z.strictObject({ id: z.int() }),
+    models: z.strictObject({ first: z.string(), second: z.string() }),
+  }),
   'own-backtest-block': z.strictObject({
     withoutBacktest: z.strictObject({
       id: z.uuid(),
