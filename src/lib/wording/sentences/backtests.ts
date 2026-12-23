@@ -146,5 +146,11 @@ export const backtestsSentences = {
     'This supplement is no longer proposed. Reload the page to see what is proposed now.',
   actionUnavailable: 'The app could not do this now. Try again, and if it fails again, try later.',
 
+  // The attached events block of a request's page (Lot 2), whose two sentences the to-do list
+  // of Home reads too: the mark of an urgent request and, once an event's measured game was
+  // played, that the backtest comes too late for that game (BKT-18, CA-BKT-11)
+  urgent: 'Urgent',
+  backtestAfterGame: 'the backtest will come after the game',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

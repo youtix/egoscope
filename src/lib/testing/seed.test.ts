@@ -153,6 +153,27 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('writes the two players of the detection requests under the key, and answers what they are', async () => {
+    const seeded = await applySeed(db, { scenarios: ['own-detection-request'], instance: A });
+
+    expect(seeded).toMatchObject({
+      ok: true,
+      value: {
+        applied: ['own-detection-request'],
+        written: {
+          'own-detection-request': {
+            urgent: { player: { name: 'Elias Fenwick 188785e9f1' } },
+            settled: { player: { name: 'Jonas Wetherby 188785e9f1' } },
+          },
+        },
+      },
+    });
+    await expect(playerNames(db)).resolves.toStrictEqual([
+      'Elias Fenwick 188785e9f1',
+      'Jonas Wetherby 188785e9f1',
+    ]);
+  });
+
   it('refuses an instance that exists under its key, or that the seed names twice, and writes nothing of it', async () => {
     await applySeed(db, { scenarios: [OWN_PROFILED_PLAYER], instance: A });
 
@@ -292,6 +313,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-backtest-block',
       'own-bereavement-request-to-do',
       'own-detection-journal',
+      'own-detection-request',
       OWN_JOURNAL_ENTRIES,
       'own-lot2-event-everywhere',
       'own-player-detected-block',

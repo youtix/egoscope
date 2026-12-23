@@ -44,6 +44,11 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
   typeId: z.string(),
   description: z.string(),
 });
+// The parts that the answer of `own-detection-request` repeats: a paused player, a request
+// with its reference and a detected event with its description.
+const PAUSED_PLAYER = NAMED_PLAYER.extend({ status: z.literal('paused') });
+const REQUEST = z.strictObject({ id: z.int(), reference: z.string() });
+const EVENT = z.strictObject({ id: z.int(), description: z.string() });
 
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
@@ -102,6 +107,16 @@ const INSTANCE_SCHEMAS = {
       quotaCallsLeft: z.int(),
     }),
     modelId: z.string(),
+  }),
+  'own-detection-request': z.strictObject({
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    urgent: z.strictObject({
+      player: PAUSED_PLAYER,
+      request: REQUEST,
+      playedEvent: EVENT,
+      upcomingEvent: EVENT,
+    }),
+    settled: z.strictObject({ player: PAUSED_PLAYER, request: REQUEST, playedEvent: EVENT }),
   }),
   'own-journal-entries': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string() }),
