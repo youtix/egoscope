@@ -132,6 +132,17 @@ describe(
     }, DATABASE_TEST_TIMEOUT_MS);
 
     it('[TRV-52] [SUI-06] [SUI-10] [SUI-22] gives the recording timing against the measured game, the stored freeze and the category, and nothing without a tracked case', async () => {
+      // The historical case comes first, so that no tracked case has the identifier of its case.
+      await insertLeagueSeason(db, '2024-25');
+      await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2024-25' });
+      const [historical] = await db
+        .select({ gameId: boxScores.gameId })
+        .from(boxScores)
+        .innerJoin(games, eq(games.id, boxScores.gameId))
+        .where(eq(boxScores.playerId, P01))
+        .orderBy(asc(games.scheduledStartAt))
+        .limit(1);
+      await insertValidCase(db, { playerId: P01, measuredGameId: historical?.gameId ?? 0 });
       await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
       const first = await teamOneGameOn(db, '2026-11-01');
       const fourth = await teamOneGameOn(db, '2026-11-04');
@@ -150,22 +161,12 @@ describe(
       });
       const waiting = await insertAwaitingCase(db, { playerId: P01 });
       await insertTrackedCase(db, { caseId: waiting.id });
-      await insertLeagueSeason(db, '2024-25');
-      await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2024-25' });
-      const [historical] = await db
-        .select({ gameId: boxScores.gameId })
-        .from(boxScores)
-        .innerJoin(games, eq(games.id, boxScores.gameId))
-        .where(eq(boxScores.playerId, P01))
-        .orderBy(asc(games.scheduledStartAt))
-        .limit(1);
-      await insertValidCase(db, { playerId: P01, measuredGameId: historical?.gameId ?? 0 });
 
       await expect(columnsOfCases(db)).resolves.toStrictEqual([
+        NOTHING,
         [true, 'player_profile', 'probable', 'increase', 0.8, false, 'confirmed'],
         [false, 'general_trend', 'possible', 'decrease', -0.4, true, 'neutral'],
         [true, 'none', null, null, null, false, null],
-        NOTHING,
         NOTHING,
       ]);
     });

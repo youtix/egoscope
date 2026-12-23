@@ -237,6 +237,9 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
     await insertEventType(db);
     await insertLeagueSeason(db, '2026-27');
     await insertPlayer(db);
+    // A case without a tracked case comes first, as the cases of Lot 1 do, so that no tracked
+    // case has the identifier of its case.
+    await insertAwaitingCase(db, { playerId: P01 });
     await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     games = {
       first: await teamOneGameOn(db, '2026-11-01'),
@@ -407,20 +410,23 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[CL-SUI-06] marks a case co-occurring when the player has a case of another validated type on its measured game', async () => {
     await insertEventType(db, { id: ARENA, name: 'Arena change' });
+    // The co-occurring cases come last: the last one's identifier is that of no tracked case.
     await measuredCase(db, { game: games.first });
-    await measuredCase(db, { game: games.first, eventTypeId: ARENA });
     await measuredCase(db, { game: games.fourth });
+    await measuredCase(db, { game: games.fourth, eventTypeId: ARENA });
 
     const input = await validationInput(db);
 
     expect(input.trackedCases.map(({ isCoOccurring }) => isCoOccurring)).toStrictEqual([
-      true,
-      true,
       false,
+      true,
+      true,
     ]);
   });
 
   it('[SUI-25] [CL-SUI-16] [CL-SUI-02] passes the regrouping exits as stored and the measured historical cases only', async () => {
+    // An event before the emptied case's, so that the exit has not the identifier of its event.
+    await measuredCase(db, { game: games.first });
     const { eventId } = await measuredCase(db, { game: games.seventh });
     await insertRegroupingExit(db, {
       playerEventId: eventId,
@@ -542,10 +548,11 @@ describe('the cases spreadsheet of Lot 2', { timeout: DATABASE_TEST_TIMEOUT_MS }
     const { db } = database;
     await insertEventType(db);
     await insertPlayer(db);
-    const applied = await applyScenarios(db, ['validation-table']);
-    await insertDetectedTrackedCase(db, { playerId: P01 });
+    // The historical case comes first, so that no tracked case has the identifier of its case.
     const [measured] = await historicalGames(db);
     await insertValidCase(db, { playerId: P01, measuredGameId: required(measured).gameId });
+    const applied = await applyScenarios(db, ['validation-table']);
+    await insertDetectedTrackedCase(db, { playerId: P01 });
 
     const rows = await exportedCases(db);
     const cells = rows.map((row) => [row['case_id'], ...TRACKED_COLUMNS.map((name) => row[name])]);
