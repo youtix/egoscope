@@ -388,7 +388,7 @@ describe('FilterForm', () => {
     openAddress(COURIER);
     rerender(<RunFilter applied={COURIER} />);
 
-    expect(screen.getByRole('combobox', { name: 'Source' })).toHaveValue('harbor');
+    expect(filterForm()).toHaveFormValues({ ...COURIER, source: 'harbor' });
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
@@ -401,7 +401,7 @@ describe('FilterForm', () => {
     globalThis.history.replaceState(null, '', `${SCREEN_PATH}?to=&from=&title=&source=courier`);
     rerender(<RunFilter applied={COURIER} />);
 
-    expect(screen.getByRole('combobox', { name: 'Source' })).toHaveValue('harbor');
+    expect(filterForm()).toHaveFormValues({ ...COURIER, source: 'harbor' });
   });
 
   it('shows what the address applies when nothing changed since the application', async () => {
