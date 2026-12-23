@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, eventTypes, typeSheetVersions } from '@/lib/db';
+import { createTestDatabase, eventTypes, serveTestDatabase, typeSheetVersions } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, insertEventType, setOwnerParam } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -40,8 +40,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
   },
 }));
 
-// The key under which `@/lib/db` keeps the process database, which `transaction()` opens.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // Friday 20 November 2026, 9:00 Paris time.
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 const SESSION = {
@@ -62,6 +60,8 @@ const EVERY_TEXT = {
   documentationDifficulty: 'hard',
   cautionNotes: 'Never name the coach.',
 };
+// The state after a sheet shown as changed elsewhere, which a refusal carries on.
+const AFTER_NOTICE: EditState = { ...FIRST, current: [['Name', 'Bench quarrel']] };
 const SAVED: EditState = {
   version: RENDERED + 1,
   result: { kind: 'proposal_saved', typeId: TYPE_ID },
@@ -72,7 +72,7 @@ async function servedDatabase(): Promise<Database> {
   onTestFinished(installFakeClock(fixedClock(AT)));
   const database = await createTestDatabase();
   onTestFinished(database.close);
-  vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve({ db: database.db })]]));
+  onTestFinished(serveTestDatabase(database));
   return database.db;
 }
 
@@ -212,9 +212,12 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const db = await servedDatabase();
     await proposal(db);
 
-    const state = await saveProposal(TYPE_ID, FIRST, sheetForm({ name: ' '.repeat(3) }));
+    const state = await saveProposal(TYPE_ID, AFTER_NOTICE, sheetForm({ name: ' '.repeat(3) }));
 
-    expect(state).toStrictEqual({ ...FIRST, errors: { name: 'Enter a name for the type.' } });
+    expect(state).toStrictEqual({
+      ...AFTER_NOTICE,
+      errors: { name: 'Enter a name for the type.' },
+    });
     expect(refresh).not.toHaveBeenCalled();
     await expect(stored(db)).resolves.toMatchObject({ name: 'Bench dispute', rowVersion: 1 });
   });
@@ -225,12 +228,12 @@ describe('the save of a proposal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
     const state = await saveProposal(
       TYPE_ID,
-      FIRST,
+      AFTER_NOTICE,
       sheetForm({ documentationDifficulty: 'extreme' }),
     );
 
     expect(state).toStrictEqual({
-      ...FIRST,
+      ...AFTER_NOTICE,
       errors: { documentationDifficulty: 'Choose one of the values in the list.' },
     });
     await expect(stored(db)).resolves.toMatchObject({ rowVersion: 1 });

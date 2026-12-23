@@ -24,8 +24,9 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 
 const TYPE_ID = 'bench-dispute';
 const CURRENT: CurrentSheet = [['Name', 'Bench dispute']];
-// What a form carries on when nothing else happened before its save.
-const AT_3 = { version: 3 } as const;
+// What a form carries on from its last state, which a refusal keeps whole: its version, the
+// sheet shown as changed elsewhere, until a save succeeds, and the preset.
+const CARRIED = { version: 3, current: CURRENT, preset: 'formal' } as const;
 const RELOAD = 'reload the screen to see it as it stands.';
 const CHOOSE_LISTED = 'Choose one of the values in the list.';
 
@@ -78,41 +79,31 @@ describe('the answer to a refused save', () => {
   ] as const)(
     '[CL-IHM-18] says that a type %s meanwhile changed state, written by its label, and carries the rest on',
     (kind, status, message) => {
-      expect(
-        refusedState({ kind, status }, { ...AT_3, current: CURRENT, preset: 'formal' }),
-      ).toStrictEqual({
-        ...AT_3,
-        current: CURRENT,
-        preset: 'formal',
+      expect(refusedState({ kind, status }, CARRIED)).toStrictEqual({
+        ...CARRIED,
         message,
       });
     },
   );
 
   it('[CL-IHM-19] says that a type gone meanwhile was not saved, and where to go', () => {
-    expect(refusedState({ kind: 'no_longer_exists' }, AT_3)).toStrictEqual({
-      ...AT_3,
+    expect(refusedState({ kind: 'no_longer_exists' }, CARRIED)).toStrictEqual({
+      ...CARRIED,
       message: 'This type no longer exists, so nothing was saved: go back to the list of types.',
     });
   });
 
-  it('[TAX-22] says that a preset no longer holds, with the new one', () => {
-    expect(
-      refusedState({ kind: 'preset_changed' }, { ...AT_3, preset: 'substantive' }),
-    ).toStrictEqual({
-      ...AT_3,
-      preset: 'substantive',
+  it('[TAX-22] says that a preset no longer holds, carrying on the sheet shown as changed elsewhere', () => {
+    expect(refusedState({ kind: 'preset_changed' }, CARRIED)).toStrictEqual({
+      ...CARRIED,
       message:
         'The sheet changed since the kind of change was preset, so nothing was saved: check the new preset, then save again.',
     });
   });
 
   it('[TRV-14] says that nothing was saved when the database is out of reach', () => {
-    expect(
-      refusedState({ kind: 'database-not-configured' }, { ...AT_3, preset: 'formal' }),
-    ).toStrictEqual({
-      ...AT_3,
-      preset: 'formal',
+    expect(refusedState({ kind: 'database-not-configured' }, CARRIED)).toStrictEqual({
+      ...CARRIED,
       message: 'Nothing was saved because the server cannot be reached: try again later.',
     });
   });
@@ -123,11 +114,11 @@ describe('the answer to a refused save', () => {
         kind: 'invalid_fields',
         fields: { reason: 'required', definition: 'required', name: 'required' },
       },
-      AT_3,
+      CARRIED,
     );
 
     expect(state).toStrictEqual({
-      ...AT_3,
+      ...CARRIED,
       errors: {
         name: 'Enter a name for the type.',
         definition: 'Definition is needed for a validated type: fill it in.',
@@ -148,7 +139,7 @@ describe('the answer to a refused save', () => {
           ],
         },
       },
-      AT_3,
+      CARRIED,
     );
 
     expect(state.errors).toStrictEqual({
@@ -165,7 +156,7 @@ describe('the answer to a refused save', () => {
           kind: 'invalid_fields',
           fields: { coverageThreshold: 'out_of_range', switchedOffCriterion: 'not_offered' },
         },
-        AT_3,
+        CARRIED,
       ).errors,
     ).toStrictEqual({
       coverageThresholdOutlets:
@@ -194,7 +185,7 @@ describe('the errors of a form that no screen sends', () => {
 });
 
 describe('the database of a save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  const target = { typeId: TYPE_ID, carried: { ...AT_3, preset: 'formal' } } as const;
+  const target = { typeId: TYPE_ID, carried: CARRIED } as const;
   const SAVED: EditState = { version: 4, result: { kind: 'formal_change', typeId: TYPE_ID } };
 
   it('[TRV-14] runs the step on the database that the server holds', async () => {
@@ -212,8 +203,7 @@ describe('the database of a save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const step = vi.fn<(db: Database) => Promise<EditState>>().mockResolvedValue(SAVED);
 
     await expect(withDatabase(target, step)).resolves.toStrictEqual({
-      ...AT_3,
-      preset: 'formal',
+      ...CARRIED,
       message: 'Nothing was saved because the server cannot be reached: try again later.',
     });
     expect(step).not.toHaveBeenCalled();
@@ -231,7 +221,7 @@ describe('the sheet as it now stands', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       definition: null,
       cautionNotes: '  ',
       knownInAdvance: true,
-      isIntimateSubject: true,
+      isIntimateSubject: false,
       documentationDifficulty: null,
       coverageThresholdOutlets: 10,
       coverageThresholdDays: 2,
@@ -248,7 +238,7 @@ describe('the sheet as it now stands', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       ['Example', 'A player leads every sports page for two days.'],
       ['Documentation difficulty', 'None'],
       ['Caution notes', 'None'],
-      ['Intimate subject', 'Yes'],
+      ['Intimate subject', 'No'],
       ['Coverage threshold, outlets', '10'],
       ['Coverage threshold, days', '2'],
       ['Criterion switched off', 'Co-occurring'],
@@ -262,6 +252,7 @@ describe('the sheet as it now stands', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       id: TYPE_ID,
       name: 'Bench dispute',
       documentationDifficulty: 'hard',
+      isIntimateSubject: true,
     });
 
     expect(currentSheetOf(row).slice(5)).toStrictEqual([
@@ -269,10 +260,25 @@ describe('the sheet as it now stands', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       ['Example', 'A player leads every sports page for two days.'],
       ['Documentation difficulty', 'Hard'],
       ['Caution notes', 'None'],
-      ['Intimate subject', 'No'],
+      ['Intimate subject', 'Yes'],
       ['Coverage threshold, outlets', 'None'],
       ['Coverage threshold, days', 'None'],
       ['Criterion switched off', 'None'],
     ]);
+  });
+
+  it('[CL-IHM-18] answers a stale save with the version and the sheet of the row, in place of the sheet shown before, keeping the preset', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const row = await insertEventType(database.db, {
+      id: TYPE_ID,
+      name: 'Bench quarrel',
+      rowVersion: 8,
+    });
+
+    const state = refusedState({ kind: 'changed_elsewhere', current: row }, CARRIED);
+
+    expect(state).toStrictEqual({ version: 8, current: currentSheetOf(row), preset: 'formal' });
+    expect(state.current?.[0]).toStrictEqual(['Name', 'Bench quarrel']);
   });
 });
