@@ -145,7 +145,7 @@ async function runAt(
   for (let chunk = 1; outcome.kind === 'more' && chunk < MAX_CHUNKS; chunk += 1) {
     outcome = await run({ ...context, cursor: outcome.cursor });
   }
-  const result = outcome.kind === 'done' ? outcome.result : 'interrupted';
+  const result = outcome.kind === 'done' ? outcome.result : ('interrupted' as const);
   const ended = { finishedAt: new Date(now()), result };
   await db.update(taskRuns).set(ended).where(eq(taskRuns.id, context.runId));
   return outcome;
@@ -485,7 +485,7 @@ describe('the final step of the update', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     ]);
   });
 
-  const REFUSAL = err('not_calendar_derived');
+  const REFUSAL = err('not_calendar_derived' as const);
 
   it.each([
     [
