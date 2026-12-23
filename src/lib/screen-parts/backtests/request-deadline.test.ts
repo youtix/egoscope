@@ -14,6 +14,8 @@ const GAME: ShownDeadline = { kind: 'game', scheduledStartAt: TIP_OFF, isStartTi
 // determined, and 18:00 in Paris the day before.
 const DEEMED_START = toEpochMs(Date.UTC(2026, 10, 10, 5));
 const DAY_BEFORE = toEpochMs(Date.UTC(2026, 10, 9, 17));
+// 23:30 UTC on 9 November: already the 10th in Paris, still the 9th in New York.
+const LATE_ON_THE_NINTH = toEpochMs(Date.UTC(2026, 10, 9, 23, 30));
 const TO_BE_DETERMINED: ShownDeadline = {
   kind: 'game',
   scheduledStartAt: DEEMED_START,
@@ -21,6 +23,7 @@ const TO_BE_DETERMINED: ShownDeadline = {
 };
 const MINUTE = 60_000;
 const PARIS = 'Europe/Paris';
+const NEW_YORK = 'America/New_York';
 const IN_FULL = 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US';
 
 describe('the deadline of a request to do', () => {
@@ -29,9 +32,7 @@ describe('the deadline of a request to do', () => {
       deadline: IN_FULL,
       timeRemaining: 'in 5 h 20',
     });
-    expect(
-      requestDeadlineText(GAME, toEpochMs(TIP_OFF - 320 * MINUTE), 'America/New_York'),
-    ).toStrictEqual({
+    expect(requestDeadlineText(GAME, toEpochMs(TIP_OFF - 320 * MINUTE), NEW_YORK)).toStrictEqual({
       deadline: 'Tuesday 10 November 2026, 19:30 New York time',
       timeRemaining: 'in 5 h 20',
     });
@@ -42,6 +43,17 @@ describe('the deadline of a request to do', () => {
       deadline: 'Tuesday 10 November 2026, time TBD',
       timeRemaining: 'tomorrow',
     });
+  });
+
+  it('[BKT-16] [CL-BKT-24] [CL-IHM-04] counts the whole days of a time to be determined from the owner day in his zone', () => {
+    expect(
+      [PARIS, NEW_YORK].map((zone) =>
+        requestDeadlineText(TO_BE_DETERMINED, LATE_ON_THE_NINTH, zone),
+      ),
+    ).toStrictEqual([
+      { deadline: 'Tuesday 10 November 2026, time TBD', timeRemaining: 'today' },
+      { deadline: 'Tuesday 10 November 2026, time TBD', timeRemaining: 'tomorrow' },
+    ]);
   });
 
   it('[BKT-16] [CL-BKT-23] keeps the game and shows no time remaining from its start on', () => {

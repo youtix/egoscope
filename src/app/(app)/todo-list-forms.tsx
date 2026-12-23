@@ -45,7 +45,8 @@ export function HideForm({ action }: Readonly<{ action: HideAction }>): ReactNod
  * "Not now" on a pause suggestion (JOU-22): sends the version of the player that Home
  * showed, or, after a refusal because he changed elsewhere, the version that the notice
  * shows, or Home's when Home shows a later one since, so that a second press applies to
- * the player as he now stands (CL-IHM-18).
+ * the player as he now stands (CL-IHM-18). When the notice says the pause is no longer
+ * suggested, as after the same answer given elsewhere, it offers no second press.
  * Offline, the button is disabled and says why (IHM-58).
  */
 export function DeclineForm({
@@ -61,6 +62,7 @@ export function DeclineForm({
       ),
     DECLINE_IDLE,
   );
+  const isAnswered = state.status === 'changed_elsewhere' && !state.current.isSuggested;
   return (
     <Form
       action={dispatch}
@@ -79,7 +81,7 @@ export function DeclineForm({
           <p>{state.current.suggestion}</p>
         </ChangedElsewhereNotice>
       )}
-      <OnlineOnlySubmit label={sentence('interface.notNow')} />
+      {!isAnswered && <OnlineOnlySubmit label={sentence('interface.notNow')} />}
     </Form>
   );
 }

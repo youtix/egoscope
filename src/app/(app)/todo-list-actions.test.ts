@@ -306,11 +306,49 @@ describe('the actions of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS },
           version: suggestion.rowVersion + 1,
           suggestion: 'Suggest pausing Ansel Vargas',
           status: 'Active',
+          isSuggested: true,
         },
       });
 
       expect(await storedPlayer(db)).toMatchObject({ declinedAt: null });
       expect(await effects(db)).toStrictEqual({ journal: [], refreshes: 0 });
+    });
+
+    it('[JOU-22] [CL-IHM-18] after the same answer given on another device, says the pause is no longer suggested, and records no second decline', async () => {
+      const db = await servedDatabase();
+      const suggestion = await absentPlayer(db);
+      // A second player whose pause is still suggested, which says nothing of the first.
+      const other = await insertPlayer(db, { source: 'p02' });
+      await db.insert(playerIndicators).values({
+        playerId: other.id,
+        indicatorSeason: SEASON,
+        gamesPlayedThisSeason: 0,
+        consecutiveTeamGamesMissed: GAMES_MISSED,
+        lastGamePlayedId: null,
+        computedAt: new Date(AT),
+      });
+      await declinePause(suggestion.ref.id, suggestion.rowVersion);
+
+      await expect(declinePause(suggestion.ref.id, suggestion.rowVersion)).resolves.toStrictEqual({
+        status: 'changed_elsewhere',
+        message: CHANGED_ELSEWHERE,
+        current: {
+          version: suggestion.rowVersion + 1,
+          suggestion: 'Pausing Ansel Varga is no longer suggested',
+          status: 'Active',
+          isSuggested: false,
+        },
+      });
+
+      expect(await storedPlayer(db)).toStrictEqual({
+        status: 'active',
+        rowVersion: suggestion.rowVersion + 1,
+        declinedAt: new Date(AT),
+      });
+      expect(await effects(db)).toStrictEqual({
+        journal: ['pause_suggestion_declined'],
+        refreshes: 1,
+      });
     });
 
     it('[JOU-22] [CL-IHM-18] refuses a player paused meanwhile before his version, saying the suggestion no longer applies', async () => {

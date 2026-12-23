@@ -10,16 +10,26 @@ import type { StoredCandidate } from '@/lib/games';
 import type { MappingTodoItem, PlayersTodoItem } from '@/lib/todo';
 import type { ReactNode } from 'react';
 
+/** The seasons of a candidate, one alone in the singular; none when the directory gives none. */
+function seasonsOf({ firstSeason: first, lastSeason: last }: StoredCandidate): string[] {
+  if (first === null || last === null) {
+    return [];
+  }
+  return [
+    first === last
+      ? sentence('interface.candidateSeason', { season: first })
+      : sentence('interface.candidateSeasons', { first, last }),
+  ];
+}
+
 /** A candidate of a mapping: his name, his teams by their names, his seasons, and whom he is followed as already (IHM-66). */
 function candidateLine(candidate: StoredCandidate, teamNames: ReadonlyMap<number, string>): string {
   const names = candidate.teamIds.flatMap((id) => teamNames.get(id) ?? []);
-  const { firstSeason: first, lastSeason: last, followedAs } = candidate;
+  const { followedAs } = candidate;
   return [
     candidate.displayName,
     ...names,
-    ...(first === null || last === null
-      ? []
-      : [sentence('interface.candidateSeasons', { first, last })]),
+    ...seasonsOf(candidate),
     ...(followedAs === null
       ? []
       : [sentence('interface.alreadyFollowedAs', { name: followedAs.displayName })]),

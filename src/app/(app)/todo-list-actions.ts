@@ -9,6 +9,7 @@ import { getDb } from '@/lib/db';
 import { hide } from '@/lib/incidents';
 import { paths } from '@/lib/navigation';
 import { declinePauseSuggestion } from '@/lib/players';
+import { todoList } from '@/lib/todo';
 import { label, sentence } from '@/lib/wording';
 
 import type { Database } from '@/lib/db';
@@ -17,10 +18,16 @@ import type { ActionState } from '@/lib/result';
 import type { Route } from 'next';
 
 /**
- * The player as he now stands, which the "changed elsewhere" notice shows in plain words,
- * and his version, which the next "Not now" sends (CL-IHM-18).
+ * The player as he now stands, which the "changed elsewhere" notice shows in plain words:
+ * his status, and whether the pause is still suggested to him, which only then offers a
+ * second "Not now", with his version (CL-IHM-18, JOU-22).
  */
-type CurrentPlayer = Readonly<{ version: number; suggestion: string; status: string }>;
+type CurrentPlayer = Readonly<{
+  version: number;
+  suggestion: string;
+  status: string;
+  isSuggested: boolean;
+}>;
 
 /** What the "Hide" button of an incident shows after a press: nothing once it is done. */
 export type HideState = ActionState;
@@ -33,7 +40,9 @@ const IDLE = { status: 'idle' } as const;
 // The largest identifier that the integer column of an incident holds.
 const MAX_INCIDENT_ID = 2_147_483_647;
 const INCIDENT_ID = z.int().min(1).max(MAX_INCIDENT_ID);
-const DECLINE = z.strictObject({ playerId: z.guid(), expectedVersion: z.int().nonnegative() });
+// The player's identifier needs no form of its own: `declinePauseSuggestion` answers one
+// that no player has as gone.
+const DECLINE = z.strictObject({ playerId: z.string(), expectedVersion: z.int().nonnegative() });
 
 /** A refusal with its message and no field to fix. */
 function failed(message: string): ActionState {
@@ -78,23 +87,42 @@ export async function hideIncident(incidentId: number): Promise<HideState> {
   return IDLE;
 }
 
-/** The player as the notice shows him: his suggestion under his current name, and his status. */
-function currentOf(player: PlayerDetail): CurrentPlayer {
+/**
+ * Whether the to-do list still suggests pausing `playerId`, by the rule that Home itself
+ * reads (JOU-22): a decline made elsewhere, or a game he played since, ends it.
+ */
+async function isPauseSuggested(db: Database, playerId: string): Promise<boolean> {
+  const list = await todoList(db);
+  return list.sections.some((section) =>
+    section.items.some((item) => 'rowVersion' in item && item.ref.id === playerId),
+  );
+}
+
+/**
+ * The player as the notice shows him (CL-IHM-18): his status, and the suggestion under his
+ * current name while it stands, or that it no longer does.
+ */
+function currentOf(player: PlayerDetail, isSuggested: boolean): CurrentPlayer {
+  const name = { player: player.displayName };
   return {
     version: player.rowVersion,
-    suggestion: label('PauseSuggestionStatus', 'suggested', { player: player.displayName }),
+    suggestion: isSuggested
+      ? label('PauseSuggestionStatus', 'suggested', name)
+      : sentence('interface.pauseNoLongerSuggested', name),
     status: label('PlayerStatus', player.status),
+    isSuggested,
   };
 }
 
 /** The answer to a refused "Not now": the player as he now stands, or why nothing changed. */
-function refused(refusal: StatusRefusal): DeclineState {
+async function refused(db: Database, refusal: StatusRefusal): Promise<DeclineState> {
   switch (refusal.kind) {
     case 'changed_elsewhere': {
+      const isSuggested = await isPauseSuggested(db, refusal.current.id);
       return {
         status: 'changed_elsewhere',
         message: sentence('interface.changedElsewhereMessage'),
-        current: currentOf(refusal.current),
+        current: currentOf(refusal.current, isSuggested),
       };
     }
     case 'transition_not_allowed': {
@@ -111,7 +139,9 @@ function refused(refusal: StatusRefusal): DeclineState {
  * version `expectedVersion` that Home showed (JOU-22, IHM-20, CL-IHM-18): the item leaves
  * the list until a new game played and a new prolonged absence. Refused, in the order of
  * `declinePauseSuggestion`, for a player gone, a status without a suggestion and a stale
- * version, which shows the player as he now stands. Records nothing else (C-38).
+ * version, which shows the player as he now stands: when the pause is no longer suggested
+ * to him, as after the same answer given on another device, the notice says so and offers
+ * no second "Not now". Records nothing else (C-38).
  */
 export async function declinePause(
   playerId: string,
@@ -129,7 +159,7 @@ export async function declinePause(
     declinePauseSuggestion(tx, parsed.data.playerId, parsed.data.expectedVersion),
   );
   if (!result.ok) {
-    return refused(result.error);
+    return refused(db, result.error);
   }
   refresh();
   return IDLE;

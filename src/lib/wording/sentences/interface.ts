@@ -281,7 +281,7 @@ export const interfaceSentences = {
   // the count of the hidden ones; what a proposed supplement asks and what accepting it does;
   // the reminder of the indicative minimum; the candidates of a mapping to establish; when a
   // type was proposed; an event or a case to review; the action that declines a pause
-  // suggestion; and why an action of the list did nothing
+  // suggestion; why an action of the list did nothing; and a pause no longer suggested
   deadlineSoon: 'Deadline soon',
   todoIncidentSince: 'Since {date}',
   hide: 'Hide',
@@ -294,6 +294,7 @@ export const interfaceSentences = {
   belowIndicativeMinimum:
     'You follow {n} active {n|player|players}, fewer than the indicative minimum of {min}. Up to {max} can be active.',
   noCandidateYet: 'No candidate found yet',
+  candidateSeason: 'season {season}',
   candidateSeasons: 'seasons {first} to {last}',
   alreadyFollowedAs: 'already followed as {name}',
   typeProposedOn: 'Proposed on {date}',
@@ -309,6 +310,7 @@ export const interfaceSentences = {
   suggestionNoLongerApplies:
     'This player was paused or withdrawn meanwhile, so the suggestion no longer applies: reload Home to see what is left to do.',
   suggestionPlayerGone: 'This player no longer exists: reload Home to see what is left to do.',
+  pauseNoLongerSuggested: 'Pausing {player} is no longer suggested',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

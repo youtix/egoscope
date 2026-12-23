@@ -18,7 +18,12 @@ const CHANGED: DeclineState = {
   status: 'changed_elsewhere',
   message:
     'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.',
-  current: { version: 5, suggestion: 'Suggest pausing Dario Castell', status: 'Active' },
+  current: {
+    version: 5,
+    suggestion: 'Suggest pausing Dario Castell',
+    status: 'Active',
+    isSuggested: true,
+  },
 };
 
 /** The device losing or finding its connection, as the browser says it. */
@@ -121,6 +126,29 @@ describe('"Not now" on a pause suggestion of the to-do list', () => {
     await user.click(screen.getByRole('button', { name: 'Not now' }));
 
     expect(decline.mock.calls).toStrictEqual([[VERSION], [5], [7]]);
+  });
+
+  it('[JOU-22] [CL-IHM-18] offers no second press once the notice says the pause is no longer suggested', async () => {
+    const user = userEvent.setup();
+    const answered: DeclineState = {
+      ...CHANGED,
+      current: {
+        version: 5,
+        suggestion: 'Pausing Dario Castell is no longer suggested',
+        status: 'Active',
+        isSuggested: false,
+      },
+    };
+    const decline = vi.fn<(version: number) => Promise<DeclineState>>().mockResolvedValue(answered);
+    const { container } = render(<DeclineForm action={decline} version={VERSION} />);
+
+    await user.click(screen.getByRole('button', { name: 'Not now' }));
+
+    expect(await screen.findByText('Pausing Dario Castell is no longer suggested')).toBeVisible();
+    expect(screen.getByRole('definition')).toHaveTextContent('Active');
+    expect(screen.queryByRole('button', { name: 'Not now' })).not.toBeInTheDocument();
+    expect(decline.mock.calls).toStrictEqual([[VERSION]]);
+    await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
   it('[JOU-22] says why the answer was not recorded', async () => {

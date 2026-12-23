@@ -154,10 +154,17 @@ function Section({
   context,
 }: Readonly<{ section: TodoSection; context: ItemContext }>): ReactNode {
   const headingId = `todo-${section.section}`;
+  const title = valueLabel('TodoSection', section.section);
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <h3 id={headingId} className="text-base leading-snug font-semibold">
-        {valueLabel('TodoSection', section.section)}
+        {/* "Players", the plural of a followed player's label, is Home's first label of the
+            term (IHM-15, CL-IHM-26); the other headings are phrases and stay plain. */}
+        {section.section === 'players' ? (
+          <GlossaryTerm term="followedPlayer" label={title} />
+        ) : (
+          title
+        )}
       </h3>
       {section.items.length > 0 && (
         <ul className="flex flex-col gap-4">

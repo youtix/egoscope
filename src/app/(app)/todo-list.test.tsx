@@ -29,6 +29,7 @@ import {
   setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { todoCount } from '@/lib/todo';
 import { definition } from '@/lib/wording';
 
 import { TodoListBlock } from './todo-list';
@@ -84,9 +85,21 @@ async function shown() {
   return render(await TodoListBlock());
 }
 
-/** The headings of the sections, in the order shown. */
+/**
+ * The headings of the sections, in the order shown, each by its words: those of the button
+ * of a glossary term, whose definition the heading holds too, or its text.
+ */
 const sectionHeadings = () =>
-  screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
+  screen
+    .getAllByRole('heading', { level: 3 })
+    .map((heading) => within(heading).queryByRole('button')?.textContent ?? heading.textContent);
+
+/** The headings of the sections whose words open a definition. */
+const headingsWithTerm = () =>
+  screen
+    .getAllByRole('heading', { level: 3 })
+    .flatMap((heading) => within(heading).queryAllByRole('button'))
+    .map((button) => button.textContent);
 
 /** The section of the list whose heading is `heading`. */
 const sectionOf = (heading: string) => screen.getByRole('region', { name: heading });
@@ -187,7 +200,11 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
     const { container } = await shown();
 
-    expect(sectionHeadings()).toStrictEqual(SECTIONS);
+    // Only the heading of the players section opens a definition (CL-IHM-26).
+    expect({ headings: sectionHeadings(), withTerm: headingsWithTerm() }).toStrictEqual({
+      headings: SECTIONS,
+      withTerm: ['Players'],
+    });
     expect(SECTIONS.map((heading) => linksOf(heading))).toStrictEqual([
       [['Soren Vail', `/backtests/${String(waiting.request.id)}`]],
       [['Ansel Varga', `/players/${world.player.id}`]],
@@ -206,7 +223,11 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         ],
       ],
     ]);
-    expect(screen.getAllByRole('listitem')).toHaveLength(9);
+    // The count of the navigation entry: as many as the items shown.
+    expect({
+      shown: screen.getAllByRole('listitem').length,
+      counted: await todoCount(db),
+    }).toStrictEqual({ shown: 9, counted: 9 });
     expect(screen.queryByText('Nothing to do right now')).not.toBeInTheDocument();
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
@@ -218,9 +239,10 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
     await shown();
 
-    expect(itemsOf('Incidents')).toStrictEqual([
-      'Backup failedSince Sunday 22 November 2026, 20:00 New York timeYour data has no recent backup.Hide',
-    ]);
+    // One item and no hidden incident: no count of hidden incidents.
+    expect(sectionOf('Incidents')).toHaveTextContent(
+      /^IncidentsBackup failedSince Sunday 22 November 2026, 20:00 New York timeYour data has no recent backup\.Hide$/u,
+    );
     expect(itemsOf('Players')).toStrictEqual([
       'You follow 3 active players, fewer than the indicative minimum of 20. Up to 30 can be active.Add a player',
       'Zeno QuarryMapping to establishNo candidate found yet',
@@ -229,9 +251,10 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(itemsOf('Proposed types')).toStrictEqual([
       'Tattoo revealExplorationProposed on Monday 23 November 2026, 23:00 New York time',
     ]);
-    expect(itemsOf('Events and cases to review')[0]).toBe(
+    expect(itemsOf('Events and cases to review')).toStrictEqual([
       'To requalify: an event of Ansel Varga (Media storm)Reference date: Wednesday 20 November 2024',
-    );
+      'Ejected during the game: a case of Ansel Varga (Media storm)Game of Tuesday 22 October 2024',
+    ]);
     expect(itemsOf('Backtest requests to do')[0]).toContain('Prompt copied');
   });
 
@@ -261,6 +284,16 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(screen.getByText(definition('toDoList').text)).toBeInTheDocument();
   });
 
+  it('[IHM-15] [IHM-20] [CL-IHM-26] opens the definition of a followed player at the heading of the players section', async () => {
+    await servedDatabase();
+
+    await shown();
+
+    const heading = screen.getByRole('heading', { level: 3, name: 'Players' });
+    expect(within(heading).getByRole('button', { name: 'Players' })).toBeVisible();
+    expect(screen.getByText(definition('followedPlayer').text)).toBeInTheDocument();
+  });
+
   it('[IHM-20] [CL-IHM-20] [CL-TRV-11] hides an incident on "Hide": it leaves the list, the hidden incidents are counted, and nothing offers to close it', async () => {
     const user = userEvent.setup();
     const db = await servedDatabase();
@@ -275,8 +308,11 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const { container } = await shown();
 
     expect(screen.getByText('Nothing to do right now')).toBeVisible();
-    expect(sectionHeadings()).toStrictEqual(['Incidents']);
-    // The section keeps its count of hidden incidents alone: no item, and no "Hide".
+    // The section keeps its count of hidden incidents alone: no list, no item, and no "Hide".
+    expect({
+      headings: sectionHeadings(),
+      lists: within(sectionOf('Incidents')).queryAllByRole('list'),
+    }).toStrictEqual({ headings: ['Incidents'], lists: [] });
     expect(sectionOf('Incidents')).toHaveTextContent(/^IncidentsHidden incidents: 1$/u);
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
@@ -330,12 +366,12 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await shown();
 
     expect(itemsOf('Players').slice(1)).toStrictEqual([
-      'Dario Castell, Redstone Comets, Pine Valley Lynx, seasons 2025-26 to 2025-26',
-      'Dario Castell, Lakeport Otters, seasons 2025-26 to 2025-26',
+      'Dario Castell, Redstone Comets, Pine Valley Lynx, season 2025-26',
+      'Dario Castell, Lakeport Otters, season 2025-26',
     ]);
   });
 
-  it('[IHM-20] [JOU-10] [IHM-66] lists a candidate without his seasons or a team the directory does not name, and whom he is followed as already', async () => {
+  it('[IHM-20] [JOU-10] [IHM-66] lists a candidate without his seasons or a team the directory does not name, whom he is followed as already, and the span of several seasons', async () => {
     const db = await servedDatabase();
     await setOwnerParam(db, 'players.indicativeMin', 0);
     const followed = await insertPlayer(db, { source: 'p02' });
@@ -350,11 +386,20 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       displayName: 'Ilan Brookfield',
       teamIds: [UNKNOWN_TEAM_ID],
     });
+    await db.insert(mappingCandidates).values({
+      mappingId: mapping?.id ?? 0,
+      sourcePlayerRef: 'p03',
+      displayName: 'Orrin Talbec',
+      teamIds: [],
+      firstSeason: '2023-24',
+      lastSeason: '2025-26',
+    });
 
     await shown();
 
     expect(itemsOf('Players').slice(1)).toStrictEqual([
       `Ilan Brookfield, already followed as ${followed.displayName}`,
+      'Orrin Talbec, seasons 2023-24 to 2025-26',
     ]);
   });
 
@@ -383,11 +428,19 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       overrides: { typeLinkMark: 'to_requalify', referenceAt: new Date(AT - 2 * HOUR) },
     });
 
-    await shown();
+    const view = await shown();
 
     expect(linksOf('Incidents')[0]).toStrictEqual(['Quota warning — Database', '/status']);
     expect(itemsOf('Events and cases to review')).toStrictEqual([
       `To requalify: an event of ${player.displayName} (Media storm)Reference date: Tuesday 24 November 2026, 06:00 Paris time`,
+    ]);
+
+    view.unmount();
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    await shown();
+
+    expect(itemsOf('Events and cases to review')).toStrictEqual([
+      `To requalify: an event of ${player.displayName} (Media storm)Reference date: Tuesday 24 November 2026, 00:00 New York time`,
     ]);
   });
 
