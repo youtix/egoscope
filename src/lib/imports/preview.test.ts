@@ -85,7 +85,7 @@ type ResultHeader = Readonly<{
   reference: string | undefined;
   playerId: string | undefined;
   playerName: string | undefined;
-  coveredTypes?: readonly string[];
+  coveredTypes?: readonly string[] | undefined;
 }>;
 
 /** A research result of format 1.0 with one event of each fact, its one source published that day. */

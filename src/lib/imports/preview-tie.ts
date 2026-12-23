@@ -167,8 +167,12 @@ function otherRequestOf(request: RequestDetail, designated: DesignatedRequest): 
           resultPlayer: designated.playerName,
           requestPlayer: request.player.displayName,
         };
-  const offer = { kind: 'open_request', requestId: designated.id, reference: designated.reference };
-  return { ok: false, error, offer: offer satisfies TieOffer };
+  const offer: TieOffer = {
+    kind: 'open_request',
+    requestId: designated.id,
+    reference: designated.reference,
+  };
+  return { ok: false, error, offer };
 }
 
 /**
