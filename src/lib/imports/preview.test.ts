@@ -25,7 +25,8 @@ import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { check } from './preview';
 
-import type { CheckDecisions, CheckRefusal, Preview } from './preview';
+import type { CheckRefusal } from './preview';
+import type { CheckDecisions, Preview } from './preview-content';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
 

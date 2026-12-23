@@ -12,16 +12,11 @@ export type {
   NewImportRow,
 } from './types';
 
-// preview.ts: check, with the files preview-scope, -tie, -events, -distribution and -sample
+// preview.ts: check, with the files preview-content, -scope, -tie, -events, -distribution and
+// -sample
 export { check } from './preview';
-export type {
-  CheckDecisions,
-  CheckInput,
-  CheckRefusal,
-  Confirmation,
-  ImportMode,
-  Preview,
-} from './preview';
+export type { CheckInput, CheckRefusal } from './preview';
+export type { CheckDecisions, Confirmation, ImportMode, Preview } from './preview-content';
 export type { EventSeason, TypeDistribution } from './preview-distribution';
 export type {
   EventAnswer,

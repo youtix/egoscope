@@ -1,6 +1,6 @@
-// More tests of `check` of `preview.ts`, which `preview.test.ts` has no room for: what the
-// check hands from one step to the next, namely the retained coverage, the parameters in
-// force, the instant of the check and everything that the digest is made of.
+// The content of a preview, driven through `check`, which hands it the answer of every step:
+// the retained coverage, the parameters in force, the instant of the check, the owner's
+// decisions and everything that the digest is made of.
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -21,7 +21,8 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { check } from './preview';
 import { previewDigest, textDigest } from './preview-sample';
 
-import type { CheckDecisions, CheckRefusal, Preview } from './preview';
+import type { CheckRefusal } from './preview';
+import type { CheckDecisions, Preview } from './preview-content';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
 
@@ -78,7 +79,7 @@ function previewOf(checked: Result<Preview, CheckRefusal>): Preview {
   return checked.value;
 }
 
-describe('the steps of the check of a pasted result', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+describe('the content of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let requestId: number;
   let reference: string;
