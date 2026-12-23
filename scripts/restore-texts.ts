@@ -19,15 +19,21 @@ export function codeOf(error: unknown): string {
 
 // Postgres's codes of a table and of a column that a database does not have.
 const MISSING_STRUCTURE = new Set(['42P01', '42703']);
+// The class of Postgres's codes of a constraint that a row breaks.
+const BROKEN_CONSTRAINT = '23';
 
 /**
  * What the command says of a restore that `error` stopped, which its transaction undid whole.
  * The target holds this version's structure, so a table or a column that a restore with a
  * previous database misses is one of the withdrawal ledger there: a second run would stop at
- * the same place (CL-TRV-06).
+ * the same place (CL-TRV-06). So would one after a row that breaks a constraint, since the
+ * archive brings the same rows again: it needs another archive.
  */
 export function stopText(error: unknown, hasPrevious: boolean): string {
   const code = codeOf(error);
+  if (code.startsWith(BROKEN_CONSTRAINT)) {
+    return `✖ restore: the restore stopped (${code}): this version of the application cannot load this archive. Restore another backup or full export. Nothing was restored.`;
+  }
   return hasPrevious && MISSING_STRUCTURE.has(code)
     ? `✖ restore: the restore stopped (${code}): the previous database does not hold the withdrawal ledger as this version reads it. Set PREVIOUS_DATABASE_URL_UNPOOLED to the database that the installation leaves, or unset it to restore without its ledger. Nothing was restored.`
     : `✖ restore: the restore stopped (${code}); its transaction keeps all of it or none of it: run the command again.`;

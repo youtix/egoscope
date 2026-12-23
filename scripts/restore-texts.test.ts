@@ -24,7 +24,20 @@ describe('the texts of the restore command', () => {
   );
 
   it.each([
+    ['23502', false],
+    ['23505', true],
+  ])(
+    '[TRV-53] says that this version cannot load an archive whose row breaks a constraint (%s), never to run the command again',
+    (code, hasPrevious) => {
+      expect(stopText(failedQuery(code), hasPrevious)).toBe(
+        `✖ restore: the restore stopped (${code}): this version of the application cannot load this archive. Restore another backup or full export. Nothing was restored.`,
+      );
+    },
+  );
+
+  it.each([
     ['another code', '40P01', true],
+    ['a code that holds 23 further on', '42723', true],
     ['no previous database', '42P01', false],
   ])('[TRV-53] says to run again a restore that stopped with %s', (_what, code, hasPrevious) => {
     expect(stopText(failedQuery(code), hasPrevious)).toBe(

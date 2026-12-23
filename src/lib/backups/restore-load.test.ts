@@ -1,4 +1,5 @@
 import { asc, sql } from 'drizzle-orm';
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import {
@@ -17,8 +18,14 @@ import {
 } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { archivedTables } from './archive';
-import { clearTables, continueNumbers, issuedNumbers, tableCounts } from './restore-load';
+import { archivedTables, archiveTableOf } from './archive';
+import {
+  clearTables,
+  continueNumbers,
+  issuedNumbers,
+  loadTables,
+  tableCounts,
+} from './restore-load';
 
 import type { Database } from '@/lib/db';
 
@@ -39,6 +46,21 @@ async function nextId(db: Database, table: string): Promise<number | undefined> 
     .from(sql`(select 1) as one`);
   return next?.id;
 }
+
+describe('the JSON columns of the archive', () => {
+  it('[TRV-53] take no SQL null, which the archive could not tell from the JSON value null', () => {
+    const nullable = archivedTables().flatMap(({ name, columns }) =>
+      columns
+        .filter((column) => column.getSQLType().startsWith('json') && !column.notNull)
+        .map((column) => `${name}.${column.name}`),
+    );
+
+    expect(
+      nullable,
+      'The archive writes the SQL null and the JSON value null alike, and a restore loads null as the JSON value in a column that is not nullable. Decide first how the archive writes each of the two in these columns, and how loadTables reads them back.',
+    ).toStrictEqual([]);
+  });
+});
 
 describe('the load of a restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -86,6 +108,44 @@ describe('the load of a restore', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(
       db.select({ value: withdrawnEventCounter.value }).from(withdrawnEventCounter),
     ).resolves.toStrictEqual([{ value: 2 }]);
+  });
+
+  it('[TRV-53] gives the JSON value null to a JSON column that takes no SQL null, and to no other column', async () => {
+    const notes = pgTable('notes', {
+      id: integer('id').primaryKey(),
+      before: jsonb('before').notNull(),
+      after: jsonb('after'),
+      label: text('label'),
+    });
+    await db.execute(
+      sql`create table notes (id integer primary key, before jsonb not null, after jsonb, label text)`,
+    );
+    const lines = [
+      '{"id":1,"before":null,"after":null,"label":null}',
+      '{"id":2,"before":{"limit":null},"after":[null],"label":"null"}',
+    ];
+    async function* batches() {
+      await Promise.resolve();
+      yield lines;
+    }
+
+    await db.transaction(async (tx) =>
+      loadTables(tx, [{ definition: archiveTableOf(notes, []), rows: 2, batches }]),
+    );
+
+    await expect(
+      db
+        .select({
+          before: sql`${notes.before}::text`,
+          after: sql`${notes.after}::text`,
+          label: notes.label,
+        })
+        .from(notes)
+        .orderBy(asc(notes.id)),
+    ).resolves.toStrictEqual([
+      { before: 'null', after: null, label: null },
+      { before: '{"limit": null}', after: '[null]', label: 'null' },
+    ]);
   });
 
   it('[TRV-53] counts the rows of each table', async () => {

@@ -23,22 +23,23 @@ export type IssuedNumbers = Readonly<{
 
 const COMMA = sql.raw(', ');
 
-/** `names` as a list of quoted identifiers, each read from the row `row` when given. */
-function identifiers(names: readonly string[], row?: string): SQL {
-  return sql.join(
-    names.map((name) =>
-      row === undefined
-        ? sql.identifier(name)
-        : sql`${sql.identifier(row)}.${sql.identifier(name)}`,
-    ),
-    COMMA,
-  );
-}
-
 /** The rows of `table` that the JSON lines `lines` give, as the row source `x`. */
 function rowsOf(table: string, lines: readonly string[]): SQL {
   const rows = `[${lines.join(',')}]`;
   return sql`jsonb_populate_recordset(null::${sql.identifier(table)}, ${rows}::jsonb) as x`;
+}
+
+/**
+ * The value of `column` that the row `x` gives. The archive writes the JSON value null of a
+ * `jsonb` column as null, which `jsonb_populate_recordset` reads as the SQL null: in a column
+ * that takes none, it is the JSON value, such as that of a quota limit before its first entry
+ * (TRV-53).
+ */
+function loadedValue(column: ArchiveTable['columns'][number]): SQL {
+  const value = sql`x.${sql.identifier(column.name)}`;
+  return column.notNull && column.getSQLType() === 'jsonb'
+    ? sql`coalesce(${value}, 'null'::jsonb)`
+    : value;
 }
 
 /** The assignments of the second pass of `table`: each of its columns from the row `x`. */
@@ -96,14 +97,16 @@ export async function clearTables(tx: Transaction, tables: readonly ArchiveTable
  */
 export async function loadTables(tx: Transaction, tables: readonly ArchivedTable[]): Promise<void> {
   for (const { definition, batches } of tables) {
-    const columns = definition.columns
-      .map((column) => column.name)
-      .filter((column) => !definition.secondPass.includes(column));
+    const columns = definition.columns.filter(
+      (column) => !definition.secondPass.includes(column.name),
+    );
+    const names = columns.map((column) => sql.identifier(column.name));
+    const values = columns.map((column) => loadedValue(column));
     for await (const lines of batches()) {
       await tx.execute(
-        sql`insert into ${sql.identifier(definition.name)} (${identifiers(columns)})
+        sql`insert into ${sql.identifier(definition.name)} (${sql.join(names, COMMA)})
           overriding system value
-          select ${identifiers(columns, 'x')} from ${rowsOf(definition.name, lines)}`,
+          select ${sql.join(values, COMMA)} from ${rowsOf(definition.name, lines)}`,
       );
     }
   }
