@@ -78,6 +78,9 @@ const PREVIOUS_SEASON = '2025-26';
 const LAST_ROUND = '2026-27:r07';
 const LAST_GAME = '2026-27:r07:h1';
 const OPEN_GAME = '2026-27:r05:h1';
+// The last game of the season before, by its start then its identifier.
+const ENDING_GAME = '2025-26:r10:h3';
+const CASTELL = leaguePlayerId('p03');
 const VARGA = leaguePlayerId('p01');
 const SUCCEEDED = { kind: 'done', result: 'succeeded' } as const;
 // More chunks than any run of these tests has: a run without end fails instead of spinning.
@@ -407,7 +410,9 @@ describe('what the update changes in the statistics', { timeout: DATABASE_TEST_T
     const { db } = here;
     holder.source = createFakeStatsSource();
     await insertPlayer(db, { source: 'p01' });
+    // Two runs, after which every file that the season asks for is stored.
     await updateAt(here, nov(8, 14));
+    await updateAt(here, nov(8, 15));
     await db.delete(recalculationJobs).where(eq(recalculationJobs.status, 'pending'));
     await leaveIncomplete(db);
     const before = await consolidatedAt(db, OPEN_GAME);
@@ -420,31 +425,24 @@ describe('what the update changes in the statistics', { timeout: DATABASE_TEST_T
   });
 });
 
-/** The database of 9 November with two seasons stored: a line incomplete at the end of its window, the last game of the season before to consolidate, and one game of each player without lines for over thirty days. */
+/** The database of 9 November with two seasons stored: a line incomplete at the end of its window, the last game of the season before to consolidate, and the game of 30 October 2025, between the teams of both players, without lines. */
 async function unsettled(): Promise<Database> {
   const { db, moveTo } = await world();
   moveTo(nov(9, 14));
   await insertLeagueSeason(db, PREVIOUS_SEASON);
   await insertLeagueSeason(db, SEASON);
   await insertPlayer(db, { source: 'p01' });
-  await insertPlayer(db, { source: 'p05' });
+  await insertPlayer(db, { source: 'p03' });
   for (const season of [PREVIOUS_SEASON, SEASON]) {
     await insertBoxScores(db, { playerId: VARGA, source: 'p01', season });
+    await insertBoxScores(db, { playerId: CASTELL, source: 'p03', season });
   }
-  await db
-    .update(games)
-    .set({ consolidatedAt: null })
-    .where(eq(games.sourceGameRef, '2025-26:s3g3'));
-  await db
-    .update(games)
-    .set({ homeLinesPublished: false, awayLinesPublished: false })
-    .where(eq(games.sourceGameRef, '2025-26:r05:h6'));
+  await db.update(games).set({ consolidatedAt: null }).where(eq(games.sourceGameRef, ENDING_GAME));
   await leaveIncomplete(db);
   return db;
 }
 
 describe('the final step of the update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  const REDFERN = leaguePlayerId('p05');
   const FINDING = { found: 'refresh', lastRefreshAt: null } as const;
 
   it('[STA-33] [STA-35] [CL-SEN-17] records one job per cause, new cases first, for the games consolidated and the box scores now unavailable together', async () => {
@@ -455,8 +453,8 @@ describe('the final step of the update', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     ).resolves.toStrictEqual(SUCCEEDED);
 
     await expect(pendingJobs(db)).resolves.toStrictEqual([
-      job('new_cases', [VARGA, REDFERN], [OPEN_GAME, '2025-26:r04:h4', '2025-26:r05:h6']),
-      job('baseline_updated', [VARGA], ['2025-26:s3g3']),
+      job('new_cases', [VARGA, CASTELL], [OPEN_GAME, '2025-26:r04:h4']),
+      job('baseline_updated', [VARGA, CASTELL], [ENDING_GAME]),
     ]);
   });
 
@@ -470,7 +468,7 @@ describe('the final step of the update', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     await endStatisticsUpdate(await contextOf(db, 'statistics-update'), FINDING);
 
     await expect(pendingJobs(db)).resolves.toStrictEqual([
-      job('new_cases', [VARGA, REDFERN], ['2025-26:r04:h4', '2025-26:r05:h6']),
+      job('new_cases', [VARGA, CASTELL], ['2025-26:r04:h4']),
     ]);
   });
 
@@ -495,7 +493,7 @@ describe('the final step of the update', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
       const [run] = await db.select({ day: taskRuns.competitionDayOn }).from(taskRuns);
       expect({
-        last: await consolidatedAt(db, '2025-26:s3g3'),
+        last: await consolidatedAt(db, ENDING_GAME),
         run,
         jobs: await pendingJobs(db),
         requests: await db.$count(calendarDerivationRequests),
@@ -541,23 +539,26 @@ describe('the to-do list after the update', { timeout: DATABASE_TEST_TIMEOUT_MS 
   it('[CA-JOU-14] [JOU-22] suggests the pause of an active player when an update brings his tenth team game missed in a row, not the ninth, and leaves him active', async () => {
     const here = await world();
     const { db } = here;
-    const { id, displayName, rowVersion } = await insertPlayer(db, { source: 'p01' });
+    const { id } = await insertPlayer(db, { source: 'p01' });
     const rounds = ['r01:h1', 'r02:h2', 'r03:h1', 'r04:h4', 'r05:h1', 'r06:h6', 'r07:h1'];
     const missed = [
       ...['s3g1', 's3g2', 's3g3'].map((game) => `${PREVIOUS_SEASON}:${game}`),
       ...rounds.map((game) => `${SEASON}:${game}`),
     ];
     const fake = createFakeStatsSource();
-    const suggestion = { ref: { kind: 'player', id }, displayName, rowVersion };
+    const refs = async () => {
+      const items = await todoItems(db);
+      return items.map(({ ref }) => ref);
+    };
 
     holder.source = answering(fake, { isLastRoundPlayed: false, missed });
     await updateAt(here, nov(7, 14));
-    await expect(todoItems(db)).resolves.not.toContainEqual(suggestion);
+    await expect(refs()).resolves.toStrictEqual([{ kind: 'new_player' }]);
 
     holder.source = answering(fake, { isLastRoundPlayed: true, missed });
     await updateAt(here, nov(8, 14));
 
-    await expect(todoItems(db)).resolves.toContainEqual(suggestion);
+    await expect(refs()).resolves.toStrictEqual([{ kind: 'new_player' }, { kind: 'player', id }]);
     await expect(
       db.select({ status: followedPlayers.status }).from(followedPlayers),
     ).resolves.toStrictEqual([{ status: 'active' }]);
