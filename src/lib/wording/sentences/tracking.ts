@@ -55,5 +55,17 @@ export const trackingSentences = {
   noCategory: 'None, the case left the measured status',
   transmittedResults: 'Transmitted results',
   postTipOffDecisions: 'Decisions after tip-off',
+
+  // The alerts and tracking blocks of the player page (IHM-22, IHM-56, SEN-21, CL-IHM-22,
+  // CL-IHM-27): the number of an alert sheet on its line, the title of the empty alerts
+  // block, the title of the tracking block, its empty state, and the heading of what his
+  // tracked cases say of each of his profiles, in the view of tracked cases only
+  sheetNumber: 'Sheet no. {n}',
+  noAlertSheetYet: 'No alert sheet yet',
+  trackedCases: 'Tracked cases',
+  noTrackedCaseYet: 'No tracked case yet',
+  noTrackedCaseReason:
+    'a case is tracked when an event of the player is detected, or derived from the calendar before its game',
+  trackedOnlyProfiles: 'Profiles from tracked cases only',
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

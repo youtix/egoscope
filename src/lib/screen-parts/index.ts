@@ -4,6 +4,9 @@
 // values the parts read, which they import as types only, since client components import
 // this barrel. Each task adds its group of exports here, one commented group per part.
 
+// --- alerts: the line of an alert sheet (IHM-22, IHM-33) ---
+export { AlertLine } from './alerts/alert-line';
+
 // --- sensitivity: the verdicts chance alone would produce and the last parameter change ---
 export { ChanceVerdicts } from './sensitivity/chance-verdicts';
 export { ParameterChange } from './sensitivity/parameter-change';
