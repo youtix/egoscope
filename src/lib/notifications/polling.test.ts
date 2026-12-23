@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, telegramLinks } from '@/lib/db';
+import { createTestDatabase, journalEntries, telegramLinks } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, insertLinkCode, insertTelegramLink } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -13,11 +13,16 @@ import type { Database } from '@/lib/db';
 import type { Chat, FakeTelegram, TelegramError } from '@/lib/telegram';
 import type { WakeProbe } from '@/lib/wake-plan';
 
+// The process database, which the tick's probe never opens.
+const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
+vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
+
 const PROCESS_CACHE = Symbol.for('egoscope.runtime-cache.process-fake');
 const INSTANCE_COUNTERS = Symbol.for('egoscope.wake-plan.instance-counters');
 const PROCESS_TELEGRAM = Symbol.for('egoscope.telegram.fake');
 // Wednesday 23 December 2026, 09:00 UTC.
 const NOW = toEpochMs(Date.UTC(2026, 11, 23, 9));
+const APP_BASE_URL = 'https://egoscope.example.test';
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 // The deadline of the calls to the fake bot on the database path: a day.
@@ -56,6 +61,8 @@ async function load({ bot = true } = {}) {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', bot ? 'runtime-cache,telegram' : 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_telegram_polling');
+  // The address that the confirmation of a link points to: without it, nothing is sent.
+  vi.stubEnv('APP_BASE_URL', APP_BASE_URL);
   vi.stubGlobal(PROCESS_CACHE, undefined);
   vi.stubGlobal(INSTANCE_COUNTERS, undefined);
   vi.stubGlobal(PROCESS_TELEGRAM, undefined);
@@ -89,6 +96,13 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const [row] = await db.select().from(telegramLinks);
     return row;
   };
+  /** The entries of the activity journal that record a stranger's update, oldest first. */
+  const ignored = async () =>
+    db
+      .select({ occurredAt: journalEntries.occurredAt, params: journalEntries.messageParams })
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'telegram_update_ignored'))
+      .orderBy(asc(journalEntries.id));
   const linkIn = async (
     inboundMode: 'webhook' | 'polling',
     overrides: Partial<NewTelegramLinkRow> = {},
@@ -100,6 +114,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   beforeEach(async () => {
     onTestFinished(installFakeClock(fixedClock(NOW)));
+    getDb.mockClear();
     loaded = await load();
     const database = await createTestDatabase();
     db = database.db;
@@ -110,7 +125,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('pollUpdates, at a database pass', () => {
-    it('[TEL-31] calls nothing in webhook mode, the default without a link row, where getUpdates would conflict', async () => {
+    it('calls nothing in webhook mode, the default without a link row, where getUpdates would conflict', async () => {
       fake.deliver(STRANGER, 'hello');
       const getUpdates = vi.spyOn(fake, 'getUpdates');
 
@@ -127,7 +142,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(getUpdates).not.toHaveBeenCalled();
     });
 
-    it('[TEL-29] [TEL-31] hands each update in order to the handling, links the owner, then confirms them from the update after the last one', async () => {
+    it('[TEL-29] hands each update in order to the handling, links the owner, then confirms them from the update after the last one', async () => {
       await linkIn('polling');
       await insertLinkCode(db, { code: CODE });
       const strangerId = idOf(fake.deliver(STRANGER, 'hello'));
@@ -154,11 +169,42 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await waiting()).toStrictEqual([]);
     });
 
+    it("[TEL-29] [TEL-31] [CA-TEL-13] links the owner once through a redelivered /start, journals each stranger's update without answering it, then reads nothing more", async () => {
+      await linkIn('polling');
+      await insertLinkCode(db, { code: CODE });
+      const start = fake.deliver(OWNER, `/start ${CODE}`);
+      fake.deliverAgain(start);
+      fake.deliver(STRANGER, 'hello');
+      const lastId = idOf(fake.deliver(STRANGER, 'hello again'));
+
+      const polled = await loaded.notifications.pollUpdates(db, bot);
+
+      expect(polled).toStrictEqual({
+        ok: true,
+        value: {
+          mode: 'polling',
+          outcomes: ['linked', 'already_handled', 'stranger', 'stranger'],
+        },
+      });
+      const entry = { occurredAt: new Date(NOW), params: { conversation: 'private' } };
+      expect({
+        inboxes: [OWNER, STRANGER].map(({ id }) => fake.inbox(id).length),
+        ignored: await ignored(),
+      }).toStrictEqual({ inboxes: [1, 0], ignored: [entry, entry] });
+      expect(await link()).toMatchObject({ status: 'linked', lastUpdateId: lastId });
+      const getUpdates = vi.spyOn(fake, 'getUpdates');
+      expect(await loaded.notifications.pollUpdates(db, bot)).toStrictEqual({
+        ok: true,
+        value: { mode: 'polling', outcomes: [] },
+      });
+      expect(getUpdates.mock.calls).toStrictEqual([[bot.ctx, { offset: lastId + 1 }]]);
+    });
+
     it.each([
       { age: 'less than 24 hours', ageMs: DAY_MS - 1, offset: OLD_LAST_UPDATE + 1, handled: 0 },
       { age: '24 hours', ageMs: DAY_MS, offset: null, handled: 1 },
     ])(
-      '[TEL-31] reads from the update after the last one handled $age old, by the 24-hour rule',
+      'reads from the update after the last one handled $age old, by the 24-hour rule',
       async ({ ageMs, offset, handled }) => {
         await linkIn('polling', {
           lastUpdateId: OLD_LAST_UPDATE,
@@ -195,7 +241,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { kind: 'webhook_conflict' },
       ],
     ])(
-      '[TEL-31] stops with the failure of getUpdates on %s, handling nothing',
+      'stops with the failure of getUpdates on %s, handling nothing',
       async (_case, fail, error) => {
         await linkIn('polling');
         fake.deliver(STRANGER, 'hello');
@@ -208,7 +254,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
     );
 
-    it('[TEL-31] makes ten calls to getUpdates in one pass at most, the rest waiting for the next pass', async () => {
+    it('makes ten calls to getUpdates in one pass at most, the rest waiting for the next pass', async () => {
       await linkIn('polling');
       const read = fake.getUpdates;
       let sent = 0;
@@ -244,7 +290,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(await waiting()).toStrictEqual([]);
     });
 
-    it('[TEL-29] in webhook mode, gives the status as it stands without calling Telegram', async () => {
+    it('in webhook mode, gives the status as it stands without calling Telegram', async () => {
       await linkIn('webhook');
       await insertLinkCode(db, { code: CODE });
       fake.deliver(OWNER, `/start ${CODE}`);
@@ -260,7 +306,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(getUpdates).not.toHaveBeenCalled();
     });
 
-    it('[TEL-29] gives the status as it stands when the poll fails, the /start still waiting', async () => {
+    it('gives the status as it stands when the poll fails, the /start still waiting', async () => {
       await linkIn('polling');
       await insertLinkCode(db, { code: CODE });
       const startId = idOf(fake.deliver(OWNER, `/start ${CODE}`));
@@ -336,15 +382,32 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         codeHash: CODE_HASH,
       });
     });
+
+    it('[CL-TRV-23] judges the pending code and the 24-hour rule at the instant of the pass, not at the clock', async () => {
+      // The pass declares its plan a millisecond after the clock's instant.
+      const at = toEpochMs(NOW + 1);
+      await linkIn('polling', {
+        lastUpdateId: OLD_LAST_UPDATE,
+        lastUpdateAt: new Date(NOW - DAY_MS + 1),
+      });
+      await insertLinkCode(db, { code: OLDER_CODE, overrides: { expiresAt: new Date(at) } });
+      expect(await loaded.notifications.pollingProbeState(db, at)).toBeNull();
+
+      await insertLinkCode(db, { code: CODE });
+      expect(await loaded.notifications.pollingProbeState(db, at)).toStrictEqual({
+        codeHash: CODE_HASH,
+      });
+    });
   });
 
   describe("probeUpdates, the tick's database-free call", () => {
-    it("[CL-TRV-23] [TRV-03] finds work when any update waits, a stranger's too, confirms none and counts its call", async () => {
+    it("[CL-TRV-23] [TRV-03] finds work without the database when any update waits, a stranger's too, confirms none and counts its call", async () => {
       const strangerId = idOf(fake.deliver(STRANGER, 'hello'));
 
       const found = await loaded.notifications.probeUpdates(probeOf({ codeHash: CODE_HASH }), TICK);
 
       expect(found).toStrictEqual({ found: true });
+      expect(getDb).not.toHaveBeenCalled();
       expect(await probeCalls()).toStrictEqual([{ service: 'telegram', at: TICK }]);
       expect(await waiting()).toStrictEqual([strangerId]);
     });
@@ -368,7 +431,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['an unreachable Telegram', { kind: 'unreachable' }],
       ['a webhook set', { kind: 'webhook_conflict' }],
     ])(
-      '[CL-TRV-23] [TRV-03] finds nothing on %s, keeps the probe and counts the call',
+      '[CL-TRV-23] [TRV-03] finds nothing on %s, without the database, keeps the probe and counts the call',
       async (_case, error) => {
         fake.deliver(STRANGER, 'hello');
         fake.failNext('getUpdates', [error]);
@@ -377,6 +440,7 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         const found = await loaded.notifications.probeUpdates(probe, NOW);
 
         expect(found.found ? null : found.next).toBe(probe);
+        expect(getDb).not.toHaveBeenCalled();
         expect(await probeCalls()).toStrictEqual([{ service: 'telegram', at: NOW }]);
       },
     );
