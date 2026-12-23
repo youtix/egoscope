@@ -10,7 +10,7 @@ import {
   playerTeamChanges,
 } from '@/lib/db';
 import { teams } from '@/lib/games';
-import { enterTeamChange, get } from '@/lib/players';
+import { enterTeamChange, get, updateIdentity } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import {
@@ -52,6 +52,9 @@ vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
 }));
 // Set by a test whose next transaction finds no database, as a server without one would.
 const nextTransaction = vi.hoisted(() => ({ finds: true }));
+// Called once a transaction of the action has committed: its call order, beside that of each
+// call of `requestRun`, tells which came first.
+const committed = vi.hoisted(() => vi.fn());
 vi.mock(import('@/lib/db'), async (importOriginal) => {
   const original = await importOriginal();
   return {
@@ -59,7 +62,11 @@ vi.mock(import('@/lib/db'), async (importOriginal) => {
     getDb: vi.fn(original.getDb),
     transaction: async <T, E>(work: (tx: Transaction) => Promise<Result<T, E>>) => {
       if (nextTransaction.finds) {
-        return original.transaction(work);
+        const ended = await original.transaction(work);
+        if (ended.ok) {
+          committed();
+        }
+        return ended;
       }
       nextTransaction.finds = true;
       return err({ kind: 'database-not-configured' } as const);
@@ -178,6 +185,12 @@ const teamEntries = (journal: readonly string[]) => journal.filter((key) => key 
 /** The task key of each run that the action asked for: the last argument of each call. */
 const runsRequested = () => vi.mocked(requestRun).mock.calls.map((call) => call.at(-1));
 
+/** For each run that the action asked for, whether it came after the first commit of the action. */
+function runsAfterCommit(): readonly boolean[] {
+  const [commit = Infinity] = committed.mock.invocationCallOrder;
+  return vi.mocked(requestRun).mock.invocationCallOrder.map((order) => order > commit);
+}
+
 /** The first current team of the league, and the value that the form sends for it. */
 async function firstTeam(db: Database): Promise<Readonly<{ id: number; sent: string }>> {
   await insertLeagueSeason(db, SEASON);
@@ -199,6 +212,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     vi.mocked(requireSession).mockResolvedValue(
       ok({ id: 4, device: 'Phone', openedAt: NOW, passwordStatus: 'chosen' }),
     );
+    committed.mockClear();
     vi.mocked(requestRun).mockResolvedValue({ ok: true, deferred: false });
     const player = await insertPlayer(db, { source: 'p01' });
     playerId = player.id;
@@ -277,7 +291,7 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[CL-JOU-16] [CL-TAX-19] previews a new birthday first, writing nothing, then saves it and asks for its derivation', async () => {
+  it('[CL-JOU-16] [CL-TAX-19] previews a new birthday first, writing nothing, then saves it and asks for its derivation once the save has committed', async () => {
     const world = await birthdayOnNextGameDay(db);
     await insertBoxScores(db, { playerId: world.player.id, source: 'p01', season: SEASON });
     const state = await opened(db, playerId);
@@ -297,7 +311,31 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       player: { birthday: ON_THE_23RD },
       requests: [{ kind: 'full', cause: 'birthday_changed' }],
     });
-    expect(runsRequested()).toStrictEqual(['calendar-derivation']);
+    expect([runsRequested(), runsAfterCommit()]).toStrictEqual([['calendar-derivation'], [true]]);
+  });
+
+  it('[CL-JOU-16] saves at once the birthday it previewed before a refused field, once the field is put right', async () => {
+    const state = await opened(db, playerId);
+    const preview = await submit(state, formOf({ name: ANSEL, birthday: '10-23' }));
+
+    const refused = await submit(
+      nextState(preview, state),
+      formOf({ name: ' ', birthday: '10-23' }),
+    );
+    const saved = await submit(
+      nextState(refused, state),
+      formOf({ name: ANSEL, birthday: '10-23' }),
+    );
+
+    expect(refused).toStrictEqual({
+      state: {
+        ...state,
+        preview: { birthday: ON_THE_23RD, counts: NO_CHANGE },
+        errors: { displayName: NAME_REQUIRED },
+      },
+    });
+    expect(saved).toStrictEqual({ redirectedTo: `/players/${playerId}` });
+    await expect(playerOf(db, playerId)).resolves.toMatchObject({ birthday: ON_THE_23RD });
   });
 
   it('[CL-JOU-16] previews again a birthday other than the one last previewed, and the removal of his birthday', async () => {
@@ -433,6 +471,36 @@ describe('saveIdentity', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     expect(again).toStrictEqual({ redirectedTo: `/players/${playerId}` });
     await expect(playerOf(db, playerId)).resolves.toMatchObject({ displayName: 'Ansel R. Varga' });
+  });
+
+  it('[CL-IHM-18] [CL-JOU-16] [CL-JOU-20] judges the next saves against the birthday and team changed elsewhere, keeping the current version shown', async () => {
+    const team = await firstTeam(db);
+    const state = await opened(db, playerId);
+    await db.transaction(async (tx) => {
+      const change = { displayName: ANSEL, variants: [], birthday: ON_THE_23RD };
+      await updateIdentity(tx, playerId, { ...change, expectedVersion: state.shown.version });
+      await enterTeamChange(tx, playerId, team.id);
+    });
+    const now = await opened(db, playerId);
+    const keptInput = formOf({ name: ANSEL, birthday: '10-26', team: '' });
+
+    const stale = await submit(state, keptInput);
+    const preview = await submit(nextState(stale, state), keptInput);
+    const saved = await submit(nextState(preview, state), keptInput);
+
+    const current = { displayName: ANSEL, variants: [], birthday: ON_THE_23RD, teamId: team.id };
+    expect([stale, preview]).toStrictEqual([
+      { state: { ...now, current } },
+      { state: { ...now, current, preview: { birthday: ON_THE_26TH, counts: NO_CHANGE } } },
+    ]);
+    expect(saved).toStrictEqual({ redirectedTo: `/players/${playerId}` });
+    await expect(everything(db, playerId)).resolves.toMatchObject({
+      player: { birthday: ON_THE_26TH, teamId: null },
+      teamChanges: [
+        { newTeamId: team.id, origin: 'entered' },
+        { newTeamId: null, origin: 'entered' },
+      ],
+    });
   });
 
   it('[CL-IHM-19] says that a player who is not followed no longer exists, at the preview and at the save', async () => {

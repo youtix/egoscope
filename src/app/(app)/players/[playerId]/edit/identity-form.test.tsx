@@ -145,9 +145,31 @@ describe('IdentityForm', () => {
     ]);
   });
 
+  it('[JOU-09] removes only the variant row it is asked to, among rows added one after another', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<IdentityAction>().mockResolvedValue(OPENED);
+    renderForm(action);
+    const add = screen.getByRole('button', { name: 'Add a name variant' });
+
+    await user.click(add);
+    await user.type(within(variantGroup(3)).getByRole('textbox', { name: 'Text' }), 'Ansie');
+    await user.click(add);
+    await user.type(within(variantGroup(4)).getByRole('textbox', { name: 'Text' }), 'Big V');
+    await user.click(
+      within(variantGroup(3)).getByRole('button', { name: 'Remove this name variant' }),
+    );
+    const { fields } = await submitted(user, action);
+
+    expect(fields.filter(([name]) => name.endsWith('-text'))).toStrictEqual([
+      ['variant-0-text', 'The Anchor'],
+      ['variant-1-text', 'Varga'],
+      ['variant-2-text', 'Big V'],
+    ]);
+  });
+
   it('[CL-JOU-16] shows what the birthday change adds and drops, keeping every typed value', async () => {
     const user = userEvent.setup();
-    const counts = { eventsAdded: 1, casesAdded: 1, eventsDropped: 2, casesDropped: 0 };
+    const counts = { eventsAdded: 3, casesAdded: 1, eventsDropped: 2, casesDropped: 0 };
     const action = vi
       .fn<IdentityAction>()
       .mockResolvedValue({ ...OPENED, preview: { birthday: { month: 10, day: 23 }, counts } });
@@ -159,7 +181,7 @@ describe('IdentityForm', () => {
 
     expect(
       await screen.findByText(
-        'This birthday change adds 1 birthday event and 1 case, and drops 2 events and 0 cases. Save the identity to apply it.',
+        'This birthday change adds 3 birthday events and 1 case, and drops 2 events and 0 cases. Save the identity to apply it.',
       ),
     ).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga Jr');
@@ -241,17 +263,21 @@ describe('IdentityForm', () => {
     ).toStrictEqual(['Ansel Varga', '', '14 March', 'Without team']);
   });
 
-  it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, and names the other players', async () => {
+  it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, in a region there before it, and names the other players', async () => {
     const user = userEvent.setup();
     const sharedNames = [
       { text: 'Dario Castell', displayName: 'Dario Castell', page: paths.player(OTHER) },
     ];
     const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, saved: { sharedNames } });
     const { container } = renderForm(action);
+    // Screen readers announce a change of a region that was already there (`Notice`).
+    const [resultRegion] = screen.getAllByRole('status');
 
     await submitted(user, action);
 
-    expect(await screen.findByText('Identity saved.')).toBeVisible();
+    await waitFor(() => {
+      expect(resultRegion).toHaveTextContent('Identity saved.');
+    });
     expect(
       screen.getByText('Some of his names are also names of other followed players.'),
     ).toBeVisible();
