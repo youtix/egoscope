@@ -100,6 +100,12 @@ describe('the next instant of the notifications', { timeout: DATABASE_TEST_TIMEO
     expect(await due()).toBe(AT - HOUR);
   });
 
+  it('[TEL-22] [TEL-35] gives a message to send planned after its next retry at its planned instant, never at the retry', async () => {
+    await insertTelegramLink(db);
+    await insert({ kind: 'alert', scheduledSendAt: new Date(AT + 2 * HOUR), ...failedAt(AT, 2) });
+    expect(await due()).toBe(AT + 2 * HOUR);
+  });
+
   it('[TEL-36] [CL-TEL-12] gives the pending catch-up after its interval, or the one a failed message calls for at once', async () => {
     await insertTelegramLink(db, { overrides: { lastSuccessfulSendAt: new Date(AT - 3 * HOUR) } });
     await insert({ kind: 'alert', status: 'failed', ...failedAt(AT - HOUR, ATTEMPTS + 1) });

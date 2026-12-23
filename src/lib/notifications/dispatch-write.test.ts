@@ -345,6 +345,28 @@ describe('the writing of a pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('[TEL-15] [TEL-19] leaves alone an incident end due at once in the intake of a pass, which groups its two messages', async () => {
+    const [incident] = await db
+      .insert(incidents)
+      .values({
+        kind: 'backup_failed',
+        causeKey: 'a',
+        status: 'closed',
+        openedAt: new Date(AT - 2 * HOUR),
+        closedAt: new Date(AT),
+      })
+      .returning({ id: incidents.id });
+    await write([await proposal(), endOf(incident?.id ?? 0, AT), await proposal()]);
+
+    const rows = await messages();
+    expect(rows.map(({ kind, status, passId }) => [kind, status, passId])).toStrictEqual([
+      ['new_type_proposal', 'grouped', PASS],
+      ['incident_end', 'to_send', null],
+      ['new_type_proposal', 'grouped', PASS],
+      ['pass_digest', 'to_send', PASS],
+    ]);
+  });
+
   it('[TEL-24] [TEL-25] [TEL-28] [CA-TEL-11] writes nothing while no chat is linked, the master switch, the category or the sub-option is off', async () => {
     await db.update(telegramLinks).set({ status: 'broken' }).where(eq(telegramLinks.id, 1));
     await write(await all(), AT, null);
@@ -379,5 +401,30 @@ describe('the writing of a pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .from(notificationMessageFacts)
       .orderBy(asc(notificationMessageFacts.id));
     expect(facts.map(({ type }) => type)).toStrictEqual(['proposed-1', 'proposed-6']);
+  });
+
+  it('[TEL-24] [TEL-25] [CL-TEL-20] writes no inconclusive alert of a fact recorded while notifications.inconclusiveAlerts was off, on again since, and the conclusive one', async () => {
+    clock.advance(-2 * HOUR);
+    await setOwnerParam(db, 'notifications.inconclusiveAlerts', false);
+    clock.advance(HOUR);
+    await setOwnerParam(db, 'notifications.inconclusiveAlerts', true);
+    const born = (offset: number) => ({ bornAt: toEpochMs(AT + offset), passId: null });
+    const drafts = [
+      await alert(born(-HOUR - 1)),
+      await alert({ ...born(-HOUR - 1), isInconclusive: true }),
+      await alert({ ...born(-HOUR), isInconclusive: true }),
+    ];
+    await write(drafts, AT, null);
+
+    const facts = await db
+      .select({ sheet: notificationMessageFacts.alertSheetId })
+      .from(notificationMessageFacts)
+      .orderBy(asc(notificationMessageFacts.id));
+    const sheets = drafts.map((each) => each.facts[0]?.alertSheetId);
+    expect(facts.map(({ sheet }) => sheet)).toStrictEqual([sheets[0], sheets[2]]);
+    expect(await statuses()).toStrictEqual([
+      ['alert', 'to_send'],
+      ['alert', 'to_send'],
+    ]);
   });
 });

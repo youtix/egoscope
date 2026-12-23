@@ -10,6 +10,7 @@ import {
   games,
   notificationMessageEvents,
   notificationMessages,
+  telegramLinks,
 } from '@/lib/db';
 import { close, open } from '@/lib/incidents';
 import { emit, pending } from '@/lib/outbox';
@@ -471,7 +472,7 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[TEL-21] [CA-TEL-09] [CL-TEL-22] sends at once and urgent a backtest request recorded in the quiet hours whose deadline game tips off before their end', async () => {
+  it('[TEL-21] [CL-TEL-22] sends at once and urgent a backtest request recorded in the quiet hours whose deadline game tips off before their end', async () => {
     await insertTelegramLink(db);
     await insertEventType(db);
     await insertLeagueSeason(db, '2025-26');
@@ -508,10 +509,11 @@ describe('the dispatch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toStrictEqual([['backtest_request_to_do', 'to_send', true, null]]);
   });
 
-  it('[TEL-31] writes the inbound filter again when it is lost, with the linked chat only, and leaves a filter in place', async () => {
+  it('[TEL-31] writes the inbound filter again when it is lost, with the linked chat only and none of a broken link, and leaves a filter in place', async () => {
+    await insertTelegramLink(db, { overrides: { status: 'broken' } });
     await run(AT);
     const unlinked = await loaded.wakePlan.readInboundFilter();
-    await insertTelegramLink(db);
+    await db.update(telegramLinks).set({ status: 'linked' }).where(eq(telegramLinks.id, 1));
     await loaded.wakePlan.writeInboundFilter({ linkedChat: null, pendingCode: hmac('kept') });
     await run(AT + MINUTE);
     const kept = await loaded.wakePlan.readInboundFilter();
