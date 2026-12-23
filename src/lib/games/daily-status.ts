@@ -8,7 +8,7 @@ import { getParams } from '@/lib/params';
 import { addDays, localOccurrenceInstant, toEpochMs, userDay } from '@/lib/time';
 
 import { nextProbeAt, storedPublication } from './daily-timing';
-import { instant } from './indicators';
+import { instant } from './stored-schedule';
 
 import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';

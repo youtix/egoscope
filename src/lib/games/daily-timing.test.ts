@@ -1,16 +1,8 @@
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import fc from 'fast-check';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import {
-  createTestDatabase,
-  games,
-  getDb,
-  getDirectDb,
-  incidents,
-  outboxFacts,
-  statsSourceVersions,
-} from '@/lib/db';
+import { createTestDatabase, games, getDb, getDirectDb, statsSourceVersions } from '@/lib/db';
 import { withQuota } from '@/lib/quotas';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
@@ -27,9 +19,8 @@ import {
   toIsoDate,
 } from '@/lib/time';
 
-import { competitionDayOf, lateDays, nextProbeAt, refreshThreshold } from './daily-timing';
+import { competitionDayOf, nextProbeAt, refreshThreshold } from './daily-timing';
 
-import type { RecentRun } from './daily-timing';
 import type { Database } from '@/lib/db';
 import type { NoQueryDatabase } from '@/lib/testing';
 import type { WakeProbe } from '@/lib/wake-plan';
@@ -52,8 +43,6 @@ const fifteenthOfMarch = (hour: number, minute = 0) =>
   toEpochMs(Date.UTC(2025, 2, 15, hour, minute));
 const inParis = (on: string, time: string) =>
   localOccurrenceInstant(toIsoDate(on), time, 'Europe/Paris');
-// The pass that settles the series in the tests that name it.
-const PASS_ID = '9c4f1a2e-6b3d-4e58-8a07-2d5e9b1c7f30';
 // Of the 25 requests a day: levels 3 to 5 may use 22.5 (STA-39), so 22 leave only the reserve.
 const REQUESTS_PER_DAY = 25;
 const USED_BEFORE_THE_RESERVE = 22;
@@ -73,16 +62,6 @@ const PROBE: WakeProbe = {
   state: { threshold: THRESHOLD, intervalMinutes: 60 },
 };
 const day = (on: string) => toIsoDate(on);
-const late = (on: string, trigger: RecentRun['trigger'] = 'scheduled'): RecentRun => ({
-  competitionDayOn: day(on),
-  trigger,
-  result: 'source_late',
-});
-const succeeded = (on: string): RecentRun => ({
-  competitionDayOn: day(on),
-  trigger: 'scheduled',
-  result: 'succeeded',
-});
 
 /** The timing as a server instance loads it, over a fresh fake of the runtime cache. */
 async function load() {
@@ -163,17 +142,6 @@ describe('the timing of the daily update', () => {
           },
         ),
       );
-    });
-
-    it('[CL-TRV-23] breaks the series on a day with games and no run, and knows nothing before the earliest run', () => {
-      const played = new Set([day('2026-11-05'), day('2026-11-04'), day('2026-11-01')]);
-      expect(lateDays(day('2026-11-07'), [late('2026-11-04')], played)).toBe(1);
-      expect(lateDays(day('2026-11-07'), [late('2026-11-05'), late('2026-11-04')], played)).toBe(3);
-      expect(lateDays(day('2026-11-07'), [], played)).toBe(1);
-      // A run without a competition day, older than any, sets no bound.
-      const dayless = { competitionDayOn: null, trigger: 'on_demand', result: 'failed' } as const;
-      const runs = [late('2026-11-05'), late('2026-11-04'), dayless];
-      expect(lateDays(day('2026-11-07'), runs, played)).toBe(3);
     });
   });
 
@@ -276,319 +244,228 @@ describe('the timing of the daily update', () => {
     });
   });
 
-  describe(
-    'the check of a database pass and the late days',
-    { timeout: DATABASE_TEST_TIMEOUT_MS },
-    () => {
-      let db: Database;
-      let loaded: Awaited<ReturnType<typeof load>>;
+  describe('the check of a database pass', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+    let db: Database;
+    let loaded: Awaited<ReturnType<typeof load>>;
 
-      beforeEach(async () => {
-        loaded = await load();
-        const database = await createTestDatabase();
-        db = database.db;
-        onTestFinished(database.close);
-        await insertLeagueSeason(db, '2026-27');
-      }, DATABASE_TEST_TIMEOUT_MS);
+    beforeEach(async () => {
+      loaded = await load();
+      const database = await createTestDatabase();
+      db = database.db;
+      onTestFinished(database.close);
+      await insertLeagueSeason(db, '2026-27');
+    }, DATABASE_TEST_TIMEOUT_MS);
 
-      const publication = async () =>
-        db
-          .select({
-            version: statsSourceVersions.version,
-            refreshedAt: statsSourceVersions.sourceRefreshedAt,
-            fetchedAt: statsSourceVersions.fetchedAt,
-          })
-          .from(statsSourceVersions)
-          .where(eq(statsSourceVersions.resource, 'publication'));
-      const store = async (version: string, refreshedAt: number, fetchedAt: number) =>
-        db.insert(statsSourceVersions).values({
-          statsSource: SOURCE,
-          resource: 'publication',
-          version,
-          sourceRefreshedAt: new Date(refreshedAt),
-          fetchedAt: new Date(fetchedAt),
-        });
-      const sourceLate = async () =>
-        db
-          .select({ openedAt: incidents.openedAt, status: incidents.status })
-          .from(incidents)
-          .where(
-            and(
-              eq(incidents.kind, 'stats_source_unavailable'),
-              eq(incidents.causeKey, 'source_late'),
-            ),
-          );
-      const settle = async (input: Parameters<typeof loaded.timing.settleLateDays>[1]) =>
-        db.transaction(async (tx) => loaded.timing.settleLateDays(tx, input));
-      // "Stats source unavailable" open since the last refresh, at 12:30 UTC on the 6th.
-      const OPEN_SINCE_SIXTH = [{ openedAt: new Date(utc(6, 12, 30)), status: 'open' }];
-      const SERIES = {
-        found: 'no_refresh',
-        hasLanded: false,
-        trigger: 'scheduled',
-        competitionDay: day('2026-11-07'),
-        lastRefreshAt: utc(6, 12, 30),
-      } as const;
-
-      it('[CL-TRV-23] [CL-TRV-03] lets the run go at once after a day without games, its day taken from its due instant, without a read', async () => {
-        const { source, reads } = spiedSource();
-        const check = loaded.timing.refreshReadiness(source);
-
-        // Due on the 10th: no game on the 9th.
-        const dueAt = utc(10, 14);
-        await expect(check(db, { ...WAITING, dueAt }, dueAt)).resolves.toStrictEqual({
-          ready: true,
-        });
-        // Due on the 10th at 15:00 in Honolulu, checked at 20:00 there, past midnight in New
-        // York: still the games of the 9th, none, and not those of the 10th.
-        const honolulu = { ...WAITING, dueAt: utc(11, 1), startedAt: utc(11, 1) };
-        await expect(check(db, honolulu, utc(11, 6))).resolves.toStrictEqual({ ready: true });
-        expect(reads).not.toHaveBeenCalled();
+    const publication = async () =>
+      db
+        .select({
+          version: statsSourceVersions.version,
+          refreshedAt: statsSourceVersions.sourceRefreshedAt,
+          fetchedAt: statsSourceVersions.fetchedAt,
+        })
+        .from(statsSourceVersions)
+        .where(eq(statsSourceVersions.resource, 'publication'));
+    const store = async (version: string, refreshedAt: number, fetchedAt: number) =>
+      db.insert(statsSourceVersions).values({
+        statsSource: SOURCE,
+        resource: 'publication',
+        version,
+        sourceRefreshedAt: new Date(refreshedAt),
+        fetchedAt: new Date(fetchedAt),
       });
 
-      it('[STA-32] [CL-TRV-23] judges a refresh after a day without games by the threshold of the latest day with games before it', async () => {
-        // The one game of the 5th at 20:00 in New York, 01:00 UTC on the 6th.
-        const fifth = eq(games.gameDayOn, '2026-11-05');
-        await db
-          .update(games)
-          .set({ scheduledStartAt: new Date(utc(6, 1)) })
-          .where(fifth);
-        const before = async (on: string) => loaded.timing.thresholdBefore(db, day(on));
+    it('[CL-TRV-23] [CL-TRV-03] lets the run go at once after a day without games, its day taken from its due instant, without a read', async () => {
+      const { source, reads } = spiedSource();
+      const check = loaded.timing.refreshReadiness(source);
 
-        const afterSeventh = await before('2026-11-09');
-        const beforeSeventh = await before('2026-11-07');
-        await db
-          .update(games)
-          .set({ status: 'postponed' })
-          .where(eq(games.gameDayOn, '2026-11-07'));
-        const seventhPostponed = await before('2026-11-09');
-        const beforeAny = await before('2026-10-20');
-
-        expect([afterSeventh, beforeSeventh, seventhPostponed, beforeAny]).toStrictEqual([
-          THRESHOLD,
-          utc(6, 4),
-          utc(6, 4),
-          null,
-        ]);
+      // Due on the 10th: no game on the 9th.
+      const dueAt = utc(10, 14);
+      await expect(check(db, { ...WAITING, dueAt }, dueAt)).resolves.toStrictEqual({
+        ready: true,
       });
+      // Due on the 10th at 15:00 in Honolulu, checked at 20:00 there, past midnight in New
+      // York: still the games of the 9th, none, and not those of the 10th.
+      const honolulu = { ...WAITING, dueAt: utc(11, 1), startedAt: utc(11, 1) };
+      await expect(check(db, honolulu, utc(11, 6))).resolves.toStrictEqual({ ready: true });
+      expect(reads).not.toHaveBeenCalled();
+    });
 
-      it('[STA-32] [CL-TRV-23] reads the delay and the probe interval from their parameters', async () => {
-        await setOwnerParam(db, 'games.dailyUpdateDelayHours', 5);
-        await setOwnerParam(db, 'scheduler.statsProbeIntervalMinutes', 30);
-        const { source } = spiedSource();
-        // At 05:00 UTC: past 03:30, but not past the last tip-off plus five hours.
-        source.refresh(utc(8, 5));
+    it('[STA-32] [CL-TRV-23] judges a refresh after a day without games by the threshold of the latest day with games before it', async () => {
+      // The one game of the 5th at 20:00 in New York, 01:00 UTC on the 6th.
+      const fifth = eq(games.gameDayOn, '2026-11-05');
+      await db
+        .update(games)
+        .set({ scheduledStartAt: new Date(utc(6, 1)) })
+        .where(fifth);
+      const before = async (on: string) => loaded.timing.thresholdBefore(db, day(on));
 
-        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+      const afterSeventh = await before('2026-11-09');
+      const beforeSeventh = await before('2026-11-07');
+      await db.update(games).set({ status: 'postponed' }).where(eq(games.gameDayOn, '2026-11-07'));
+      const seventhPostponed = await before('2026-11-09');
+      const beforeAny = await before('2026-10-20');
 
-        const state = { threshold: utc(8, 5, 30), intervalMinutes: 30, version: 'publication r2' };
-        expect(answer).toStrictEqual({
-          ready: false,
-          probe: { kind: 'stats-source-refresh', dueAt: AT + 30 * MINUTE, state },
-        });
+      expect([afterSeventh, beforeSeventh, seventhPostponed, beforeAny]).toStrictEqual([
+        THRESHOLD,
+        utc(6, 4),
+        utc(6, 4),
+        null,
+      ]);
+    });
+
+    it('[STA-32] [CL-TRV-23] reads the delay and the probe interval from their parameters', async () => {
+      await setOwnerParam(db, 'games.dailyUpdateDelayHours', 5);
+      await setOwnerParam(db, 'scheduler.statsProbeIntervalMinutes', 30);
+      const { source } = spiedSource();
+      // At 05:00 UTC: past 03:30, but not past the last tip-off plus five hours.
+      source.refresh(utc(8, 5));
+
+      const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+
+      const state = { threshold: utc(8, 5, 30), intervalMinutes: 30, version: 'publication r2' };
+      expect(answer).toStrictEqual({
+        ready: false,
+        probe: { kind: 'stats-source-refresh', dueAt: AT + 30 * MINUTE, state },
       });
+    });
 
-      /** Uses `count` requests of the source's quota of the day, set to 25. */
-      const useQuota = async (count: number, isPriority: boolean) => {
-        await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
-        const other = createFakeStatsSource();
-        const call = { deadline: toEpochMs(AT + HOUR), signal: new AbortController().signal };
-        const estimate = { requests: 1 };
-        const request = { service: 'statsSource', estimate, priority: isPriority } as const;
-        for (let used = 0; used < count; used += 1) {
-          await withQuota(db, request, async () =>
-            other.getPublication(call, { knownVersion: null }),
-          );
-        }
-      };
+    /** Uses `count` requests of the source's quota of the day, set to 25. */
+    const useQuota = async (count: number, isPriority: boolean) => {
+      await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
+      const other = createFakeStatsSource();
+      const call = { deadline: toEpochMs(AT + HOUR), signal: new AbortController().signal };
+      const estimate = { requests: 1 };
+      const request = { service: 'statsSource', estimate, priority: isPriority } as const;
+      for (let used = 0; used < count; used += 1) {
+        await withQuota(db, request, async () =>
+          other.getPublication(call, { knownVersion: null }),
+        );
+      }
+    };
 
-      it('[STA-39] [STA-40] [CL-TRV-23] reads the publication as priority work, through the reserve of the quota', async () => {
-        await useQuota(USED_BEFORE_THE_RESERVE, false);
-        const { source, reads } = spiedSource();
+    it('[STA-39] [STA-40] [CL-TRV-23] reads the publication as priority work, through the reserve of the quota', async () => {
+      await useQuota(USED_BEFORE_THE_RESERVE, false);
+      const { source, reads } = spiedSource();
 
-        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+      const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
 
-        expect(answer).toStrictEqual({ ready: true });
-        expect(reads).toHaveBeenCalledOnce();
+      expect(answer).toStrictEqual({ ready: true });
+      expect(reads).toHaveBeenCalledOnce();
+    });
+
+    it('[STA-39] [CL-TRV-23] estimates the publication read at one request, which fits when one request is left', async () => {
+      await useQuota(REQUESTS_PER_DAY - 1, true);
+      const { source, reads } = spiedSource();
+
+      const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+
+      expect(answer).toStrictEqual({ ready: true });
+      expect(reads).toHaveBeenCalledOnce();
+    });
+
+    it('[STA-39] [CL-TRV-23] stores nothing and keeps the last read when the quota defers the read', async () => {
+      await store('publication r0', utc(7, 12, 30), AT - 2 * HOUR);
+      await useQuota(REQUESTS_PER_DAY, true);
+      const { source, reads } = spiedSource();
+
+      const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+
+      const state = { threshold: THRESHOLD, intervalMinutes: 60, version: 'publication r0' };
+      expect(answer).toStrictEqual({
+        ready: false,
+        probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state },
       });
+      expect(reads).not.toHaveBeenCalled();
+      await expect(publication()).resolves.toStrictEqual([
+        {
+          version: 'publication r0',
+          refreshedAt: new Date(utc(7, 12, 30)),
+          fetchedAt: new Date(AT - 2 * HOUR),
+        },
+      ]);
+    });
 
-      it('[STA-39] [CL-TRV-23] stores nothing and keeps the last read when the quota defers the read', async () => {
-        await store('publication r0', utc(7, 12, 30), AT - 2 * HOUR);
-        await useQuota(REQUESTS_PER_DAY, true);
-        const { source, reads } = spiedSource();
+    it('[STA-32] [CL-TRV-23] waits for the last played tip-off plus the delay, reads and stores the publication, and probes an hour later', async () => {
+      const { source, reads } = spiedSource();
+      // Of the games of the 7th, one at 22:00 in New York, and one at 23:00 that is postponed.
+      const [lastGame, moved] = await db
+        .select({ id: games.id })
+        .from(games)
+        .where(eq(games.gameDayOn, '2026-11-07'));
+      const tipOff = (at: number) => ({ scheduledStartAt: new Date(at) });
+      await db
+        .update(games)
+        .set(tipOff(utc(8, 3)))
+        .where(eq(games.id, lastGame?.id ?? 0));
+      await db
+        .update(games)
+        .set({ status: 'postponed', ...tipOff(utc(8, 4)) })
+        .where(eq(games.id, moved?.id ?? 0));
+      source.refresh(utc(8, 5));
 
-        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+      const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
 
-        const state = { threshold: THRESHOLD, intervalMinutes: 60, version: 'publication r0' };
-        expect(answer).toStrictEqual({
-          ready: false,
-          probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state },
-        });
-        expect(reads).not.toHaveBeenCalled();
-        await expect(publication()).resolves.toStrictEqual([
-          {
-            version: 'publication r0',
-            refreshedAt: new Date(utc(7, 12, 30)),
-            fetchedAt: new Date(AT - 2 * HOUR),
-          },
-        ]);
+      const state = { threshold: utc(8, 6), intervalMinutes: 60, version: 'publication r2' };
+      expect(answer).toStrictEqual({
+        ready: false,
+        probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state },
       });
+      expect(reads).toHaveBeenCalledOnce();
+      await expect(publication()).resolves.toStrictEqual([
+        { version: 'publication r2', refreshedAt: new Date(utc(8, 5)), fetchedAt: new Date(AT) },
+      ]);
+    });
 
-      it('[STA-32] [CL-TRV-23] waits for the last played tip-off plus the delay, reads and stores the publication, and probes an hour later', async () => {
-        const { source, reads } = spiedSource();
-        // Of the games of the 7th, one at 22:00 in New York, and one at 23:00 that is postponed.
-        const [lastGame, moved] = await db
-          .select({ id: games.id })
-          .from(games)
-          .where(eq(games.gameDayOn, '2026-11-07'));
-        const tipOff = (at: number) => ({ scheduledStartAt: new Date(at) });
-        await db
-          .update(games)
-          .set(tipOff(utc(8, 3)))
-          .where(eq(games.id, lastGame?.id ?? 0));
-        await db
-          .update(games)
-          .set({ status: 'postponed', ...tipOff(utc(8, 4)) })
-          .where(eq(games.id, moved?.id ?? 0));
-        source.refresh(utc(8, 5));
+    it('[CL-TRV-23] lets the run go once the refresh passed the threshold, reading only when the last read is an interval old', async () => {
+      const { source, reads } = spiedSource();
+      const check = loaded.timing.refreshReadiness(source);
+      await store('publication r0', utc(7, 12, 30), AT - 59 * MINUTE);
 
-        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+      const early = await check(db, WAITING, AT);
+      const due = await check(db, WAITING, toEpochMs(AT + MINUTE));
+      const again = await check(db, WAITING, toEpochMs(AT + 2 * HOUR));
 
-        const state = { threshold: utc(8, 6), intervalMinutes: 60, version: 'publication r2' };
-        expect(answer).toStrictEqual({
-          ready: false,
-          probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state },
-        });
-        expect(reads).toHaveBeenCalledOnce();
-        await expect(publication()).resolves.toStrictEqual([
-          { version: 'publication r2', refreshedAt: new Date(utc(8, 5)), fetchedAt: new Date(AT) },
-        ]);
-      });
+      const state = { threshold: THRESHOLD, intervalMinutes: 60, version: 'publication r0' };
+      expect([early, due, again]).toStrictEqual([
+        { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + MINUTE, state } },
+        { ready: true },
+        { ready: true },
+      ]);
+      expect(reads).toHaveBeenCalledOnce();
+      await expect(publication()).resolves.toStrictEqual([
+        {
+          version: VERSION,
+          refreshedAt: new Date(REFRESHED_AT),
+          fetchedAt: new Date(AT + MINUTE),
+        },
+      ]);
+    });
 
-      it('[CL-TRV-23] lets the run go once the refresh passed the threshold, reading only when the last read is an interval old', async () => {
-        const { source, reads } = spiedSource();
-        const check = loaded.timing.refreshReadiness(source);
-        await store('publication r0', utc(7, 12, 30), AT - 59 * MINUTE);
+    it('[CL-TRV-23] [STA-42] keeps the stored refresh on an unchanged file, and stores nothing when the call fails', async () => {
+      const { source } = spiedSource();
+      const check = loaded.timing.refreshReadiness(source);
+      await store(VERSION, utc(7, 12, 30), AT - 2 * HOUR);
+      source.inject({ kind: 'outage', times: 1 });
 
-        const early = await check(db, WAITING, AT);
-        const due = await check(db, WAITING, toEpochMs(AT + MINUTE));
-        const again = await check(db, WAITING, toEpochMs(AT + 2 * HOUR));
+      const failed = await check(db, WAITING, AT);
+      const stored = await publication();
+      const unchanged = await check(db, WAITING, AT);
 
-        const state = { threshold: THRESHOLD, intervalMinutes: 60, version: 'publication r0' };
-        expect([early, due, again]).toStrictEqual([
-          { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + MINUTE, state } },
-          { ready: true },
-          { ready: true },
-        ]);
-        expect(reads).toHaveBeenCalledOnce();
-        await expect(publication()).resolves.toStrictEqual([
-          {
-            version: VERSION,
-            refreshedAt: new Date(REFRESHED_AT),
-            fetchedAt: new Date(AT + MINUTE),
-          },
-        ]);
-      });
-
-      it('[CL-TRV-23] [STA-42] keeps the stored refresh on an unchanged file, and stores nothing when the call fails', async () => {
-        const { source } = spiedSource();
-        const check = loaded.timing.refreshReadiness(source);
-        await store(VERSION, utc(7, 12, 30), AT - 2 * HOUR);
-        source.inject({ kind: 'outage', times: 1 });
-
-        const failed = await check(db, WAITING, AT);
-        const stored = await publication();
-        const unchanged = await check(db, WAITING, AT);
-
-        const state = { threshold: THRESHOLD, intervalMinutes: 60, version: VERSION };
-        expect([failed, unchanged]).toStrictEqual([
-          { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state } },
-          { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state } },
-        ]);
-        expect(stored).toStrictEqual([
-          {
-            version: VERSION,
-            refreshedAt: new Date(utc(7, 12, 30)),
-            fetchedAt: new Date(AT - 2 * HOUR),
-          },
-        ]);
-        await expect(publication()).resolves.toStrictEqual([
-          { version: VERSION, refreshedAt: new Date(utc(7, 12, 30)), fetchedAt: new Date(AT) },
-        ]);
-      });
-
-      it('[CL-TRV-23] [STA-37] opens the incident on the second late day, a day without games between, since the last refresh', async () => {
-        // Late on the 5th, no game on the 6th, whose run succeeded, late on the 7th.
-        const recentRuns = [succeeded('2026-11-06'), late('2026-11-05'), succeeded('2026-11-04')];
-
-        await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05')] });
-        await expect(sourceLate()).resolves.toStrictEqual([]);
-        await settle({ ...SERIES, recentRuns });
-
-        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
-      });
-
-      it('[CL-TRV-23] [TRV-33] counts the scheduled run of a day only: a manual run neither adds a late day nor counts as one', async () => {
-        const manualLate = [
-          late('2026-11-05', 'on_demand'),
-          { ...late('2026-11-05'), result: 'failed' } as const,
-        ];
-
-        await settle({ ...SERIES, recentRuns: manualLate });
-        await settle({ ...SERIES, trigger: 'on_demand', recentRuns: [late('2026-11-05')] });
-        await settle({ ...SERIES, recentRuns: [late('2026-11-05'), succeeded('2026-11-05')] });
-
-        await expect(sourceLate()).resolves.toStrictEqual([]);
-      });
-
-      it('[CL-TRV-23] [STA-37] takes a day whose games are all postponed or canceled for a day without games', async () => {
-        // The one game of the 5th postponed: late on the 4th and on the 7th.
-        await db
-          .update(games)
-          .set({ status: 'postponed' })
-          .where(eq(games.gameDayOn, '2026-11-05'));
-
-        await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05'), late('2026-11-04')] });
-
-        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
-      });
-
-      it('[CL-TRV-23] [STA-37] opens the incident after the late days of its parameter, the day of the earliest run counted', async () => {
-        await setOwnerParam(db, 'scheduler.statsLateDaysBeforeIncident', 3);
-
-        await settle({ ...SERIES, recentRuns: [late('2026-11-05')] });
-        const twoDays = await sourceLate();
-        await settle({ ...SERIES, recentRuns: [late('2026-11-05'), late('2026-11-04')] });
-
-        expect(twoDays).toStrictEqual([]);
-        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
-      });
-
-      it('[CL-TRV-23] [STA-37] [TEL-15] closes the incident when a refresh lands, whatever the trigger and after a day without games, in the pass given', async () => {
-        const first = { ...SERIES, lastRefreshAt: null, passId: PASS_ID };
-        await settle({ ...first, recentRuns: [late('2026-11-05')] });
-        await settle({ ...SERIES, found: 'no_competition_day', recentRuns: [] });
-        const open = await sourceLate();
-        const landed = {
-          found: 'no_competition_day',
-          hasLanded: true,
-          trigger: 'on_demand',
-        } as const;
-        await settle({ ...SERIES, ...landed, recentRuns: [], passId: PASS_ID });
-
-        expect(open).toStrictEqual([{ openedAt: new Date(AT), status: 'open' }]);
-        await expect(sourceLate()).resolves.toStrictEqual([
-          { openedAt: new Date(AT), status: 'closed' },
-        ]);
-        const facts = await db
-          .select({ kind: outboxFacts.kind, passId: outboxFacts.passId })
-          .from(outboxFacts)
-          .orderBy(outboxFacts.id);
-        expect(facts).toStrictEqual([
-          { kind: 'incident_opened', passId: PASS_ID },
-          { kind: 'incident_closed', passId: PASS_ID },
-        ]);
-      });
-    },
-  );
+      const state = { threshold: THRESHOLD, intervalMinutes: 60, version: VERSION };
+      expect([failed, unchanged]).toStrictEqual([
+        { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state } },
+        { ready: false, probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state } },
+      ]);
+      expect(stored).toStrictEqual([
+        {
+          version: VERSION,
+          refreshedAt: new Date(utc(7, 12, 30)),
+          fetchedAt: new Date(AT - 2 * HOUR),
+        },
+      ]);
+      await expect(publication()).resolves.toStrictEqual([
+        { version: VERSION, refreshedAt: new Date(utc(7, 12, 30)), fetchedAt: new Date(AT) },
+      ]);
+    });
+  });
 });

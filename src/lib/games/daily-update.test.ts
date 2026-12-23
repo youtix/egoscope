@@ -6,6 +6,7 @@ import {
   fetchQueueItems,
   games,
   incidents,
+  outboxFacts,
   playerDirectoryEntries,
   statsSourceVersions,
   taskRuns,
@@ -18,6 +19,7 @@ import {
   insertLeagueSeason,
   insertPlayer,
   leaguePlayerId,
+  setOwnerParam,
 } from '@/lib/testing';
 import { addDays, fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
@@ -227,6 +229,38 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
+  it('[CL-STA-30] [STA-35] takes the window of a missing box score in the zone of the owner, where his date is not the UTC date', async () => {
+    // 15:00 on 1 July 2026 in Honolulu is 01:00 UTC on the 2nd: the owner's thirty counted days
+    // start on 1 June, while those of the UTC date would start on 2 June.
+    const at = utc(7, 2, 1);
+    await world(at, ['2025-26', '2026-27']);
+    await setOwnerParam(db, 'display.timeZone', 'Pacific/Honolulu');
+    const [game] = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(and(eq(games.season, '2025-26'), eq(games.status, 'final')))
+      .limit(1);
+    // A consolidated final game of 1 June, whose home lines the source has not published.
+    await db
+      .update(games)
+      .set({
+        consolidatedAt: new Date(at),
+        homeLinesPublished: false,
+        gameDayOn: toIsoDate('2026-06-01'),
+      })
+      .where(eq(games.id, game?.id ?? 0));
+
+    await expect(plan({ at, competitionDay: toIsoDate('2026-06-30') })).resolves.toStrictEqual(
+      ok({ found: 'no_competition_day', lastRefreshAt: REFRESHED_AT }),
+    );
+
+    await expect(units()).resolves.toStrictEqual([
+      ...DAILY,
+      unit('season_box_scores', '2025-26', 3),
+      RECORDS,
+    ]);
+  });
+
   it('[CL-STA-28] [CL-STA-30] queues both candidate seasons while the stored spans cannot tell the season, no game to judge a refresh by', async () => {
     await world(SUMMER, []);
     await openSourceLate();
@@ -378,7 +412,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(reads).toHaveBeenCalledTimes(3);
   });
 
-  it('[CL-TRV-23] [STA-37] closes the incident after a day without games once a refresh passed the threshold of the last day with games', async () => {
+  it('[CL-TRV-23] [STA-37] [TEL-15] closes the incident after a day without games once a refresh passed the threshold of the last day with games, in the pass of the run', async () => {
     // Due on the 10th: no game on the 9th; the last games are those of the 7th, threshold 03:30
     // UTC on the 8th.
     const tenth = { at: utc(11, 10, 14), competitionDay: toIsoDate('2026-11-09') };
@@ -391,7 +425,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const before = await plan(tenth, source);
     const kept = await sourceLate();
     source.refresh(utc(11, 10, 12.5));
-    const landed = await plan(tenth, source);
+    const landed = await plan({ ...tenth, passId: PASS_ID }, source);
     const again = await plan(tenth, source);
 
     expect([before, landed, again]).toStrictEqual([
@@ -401,6 +435,16 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     expect(kept).toStrictEqual([{ openedAt: OPENED, status: 'open' }]);
     await expect(sourceLate()).resolves.toStrictEqual([{ openedAt: OPENED, status: 'closed' }]);
+    // The incident opened outside any pass, and closed in the pass of the run that saw the refresh.
+    await expect(
+      db
+        .select({ kind: outboxFacts.kind, passId: outboxFacts.passId })
+        .from(outboxFacts)
+        .orderBy(asc(outboxFacts.id)),
+    ).resolves.toStrictEqual([
+      { kind: 'incident_opened', passId: null },
+      { kind: 'incident_closed', passId: PASS_ID },
+    ]);
     // Once a refresh past that threshold is stored, a day without games reads nothing.
     expect(reads).toHaveBeenCalledTimes(2);
   });

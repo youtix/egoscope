@@ -11,19 +11,18 @@ import { seasonOfDate } from '@/lib/stats-engine';
 import { gameDay } from '@/lib/time';
 
 import { awaitedFrom } from './completeness';
+import { settleLateDays } from './daily-late-days';
 import {
   dayTiming,
   isPast,
   readPublication,
-  settleLateDays,
   storedPublication,
   thresholdBefore,
 } from './daily-timing';
 import { enqueueAll } from './fetch-queue';
 import { requestHistory, requestInstallationRead } from './history';
 import { establishedMappings } from './mapping';
-import { seasonSpans } from './queries';
-import { seasonFrom } from './stored-schedule';
+import { seasonFrom, seasonSpans } from './stored-schedule';
 
 import type { RecentRun, RefreshFinding } from './daily-timing';
 import type { FetchNeed } from './fetch-queue';

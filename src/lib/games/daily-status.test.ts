@@ -173,6 +173,8 @@ describe('the status of the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }
     const late = await state(utc(9, 0.75), zone);
     // The day's run, due at 15:00 on the 8th there, still waits at 00:30 on the 9th there.
     await insertRun('scheduled', utc(9, 1));
+    // Read at 10:30 UTC, after its cut-off of 06:00 UTC: only a read on the next UTC date
+    // tells the day the run was due from the day of the read, its window being 15:00 to 20:00.
     const waiting = await state(utc(9, 10.5), zone);
     // A run of another task that started after it.
     await db.insert(taskRuns).values({
@@ -241,16 +243,19 @@ describe('the status of the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }
       }) as const;
 
     const before = await status.lastUpdateAt(db);
+    // One run that succeeded, which saw the refresh of 12:00 UTC on 5 November.
+    await db.insert(taskRuns).values(ended(5, 'succeeded', utc(5, 12)));
+    const afterSuccess = await status.lastUpdateAt(db);
     await db
       .insert(taskRuns)
       .values([
-        ended(5, 'succeeded', utc(5, 12)),
         ended(6, 'source_late', utc(6, 12)),
         ended(7, 'failed', utc(7, 12)),
         ended(8, 'succeeded', null),
       ]);
 
     expect(before).toBeNull();
+    expect(afterSuccess).toBe(utc(5, 12));
     await expect(status.lastUpdateAt(db)).resolves.toBe(utc(6, 12));
   });
 });
