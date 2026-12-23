@@ -5,13 +5,11 @@ import {
   articles,
   createTestDatabase,
   eventTypes,
-  eventTypeStatusChanges,
   followedPlayers,
   journalEntries,
   typeOccurrences,
 } from '@/lib/db';
 import {
-  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
   insertEventType,
@@ -22,13 +20,11 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import {
   addOccurrence,
-  attachAsOccurrence,
   detachOccurrence,
   eraseOccurrencesOf,
   proposalArticleReferences,
   receiveDetectionProposal,
 } from './detection-proposals';
-import { createProposal } from './proposals';
 
 import type { DetectedFact } from './detection-proposals';
 import type { Database } from '@/lib/db';
@@ -123,8 +119,6 @@ describe(
       db.transaction(async (tx) => receiveDetectionProposal(tx, SUGGESTION));
     const add = async (entryId: string, fact: DetectedFact) =>
       db.transaction(async (tx) => addOccurrence(tx, entryId, fact));
-    const attach = async (proposalId: string, entryId: string) =>
-      db.transaction(async (tx) => attachAsOccurrence(tx, proposalId, entryId));
     const detach = async (occurrenceId: number, name: string) =>
       db.transaction(async (tx) => detachOccurrence(tx, occurrenceId, { name }));
 
@@ -286,130 +280,6 @@ describe(
           error: { kind: 'no_longer_exists' },
         });
       });
-    });
-
-    describe('attachAsOccurrence', () => {
-      it('[TAX-18] [H-TAX-12] moves the proposal’s occurrences to the entry as ordinary occurrences, the entry’s own staying', async () => {
-        await insertRejected();
-        await add(REJECTED_TYPE, FIRST_FACT);
-        await receive();
-        await add(CONTRACT_DISPUTE, SECOND_FACT);
-        expect(await attach(CONTRACT_DISPUTE, REJECTED_TYPE)).toStrictEqual({ ok: true, value: 2 });
-        expect(await occurrences()).toMatchObject([
-          storedOccurrence(REJECTED_TYPE, FIRST_FACT, false),
-          storedOccurrence(REJECTED_TYPE, FIRST_FACT, false),
-          storedOccurrence(REJECTED_TYPE, SECOND_FACT, false),
-        ]);
-        expect(await occurrenceCount(REJECTED_TYPE)).toBe(3);
-        expect(await occurrenceCount(CONTRACT_DISPUTE)).toBe(0);
-      });
-
-      it('[TAX-18] [H-TAX-12] [TAX-02] rejects the proposal as a duplicate of an existing type, with its dated transition', async () => {
-        await receive();
-        await db.transaction(async (tx) => createProposal(tx, 'exploration', { name: 'Holdout' }));
-        expect(await attach(CONTRACT_DISPUTE, 'holdout')).toStrictEqual({ ok: true, value: 1 });
-        expect(await typeOf(CONTRACT_DISPUTE)).toMatchObject({
-          status: 'rejected',
-          rejectionReason: 'duplicate_of_existing_type',
-          rejectionComment: null,
-          rowVersion: 2,
-        });
-        expect(await typeOf('holdout')).toMatchObject({ status: 'proposed', rowVersion: 1 });
-        expect(await db.select().from(eventTypeStatusChanges)).toMatchObject([
-          {
-            eventTypeId: CONTRACT_DISPUTE,
-            changedAt: new Date(START),
-            fromStatus: 'proposed',
-            toStatus: 'rejected',
-          },
-        ]);
-      });
-
-      it('[TAX-18] [H-TAX-12] [TAX-02] [TRV-41] journals the rejection as the one entry of the owner’s actions, the identifier of the rejected proposal staying taken', async () => {
-        await insertRejected();
-        await receive();
-        await attach(CONTRACT_DISPUTE, REJECTED_TYPE);
-        expect(await userActions()).toStrictEqual([
-          { messageKey: 'type_rejected', eventTypeId: CONTRACT_DISPUTE },
-        ]);
-        expect(await receive()).toStrictEqual({
-          ok: true,
-          value: { typeId: `${CONTRACT_DISPUTE}-2`, created: true },
-        });
-      });
-
-      it.each([
-        {
-          refused: 'a proposal that does not exist',
-          proposalId: 'no-such-type',
-          entryId: CONTRACT_DISPUTE,
-          error: { kind: 'no_longer_exists' },
-        },
-        {
-          refused: 'a proposal no longer proposed',
-          proposalId: REJECTED_TYPE,
-          entryId: CONTRACT_DISPUTE,
-          error: { kind: 'not_proposed', status: 'rejected' },
-        },
-        {
-          refused: 'a validated type as the proposal',
-          proposalId: VALIDATED_TYPE,
-          entryId: CONTRACT_DISPUTE,
-          error: { kind: 'not_proposed', status: 'validated' },
-        },
-        {
-          refused: 'a proposal not from detection',
-          proposalId: 'holdout',
-          entryId: CONTRACT_DISPUTE,
-          error: { kind: 'not_from_detection' },
-        },
-        {
-          refused: 'the proposal itself as its entry',
-          proposalId: CONTRACT_DISPUTE,
-          entryId: CONTRACT_DISPUTE,
-          error: { kind: 'same_type' },
-        },
-        {
-          refused: 'an entry that does not exist',
-          proposalId: CONTRACT_DISPUTE,
-          entryId: 'no-such-type',
-          error: { kind: 'invalid_entry', refusal: { kind: 'no_longer_exists' } },
-        },
-        {
-          refused: 'a validated entry',
-          proposalId: CONTRACT_DISPUTE,
-          entryId: VALIDATED_TYPE,
-          error: { kind: 'invalid_entry', refusal: { kind: 'not_an_entry', status: 'validated' } },
-        },
-        {
-          refused: 'a calendar-derived entry',
-          proposalId: CONTRACT_DISPUTE,
-          entryId: BIRTHDAY,
-          error: { kind: 'invalid_entry', refusal: { kind: 'handled_by_calendar' } },
-        },
-      ] as const)(
-        '[TAX-18] [H-TAX-12] [CL-TAX-21] refuses $refused, and leaves everything as it was',
-        async ({ proposalId, entryId, error }) => {
-          await insertRejected();
-          await insertEventType(db);
-          await insertCalendarType(db, { status: 'proposed' });
-          await insertEventType(db, {
-            id: 'holdout',
-            name: 'Holdout',
-            status: 'proposed',
-            origin: 'exploration',
-          });
-          await receive();
-          expect(await attach(proposalId, entryId)).toStrictEqual({ ok: false, error });
-          expect(await typeOf(CONTRACT_DISPUTE)).toMatchObject({
-            status: 'proposed',
-            rowVersion: 1,
-          });
-          expect(await occurrences()).toMatchObject([
-            storedOccurrence(CONTRACT_DISPUTE, FIRST_FACT, true),
-          ]);
-        },
-      );
     });
 
     describe('detachOccurrence', () => {

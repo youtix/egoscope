@@ -4,10 +4,11 @@ import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
-import { getDb } from '@/lib/db';
+import { transaction } from '@/lib/db';
 import { activeLot } from '@/lib/env';
 import { paths } from '@/lib/navigation';
 import { setParam } from '@/lib/params';
+import { err, ok } from '@/lib/result';
 import { isTimeZone } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
@@ -17,6 +18,7 @@ import { displaySettings } from './queries';
 
 import type { SaveState } from './form-fields';
 import type { ParamChange } from '@/lib/params';
+import type { Err, Result } from '@/lib/result';
 
 type DisplayKey = 'display.timeZone' | 'display.researchToolUrl';
 
@@ -25,6 +27,11 @@ const SETTING_OF = {
   'display.timeZone': 'zone',
   'display.researchToolUrl': 'address',
 } as const satisfies Readonly<Record<DisplayKey, 'zone' | 'address'>>;
+
+/** A save that the screen's form shows as refused, with the state that it then holds. */
+type Refused = Readonly<{ kind: 'refused'; state: SaveState }>;
+
+const refused = (state: SaveState): Err<Refused> => err({ kind: 'refused', state });
 
 /**
  * The answer to a save that cannot be made now: the database does not answer, or the form
@@ -51,32 +58,30 @@ async function requireOwner(): Promise<void> {
  * keeps the owner's input and shows why, in the field `field` for a value outside the
  * bounds, with the bounds (CL-TRV-16), or beside the setting as it now stands, read in the
  * same transaction, whose lock keeps it as the refusal found it, and written as the registry
- * writes it, as the journal entry of that change does.
+ * writes it, as the journal entry of that change does. A refusal rolls the transaction back,
+ * so it stores nothing.
  */
 async function save<K extends DisplayKey>(
   change: ParamChange<K>,
   field: string,
 ): Promise<SaveState> {
-  const database = await getDb();
-  if (!database.ok) {
-    return notSaved();
-  }
-  const state = await database.db.transaction(async (tx): Promise<SaveState> => {
+  const result = await transaction(async (tx): Promise<Result<undefined, Refused>> => {
     const saved = await setParam(tx, change);
     if (saved.ok) {
-      return { saved: true };
+      return ok(undefined);
     }
     if (saved.error.kind !== 'changed_elsewhere') {
-      return { errors: { [field]: saved.error.explanation } };
+      return refused({ errors: { [field]: saved.error.explanation } });
     }
     const settings = await displaySettings(tx, activeLot());
     const { value, version, written } = settings[SETTING_OF[change.key]];
-    return { current: { value, version, written } };
+    return refused({ current: { value, version, written } });
   });
-  if (state.saved === true) {
+  if (result.ok) {
     refresh();
+    return { saved: true };
   }
-  return state;
+  return result.error.kind === 'database-not-configured' ? notSaved() : result.error.state;
 }
 
 /**

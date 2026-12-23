@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import { checkText } from '@/lib/ai-exchange';
 import { caseManualDecisions, caseReviewFlags, cases } from '@/lib/db';
@@ -9,8 +9,10 @@ import { getParam } from '@/lib/params';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
+import { decidedGameOf, DECISIONS, stateOfLatestDecision } from './decision-state';
 import { requestRecalculation } from './recalculate';
 
+import type { DecisionKind } from './decision-state';
 import type { CaseRow, NewCaseManualDecisionRow } from './types';
 import type { TextRuleBreach } from '@/lib/ai-exchange';
 import type { NoLongerExists, Transaction } from '@/lib/db';
@@ -44,7 +46,6 @@ export type DecisionRefusal =
   | ChangedElsewhere<CaseRow>
   | NoLongerExists;
 
-type DecisionKind = NewCaseManualDecisionRow['kind'];
 type DecisionColumns = Pick<
   NewCaseManualDecisionRow,
   'kind' | 'exclusionReason' | 'reinstatementReason' | 'previousStatus' | 'comment'
@@ -67,11 +68,6 @@ const COMMENTED_REASONS: ReadonlySet<string> = new Set([
   'other_confounding_factor',
   'criterion_unsuited_to_case',
 ] satisfies readonly (ManualExclusionReason | ManualReinstatementReason)[]);
-// The state each decision applies to, the one it leaves, and the journal entry it writes.
-const DECISIONS = {
-  exclude: { from: 'measured', to: 'excluded', messageKey: 'case_excluded' },
-  reinstate: { from: 'excluded', to: 'measured', messageKey: 'case_reinstated' },
-} as const satisfies Readonly<Record<DecisionKind, unknown>>;
 const NO_LONGER_EXISTS: NoLongerExists = { kind: 'no_longer_exists' };
 
 function isExclusionReason(reason: string): reason is ManualExclusionReason {
@@ -121,34 +117,6 @@ async function checkedColumns(
   return breaches.length > 0
     ? err({ kind: 'invalid_comment', breaches })
     : ok({ ...columns, comment });
-}
-
-/** The measured game of `row` when SEN-17 decides on its state, measured or excluded, or null. */
-function decidedGameOf(row: CaseRow): number | null {
-  return row.status === 'measured' || row.status === 'excluded' ? row.measuredGameId : null;
-}
-
-/**
- * The state that the latest decision on case `caseId` at game `gameId` gives it, which
- * prevails over the automatic criteria, even before the recalculation it recorded has run;
- * none when no decision was made on that game (SEN-17, CL-SEN-12). The decisions are
- * appended under the case's row lock, so their identity orders them, whatever the clock
- * read when each was made.
- */
-async function stateOfLatestDecision(
-  tx: Transaction,
-  caseId: number,
-  gameId: number,
-): Promise<CaseRow['status'] | null> {
-  const [latest] = await tx
-    .select({ kind: caseManualDecisions.kind })
-    .from(caseManualDecisions)
-    .where(
-      and(eq(caseManualDecisions.caseId, caseId), eq(caseManualDecisions.measuredGameId, gameId)),
-    )
-    .orderBy(desc(caseManualDecisions.id))
-    .limit(1);
-  return latest === undefined ? null : DECISIONS[latest.kind].to;
 }
 
 /**
