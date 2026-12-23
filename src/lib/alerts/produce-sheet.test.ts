@@ -10,6 +10,7 @@ import {
   followedPlayers,
   games,
   outboxFacts,
+  playerTeamChanges,
   recalculationJobs,
   sensitivityProfiles,
   teamSourceRefs,
@@ -92,6 +93,7 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
   let db: Database;
   let clock: ReturnType<typeof fixedClock>;
   let nov10: Awaited<ReturnType<typeof teamOneGameOn>>;
+  let team1: number;
 
   beforeEach(async () => {
     clock = fixedClock(NOW);
@@ -105,7 +107,8 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
       .select({ id: teamSourceRefs.teamId })
       .from(teamSourceRefs)
       .where(eq(teamSourceRefs.sourceTeamRef, '1'));
-    await insertPlayer(db, { overrides: { currentTeamId: team?.id ?? 0 } });
+    team1 = team?.id ?? 0;
+    await insertPlayer(db, { overrides: { currentTeamId: team1 } });
     await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     await insertImport(db, { request: await insertRequest(db, { playerId: P01 }) });
     await insertProfile(db, { playerId: P01 });
@@ -189,6 +192,13 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
       .update(followedPlayers)
       .set({ currentTeamId: null })
       .where(eq(followedPlayers.id, P01));
+    await db.insert(playerTeamChanges).values({
+      playerId: P01,
+      changedAt: new Date(NOW - HOUR_MS),
+      previousTeamId: team1,
+      newTeamId: null,
+      origin: 'entered',
+    });
     const sheet = await produced(await detected());
     expect(
       sheet.expectedGames.map(({ state, unknownReason }) => [state, unknownReason]),
