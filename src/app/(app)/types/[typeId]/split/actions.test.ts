@@ -76,6 +76,8 @@ const servedDb: { current: Database | null } = { current: null };
 const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // Friday 20 November 2026, 09:00 in Paris.
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
+// Two weeks before.
+const BEFORE_SPLIT = toEpochMs(Date.UTC(2026, 10, 6, 8));
 const FEUD = 'public-feud';
 const RECORD = 'record-approach';
 const COACH = 'answer-to-a-coach';
@@ -97,7 +99,7 @@ const SHEET = {
   genericExample: 'A player answers a columnist after a game.',
   documentationDifficulty: 'medium',
 } as const;
-const notDone = (message: string): SplitState => ({ status: 'failed', message, errors: {} });
+const notDone = (message: string): SplitState => ({ status: 'failed', message });
 
 /**
  * The runs that the action asked for, each by its task and whether it went to the test's
@@ -184,7 +186,7 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }, DATABASE_TEST_TIMEOUT_MS);
 
   /** A player whose import covers `covered`, with one historical event of the feud. */
-  async function profiled(source: 'p01' | 'p02', covered: readonly string[]) {
+  async function profiled(source: 'p01' | 'p02' | 'p03', covered: readonly string[]) {
     const player = await insertPlayer(db, { source });
     const periods = covered.map((eventTypeId) => ({
       eventTypeId,
@@ -311,6 +313,53 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it('[TAX-26] [BKT-05] records on each version 1 the supplements proposed whatever their offer, the update of a request to do and the wait for one included', async () => {
+    // Two players with a request to do for the media storm alone, the first created before
+    // the split, which its update can add, the second at the very instant of the split.
+    for (const [source, createdAt] of [
+      ['p01', BEFORE_SPLIT],
+      ['p02', AT],
+    ] as const) {
+      const player = await profiled(source, [MEDIA_STORM]);
+      await insertRequest(db, {
+        playerId: player.id,
+        overrides: { createdAt: new Date(createdAt) },
+      });
+    }
+    await profiled('p03', [MEDIA_STORM]);
+    const { splitTypeAction, proposedSupplements } = await load();
+
+    const state = await splitTypeAction({ typeId: FEUD, expectedVersion: 1 }, IDLE, form());
+
+    expect(state).toMatchObject({ status: 'split' });
+    const proposals = await proposedSupplements(db, { eventTypeId: COACH });
+    expect(new Set(proposals.map(({ offer }) => offer.action))).toStrictEqual(
+      new Set(['create', 'update', 'wait']),
+    );
+    expect(await rowsAfter()).toMatchObject({
+      counts: [
+        { eventTypeId: COACH, versionNumber: 1, count: 3 },
+        { eventTypeId: COLUMNIST, versionNumber: 1, count: 3 },
+      ],
+    });
+  });
+
+  it('[CL-SEN-16] asks for the recalculation once the split is committed, and shows the split whatever the request answers', async () => {
+    const transaction = vi.spyOn(db, 'transaction');
+    const statesAtRun: string[] = [];
+    harness.requestRun.mockImplementation(async () => {
+      statesAtRun.push(...transaction.mock.settledResults.map(({ type }) => type));
+      await Promise.resolve();
+      return { ok: false, error: { kind: 'inactive_task' } };
+    });
+    const { splitTypeAction } = await load();
+
+    const state = await splitTypeAction({ typeId: FEUD, expectedVersion: 1 }, IDLE, form());
+
+    expect(statesAtRun).toStrictEqual(['fulfilled']);
+    expect(state).toMatchObject({ status: 'split' });
+  });
+
   it('[TAX-29] splits into three types when three sheets are sent', async () => {
     const { splitTypeAction } = await load();
 
@@ -363,7 +412,7 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await typeOf(FEUD)).toMatchObject({ status: 'withdrawn', rowVersion: 4 });
   });
 
-  it('[TAX-12] [TAX-29] refuses a sheet whose point is not confirmed, by its position and on its box, and saves nothing', async () => {
+  it('[TAX-12] [TAX-29] refuses a sheet whose point is not confirmed, on its box, and saves nothing', async () => {
     const formData = form();
     formData.delete(checklistFieldName('no_real_person', sheetPrefix(1)));
     const { splitTypeAction } = await load();
@@ -371,8 +420,8 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const state = await splitTypeAction({ typeId: FEUD, expectedVersion: 1 }, IDLE, formData);
 
     expect(state).toStrictEqual({
-      status: 'failed',
-      message: 'Sheet 2 cannot be validated yet: put right what is listed below.',
+      status: 'sheet_refused',
+      prefix: 'sheet-1-',
       errors: {
         'sheet-1-confirmed-no_real_person':
           'Confirm this point before you go on: The example names no real person.',
@@ -382,7 +431,7 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(runsRequested()).toStrictEqual([]);
   });
 
-  it('[TAX-12] [TAX-29] names a refused sheet by its position on the screen and its errors by its own fields, once another sheet was removed', async () => {
+  it('[TAX-12] [TAX-29] gives a refused sheet and its errors by its own fields, once another sheet was removed', async () => {
     // The second sheet of three, at index 1, was removed: the sheets left are 0, 3 and 2.
     const formData = formOf({
       ...sheetFields(0, 'Answer to a coach'),
@@ -404,16 +453,16 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(states).toStrictEqual([
       {
-        status: 'failed',
-        message: 'Sheet 2 cannot be validated yet: put right what is listed below.',
+        status: 'sheet_refused',
+        prefix: 'sheet-3-',
         errors: {
           'sheet-3-confirmed-no_real_person':
             'Confirm this point before you go on: The example names no real person.',
         },
       },
       {
-        status: 'failed',
-        message: 'Sheet 2 cannot be validated yet: put right what is listed below.',
+        status: 'sheet_refused',
+        prefix: 'sheet-3-',
         errors: { 'sheet-3-documentationDifficulty': 'Choose one of the values in the list.' },
       },
     ]);
@@ -430,8 +479,8 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     expect(state).toStrictEqual({
-      status: 'failed',
-      message: 'Sheet 2 cannot be validated yet: put right what is listed below.',
+      status: 'sheet_refused',
+      prefix: 'sheet-1-',
       errors: { 'sheet-1-documentationDifficulty': 'Choose one of the values in the list.' },
     });
     expect(await rowsAfter()).toStrictEqual(nothingSplit());
@@ -439,11 +488,7 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-29] refuses a split of one sheet', async () => {
-    const formData = new FormData();
-    const fields = Object.entries(sheetFields(0, 'Answer to a coach'));
-    for (const [name, value] of fields) {
-      formData.set(name, value);
-    }
+    const formData = formOf(sheetFields(0, 'Answer to a coach'));
     const { splitTypeAction } = await load();
 
     const state = await splitTypeAction({ typeId: FEUD, expectedVersion: 1 }, IDLE, formData);

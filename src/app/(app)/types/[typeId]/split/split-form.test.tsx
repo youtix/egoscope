@@ -1,7 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
+
+import { checklistFor } from '@/lib/taxonomy';
 
 import { SplitScreen } from './split-form';
 import { splitFields } from './split-read';
@@ -21,10 +23,16 @@ const FEUD: OriginalType = {
   status: 'validated',
   isCalendarDerived: false,
 };
+// The eight points of the checklist of a research type, in their order (TAX-12).
+const POINTS = checklistFor({ calendarDerivation: null });
 const IDLE: SplitState = { status: 'idle' };
 const SPLIT_TYPE = 'Split the type';
 const ADD_SHEET = 'Add a sheet';
 const REMOVE_SHEET = 'Remove this sheet';
+const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
+const WITHDRAWN = 'Withdrawn type: only a validated type can be split.';
+const CALENDAR_DERIVED =
+  'This type is derived from the calendar, and such a type takes part in no split.';
 const COVERS_MORE = 'The new types together cover more than this type';
 const DONE: SplitState = {
   status: 'split',
@@ -52,12 +60,20 @@ function shown(original: OriginalType, ...answers: readonly SplitState[]) {
     <SplitScreen action={action} original={read} {...splitFields(false)} />
   );
   const view = render(screenAt(original));
-  // The page read again, which shows the type at a later version.
-  const readAgain = (version: number) => {
-    view.rerender(screenAt({ ...original, version }));
+  // The page read again, as the owner returns to the app or its network returns (IHM-04):
+  // the type as it now stands, `change` over what the screen first showed.
+  const readAgain = (change: Partial<OriginalType>) => {
+    view.rerender(screenAt({ ...original, ...change }));
   };
   return { ...view, sent, readAgain };
 }
+
+// The answer of an attempt whose second sheet, at index 1, has no name.
+const SECOND_REFUSED: SplitState = {
+  status: 'sheet_refused',
+  prefix: 'sheet-1-',
+  errors: { 'sheet-1-name': 'Enter a name for the type.' },
+};
 
 // The answer of an attempt on a version that is no longer the type's: the type now stands at 5.
 const CHANGED: SplitState = {
@@ -79,6 +95,31 @@ const nameOf = (n: number) =>
     name: 'Name',
   });
 
+/** What the name field of each sheet shown holds, in the order of the screen. */
+const namesTyped = () =>
+  screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Name' }).map((field) => field.value);
+
+/** The names of the eight points of the checklist of the sheet `prefix`, in their order (TAX-12). */
+const checklistNames = (prefix: string) => POINTS.map((point) => `${prefix}confirmed-${point}`);
+
+const sheetRefused = (n: number) =>
+  `Sheet ${String(n)} cannot be validated yet: put right what is listed below.`;
+
+/** The refusal on the screen: the sentence of the summary, and whether the name of each sheet is refused. */
+function refusalShown() {
+  const names = screen.getAllByRole('textbox', { name: 'Name' });
+  return {
+    summary: screen.queryByRole('alert')?.querySelector('p')?.textContent ?? null,
+    refusedNames: names.map((field) => field.getAttribute('aria-invalid') === 'true'),
+  };
+}
+
+/** The button that removes the sheet titled "Sheet `n`". */
+const removeButtonOf = (n: number) =>
+  within(screen.getByRole('region', { name: `Sheet ${String(n)}` })).getByRole('button', {
+    name: REMOVE_SHEET,
+  });
+
 describe('the split screen', () => {
   it('[TAX-29] [IHM-31] shows the name and the definition of the type to split, with a link to its sheet, and passes axe', async () => {
     const { container } = shown(FEUD);
@@ -94,18 +135,17 @@ describe('the split screen', () => {
     expect(await violations(container)).toStrictEqual([]);
   });
 
-  it('[TAX-29] [TAX-12] [CL-TAX-09] offers two sheets, each with the eight points of its checklist, and one coverage question for the act', () => {
+  it('[TAX-29] [TAX-12] [CL-TAX-09] offers two sheets, each with the eight points of its checklist under its own names, and one coverage question for the act', () => {
     shown(FEUD);
 
-    const checklists = screen
-      .getAllByRole('region', { name: /^Sheet \d+$/u })
-      .map(
-        (sheet) =>
-          within(
-            within(sheet).getByRole('group', { name: 'Clean and datable checklist' }),
-          ).getAllByRole('checkbox').length,
+    const points = screen
+      .getAllByRole('group', { name: 'Clean and datable checklist' })
+      .map((checklist) =>
+        within(checklist)
+          .getAllByRole('checkbox')
+          .map((box) => box.getAttribute('name')),
       );
-    expect(checklists).toStrictEqual([8, 8]);
+    expect(points).toStrictEqual([checklistNames('sheet-0-'), checklistNames('sheet-1-')]);
     expect(screen.getAllByRole('checkbox', { name: COVERS_MORE })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: REMOVE_SHEET })).not.toBeInTheDocument();
   });
@@ -207,18 +247,13 @@ describe('the split screen', () => {
 
   it('[TAX-29] [TAX-12] keeps every sheet as typed when the split is refused, with the error beside its field', async () => {
     const user = userEvent.setup();
-    const { container } = shown(FEUD, {
-      status: 'failed',
-      message: 'Sheet 2 cannot be validated yet: put right what is listed below.',
-      errors: { 'sheet-1-name': 'Enter a name for the type.' },
-    });
+    const { container } = shown(FEUD, SECOND_REFUSED);
     await user.type(nameOf(1), 'Answer to a coach');
 
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
 
-    expect(
-      await screen.findByText('Sheet 2 cannot be validated yet: put right what is listed below.'),
-    ).toBeVisible();
+    const summary = await screen.findByRole('alert', { name: 'The type was not split' });
+    expect(within(summary).getByText(sheetRefused(2))).toBeVisible();
     expect(nameOf(2)).toHaveAccessibleDescription(/Enter a name for the type\./u);
     expect(nameOf(1)).toHaveValue('Answer to a coach');
     expect(await violations(container)).toStrictEqual([]);
@@ -228,8 +263,7 @@ describe('the split screen', () => {
     const user = userEvent.setup();
     const { container, sent } = shown(FEUD, CHANGED, {
       status: 'failed',
-      message: 'Sheet 1 cannot be validated yet: put right what is listed below.',
-      errors: {},
+      message: 'The app cannot split this type right now: try again in a few minutes.',
     });
 
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
@@ -239,7 +273,7 @@ describe('the split screen', () => {
     expect(await violations(container)).toStrictEqual([]);
 
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
-    expect(await screen.findByText(/^Sheet 1 cannot be validated yet/u)).toBeVisible();
+    expect(await screen.findByText(/^The app cannot split this type right now/u)).toBeVisible();
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
 
     expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([3, 5, 5]);
@@ -251,18 +285,211 @@ describe('the split screen', () => {
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
     expect(await screen.findByText('A dispute in public.')).toBeVisible();
 
-    readAgain(7);
+    readAgain({ version: 7 });
     await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
 
     expect(sent.map(({ target }) => target.expectedVersion)).toStrictEqual([3, 7]);
   });
 
+  it('[TAX-29] [IHM-04] keeps the result of the split once the page reads the type again, withdrawn by it', async () => {
+    const user = userEvent.setup();
+    const { container, readAgain } = shown(FEUD, DONE);
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    await screen.findByRole('link', { name: '1 event to distribute' });
+
+    readAgain({ status: 'withdrawn', version: 4 });
+
+    expect(screen.getByText('Public feud is withdrawn, split into these types:')).toBeVisible();
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toStrictEqual([
+      'Open the sheet of this type',
+      'Answer to a coach',
+      'Answer to a columnist',
+      '1 event to distribute',
+    ]);
+    expect(screen.queryByText(WITHDRAWN)).not.toBeInTheDocument();
+    expect(await violations(container)).toStrictEqual([]);
+  });
+
+  it('[TAX-29] [IHM-04] [CL-IHM-18] keeps every sheet as typed once the type is withdrawn elsewhere, and says on the submit why it can no longer be split', async () => {
+    const user = userEvent.setup();
+    const { container, readAgain } = shown(FEUD);
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.type(nameOf(1), 'Answer to a coach');
+    await user.type(nameOf(3), 'Answer to a referee');
+
+    readAgain({ status: 'withdrawn', version: 4 });
+
+    expect(namesTyped()).toStrictEqual(['Answer to a coach', '', 'Answer to a referee']);
+    const submit = screen.getByRole('button', { name: SPLIT_TYPE });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription(WITHDRAWN);
+    expect(await violations(container)).toStrictEqual([]);
+  });
+
+  it('[TAX-29] [IHM-04] splits the sheets kept while the type was withdrawn, once it is validated again', async () => {
+    const user = userEvent.setup();
+    const { sent, readAgain } = shown(FEUD);
+    await user.type(nameOf(1), 'Answer to a coach');
+    readAgain({ status: 'withdrawn', version: 4 });
+    readAgain({ version: 5 });
+
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+
+    expect(
+      sent.map(({ target, data }) => [target.expectedVersion, data.get('sheet-0-name')]),
+    ).toStrictEqual([[5, 'Answer to a coach']]);
+  });
+
+  it('[TAX-29] [IHM-04] offers the form of a type validated since the page opened, and keeps its sheets once it is withdrawn again', async () => {
+    const user = userEvent.setup();
+    const { readAgain } = shown({ ...FEUD, status: 'withdrawn' });
+    readAgain({ status: 'validated', version: 4 });
+    await user.type(nameOf(1), 'Answer to a coach');
+
+    readAgain({ status: 'withdrawn', version: 5 });
+
+    expect(namesTyped()).toStrictEqual(['Answer to a coach', '']);
+  });
+
+  it('[TAX-29] shows no refusal of a sheet once it is removed, neither in the summary, nor on the sheet that takes its place, nor on the new one that takes its fields', async () => {
+    const user = userEvent.setup();
+    shown(FEUD, SECOND_REFUSED);
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.type(nameOf(3), 'Answer to a referee');
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    await screen.findByRole('alert');
+    expect(refusalShown()).toStrictEqual({
+      summary: sheetRefused(2),
+      refusedNames: [false, true, false],
+    });
+
+    await user.click(removeButtonOf(2));
+
+    expect(namesTyped()).toStrictEqual(['', 'Answer to a referee']);
+    expect(refusalShown()).toStrictEqual({ summary: null, refusedNames: [false, false] });
+
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+
+    // The new third sheet takes the fields of the removed one, without its error.
+    expect(nameOf(3)).toHaveAttribute('name', 'sheet-1-name');
+    expect(refusalShown()).toStrictEqual({ summary: null, refusedNames: [false, false, false] });
+  });
+
+  it('[TAX-29] names a refused sheet by the position it takes once a sheet before it is removed, its error still on its field', async () => {
+    const user = userEvent.setup();
+    shown(FEUD, SECOND_REFUSED);
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    await screen.findByRole('alert');
+
+    await user.click(removeButtonOf(1));
+
+    expect(refusalShown()).toStrictEqual({ summary: sheetRefused(1), refusedNames: [true, false] });
+  });
+
+  it('[TAX-29] shows the refusal of a sheet that took the fields of a removed one, once an attempt refuses it in its turn', async () => {
+    const user = userEvent.setup();
+    shown(FEUD, SECOND_REFUSED, SECOND_REFUSED);
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    await screen.findByRole('alert');
+    await user.click(removeButtonOf(2));
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+
+    await screen.findByRole('alert');
+    expect(refusalShown()).toStrictEqual({
+      summary: sheetRefused(3),
+      refusedNames: [false, false, true],
+    });
+  });
+
+  it('[TAX-29] shows no refusal of a sheet removed while the attempt that sent it was still running', async () => {
+    const user = userEvent.setup();
+    const attempt = Promise.withResolvers<SplitState>();
+    render(
+      <SplitScreen action={async () => attempt.promise} original={FEUD} {...splitFields(false)} />,
+    );
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    await user.click(removeButtonOf(2));
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+
+    await act(async () => {
+      attempt.resolve(SECOND_REFUSED);
+      await attempt.promise;
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SPLIT_TYPE })).not.toHaveAttribute('aria-disabled');
+    });
+    expect(refusalShown()).toStrictEqual({ summary: null, refusedNames: [false, false, false] });
+  });
+
+  it('[TAX-29] [CL-BKT-06] [CL-TAX-14] says above the sheets what each is for, what the coverage question asks and the bounds of the threshold', () => {
+    shown(FEUD);
+
+    expect(
+      screen.getByText(
+        'Write one for each new type, two or more: they are all validated in the same act, each after its checklist.',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Each new type is a research type: its events are dated by the press, as the rule of its sheet says.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: COVERS_MORE })).toHaveAccessibleDescription(
+      'Check this when the new sheets take in facts that this type left out: the backtests already imported did not look for them, so a supplement is proposed for each player concerned.',
+    );
+    expect(
+      screen.getAllByText(
+        'Leave both empty for no threshold, or give 2 to 10 distinct outlets within 1 to 7 days.',
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('[CL-IHM-18] titles the notice of a type changed elsewhere, with its current version and a link to its sheet', async () => {
+    const user = userEvent.setup();
+    shown(FEUD, CHANGED);
+    await user.type(nameOf(1), 'Answer to a coach');
+
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+
+    expect(await screen.findByText('Changed elsewhere')).toBeVisible();
+    expect(screen.getByText(/^This changed on another device/u)).toBeVisible();
+    expect(screen.getByText('Current version')).toBeVisible();
+    expect(
+      screen
+        .getAllByRole('link', { name: 'Open the sheet of this type' })
+        .map((link) => link.getAttribute('href')),
+    ).toStrictEqual(['/types/public-feud', '/types/public-feud']);
+    expect(namesTyped()).toStrictEqual(['Answer to a coach', '']);
+  });
+
+  it('[IHM-58] makes the split unavailable offline, with its reason, and sends nothing', async () => {
+    const user = userEvent.setup();
+    const { container, sent } = shown(FEUD);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => {
+      globalThis.dispatchEvent(new Event('offline'));
+    });
+
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+
+    expect(screen.getByRole('button', { name: SPLIT_TYPE })).toBeDisabled();
+    expect(screen.getByRole('button', { name: SPLIT_TYPE })).toHaveAccessibleDescription(
+      OFFLINE_REASON,
+    );
+    expect(sent).toStrictEqual([]);
+    expect(await violations(container)).toStrictEqual([]);
+  });
+
   it.each([
-    [{ ...FEUD, status: 'withdrawn' }, 'Withdrawn type: only a validated type can be split.'],
-    [
-      { ...FEUD, isCalendarDerived: true },
-      'This type is derived from the calendar, and such a type takes part in no split.',
-    ],
+    [{ ...FEUD, status: 'withdrawn' }, WITHDRAWN],
+    [{ ...FEUD, isCalendarDerived: true }, CALENDAR_DERIVED],
+    [{ ...FEUD, status: 'withdrawn', isCalendarDerived: true }, CALENDAR_DERIVED],
   ] as const)(
     '[CL-TAX-20] [TAX-29] says why a type offers no split, and shows no form: %o',
     async (original, reason) => {

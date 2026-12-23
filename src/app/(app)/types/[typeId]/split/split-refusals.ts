@@ -3,7 +3,7 @@
 
 import { sheetPrefix, sheetRefusalErrors } from '@/lib/screen-parts';
 import { coverageThresholdBounds } from '@/lib/taxonomy';
-import { formatCount, label, sentence } from '@/lib/wording';
+import { label, sentence } from '@/lib/wording';
 
 import type { SplitParseRefusal } from './schema';
 import type { DatabaseError } from '@/lib/db';
@@ -37,14 +37,16 @@ export type SplitDone = Readonly<{
 }>;
 
 /**
- * What the split form shows: nothing yet, the split made, a refusal with the errors of the
- * fields it names, or the original as it now stands, while the form keeps every sheet as
- * typed (CL-IHM-18).
+ * What the split form shows: nothing yet, the split made, a refusal of the whole act, a sheet
+ * refused, by the prefix of its fields, with their errors, or the original as it now stands,
+ * while the form keeps every sheet as typed (CL-IHM-18). The form names the refused sheet by
+ * the position it has on the screen, which changes as sheets are removed (TAX-29).
  */
 export type SplitState =
   | Readonly<{ status: 'idle' }>
   | SplitDone
-  | Readonly<{ status: 'failed'; message: string; errors: FieldErrors }>
+  | Readonly<{ status: 'failed'; message: string }>
+  | Readonly<{ status: 'sheet_refused'; prefix: string; errors: FieldErrors }>
   | Readonly<{ status: 'changed_elsewhere'; message: string; current: ShownOriginal }>;
 
 /** A server that cannot answer: a session or a database that cannot be reached. */
@@ -59,16 +61,14 @@ type SheetRefusedByPosition = Extract<SplitRefusal, Readonly<{ kind: 'invalid_sh
  */
 export type ShownRefusal =
   | Exclude<SplitRefusal, SheetRefusedByPosition>
-  | (SheetRefusedByPosition & Readonly<{ prefix: string }>)
+  | (Omit<SheetRefusedByPosition, 'sheetIndex'> & Readonly<{ prefix: string }>)
   | SplitParseRefusal
   | DatabaseError
   | Unavailable;
 
-const NO_FIELD_ERRORS: FieldErrors = {};
-
-/** A refusal that the summary of the form says in `message`, with the errors of the fields it names. */
-function failed(message: string, errors: FieldErrors = NO_FIELD_ERRORS): SplitState {
-  return { status: 'failed', message, errors };
+/** A refusal of the whole act, which the summary of the form says in `message`. */
+function failed(message: string): SplitState {
+  return { status: 'failed', message };
 }
 
 /** The original as a row of `event_types` holds it, for the screen and the notice. */
@@ -77,24 +77,31 @@ export function shownOriginal(row: EventTypeRow): ShownOriginal {
 }
 
 /**
- * The refusal of the act, or of its database, as the form shows it: a refused sheet takes the prefix of its
- * fields, the one at its position among `prefixes`, the prefixes of the sheets sent in
- * their order; a position beyond them, which `split` never gives, keeps the position's own.
+ * The refusal of the act, or of its database, as the form shows it: a refused sheet is given
+ * by the prefix of its fields, the one at its position among `prefixes`, the prefixes of the
+ * sheets sent in their order; a position beyond them, which `split` never gives, takes the
+ * position's own.
  */
 export function locatedRefusal(
   refusal: SplitRefusal | DatabaseError,
   prefixes: readonly string[],
 ): ShownRefusal {
-  return refusal.kind === 'invalid_sheet'
-    ? { ...refusal, prefix: prefixes[refusal.sheetIndex] ?? sheetPrefix(refusal.sheetIndex) }
-    : refusal;
+  if (refusal.kind !== 'invalid_sheet') {
+    return refusal;
+  }
+  const { kind, sheetIndex } = refusal;
+  return {
+    kind,
+    prefix: prefixes[sheetIndex] ?? sheetPrefix(sheetIndex),
+    refusal: refusal.refusal,
+  };
 }
 
 /**
  * The state that the form shows for `refusal` (TAX-12, TAX-29, CL-TAX-20, CL-IHM-18,
- * CL-IHM-19): a stale version shows the original as it now stands; a refused sheet is named
- * by its position, with the errors on its own fields; any other refusal is one sentence that
- * says what is wrong and how to put it right.
+ * CL-IHM-19): a stale version shows the original as it now stands; a refused sheet is given
+ * by the prefix of its fields, with the errors on them; any other refusal is one sentence
+ * that says what is wrong and how to put it right.
  */
 export function refusedState(refusal: ShownRefusal): SplitState {
   switch (refusal.kind) {
@@ -106,13 +113,12 @@ export function refusedState(refusal: ShownRefusal): SplitState {
       };
     }
     case 'invalid_sheet': {
-      return failed(
-        sentence('taxonomy.splitSheetRefused', { n: formatCount(refusal.sheetIndex + 1) }),
-        sheetRefusalErrors(refusal.refusal, {
-          prefix: refusal.prefix,
-          bounds: coverageThresholdBounds,
-        }),
-      );
+      const { prefix } = refusal;
+      return {
+        status: 'sheet_refused',
+        prefix,
+        errors: sheetRefusalErrors(refusal.refusal, { prefix, bounds: coverageThresholdBounds }),
+      };
     }
     case 'too_few_sheets': {
       return failed(sentence('taxonomy.splitTooFewSheets'));
