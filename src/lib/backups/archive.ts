@@ -12,13 +12,26 @@ import type { Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 
-/** A table of the archive: its definition, the tables it must come after, its second-pass columns. */
-type ArchiveTable = Readonly<{
+/** A column of a foreign key, and the column it references in the foreign table. */
+type KeyColumn = readonly [column: string, foreignColumn: string];
+
+/** A foreign key as the archive reads it: the table it references, and its columns in the key's order. */
+export type ArchiveKey = Readonly<{ foreignTable: string; columns: readonly KeyColumn[] }>;
+
+/**
+ * A table of the archive: its definition, the tables it must come after, its second-pass
+ * columns, the column that each of its columns references, written `<table>.<column>`, the
+ * columns of its primary key in the key's order, and its identity column, when it has one.
+ */
+export type ArchiveTable = Readonly<{
   table: PgTable;
   name: string;
   columns: readonly PgColumn[];
   parents: ReadonlySet<string>;
   secondPass: readonly string[];
+  references: ReadonlyMap<string, string>;
+  key: readonly string[];
+  identity: string | undefined;
 }>;
 
 /** What the manifest says of one exported table, once its file is written. */
@@ -27,11 +40,15 @@ type TableEntry = Readonly<{ table: ArchiveTable; rows: number; sha256: string }
 /** The kind of a backup, a stored value of the register: `weekly`, `manual` or `before_update` (operations.md §1.6). */
 export type BackupKind = typeof database.backups.$inferSelect.kind;
 
-/** What the manifest is read from: the tables' entries, how many there must be, and the kind of a backup. */
-type ManifestSource = Readonly<{
-  entries: readonly TableEntry[];
-  expected: number;
+/**
+ * What an archive is read from: its tables in loading order, its instant, the kind of a
+ * backup, and the reading of the withdrawn-events counter, which the manifest carries.
+ */
+export type ArchiveSource = Readonly<{
+  tables: readonly ArchiveTable[];
+  exportedAt: EpochMs;
   backupKind: BackupKind | undefined;
+  withdrawnEventCount: (tx: Transaction) => Promise<number>;
 }>;
 
 const FORMAT = 'egoscope-export';
@@ -41,9 +58,12 @@ const MANIFEST_FILE = 'manifest.json';
 const PAGE_SIZE = 1000;
 const MANIFEST_INDENT = 2;
 
-// The one foreign key that closes a cycle, cut here so that its table loads first; the
-// self-references are found from the schema. A new cycle joins this list (operations.md §5.1).
-const CYCLE_BREAKERS: ReadonlySet<PgColumn> = new Set([database.backtestRequests.triggerImportId]);
+// The one foreign key that closes a cycle, cut here so that its table loads first, named
+// `<table>.<column>` so that the archive of the schema and that of the catalog share it; the
+// self-references are found from the keys. A new cycle joins this list (operations.md §5.1).
+const CYCLE_BREAKERS: ReadonlySet<string> = new Set([
+  `${getTableConfig(database.backtestRequests).name}.${database.backtestRequests.triggerImportId.name}`,
+]);
 
 const README = `Egoscope full export, format ${FORMAT} ${FORMAT_VERSION}
 
@@ -74,37 +94,78 @@ loaded empty first, then filled once every row exists, in the same transaction.
 
 const encoder = new TextEncoder();
 
-/** The column that `column` of `table` references, written `<table>.<column>`, or null. */
-function referenceOf(column: PgColumn, table: PgTable): string | null {
-  for (const fk of getTableConfig(table).foreignKeys) {
-    const reference = fk.reference();
-    const target = reference.foreignColumns[reference.columns.indexOf(column)];
-    if (target !== undefined) {
-      return [getTableConfig(reference.foreignTable).name, target.name].join('.');
-    }
-  }
-  return null;
+/**
+ * The foreign keys of `table` as the schema declares them, its columns' own references
+ * before the table's keys, each column by name: the columns of a key that the table
+ * declares are Drizzle's copies, never the table's own.
+ */
+function schemaKeys(table: PgTable): readonly ArchiveKey[] {
+  return getTableConfig(table).foreignKeys.map((key) => {
+    const { columns, foreignColumns, foreignTable } = key.reference();
+    return {
+      foreignTable: getTableConfig(foreignTable).name,
+      columns: columns.map((column, index): KeyColumn => [
+        column.name,
+        foreignColumns[index]?.name ?? '',
+      ]),
+    };
+  });
 }
 
-/** The table `table` as the archive reads and loads it. */
-function describe(table: PgTable): ArchiveTable {
+/** The column that each column of `keys` references, named by the first key that holds it. */
+function referencesOf(keys: readonly ArchiveKey[]): ReadonlyMap<string, string> {
+  const references = new Map<string, string>();
+  for (const { foreignTable, columns } of keys) {
+    for (const [column, foreignColumn] of columns) {
+      if (!references.has(column)) {
+        references.set(column, `${foreignTable}.${foreignColumn}`);
+      }
+    }
+  }
+  return references;
+}
+
+/**
+ * The table `table` as the archive reads and loads it, from its foreign keys `keys`: a
+ * self-reference and the key of a cycle's cut are loaded in the second pass, every other
+ * key's table before it, and a column's reference is that of the first key that holds it;
+ * its primary key and identity column are those of its definition (TRV-51, TRV-53, TRV-55,
+ * operations.md §5.1).
+ */
+export function archiveTableOf(table: PgTable, keys: readonly ArchiveKey[]): ArchiveTable {
   const config = getTableConfig(table);
   const parents = new Set<string>();
   const secondPass: string[] = [];
-  for (const fk of config.foreignKeys) {
-    const reference = fk.reference();
-    const parent = getTableConfig(reference.foreignTable).name;
-    if (parent === config.name || reference.columns.some((column) => CYCLE_BREAKERS.has(column))) {
-      secondPass.push(...reference.columns.map((column) => column.name));
+  for (const key of keys) {
+    const names = key.columns.map(([column]) => column);
+    const isCut = names.some((column) => CYCLE_BREAKERS.has(`${config.name}.${column}`));
+    if (isCut || key.foreignTable === config.name) {
+      secondPass.push(...names);
     } else {
-      parents.add(parent);
+      parents.add(key.foreignTable);
     }
   }
-  return { table, name: config.name, columns: config.columns, parents, secondPass };
+  const { name, columns } = config;
+  return {
+    table,
+    name,
+    columns,
+    parents,
+    secondPass,
+    references: referencesOf(keys),
+    key: [
+      ...columns.filter((column) => column.primary),
+      ...config.primaryKeys.flatMap((key) => key.columns),
+    ].map((column) => column.name),
+    identity: columns.find((column) => column.generatedIdentity !== undefined)?.name,
+  };
 }
 
-/** `tables`, each after every table it references among them, in name order within a rank. */
-function loadOrder(tables: readonly ArchiveTable[]): readonly ArchiveTable[] {
+/**
+ * `tables`, each after every table it references among them, in name order within a rank,
+ * so that a restore loads them in that order (TRV-51, TRV-53, TRV-55, operations.md §5.1).
+ */
+export function loadOrder(tables: readonly ArchiveTable[]): readonly ArchiveTable[] {
   const names = new Set(tables.map((table) => table.name));
   const order: ArchiveTable[] = [];
   const placed = new Set<string>();
@@ -129,22 +190,26 @@ function loadOrder(tables: readonly ArchiveTable[]): readonly ArchiveTable[] {
 }
 
 /**
+ * Every table of the build's schema, which `@/lib/db` exports, those kept out of the archive
+ * included (TRV-51, TRV-55, CL-TRV-05, CL-DSN-08).
+ */
+export function schemaTables(): readonly PgTable[] {
+  const exported: readonly unknown[] = Object.values(database);
+  return exported.filter((value): value is PgTable => is(value, PgTable));
+}
+
+/**
  * Every table of the schema that `@/lib/db` exports, except those kept out of the
  * archive, in loading order (TRV-51, TRV-52, CL-TRV-05, CL-DSN-08, operations.md §5.1).
  */
 function archivedTables(): readonly ArchiveTable[] {
-  const exported: readonly unknown[] = Object.values(database);
-  const tables = exported.filter(
-    (value): value is PgTable => is(value, PgTable) && !database.isOutsideArchive(value),
-  );
-  return loadOrder(tables.map((table) => describe(table)));
+  const tables = schemaTables().filter((table) => !database.isOutsideArchive(table));
+  return loadOrder(tables.map((table) => archiveTableOf(table, schemaKeys(table))));
 }
 
 /** The order in which the pages of `table` are read: its primary key. */
 function keyOrder(table: ArchiveTable) {
-  const keys = table.columns.filter((column) => column.primary);
-  const composite = getTableConfig(table.table).primaryKeys.flatMap((key) => key.columns);
-  return [...keys, ...composite].map((column) => asc(column));
+  return table.key.map((column) => asc(sql.identifier(column)));
 }
 
 /**
@@ -190,10 +255,9 @@ async function identitySequences(
   tx: Transaction,
   tables: readonly ArchiveTable[],
 ): Promise<Readonly<Record<string, number>>> {
-  const identities = tables.flatMap((table) => {
-    const column = table.columns.find((candidate) => candidate.generatedIdentity !== undefined);
-    return column === undefined ? [] : [sql`(${table.name}::text, ${column.name}::text)`];
-  });
+  const identities = tables.flatMap(({ name, identity }) =>
+    identity === undefined ? [] : [sql`(${name}::text, ${identity}::text)`],
+  );
   const sequence = sql`pg_get_serial_sequence(identity.table_name, identity.column_name)::regclass`;
   const rows = await tx
     .select({
@@ -213,7 +277,7 @@ function manifestTable(entry: TableEntry) {
     name: column.name,
     type: column.getSQLType(),
     nullable: !column.notNull,
-    references: referenceOf(column, table.table),
+    references: table.references.get(column.name) ?? null,
   }));
   const pairs: readonly (readonly [string, unknown])[] = [
     ['name', table.name],
@@ -227,25 +291,26 @@ function manifestTable(entry: TableEntry) {
 }
 
 /**
- * The manifest, the archive's last entry, read in `tx` once the files of the `expected`
+ * The manifest of `source`, the archive's last entry, read in `tx` once the files of its
  * tables are written, and `entries` says what each one holds. A caller that skipped a
  * table's file is a bug, which throws instead of giving a manifest without that table.
  */
 async function manifest(
   tx: Transaction,
-  exportedAt: EpochMs,
-  { entries, expected, backupKind }: ManifestSource,
+  entries: readonly TableEntry[],
+  source: ArchiveSource,
 ): Promise<ZipEntry> {
-  if (entries.length !== expected) {
+  const { tables, exportedAt, backupKind } = source;
+  if (entries.length !== tables.length) {
     throw new Error(
-      `The manifest expects ${String(expected)} tables, but ${String(entries.length)} were read: read every table's file before the manifest.`,
+      `The manifest expects ${String(tables.length)} tables, but ${String(entries.length)} were read: read every table's file before the manifest.`,
     );
   }
   const pairs: readonly (readonly [string, unknown])[] = [
     ['format', FORMAT],
     ['format_version', FORMAT_VERSION],
     ['exported_at', new Date(exportedAt).toISOString()],
-    ['withdrawn_event_count', await withdrawnEventCount(tx)],
+    ['withdrawn_event_count', await source.withdrawnEventCount(tx)],
     ['tables', entries.map((entry) => manifestTable(entry))],
     ...(backupKind === undefined ? [] : [['backup_kind', backupKind] as const]),
     [
@@ -278,6 +343,25 @@ function tableEntry(tx: Transaction, table: ArchiveTable, entries: TableEntry[])
 }
 
 /**
+ * The entries of the archive of `source`, read in `tx`, which the caller opens as one
+ * repeatable-read snapshot: the readme, each table's file in loading order, then the
+ * manifest (TRV-51, TRV-52, TRV-53, operations.md §5.1). The archive of the schema and that
+ * of the catalog, taken before a migration (TRV-55, CL-TRV-19), are both written here.
+ * @yields {ZipEntry} The readme, each table's file, then the manifest.
+ */
+export async function* entriesOf(
+  tx: Transaction,
+  source: ArchiveSource,
+): AsyncGenerator<ZipEntry, void, undefined> {
+  const entries: TableEntry[] = [];
+  yield { name: README_FILE, chunks: [encoder.encode(README)] };
+  for (const table of source.tables) {
+    yield tableEntry(tx, table, entries);
+  }
+  yield await manifest(tx, entries, source);
+}
+
+/**
  * The entries of the archive that export, backup and restore share, read in `tx`, which
  * the caller opens as one repeatable-read snapshot (TRV-51, TRV-52, TRV-53): a readme
  * readable without the application, with the warning of TRV-56; one JSON Lines file per
@@ -293,11 +377,10 @@ export async function* archiveEntries(
   exportedAt: EpochMs,
   backupKind?: BackupKind,
 ): AsyncGenerator<ZipEntry, void, undefined> {
-  const entries: TableEntry[] = [];
-  const tables = archivedTables();
-  yield { name: README_FILE, chunks: [encoder.encode(README)] };
-  for (const table of tables) {
-    yield tableEntry(tx, table, entries);
-  }
-  yield await manifest(tx, exportedAt, { entries, expected: tables.length, backupKind });
+  yield* entriesOf(tx, {
+    tables: archivedTables(),
+    exportedAt,
+    backupKind,
+    withdrawnEventCount,
+  });
 }

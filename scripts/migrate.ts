@@ -1,33 +1,21 @@
 /**
  * The deploy step (TRV-76), which the production build runs before `next build`
- * (the `vercel-build` script): it applies the pending migrations of drizzle/
- * through the direct connection, DATABASE_URL_UNPOOLED, so that nobody ever
- * touches the database by hand. Only a production deployment migrates: a
- * preview carries no database variables and never touches the database. A
- * failure exits non-zero, which fails the build, so the previous deployment
- * keeps serving. Then it seeds the reference data (TAX-15), idempotently, through the
- * same connection. Run with `bun run db:migrate`.
+ * (the `vercel-build` script): it backs the database up as it stands before a
+ * migration changes its structure (TRV-55, CL-TRV-19), then applies the pending
+ * migrations of drizzle/ through the direct connection, DATABASE_URL_UNPOOLED, so
+ * that nobody ever touches the database by hand. Only a production deployment
+ * migrates: a preview carries no database variables and never touches the database.
+ * A failure exits non-zero, which fails the build, so the previous deployment keeps
+ * serving. Then it seeds the reference data (TAX-15), idempotently, through the same
+ * connection. Run with `bun run db:migrate`.
  */
-import { migrateDatabase } from '@/lib/db';
+import { backupStorage } from '@/lib/backup-storage';
+import { beforeMigration } from '@/lib/backups';
+import { getDirectDb, migrateDatabase } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
 
+import { doneLines, explain, failureOf } from './migrate-report';
 import { seedReferenceData } from './seed-reference-data';
-
-import type { MigrationError } from '@/lib/db';
-
-/** What to do about a failed migration, said in the build log. */
-function explain(error: MigrationError): string {
-  switch (error.kind) {
-    case 'database-not-configured': {
-      // A production deployment without both strings stops at the validation of the
-      // environment first ("the server environment is invalid"), so this is a bug.
-      return 'the database layer found no connection string although the environment was valid, which is a bug: report it.';
-    }
-    case 'migration-failed': {
-      return `the migrations could not be applied, and the structure is unchanged: ${error.reason}`;
-    }
-  }
-}
 
 /** The seeding of the reference data (TAX-15), after the migrations. */
 async function seed(): Promise<number> {
@@ -38,6 +26,28 @@ async function seed(): Promise<number> {
   }
   console.info('✔ db:migrate: the reference data is in place.');
   return 0;
+}
+
+/** The backup before the migrations, the migrations, then the seeding, through the direct connection. */
+async function migrated(): Promise<number> {
+  const direct = await getDirectDb();
+  if (!direct.ok) {
+    console.error(`✖ db:migrate: ${explain(direct.error)}`);
+    return 1;
+  }
+  const outcome = await beforeMigration(direct.db, {
+    storage: backupStorage(),
+    migrate: migrateDatabase,
+  });
+  if (!outcome.ok) {
+    console.error(`✖ db:migrate: ${failureOf(outcome.error)}`);
+    return 1;
+  }
+  for (const { stream, text } of doneLines(outcome.value)) {
+    console[stream](text);
+  }
+  console.info('✔ db:migrate: the database structure is up to date.');
+  return seed();
 }
 
 async function main(): Promise<number> {
@@ -54,14 +64,7 @@ async function main(): Promise<number> {
     );
     return 1;
   }
-  // Slot: the backup taken before every change of structure (TRV-55, CL-TRV-19), added by the backup task.
-  const migrated = await migrateDatabase();
-  if (!migrated.ok) {
-    console.error(`✖ db:migrate: ${explain(migrated.error)}`);
-    return 1;
-  }
-  console.info('✔ db:migrate: the database structure is up to date.');
-  return seed();
+  return migrated();
 }
 
 process.exitCode = await main();

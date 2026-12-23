@@ -3,7 +3,11 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { sql } from 'drizzle-orm';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import type { Database } from './types';
 
 /** A local port where nothing listens: connecting to it is refused at once. */
 async function closedPort(): Promise<number> {
@@ -165,6 +169,94 @@ describe('migrateDatabase', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(migrateDatabase()).resolves.toStrictEqual({
       ok: false,
       error: { kind: 'migration-failed', reason: '42P01' },
+    });
+  });
+});
+
+// The migrations of the project, read where the deploy step reads them.
+const JOURNAL = readMigrationFiles({ migrationsFolder: path.join(process.cwd(), 'drizzle') });
+// A database at an earlier structure: the first ten migrations applied.
+const EARLIER = 10;
+
+/** The schemas named `drizzle` in the database `db`: Drizzle's migrations keep their record there. */
+async function migrationSchemas(db: Database): Promise<number> {
+  return db.$count(sql`pg_catalog.pg_namespace`, sql`nspname = 'drizzle'`);
+}
+
+describe('migrationCounts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[TRV-55] [TRV-76] counts every migration of the journal applied and none pending on an up-to-date database', async () => {
+    const { createTestDatabase } = await import('./test-database');
+    const { migrationCounts } = await import('./migrate-database');
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual({
+      applied: JOURNAL.length,
+      pending: 0,
+    });
+  });
+
+  it('[TRV-55] [TRV-76] counts the migrations that an earlier version applied, and the others pending, in a transaction too', async () => {
+    const { createTestDatabaseAt } = await import('./test-database-at');
+    const { migrationCounts } = await import('./migrate-database');
+    const database = await createTestDatabaseAt(EARLIER);
+    onTestFinished(database.close);
+    const expected = { applied: EARLIER, pending: JOURNAL.length - EARLIER };
+
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual(expected);
+    await expect(database.db.transaction(async (tx) => migrationCounts(tx))).resolves.toStrictEqual(
+      expected,
+    );
+  });
+
+  it('[TRV-55] counts none applied and every migration pending once the record of the migrations is emptied by hand', async () => {
+    const { createTestDatabase } = await import('./test-database');
+    const { migrationCounts } = await import('./migrate-database');
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    await database.db.execute(sql`delete from drizzle.__drizzle_migrations`);
+
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual({
+      applied: 0,
+      pending: JOURNAL.length,
+    });
+  });
+
+  it('[TRV-55] counts none applied without the schema of the migrations, and never creates it', async () => {
+    const { createTestDatabase } = await import('./test-database');
+    const { migrationCounts } = await import('./migrate-database');
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    await database.db.execute(sql`drop schema drizzle cascade`);
+
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual({
+      applied: 0,
+      pending: JOURNAL.length,
+    });
+    await expect(migrationSchemas(database.db)).resolves.toBe(0);
+  });
+
+  it('[TRV-55] counts pending only a migration later than the last one applied, as Drizzle applies them', async () => {
+    const { createTestDatabase } = await import('./test-database');
+    const { migrationCounts } = await import('./migrate-database');
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const last = JOURNAL.at(-1)?.folderMillis ?? 0;
+    const migrations = projectFolder();
+    mkdirSync(path.join(migrations, 'meta'), { recursive: true });
+    const entries = [1, last, last + 1].map((when, idx) => {
+      const tag = `000${String(idx)}_probe`;
+      writeFileSync(path.join(migrations, `${tag}.sql`), 'SELECT 1;');
+      return { idx, version: '7', when, tag, breakpoints: true };
+    });
+    writeFileSync(
+      path.join(migrations, 'meta', '_journal.json'),
+      JSON.stringify({ version: '7', dialect: 'postgresql', entries }),
+    );
+
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual({
+      applied: JOURNAL.length,
+      pending: 1,
     });
   });
 });

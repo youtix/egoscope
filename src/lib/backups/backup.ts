@@ -11,7 +11,8 @@ import type { BackupKind } from './archive';
 import type { Attempt } from './attempt';
 import type { StoredBackup } from './prune';
 import type { BackupFailureCause, StorageAccess } from './storage-calls';
-import type { Database } from '@/lib/db';
+import type { ZipEntry } from './zip';
+import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
 /** A backup to make now: its kind, the storage, and the run and pass it belongs to, when it has them. */
@@ -41,6 +42,19 @@ async function collect(parts: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
 }
 
 /**
+ * The archive whose entries `read` gives in its transaction, read from `db`, the direct
+ * connection, in one read-only, repeatable-read snapshot that closes before the upload, and
+ * zipped at `startedAt` (TRV-51, TRV-55, operations.md §5.2).
+ */
+export async function packSnapshot(
+  db: Database,
+  startedAt: EpochMs,
+  read: (tx: Transaction) => AsyncIterable<ZipEntry>,
+): Promise<Uint8Array> {
+  return db.transaction(async (tx) => collect(zip(read(tx), startedAt)), SNAPSHOT);
+}
+
+/**
  * The archive of every table that a backup holds (TRV-51, CL-TRV-05), read from `db`,
  * the direct connection, in one read-only, repeatable-read snapshot that closes before
  * the upload, and packed with its kind in the manifest (operations.md §5.2).
@@ -50,10 +64,7 @@ export async function packArchive(
   kind: BackupKind,
   startedAt: EpochMs,
 ): Promise<Uint8Array> {
-  return db.transaction(
-    async (tx) => collect(zip(archiveEntries(tx, startedAt, kind), startedAt)),
-    SNAPSHOT,
-  );
+  return packSnapshot(db, startedAt, (tx) => archiveEntries(tx, startedAt, kind));
 }
 
 /**

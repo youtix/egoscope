@@ -11,7 +11,7 @@ import { callStorage, causeOf, privateSpace, removeNamed } from './storage-calls
 
 import type { BackupKind } from './archive';
 import type { StoredBackup } from './prune';
-import type { BackupFailureCause, StorageAccess } from './storage-calls';
+import type { BackupFailureCause, StorageCallAccess } from './storage-calls';
 import type { StoredFile } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
@@ -20,8 +20,11 @@ import type { EpochMs } from '@/lib/time';
 // The steps of one backup attempt, separable so that the before-update backup composes
 // them around a migration with an archive read another way: store, then record.
 
-/** The file of one attempt, to store under its name: the archive it holds, read only once the storage is ready. */
-export type BackupFile = StorageAccess &
+/**
+ * The file of one attempt, to store under its name: the archive it holds, read only once the
+ * storage is ready, and what its storage calls record, which every one of them follows.
+ */
+export type BackupFile = StorageCallAccess &
   Readonly<{ name: string; archive: () => Promise<Uint8Array> }>;
 
 /**
@@ -31,7 +34,7 @@ export type BackupFile = StorageAccess &
  */
 async function verified(
   db: Database,
-  attempt: Readonly<{ name: string; size: number }> & StorageAccess,
+  attempt: Readonly<{ name: string; size: number }> & StorageCallAccess,
 ): Promise<Result<StoredFile, BackupFailureCause>> {
   const listed = await callStorage(db, attempt, async () => attempt.storage.list(attempt.context));
   if (!listed.ok) {

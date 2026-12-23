@@ -1,8 +1,14 @@
 import 'server-only';
 
+import { sql } from 'drizzle-orm';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+
 import { openConnection } from './database';
+import { migrationConfig } from './migrations';
 
 import type { DatabaseError } from './database';
+import type { Transaction } from './transaction';
+import type { Database } from './types';
 
 export type MigrationError =
   | DatabaseError
@@ -19,12 +25,14 @@ export type MigrationError =
 export type MigrationResult =
   Readonly<{ ok: true }> | Readonly<{ ok: false; error: MigrationError }>;
 
-// Drizzle wraps the error of a failed query with the query; the reason is the
-// error it wraps. The messages of Node, pg and Postgres can name the host and
-// port, the user or the database of the connection, all of it connection
-// information that is never logged (TRV-64): an error with a code gives the code
-// alone.
-function reasonOf(error: unknown): string {
+/**
+ * The reason of a failed query or connection, which a log may show (TRV-64): Drizzle wraps
+ * the error of a failed query with the query, so the reason is the error it wraps. The
+ * messages of Node, pg and Postgres can name the host and port, the user or the database of
+ * the connection, all of it connection information that is never logged: an error with a
+ * code, such as ECONNREFUSED or the SQLSTATE 28P01, gives the code alone.
+ */
+export function reasonOf(error: unknown): string {
   const failure = error instanceof Error && error.cause instanceof Error ? error.cause : error;
   return failure instanceof Error && 'code' in failure && typeof failure.code === 'string'
     ? failure.code
@@ -49,4 +57,38 @@ export async function migrateDatabase(): Promise<MigrationResult> {
   } catch (error) {
     return { ok: false, error: { kind: 'migration-failed', reason: reasonOf(error) } };
   }
+}
+
+/** How many migrations of the journal a database has recorded as applied, and how many it has not. */
+export type MigrationCounts = Readonly<{ applied: number; pending: number }>;
+
+// Where Drizzle's migrators record the migrations they applied, in a schema of their own.
+const MIGRATIONS_SCHEMA = 'drizzle';
+const MIGRATIONS_TABLE = '__drizzle_migrations';
+
+/**
+ * The migrations that `db`, a database or a transaction, has applied and those that the deploy
+ * step would apply (TRV-55, TRV-76), by the rule of Drizzle's migrators: applied, the rows of
+ * `drizzle.__drizzle_migrations`; pending, the migrations of the journal later than the
+ * greatest `created_at` there, or all of them without a row or without the table. It looks for
+ * the table in the catalog and never creates it, nor its schema, and never compares the
+ * migrations' hashes nor counts the differences.
+ */
+export async function migrationCounts(db: Database | Transaction): Promise<MigrationCounts> {
+  const journal = readMigrationFiles(migrationConfig());
+  const [table] = await db
+    .select({ found: sql<number>`1` })
+    .from(sql`pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace`)
+    .where(sql`n.nspname = ${MIGRATIONS_SCHEMA} and c.relname = ${MIGRATIONS_TABLE}`);
+  if (table === undefined) {
+    return { applied: 0, pending: journal.length };
+  }
+  // created_at is a bigint, which node-postgres gives as a string and PGlite as a number;
+  // without a row, the greatest is -Infinity, below every migration.
+  const rows = await db
+    .select({ createdAt: sql<number>`created_at`.mapWith(Number) })
+    .from(sql`${sql.identifier(MIGRATIONS_SCHEMA)}.${sql.identifier(MIGRATIONS_TABLE)}`);
+  const last = Math.max(...rows.map((row) => row.createdAt));
+  const pending = journal.filter((migration) => migration.folderMillis > last);
+  return { applied: rows.length, pending: pending.length };
 }

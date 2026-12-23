@@ -9,6 +9,10 @@ const ROOT = path.join(import.meta.dirname, '..');
 const POOLED_URL = 'postgresql://app@127.0.0.1:1/egoscope?sslmode=verify-full';
 const DIRECT_URL = 'postgresql://app@127.0.0.1:2/egoscope?sslmode=verify-full';
 
+// A backup key and token, made up, which the build log never shows (TRV-64).
+const BACKUP_KEY = Buffer.alloc(32, 7).toString('base64');
+const BACKUP_TOKEN = 'made-up-backup-token';
+
 // A production deployment, with every value that it requires but those of its
 // database (accounts-and-keys sheet), all made up.
 const PRODUCTION = {
@@ -53,18 +57,23 @@ describe('the deploy step', { timeout: 60_000 }, () => {
     expect(output).toContain('the server environment is invalid: DATABASE_URL_UNPOOLED.');
   });
 
-  it('[TRV-76] [TRV-64] fails the build when the migrations cannot be applied, and never names the database host', () => {
+  it('[TRV-76] [TRV-55] [TRV-64] fails the build when the database cannot be read before the migrations, and never names the host, the key or the token', () => {
     const { status, output } = migrate({
       ...PRODUCTION,
       DATABASE_URL: POOLED_URL,
       DATABASE_URL_UNPOOLED: DIRECT_URL,
+      BACKUP_ENCRYPTION_KEY: BACKUP_KEY,
+      BACKUP_GITHUB_REPOSITORY: 'example-owner/example-backups',
+      BACKUP_GITHUB_TOKEN: BACKUP_TOKEN,
     });
 
     expect(status).toBe(1);
     expect(output).toContain(
-      'the migrations could not be applied, and the structure is unchanged: ECONNREFUSED',
+      '✖ db:migrate: the database could not be read for the backup before the migrations: ECONNREFUSED. The structure is unchanged, and the previous version keeps serving.',
     );
-    expect(output).not.toContain('127.0.0.1');
+    for (const secret of ['127.0.0.1', BACKUP_KEY, BACKUP_TOKEN]) {
+      expect(output).not.toContain(secret);
+    }
   });
 
   it('[TRV-14] [TRV-64] refuses a connection string without sslmode=verify-full, and never prints it', () => {

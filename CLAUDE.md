@@ -409,6 +409,9 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   `drizzle/meta/` as `origin/main` has it, journal and snapshots
   (`git restore --source=origin/main --staged --worktree drizzle/meta`), delete only the `.sql`
   files of your own migrations, then run `bun run db:generate`.
+- A migration that drops or renames a table classifies the old name in
+  `src/lib/backups/former-tables.ts`, as archived or outside the archive, which a test over the
+  snapshots of `drizzle/meta/` enforces.
 - A test gets a database of its own from `createTestDatabase()`: in memory, every migration
   applied, and nothing left in it by another test. Close it when the test ends,
   `onTestFinished(database.close)`: closing puts its PGlite back in the state of the template, so
