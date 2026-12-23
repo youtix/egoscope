@@ -281,8 +281,8 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
       fake.deliver(CHAT, '/start');
     });
 
-    const send = async (make: typeof callBot = callBot) =>
-      make(db, 1, async () => fake.sendMessage(ctx(), { chat: CHAT_ID, text: 'Hello' }));
+    const send = async (make: typeof callBot = callBot, context = ctx()) =>
+      make(db, 1, async () => fake.sendMessage(context, { chat: CHAT_ID, text: 'Hello' }));
 
     it.each<'unreachable' | 'timeout' | 'unauthorized' | 'bot_deactivated'>([
       'unreachable',
@@ -361,7 +361,7 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
         },
         returns: { ok: false, error: { kind: 'deferred', availableAt: NOW + MINUTE_MS } },
       },
-    ])('[TRV-41] writes no entry for $what', async ({ run, returns }) => {
+    ])('[CL-TRV-31] writes no entry for $what', async ({ run, returns }) => {
       expect(await run()).toMatchObject(returns);
       const rows = await journalRows();
 
@@ -370,7 +370,27 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
       );
     });
 
-    it('[TRV-41] [TRV-42] [CL-TRV-31] writes no entry for a call that answers the owner at once, and one for the same call that keeps work', async () => {
+    it('[TRV-41] [CL-TRV-31] writes no entry for an interrupted call, and one for the same call that a slow service fails', async () => {
+      const gone = await send(callBot, { ...ctx(), signal: AbortSignal.abort() });
+      const late = await send(callBot, { ...ctx(), deadline: NOW });
+      fake.failNext('sendMessage', [{ kind: 'aborted' }, { kind: 'timeout' }]);
+      const stopped = await send();
+      const afterInterrupted = await journalRows();
+      const slow = await send();
+      const interrupted = { ok: false, error: { kind: 'failed', error: { kind: 'aborted' } } };
+
+      expect([gone, late, stopped]).toStrictEqual([interrupted, interrupted, interrupted]);
+      expect(afterInterrupted).toStrictEqual([]);
+      expect(slow).toStrictEqual({
+        ok: false,
+        error: { kind: 'failed', error: { kind: 'timeout' } },
+      });
+      expect(await journalRows()).toStrictEqual([
+        { ...FAILED_CALL, details: { service: 'notifications', errorCode: 'timeout' } },
+      ]);
+    });
+
+    it('[TRV-41] [CL-TRV-31] writes no entry for a call that answers the owner at once, and one for the same call that keeps work', async () => {
       fake.failNext('sendMessage', [{ kind: 'unreachable' }, { kind: 'unreachable' }]);
       const answering = await send(callBotForOwner);
       const afterAnswering = await journalRows();
@@ -427,7 +447,7 @@ describe('the reads of the Telegram notifications', { timeout: DATABASE_TEST_TIM
       });
     });
 
-    it('[TRV-41] [TRV-42] [CL-TRV-31] writes no entry when the read of the name fails, since it answers the owner at once', async () => {
+    it('[CL-TRV-31] writes no entry when the read of the name fails, since it answers the owner at once', async () => {
       fake.failNext('getMe', [{ kind: 'timeout' }]);
 
       expect(await botUsername(db, { bot: fake, ctx: ctx() })).toStrictEqual({

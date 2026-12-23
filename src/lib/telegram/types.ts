@@ -1,7 +1,12 @@
 import type { TelegramError } from './errors';
 import type { EpochMs } from '@/lib/time';
 
-/** The deadline and abort signal of one call, inside the budget of its tick (module map §2.3). */
+/**
+ * The deadline and abort signal of one call, inside the budget of its tick (module map §2.3,
+ * TRV-30). `deadline` is the end of the caller's time budget, never a limit of one request: a
+ * request that it stops is a `timeout`. `signal` is the caller's own stop: a call that it stops
+ * is `aborted`, as is one that neither lets leave (CL-TRV-31).
+ */
 export type CallContext = Readonly<{ deadline: EpochMs; signal: AbortSignal }>;
 
 /**

@@ -291,6 +291,34 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ]);
     });
 
+    it('[CL-TRV-31] stops a pass whose deadline passes between two calls, the first update handled, and writes no entry', async () => {
+      await linkIn('polling');
+      const first = idOf(fake.deliver(STRANGER, 'hello'));
+      let instant = NOW;
+      onTestFinished(installFakeClock({ now: () => instant }));
+      const read = fake.getUpdates;
+      const getUpdates = vi
+        .spyOn(fake, 'getUpdates')
+        .mockImplementationOnce(async (ctx, request) => {
+          const answer = await read(ctx, request);
+          instant = ctx.deadline;
+          return answer;
+        });
+
+      const polled = await loaded.notifications.pollUpdates(db, bot);
+
+      expect(polled).toStrictEqual({
+        ok: false,
+        error: { kind: 'failed', error: { kind: 'aborted' } },
+      });
+      expect(getUpdates.mock.calls).toStrictEqual([
+        [bot.ctx, { offset: null }],
+        [bot.ctx, { offset: first + 1 }],
+      ]);
+      expect(await link()).toMatchObject({ lastUpdateId: first });
+      expect(await failedCalls()).toStrictEqual([]);
+    });
+
     it('makes ten calls to getUpdates in one pass at most, the rest waiting for the next pass', async () => {
       await linkIn('polling');
       const read = fake.getUpdates;

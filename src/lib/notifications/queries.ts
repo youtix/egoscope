@@ -75,10 +75,11 @@ type BotCallSpec = Readonly<{ messageCount: number; recording: BotRecording }>;
 
 /**
  * Whether `error` is a failed call of the bot (TRV-41): the service could not be reached or
- * failed, or refused the token the app sent. Another answer is no failure: `rate_limited` is a
- * refusal for quota (TRV-06), `blocked` and `chat_not_found` are the state of the chat, which
- * breaks the link (TEL-37), and `too_long`, `delete_refused` and `webhook_conflict` answer about
- * the request.
+ * failed, left a request unanswered until the deadline (`timeout`), or refused the token the app
+ * sent. Another answer is no failure: `aborted` is an interrupted call, never sent or stopped by
+ * its caller (CL-TRV-31), `rate_limited` is a refusal for quota (TRV-06), `blocked` and
+ * `chat_not_found` are the state of the chat, which breaks the link (TEL-37), and `too_long`,
+ * `delete_refused` and `webhook_conflict` answer about the request.
  */
 function isFailedCall(error: TelegramError): boolean {
   return (
@@ -128,7 +129,8 @@ async function guardedCall<T>(
  * (TRV-03, TRV-04): its answer, or why it gave none. A call that failed (`unreachable`,
  * `timeout`, `unauthorized` or `bot_deactivated`) is journaled once as `service_call_failed`, in a
  * transaction of its own after the quota guard recorded the call, and its failure is returned
- * unchanged (TRV-41, TRV-44); a deferred call was not made and writes none. Every caller that
+ * unchanged (TRV-41, TRV-44); a deferred call was not made and writes none, and neither does an
+ * interrupted one (`aborted`), which is no failure (CL-TRV-31). Every caller that
  * keeps work to try again uses it, so that a new caller cannot forget the entry; a call that
  * answers the owner at once uses `callBotForOwner` (TRV-42, CL-TRV-31).
  */

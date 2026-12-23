@@ -66,6 +66,7 @@ const NO_CALL: CallMetadata = { httpRequests: 0, messages: 0 };
 const ONE_REQUEST: CallMetadata = { httpRequests: 1, messages: 0 };
 const ONE_MESSAGE: CallMetadata = { httpRequests: 1, messages: 1 };
 const TIMEOUT: TelegramError = { kind: 'timeout' };
+const ABORTED: TelegramError = { kind: 'aborted' };
 const UNREACHABLE: TelegramError = { kind: 'unreachable' };
 const CHAT_NOT_FOUND: TelegramError = { kind: 'chat_not_found' };
 const UNAUTHORIZED: TelegramError = { kind: 'unauthorized' };
@@ -204,9 +205,17 @@ function outcomeOf<T>(request: BotRequest<T>, status: number, text: string): Tel
     : failed(error);
 }
 
+/** Says whether `signal` has aborted, which it may have done while the request was in flight. */
+const isAborted = (signal: AbortSignal): boolean => signal.aborted;
+
 /**
- * Makes the one request of a call inside its context: none once its signal has aborted
- * or its deadline passed, `timeout` when either stops it, `unreachable` without answer.
+ * Makes the one request of a call inside its context: none, and `aborted`, once its signal
+ * has aborted or its deadline passed; `aborted` when its signal stops the request in flight,
+ * `timeout` when its deadline does, `unreachable` without answer (TRV-30, CL-TRV-31). The
+ * deadline is the end of the caller's time budget and the port has no limit per request, so
+ * it alone ends a request that the service leaves unanswered. The accepted limit: a request
+ * sent just before that end and stopped by it is a `timeout` too, a failed call that is
+ * journaled, though the service may have been well.
  */
 async function exchange<T>(
   bot: BotApiOptions,
@@ -217,7 +226,7 @@ async function exchange<T>(
   // makes `AbortSignal.timeout` throw.
   const leftMs = ctx.deadline - now();
   if (ctx.signal.aborted || leftMs <= 0) {
-    return failed(TIMEOUT, NO_CALL);
+    return failed(ABORTED, NO_CALL);
   }
   const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(leftMs)]);
   // Called on its own, as the global `fetch` expects, never as a method of the options.
@@ -233,7 +242,7 @@ async function exchange<T>(
     return outcomeOf(request, response.status, await response.text());
   } catch (error) {
     if (signal.aborted) {
-      return failed(TIMEOUT);
+      return failed(isAborted(ctx.signal) ? ABORTED : TIMEOUT);
     }
     logger.warn('The Telegram Bot API could not be reached.', {
       method: request.method,
@@ -326,7 +335,8 @@ const polling = (offset: number | null): BotRequest<readonly InboundUpdate[]> =>
  * (TEL-31, TRV-67); `checkHealth` with one `getMe`. Telegram's answers map to the port's
  * failures (TEL-35, TEL-37): 429 with its `retry_after`, 401 and 404 a refused token, 403
  * a blocked bot or a chat it may not write to; a 5xx, no answer, or an answer it does not
- * read, which it logs redacted, is `unreachable`.
+ * read, which it logs redacted, is `unreachable`. A call never sent, or stopped by its
+ * signal, is `aborted`, and a request that the deadline stops is `timeout` (CL-TRV-31).
  */
 export function createBotApiTelegram(bot: BotApiOptions): Telegram {
   const { webhookSecret } = bot;

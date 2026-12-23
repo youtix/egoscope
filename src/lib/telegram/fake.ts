@@ -215,7 +215,7 @@ class Fake implements FakeTelegram {
   ): Promise<TelegramOutcome<T>> {
     await Promise.resolve();
     if (signal.aborted || now() >= deadline) {
-      return refused({ kind: 'timeout' }, NO_CALL);
+      return refused({ kind: 'aborted' }, NO_CALL);
     }
     const failure = this.#failures.get(operation)?.shift();
     return failure === undefined ? answer() : refused(failure);

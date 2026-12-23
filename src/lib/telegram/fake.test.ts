@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
@@ -281,16 +281,20 @@ describe('createFakeTelegram', () => {
     });
   });
 
-  it('answers timeout without a request after the deadline of its call', async () => {
-    const outcome = await createFakeTelegram().getMe({
-      deadline: now(),
-      signal: new AbortController().signal,
-    });
-
-    expect(outcome).toStrictEqual({
+  it('[CL-TRV-31] answers aborted without a request at the deadline of its call, and once its signal has aborted', async () => {
+    const at = now();
+    onTestFinished(installFakeClock(fixedClock(at)));
+    const fake = createFakeTelegram();
+    const caller = new AbortController();
+    const atDeadline = await fake.getMe({ deadline: at, signal: caller.signal });
+    caller.abort();
+    const stopped = await fake.getMe({ deadline: toEpochMs(at + 1), signal: caller.signal });
+    const interrupted = {
       ok: false,
-      error: { kind: 'timeout' },
+      error: { kind: 'aborted' },
       call: { httpRequests: 0, messages: 0 },
-    });
+    };
+
+    expect([atDeadline, stopped]).toStrictEqual([interrupted, interrupted]);
   });
 });

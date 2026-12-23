@@ -5,7 +5,11 @@
  * Why a call failed:
  * - temporary, which the caller retries (TEL-35): `rate_limited`, Telegram asking to slow
  *   down, with the delay its `retry_after` gives; `unreachable`, no answer or a server
- *   error; `timeout`, a call past its deadline or stopped by its signal;
+ *   error; `timeout`, a request in flight that the deadline stopped, the service not having
+ *   answered;
+ * - `aborted`: an interrupted call (CL-TRV-31), never sent because its signal had aborted
+ *   or its deadline had passed (`httpRequests` 0), or stopped in flight by its signal
+ *   (`httpRequests` 1, a request that may have reached Telegram);
  * - permanent, which break the link (TEL-37): `blocked`, the person blocked the bot;
  *   `chat_not_found`, a chat that is gone or never wrote to the bot; `bot_deactivated`;
  *   `unauthorized`, a token that Telegram refuses;
@@ -18,6 +22,7 @@ export type TelegramError =
   | Readonly<{ kind: 'rate_limited'; retryAfterMs: number }>
   | Readonly<{ kind: 'unreachable' }>
   | Readonly<{ kind: 'timeout' }>
+  | Readonly<{ kind: 'aborted' }>
   | Readonly<{ kind: 'blocked' }>
   | Readonly<{ kind: 'chat_not_found' }>
   | Readonly<{ kind: 'bot_deactivated' }>
