@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { get } from '@/lib/backtests';
@@ -53,6 +53,11 @@ const NARROW_DECLARED = { start: '2021-02-01', end: '2021-03-31' };
 const AFTER_DECLARED_END = '2021-05-03';
 // A day after the end of the requested period.
 const AFTER_REQUESTED_END = '2021-07-05';
+// The periods of a request whose types have periods of their own, both after his first NBA
+// game: the dispute type's starts and ends first, and together they cover the overall one.
+const STORM_PERIOD = { start: '2021-02-01', end: '2021-06-30' };
+const DISPUTE_PERIOD = { start: '2021-01-10', end: '2021-04-30' };
+const OVERALL_PERIOD = { start: DISPUTE_PERIOD.start, end: STORM_PERIOD.end };
 // The days of the result's events, a week apart.
 const DAYS = ['2020-11-02', '2020-11-09', '2020-11-16', '2020-11-23', '2020-11-30', '2020-12-07'];
 // The default of `imports.maxPastedTextMegabytes`.
@@ -299,6 +304,22 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     ]);
   });
 
+  it('[IMP-10] warns of a declared type that a reduction took out of the request and that was withdrawn since', async () => {
+    await db
+      .update(backtestRequestTypes)
+      .set({ isRequested: false })
+      .where(eq(backtestRequestTypes.eventTypeId, DISPUTE));
+    await withdrawDispute();
+
+    const { coverage } = await scoped(resultText(reference, []));
+
+    expect(coverage).toStrictEqual({
+      retainedPeriods: [{ eventTypeId: MEDIA_STORM, startOn: PERIOD_START, endOn: PERIOD_END }],
+      coverageGaps: [],
+      resultWarnings: [{ kind: 'declared_type_not_requested', detail: [DISPUTE] }],
+    });
+  });
+
   it("[CL-IMP-09] [IMP-12] [IMP-10] starts a period asked from his first NBA game on that game's date", async () => {
     await storeFirstNbaGame();
     await db
@@ -350,7 +371,9 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       { on: AFTER_REQUESTED_END },
     ];
 
-    const { checks } = await scoped(resultText(reference, facts, { period: NARROW_DECLARED }));
+    const { checks, coverage } = await scoped(
+      resultText(reference, facts, { period: NARROW_DECLARED }),
+    );
 
     expect(checks).toMatchObject([
       {
@@ -366,6 +389,54 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       },
       { position: 4, outcome: 'ignored', reason: 'outside_requested_period' },
     ]);
+    const narrow = { startOn: NARROW_DECLARED.start, endOn: NARROW_DECLARED.end };
+    expect(coverage.retainedPeriods).toStrictEqual([
+      { eventTypeId: MEDIA_STORM, ...narrow },
+      { eventTypeId: DISPUTE, ...narrow },
+    ]);
+  });
+
+  it('[IMP-12] [IMP-10] [CL-IMP-09] judges each event and retains each type over the period of its own type, after his first NBA game and inside the period of another type', async () => {
+    await storeFirstNbaGame();
+    for (const [typeId, { start, end }] of [
+      [MEDIA_STORM, STORM_PERIOD],
+      [DISPUTE, DISPUTE_PERIOD],
+    ] as const) {
+      await db
+        .update(backtestRequestTypes)
+        .set({ periodStartOn: start, periodEndOn: end })
+        .where(
+          and(
+            eq(backtestRequestTypes.backtestRequestId, requestId),
+            eq(backtestRequestTypes.eventTypeId, typeId),
+          ),
+        );
+    }
+    const facts = [
+      { on: '2021-01-20' },
+      { on: '2021-01-21', typeId: DISPUTE },
+      { on: '2021-01-05', typeId: DISPUTE },
+      { on: '2021-05-05' },
+      { on: '2021-05-06', typeId: DISPUTE },
+      { on: AFTER_REQUESTED_END },
+    ];
+
+    const { checks, coverage } = await scoped(
+      resultText(reference, facts, { period: OVERALL_PERIOD }),
+    );
+
+    const outside = 'outside_requested_period';
+    expect(checks.map((check) => ('reason' in check ? check.reason : check.outcome))).toStrictEqual(
+      [outside, 'added', outside, 'added', outside, outside],
+    );
+    expect(coverage).toStrictEqual({
+      retainedPeriods: [
+        { eventTypeId: MEDIA_STORM, startOn: STORM_PERIOD.start, endOn: STORM_PERIOD.end },
+        { eventTypeId: DISPUTE, startOn: DISPUTE_PERIOD.start, endOn: DISPUTE_PERIOD.end },
+      ],
+      coverageGaps: [],
+      resultWarnings: [],
+    });
   });
 
   it('[IMP-11] warns of an event of a requested type that the result does not declare covered', async () => {

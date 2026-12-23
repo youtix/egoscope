@@ -271,6 +271,31 @@ describe(
       });
     });
 
+    it("[IMP-07] [CL-IMP-32] refuses a result that carries the request's own reference when its player is another, by his identifier or his name, or nobody", async () => {
+      const ofRequest = async (
+        player: Parameters<typeof tieResult>[2]['player'],
+      ): ReturnType<typeof tieResult> =>
+        tieResult(db, requestOfB, { reference: requestOfB.reference, player });
+      const ofPlayerA = {
+        ok: false,
+        error: { kind: 'other_request', resultPlayer: nameOfA, requestPlayer: nameOfB },
+        offer: {
+          kind: 'open_player_requests',
+          playerId: A,
+          requests: await requestsOfPlayer(db, A),
+        },
+      };
+      expect(ofPlayerA.offer.requests.map(({ id }) => id)).toStrictEqual([requestOfA.id]);
+
+      expect(await ofRequest({ id: A, name: nameOfA })).toStrictEqual(ofPlayerA);
+      expect(await ofRequest({ id: undefined, name: nameOfA })).toStrictEqual(ofPlayerA);
+      expect(await ofRequest({ id: FORMER_ID, name: 'Nobody Known' })).toStrictEqual({
+        ok: false,
+        error: { kind: 'player_not_found' },
+        offer: null,
+      });
+    });
+
     it('[CL-IMP-32] [IMP-07] refuses a result whose player is nobody, or whose name two players bear', async () => {
       const [namesake] = await db
         .select({ name: followedPlayers.displayName })

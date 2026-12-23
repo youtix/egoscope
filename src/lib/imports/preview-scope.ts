@@ -27,10 +27,24 @@ export type ScopeInput = Readonly<{
 /** The checks of the events of a result and the coverage it retains. */
 export type Scoped = Readonly<{ coverage: RetainedCoverage; checks: readonly EventCheck[] }>;
 
-/** Whether the taxonomy withdrew a type outside any merge or split since the request (TAX-31, CA-TAX-16). */
-function isWithdrawn(typeId: string, taxonomy: readonly TaxonomyType[]): boolean {
-  const fact = taxonomy.find(({ id }) => id === typeId);
-  return fact?.standing === 'research' && fact.status !== 'validated';
+/**
+ * The types that the request still asks for and that the taxonomy withdrew outside any
+ * merge or split since (TAX-31, CA-TAX-16).
+ */
+function withdrawnSince(
+  request: RequestDetail,
+  taxonomy: readonly TaxonomyType[],
+): ReadonlySet<string> {
+  const notValidated = new Set(
+    taxonomy
+      .filter((fact) => fact.standing === 'research' && fact.status !== 'validated')
+      .map(({ id }) => id),
+  );
+  return new Set(
+    request.types
+      .filter(({ eventTypeId, isRequested }) => isRequested && notValidated.has(eventTypeId))
+      .map(({ eventTypeId }) => eventTypeId),
+  );
 }
 
 /** What the scope of a result depends on: the whole taxonomy and his first NBA game, if known. */
@@ -41,16 +55,18 @@ type ScopeFacts = Readonly<{
 
 /**
  * The coverage that the result retains (IMP-10, CL-IMP-35, CA-TAX-16): of the request's
- * planned types, a type withdrawn since the request left out, as from the declared types,
- * so that a replacement leaves its saved events as they are.
+ * planned types, a requested type withdrawn since left out, as from the declared types, so
+ * that a replacement leaves its saved events as they are. Any other declared type outside
+ * the request, whatever its status, is ignored with the warning of IMP-10.
  */
 function retainedCoverageOf(
   request: RequestDetail,
   result: ResearchResult,
   { taxonomy, firstNbaGameOn }: ScopeFacts,
 ): RetainedCoverage {
+  const withdrawn = withdrawnSince(request, taxonomy);
   const planned = request.types
-    .filter(({ eventTypeId }) => !isWithdrawn(eventTypeId, taxonomy))
+    .filter(({ eventTypeId }) => !withdrawn.has(eventTypeId))
     .map((type): PlannedType => ({
       eventTypeId: type.eventTypeId,
       periodStartOn: type.periodStartOn === null ? undefined : toIsoDate(type.periodStartOn),
@@ -58,7 +74,7 @@ function retainedCoverageOf(
       isRequested: type.isRequested,
     }));
   const declared = {
-    coveredTypes: result.coveredTypes.filter((typeId) => !isWithdrawn(typeId, taxonomy)),
+    coveredTypes: result.coveredTypes.filter((typeId) => !withdrawn.has(typeId)),
     startOn: toIsoDate(result.coveredPeriod.startOn),
     endOn: toIsoDate(result.coveredPeriod.endOn),
   };
