@@ -60,7 +60,7 @@ function recordStatements(session: Transaction, statements: Statement[]): void {
 type PlayerLine = Readonly<{
   id: number;
   gameId: number;
-  overtimeCount: number;
+  overtimeCount: number | null;
   sourceGameRef: string;
   at: Date;
 }>;
