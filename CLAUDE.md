@@ -195,7 +195,9 @@ gives no difference.
   has its own hermetic server, with `EGOSCOPE_LOT` set, on a port that the system picks
   (`playwright.config.ts`). `bun run e2e:ui` opens Playwright's UI, without the lock. Install
   the browser once with `bun x playwright install chromium`. The report and the traces of the
-  failed tests land in `reports/e2e/`.
+  failed tests land in `reports/e2e/`. In CI, three runners share the journeys by the groups of
+  `scripts/e2e-groups.ts`, each a set of whole projects with the servers they need; a new project
+  or server joins a group there. The group that holds the account journeys is never sharded.
 - One journey per screen task, in `e2e/<screen>.spec.ts` (`e2e/lot2/` for Lot 2), its titles
   citing the requirement IDs it verifies, as in unit tests.
 - Take `test` and `expect` from `e2e/fixtures/test.ts`, which bring the accessibility watch of

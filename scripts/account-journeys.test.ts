@@ -248,6 +248,7 @@ describe('the folder of the account journeys', () => {
     vi.stubEnv('EGOSCOPE_E2E_ACCOUNT_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_FIRST_START_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_LOT2_PORT', '');
+    vi.stubEnv('EGOSCOPE_E2E_GROUP', '');
     vi.resetModules();
     const { default: config } = await import('../playwright.config');
     const account = config.projects?.find(({ name }) => name === 'account');
