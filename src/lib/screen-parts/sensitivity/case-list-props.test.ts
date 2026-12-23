@@ -243,6 +243,9 @@ describe('caseListProps', () => {
     expect(excluded?.events).toStrictEqual([
       { key: '42', when: 'Wed 25 Nov 2026', description: 'His birthday' },
     ]);
+    expect(excluded?.facts.find(({ key }) => key === 'criteria')?.label).toStrictEqual({
+      text: 'Criteria met',
+    });
     expect(excluded?.facts.map(({ key, values, marks }) => ({ key, values, marks }))).toStrictEqual(
       [
         { key: 'origin', values: ['Tracked'], marks: [] },
@@ -276,6 +279,17 @@ describe('caseListProps', () => {
       ],
     );
     expect(awaiting?.gap).toBeNull();
+    expect(awaiting?.facts.find(({ key }) => key === 'reason')?.label).toStrictEqual({
+      text: 'Reason',
+    });
+  });
+
+  it('[SEN-40] writes the decimal minutes of a source in seconds to one decimal, as the case sheet does', () => {
+    const [valid] =
+      groupOf(propsOf({ ...NONE, measured: [{ ...VALID, minutes: 31.44 }] }), 'measured')?.cases ??
+      [];
+
+    expect(valid?.facts.find(({ key }) => key === 'minutes')?.values).toStrictEqual(['31.4']);
   });
 
   it('[IHM-24] [IHM-48] [CA-IHM-11] gives the four groups in order, each with its heading, its count and the sentence of an empty group, the cases in the order of the read', () => {

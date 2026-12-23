@@ -84,6 +84,12 @@ describe('VerdictHistory', () => {
         'New cases',
       ],
     ]);
+    // The second change writes its terms plain: each fact under its label, the cause last.
+    expect(
+      within(screen.getAllByRole('listitem')[1] ?? document.body)
+        .getAllByRole('term')
+        .map((term) => term.textContent),
+    ).toStrictEqual(['Verdict', 'Profile confidence', 'Cause']);
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definitions of the verdict and the profile confidence from each label that is not plain, whichever change holds it', () => {

@@ -7,7 +7,9 @@ import { boxScores, cases, caseTriggeredCriteria, createTestDatabase, games } fr
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedTrackedCase,
   insertHistoricalEvent,
+  insertPlayer,
   insertValidCase,
   MEDIA_STORM,
   playerWithEveryStatus,
@@ -171,6 +173,23 @@ describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getAllByText('The source rounds minutes to the nearest minute.')).toHaveLength(1);
   });
 
+  it('[IHM-24] lists the cases of the player of the address alone, not those of another player of the same type', async () => {
+    const { db, playerId, world } = await everyStatusDatabase();
+    const other = await insertPlayer(db, { source: 'p05' });
+    await insertDetectedTrackedCase(db, { playerId: other.id });
+
+    render(await blockOf(playerId, MEDIA_STORM));
+
+    expect(
+      ['Valid cases', 'Excluded cases', 'Cases not measurable', 'Cases awaiting their game'].map(
+        (name) => caseLinks(groupNamed(name)).length,
+      ),
+    ).toStrictEqual([7, 2, 1, 1]);
+    expect(caseLinks(groupNamed('Cases awaiting their game'))).toStrictEqual([
+      `/cases/${String(world.awaiting.id)}`,
+    ]);
+  });
+
   it('[CA-IHM-11] [IHM-24] [IHM-48] lists the two excluded cases of a profile under "Excluded cases", each with its criteria, and the summary beside it counts them', async () => {
     const { db, playerId, world, manuallyExcluded } = await everyStatusDatabase();
     const summary = await summaryExcluded(db, playerId);
@@ -250,6 +269,13 @@ describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(screen.getByText('0 "Tracked" cases of 11')).toBeVisible();
     expect(screen.getByRole('heading', { level: 3, name: 'No case of this origin' })).toBeVisible();
+    // Both ways back, the filter's and the empty state's, stay on this profile.
+    const ownAddress = `/players/${playerId}/profiles/${MEDIA_STORM}`;
+    expect(
+      screen
+        .getAllByRole('link', { name: 'Clear the filters' })
+        .map((link) => link.getAttribute('href')),
+    ).toStrictEqual([ownAddress, ownAddress]);
     const groups = [
       'Valid cases',
       'Excluded cases',

@@ -82,6 +82,9 @@ describe('ProfileDetailPage', () => {
       searchParams: SEARCH_PARAMS,
     });
     expect(cases?.searchParams).toBe(SEARCH_PARAMS);
+    expect(vi.mocked(ProfileSummary).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(ProfileCases).mock.invocationCallOrder[0] ?? 0,
+    );
   });
 
   it('stops at the redirect of the guard, before it reads anything', async () => {
