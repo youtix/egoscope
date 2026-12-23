@@ -15,6 +15,7 @@ import { evaluatePlayer, evaluateTrend } from '@/lib/stats-engine';
 import { writePlayerCases } from './case-store';
 import { buildPlayerInput } from './inputs';
 import { nextPlayer, nextTrendType } from './job-scopes';
+import { playerResultsOf } from './player-results';
 import { writePlayerProfiles, writeTrends } from './profile-store';
 import { trackedCaseTimings } from './tracked-case-timing';
 import { buildTrendInput } from './trend-inputs';
@@ -25,13 +26,7 @@ import type { TimingFilter } from './tracked-case-timing';
 import type { RecalculationJobRow, RegroupingReactions } from './types';
 import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
-import type {
-  EngineParams,
-  PlayerEvaluation,
-  PlayerEvaluationInput,
-  PlayerEventId,
-  Precedence,
-} from '@/lib/stats-engine';
+import type { EngineParams, PlayerEvaluation, PlayerEvaluationInput } from '@/lib/stats-engine';
 
 /** Why no player can be evaluated: the statistics source, whose first season the inputs read, is not configured. */
 export type SourceNotConfigured = Readonly<{ kind: 'not_configured' }>;
@@ -47,9 +42,6 @@ export type Unit = Readonly<{
 
 /** A player's input and what the engine made of it. */
 type Evaluated = Readonly<{ input: PlayerEvaluationInput; evaluation: PlayerEvaluation }>;
-
-// The engine derives no precedence of its own yet: the events keep the one stored.
-const NO_PRECEDENCES: ReadonlyMap<PlayerEventId, Precedence> = new Map();
 
 /**
  * How the unit keeps the value versions (CL-SEN-18): the full job of cause `recalculation`,
@@ -101,8 +93,8 @@ async function profileUnit(unit: Unit, playerId: string, player: Evaluated): Pro
 }
 
 /**
- * Evaluates one player and writes his cases with the `reactions`, then his profiles
- * (SEN-34, SEN-36, CL-SEN-16). Gives the number of profiles written or erased; a player no
+ * Evaluates one player and writes his cases and his historical events' precedences with
+ * the `reactions`, then his profiles (SEN-34, SEN-36, IMP-18, CL-SEN-16, CL-IMP-17). Gives the number of profiles written or erased; a player no
  * longer followed gives none.
  */
 async function playerUnit<E>(
@@ -114,8 +106,7 @@ async function playerUnit<E>(
   if (!player.ok || player.value === null) {
     return player.ok ? ok(0) : player;
   }
-  const { cases } = player.value.evaluation;
-  const results = { playerId, cases, precedences: NO_PRECEDENCES, cause: unit.job.cause };
+  const results = playerResultsOf(playerId, player.value.evaluation, unit.job.cause);
   const written = await writePlayerCases(unit.tx, results, reactions);
   return written.ok ? ok(await profileUnit(unit, playerId, player.value)) : written;
 }

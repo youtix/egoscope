@@ -250,6 +250,17 @@ function beforeWalk(
 }
 
 /**
+ * Whether a rule before the walk decides the case of `input` (CL-SEN-05 steps 2 to 5): a
+ * season not covered, the dating mark, a mapping not established or a season not read
+ * yet, whatever the attachment found. Never for a calendar-derived event, which goes to
+ * its derived game (step 1).
+ */
+export function isDecidedBeforeWalk(input: CaseStateInput): boolean {
+  const { event } = input;
+  return event.origin !== 'calendar' && beforeWalk(event, input) !== null;
+}
+
+/**
  * The state at a game he played (CL-SEN-05 steps 8 to 10): an incomplete or suspect box
  * score awaits while the game is in its correction window, then makes the case not
  * measurable; a baseline being built awaits, an insufficient one makes it not measurable;

@@ -6,6 +6,7 @@
 // and its outcome, as the evaluation gives it and as its profile counts it.
 
 import { caseState } from '../cases/case-state';
+import { eventPrecedence, precedenceEntries } from '../cases/event-precedence';
 import { groupCases } from '../cases/grouping';
 import { applyManualDecisions } from '../cases/manual-decisions';
 import { attachToMeasuredGame } from '../measured-game/attachment';
@@ -27,6 +28,7 @@ import type {
   AttachmentEvent,
   ReferenceInstantOrigin,
 } from '../measured-game/attachment';
+import type { Precedence } from '../measured-game/precedence';
 import type { SeasonSchedule } from '../schedule/phase-state';
 import type {
   EngineParams,
@@ -162,13 +164,15 @@ export type OriginCase = ProfileCase & Readonly<{ origin: CaseOrigin }>;
  * A case as the evaluation gives it and as its profile counts it, and, once its gap is
  * computed, with the status that its automatic criteria alone give it, which a manual
  * decision may have changed (SEN-17, SEN-27): the status of a case that no decision rules;
- * and how it counts (SEN-48, CL-SEN-05, CL-VUE-03, CL-DET-15).
+ * how it counts (SEN-48, CL-SEN-05, CL-VUE-03, CL-DET-15); and the precedence of each of
+ * its historical events, in the order of its events (IMP-18, CL-IMP-17).
  */
 export type CaseEvaluation = Readonly<{
   evaluated: EvaluatedCase;
   profileCase: OriginCase;
   withoutDecision: ManuallyDecidedCase | null;
   counting: CaseCounting;
+  precedences: readonly (readonly [PlayerEventId, Precedence])[];
 }>;
 
 /** What the rules of one evaluation read, with the context of every attachment. */
@@ -179,9 +183,17 @@ type Context = Readonly<{
   gameContext: AttachmentContext;
 }>;
 
-/** An event once attached and given its state, as the grouping reads it (CL-SEN-06). */
+/**
+ * An event once attached and given its state, as the grouping reads it (CL-SEN-06), with
+ * the precedence its case is decided with (eventPrecedence).
+ */
 type StatedEvent = CaseEvent &
-  Readonly<{ event: EvaluationEvent; type: EvaluationType; state: CaseState }>;
+  Readonly<{
+    event: EvaluationEvent;
+    type: EvaluationType;
+    state: CaseState;
+    precedence: Precedence | null;
+  }>;
 
 /** What a profile's case holds besides its outcome. */
 type ProfileCaseBase = Pick<OriginCase, 'caseId' | 'events' | 'isCoOccurring' | 'origin'>;
@@ -190,18 +202,19 @@ type ProfileCaseBase = Pick<OriginCase, 'caseId' | 'events' | 'isCoOccurring' | 
 type Outcome = Omit<CaseEvaluation, 'evaluated' | 'counting'> &
   Readonly<{ decided: DecidedValues }>;
 
-/** An event attached on its own and given its state (CL-SEN-05, CL-SEN-06). */
+/** An event attached on its own and given its state and precedence (CL-SEN-05, CL-SEN-06). */
 function statedEvent(event: EvaluationEvent, type: EvaluationType, context: Context): StatedEvent {
   const { input, params } = context;
   const attachment = attachToMeasuredGame(event.attachmentEvent, context.gameContext, params);
-  const state = caseState({
+  const stateInput = {
     event: event.stateEvent,
     seasons: input.seasons,
     isDatingToVerify: event.isDatingToVerify,
     isMappingEstablished: input.player.isMappingEstablished,
     attachment,
-    statisticsOf: (gameId) => statisticsOf(gameId, context),
-  });
+    statisticsOf: (gameId: GameId) => statisticsOf(gameId, context),
+  };
+  const state = caseState(stateInput);
   return {
     playerId: input.player.playerId,
     eventTypeId: event.eventTypeId,
@@ -212,6 +225,7 @@ function statedEvent(event: EvaluationEvent, type: EvaluationType, context: Cont
     event,
     type,
     state,
+    precedence: eventPrecedence(stateInput),
   };
 }
 
@@ -368,6 +382,7 @@ function caseEvaluation(
     profileCase,
     withoutDecision,
     counting: counted.counting,
+    precedences: precedenceEntries(group.events),
   };
 }
 
