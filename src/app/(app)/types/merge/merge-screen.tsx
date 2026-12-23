@@ -8,6 +8,9 @@ import { ChoiceForm } from './choice-form';
 import type { ChosenTypes, MergeScreenState } from './merge-choice';
 import type { ReactNode } from 'react';
 
+/** The first step, as the address gives it. */
+type ChooseState = Extract<MergeScreenState, { kind: 'choose' }>;
+
 /** The link of one chosen type to its sheet, by its name. */
 function TypeLink({ id, name }: Readonly<{ id: string; name: string }>): ReactNode {
   return <TextLink href={paths.typeSheet(id)} label={name} />;
@@ -44,6 +47,16 @@ function ChosenCard({ chosen }: Readonly<{ chosen: ChosenTypes }>): ReactNode {
   );
 }
 
+/**
+ * What tells the first step of one address from that of another (TAX-27): the types it ticks,
+ * the surviving type and the reason. The router keeps one instance of the page whatever its
+ * search parameters, and the form reads these three only when it mounts: a new key gives it
+ * those of the new address, and the same key keeps what the owner ticked.
+ */
+function choiceKey({ ticked, survivor, message }: ChooseState): string {
+  return JSON.stringify([ticked, survivor ?? null, message ?? null]);
+}
+
 /** The merge screen's content for `screen`: the first step, the chosen types, or why no merge can be chosen (IHM-56). */
 function Content({ screen }: Readonly<{ screen: MergeScreenState }>): ReactNode {
   switch (screen.kind) {
@@ -59,6 +72,7 @@ function Content({ screen }: Readonly<{ screen: MergeScreenState }>): ReactNode 
     case 'choose': {
       return (
         <ChoiceForm
+          key={choiceKey(screen)}
           action={chooseTypes}
           candidates={screen.candidates}
           ticked={screen.ticked}

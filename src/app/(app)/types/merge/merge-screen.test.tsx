@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +22,7 @@ const RIFT = { id: 'locker-room-rift', name: 'Locker room rift' };
 const STANDOFF = { id: 'contract-standoff', name: 'Contract standoff' };
 const CANDIDATES = [FEUD, RIFT, STANDOFF];
 const TOO_FEW = 'Choose two types or more to merge.';
+const TYPE_GONE = 'One of the chosen types no longer exists: choose the types again.';
 // The version, row version and occurrence count of each type, which the chosen state never shows.
 const VERSION = 7;
 const ROW_VERSION = 9;
@@ -75,6 +77,26 @@ const exactly = (text: string): RegExp => {
   return new RegExp(`^${escaped}$`, 'u');
 };
 
+// The first step of the address without a parameter.
+const CLEAN = {
+  kind: 'choose',
+  candidates: CANDIDATES,
+  ticked: [],
+  survivor: undefined,
+  message: undefined,
+} as const satisfies MergeScreenState;
+
+/** What the first step shows: the ticked boxes, the surviving type chosen and the reason. */
+const shown = () => ({
+  ticked: screen
+    .queryAllByRole('checkbox', { checked: true })
+    .map((box) => box.getAttribute('name')),
+  survivor: screen
+    .queryAllByRole('radio', { checked: true })
+    .map((radio) => radio.getAttribute('value')),
+  reasons: screen.queryAllByRole('alert').map((alert) => alert.textContent),
+});
+
 /** The screen in `state`. */
 const renderScreen = (state: MergeScreenState) => render(<MergeScreen screen={state} />);
 
@@ -104,12 +126,71 @@ describe('MergeScreen', () => {
       message: TOO_FEW,
     });
 
-    expect(screen.getByRole('alert', { name: 'These types cannot be merged' })).toHaveTextContent(
+    expect(screen.getByRole('alert', { name: 'These types were not chosen' })).toHaveTextContent(
       TOO_FEW,
     );
     expect(screen.getByRole('checkbox', { name: 'Public feud' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Public feud' })).toBeChecked();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  // The router keeps one instance of the page for /types/merge, whatever its parameters.
+  it('[TAX-27] shows nothing of a refused address once the address names no choice', () => {
+    const { rerender } = renderScreen({
+      ...CLEAN,
+      ticked: [FEUD.id],
+      survivor: FEUD.id,
+      message: TOO_FEW,
+    });
+
+    rerender(<MergeScreen screen={CLEAN} />);
+
+    expect(shown()).toStrictEqual({ ticked: [], survivor: [], reasons: [] });
+  });
+
+  it('[TAX-27] shows the reason of a refused address reached from the first step, and what it still offers ticked', () => {
+    const { rerender } = renderScreen(CLEAN);
+
+    rerender(
+      <MergeScreen screen={{ ...CLEAN, ticked: [FEUD.id], survivor: FEUD.id, message: TOO_FEW }} />,
+    );
+
+    expect(shown()).toStrictEqual({
+      ticked: ['merge-type-public-feud'],
+      survivor: [FEUD.id],
+      reasons: [expect.stringContaining(TOO_FEW)],
+    });
+  });
+
+  it('[TAX-27] follows an address that differs by its ticked types, its surviving type or its reason alone', () => {
+    const first = { ...CLEAN, ticked: [FEUD.id], survivor: FEUD.id, message: TOO_FEW };
+    const { rerender } = renderScreen(first);
+
+    const otherTypes = { ...first, ticked: [RIFT.id] };
+    rerender(<MergeScreen screen={otherTypes} />);
+    expect(shown().ticked).toStrictEqual(['merge-type-locker-room-rift']);
+
+    const otherSurvivor = { ...otherTypes, survivor: RIFT.id };
+    rerender(<MergeScreen screen={otherSurvivor} />);
+    expect(shown().survivor).toStrictEqual([RIFT.id]);
+
+    rerender(<MergeScreen screen={{ ...otherSurvivor, message: TYPE_GONE }} />);
+    expect(shown().reasons).toStrictEqual([expect.stringContaining(TYPE_GONE)]);
+  });
+
+  it('[TAX-27] keeps what the owner ticked when the same address is read again', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderScreen(CLEAN);
+    await user.click(screen.getByRole('checkbox', { name: 'Public feud' }));
+    await user.click(screen.getByRole('radio', { name: 'Contract standoff' }));
+
+    rerender(<MergeScreen screen={{ ...CLEAN, candidates: [...CANDIDATES], ticked: [] }} />);
+
+    expect(shown()).toStrictEqual({
+      ticked: ['merge-type-public-feud'],
+      survivor: [STANDOFF.id],
+      reasons: [],
+    });
   });
 
   it('[IHM-56] [TAX-27] says why no merge can be chosen with fewer than two types, and leads to the Types screen', async () => {

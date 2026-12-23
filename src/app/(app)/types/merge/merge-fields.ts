@@ -1,11 +1,17 @@
-// The fields of the merge screen's forms and what their Server Actions answer, which the
-// forms (client components) and the actions (server code) share.
+// The fields of the merge screen's forms, the search parameters of its address and what its
+// Server Actions answer, which the forms (client components), the page and the actions share.
 
 /** The field of the surviving type, whose value is the type's identifier. */
 export const SURVIVOR_FIELD = 'survivor';
 
 // What starts the name of the box of a type to merge, which its identifier, a slug, ends.
 const TYPE_FIELD_PREFIX = 'merge-type-';
+
+/** The search parameter of a chosen type in the address of a choice, once per type. */
+export const TYPE_PARAMETER = 'type';
+
+/** The search parameter of the surviving type in the address of a choice, given once. */
+export const SURVIVOR_PARAMETER = 'survivor';
 
 /** A choice of types to merge, as a form or an address gives it: the identifiers, and the surviving type's. */
 export type MergeChoice = Readonly<{

@@ -2,6 +2,8 @@ import { err, ok } from '@/lib/result';
 import { getType, listByStatus } from '@/lib/taxonomy';
 import { sentence } from '@/lib/wording';
 
+import { SURVIVOR_PARAMETER, TYPE_PARAMETER } from './merge-fields';
+
 import type { MergeChoice } from './merge-fields';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
@@ -10,10 +12,6 @@ import type { Route } from 'next';
 
 // The fewest types that a merge takes: a surviving type and one absorbed type (TAX-27).
 const MINIMUM_MERGED_TYPES = 2;
-
-// The search parameters of a choice that holds: `type` once per chosen type, `survivor` once.
-const TYPE_PARAMETER = 'type';
-const SURVIVOR_PARAMETER = 'survivor';
 
 /**
  * A choice that holds (TAX-27): the surviving type and the absorbed types, in the order

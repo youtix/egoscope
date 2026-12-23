@@ -19,7 +19,7 @@ export const taxonomyTypesMergeSentences = {
   mergeNoCandidatesTitle: 'No types to merge',
   mergeNoCandidatesReason:
     'A merge needs two validated types or more that are not derived from the calendar. Validate a type on the Types screen to merge it.',
-  mergeChoiceRefused: 'These types cannot be merged',
+  mergeChoiceRefused: 'These types were not chosen',
   mergeTooFewTypes: 'Choose two types or more to merge.',
   mergeNoSurvivor: 'Choose the surviving type among the types to merge.',
   mergeSurvivorNotChosen:

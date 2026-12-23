@@ -20,7 +20,7 @@ const CANDIDATES = [
 ];
 const NAMES = CANDIDATES.map((type) => type.name);
 const CHOOSE = 'Choose these types';
-const SUMMARY_TITLE = 'These types cannot be merged';
+const SUMMARY_TITLE = 'These types were not chosen';
 const TOO_FEW = 'Choose two types or more to merge.';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 
