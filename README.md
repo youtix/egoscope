@@ -100,10 +100,11 @@ differ from `origin/main` (committed, staged, unstaged or untracked; deletions a
 runs `bun run trace` when a specification, a ruling, a test, the waiver register, the criteria
 index or the check's own code and settings differ (its scripts, and `prettier.config.ts`, which
 formats the criteria index), type-checks the whole project incrementally, then runs the tests
-related to the changed files, or all of them when tooling changed or a source file was deleted or
-renamed. It refuses a change to a frozen French specification, unless the checksum list
-`docs/frozen-specs.sha256` changes in the same diff: that is the coordinator's path, when the owner
-changes a specification. It stops at the first failing step. CI runs the full gate on every push.
+related to the changed files and, when a glossary addition changed, those of `src/lib/wording/`, or
+all of them when tooling changed or a source file was deleted or renamed. It refuses a change to a
+frozen French specification, unless the checksum list `docs/frozen-specs.sha256` changes in the same
+diff: that is the coordinator's path, when the owner changes a specification. It stops at the first
+failing step. CI runs the full gate on every push.
 
 `gate` runs the mutation tests from scratch, and only when a file of their scope, which
 [`CLAUDE.md`](CLAUDE.md) lists under "Mutation testing", differs from `origin/main`: the fixtures of

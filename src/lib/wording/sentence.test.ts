@@ -95,10 +95,18 @@ function filled(template: string): string {
   return fill(template, [Object.fromEntries(names.map((name) => [name, WRITTEN_VALUE]))]);
 }
 
-const GLOSSARY_TEXT = readFileSync(
-  path.join(import.meta.dirname, '../../../docs/engineering/glossary.md'),
-  'utf8',
-);
+const REFERENCE_FOLDER = path.join(import.meta.dirname, '../../../docs/engineering');
+const GLOSSARY_TEXT = readFileSync(path.join(REFERENCE_FOLDER, 'glossary.md'), 'utf8');
+
+/** The rows that one pull request adds to the glossary: the name of its file, and its text. */
+type Addition = Readonly<{ file: string; text: string }>;
+
+const ADDITIONS_FOLDER = path.join(REFERENCE_FOLDER, 'glossary-additions');
+// The rule of the folder, which is no addition.
+const ADDITIONS_RULE = 'README.md';
+const ADDITIONS: readonly Addition[] = readdirSync(ADDITIONS_FOLDER)
+  .filter((file) => file !== ADDITIONS_RULE)
+  .map((file) => ({ file, text: readFileSync(path.join(ADDITIONS_FOLDER, file), 'utf8') }));
 // A placeholder of a template, {date}, or a noun that a count governs, {k|case|cases}.
 const TEMPLATE_PLACEHOLDER = /\{[A-Za-z]+(?:\|(?<one>[^{}|]+)\|(?<many>[^{}|]+))?\}/gu;
 // What a placeholder matches in a row: any text, since a row writes the placeholder, an
@@ -118,12 +126,19 @@ const PART_SEPARATOR = ' / ';
 /** Whether a line of a glossary table is the separator row under its header. */
 const isSeparator = (line: string | undefined): boolean => line?.startsWith('| -') === true;
 
-/** The rows of the tables of a glossary text between two headings, as their cells, without their header and separator rows. */
-function tableRows(glossary: string, start: string, end: string): readonly (readonly string[])[] {
-  const lines = glossary.slice(glossary.indexOf(start), glossary.indexOf(end)).split('\n');
-  return lines
+/** The part of a glossary text between two headings. */
+const between = (glossary: string, start: string, end: string): string =>
+  glossary.slice(glossary.indexOf(start), glossary.indexOf(end));
+
+/** The part of a glossary text that holds sections 7.1 to 7.6, the fixed sentences and labels. */
+const sentenceSections = (glossary: string): string => between(glossary, '### 7.1', '### 7.7');
+
+/** The rows of the tables of a text, as their cells, without their header and separator rows. */
+function tableRows(text: string): readonly (readonly string[])[] {
+  return text
+    .split('\n')
     .filter(
-      (line, index) =>
+      (line, index, lines) =>
         line.startsWith('| ') && !isSeparator(line) && !isSeparator(lines[index + 1]),
     )
     .map((line) =>
@@ -138,15 +153,30 @@ function tableRows(glossary: string, start: string, end: string): readonly (read
  * The cells of the glossary that give wording: every cell of the tables of sections 7.1 to
  * 7.6, whose sub-tables put the English in other columns than the first ones, and the UI
  * label of the rows of section 3 and of the sets of section 4.1. The Meaning column of
- * section 3 is a note for engineers, never wording.
+ * section 3 is a note for engineers, never wording. Every cell of every table of the
+ * additions gives wording too, whatever its heading.
  */
-function wordingCells(glossary: string): readonly string[] {
+function wordingCells(glossary: string, additions: readonly Addition[]): readonly string[] {
   return [
-    ...tableRows(glossary, '### 7.1', '### 7.7').flat(),
-    ...tableRows(glossary, '## 3.', '## 4.').map((cells) => cells[3] ?? ''),
-    ...tableRows(glossary, '### 4.1', '### 4.2')
+    ...tableRows(sentenceSections(glossary)).flat(),
+    ...additions.flatMap(({ text }) => tableRows(text).flat()),
+    ...tableRows(between(glossary, '## 3.', '## 4.')).map((cells) => cells[3] ?? ''),
+    ...tableRows(between(glossary, '### 4.1', '### 4.2'))
       .filter((cells) => SET_CODE_VALUE.test(cells[1] ?? ''))
       .map((cells) => cells[2] ?? ''),
+  ];
+}
+
+/** What is wrong with the shape of an addition to a glossary text, each with the name of its file. */
+function additionProblems(glossary: string, { file, text }: Addition): readonly string[] {
+  const sections = new Set(sentenceSections(glossary).split('\n'));
+  const lines = text.split('\n');
+  // A level-2 heading of an addition is a level-3 heading of the glossary.
+  const strays = lines.filter((line) => line.startsWith('## ') && !sections.has(`#${line}`));
+  return [
+    ...(lines.some((line) => line.startsWith('# ')) ? [] : [`${file} has no level-1 title.`]),
+    ...(tableRows(text).length > 0 ? [] : [`${file} has no table row.`]),
+    ...strays.map((line) => `${file}: "${line}" is no heading of sections 7.1 to 7.6.`),
   ];
 }
 
@@ -194,8 +224,8 @@ function isOnlyPlaceholders(template: string): boolean {
 type Reading = 'whole' | 'inside' | 'none';
 
 /**
- * The reading of the fixed sentences against a glossary text. A sentence is found whole
- * when it is a text of a wording cell, as a pattern (`cellTexts`, `templatePattern`); when
+ * The reading of the fixed sentences against a glossary text and its additions. A
+ * sentence is found whole when it is a text of a wording cell, as a pattern (`cellTexts`, `templatePattern`); when
  * it is not, or when it is nothing but placeholders and joining words, which a text of
  * many unrelated cells matches, it must occur inside a cell, between word boundaries.
  * Found whole, a sentence has the wording of its row: a changed word in either fails it.
@@ -203,8 +233,11 @@ type Reading = 'whole' | 'inside' | 'none';
  * for a sentence of placeholders, such as "{k} of {m}", that a cell holds its joining
  * word, which proves little: the test records which sentences only that reading finds.
  */
-function glossaryReader(glossary: string): (template: string) => Reading {
-  const cells = wordingCells(glossary);
+function glossaryReader(
+  glossary: string,
+  additions: readonly Addition[] = [],
+): (template: string) => Reading {
+  const cells = wordingCells(glossary, additions);
   const texts = cells.flatMap((cell) => cellTexts(cell));
   return (template) => {
     const pattern = templatePattern(template);
@@ -219,7 +252,7 @@ function glossaryReader(glossary: string): (template: string) => Reading {
 
 /** The keys of the fixed sentences that the glossary holds by `reading`. */
 function sentencesRead(reading: Reading): readonly string[] {
-  const read = glossaryReader(GLOSSARY_TEXT);
+  const read = glossaryReader(GLOSSARY_TEXT, ADDITIONS);
   return TEMPLATES.filter(([, template]) => read(template) === reading).map(([key]) => key);
 }
 
@@ -248,6 +281,15 @@ function madeUpGlossary(english: string, extraRows: readonly string[] = []): str
     `| — (essai) | ${english} | IMP-02 |`,
     '### 7.7 One-sentence definitions',
   ].join('\n');
+}
+
+/** An addition of one table under one heading, each its own by default as the rule of the folder asks. */
+function madeUpAddition(
+  { title = '# Player list', heading = '7.1 Notices and disclaimers' } = {},
+  rows: readonly string[] = ['| — (essai) | Added sentence | JOU-04 |'],
+): Addition {
+  const table = ['| French | English | IDs |', '| ------ | ------- | --- |', ...rows];
+  return { file: 'player-list.md', text: [title, `## ${heading}`, ...table].join('\n') };
 }
 
 describe('fixed sentences', () => {
@@ -495,6 +537,51 @@ describe('fixed sentences', () => {
           'active',
         ].map((template) => read(template)),
       ).toStrictEqual(['none', 'none', 'none', 'none', 'none', 'none']);
+    });
+  });
+
+  describe('against the additions to the glossary', () => {
+    it('[VUE-08] finds whole a sentence that only an addition holds, and none that neither holds', () => {
+      const read = glossaryReader(madeUpGlossary('possible'), [madeUpAddition()]);
+
+      expect(
+        ['Added sentence', 'possible', 'Missing sentence'].map((template) => read(template)),
+      ).toStrictEqual(['whole', 'whole', 'none']);
+      expect(glossaryReader(madeUpGlossary('possible'))('Added sentence')).toBe('none');
+    });
+
+    it('[VUE-08] reads every cell of an addition, whatever its heading and its column, but no header', () => {
+      const read = glossaryReader(madeUpGlossary('possible'), [
+        madeUpAddition({ heading: 'Another heading' }, ['| First | Second | Third |']),
+      ]);
+
+      expect(
+        ['First', 'Second', 'Third', 'English'].map((template) => read(template)),
+      ).toStrictEqual(['whole', 'whole', 'whole', 'none']);
+    });
+
+    it('names an addition without a title, without a row or under a heading of no section 7.1 to 7.6', () => {
+      const problems = [
+        madeUpAddition(),
+        madeUpAddition({ title: 'Player list' }),
+        madeUpAddition({}, []),
+        madeUpAddition({ heading: '7.7 One-sentence definitions' }),
+      ].map((addition) => additionProblems(madeUpGlossary('possible'), addition));
+
+      expect(problems).toStrictEqual([
+        [],
+        ['player-list.md has no level-1 title.'],
+        ['player-list.md has no table row.'],
+        ['player-list.md: "## 7.7 One-sentence definitions" is no heading of sections 7.1 to 7.6.'],
+      ]);
+    });
+
+    it('keeps every addition in the shape that the README of the folder states, itself no addition', () => {
+      expect(readdirSync(ADDITIONS_FOLDER)).toContain(ADDITIONS_RULE);
+      expect(ADDITIONS.map(({ file }) => file)).not.toContain(ADDITIONS_RULE);
+      expect(
+        ADDITIONS.flatMap((addition) => additionProblems(GLOSSARY_TEXT, addition)),
+      ).toStrictEqual([]);
     });
   });
 

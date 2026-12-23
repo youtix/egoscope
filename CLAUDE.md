@@ -160,6 +160,11 @@ gives no difference.
   unavailable action says why (`disabledReason`); an error says what is wrong and how to put it
   right, in one sentence without jargon; an empty state says why it is empty and which action fills
   it (IHM-56); a state is always written, its color and icon only add to it (IHM-61).
+- A pull request that adds a fixed sentence or a label writes its glossary row in a file of its own,
+  `docs/engineering/glossary-additions/<branch without its type>.md`, never in the tables of
+  sections 7.1 to 7.6 of the glossary: two pull requests then never change the same table. The
+  additions are part of the glossary, the tests read them with it, and a documents task folds them
+  into it.
 - Two keys of `@/lib/wording` are joined only when they label the same thing; the same text for
   different things keeps its keys.
 - A new component is one kebab-case file in `src/lib/ui/`, exported by name from its group in
