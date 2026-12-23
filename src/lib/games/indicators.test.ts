@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -22,11 +22,11 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { markUnavailable } from './completeness';
-import { refreshIndicators } from './indicators';
+import { mappedPlayers, refreshIndicators } from './indicators';
 import { changeMapping, confirmMapping } from './mapping';
 import { firstNbaGame, indicators } from './queries';
 
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
 const STATS_SOURCE = 'sportsdataverse_espn';
@@ -39,6 +39,53 @@ const UNREAD_DAY = toEpochMs(Date.UTC(2027, 11, 1, 12));
 const FIRST_COVERED = '2024-25';
 const OLDEST_SEASON = '1993-94';
 const P03 = leaguePlayerId('p03');
+const P07 = leaguePlayerId('p07');
+// The two locking reads of the derivations, as the database receives them (CL-JOU-11).
+const PLAYERS_LOCK = 'select "id" from "followed_players" for key share skip locked';
+const MAPPINGS_READ =
+  'select "player_id", "source_player_ref" from "stats_source_mappings" where ("stats_source_mappings"."stats_source" = $1 and "stats_source_mappings"."status" = $2 and "stats_source_mappings"."player_id" in ($3, $4)) order by "stats_source_mappings"."player_id" asc for share skip locked';
+
+type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
+
+/** Notes every statement that `session` sends from now on, as its query logger receives it. */
+function recordStatements(session: Transaction, statements: Statement[]): void {
+  Object.assign(session._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push({ query, params });
+      },
+    },
+  });
+}
+
+/** A role of the name `role`, with every right on the public schema, for a row-level security policy to bind. */
+async function createWatcherRole(db: Database, role: string): Promise<void> {
+  const name = sql.identifier(role);
+  await db.execute(sql`create role ${name}`);
+  await db.execute(sql`grant usage on schema public to ${name}`);
+  await db.execute(sql`grant all on all tables in schema public to ${name}`);
+  await db.execute(sql`grant all on all sequences in schema public to ${name}`);
+}
+
+type PlayerLine = Readonly<{
+  id: number;
+  gameId: number;
+  overtimeCount: number | null;
+  sourceGameRef: string;
+  at: Date;
+}>;
+
+/** The line of the game with one overtime, and the line of the latest of his other games. */
+function overtimeLineAndLatest(lines: readonly PlayerLine[]): readonly [PlayerLine, PlayerLine] {
+  const overtime = lines.find(({ sourceGameRef }) => sourceGameRef === '2025-26:r02:h2');
+  const [latest] = lines
+    .filter(({ gameId }) => gameId !== overtime?.gameId)
+    .toSorted((left, right) => right.at.getTime() - left.at.getTime());
+  if (overtime === undefined || latest === undefined) {
+    throw new Error('the invented player lacks the lines that the probe keeps');
+  }
+  return [overtime, latest];
+}
 
 describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -336,6 +383,139 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
       gamesPlayedThisSeason: 1,
       averageMinutesThisSeason: 50,
       lastGamePlayedId: overtime?.id,
+    });
+  });
+
+  it('[STA-46] [STA-09] [CL-STA-03] [CL-STA-21] leaves out of his average minutes a line past 48 minutes in a game without overtime, which still counts as his last game played', async () => {
+    const p10 = leaguePlayerId('p10');
+    await insertPlayer(db, { source: 'p10' });
+    await insertBoxScores(db, { playerId: p10, source: 'p10', season: '2025-26' });
+    const lines = await db
+      .select({
+        id: boxScores.id,
+        gameId: boxScores.gameId,
+        overtimeCount: games.overtimeCount,
+        sourceGameRef: games.sourceGameRef,
+        at: games.scheduledStartAt,
+      })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(eq(boxScores.playerId, p10));
+    const [overtime, latest] = overtimeLineAndLatest(lines);
+    expect([overtime.overtimeCount, latest.overtimeCount]).toStrictEqual([1, 0]);
+    await db
+      .delete(boxScores)
+      .where(and(eq(boxScores.playerId, p10), notInArray(boxScores.id, [overtime.id, latest.id])));
+    await db
+      .update(boxScores)
+      .set({ minutes: 50, seconds: 0 })
+      .where(eq(boxScores.id, overtime.id));
+    await db.update(boxScores).set({ minutes: 49, seconds: 0 }).where(eq(boxScores.id, latest.id));
+    await refresh(START, OLDEST_SEASON);
+    expect(await indicators(db, p10)).toMatchObject({
+      gamesPlayedThisSeason: 2,
+      averageMinutesThisSeason: 50,
+      lastGamePlayedId: latest.gameId,
+    });
+  });
+
+  it('[STA-46] [CL-JOU-11] locks the players’ rows for key share, then reads their established mappings for share, in ascending player id, before any line, waiting for neither', async () => {
+    await followIn('2025-26');
+    await insertPlayer(db, { source: 'p07' });
+    const statements: Statement[] = [];
+    const players = await db.transaction(async (tx) => {
+      recordStatements(tx, statements);
+      return mappedPlayers(tx);
+    });
+
+    expect(players.map(({ playerId }) => playerId)).toStrictEqual(
+      [P03, P07].toSorted((left, right) => left.localeCompare(right, 'en')),
+    );
+    expect(statements.slice(0, 2)).toStrictEqual([
+      { query: PLAYERS_LOCK, params: [] },
+      { query: MAPPINGS_READ, params: [STATS_SOURCE, 'established', P03, P07] },
+    ]);
+  });
+
+  it('[STA-46] [CL-JOU-11] derives the indicators under the share lock of the mappings: a policy shows a mapping only to a transaction that holds a row lock on the table', async () => {
+    // A role under a policy that hides every mapping from a transaction that holds no row
+    // share lock on the table, which every select … for share takes: a read made without
+    // the lock would find no mapping.
+    await followIn('2025-26');
+    await createWatcherRole(db, 'mapping_lock_watcher');
+    await db.execute(sql`alter table stats_source_mappings enable row level security`);
+    await db.execute(
+      sql`create policy mappings_under_row_lock on stats_source_mappings using (exists (select 1 from pg_locks where locktype = 'relation' and relation = 'stats_source_mappings'::regclass and mode = 'RowShareLock' and pid = pg_backend_pid() and granted))`,
+    );
+
+    const refreshed = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local role mapping_lock_watcher`);
+      return refreshIndicators(tx, { now: START, firstCoveredSeason: OLDEST_SEASON });
+    });
+
+    expect(refreshed).toStrictEqual({ refreshed: [P03], seasonNotRead: [] });
+    expect(await stored()).toMatchObject({ gamesPlayedThisSeason: 9 });
+  });
+
+  it.each([
+    { held: 'row', table: 'followed_players', key: 'id' },
+    { held: 'mapping', table: 'stats_source_mappings', key: 'player_id' },
+  ])(
+    '[STA-46] [CL-JOU-11] leaves a player whose $held another transaction holds out of the derivations, which keep the row he has and refresh the others',
+    async ({ table, key }) => {
+      // A locking read passes the policies for update as well as those for select: this pair
+      // keeps p07's row out of the locking read, as `skip locked` does with a row held
+      // elsewhere, and leaves it to every other read.
+      await followIn('2025-26');
+      await insertPlayer(db, { source: 'p07' });
+      await refresh(START, OLDEST_SEASON);
+      await createWatcherRole(db, 'held_row_watcher');
+      await db.execute(sql`alter table ${sql.identifier(table)} enable row level security`);
+      await db.execute(
+        sql`create policy every_row_read on ${sql.identifier(table)} for select using (true)`,
+      );
+      // A policy takes no parameter: the invented identifier is written into its text.
+      const held = sql.raw(`'${P07}'`);
+      await db.execute(
+        sql`create policy rows_not_held on ${sql.identifier(table)} for update using (${sql.identifier(key)} <> ${held})`,
+      );
+
+      const refreshed = await db.transaction(async (tx) => {
+        await tx.execute(sql`set local role held_row_watcher`);
+        return refreshIndicators(tx, {
+          now: toEpochMs(START + HOUR_MS),
+          firstCoveredSeason: OLDEST_SEASON,
+        });
+      });
+
+      expect(refreshed).toStrictEqual({ refreshed: [P03], seasonNotRead: [] });
+      const rows = await db
+        .select({ id: playerIndicators.playerId, at: playerIndicators.computedAt })
+        .from(playerIndicators);
+      expect(Object.fromEntries(rows.map(({ id, at }) => [id, at.getTime()]))).toStrictEqual({
+        [P03]: START + HOUR_MS,
+        [P07]: START,
+      });
+    },
+  );
+
+  it('[STA-47] [CL-JOU-11] writes no row for a player whose mapping a change reopened, so that no reader takes the former identity’s first NBA game', async () => {
+    await insertLeagueSeason(db, FIRST_COVERED);
+    await followIn('2025-26');
+    await followIn(FIRST_COVERED);
+    await listIn(FIRST_COVERED, START + HOUR_MS);
+    await listIn('2025-26', START + HOUR_MS);
+    await insertPlayer(db, { source: 'p07' });
+    await refresh(START, OLDEST_SEASON);
+    expect(await firstNbaGame(db, P03)).toMatchObject({ firstNbaGameOn: '2024-10-22' });
+
+    await db.transaction(async (tx) => changeMapping(tx, { playerId: P03 }));
+    const refreshed = await refresh(toEpochMs(START + HOUR_MS), OLDEST_SEASON);
+
+    expect({ refreshed, row: await stored(), first: await firstNbaGame(db, P03) }).toStrictEqual({
+      refreshed: { refreshed: [P07], seasonNotRead: [] },
+      row: undefined,
+      first: null,
     });
   });
 
