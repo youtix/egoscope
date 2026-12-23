@@ -8,6 +8,8 @@ export { requestRun } from './request';
 export type { RunRequest } from './request';
 export { checkMissedRuns } from './run-check';
 export type { MissedRunsCheck } from './run-check';
+export { recordUpdateDay } from './runs';
+export type { UpdateDayFacts } from './runs';
 export { taskOverview, triggerStatuses } from './status';
 export type { TaskLine, TriggerStatuses } from './status';
 export type {

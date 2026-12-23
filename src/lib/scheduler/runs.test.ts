@@ -3,11 +3,19 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, taskRuns } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
-import { isRunning, isWaiting, loadStates, startRequested, startRun, waitingRunOf } from './runs';
+import {
+  isRunning,
+  isWaiting,
+  loadStates,
+  recordUpdateDay,
+  startRequested,
+  startRun,
+  waitingRunOf,
+} from './runs';
 
-import type { RunRow, RunStart } from './runs';
+import type { RunRow, RunStart, UpdateDayFacts } from './runs';
 import type { ScheduledTask, TaskContext } from './types';
 import type { Database } from '@/lib/db';
 
@@ -27,6 +35,9 @@ async function load() {
   vi.stubGlobal(PROCESS_FAKE, undefined);
   return import('.');
 }
+
+/** Every run of `db`, oldest first. */
+const allRuns = async (db: Database) => db.select().from(taskRuns).orderBy(asc(taskRuns.id));
 
 /** A call that answers `value` on a later turn, as a real one does. */
 const answer =
@@ -241,6 +252,62 @@ describe('the runs of a task', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         [new Date(nov(25, 14)), at(25, 30), 'interrupted'],
         [new Date(nov(26, 14)), new Date(passAt), 'succeeded'],
       ],
+    });
+  });
+
+  describe('the day of a statistics update', () => {
+    const FACTS: UpdateDayFacts = {
+      competitionDayOn: toIsoDate('2026-11-24'),
+      lastRefreshSeenAt: nov(25, 12, 30),
+    };
+    const update = { taskKey: 'statistics-update', dueAt: new Date(nov(25, 14)) } as const;
+    const started = { startedAt: new Date(nov(25, 14)), passId: PASS } as const;
+    const ended = { finishedAt: new Date(nov(25, 15)), result: 'source_late' } as const;
+
+    it('[STA-32] [CL-TRV-23] writes the competition day and the last refresh seen on the running run of that id, and nothing else, no other run of the task touched', async () => {
+      const earlier = await insert({ ...update, ...started, ...ended });
+      const running = await insert({ ...update, ...started, cursor: '7' });
+      const requested = await insert({ ...update, trigger: 'on_demand' });
+
+      await recordUpdateDay(db, running.id, FACTS);
+
+      expect(await allRuns(db)).toStrictEqual([
+        earlier,
+        {
+          ...running,
+          competitionDayOn: '2026-11-24',
+          lastRefreshSeenAt: new Date(nov(25, 12, 30)),
+        },
+        requested,
+      ]);
+    });
+
+    it('[CL-TRV-23] writes no refresh for a source never seen refreshed, in the transaction of its caller', async () => {
+      const running = await insert({
+        ...update,
+        ...started,
+        lastRefreshSeenAt: new Date(nov(24, 12, 30)),
+      });
+
+      await db.transaction(async (tx) =>
+        recordUpdateDay(tx, running.id, { ...FACTS, lastRefreshSeenAt: null }),
+      );
+
+      expect(await allRuns(db)).toStrictEqual([
+        { ...running, competitionDayOn: '2026-11-24', lastRefreshSeenAt: null },
+      ]);
+    });
+
+    it('[STA-32] [CL-TRV-23] leaves a run that ended, one that has not started and a run of another task as they are', async () => {
+      const finished = await insert({ ...update, ...started, ...ended });
+      const requested = await insert({ ...update, trigger: 'on_demand' });
+      const purging = await insert(started);
+
+      for (const { id } of [finished, requested, purging]) {
+        await recordUpdateDay(db, id, FACTS);
+      }
+
+      expect(await allRuns(db)).toStrictEqual([finished, requested, purging]);
     });
   });
 });

@@ -14,6 +14,7 @@ import { purge } from './purge';
 import { runRecalculation } from './recalculation';
 import { PRODUCTION_HANDLERS, registry, TASKS } from './registry';
 import { runStatisticsFetch } from './statistics-fetch';
+import { runStatisticsUpdate } from './statistics-update';
 
 import type { HandlerTable, TaskHandlers } from './registry';
 import type { ParamReader } from '@/lib/params';
@@ -345,6 +346,7 @@ describe('the task registry', () => {
   it("[TRV-26] runs the tasks whose owner gave their handlers, each with its owner's due instant, every other handler being still the shared placeholder", () => {
     // The built tasks, in the order of `TASKS`, each with the due instants of its computed schedules.
     const built = [
+      { key: 'statistics-update', run: runStatisticsUpdate, dueInstants: [] },
       { key: 'statistics-fetch', run: runStatisticsFetch, dueInstants: [statisticsFetchDueAt] },
       {
         key: 'calendar-derivation',
