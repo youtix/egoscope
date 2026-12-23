@@ -93,6 +93,7 @@ async function write(db: Database, key: InstanceKey): Promise<OwnTypesToMerge> {
         originImportId: imported.id,
         overrides: {
           eventTypeId: typeId,
+          sheetEventTypeId: typeId,
           referenceDateOn: on,
           description: `The player was at odds with his team on ${on}, instance ${key}.`,
         },

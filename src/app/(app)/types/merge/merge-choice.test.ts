@@ -17,6 +17,12 @@ const RIFT = { id: 'locker-room-rift', name: 'Locker room rift' };
 const STANDOFF = { id: 'contract-standoff', name: 'Contract standoff' };
 // A withdrawn type, a proposal, and the calendar-derived birthday that the factories validate.
 const RUMOR = { id: 'trade-rumor', name: 'Trade rumor' };
+// What the database asks of a withdrawn type: why it was withdrawn.
+const WITHDRAWN = {
+  status: 'withdrawn',
+  withdrawalReasonKind: 'entered',
+  withdrawalReason: 'Too rare to research.',
+} as const;
 const CLASH = { id: 'coach-clash', name: 'Coach clash' };
 const BIRTHDAY = { id: 'birthday', name: "Player's birthday" };
 // An identifier that names no type.
@@ -34,7 +40,7 @@ async function writeTypes(db: Database): Promise<void> {
   await insertEventType(db, { ...FEUD, createdAt: createdOn(1) });
   await insertEventType(db, { ...RIFT, createdAt: createdOn(2) });
   await insertEventType(db, { ...STANDOFF, createdAt: createdOn(3) });
-  await insertEventType(db, { ...RUMOR, status: 'withdrawn', createdAt: createdOn(4) });
+  await insertEventType(db, { ...RUMOR, ...WITHDRAWN, createdAt: createdOn(4) });
   await insertEventType(db, { ...CLASH, status: 'proposed', createdAt: createdOn(5) });
   await insertCalendarType(db);
 }
@@ -149,7 +155,7 @@ describe('the choice of the types to merge', { timeout: DATABASE_TEST_TIMEOUT_MS
       const database = await createTestDatabase();
       onTestFinished(database.close);
       await insertEventType(database.db, RIFT);
-      await insertCalendarType(database.db, { status: 'withdrawn' });
+      await insertCalendarType(database.db, WITHDRAWN);
       const checked = await checkChoice(database.db, {
         typeIds: [RIFT.id, BIRTHDAY.id],
         survivor: RIFT.id,
@@ -254,7 +260,7 @@ describe('the choice of the types to merge', { timeout: DATABASE_TEST_TIMEOUT_MS
       onTestFinished(database.close);
       await insertEventType(database.db, RIFT);
       await insertCalendarType(database.db);
-      await insertEventType(database.db, { ...RUMOR, status: 'withdrawn' });
+      await insertEventType(database.db, { ...RUMOR, ...WITHDRAWN });
       const withOne = await mergeScreen(database.db, { type: [RIFT.id, BIRTHDAY.id] });
       await insertEventType(database.db, FEUD);
       const withTwo = await mergeScreen(database.db, {});
