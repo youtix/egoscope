@@ -9,6 +9,7 @@ import {
   createTestDatabase,
   followedPlayers,
   games,
+  playerIndicators,
   recalculationJobs,
   statCorrections,
   taskRuns,
@@ -410,17 +411,21 @@ describe('what the update changes in the statistics', { timeout: DATABASE_TEST_T
     const { db } = here;
     holder.source = createFakeStatsSource();
     await insertPlayer(db, { source: 'p01' });
-    // Two runs, after which every file that the season asks for is stored.
-    await updateAt(here, nov(8, 14));
-    await updateAt(here, nov(8, 15));
+    // Three runs, after which every file that the update asks for is stored.
+    for (const hour of [14, 15, 16]) {
+      await updateAt(here, nov(8, hour));
+    }
     await db.delete(recalculationJobs).where(eq(recalculationJobs.status, 'pending'));
     await leaveIncomplete(db);
-    const before = await consolidatedAt(db, OPEN_GAME);
+    // Any answer that the queue stores computes his indicators again.
+    const computed = db.select({ at: playerIndicators.computedAt }).from(playerIndicators);
+    const before = { game: await consolidatedAt(db, OPEN_GAME), computed: await computed };
 
     await updateAt(here, nov(9, 14));
 
-    const after = await consolidatedAt(db, OPEN_GAME);
-    expect({ before, after }).toStrictEqual({ before: null, after: new Date(nov(9, 14)) });
+    const after = { game: await consolidatedAt(db, OPEN_GAME), computed: await computed };
+    expect(before.game).toBeNull();
+    expect(after).toStrictEqual({ game: new Date(nov(9, 14)), computed: before.computed });
     await expect(pendingJobs(db)).resolves.toStrictEqual([job('new_cases', [VARGA], [OPEN_GAME])]);
   });
 });

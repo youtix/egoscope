@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requestDerivation } from '@/lib/calendar-events';
 import {
+  boxScores,
   calendarDerivationRequests,
   createTestDatabase,
   fetchQueueItems,
@@ -15,6 +16,7 @@ import { err, ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
   insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
@@ -23,6 +25,7 @@ import {
   insertPlayer,
   insertRequest,
   leaguePlayerId,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
@@ -407,6 +410,30 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
     await expect(
       resume({ found: 'refresh', lastRefreshAt: null, day: '2026-11-07' }),
     ).rejects.toThrow('day');
+  });
+
+  it("[STA-35] counts the days after which box scores missing are unavailable in the owner's zone", async () => {
+    const { db, clock } = await world();
+    serve(createFakeStatsSource());
+    const varga = await insertPlayer(db, { source: 'p01' });
+    await insertBoxScores(db, { playerId: varga.id, source: 'p01', season: SEASON });
+    // Neither team of the game of 23 October has lines, and he has none.
+    const [game] = await db
+      .update(games)
+      .set({ homeLinesPublished: false, awayLinesPublished: false })
+      .where(eq(games.sourceGameRef, '2026-27:r02:h2'))
+      .returning({ id: games.id });
+    const hisLine = eq(boxScores.gameId, game?.id ?? 0);
+    await db.delete(boxScores).where(hisLine);
+    // 14:00 UTC on 22 November, thirty days later: the 23rd already for the owner.
+    clock.advance(14 * DAY_MS);
+    await setOwnerParam(db, 'display.timeZone', 'Pacific/Kiritimati');
+
+    await runStatisticsUpdate({ ...(await contextOf(db)), cursor: CURSOR });
+
+    await expect(
+      db.select({ status: boxScores.status }).from(boxScores).where(hisLine),
+    ).resolves.toStrictEqual([{ status: 'unavailable' }]);
   });
 
   it('[CL-TRV-23] [STA-37] opens "Stats source unavailable" on the second late day although eight days without games, each with its run, come between', async () => {

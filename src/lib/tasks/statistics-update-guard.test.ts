@@ -287,7 +287,7 @@ describe('what an update reads of its runs', { timeout: DATABASE_TEST_TIMEOUT_MS
     ]);
   });
 
-  it('[CL-TRV-23] reads as far as the late days that open the incident ask: only the day itself for one, two days with games back for three, and every day known when there are fewer', async () => {
+  it('[CL-TRV-23] reads as far as the late days that open the incident ask: only the day itself for one, three days with games back for four, and every day known when there are fewer', async () => {
     await insertLeagueSeason(db, SEASON);
     await insertRun({ competitionDayOn: '2026-10-19', startedAt: new Date(nov(1, 1)) });
     await insertRun({ competitionDayOn: '2026-10-20', startedAt: new Date(nov(1, 2)) });
@@ -297,12 +297,13 @@ describe('what an update reads of its runs', { timeout: DATABASE_TEST_TIMEOUT_MS
     const late = 'scheduler.statsLateDaysBeforeIncident';
     await setOwnerParam(db, late, 1);
     await expect(daysRead()).resolves.toStrictEqual(['2026-11-07']);
-    await setOwnerParam(db, late, 3);
+    await setOwnerParam(db, late, 4);
     await expect(daysRead()).resolves.toStrictEqual([
       '2026-11-07',
       '2026-11-06',
       '2026-11-05',
       '2026-11-04',
+      '2026-11-01',
     ]);
     // Before 26 October, only the 20th and the 23rd have games; before the 20th, none.
     const all = [
