@@ -29,7 +29,7 @@ import type { Result } from '@/lib/result';
 import type { SheetEvent } from '@/lib/stats-engine';
 
 /** Why an event gets no sheet (ALE-01, ALE-04, DET-39, DET-40, CL-ALE-13). */
-export type NotPlacedReason =
+type NotPlacedReason =
   | 'event_not_found'
   | 'historical_event'
   | 'event_dismissed'
