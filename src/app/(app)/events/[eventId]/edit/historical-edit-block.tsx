@@ -186,7 +186,7 @@ function HistoricalFields({ edit }: Readonly<{ edit: HistoricalEdit }>): ReactNo
       <h2 className="text-lg leading-snug font-semibold">
         <GlossaryTerm term="historicalEvent" />
       </h2>
-      <FormField name={FIELDS.eventType} label={definition('eventType').label}>
+      <FormField name={FIELDS.eventType} label={definition('eventType').label} term="eventType">
         <Select options={edit.types} defaultValue={edit.typeId} />
       </FormField>
       <DateGroup
@@ -222,7 +222,11 @@ function ContextGroup({ context }: Readonly<{ context: ContextFields }>): ReactN
 function ResearchFields({ edit }: Readonly<{ edit: HistoricalEdit }>): ReactNode {
   return (
     <>
-      <FormField name={FIELDS.researchConfidence} label={definition('researchConfidence').label}>
+      <FormField
+        name={FIELDS.researchConfidence}
+        label={definition('researchConfidence').label}
+        term="researchConfidence"
+      >
         <Select options={CONFIDENCE_OPTIONS} defaultValue={edit.researchConfidence} />
       </FormField>
       <FormField name={FIELDS.unverifiedNote} label={sentence('imports.correctionUnverifiedNote')}>

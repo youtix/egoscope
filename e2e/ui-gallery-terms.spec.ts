@@ -114,6 +114,22 @@ for (const colorScheme of THEMES) {
       await expect(fragile).toBeVisible();
     });
 
+    test('[IHM-60] [CL-IHM-26] wraps a long label beside its definition button, not above it', async ({
+      page,
+    }) => {
+      const fields = fieldsOf(page);
+
+      const wrapped = await boxOf(labelWords(fields, 'Playing-time threshold'));
+      const oneLine = await boxOf(labelWords(fields, 'Research confidence'));
+      const button = await boxOf(fields.getByRole('button', { name: 'Playing-time threshold' }));
+
+      expect(wrapped.height).toBeGreaterThan(oneLine.height);
+      expect(button.x).toBeGreaterThanOrEqual(wrapped.x + wrapped.width);
+      const middle = button.y + button.height / 2;
+      expect(middle).toBeGreaterThan(wrapped.y);
+      expect(middle).toBeLessThan(wrapped.y + wrapped.height);
+    });
+
     test('[IHM-61] gives each definition button a target of 44 by 44 pixels, beside its label', async ({
       page,
     }) => {

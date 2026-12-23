@@ -60,12 +60,30 @@ function check(formData: FormData): Answer {
 }
 
 /**
+ * A field in a column narrow enough that its term's label wraps beside the button of
+ * its definition, as a long label does on a small screen (IHM-60, CL-IHM-26).
+ */
+function NarrowFieldSample(): ReactNode {
+  return (
+    <div className="max-w-48">
+      <FormField
+        name="playingTimeThreshold"
+        label="Playing-time threshold"
+        term="playingTimeThreshold"
+      >
+        <TextInput inputMode="numeric" />
+      </FormField>
+    </div>
+  );
+}
+
+/**
  * Every kind of field in one form, whose sample action refuses a missing name,
  * reason and checked box: the error summary, the field errors and the kept input
  * show once Save is pressed with the form empty. The list of zones tells its choice
  * as it is made, before the form is sent. The research confidence, the first label
- * of its glossary term on the gallery, opens its definition, and the check ignores
- * its value.
+ * of its glossary term on the gallery, opens its definition, and so does the
+ * playing-time threshold in its narrow column; the check ignores both values.
  */
 export function FieldsSample(): ReactNode {
   const [state, dispatch] = useActionState(
@@ -102,6 +120,7 @@ export function FieldsSample(): ReactNode {
       <FormField name="researchConfidence" label="Research confidence" term="researchConfidence">
         <Select options={CONFIDENCE_LEVELS} defaultValue="high" />
       </FormField>
+      <NarrowFieldSample />
       <RadioGroup
         name="reason"
         legend="Reason"

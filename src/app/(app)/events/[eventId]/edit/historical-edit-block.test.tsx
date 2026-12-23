@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { definition } from '@/lib/wording';
 
@@ -59,6 +59,20 @@ function goOffline(): void {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   act(() => {
     globalThis.dispatchEvent(new Event('offline'));
+  });
+}
+
+/**
+ * Shows every definition, closed or not: jsdom has no popover API and hides each
+ * behind its agent stylesheet's `[popover]:not(:popover-open):not(dialog[open]) {
+ * display: none }`, and this rule shows it, to see what names a field while it shows.
+ */
+function showDefinitions(): void {
+  const rule = document.createElement('style');
+  rule.textContent = '[popover] { display: block !important; }';
+  document.head.append(rule);
+  onTestFinished(() => {
+    rule.remove();
   });
 }
 
@@ -334,6 +348,55 @@ describe('HistoricalEditBlock', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Historical event' })).toBeVisible();
     expect(screen.getAllByText(definition('historicalEvent').text)).toHaveLength(1);
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[IHM-15] [CL-IHM-26] opens the definitions of the type and of the research confidence beside their labels, each field keeping its label alone as its name', async () => {
+    showDefinitions();
+    render(<HistoricalEditBlock edit={HISTORICAL} action={vi.fn<Action>()} />);
+
+    expect(screen.getByRole('button', { name: 'Type' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('eventType').text).id,
+    );
+    expect(screen.getByRole('button', { name: 'Research confidence' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('researchConfidence').text).id,
+    );
+    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveAccessibleName('Type');
+    expect(screen.getByRole('combobox', { name: 'Research confidence' })).toHaveAccessibleName(
+      'Research confidence',
+    );
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[IHM-15] sends nothing on a click of a definition button', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>();
+    render(<HistoricalEditBlock edit={HISTORICAL} action={action} />);
+
+    await user.click(screen.getByRole('button', { name: 'Type' }));
+    await user.click(screen.getByRole('button', { name: 'Research confidence' }));
+
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('[CL-IHM-26] [CL-IHM-18] leaves the notice of an event changed elsewhere plain, the field "Type" keeping its definition', async () => {
+    const user = userEvent.setup();
+    render(<HistoricalEditBlock edit={HISTORICAL} action={changedElsewhereAction()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Save the correction' }));
+
+    const notice = await screen.findByRole('alert');
+    expect(within(notice).getAllByRole('term')[0]).toHaveTextContent(/^Type$/u);
+    expect(within(notice).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Type' })).toBeVisible();
+  });
+
+  it('[CL-IHM-26] gives a calendar-derived event neither definition button, having neither field', () => {
+    render(<HistoricalEditBlock edit={CALENDAR} action={vi.fn<Action>()} />);
+
+    expect(screen.queryByRole('button', { name: 'Type' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Research confidence' })).not.toBeInTheDocument();
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules as it opens, with an empty source added', async () => {

@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { expectedFalseSignals } from '@/lib/stats-engine';
 import { DEFAULT_PARAMS } from '@/lib/testing';
@@ -165,6 +165,20 @@ const optionsOf = (name: string): readonly (string | null)[] =>
     .getAllByRole('option')
     .map((option) => option.textContent);
 
+/**
+ * Shows every definition, closed or not: jsdom has no popover API and hides each
+ * behind its agent stylesheet's `[popover]:not(:popover-open):not(dialog[open]) {
+ * display: none }`, and this rule shows it, to see what names a field while it shows.
+ */
+function showDefinitions(): void {
+  const rule = document.createElement('style');
+  rule.textContent = '[popover] { display: block !important; }';
+  document.head.append(rule);
+  onTestFinished(() => {
+    rule.remove();
+  });
+}
+
 /** The move between the pages of the list, null while it shows none. */
 const pages = (): HTMLElement | null =>
   screen.queryByRole('navigation', { name: 'Pages of the profiles' });
@@ -292,10 +306,37 @@ describe('ProfileList', () => {
       within(line)
         .getAllByRole('button')
         .map((button) => button.textContent),
-    ).toStrictEqual(['Verdict', 'Profile confidence']);
+    ).toStrictEqual(['Profile confidence']);
   });
 
-  it('[IHM-15] [CL-IHM-26] opens the definitions of the verdict labels on the first verdict shown, and writes the later ones as text', () => {
+  it('[IHM-15] [CL-IHM-26] opens the definitions of the three terms beside their filter labels, each field keeping its label alone as its name', async () => {
+    showDefinitions();
+    renderList(screenOf([lineOf({ id: 1 })]));
+    const filter = within(screen.getByRole('search', { name: 'Profiles' }));
+
+    const buttons = filter.getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toStrictEqual([
+      'Verdict',
+      'Player',
+      'Type',
+      'Show the profiles',
+    ]);
+    const definitions = [
+      'The conclusion of a profile or a trend: probable, possible or inconclusive.',
+      'An NBA player you put on the follow list.',
+      'A category of events, defined by a type sheet you validated.',
+    ];
+    expect(buttons.slice(0, 3).map((button) => button.getAttribute('popovertarget'))).toStrictEqual(
+      definitions.map((text) => screen.getByText(text, { exact: true }).id),
+    );
+    const [verdict, player, type] = filter.getAllByRole('combobox');
+    expect(verdict).toHaveAccessibleName('Verdict');
+    expect(player).toHaveAccessibleName('Player');
+    expect(type).toHaveAccessibleName('Type');
+    await expectSoundScreen();
+  });
+
+  it('[IHM-15] [CL-IHM-26] writes "Verdict" as text on every line, the filter above opening it, and opens "Profile confidence" on the first verdict shown alone', () => {
     renderList(
       screenOf([
         lineOf({ id: 1, validCount: 2 }),
@@ -309,7 +350,12 @@ describe('ProfileList', () => {
         .queryAllByRole('button')
         .map((button) => button.textContent),
     );
-    expect(buttons).toStrictEqual([[], ['Verdict', 'Profile confidence'], []]);
+    expect(buttons).toStrictEqual([[], ['Profile confidence'], []]);
+    expect(
+      screen.getAllByText(
+        'The conclusion of a profile or a trend: probable, possible or inconclusive.',
+      ),
+    ).toHaveLength(1);
     expect(
       within(screen.getByRole('heading', { level: 1 })).getByRole('button', { name: 'Profiles' }),
     ).toBeVisible();

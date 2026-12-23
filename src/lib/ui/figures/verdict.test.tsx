@@ -23,6 +23,24 @@ function presentation(figure: DocumentFragment): string {
     .replaceAll(/\b(?:in|de)crease\b/gu, 'direction');
 }
 
+/** The buttons of a figure written with `plain`, and whether each label still shows. */
+const labelsWith = (plain: Readonly<{ verdict: boolean; profileConfidence: boolean }>) => {
+  const { unmount } = render(
+    <Verdict
+      verdict={{ level: 'probable', direction: 'increase' }}
+      confidence="high"
+      validCount={30}
+      plain={plain}
+    />,
+  );
+  const labels = [
+    screen.queryAllByRole('button').map((button) => button.textContent),
+    shown(['Verdict', 'Profile confidence']),
+  ];
+  unmount();
+  return labels;
+};
+
 describe('Verdict', () => {
   it('[SEN-38] [IHM-45] shows a verdict with its direction, its profile confidence and its case count', () => {
     render(
@@ -128,6 +146,23 @@ describe('Verdict', () => {
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toStrictEqual([
       'Verdict',
       'Profile confidence',
+    ]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] writes as text each label that an object says plain, on its own', () => {
+    expect([
+      labelsWith({ verdict: true, profileConfidence: false }),
+      labelsWith({ verdict: false, profileConfidence: true }),
+      labelsWith({ verdict: true, profileConfidence: true }),
+      labelsWith({ verdict: false, profileConfidence: false }),
+    ]).toStrictEqual([
+      [['Profile confidence'], [true, true]],
+      [['Verdict'], [true, true]],
+      [[], [true, true]],
+      [
+        ['Verdict', 'Profile confidence'],
+        [true, true],
+      ],
     ]);
   });
 

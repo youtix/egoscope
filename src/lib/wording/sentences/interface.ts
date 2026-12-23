@@ -299,7 +299,6 @@ export const interfaceSentences = {
   alreadyFollowedAs: 'already followed as {name}',
   typeProposedOn: 'Proposed on {date}',
   eventToReview: '{mark}: an event of {player} ({type})',
-  eventReferenceDate: 'Reference date: {date}',
   caseToReview: '{flag}: a case of {player} ({type})',
   caseGameDay: 'Game of {date}',
   notNow: 'Not now',

@@ -14,6 +14,13 @@ const ANSEL_ID = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f01';
 const CHANCE_SENTENCE =
   /^Verdicts chance alone would produce: about [\d,.]+ at least possible, about [\d,.]+ probable\.$/u;
 
+// The terms that label the filter, each with its definition of glossary section 7.7.
+const FILTER_TERMS = [
+  ['Verdict', 'The conclusion of a profile or a trend: probable, possible or inconclusive.'],
+  ['Player', 'An NBA player you put on the follow list.'],
+  ['Type', 'A category of events, defined by a type sheet you validated.'],
+] as const;
+
 /** The line of Ansel Varga's profile of `type` on the list. */
 function anselLine(page: Page, type: string): Locator {
   return page
@@ -85,6 +92,21 @@ test.describe('the profile list', () => {
 
     await expect(page).toHaveURL(new RegExp(`/players/${ANSEL_ID}/profiles/media-storm$`, 'u'));
     await expect(page.getByRole('heading', { level: 1, name: 'Profile detail' })).toBeVisible();
+  });
+
+  test('[IHM-15] [CL-IHM-26] opens the definition of each term of the filter beside its label', async ({
+    page,
+  }) => {
+    await page.goto('/profiles');
+    const filter = page.getByRole('search', { name: 'Profiles' });
+
+    for (const [name, definition] of FILTER_TERMS) {
+      const text = filter.getByText(definition, { exact: true });
+      await filter.getByRole('button', { name, exact: true }).click();
+      await expect(text).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(text).toBeHidden();
+    }
   });
 
   test('[IHM-18] serves the last page for a page past it, and shows the first page of a new filter', async ({
