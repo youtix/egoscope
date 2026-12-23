@@ -89,13 +89,13 @@ function RequestItem({
         <TextLink href={paths.request(request.id)} label={request.player.displayName} />
       </h2>
       <dl className="flex flex-col gap-1">
-        <Fact term={sentence('backtests.reference')} details={request.reference} />
+        <Fact term={sentence('backtests.requestReference')} details={request.reference} />
         <Fact
-          term={sentence('backtests.trigger')}
+          term={sentence('backtests.requestTrigger')}
           details={valueLabel('BacktestRequestTrigger', request.trigger)}
         />
         <Fact
-          term={sentence('backtests.deadline')}
+          term={sentence('backtests.requestDeadline')}
           details={<DeadlineText deadline={request.deadline} zone={zone} at={at} />}
         />
       </dl>

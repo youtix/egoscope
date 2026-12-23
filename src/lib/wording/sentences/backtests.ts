@@ -151,9 +151,6 @@ export const backtestsSentences = {
   // request is born (IHM-26, IHM-18, IHM-56, BKT-16)
   showRequests: 'Show the requests',
   requestPages: 'Pages of the requests',
-  reference: 'Reference',
-  trigger: 'Trigger',
-  deadline: 'Deadline',
   gameStarted: 'The game has started',
   deadlineScheduleNotRead: 'Deadline not known yet: the schedule is not read.',
   deadlinePlayerNotFound: 'Deadline unknown: the player was not found.',
