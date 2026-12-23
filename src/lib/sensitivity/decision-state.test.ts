@@ -133,7 +133,7 @@ describe('the decision that a case can take', { timeout: DATABASE_TEST_TIMEOUT_M
     const [, second, third, fourth] = profiled.cases;
     const notMeasurableWithGame = await caseWith(present(second).id, {
       status: 'not_measurable',
-      statusReason: 'no_usable_game',
+      statusReason: 'box_score_incomplete',
     });
     const awaitingWithGame = await caseWith(present(third).id, {
       status: 'awaiting_game',
