@@ -10,6 +10,7 @@ describe('the value labels of the event types', () => {
 
     expect(sets.map(([set]) => set)).toStrictEqual([
       'DocumentationDifficulty',
+      'RequalificationChoice',
       'EventTypeLinkMark',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
@@ -21,6 +22,18 @@ describe('the value labels of the event types', () => {
         valueLabel('DocumentationDifficulty', value),
       ),
     ).toStrictEqual(['Easy', 'Medium', 'Hard']);
+  });
+
+  it('[TAX-25] labels each choice of a requalification', () => {
+    expect(
+      (['conforms', 'reassigned', 'non_conforming'] as const).map((value) =>
+        valueLabel('RequalificationChoice', value),
+      ),
+    ).toStrictEqual([
+      'Conforms to the new version',
+      'Reassigned to another validated type',
+      'Does not conform',
+    ]);
   });
 
   it('[TAX-25] [TAX-29] labels the mark of an event to requalify or to distribute', () => {

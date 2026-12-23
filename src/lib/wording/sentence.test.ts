@@ -19,13 +19,14 @@ import { sensitiveDataSentences } from './sentences/sensitive-data';
 import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
+import { taxonomyTypeReviewEventsSentences } from './sentences/taxonomy-type-review-events';
 import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
 import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
 const SENTENCES_FOLDER = path.join(import.meta.dirname, 'sentences');
-// The names of the module map, section 2.1: one file per spec file, 00 to 14, and a second
-// file for 12, whose sentences pass the cap of one file.
+// The names of the module map, section 2.1: one file per spec file, 00 to 14, and further
+// files for 02 and 12, whose sentences pass the cap of one file.
 const SPEC_FILES = [
   'alerts.ts',
   'backtests.ts',
@@ -41,6 +42,7 @@ const SPEC_FILES = [
   'sensitive-data.ts',
   'sensitivity.ts',
   'statistics.ts',
+  'taxonomy-type-review-events.ts',
   'taxonomy-types-merge.ts',
   'taxonomy.ts',
   'tracking.ts',
@@ -53,7 +55,11 @@ const AREA_SLOT =
 const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   overview: overviewSentences,
   players: playersSentences,
-  taxonomy: { ...taxonomySentences, ...taxonomyTypesMergeSentences },
+  taxonomy: {
+    ...taxonomySentences,
+    ...taxonomyTypeReviewEventsSentences,
+    ...taxonomyTypesMergeSentences,
+  },
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
@@ -70,7 +76,7 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
 // The files of each area that more than one file holds, spread into one table of names by
 // `sentence`, so that a name in two of them would replace one sentence with another.
 const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, string>>[]>> = {
-  taxonomy: [taxonomySentences, taxonomyTypesMergeSentences],
+  taxonomy: [taxonomySentences, taxonomyTypeReviewEventsSentences, taxonomyTypesMergeSentences],
   interface: [interfaceSentences, interfaceSettingsSentences],
 };
 // Every fixed sentence, by its key: `sensitivity.possible`.
