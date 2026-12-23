@@ -320,6 +320,8 @@ describe('the timing of the daily update', () => {
           );
       const settle = async (input: Parameters<typeof loaded.timing.settleLateDays>[1]) =>
         db.transaction(async (tx) => loaded.timing.settleLateDays(tx, input));
+      // "Stats source unavailable" open since the last refresh, at 12:30 UTC on the 6th.
+      const OPEN_SINCE_SIXTH = [{ openedAt: new Date(utc(6, 12, 30)), status: 'open' }];
       const SERIES = {
         found: 'no_refresh',
         hasLanded: false,
@@ -344,6 +346,32 @@ describe('the timing of the daily update', () => {
         expect(reads).not.toHaveBeenCalled();
       });
 
+      it('[STA-32] [CL-TRV-23] judges a refresh after a day without games by the threshold of the latest day with games before it', async () => {
+        // The one game of the 5th at 20:00 in New York, 01:00 UTC on the 6th.
+        const fifth = eq(games.gameDayOn, '2026-11-05');
+        await db
+          .update(games)
+          .set({ scheduledStartAt: new Date(utc(6, 1)) })
+          .where(fifth);
+        const before = async (on: string) => loaded.timing.thresholdBefore(db, day(on));
+
+        const afterSeventh = await before('2026-11-09');
+        const beforeSeventh = await before('2026-11-07');
+        await db
+          .update(games)
+          .set({ status: 'postponed' })
+          .where(eq(games.gameDayOn, '2026-11-07'));
+        const seventhPostponed = await before('2026-11-09');
+        const beforeAny = await before('2026-10-20');
+
+        expect([afterSeventh, beforeSeventh, seventhPostponed, beforeAny]).toStrictEqual([
+          THRESHOLD,
+          utc(6, 4),
+          utc(6, 4),
+          null,
+        ]);
+      });
+
       it('[STA-32] [CL-TRV-23] reads the delay and the probe interval from their parameters', async () => {
         await setOwnerParam(db, 'games.dailyUpdateDelayHours', 5);
         await setOwnerParam(db, 'scheduler.statsProbeIntervalMinutes', 30);
@@ -365,12 +393,9 @@ describe('the timing of the daily update', () => {
         await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
         const other = createFakeStatsSource();
         const call = { deadline: toEpochMs(AT + HOUR), signal: new AbortController().signal };
+        const estimate = { requests: 1 };
+        const request = { service: 'statsSource', estimate, priority: isPriority } as const;
         for (let used = 0; used < count; used += 1) {
-          const request = {
-            service: 'statsSource',
-            estimate: { requests: 1 },
-            priority: isPriority,
-          } as const;
           await withQuota(db, request, async () =>
             other.getPublication(call, { knownVersion: null }),
           );
@@ -500,9 +525,7 @@ describe('the timing of the daily update', () => {
         await expect(sourceLate()).resolves.toStrictEqual([]);
         await settle({ ...SERIES, recentRuns });
 
-        await expect(sourceLate()).resolves.toStrictEqual([
-          { openedAt: new Date(utc(6, 12, 30)), status: 'open' },
-        ]);
+        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
       });
 
       it('[CL-TRV-23] [TRV-33] counts the scheduled run of a day only: a manual run neither adds a late day nor counts as one', async () => {
@@ -527,9 +550,7 @@ describe('the timing of the daily update', () => {
 
         await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05'), late('2026-11-04')] });
 
-        await expect(sourceLate()).resolves.toStrictEqual([
-          { openedAt: new Date(utc(6, 12, 30)), status: 'open' },
-        ]);
+        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
       });
 
       it('[CL-TRV-23] [STA-37] opens the incident after the late days of its parameter, the day of the earliest run counted', async () => {
@@ -540,9 +561,7 @@ describe('the timing of the daily update', () => {
         await settle({ ...SERIES, recentRuns: [late('2026-11-05'), late('2026-11-04')] });
 
         expect(twoDays).toStrictEqual([]);
-        await expect(sourceLate()).resolves.toStrictEqual([
-          { openedAt: new Date(utc(6, 12, 30)), status: 'open' },
-        ]);
+        await expect(sourceLate()).resolves.toStrictEqual(OPEN_SINCE_SIXTH);
       });
 
       it('[CL-TRV-23] [STA-37] [TEL-15] closes the incident when a refresh lands, whatever the trigger and after a day without games, in the pass given', async () => {

@@ -249,6 +249,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     await insertLeagueSeason(db, '2026-27');
     await insertLeagueSeason(db, '2025-26');
+    await insertLeagueSeason(db, '2024-25');
     await insertPlayer(db, { source: 'p01' });
     // His directory already names two seasons of his: his history still waits for the read.
     await db.insert(playerDirectoryEntries).values(
