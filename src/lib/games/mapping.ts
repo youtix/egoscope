@@ -296,7 +296,8 @@ export async function changeMapping(
   tx: Transaction,
   { playerId }: Readonly<{ playerId: PlayerId }>,
 ): Promise<Result<MappingToEstablish, MappingNotFound>> {
-  // Clears the identity and its instant with the status: no to_establish row keeps a source_player_ref.
+  // Clears the identity and its instant with the status: the row check
+  // stats_source_mappings_established_check ties both to the status established.
   const [mapping] = await tx
     .update(statsSourceMappings)
     .set({

@@ -37,6 +37,8 @@ const START = toEpochMs(Date.UTC(2026, 10, 10, 12));
 const CALL_WINDOW_MS = 60_000;
 const UNKNOWN_PLAYER = '00000000-0000-4000-8000-000000000000';
 const NAMESAKES = ['p02', 'p03'];
+// How long before the clock's instant a stored candidate was found, an hour.
+const FOUND_EARLIER_MS = 3_600_000;
 
 const refsOf = (candidates: readonly { sourcePlayerRef: string }[]) =>
   candidates.map((candidate) => candidate.sourcePlayerRef);
@@ -165,6 +167,21 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
     await db
       .insert(playerNameVariants)
       .values({ playerId, kind: 'spelling', text: 'Elio', normalizedText: 'elio' });
+    const marked = await mark(playerId);
+    expect(marked.ok && refsOf(marked.value.candidates)).toStrictEqual(NAMESAKES);
+    expect(await pendingRefs()).toStrictEqual([NAMESAKES]);
+  });
+
+  it("[JOU-10] [CL-STA-32] searches neither his nicknames nor another followed player's spelling variants", async () => {
+    await isDirectoryUpdated();
+    const playerId = await follow('p02');
+    const other = await insertPlayer(db, { source: 'p09' });
+    // Each alone would bring in someone whom nothing of his own names finds: Elio Marsh (p10)
+    // by a nickname of his, Ansel Varga (p01) by a spelling variant of Soren Vail's.
+    await db.insert(playerNameVariants).values([
+      { playerId, kind: 'nickname', text: 'Elio Marsh', normalizedText: 'elio marsh' },
+      { playerId: other.id, kind: 'spelling', text: 'Ansel Varga', normalizedText: 'ansel varga' },
+    ]);
     const marked = await mark(playerId);
     expect(marked.ok && refsOf(marked.value.candidates)).toStrictEqual(NAMESAKES);
     expect(await pendingRefs()).toStrictEqual([NAMESAKES]);
@@ -371,15 +388,35 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
     });
 
     // The search no longer finds p03: his row stays as stored, last, and is no news.
+    await db
+      .update(mappingCandidates)
+      .set({ foundAt: new Date(START - FOUND_EARLIER_MS) })
+      .where(eq(mappingCandidates.sourcePlayerRef, 'p03'));
     await isDirectoryUpdated((ref) => ref !== 'p03');
-    expect(await refresh()).toStrictEqual([]);
+    const news = await refresh();
+    const found = await db
+      .select({ ref: mappingCandidates.sourcePlayerRef, at: mappingCandidates.foundAt })
+      .from(mappingCandidates)
+      .orderBy(mappingCandidates.sourcePlayerRef);
     const [after] = await pendingMappings(db);
-    expect(
-      after?.candidates.map((candidate) => [candidate.sourcePlayerRef, candidate.isPreselected]),
-    ).toStrictEqual([
-      ['p02', false],
-      ['p03', true],
-    ]);
+    expect({
+      news,
+      found,
+      marks: after?.candidates.map((candidate) => [
+        candidate.sourcePlayerRef,
+        candidate.isPreselected,
+      ]),
+    }).toStrictEqual({
+      news: [],
+      found: [
+        { ref: 'p02', at: new Date(START) },
+        { ref: 'p03', at: new Date(START - FOUND_EARLIER_MS) },
+      ],
+      marks: [
+        ['p02', false],
+        ['p03', true],
+      ],
+    });
     expect(after?.candidates[1]).toStrictEqual(pending?.candidates[1]);
   });
 

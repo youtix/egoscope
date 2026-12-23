@@ -128,6 +128,12 @@ describe('the current season of a day', () => {
       season: '2025-26',
     },
     {
+      what: 'the season in progress on the day of its first game',
+      spans: [ENDED, STORED],
+      todayOn: STORED.firstGameOn,
+      season: '2025-26',
+    },
+    {
       what: 'the season that ended last, between seasons once the coming schedule is stored',
       spans: [ENDED, STORED],
       todayOn: IN_SUMMER_ON,

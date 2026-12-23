@@ -276,7 +276,8 @@ describe('the names searched for a followed player', () => {
       {
         what: 'a two-word name without its first-name-only variant, accents folded, and with its two-word ones',
         name: 'Dario Castell',
-        variants: ['Darío', 'D. Castell', 'Dario-Castell'],
+        // The second is decomposed: two words unfolded, its accent a mark of its own.
+        variants: ['Darío', 'Dari\u{301}o', 'D. Castell', 'Dario-Castell'],
         searched: ['Dario Castell', 'D. Castell', 'Dario-Castell'],
       },
       {
