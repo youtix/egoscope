@@ -22,7 +22,7 @@ import {
   insertUnmappedPlayer,
   setOwnerParam,
 } from '@/lib/testing';
-import { fixedClock, gameDayStart, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, gameDayStart, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 import { assertNoBettingWords } from '@/lib/wording';
 
 import { GamesBlock } from './games-block';
@@ -123,7 +123,7 @@ function teamGame(
   day: string,
   overrides: Partial<StoredGame> = {},
 ): TeamGame<StoredGame> {
-  const scheduledStartAt = toEpochMs(gameDayStart(day) + 23 * 60 * 60 * 1000);
+  const scheduledStartAt = toEpochMs(gameDayStart(toIsoDate(day)) + 23 * 60 * 60 * 1000);
   return {
     teamId: 3,
     participation: 'played',
@@ -416,7 +416,11 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await block(player.id);
 
-    expect(vi.mocked(gameLog)).toHaveBeenCalledWith(db, player.id, gameDayStart('2026-10-20') - 1);
+    expect(vi.mocked(gameLog)).toHaveBeenCalledWith(
+      db,
+      player.id,
+      gameDayStart(toIsoDate('2026-10-20')) - 1,
+    );
     expect(vi.mocked(seasonsOf)).toHaveBeenCalledWith(db, player.id, {
       at: AT,
       firstCoveredSeason: '1993-94',
@@ -495,7 +499,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-16] says in words that his statistics cannot be read when the database fails', async () => {
-    harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'not_configured' } });
+    harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
 
     const { container } = await block(UNKNOWN_PLAYER);
 

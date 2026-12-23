@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
 import { err, ok } from '@/lib/result';
-import { gameDayStart, toEpochMs } from '@/lib/time';
+import { gameDayStart, toEpochMs, toIsoDate } from '@/lib/time';
 import { DefinitionList } from '@/lib/ui';
 import { assertNoBettingWords } from '@/lib/wording';
 
@@ -95,7 +95,7 @@ describe('nextGameItems', () => {
 
   it('[STA-31] [CL-STA-14] shows a game whose time is to be determined on its US date with "time TBD", never 00:00', () => {
     const tbd = upcoming({
-      scheduledStartAt: gameDayStart('2025-03-14'),
+      scheduledStartAt: gameDayStart(toIsoDate('2025-03-14')),
       isStartTimeTbd: true,
       venue: 'home',
       phase: 'playoffs',

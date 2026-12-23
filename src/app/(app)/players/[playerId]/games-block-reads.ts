@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { firstCoveredSeason, gameLog, indicators, seasonsOf, seasonSpans } from '@/lib/games';
-import { gameDayStart, toEpochMs } from '@/lib/time';
+import { gameDayStart, toEpochMs, toIsoDate } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
 import type { StoredGame } from '@/lib/games';
@@ -35,7 +35,7 @@ async function teamGamesOf(
   if (span === undefined) {
     return [];
   }
-  const after = toEpochMs(gameDayStart(span.firstGameOn) - JUST_BEFORE_MS);
+  const after = toEpochMs(gameDayStart(toIsoDate(span.firstGameOn)) - JUST_BEFORE_MS);
   const log = await gameLog(db, playerId, after);
   return log.filter(({ game }) => game.season === season);
 }

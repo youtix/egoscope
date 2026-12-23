@@ -1,7 +1,7 @@
 // The facts of the games block of the player page, as its definition lists show them:
 // his next game, his indicators, a season baseline and the progress of a long fetch, each
 // written by the formatters of `@/lib/time` and `@/lib/wording` (IHM-22, IHM-61).
-import { formatDate, formatGameTime, userDay } from '@/lib/time';
+import { formatDate, formatGameTime, toEpochMs, toIsoDate, userDay } from '@/lib/time';
 import { Badge, GlossaryTerm } from '@/lib/ui';
 import {
   formatCount,
@@ -63,7 +63,14 @@ export function nextGameItems(
     return [{ term, details }];
   }
   return [
-    { term, details: formatGameTime(game, zone, 'full') },
+    {
+      term,
+      details: formatGameTime(
+        { scheduledStartAt: toEpochMs(game.scheduledStartAt), isStartTimeTbd: game.isStartTimeTbd },
+        zone,
+        'full',
+      ),
+    },
     {
       term: sentence('interface.opponent'),
       details:
@@ -97,7 +104,7 @@ export function indicatorItems(stored: PlayerIndicators): readonly DefinitionIte
     },
     {
       term: sentence('statistics.lastGamePlayed'),
-      details: lastOn === null ? none : formatDate(lastOn),
+      details: lastOn === null ? none : formatDate(toIsoDate(lastOn)),
     },
     {
       term: sentence('statistics.consecutiveGamesMissed'),

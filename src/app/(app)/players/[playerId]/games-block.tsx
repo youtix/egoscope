@@ -15,7 +15,7 @@ import {
 import { getParam } from '@/lib/params';
 import { paramsInForce } from '@/lib/sensitivity';
 import { seasonOfDate } from '@/lib/stats-engine';
-import { formatGameTime, now } from '@/lib/time';
+import { formatGameTime, now, toEpochMs } from '@/lib/time';
 import { Card, DefinitionList, EmptyState, GlossaryTerm, Notice, StatusPill } from '@/lib/ui';
 import { label, sentence } from '@/lib/wording';
 
@@ -97,7 +97,11 @@ async function statisticsOf(
     progress: progress.ok && !progress.value.isFinished ? progressItems(progress.value, zone) : [],
     games: refetchableGames(season.seasonGames).map(({ game }) => ({
       value: String(game.id),
-      label: formatGameTime(game, zone, 'full'),
+      label: formatGameTime(
+        { scheduledStartAt: toEpochMs(game.scheduledStartAt), isStartTimeTbd: game.isStartTimeTbd },
+        zone,
+        'full',
+      ),
     })),
   };
 }

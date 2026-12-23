@@ -16,7 +16,7 @@ import { err, ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer } from '@/lib/testing';
-import { fixedClock, gameDayStart, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, gameDayStart, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { refetchStatistics } from './games-block-actions';
 
@@ -99,7 +99,7 @@ function teamGame(
   day: string,
   status: StoredGame['status'] = 'final',
 ): TeamGame<StoredGame> {
-  const scheduledStartAt = toEpochMs(gameDayStart(day));
+  const scheduledStartAt = toEpochMs(gameDayStart(toIsoDate(day)));
   return {
     teamId: 3,
     participation: status === 'final' ? 'played' : null,
@@ -248,7 +248,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(requestRefetch).toHaveBeenCalledWith(db, { kind: 'game', gameId: 80, priority: 3 });
     expect(requestRun).toHaveBeenCalledWith(db, registry(), 'statistics-fetch');
-    expect(gameLog).toHaveBeenCalledWith(db, playerId, gameDayStart('2026-10-20') - 1);
+    expect(gameLog).toHaveBeenCalledWith(db, playerId, gameDayStart(toIsoDate('2026-10-20')) - 1);
   });
 
   it('[STA-44] [STA-40] refetches his whole history at level 5', async () => {
@@ -399,7 +399,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       failed(UNAVAILABLE),
     );
 
-    harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'not_configured' } });
+    harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
 
     await expect(refetched(playerId, { scope: 'history' })).resolves.toStrictEqual(
       failed(UNAVAILABLE),
