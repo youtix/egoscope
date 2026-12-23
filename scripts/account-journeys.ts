@@ -1,0 +1,137 @@
+/**
+ * The folder of the account journeys: the journeys that change the account, or a state of the
+ * whole installation that no instance isolates, run in the account project of
+ * playwright.config.ts, on a server of their own, one file at a time, in the order of their
+ * names. Each journey is a spec file of its own, `journey-NNN-<name>.spec.ts`, so that its
+ * number fixes its place: the access journeys at 000 and 010 open the run, the closing check at
+ * 999 ends it, and a new journey takes the next multiple of ten. This file imports nothing, so
+ * that both playwright.config.ts and its test can load it; account-journeys.test.ts proves the
+ * order.
+ */
+
+/** The `testMatch` of the account project: every spec file of e2e/account/, none below it. */
+export const ACCOUNT_JOURNEYS_MATCH = 'account/*.spec.ts';
+
+/** The files of e2e/account/, as POSIX paths relative to it, and the text of each. */
+type JourneyFolder = Readonly<{
+  files: readonly string[];
+  sources: Readonly<Record<string, string>>;
+}>;
+
+// Where the folder stands, as a problem names it.
+const FOLDER = 'e2e/account';
+// What makes a file a spec file, which Playwright runs.
+const SPEC = '.spec.';
+// The name of a journey file: the word journey, three digits, then a kebab-case name of letters.
+const JOURNEY = /^journey-(?<number>\d{3})-[a-z]+(?:-[a-z]+)*\.spec\.ts$/u;
+// Every journey number is a multiple of this step, so that a new one fits after the highest.
+const NUMBER_STEP = 10;
+// A mode of Playwright of its own, which would change the order of the tests of a file.
+const MODE = /\.(?:configure|serial|parallel)\b/u;
+// A `test.use` of a spec file, and an extension of `test` in any file of the folder, either of
+// which may give the tests of a file another worker, which runs after every file of the common one.
+const USE = /\btest\.use\(/u;
+const EXTEND = '.extend(';
+const MISNAMED =
+  'is not named journey-NNN-<name>.spec.ts: the word journey, three digits, then a kebab-case name of letters';
+const MODE_PROBLEM = 'sets a mode of its own, which would change the order of its tests';
+const WORKER_PROBLEM =
+  'uses or extends test, which may give its tests a worker of their own and move them out of their order';
+const CLOSING_PROBLEM = 'does not log the owner in and expect Home, as the closing check does';
+
+const ACCESS_JOURNEYS = 'journey-000-access-journeys.spec.ts';
+const AFTER_ACCESS = 'journey-010-after-access.spec.ts';
+const CLOSING_CHECK = 'journey-999-closing-check.spec.ts';
+// The numbers that only the access journeys hold, and the one that only the closing check holds.
+const ACCESS_NUMBERS: ReadonlySet<string> = new Set(['000', '010']);
+const ACCESS_FILES: ReadonlySet<string> = new Set([ACCESS_JOURNEYS, AFTER_ACCESS]);
+const CLOSING_NUMBER = '999';
+// The two lines of the closing check: the owner still logs in, and Home shows.
+const CLOSING_LINES = [
+  '    await logInAsOwner(page);',
+  "    await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();",
+];
+// The files that the run needs, and why, in the order in which their absence is reported.
+const REQUIRED: readonly (readonly [string, string])[] = [
+  [ACCESS_JOURNEYS, 'is missing: the access journeys open the run'],
+  [AFTER_ACCESS, 'is missing: it proves that the run goes on from the access journeys'],
+  [CLOSING_CHECK, 'is missing: the closing check ends the run'],
+];
+
+/** `left` against `right` by code unit, the same on every machine. */
+function byCodeUnit(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+  return left > right ? 1 : 0;
+}
+
+/** What is wrong with the number `number` of the journey file `name`, if anything. */
+function numberProblem(name: string, number: string): string | undefined {
+  if (number === CLOSING_NUMBER) {
+    return name === CLOSING_CHECK
+      ? undefined
+      : `holds ${number}, which only the closing check holds`;
+  }
+  if (Number(number) % NUMBER_STEP !== 0) {
+    return `holds ${number}, which is not a multiple of ten`;
+  }
+  if (ACCESS_NUMBERS.has(number) && !ACCESS_FILES.has(name)) {
+    return `holds ${number}, which only the access journeys hold`;
+  }
+  return undefined;
+}
+
+/** What is wrong with the name of the spec file `name` of the folder itself, if anything. */
+function nameProblem(name: string): string | undefined {
+  const number = JOURNEY.exec(name)?.groups?.['number'];
+  return number === undefined ? MISNAMED : numberProblem(name, number);
+}
+
+/** Whether `path` is the closing check without a line that logs the owner in or expects Home. */
+function isClosingCheckWrong(path: string, source: string): boolean {
+  const lines = new Set(source.split('\n'));
+  return path === CLOSING_CHECK && CLOSING_LINES.some((line) => !lines.has(line));
+}
+
+/** What is wrong with the place and the name of the spec file at `path`, named `name`. */
+function placeProblem(path: string, name: string): string | undefined {
+  return name === path
+    ? nameProblem(name)
+    : 'lies in a subfolder, which the account project does not run';
+}
+
+/** What is wrong with the file at `path` whose text is `source`, in the order of the checks. */
+function fileProblems(path: string, source: string): readonly string[] {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const isSpec = name.includes(SPEC);
+  const problems = [
+    isSpec ? placeProblem(path, name) : undefined,
+    isSpec && MODE.test(source) ? MODE_PROBLEM : undefined,
+    (isSpec && USE.test(source)) || source.includes(EXTEND) ? WORKER_PROBLEM : undefined,
+    isClosingCheckWrong(path, source) ? CLOSING_PROBLEM : undefined,
+  ];
+  return problems
+    .filter((problem) => problem !== undefined)
+    .map((problem) => `${FOLDER}/${path}: ${problem}`);
+}
+
+/**
+ * Reads the folder of the account journeys, `folder`: every file under e2e/account/,
+ * subfolders included, and its text. Gives its problems, each `e2e/account/<path>: <what>`, in
+ * the order of the paths sorted by code unit, then the missing files: a spec file in a
+ * subfolder, a spec file not named `journey-NNN-<name>.spec.ts`, a number that is not a
+ * multiple of ten (999 excepted), 999 on another file than the closing check, 000 or 010 on
+ * another file than the access journeys, a mode of its own, a `test.use` or an extension of
+ * `test`, a closing check that does not log the owner in and expect Home, and a missing access
+ * journey or closing check. Test support of the end-to-end tests: it cites no requirement.
+ */
+export function journeyFolderProblems(folder: JourneyFolder): readonly string[] {
+  const found = folder.files
+    .toSorted(byCodeUnit)
+    .flatMap((path) => fileProblems(path, folder.sources[path] ?? ''));
+  const missing = REQUIRED.filter(([name]) => !folder.files.includes(name)).map(
+    ([name, why]) => `${FOLDER}/${name}: ${why}`,
+  );
+  return [...found, ...missing];
+}

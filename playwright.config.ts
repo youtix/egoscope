@@ -8,7 +8,7 @@ import {
   hermeticServer,
   serverUrl,
 } from './e2e/fixtures/hermetic-server';
-import { ACCOUNT_ORDER } from './scripts/journey-order';
+import { ACCOUNT_JOURNEYS_MATCH } from './scripts/account-journeys';
 
 import type { SessionOptions } from './e2e/fixtures/test';
 
@@ -83,12 +83,13 @@ export default defineConfig<SessionOptions>({
       use: { ...PHONE, baseURL: serverUrl(1) },
     },
     // The account journeys, which open their sessions themselves, on the desktop, the phone
-    // joining as a second device. The project runs one file, the list ACCOUNT_ORDER of
-    // scripts/journey-order.ts, which calls the journey files one after another, in the
-    // order that its test pins; a file's tests run in the order they are declared.
+    // joining as a second device. They are one spec file each, and run one file at a time on
+    // the account server, in the order of their names, which scripts/account-journeys.test.ts
+    // pins; a file's tests run in the order they are declared.
     {
       name: 'account',
-      testMatch: ACCOUNT_ORDER,
+      testMatch: ACCOUNT_JOURNEYS_MATCH,
+      workers: 1,
       use: { ...DESKTOP, baseURL: accountServerUrl(), signedIn: false },
     },
     // The journeys of a first start, signed in, on the desktop and on the phone, so that
