@@ -45,16 +45,9 @@ import { copyLedger } from '@/lib/events';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
 
-import type {
-  ArchiveRefusal,
-  FailedCheck,
-  LedgerReapplied,
-  Restored,
-  RestoreRefusal,
-  RestoreSteps,
-  RestoreSummary,
-  SourceRefusal,
-} from '@/lib/backups';
+import { checkText, refusalText, summaryLines } from './restore-texts';
+
+import type { LedgerReapplied, Restored, RestoreSteps } from '@/lib/backups';
 import type { Database } from '@/lib/db';
 import type { Secret, ServerEnv } from '@/lib/env';
 import type { Result } from '@/lib/result';
@@ -105,138 +98,6 @@ export function sourceOf(args: readonly string[]): Source | null {
     return second === undefined ? null : { kind: 'backup', name: second };
   }
   return second === undefined && !first.startsWith('--') ? { kind: 'file', path: first } : null;
-}
-
-/** What the command says when the target has no account and cannot get one. */
-function accountText(error: Extract<RestoreRefusal, { kind: 'account' }>['error']): string {
-  switch (error.kind) {
-    case 'initial-password-missing': {
-      return 'The target database has no account: set INITIAL_PASSWORD, from which the restore creates it.';
-    }
-    case 'initial-password-too-short': {
-      return `The target database has no account and INITIAL_PASSWORD is too short to create it: set one of at least ${String(error.minLength)} characters.`;
-    }
-    case 'invalid-server-env': {
-      return `The server environment is invalid: ${error.variables.join(', ')}.`;
-    }
-  }
-}
-
-/** What the command says of an archive that it does not restore. */
-function archiveText(refusal: ArchiveRefusal): string {
-  switch (refusal.kind) {
-    case 'not_an_archive': {
-      return 'This file is neither a complete full export nor a complete backup of Egoscope: take the file again, whole.';
-    }
-    case 'invalid_manifest': {
-      return 'The manifest of this archive cannot be read: take an archive that Egoscope made, unchanged.';
-    }
-    case 'foreign_schema': {
-      return 'Another version of Egoscope made this archive: restore it with the version that made it.';
-    }
-    case 'changed_file': {
-      return `The file ${refusal.table}.jsonl of this archive does not match its manifest: take a copy of the archive that has not changed.`;
-    }
-  }
-}
-
-/** What the command says of a file that it cannot read, or a backup that it cannot decrypt. */
-function sourceText(refusal: Exclude<SourceRefusal, ArchiveRefusal>): string {
-  switch (refusal.kind) {
-    case 'missing_key': {
-      return 'This file is a backup, which needs BACKUP_ENCRYPTION_KEY: set it to the key the backup was made with.';
-    }
-    case 'not_authentic': {
-      return 'This backup does not decrypt under BACKUP_ENCRYPTION_KEY: set the key it was made with, or take a copy of the file that has not changed.';
-    }
-    case 'backup_not_found': {
-      return `The backup storage holds no complete backup named ${refusal.name}: give the name of a backup that the storage lists.`;
-    }
-    case 'storage_failed': {
-      const cause = refusal.error === null ? 'cut_short' : refusal.error.kind;
-      return `The backup could not be downloaded (${cause}): check the backup storage's configuration and run the command again.`;
-    }
-  }
-}
-
-/** What the command says of a refusal, in one sentence that says how to put it right. */
-export function refusalText(refusal: RestoreRefusal | SourceRefusal): string {
-  switch (refusal.kind) {
-    case 'missing_key':
-    case 'not_authentic':
-    case 'backup_not_found':
-    case 'storage_failed': {
-      return sourceText(refusal);
-    }
-    case 'not_an_archive':
-    case 'invalid_manifest':
-    case 'foreign_schema':
-    case 'changed_file': {
-      return archiveText(refusal);
-    }
-    case 'account': {
-      return accountText(refusal.error);
-    }
-  }
-}
-
-/** What the command says of a failed check of the restore's consistency. */
-export function checkText(failed: FailedCheck): string {
-  switch (failed.check) {
-    case 'rows': {
-      return `Table ${failed.table}: ${String(failed.loaded)} rows loaded where the manifest gives ${String(failed.expected)}.`;
-    }
-    case 'foreign_key': {
-      return `Table ${failed.table}: ${String(failed.rows)} rows whose ${failed.columns.join(', ')} name no row.`;
-    }
-    case 'counter': {
-      return `The withdrawn-events counter is ${String(failed.counted)}, below the backup's ${String(failed.expected)}.`;
-    }
-    case 'merged_without_survivor': {
-      return `Types withdrawn as merged that name no surviving type: ${failed.types.join(', ')}.`;
-    }
-  }
-}
-
-/** An instant as the command prints it: ISO 8601 in UTC. */
-const instant = (at: number) => new Date(at).toISOString();
-
-/** The warnings of CL-TRV-06 that `summary` calls for. */
-function warningsOf(summary: RestoreSummary): readonly string[] {
-  const backupDate = instant(summary.backupCreatedAt);
-  return [
-    ...(summary.ledgerCarriedOver
-      ? []
-      : [
-          `The withdrawal ledger could not be carried over: events withdrawn after ${backupDate} may be back and must be withdrawn again.`,
-        ]),
-    ...(summary.olderThanHorizon
-      ? [
-          `This file is older than the fingerprint horizon: events withdrawn between ${backupDate} and ${instant(summary.horizonStart)} may be back.`,
-        ]
-      : []),
-    ...(summary.eventsToCheck.length === 0
-      ? []
-      : [
-          `Events to check: several events, or none on the day but some close to it, match a withdrawal: ${summary.eventsToCheck.join(', ')}.`,
-        ]),
-  ];
-}
-
-/** The lines of the restore summary, with the warnings of CL-TRV-06 (TRV-53, CA-TRV-16). */
-export function summaryLines(summary: RestoreSummary): readonly string[] {
-  const { counts } = summary;
-  const backupDate = instant(summary.backupCreatedAt);
-  const kind = summary.sourceKind === 'backup' ? 'backup' : 'full export';
-  return [
-    `Restored the ${kind} of ${backupDate}: ${String(counts.players)} players, ${String(counts.events)} events, ${String(counts.cases)} cases, ${String(counts.researchResults)} research results.`,
-    `Players deleted again: ${String(summary.playersDeletedAgain)}. Events withdrawn again: ${String(summary.eventsWithdrawnAgain)}.`,
-    `Changes made after ${backupDate} — imports, corrections, dismissals, requalifications, settings — are lost.`,
-    ...warningsOf(summary),
-    summary.consistencyCheckPassed
-      ? 'The consistency check passed.'
-      : 'The consistency check failed: the restore is kept.',
-  ];
 }
 
 /** The bytes of the file that `source` names, read from the disk or downloaded. */
@@ -315,29 +176,46 @@ function codeOf(error: unknown): string {
 export type Restoring = Readonly<{ source: Source; key: Secret | null; steps: RestoreSteps }>;
 
 /**
- * The restore of `source` into `target`, migrated, with `steps`, and the summary it prints
- * (TRV-53, CL-TRV-06): its exit status, 1 for a refusal, a stop, or a restore kept whose
- * consistency check failed.
+ * The restore of `source` into `target`, with `steps`, or what the command says instead: a
+ * refusal, or a stop that the transaction undid whole.
  */
-export async function restoreFrom(
+async function restoredFrom(
   target: Database,
   { source, key, steps }: Restoring,
-): Promise<number> {
+): Promise<Result<Restored, string>> {
   try {
     const archive = await archiveFrom(target, source, key);
     if (!archive.ok) {
-      console.error(`✖ restore: ${archive.error}`);
-      return 1;
+      return err(`✖ restore: ${archive.error}`);
     }
     const restored = await restore(target, archive.value, steps);
-    if (!restored.ok) {
-      console.error(`✖ restore: ${refusalText(restored.error)} Nothing was restored.`);
-      return 1;
-    }
+    return restored.ok
+      ? restored
+      : err(`✖ restore: ${refusalText(restored.error)} Nothing was restored.`);
+  } catch (error) {
+    return err(
+      `✖ restore: the restore stopped (${codeOf(error)}); its transaction keeps all of it or none of it: run the command again.`,
+    );
+  }
+}
+
+/**
+ * The restore of `source` into `target`, migrated, with `steps`, and the summary it prints
+ * (TRV-53, CL-TRV-06): its exit status, 1 for a refusal, a stop, or a restore kept whose
+ * consistency check failed. A stop after the commit says that the restore is kept, since a
+ * second run would restore again.
+ */
+export async function restoreFrom(target: Database, restoring: Restoring): Promise<number> {
+  const restored = await restoredFrom(target, restoring);
+  if (!restored.ok) {
+    console.error(restored.error);
+    return 1;
+  }
+  try {
     return await reported(target, restored.value);
   } catch (error) {
     console.error(
-      `✖ restore: the restore stopped (${codeOf(error)}); its transaction keeps all of it or none of it: run the command again.`,
+      `✖ restore: the restore is kept, but its summary could not be read (${codeOf(error)}): do not run the command again; run the installation check of the status screen.`,
     );
     return 1;
   }
@@ -383,8 +261,11 @@ async function prepared(args: readonly string[]): Promise<Result<Prepared, strin
     : target;
 }
 
-/** The command, from its arguments to its exit status. */
-async function main(args: readonly string[]): Promise<number> {
+/**
+ * The command, from its arguments to its exit status: the target and the previous database
+ * come from its environment (CL-TRV-06, TRV-77 step 4).
+ */
+export async function main(args: readonly string[]): Promise<number> {
   const command = await prepared(args);
   if (!command.ok) {
     console.error(command.error);

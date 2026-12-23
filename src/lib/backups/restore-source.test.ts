@@ -116,7 +116,7 @@ describe('downloadBackup', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it.each([['list' as const], ['download' as const]])(
-    '[TRV-53] [TRV-41] [TRV-42] refuses when the storage fails to %s, and journals no failed call, since the command answers at once',
+    '[TRV-53] refuses when the storage fails to %s, and journals no failed call, since the command answers at once',
     async (operation) => {
       await storage.upload(NAME, ARCHIVE, CONTEXT);
       storage.failNext(operation, UNAVAILABLE);

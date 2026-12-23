@@ -11,40 +11,53 @@ import {
   accounts,
   cases,
   createTestDatabase,
+  deletedPlayerEntries,
   events,
   followedPlayers,
   imports,
   restoreReports,
   teams,
+  withdrawalFingerprints,
+  withdrawnEventCounter,
 } from '@/lib/db';
 import { parseServerEnv, readServerEnv } from '@/lib/env';
 import { getProfile, processRecalculationJobs, requestFullRecalculation } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertDeletedPlayerEntry,
+  insertWithdrawalFingerprint,
   insertWithdrawnEventCount,
   MEDIA_STORM,
   profiledPlayer,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { checkText, refusalText, restoreFrom, sourceOf, stepsOf, summaryLines } from './restore';
+import { main, restoreFrom, sourceOf, stepsOf } from './restore';
 
 import type { Source } from './restore';
-import type { RestoreSteps, RestoreSummary } from '@/lib/backups';
+import type { RestoreSteps } from '@/lib/backups';
 import type { Database, DatabaseResult } from '@/lib/db';
 import type { StatsSourceAccess } from '@/lib/stats-source';
 
-// The databases behind `getDb()` and `getDirectDb()`, which the export reads.
+// The databases behind `getDb()` and `getDirectDb()`, which the export and the command read,
+// the previous database of the command, and the migration of its target.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   getDirectDb: vi.fn<() => Promise<DatabaseResult>>(),
+  getPreviousDirectDb: vi.fn<() => Promise<DatabaseResult>>(),
+  migrateDatabase: vi.fn<() => Promise<Readonly<{ ok: true }>>>(),
 }));
 
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
-  getDb: harness.getDb,
-  getDirectDb: harness.getDirectDb,
+  ...harness,
 }));
+
+// The summary that the command reads once the restore is committed.
+vi.mock(import('@/lib/backups'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, restoreSummary: vi.fn(original.restoreSummary) };
+});
 
 // The configuration that the account reads, and the storage that a backup is downloaded from.
 vi.mock(import('@/lib/env'), async (importOriginal) => {
@@ -163,6 +176,20 @@ async function withAccount(db: Database): Promise<Database> {
   });
   return db;
 }
+
+/** The withdrawal ledger of `db`: its entries with their instants, and its counter. */
+const ledgerOf = async (db: Database) => ({
+  fingerprints: await db
+    .select({
+      fingerprint: withdrawalFingerprints.fingerprint,
+      at: withdrawalFingerprints.createdAt,
+    })
+    .from(withdrawalFingerprints),
+  deletedPlayers: await db
+    .select({ fingerprint: deletedPlayerEntries.fingerprint, at: deletedPlayerEntries.createdAt })
+    .from(deletedPlayerEntries),
+  counter: await db.select({ value: withdrawnEventCounter.value }).from(withdrawnEventCounter),
+});
 
 /** A new database of the test's own. */
 async function freshDatabase(): Promise<Database> {
@@ -338,6 +365,115 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
   });
 
+  it.each([
+    ['given, from which it carries the ledger over first', true],
+    ['not configured, which leaves the ledger behind', false],
+  ])(
+    '[TRV-53] [CL-TRV-06] [CL-DSN-08] restores into the target of its environment, the previous database %s',
+    async (_what, given) => {
+      const file = fileOf(await exported(await freshDatabase()));
+      const previous = await freshDatabase();
+      await insertWithdrawalFingerprint(previous, {
+        playerId: 'player-a',
+        eventTypeId: MEDIA_STORM,
+        reference: T,
+      });
+      await insertDeletedPlayerEntry(previous, 'player-b');
+      await insertWithdrawnEventCount(previous, 3);
+      const target = await freshDatabase();
+      const untouched = await ledgerOf(target);
+      vi.mocked(readServerEnv).mockReturnValue(
+        parseServerEnv({
+          ...process.env,
+          INITIAL_PASSWORD: INITIAL,
+          DATABASE_URL: REFUSED_URL,
+          DATABASE_URL_UNPOOLED: REFUSED_URL,
+        }),
+      );
+      harness.migrateDatabase.mockResolvedValue({ ok: true });
+      harness.getDirectDb.mockResolvedValue({ ok: true, db: target });
+      harness.getPreviousDirectDb.mockResolvedValue(
+        given
+          ? { ok: true, db: previous }
+          : { ok: false, error: { kind: 'database-not-configured' } },
+      );
+      const output = printed();
+
+      const status = await main([file]);
+
+      const ledgerWarning = given
+        ? []
+        : [
+            'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
+          ];
+      expect([status, output()]).toStrictEqual([
+        0,
+        {
+          info: [
+            ...RESTORED_EMPTY,
+            ...ledgerWarning,
+            'The consistency check passed.',
+            'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
+            NEXT_STEP,
+          ],
+          error: [],
+        },
+      ]);
+      expect(harness.migrateDatabase).toHaveBeenCalledOnce();
+      const ledger = await ledgerOf(target);
+      expect(ledger).toStrictEqual(given ? await ledgerOf(previous) : untouched);
+      expect([ledger.fingerprints.length, ledger.deletedPlayers.length]).toStrictEqual(
+        given ? [1, 1] : [0, 0],
+      );
+      expect(ledger.counter.map(({ value }) => value).includes(3)).toBe(given);
+    },
+  );
+
+  it('[TRV-53] names a file that it cannot read, and restores nothing', async () => {
+    const target = await withAccount(await freshDatabase());
+    const missing = path.join(path.dirname(fileOf('')), 'missing.zip');
+    const output = printed();
+
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: missing }));
+
+    expect([status, output()]).toStrictEqual([
+      1,
+      {
+        info: [],
+        error: [
+          `✖ restore: The file ${missing} cannot be read (ENOENT): give the path of an export or a backup.`,
+        ],
+      },
+    ]);
+    await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-53] [TRV-64] says that a restore whose summary cannot be read after its commit is kept, and not to run it again', async () => {
+    const target = await withAccount(await freshDatabase());
+    const file = fileOf(await exported(await freshDatabase()));
+    vi.mocked(restoreSummary).mockRejectedValueOnce(
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:2 hunter2-value'), {
+        code: 'ECONNREFUSED',
+      }),
+    );
+    const output = printed();
+
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
+
+    expect([status, output()]).toStrictEqual([
+      1,
+      {
+        info: [],
+        error: [
+          '✖ restore: the restore is kept, but its summary could not be read (ECONNREFUSED): do not run the command again; run the installation check of the status screen.',
+        ],
+      },
+    ]);
+    await expect(
+      target.select({ passed: restoreReports.consistencyCheckPassed }).from(restoreReports),
+    ).resolves.toStrictEqual([{ passed: true }]);
+  });
+
   it('[TRV-53] [CA-TRV-16] gives, from the export restored into an empty database and recalculated, the same counts and the same profile', async () => {
     const source = await freshDatabase();
     const profiled = await profiledPlayer(source);
@@ -365,7 +501,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 });
 
-describe('the texts of the restore command', () => {
+describe('the arguments of the restore command', () => {
   it.each([
     [['export.zip'], { kind: 'file', path: 'export.zip' }],
     [
@@ -379,121 +515,5 @@ describe('the texts of the restore command', () => {
     [['--backup', 'a.bin', 'b.bin'], null],
   ])('[TRV-53] reads the source of the arguments %j', (args, source) => {
     expect(sourceOf(args)).toStrictEqual(source);
-  });
-
-  it.each([
-    [
-      { kind: 'not_authentic' as const },
-      'This backup does not decrypt under BACKUP_ENCRYPTION_KEY: set the key it was made with, or take a copy of the file that has not changed.',
-    ],
-    [
-      { kind: 'not_an_archive' as const },
-      'This file is neither a complete full export nor a complete backup of Egoscope: take the file again, whole.',
-    ],
-    [
-      { kind: 'invalid_manifest' as const },
-      'The manifest of this archive cannot be read: take an archive that Egoscope made, unchanged.',
-    ],
-    [
-      { kind: 'foreign_schema' as const },
-      'Another version of Egoscope made this archive: restore it with the version that made it.',
-    ],
-    [
-      { kind: 'changed_file' as const, table: 'teams' },
-      'The file teams.jsonl of this archive does not match its manifest: take a copy of the archive that has not changed.',
-    ],
-    [
-      { kind: 'backup_not_found' as const, name: 'b.bin' },
-      'The backup storage holds no complete backup named b.bin: give the name of a backup that the storage lists.',
-    ],
-    [
-      { kind: 'storage_failed' as const, error: { kind: 'unavailable' as const } },
-      "The backup could not be downloaded (unavailable): check the backup storage's configuration and run the command again.",
-    ],
-    [
-      { kind: 'storage_failed' as const, error: null },
-      "The backup could not be downloaded (cut_short): check the backup storage's configuration and run the command again.",
-    ],
-    [
-      { kind: 'account' as const, error: { kind: 'initial-password-missing' as const } },
-      'The target database has no account: set INITIAL_PASSWORD, from which the restore creates it.',
-    ],
-    [
-      {
-        kind: 'account' as const,
-        error: { kind: 'initial-password-too-short' as const, minLength: 12 },
-      },
-      'The target database has no account and INITIAL_PASSWORD is too short to create it: set one of at least 12 characters.',
-    ],
-    [
-      {
-        kind: 'account' as const,
-        error: { kind: 'invalid-server-env' as const, variables: ['FINGERPRINT_KEY'] },
-      },
-      'The server environment is invalid: FINGERPRINT_KEY.',
-    ],
-  ])('[TRV-53] says how to put right the refusal %j', (refusal, text) => {
-    expect(refusalText(refusal)).toBe(text);
-  });
-
-  it.each([
-    [
-      { check: 'rows' as const, table: 'teams', expected: 3, loaded: 2 },
-      'Table teams: 2 rows loaded where the manifest gives 3.',
-    ],
-    [
-      { check: 'foreign_key' as const, table: 'team_source_refs', columns: ['team_id'], rows: 2 },
-      'Table team_source_refs: 2 rows whose team_id name no row.',
-    ],
-    [
-      { check: 'counter' as const, expected: 3, counted: 1 },
-      "The withdrawn-events counter is 1, below the backup's 3.",
-    ],
-    [
-      { check: 'merged_without_survivor' as const, types: ['quiet-surge', 'still-surge'] },
-      'Types withdrawn as merged that name no surviving type: quiet-surge, still-surge.',
-    ],
-  ])('[TRV-53] [CL-TRV-06] names the failed check %j', (failed, text) => {
-    expect(checkText(failed)).toBe(text);
-  });
-
-  const summary: RestoreSummary = {
-    restoredAt: T,
-    backupCreatedAt: toEpochMs(Date.UTC(2026, 8, 20, 4)),
-    sourceKind: 'backup',
-    counts: { players: 3, events: 41, cases: 12, researchResults: 5 },
-    playersDeletedAgain: 1,
-    eventsWithdrawnAgain: 2,
-    eventsToCheck: [17, 23],
-    ledgerCarriedOver: true,
-    olderThanHorizon: true,
-    horizonStart: toEpochMs(Date.UTC(2026, 9, 6, 9)),
-    consistencyCheckPassed: false,
-  };
-
-  it('[TRV-53] [CA-TRV-16] [CL-TRV-06] writes the summary with its warnings', () => {
-    expect(summaryLines(summary)).toStrictEqual([
-      'Restored the backup of 2026-09-20T04:00:00.000Z: 3 players, 41 events, 12 cases, 5 research results.',
-      'Players deleted again: 1. Events withdrawn again: 2.',
-      'Changes made after 2026-09-20T04:00:00.000Z — imports, corrections, dismissals, requalifications, settings — are lost.',
-      'This file is older than the fingerprint horizon: events withdrawn between 2026-09-20T04:00:00.000Z and 2026-10-06T09:00:00.000Z may be back.',
-      'Events to check: several events, or none on the day but some close to it, match a withdrawal: 17, 23.',
-      'The consistency check failed: the restore is kept.',
-    ]);
-  });
-
-  it('[TRV-53] [CL-TRV-06] writes the warning of a ledger left behind, and no other', () => {
-    const plain = {
-      ...summary,
-      ledgerCarriedOver: false,
-      olderThanHorizon: false,
-      eventsToCheck: [],
-      consistencyCheckPassed: true,
-    };
-
-    expect(summaryLines(plain).slice(3)).toStrictEqual([
-      'The withdrawal ledger could not be carried over: events withdrawn after 2026-09-20T04:00:00.000Z may be back and must be withdrawn again.',
-      'The consistency check passed.',
-    ]);
   });
 });
