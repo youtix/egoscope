@@ -27,6 +27,7 @@ import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { Chat, ChatType } from '@/lib/telegram';
 import type { EpochMs } from '@/lib/time';
+import type { SQL } from 'drizzle-orm';
 
 /** What the owner needs to link a chat (TEL-29): the deep link, and its fallback. */
 export type LinkingStart = Readonly<{
@@ -77,7 +78,6 @@ const NOT_LINKED: UnlinkRefusal = { kind: 'not_linked' };
 const ALREADY_HANDLED: AlreadyHandled = { kind: 'already_handled' };
 /** The incident of a broken link (TEL-37), which a link closes. */
 export const BROKEN_LINK = { kind: 'telegram_link_broken' } as const;
-const DISCARDED = { status: 'discarded', discardReason: 'unlinked' } as const;
 
 // The category of the message kinds that have one (notifications domain model §4).
 const CATEGORIES = [
@@ -156,9 +156,13 @@ export const conversationOf = (type: ChatType): Exclude<ChatType, 'supergroup'> 
  * Writes the Telegram inbound filter (module map §1.9, TEL-31): the digests of the linked
  * chat's identifier and of the pending code (`filterDigests`). Without the secret nothing is
  * written: the webhook then refuses every request and polling reads the database (C-12). A
- * failed write is logged; the next pass that finds the filter missing writes it.
+ * failed write is logged; the next pass that finds the filter missing writes it. Exported for the
+ * module only.
  */
-async function writeFilter(linkedChat: number | null, pendingCode: string | null): Promise<void> {
+export async function writeFilter(
+  linkedChat: number | null,
+  pendingCode: string | null,
+): Promise<void> {
   const digests = filterDigests();
   if (digests === null) {
     return;
@@ -329,19 +333,26 @@ export async function confirmChatLink(
 }
 
 /**
- * Discards every message not yet sent as 'unlinked' (CL-TEL-20), journaling each one to
- * send or deferred that has a category (notifications domain model §2.2).
+ * Discards for `reason` every message not yet sent, to send, deferred or failed, that `which`
+ * selects, all of them without it (TEL-26, CL-TEL-20), journaling each one to send or deferred
+ * that has a category (notifications domain model §2.2). Exported for the module only.
  */
-async function discardUnsent(tx: Transaction): Promise<void> {
+export async function discardUnsent(
+  tx: Transaction,
+  reason: NonNullable<NotificationMessageRow['discardReason']>,
+  which?: SQL,
+): Promise<void> {
+  const discarded = { status: 'discarded', discardReason: reason } as const;
+  const { id: messageId, kind: messageKind, status } = notificationMessages;
   await tx
     .update(notificationMessages)
-    .set(DISCARDED)
-    .where(eq(notificationMessages.status, 'failed'));
+    .set(discarded)
+    .where(and(eq(status, 'failed'), which));
   const pending = await tx
     .update(notificationMessages)
-    .set(DISCARDED)
-    .where(inArray(notificationMessages.status, ['to_send', 'deferred']))
-    .returning({ id: notificationMessages.id, kind: notificationMessages.kind });
+    .set(discarded)
+    .where(and(inArray(status, ['to_send', 'deferred']), which))
+    .returning({ id: messageId, kind: messageKind });
   for (const { id, kind } of pending) {
     const category = categoryOf(kind);
     if (category === undefined) {
@@ -373,7 +384,7 @@ export async function unlink(db: Database): Promise<Result<undefined, UnlinkRefu
     } as const;
     await saveLink(tx, emptied, at);
     await expireCodes(tx, at);
-    await discardUnsent(tx);
+    await discardUnsent(tx, 'unlinked');
     await close(tx, BROKEN_LINK);
     await record(tx, { messageKey: 'telegram_unlinked' });
     return true;
