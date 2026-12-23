@@ -71,7 +71,9 @@ export const paths = {
   help: (): Route => '/help',
   alerts: (): Route => '/alerts',
   alertSheet: (sheetId: number): Route<`/alerts/${string}`> => `/alerts/${segment(sheetId)}`,
-  detectedEvents: (): Route => '/detected-events',
+  /** The detected events, or only one player's, whose block of the player page links here (IHM-32). */
+  detectedEvents: (player?: string): Route =>
+    player === undefined ? '/detected-events' : `/detected-events?${query({ player })}`,
   validationTable: (): Route => '/validation',
   collection: (): Route => '/collection',
   pressSources: (): Route => '/collection/sources',

@@ -71,6 +71,21 @@ export const detectionSentences = {
   instructionsFixed:
     "These instructions cannot be changed in the app: they change only with the app's versions.",
   instructionsNotRead: 'The model instructions could not be read: try again in a moment.',
+  // The detected-events block of the player page (JOU-03, JOU-26, DET-57, DET-43, DET-46,
+  // DET-25, DET-32, DET-33, CL-JOU-19, CL-DET-14, CL-DET-15, IHM-56): the label of the
+  // exposure indicator with its count and its window, a line's labels and the position of a
+  // dismissal, the empty state, and the link to the detected events of the player
+  playerExposure: 'Exposure',
+  playerExposureCount:
+    '{count} {count|article|articles} citing this player, over the last {days} {days|day|days}',
+  playerDetectedReason: 'Dismissal reason',
+  playerDetectedMarks: 'Marks',
+  playerDismissedBeforeTipOff: '{reason}, before tip-off',
+  playerDismissedAfterTipOff: '{reason}, after tip-off',
+  playerDetectedNone: 'No detected event yet',
+  playerDetectedNoneReason:
+    'The daily detection has found no event for this player in the press: the events it finds, dismissed ones included, appear here.',
+  playerDetectedShowAll: 'Show every detected event of this player',
 
   // The fate of an article: its references, recognized players, results and attached events
   // (DET-54, DET-53, DET-47, CL-DET-07, IHM-71).

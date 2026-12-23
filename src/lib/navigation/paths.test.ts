@@ -107,6 +107,13 @@ describe('paths', () => {
     expect(paths.journal(1042)).toBe('/journal?entry=1042');
   });
 
+  it('[IHM-32] opens the detected events filtered by a player, the key player holding his id', () => {
+    expect(paths.detectedEvents('5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f')).toBe(
+      '/detected-events?player=5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f',
+    );
+    expect(paths.detectedEvents()).toBe('/detected-events');
+  });
+
   it('[IHM-14] [CL-IHM-05] opens the display settings with a zone to preselect, encoded', () => {
     expect(paths.display('America/New_York')).toBe('/settings/display?zone=America%2FNew_York');
     expect(paths.display('Etc/GMT+5')).toBe('/settings/display?zone=Etc%2FGMT%2B5');

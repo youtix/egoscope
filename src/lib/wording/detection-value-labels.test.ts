@@ -17,6 +17,7 @@ describe('the value labels of news collection and event detection', () => {
       'NotRelevantReason',
       'PartRecognition',
       'FactOutcome',
+      'EventMark',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -96,5 +97,15 @@ describe('the value labels of news collection and event detection', () => {
         valueLabel('FactOutcome', value),
       ),
     ).toStrictEqual(['Attached', 'Linked to a proposal', 'Not relevant', 'Superseded']);
+  });
+
+  it('[DET-32] [DET-33] [DET-58] [DET-21] labels each mark of a detected event as glossary section 4.1 does, the derived one included', () => {
+    expect(VALUE_LABELS.EventMark).toStrictEqual([
+      ['dating_to_verify', 'Dating to verify'],
+      ['detected_after_tip_off', 'Detected after tip-off'],
+      ['possible_historical_duplicate', 'Possible duplicate of a historical event'],
+      ['description_to_review', 'Description to review'],
+    ]);
+    expect(valueLabel('EventMark', 'detected_after_tip_off')).toBe('Detected after tip-off');
   });
 });
