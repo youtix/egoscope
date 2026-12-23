@@ -24,6 +24,9 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
   return types.length > 0;
 }
 
+// The definition of the proposal, that of the factories' media storm, which the journey edits.
+const DEFINITION = 'Wide coverage of one player by the press in a short time.';
+
 /**
  * Writes the instance `key`: the proposed research type `own-edit-<key>`, named
  * `Bench dispute <key>`, its sheet that of the factories' media storm, with no version.
@@ -34,10 +37,9 @@ async function write(db: Database, key: InstanceKey): Promise<OwnTypeToEdit> {
     id: typeId(key),
     name: `Bench dispute ${key}`,
     status: 'proposed',
+    definition: DEFINITION,
   });
-  return {
-    eventType: { id: type.id, name: type.name, definition: type.definition ?? '' },
-  };
+  return { eventType: { id: type.id, name: type.name, definition: DEFINITION } };
 }
 
 /**
