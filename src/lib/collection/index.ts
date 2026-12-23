@@ -49,8 +49,9 @@ export type {
   TrialRefusal,
   UnknownZone,
 } from './source-trial';
-// run.ts, with on-demand.ts, the collection the owner asks for; source-read.ts,
-// read-record.ts, read-items.ts and read-gap.ts, the read of one source, are internal
+// run.ts, with on-demand.ts, the collection the owner asks for; run-chain.ts and
+// run-sources.ts, the rows and the sources of a run, and source-read.ts, read-record.ts,
+// read-items.ts and read-gap.ts, the read of one source, are internal
 export { runCollection } from './run';
 export type { CollectionChunk } from './run';
 export { requestOnDemand } from './on-demand';

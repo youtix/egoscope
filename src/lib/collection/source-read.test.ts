@@ -72,6 +72,8 @@ describe('the reads of a source in a run', { timeout: DATABASE_TEST_TIMEOUT_MS }
         { url: FEED, knownVersion: null },
       ],
     ]);
+    // Two signals are equal to `toStrictEqual`, whatever aborts them: this is the caller's.
+    expect(reads.mock.calls[0]?.[0].signal).toBe(signal);
     expect(guard.requests).toStrictEqual([
       { service: 'pressFeeds', estimate: { requests: 1 }, priority: false },
     ]);

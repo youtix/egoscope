@@ -138,6 +138,7 @@ describe(
       const failure = outcome === 'failure' ? { failureReason: 'unreachable' as const } : {};
       const overrides = { readAt: new Date(at), outcome, ...failure };
       await insertSourceRead(db, { taskRunId: run.id, pressSourceId, overrides });
+      return run.passId ?? '';
     }
 
     /** Journals that the occurrence of `task` due at `dueAt` was missed. */
@@ -193,6 +194,13 @@ describe(
     it('[CL-COL-13] does not hold when an occurrence of the collection was missed between the two passes', async () => {
       await passThatRead(PREVIOUS_AT);
       await missed(AT - 2 * HOUR_MS);
+      expect(await isTooShort()).toBe(false);
+    });
+
+    it('[CL-COL-13] does not hold when the occurrence was missed after the first row of the previous pass and before its resumption', async () => {
+      const previousPass = await passThatRead(PREVIOUS_AT);
+      await missed(PREVIOUS_AT + HOUR_MS);
+      await startedRun(previousPass, PREVIOUS_AT + 2 * HOUR_MS);
       expect(await isTooShort()).toBe(false);
     });
 

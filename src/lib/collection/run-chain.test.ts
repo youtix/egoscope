@@ -30,7 +30,7 @@ describe('the rows of a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
    */
   async function row(
     minutes: number,
-    result: 'succeeded' | 'interrupted',
+    result: 'succeeded' | 'failed' | 'interrupted',
     overrides: Partial<typeof taskRuns.$inferInsert> = {},
   ) {
     const at = new Date(AT + minutes * MINUTE_MS);
@@ -63,6 +63,16 @@ describe('the rows of a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const next = await row(10, 'succeeded', { trigger: 'on_demand' });
     expect({ resumption: await chainOf(resumption), next: await chainOf(next) }).toStrictEqual({
       resumption: [interrupted, resumption],
+      next: [next],
+    });
+  });
+
+  it('[COL-13] [CL-COL-20] holds only its own row after a run of the pass that failed, itself the resumption of an interrupted one', async () => {
+    const interrupted = await row(0, 'interrupted');
+    const failed = await row(5, 'failed');
+    const next = await row(10, 'succeeded', { trigger: 'on_demand' });
+    expect({ failed: await chainOf(failed), next: await chainOf(next) }).toStrictEqual({
+      failed: [interrupted, failed],
       next: [next],
     });
   });

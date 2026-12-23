@@ -86,11 +86,11 @@ async function readOnce(
  * Reads the feed at `request.url` up to `request.attempts` times in all, the first read
  * included (COL-13, CL-COL-09): each read goes through the press-feeds port and
  * `quotas.withQuota` (counted, never deferred) as a read without a known version, with a
- * deadline 15 seconds away and never past `request.endsAt`; after a failed read a retry follows the pause of its rank, 3
- * seconds before the second read, then 3 seconds more before each next one. The first read
- * that succeeds ends them; when every read failed, the last error is the read's. A
- * deferral, and a `not_modified` answer to a read without a known version, are bugs that
- * throw.
+ * deadline 15 seconds away and never past `request.endsAt`; after a failed read a retry
+ * follows the pause of its rank, 3 seconds before the second read, then 3 seconds more
+ * before each next one. The first read that succeeds ends them; when every read failed, the
+ * last error is the read's. A deferral, and a `not_modified` answer to a read without a
+ * known version, are bugs that throw.
  */
 export async function readFeed(
   db: Database,

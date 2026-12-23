@@ -4,10 +4,10 @@
 // read.
 import 'server-only';
 
-import { and, asc, eq, gt, inArray, lte, min, notExists, sql } from 'drizzle-orm';
+import { asc, eq, inArray, min, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { collectionSourceReads, pressSourceDeactivations, pressSources, taskRuns } from '@/lib/db';
+import { collectionSourceReads, taskRuns } from '@/lib/db';
 import { getParams, valueAt } from '@/lib/params';
 import { pressFeeds } from '@/lib/press-feeds';
 import { now, toEpochMs } from '@/lib/time';
@@ -15,6 +15,7 @@ import { now, toEpochMs } from '@/lib/time';
 import { finishRun } from './health';
 import { collectSource } from './read-record';
 import { runChain } from './run-chain';
+import { runSources } from './run-sources';
 import { readsDurationMs } from './source-read';
 
 import type { SourceOutcome } from './health';
@@ -126,44 +127,6 @@ const cursorSources = (cursor: string | null): ReadonlySet<number> =>
 const isHealthApplied = (reads: RunReads, listed: ReadonlySet<number>): boolean =>
   reads.latest !== null && !listed.has(reads.latest);
 
-/**
- * The sources that the run started at `firstStartedAt` reads, in the order they were added:
- * those active now that were already active at its start, added (attested) by then and
- * reactivated since by no change; deactivated and withdrawn ones are not read (COL-09,
- * COL-10). A source that the owner adds or reactivates during a run waits for the next
- * one: the set that the run reads can then only shrink, so that no source appears unread
- * after the read that applied the run's health, which would apply it twice (COL-15, COL-41).
- */
-async function runSources(db: Database, firstStartedAt: EpochMs): Promise<readonly RunSource[]> {
-  const start = new Date(firstStartedAt);
-  const reactivatedSince = db
-    .select({ id: pressSourceDeactivations.id })
-    .from(pressSourceDeactivations)
-    .where(
-      and(
-        eq(pressSourceDeactivations.pressSourceId, pressSources.id),
-        gt(pressSourceDeactivations.reactivatedAt, start),
-      ),
-    );
-  return db
-    .select({
-      id: pressSources.id,
-      outletName: pressSources.outletName,
-      feedUrl: pressSources.feedUrl,
-      language: pressSources.language,
-      outletTimeZone: pressSources.outletTimeZone,
-    })
-    .from(pressSources)
-    .where(
-      and(
-        eq(pressSources.activationStatus, 'active'),
-        lte(pressSources.publicSportsPressAttestedAt, start),
-        notExists(reactivatedSince),
-      ),
-    )
-    .orderBy(asc(pressSources.id));
-}
-
 /** The run of the chunk, with its start, the maximum age in force then and the parameters (CL-COL-04). */
 async function sourceRun(
   db: Database,
@@ -188,11 +151,11 @@ const cursorOf = (outcomes: ReadonlyMap<number, SourceOutcome>): string =>
 
 /**
  * Applies the health of a run's failures, one outcome per source it read, its facts emitted
- * under the pass `passId` (COL-41, COL-44).
+ * under the run's pass (COL-41, COL-44).
  */
 const applyHealth = async (
   tx: Transaction,
-  passId: string,
+  { passId }: SourceRun,
   outcomes: Iterable<SourceOutcome>,
 ): Promise<void> => finishRun(tx, { outcomes: [...outcomes], passId });
 
@@ -222,7 +185,7 @@ async function readSources(
     }
     const finish: RunFinish | null =
       source === last
-        ? async (tx, outcome) => applyHealth(tx, run.passId, [...outcomes.values(), outcome])
+        ? async (tx, outcome) => applyHealth(tx, run, [...outcomes.values(), outcome])
         : null;
     outcomes.set(source.id, await collectSource(db, feeds, { source, run, finish }));
   }
@@ -263,7 +226,7 @@ export async function runCollection(db: Database, chunk: CollectionChunk): Promi
     return readSources(db, access.feeds, { run, unread, outcomes: reads.outcomes, chunk });
   }
   if (!isHealthApplied(reads, listed)) {
-    await db.transaction(async (tx) => applyHealth(tx, chunk.passId, reads.outcomes.values()));
+    await db.transaction(async (tx) => applyHealth(tx, run, reads.outcomes.values()));
   }
   return SUCCEEDED;
 }

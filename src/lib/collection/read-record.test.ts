@@ -11,6 +11,7 @@ import {
   incidents,
   journalEntries,
   journalTechnicalDetails,
+  outboxFacts,
   pressSources,
 } from '@/lib/db';
 import { record } from '@/lib/journal';
@@ -100,7 +101,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       .select()
       .from(collectionSourceReads)
       .where(eq(collectionSourceReads.taskRunId, row.id));
-    return { outcome, read, runId: row.id };
+    return { outcome, read, runId: row.id, passId: row.passId };
   }
 
   /** The read row of `source` collected in a new run started `startedAgo` before AT. */
@@ -309,6 +310,29 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(warning).toStrictEqual([]);
   });
 
+  it('[COL-46] [COL-42] [CL-COL-13] opens the warnings of a read under the run’s pass: a source silent, and a feed too short after the previous pass read it', async () => {
+    // A dated item without a title is not stored, yet it ends a gap from R a day ago.
+    const { link, published } = publishedAgo(HOUR_MS);
+    const source = await sourceOf({ items: [{ link, title: '<b></b>', published }] }, DAY_MS);
+    const aDay = { silencePeriodDays: 1 };
+    await db.update(pressSources).set(aDay).where(eq(pressSources.id, source.id));
+    const previousPass = { passId: randomUUID(), startedAt: ago(DAY_MS) };
+    const previous = await insertCollectionRun(db, { overrides: previousPass });
+    const overrides = { readAt: ago(DAY_MS) };
+    await insertSourceRead(db, { taskRunId: previous.id, pressSourceId: source.id, overrides });
+    const { read, passId } = await collect(source);
+    expect(read).toMatchObject({ itemsRead: 1, incomplete: 1, newArticles: 0 });
+    const facts = await db
+      .select({ cause: incidents.kind, fact: outboxFacts.kind, passId: outboxFacts.passId })
+      .from(outboxFacts)
+      .innerJoin(incidents, eq(incidents.id, outboxFacts.incidentId))
+      .orderBy(asc(incidents.kind));
+    expect(facts).toStrictEqual([
+      { cause: 'feed_too_short', fact: 'incident_opened', passId },
+      { cause: 'press_source_silent', fact: 'incident_opened', passId },
+    ]);
+  });
+
   it('[COL-24] [COL-45] [CA-COL-20] with R six days ago and a 3-day maximum age, stores an item 8 days old and counts one 10 days old as too old', async () => {
     const source = await sourceOf(fixtures.feeds.catchUpBounds, 6 * DAY_MS);
     const { read } = await collect(source);
@@ -450,12 +474,13 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(await db.select().from(collectionGaps)).toStrictEqual([]);
   });
 
-  it('[COL-15] [COL-41] writes the finish of the run’s last read in the read’s transaction, after its row, and nothing of the read when the finish fails', async () => {
+  it('[COL-15] [COL-41] writes the finish of the run’s last read in the read’s transaction, after its row and its journal entry, and nothing of the read when the finish fails', async () => {
     const source = await sourceOf({ items: [ITEM] });
     const seen: unknown[] = [];
     const failingFinish: RunFinish = async (tx, outcome) => {
       const rows = await tx.select().from(collectionSourceReads);
-      seen.push(outcome, rows.length);
+      const journaled = await tx.select().from(journalEntries);
+      seen.push(outcome, [rows.length, journaled.length]);
       throw new Error('The finish failed.');
     };
     await expect(collect(source, 0, failingFinish)).rejects.toThrow('The finish failed.');
@@ -467,9 +492,9 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await expect(collect(source, 0, failingFinish)).rejects.toThrow('The finish failed.');
     expect(seen).toStrictEqual([
       { pressSourceId: source.id, outcome: 'success' },
-      1,
+      [1, 0],
       { pressSourceId: source.id, outcome: 'failure', readAt: AT },
-      1,
+      [1, 1],
     ]);
     const written = {
       reads: await db.select().from(collectionSourceReads),
