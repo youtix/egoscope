@@ -27,10 +27,13 @@ test.describe('the general trend of a type', () => {
     // The router keeps the pages it came from, hidden, beside the trend.
     const main = page.getByRole('main').filter({ visible: true });
     await expect(main.getByRole('heading', { level: 1, name: /^General trend/u })).toBeVisible();
+    // The type sheet, kept hidden, writes the same reminder.
     await expect(
-      main.getByText('The general trend describes all observed players, not any one of them.', {
-        exact: true,
-      }),
+      main
+        .getByText('The general trend describes all observed players, not any one of them.', {
+          exact: true,
+        })
+        .filter({ visible: true }),
     ).toBeVisible();
     await expect(main.getByRole('heading', { level: 2, name: 'Verdict history' })).toBeVisible();
     // A case is an item of the list with its link; its player and its origin are its facts.
