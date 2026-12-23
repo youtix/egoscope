@@ -154,7 +154,9 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
         id: TYPE_ID,
         name: 'Bench dispute',
         status,
-        ...(status === 'rejected' && { rejectionReason: 'not_clean' }),
+        ...(status === 'rejected'
+          ? { rejectionReason: 'not_clean' }
+          : { withdrawalReasonKind: 'entered', withdrawalReason: 'Out of scope.' }),
       });
 
       await renderScreen();

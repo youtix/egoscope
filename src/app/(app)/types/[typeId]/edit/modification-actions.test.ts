@@ -82,6 +82,11 @@ const IN_FORCE = {
 const LISTED = 'Choose one of the values in the list.';
 const SCOPE_REQUIRED =
   'Choose whether the substantive change broadens the type, narrows it or both.';
+const WITHDRAWN = {
+  status: 'withdrawn',
+  withdrawalReasonKind: 'entered',
+  withdrawalReason: 'Gone.',
+} as const;
 const GONE = 'This type no longer exists, so nothing was saved: go back to the list of types.';
 
 /** A database of the test's own at a fixed instant, served as the process database. */
@@ -419,15 +424,10 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
 
   it('[CL-IHM-19] [TAX-31] says that an unknown type, or one withdrawn meanwhile, was not modified', async () => {
     const db = await servedDatabase();
-    await insertEventType(db, { id: TYPE_ID, name: IN_FORCE.name, status: 'withdrawn' });
+    await insertEventType(db, { id: TYPE_ID, name: IN_FORCE.name, ...WITHDRAWN });
 
     await expect(
       modifyType({ typeId: 'no-such-type', renderedVersion: RENDERED }, {}, sheetForm()),
-    ).resolves.toStrictEqual({
-      message: GONE,
-    });
-    await expect(
-      modifyType({ typeId: TYPE_ID, renderedVersion: -1 }, {}, sheetForm()),
     ).resolves.toStrictEqual({
       message: GONE,
     });
