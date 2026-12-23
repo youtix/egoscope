@@ -452,7 +452,15 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   CI. Under the ceiling, each Node process gets through `NODE_OPTIONS` the 4 GiB V8 heap it has
   without a ceiling on a machine of 16 GB, or the whole ceiling where that is smaller. A command
   that the system ends there stops with status 137 and the wrapper's line saying so: the cure is to
-  find what grows, never a larger ceiling, which no variable changes.
+  find what grows, never a larger ceiling, which no variable changes. The pre-commit lint takes
+  turns too, on a line of its own (`bun scripts/with-lock.ts --commit-lint …`): one slot per 5 GiB
+  of installed memory and never fewer than one, three on a machine of 16 GB, each lint under the
+  ceiling of a narrow command; it never waits for the heavy slots nor holds one, and they never
+  wait for it. A commit whose lint has waited five minutes in line fails with status 75 and a
+  sentence that says the machine is busy: commit again a few minutes later, never with
+  `--no-verify`. On Linux, every command that the wrapper starts has a raised out-of-memory kill
+  priority, so that when memory runs out the system ends a lint or a test run before anything
+  else.
 - While developing, run `bun run check:changed` (format, lint and tests for what differs from
   `origin/main`, plus the whole-project type check) and targeted tests: `bun run test <path>`.
 - A targeted test run can also go to a GitHub runner, where it starts within seconds and takes no
@@ -584,6 +592,8 @@ feat/player-list`). Never commit `fixup!` or `squash!` messages: amend the commi
 - The PR body follows the template: it lists the requirement IDs covered and how each was verified,
   and it ends with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - `bun install` installs the git hooks: pre-commit formats and lints the staged files, commit-msg
-  runs commitlint. Never bypass them with `--no-verify`. Run `bun install` again after every rebase
+  runs commitlint. The pre-commit lint goes through the lock wrapper on a line of its own, so a
+  commit may wait for its turn; a worktree whose `lefthook.yml` is older lints outside that line
+  until it is rebased. Never bypass them with `--no-verify`. Run `bun install` again after every rebase
   or checkout, so that dependencies and hooks match the lockfile, and when a commit stops with
   "Can't find lefthook in PATH".

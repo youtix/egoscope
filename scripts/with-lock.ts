@@ -1,9 +1,9 @@
 /**
  * Runs a heavy command (type check, lint, tests, build, knip) under a lock with two
  * slots that every worktree of this clone shares, so the agents on one machine take
- * turns:
+ * turns, and the pre-commit hook's lint on slots of its own:
  *
- *   bun scripts/with-lock.ts <command> [arguments...]
+ *   bun scripts/with-lock.ts [--commit-lint] <command> [arguments...]
  *
  * - Slot 1 is `egoscope-heavy.lock` and slot 2 `egoscope-heavy-2.lock`, in the shared
  *   git directory (`git rev-parse --git-common-dir`); the `.json` file beside each,
@@ -38,10 +38,25 @@
  *   travels on a pipe of its own, so no exit code makes the command run again. The one
  *   exception: under a ceiling, a program that cannot be found ends with the status 1
  *   of `systemd-run`, which reports it, instead of 127.
- * - CI never locks, and neither does a command started by a run that already holds
- *   a slot, whichever it is: `bun run gate` takes slot 1 once for all its steps. Neither
- *   probes nor runs under a ceiling: a nested run stays in the scope of its starter.
- * - A waiter says its place in line, whom it waits for, the holder of every slot it may
+ * - `--commit-lint`, as the first argument only, makes the run a commit lint, a class of
+ *   its own (scripts/commit-lint-line.ts): its own slots, one per 5 GiB of installed
+ *   memory and at least one, and its own line, under the ceiling of a narrow command. It
+ *   never reads, waits for or holds a heavy slot or the heavy line, and no heavy run reads
+ *   its files. It gives up once it has waited five minutes, with status 75 and a sentence
+ *   that says the machine is busy, so that the commit fails with a reason; it never skips
+ *   the lint, and runs it directly wherever a heavy command runs without the lock.
+ * - CI never locks, in either class, and neither does a command started by a run that
+ *   already holds a slot, whichever it is: `bun run gate` takes slot 1 once for all its
+ *   steps. A commit lint started inside a heavy slot still takes a commit slot, and runs
+ *   directly only inside a commit slot, whose hold shell sets EGOSCOPE_LOCK_HELD to
+ *   `commit-lint` instead of `1`. A nested run neither probes nor runs under a ceiling: it
+ *   stays in the scope of its starter.
+ * - On Linux, a run that locks first raises its own out-of-memory kill priority to 800,
+ *   raised only (scripts/kill-priority.ts), so that the probe, the hold shell and the
+ *   command inherit it, and the system, when memory runs out, ends one of them before a
+ *   desktop application or the program that drives the agents. Where the priority cannot
+ *   be read or raised, nothing changes and nothing is printed.
+ * - A heavy waiter says its place in line, whom it waits for, the holder of every slot it may
  *   take and the runs ahead of it, and for how long, and gives up as soon as one holder
  *   has held its slot for more than 30 minutes. A holder with no live record is judged
  *   from the first of the attempts in a row that found its slot busy, never by the
@@ -50,38 +65,48 @@
  * - Watch, UI and dev-server modes are refused: they would hold a slot until stopped.
  *
  * Tests override the lock folder, the limit and the frozen delay with EGOSCOPE_LOCK_DIR,
- * EGOSCOPE_LOCK_LIMIT_SECONDS and EGOSCOPE_LOCK_FROZEN_SECONDS.
+ * EGOSCOPE_LOCK_LIMIT_SECONDS and EGOSCOPE_LOCK_FROZEN_SECONDS, the number of commit slots
+ * and the commit lint's wait limit with EGOSCOPE_LOCK_COMMIT_SLOTS and
+ * EGOSCOPE_LOCK_COMMIT_WAIT_SECONDS, and the file of the kill priority with
+ * EGOSCOPE_LOCK_OOM_FILE.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { Socket } from 'node:net';
+import { totalmem } from 'node:os';
 import path from 'node:path';
 import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { commandScope } from './command-scope';
+import { COMMIT_LINT_FLAG, COMMIT_LINT_HELD, commitLine } from './commit-lint-line';
+import { raiseKillPriority } from './kill-priority';
+import { readHolder, readRecord } from './lock-holder';
 import {
   checkWait,
   formatDuration,
-  isAlive,
   joinQueue,
+  QUEUE_FOLDER,
   readDelays,
   unknownSince,
 } from './lock-queue';
 import { commandLine, killNotice, startCeiling } from './memory-ceiling';
 import { catchSignals, endOf, runUnlocked } from './signal-relay';
 
-import type { Delays, Holder, Place, SlotState } from './lock-queue';
+import type { Line, LineRule } from './commit-lint-line';
+import type { Place, SlotState } from './lock-queue';
 import type { Limit } from './memory-ceiling';
 import type { Command, Relay } from './signal-relay';
 import type { ChildProcess, StdioOptions } from 'node:child_process';
+
+export { parseHolder } from './lock-holder';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** What came of one slot at one poll: the line may have kept the run from trying it. */
 type Trial = Readonly<{ state: 'held' | 'busy' | 'unlockable' | 'deferred'; code: number }>;
 /**
  * A run's wait: the slots it may take, in order, since when, its signals, its place in
- * line and the memory ceiling of its command.
+ * line, the memory ceiling of its command and the rule of its line.
  */
 type Wait = Readonly<{
   lockPaths: readonly string[];
@@ -90,6 +115,7 @@ type Wait = Readonly<{
   relay: Relay;
   place: Place;
   limit: Limit;
+  rule: LineRule;
 }>;
 /** A slot that a waiter waits for, and whether its last attempt found it busy. */
 type Waiting = Readonly<{ lockPath: string; busy: boolean }>;
@@ -129,6 +155,8 @@ const POLL_MS = 1000;
 const POLLS_PER_REPORT = 30;
 const DEFERRED: Trial = { state: 'deferred', code: 0 };
 const EXIT_USAGE = 2;
+// A heavy run that gives up ends with 1; any value of EGOSCOPE_LOCK_HELD means held.
+const HEAVY_RULE: LineRule = { held: '1', check: checkWait, giveUpStatus: 1 };
 
 /**
  * The time in milliseconds, on a monotonic clock that no change of the system clock
@@ -139,10 +167,14 @@ const EXIT_USAGE = 2;
  */
 const monotonicNow = (): number => performance.timeOrigin + performance.now();
 
-/** Says whether a run with this environment takes the lock: never in CI, never twice. */
-export function shouldLock(env: Env): boolean {
+/**
+ * Says whether a run with this environment takes the lock: never in CI, never twice. A
+ * commit lint (`isCommitLint`) inside a heavy slot still takes a commit slot.
+ */
+export function shouldLock(env: Env, isCommitLint = false): boolean {
   const isCi = !CI_OFF_VALUES.has(env['CI'] ?? '');
-  return !isCi && env[HELD] === undefined;
+  const held = env[HELD];
+  return !isCi && (held === undefined || (isCommitLint && held !== COMMIT_LINT_HELD));
 }
 
 /** Says whether the words from `index` on start Vitest in watch mode. */
@@ -166,40 +198,6 @@ export function watchMode(command: readonly string[]): string | undefined {
     (word, index) => path.basename(word) === 'next' && words[index + 1] === 'dev',
   );
   return isDevServer ? '`next dev`' : undefined;
-}
-
-/** Reads the record that the lock holder writes, if it is complete. */
-export function parseHolder(text: string): Holder | undefined {
-  try {
-    const value: unknown = JSON.parse(text);
-    if (typeof value !== 'object' || value === null) {
-      return undefined;
-    }
-    const record: Partial<Record<keyof Holder, unknown>> = value;
-    const { pid, startedAt, command, cwd } = record;
-    return typeof pid === 'number' &&
-      typeof startedAt === 'number' &&
-      typeof command === 'string' &&
-      typeof cwd === 'string'
-      ? { pid, startedAt, command, cwd }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function readRecord(infoPath: string): Holder | undefined {
-  try {
-    return parseHolder(readFileSync(infoPath, 'utf8'));
-  } catch {
-    return undefined;
-  }
-}
-
-/** The holder of the lock, if its record is readable and its process still runs. */
-function readHolder(infoPath: string): Holder | undefined {
-  const holder = readRecord(infoPath);
-  return holder !== undefined && isAlive(holder.pid) ? holder : undefined;
 }
 
 /**
@@ -268,7 +266,7 @@ async function attempt(command: Command, lockPath: string, wait: Wait): Promise<
   // Under a ceiling, the shell becomes `systemd-run`, which becomes the command.
   const child = spawn('sh', [...holdArgs, ...line], {
     stdio: SHELL_STDIO,
-    env: { ...process.env, [HELD]: '1' },
+    env: { ...process.env, [HELD]: wait.rule.held },
   });
   reportKill(child, wait.limit);
   const pipe = child.stdio[3];
@@ -350,7 +348,7 @@ async function tryEach(
 
 /**
  * Waits in line for a slot and runs the command on the first one it takes. Resolves to
- * the command's exit code, to 1 when the run gives up, to the run's status when it is
+ * the command's exit code, to its line's status when the run gives up, to the run's status when it is
  * told to stop, or to undefined when no slot's lock file is usable.
  */
 async function waitInLine(command: Command, wait: Wait): Promise<number | undefined> {
@@ -363,12 +361,12 @@ async function waitInLine(command: Command, wait: Wait): Promise<number | undefi
     }
     const now = monotonicNow();
     slots = viewSlots(tried, slots, now);
-    const verdict = checkWait(slots, turn.ahead, { ...wait, now });
+    const verdict = wait.rule.check(slots, turn.ahead, { ...wait, now });
     if (verdict.giveUp || poll % POLLS_PER_REPORT === 0) {
       console.error(verdict.message);
     }
     if (verdict.giveUp) {
-      return 1;
+      return wait.rule.giveUpStatus;
     }
     // A termination signal cuts the pause short, and the next poll ends the run.
     await Promise.allSettled([sleep(POLL_MS, undefined, { signal: wait.relay.stopped })]);
@@ -376,33 +374,42 @@ async function waitInLine(command: Command, wait: Wait): Promise<number | undefi
 }
 
 /**
- * The slots that the command may take, in the order it tries them, and its memory
- * ceiling, found by a probe that prints its line: both follow one kind of command, so
- * that the two never disagree.
+ * The line that a run of `argv` waits in: the commit line for a commit lint, the heavy
+ * line otherwise, with the slots that its kind of command may take; or the line that
+ * says which setting is wrong.
  */
-function planOf(argv: Command, cwd: string): Readonly<{ slots: string[]; limit: Limit }> {
-  const scope = commandScope(argv, cwd);
+function lineOf(argv: Command, isCommitLint: boolean): ReturnType<typeof commitLine> {
+  const settings = readDelays(process.env);
+  if (!settings.ok) {
+    return settings;
+  }
+  if (isCommitLint) {
+    return commitLine(process.env, totalmem(), settings.delays);
+  }
+  const scope = commandScope(argv, process.cwd());
   const slots = scope === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
-  return { slots, limit: startCeiling(scope, process.env[VERBOSE] === '1') };
+  const { delays } = settings;
+  return { ok: true, line: { slots, queue: QUEUE_FOLDER, scope, delays, rule: HEAVY_RULE } };
 }
 
 /**
  * Joins the line of the lock folder `folder`, waits for a slot and runs the command,
  * and leaves the line on every way out of the wait; runs the command without the lock
- * when no slot's lock file is usable.
+ * when no slot's lock file is usable. The memory ceiling, found by a probe that prints
+ * its line, follows the line's kind of command, as its slots do.
  */
 async function waitAndRun(
   argv: Command,
   relay: Relay,
-  line: Delays & Readonly<{ folder: string }>,
+  { folder, slots, queue, scope, delays, rule }: Line & Readonly<{ folder: string }>,
 ): Promise<number> {
-  const cwd = process.cwd();
-  const { slots, limit } = planOf(argv, cwd);
+  const limit = startCeiling(scope, process.env[VERBOSE] === '1');
   const waitStart = monotonicNow();
-  const own = { pid: process.pid, arrivedAt: waitStart, slots, command: argv.join(' '), cwd };
-  const place = joinQueue(line.folder, own, line);
-  const lockPaths = slots.map((slot) => path.join(line.folder, slot));
-  const wait = { lockPaths, waitStart, limitMs: line.limitMs, relay, place, limit };
+  const command = argv.join(' ');
+  const own = { pid: process.pid, arrivedAt: waitStart, slots, command, cwd: process.cwd() };
+  const place = joinQueue(folder, own, { ...delays, queue });
+  const lockPaths = slots.map((slot) => path.join(folder, slot));
+  const wait = { lockPaths, waitStart, limitMs: delays.limitMs, relay, place, limit, rule };
   let code: number | undefined;
   try {
     code = await waitInLine(argv, wait);
@@ -416,9 +423,13 @@ async function waitAndRun(
   return runUnlocked(argv, relay);
 }
 
-/** Runs the command under the lock, once its delays are valid and the lock can be used. */
-async function lockAndRun(argv: Command, relay: Relay): Promise<number> {
-  const settings = readDelays(process.env);
+/**
+ * Runs the command under the lock, once its settings are valid and the lock can be used,
+ * after raising its kill priority, which every process it starts inherits.
+ */
+async function lockAndRun(argv: Command, relay: Relay, isCommitLint: boolean): Promise<number> {
+  raiseKillPriority(process.env);
+  const settings = lineOf(argv, isCommitLint);
   if (!settings.ok) {
     console.error(settings.error);
     return EXIT_USAGE;
@@ -429,15 +440,19 @@ async function lockAndRun(argv: Command, relay: Relay): Promise<number> {
     console.error('[lock] No git directory or no flock here: running without the shared lock.');
     return runUnlocked(argv, relay);
   }
-  return waitAndRun(argv, relay, { folder, ...settings.delays });
+  return waitAndRun(argv, relay, { folder, ...settings.line });
 }
 
 /** Says whether the command line names a program to run. */
 const isCommand = (argv: readonly string[]): argv is Command => argv.length > 0;
 
-async function main(argv: readonly string[], relay: Relay): Promise<number> {
+async function main(words: readonly string[], relay: Relay): Promise<number> {
+  const isCommitLint = words[0] === COMMIT_LINT_FLAG;
+  const argv = isCommitLint ? words.slice(1) : words;
   if (!isCommand(argv)) {
-    console.error('[lock] Usage: bun scripts/with-lock.ts <command> [arguments...]');
+    console.error(
+      '[lock] Usage: bun scripts/with-lock.ts [--commit-lint] <command> [arguments...]',
+    );
     return EXIT_USAGE;
   }
   const watching = watchMode(argv);
@@ -447,7 +462,9 @@ async function main(argv: readonly string[], relay: Relay): Promise<number> {
     );
     return EXIT_USAGE;
   }
-  return shouldLock(process.env) ? lockAndRun(argv, relay) : runUnlocked(argv, relay);
+  return shouldLock(process.env, isCommitLint)
+    ? lockAndRun(argv, relay, isCommitLint)
+    : runUnlocked(argv, relay);
 }
 
 if (

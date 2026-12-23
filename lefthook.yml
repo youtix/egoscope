@@ -25,9 +25,13 @@ pre-commit:
       group:
         parallel: true
         jobs:
+          # The typed lint loads the whole program, up to 2 GB for a minute or more, and
+          # many worktrees commit at once: it takes turns on a line of its own of the lock
+          # wrapper, under a memory ceiling, and never waits behind the heavy scripts. A
+          # commit whose lint waited five minutes fails with a sentence that says so.
           - name: eslint
             glob: '**/*.{ts,tsx,mts}'
-            run: bun x --no-install eslint --max-warnings 0 --no-warn-ignored {staged_files}
+            run: bun scripts/with-lock.ts --commit-lint bun x --no-install eslint --max-warnings 0 --no-warn-ignored {staged_files}
           - name: markdownlint
             glob: '**/*.md'
             exclude:

@@ -4,11 +4,16 @@
  * filling the memory of the machine.
  *
  * - A whole-project command may take half of the installed memory, a narrow one a
- *   quarter, whichever slot it takes, both without swap: one whole-project and one
- *   narrow command, or two narrow ones, may run together, so the commands of the lock
- *   never take more than three quarters of the machine, and a runaway ends at once
- *   instead of stalling the machine in swap. No variable switches the ceiling off or
- *   raises it: a command that passes it is a defect to find.
+ *   quarter, whichever slot it takes, and a commit lint a quarter too, all without swap,
+ *   so that a runaway ends at once instead of stalling the machine in swap. The ceiling
+ *   bounds each command; the number of slots bounds how many run: one
+ *   whole-project and one narrow command, or two narrow ones, beside one commit lint per
+ *   5 GiB of installed memory (scripts/commit-lint-line.ts). What fits is what they
+ *   measure, not what their ceilings add up to: a whole-project run peaks at about 4.3
+ *   GiB, a narrow lint at about 1.15 GiB and a commit lint at about 1.9 GB, so on a
+ *   machine of 16 GB the two heavy slots and three commit lints leave about 4 GB to the
+ *   rest. No variable switches the ceiling off or raises it: a command that passes it is
+ *   a defect to find.
  * - The command starts as `systemd-run --user --scope … -- <command>`, in place: it keeps
  *   its process, its descriptors, its output and its exit status. With `OOMPolicy=kill`,
  *   the kernel ends the whole scope with SIGKILL as soon as it kills one of its processes.
