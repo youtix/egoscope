@@ -5,6 +5,7 @@ import { sentence } from '@/lib/wording';
 import { AlertsBlock } from './alerts-block';
 import { BacktestBlock } from './backtest-block';
 import { EventsBlock } from './events-block';
+import { GamesBlock } from './games-block';
 import { IdentityBlock } from './identity-block';
 import { ProfilesBlock } from './profiles-block';
 import { TrackingBlock } from './tracking-block';
@@ -26,7 +27,7 @@ export default async function PlayerPage({
       <PageHeader title={sentence('interface.playerPage')} description={await zoneStatement()} />
       <IdentityBlock playerId={playerId} />
 
-      {/* --- Slot: games-block.tsx, which the statistics-sensitivity area adds --- */}
+      <GamesBlock playerId={playerId} />
 
       <BacktestBlock playerId={playerId} />
 
