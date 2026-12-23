@@ -1,13 +1,14 @@
 // The outbox facts of a sheet's production and of an event joining it (TEL-11, TEL-12,
-// TEL-18, CL-ALE-09, CL-ALE-14, CL-ALE-17): what triggered the placement says whether a
-// fact is emitted and under which detection pass; whether the sheet was already notified,
-// read from its alert message, says whether a joining is an alert update.
+// TEL-18, CL-ALE-09, CL-ALE-14, CL-ALE-17, CL-TEL-05): what triggered the placement says
+// whether a fact is emitted and under which detection pass; whether the sheet was already
+// notified, read from its alert message, and the tip-off of its game say whether a joining
+// is an alert update.
 import 'server-only';
 
 import { and, eq } from 'drizzle-orm';
 
-import { notificationMessageFacts, notificationMessages } from '@/lib/db';
-import { emit } from '@/lib/outbox';
+import { alertSheetExpectedGames, notificationMessageFacts, notificationMessages } from '@/lib/db';
+import { deleteFactsOf, emit } from '@/lib/outbox';
 
 import type { Transaction } from '@/lib/db';
 
@@ -68,18 +69,57 @@ export async function emitSheetFact(
   await (trigger.kind === 'pass' ? emit(tx, fact, trigger.passId) : emit(tx, fact));
 }
 
-/** A joining as its fact reads it: the sheet, the `event_added` entry, and the sheet's state before it. */
+/** A joining as its fact reads it: the sheet, the `event_added` entry and its instant, and the sheet's state before it. */
 export type JoiningFact = Readonly<{
   sheetId: number;
   updateId: number;
+  at: Date;
   wasCanceled: boolean;
   isInitialFrozen: boolean;
 }>;
 
 /**
+ * Whether the joining is known before the tip-off of its sheet's current expected game
+ * (TEL-12): its instant comes strictly before the start that the live entry records, the
+ * deemed start of a game whose time is to be determined included; always so while the
+ * expected game is unknown.
+ */
+async function isBeforeTipOff(tx: Transaction, joining: JoiningFact): Promise<boolean> {
+  const [current] = await tx
+    .select({ start: alertSheetExpectedGames.scheduledStartAt })
+    .from(alertSheetExpectedGames)
+    .where(
+      and(
+        eq(alertSheetExpectedGames.alertSheetId, joining.sheetId),
+        eq(alertSheetExpectedGames.state, 'current'),
+      ),
+    );
+  const start = current?.start ?? null;
+  return start === null || joining.at.getTime() < start.getTime();
+}
+
+/**
+ * Emits again, as `trigger` says, the alert of the sheet `sheetId` that a new event reopens
+ * (TEL-11, CL-ALE-14): the earlier fact of its production, consumed or not, goes first, so
+ * that the one-fact-per-subject rule of the outbox does not swallow the new one.
+ */
+async function emitAlertAgain(
+  tx: Transaction,
+  sheetId: number,
+  trigger: PlacementTrigger,
+): Promise<void> {
+  if (trigger.kind === 'owner_action') {
+    return;
+  }
+  await deleteFactsOf(tx, { kind: 'alert_sheet_produced', lot2SubjectId: sheetId });
+  await emitSheetFact(tx, { kind: 'alert_sheet_produced', subjectId: sheetId }, trigger);
+}
+
+/**
  * Emits the fact of an event joining a sheet (TEL-11, TEL-12, TEL-18, CL-ALE-14,
- * CL-ALE-17), as `trigger` says: an alert update about its `event_added` entry when the
- * sheet was already notified; the alert itself when a canceled sheet that was never
+ * CL-ALE-17, CL-TEL-05), as `trigger` says: an alert update about its `event_added` entry
+ * when the sheet was already notified and the joining is known before its game's tip-off,
+ * none after it; the alert itself, emitted again, when a canceled sheet that was never
  * notified reopens and its initial section's values are in; none otherwise, since the
  * alert still to send shows the event.
  */
@@ -89,8 +129,14 @@ export async function emitJoiningFact(
   trigger: PlacementTrigger,
 ): Promise<void> {
   if (await isNotified(tx, joining.sheetId)) {
-    await emitSheetFact(tx, { kind: 'alert_sheet_updated', subjectId: joining.updateId }, trigger);
+    if (await isBeforeTipOff(tx, joining)) {
+      await emitSheetFact(
+        tx,
+        { kind: 'alert_sheet_updated', subjectId: joining.updateId },
+        trigger,
+      );
+    }
   } else if (joining.wasCanceled && joining.isInitialFrozen) {
-    await emitSheetFact(tx, { kind: 'alert_sheet_produced', subjectId: joining.sheetId }, trigger);
+    await emitAlertAgain(tx, joining.sheetId, trigger);
   }
 }

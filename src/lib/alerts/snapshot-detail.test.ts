@@ -5,6 +5,7 @@ import {
   alertSheetSections,
   alertSheetSnapshots,
   createTestDatabase,
+  eventTypes,
   generalTrends,
   recalculationJobs,
   sensitivityProfiles,
@@ -69,6 +70,19 @@ const PROFILE_B = {
   rangeHigh: 2.81,
   verdictLevel: 'inconclusive',
   verdictDirection: null,
+} as const;
+const INJURY_RETURN = 'injury_return';
+// A profile whose every frozen column differs from the others: 7 valid cases, 4 historical
+// and 3 tracked, 2 excluded for an injury return, fragile, below its threshold of 8 cases,
+// its confidence stepped down for its fragile verdict.
+const PROFILE_C = {
+  ...PROFILE_A,
+  historicalValidCount: 4,
+  trackedValidCount: 3,
+  isFragile: true,
+  validCaseThreshold: 8,
+  confidenceStepDownReasons: ['fragile_verdict'],
+  tallyReasons: { awaitingGame: {}, notMeasurable: {}, excluded: { [INJURY_RETURN]: 2 } },
 } as const;
 // Sheet A's general trend: +0.18 on 61 valid cases of 17 players, from -0.08 to +0.44, inconclusive.
 const TREND_A = {
@@ -362,5 +376,43 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     const [snapshot] = await snapshotsOf(section.id);
     expect(await sectionOf(section.id)).toStrictEqual(FROZEN);
     expect(snapshot?.detail).toMatchObject({ isIncomplete: true });
+  });
+
+  it('[ALE-09] [CA-ALE-04] [SEN-46] freezes each column and each detail key from the field of the profile that it copies', async () => {
+    await profiled();
+    await profileWith(PROFILE_C);
+    await db
+      .update(eventTypes)
+      .set({ switchedOffCriterion: 'opponent_strength' })
+      .where(eq(eventTypes.id, MEDIA_STORM));
+    const section = await freeze();
+    const [profile] = await snapshotsOf(section.id);
+    expect(profile).toStrictEqual({
+      ...PROFILE_SNAPSHOT_A,
+      historicalCount: 4,
+      trackedCount: 3,
+      fragile: true,
+      validCaseThreshold: 8,
+      detail: {
+        confidenceStepDownReasons: ['fragile_verdict'],
+        earlierVersionCaseCount: 0,
+        notices: ['below_threshold'],
+        warnings: [{ kind: 'confounder_not_separable', criterion: 'opponent_strength' }],
+        excludedReasons: { [INJURY_RETURN]: 2 },
+        isIncomplete: false,
+      },
+    });
+  });
+
+  it('[ALE-09] counts an excluded case as a measured one: a profile of excluded cases alone has no notice', async () => {
+    await profiled();
+    await profileWith({
+      eventCount: 2,
+      caseCount: 2,
+      excludedCount: 2,
+      tallyReasons: { awaitingGame: {}, notMeasurable: {}, excluded: { [INJURY_RETURN]: 2 } },
+    });
+    const section = await freeze();
+    expect(await sectionOf(section.id)).toStrictEqual(FROZEN);
   });
 });

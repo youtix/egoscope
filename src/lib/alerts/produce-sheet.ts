@@ -6,7 +6,7 @@
 // section of its own, which reopens a canceled or closed sheet and adds its caveats.
 import 'server-only';
 
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 
 import {
   alertSheetEvents,
@@ -133,10 +133,10 @@ export async function produceSheet(
 }
 
 /**
- * The section of the sheet that holds the event's type, the earliest added (ALE-20): the
- * event goes in it, a section that a withdrawal vacated holding an event again, except
- * the initial section, which keeps its mark; otherwise a dated section of its own, frozen
- * at `at`. Gives the section's id.
+ * The section of the sheet that holds the event's type, one at most (ALE-20): the event
+ * goes in it, a section that a withdrawal vacated holding an event again, except the
+ * initial section, which keeps its mark; otherwise a dated section of its own, frozen at
+ * `at`. Gives the section's id.
  */
 async function sectionFor(
   tx: Transaction,
@@ -151,9 +151,7 @@ async function sectionFor(
         eq(alertSheetSections.alertSheetId, sheet.id),
         eq(alertSheetSections.eventTypeId, event.eventTypeId),
       ),
-    )
-    .orderBy(asc(alertSheetSections.addedAt), asc(alertSheetSections.id))
-    .limit(1);
+    );
   const { id } =
     existing ??
     (await freezeSection(tx, {
@@ -270,6 +268,7 @@ export async function joinSheet(
   const joining = {
     sheetId,
     updateId,
+    at,
     wasCanceled: sheet.status === 'canceled',
     isInitialFrozen: await isInitialFrozen(tx, sheetId),
   };

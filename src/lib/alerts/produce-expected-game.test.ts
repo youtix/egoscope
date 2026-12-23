@@ -19,7 +19,7 @@ import {
   leaguePlayerId,
   teamOneGameOn,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, gameDayStart, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import {
   eventExpectedGame,
@@ -36,6 +36,8 @@ import type { NoNextGameReason } from '@/lib/stats-engine';
 // plays next on the 10th, the 13th and the 16th.
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const MINUTE_MS = 60_000;
+// Monday 15 January 2029, a day that no stored season covers.
+const UNREAD_DAY = toEpochMs(Date.UTC(2029, 0, 15, 17, 0));
 const P01 = leaguePlayerId('p01');
 
 /** The answer "no game scheduled" for `reason`. */
@@ -132,7 +134,22 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
     expect(summary(expected)).toStrictEqual([nov10.gameId, team1, nov7.gameId]);
   });
 
-  it('[CL-ALE-02] names no game whose time is to be determined, or that was postponed, as passed', async () => {
+  it('[ALE-15] [CL-ALE-02] gives an event published on a game day before its tip-off that game, none passed, and one published at its tip-off the next game', async () => {
+    const nov7 = await teamOneGameOn(db, '2026-11-07');
+    const nov10 = await teamOneGameOn(db, '2026-11-10');
+    const subject = { origin: 'detected', playerId: P01 } as const;
+    const beforeTipOff = await read({
+      ...subject,
+      referenceAt: toEpochMs(nov7.scheduledStartAt - MINUTE_MS),
+    });
+    const atTipOff = await read({ ...subject, referenceAt: nov7.scheduledStartAt });
+    expect([summary(beforeTipOff), summary(atTipOff)]).toStrictEqual([
+      [nov7.gameId, team1, null],
+      [nov10.gameId, team1, nov7.gameId],
+    ]);
+  });
+
+  it('[CL-ALE-02] names no game whose time is to be determined, or that was postponed or canceled, as passed', async () => {
     const nov7 = await teamOneGameOn(db, '2026-11-07');
     const referenceAt = toEpochMs(nov7.scheduledStartAt + MINUTE_MS);
     await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, nov7.gameId));
@@ -142,13 +159,28 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
       .set({ isStartTimeTbd: false, status: 'postponed', homeScore: null, awayScore: null })
       .where(eq(games.id, nov7.gameId));
     const postponed = await read({ origin: 'detected', playerId: P01, referenceAt });
+    await db.update(games).set({ status: 'canceled' }).where(eq(games.id, nov7.gameId));
+    const canceled = await read({ origin: 'detected', playerId: P01, referenceAt });
     expect(
-      [tbd, postponed].map((expected) => expected.state === 'current' && expected.passedGameId),
-    ).toStrictEqual([null, null]);
+      [tbd, postponed, canceled].map(
+        (expected) => expected.state === 'current' && expected.passedGameId,
+      ),
+    ).toStrictEqual([null, null, null]);
   });
 
   it('[CL-ALE-13] gives a calendar-derived event its derived game, which no instant follows', async () => {
     const nov13 = await teamOneGameOn(db, '2026-11-13');
+    const expected = await read({ origin: 'calendar', playerId: P01, derivedGameId: nov13.gameId });
+    expect(summary(expected)).toStrictEqual([nov13.gameId, team1, null]);
+  });
+
+  it('[CL-ALE-13] gives a calendar-derived event its derived game when that game starts at the very start of its US day', async () => {
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    const dayStart = gameDayStart(toIsoDate('2026-11-13'));
+    await db
+      .update(games)
+      .set({ scheduledStartAt: new Date(dayStart) })
+      .where(eq(games.id, nov13.gameId));
     const expected = await read({ origin: 'calendar', playerId: P01, derivedGameId: nov13.gameId });
     expect(summary(expected)).toStrictEqual([nov13.gameId, team1, null]);
   });
@@ -169,7 +201,7 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
     ).rejects.toThrow('is not his expected game');
   });
 
-  it('[ALE-15] [CL-ALE-18] gives the reason no game is expected, the stats source’s open incident first', async () => {
+  it('[ALE-15] [CL-ALE-18] gives the reason no game is expected at the instant of the read, never at the event’s, the stats source’s open incident first', async () => {
     await db
       .update(followedPlayers)
       .set({ currentTeamId: null })
@@ -182,10 +214,13 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
       origin: 'entered',
     });
     const subject = { origin: 'detected', playerId: P01, referenceAt: NOW } as const;
+    await db.insert(incidents).values({ kind: 'stats_source_schema_changed' });
     const withoutTeam = await read(subject);
+    const ofUnreadDay = await read({ ...subject, referenceAt: UNREAD_DAY });
     await db.insert(incidents).values({ kind: 'stats_source_unavailable' });
     const unavailable = await read(subject);
-    expect([summary(withoutTeam), summary(unavailable)]).toStrictEqual([
+    expect([summary(withoutTeam), summary(ofUnreadDay), summary(unavailable)]).toStrictEqual([
+      'player_without_team',
       'player_without_team',
       'stats_source_unavailable',
     ]);
@@ -237,6 +272,25 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
       teamId: team1,
       isEliminationGame: true,
       teamRecords: await teamRecords(db, '2026-27', nov13.gameId),
+    });
+  });
+
+  it('[SEN-15] [CL-ALE-19] leaves the expected game out of its season’s records, even once it has a score', async () => {
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    await db
+      .update(games)
+      .set({ status: 'final', homeScore: 101, awayScore: 99 })
+      .where(eq(games.id, nov13.gameId));
+    const [row] = await db.select().from(games).where(eq(games.id, nov13.gameId));
+    const home = row?.homeTeamId ?? 0;
+    const facts = await db.transaction(async (tx) =>
+      expectedGameFacts(tx, { gameId: nov13.gameId, isHome: home === team1 }),
+    );
+    const records = await teamRecords(db, '2026-27');
+    const withIt = records.season.get(home);
+    expect(facts.teamRecords.season.get(home)).toStrictEqual({
+      wins: (withIt?.wins ?? 0) - 1,
+      losses: withIt?.losses,
     });
   });
 

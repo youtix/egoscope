@@ -268,9 +268,11 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
     expect(placed?.detectionConfidenceAtIssue).toBe(B_CONFIDENCE);
   });
 
-  it('[TEL-18] [CL-ALE-09] emits no fact after the owner’s action, and one with no pass after an import', async () => {
+  it('[TEL-18] [CL-ALE-09] emits no fact after the owner’s action, addEvent without a pass, and one with no pass after an import', async () => {
     const owner = await detected();
-    expect(await place(owner, { kind: 'owner_action' })).toMatchObject({ kind: 'produced' });
+    expect(await addEvent(db, owner)).toStrictEqual([]);
+    const sheet = await onlySheet();
+    expect(sheet.status).toBe('open');
     expect(await facts()).toStrictEqual([]);
     const nov10 = await teamOneGameOn(db, '2026-11-10');
     const imported = await detected({ referenceAt: new Date(nov10.scheduledStartAt + 1) });

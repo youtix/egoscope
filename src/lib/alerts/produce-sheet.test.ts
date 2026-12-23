@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   alertSheets,
   alertSheetSections,
-  alertSheetUpdates,
   createTestDatabase,
   events,
   followedPlayers,
@@ -15,6 +14,7 @@ import {
   sensitivityProfiles,
   teamSourceRefs,
 } from '@/lib/db';
+import { markConsumed, pending } from '@/lib/outbox';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCase,
@@ -44,6 +44,7 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const HOUR_MS = 3_600_000;
 const PASS_ID = '6f1c2a34-5b6d-4e7f-8a9b-0c1d2e3f4a5b';
 const PASS: PlacementTrigger = { kind: 'pass', passId: PASS_ID };
+const NEXT_PASS_ID = '7a2b3c45-6d7e-4f80-9a1b-2c3d4e5f6a7b';
 const OWNER: PlacementTrigger = { kind: 'owner_action' };
 const P01 = leaguePlayerId('p01');
 const TRADE_REQUEST = 'trade-request';
@@ -149,6 +150,26 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
   }
   const job = async () =>
     db.insert(recalculationJobs).values({ scope: 'import', cause: 'new_cases', playerIds: [P01] });
+  /** Cancels the sheet `sheetId`, its only event `eventId` dismissed (ALE-22). */
+  async function cancel(sheetId: number, eventId: number) {
+    await db
+      .update(events)
+      .set({
+        detectedStatus: 'dismissed',
+        dismissalReason: 'not_an_event',
+        dismissedAt: new Date(NOW),
+      })
+      .where(eq(events.id, eventId));
+    await db
+      .update(alertSheets)
+      .set({ status: 'canceled', cancellationReason: 'all_events_dismissed' })
+      .where(eq(alertSheets.id, sheetId));
+  }
+  /** The details of the sheet's status changes, in their order. */
+  const statusChanges = (sheet: Awaited<ReturnType<typeof reread>>) =>
+    sheet.updates
+      .filter((update) => update.kind === 'status_changed')
+      .map((update) => update.detail);
 
   it('[ALE-24] [ALE-06] marks late a sheet produced after its expected game’s tip-off, with the late caveat', async () => {
     const eventId = await detected({ referenceAt: new Date(nov10.scheduledStartAt - HOUR_MS) });
@@ -156,6 +177,26 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     const sheet = await produced(eventId);
     expect([sheet.isLate, sheet.expectedGames[0]?.gameId]).toStrictEqual([true, nov10.gameId]);
     expect(kinds(sheet.caveats)).toStrictEqual(['small_sample', 'effect_direction', 'late_sheet']);
+  });
+
+  it('[ALE-24] [ALE-06] judges the late mark against the measured game that the event’s awaiting case already has, before the expected game', async () => {
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    const awaiting = await insertAwaitingCase(db, {
+      playerId: P01,
+      overrides: { measuredGameId: nov13.gameId },
+    });
+    const eventId = await detected({
+      caseId: awaiting.id,
+      referenceAt: new Date(nov10.scheduledStartAt - HOUR_MS),
+    });
+    clock.advance(nov10.scheduledStartAt + HOUR_MS - NOW);
+    const sheet = await produced(eventId);
+    expect([sheet.status, sheet.isLate, sheet.expectedGames[0]?.gameId]).toStrictEqual([
+      'open',
+      false,
+      nov10.gameId,
+    ]);
+    expect(kinds(sheet.caveats)).toStrictEqual(['small_sample', 'effect_direction']);
   });
 
   it('[ALE-24] [ALE-26] gives a sheet whose case is already measured its closure at birth, and keeps open one whose case awaits its game', async () => {
@@ -173,6 +214,27 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
       1,
       'open',
       0,
+    ]);
+  });
+
+  it('[ALE-26] reopens a closed sheet that an event joins, which closes again once its case is measured too and stays open while one awaits its game', async () => {
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    // A case is measured once per game: the second one on the game after.
+    const measured = async (measuredGameId: number) =>
+      insertAwaitingCase(db, { playerId: P01, overrides: { ...MEASURED, measuredGameId } });
+    const [first, second] = [await measured(nov10.gameId), await measured(nov13.gameId)];
+    const sheet = await produced(await detected({ caseId: first.id }));
+    await place(await detected({ caseId: second.id, referenceAt: new Date(NOW + 1) }));
+    const closedAgain = await reread(sheet.number);
+    const awaiting = await insertAwaitingCase(db, { playerId: P01 });
+    await place(await detected({ caseId: awaiting.id, referenceAt: new Date(NOW + 2) }));
+    const reopened = await reread(sheet.number);
+    const reopening = { from: 'closed', to: 'open' };
+    const closing = { from: 'open', to: 'closed' };
+    expect([closedAgain.status, reopened.status]).toStrictEqual(['closed', 'open']);
+    expect([statusChanges(closedAgain), statusChanges(reopened)]).toStrictEqual([
+      [closing, reopening, closing],
+      [closing, reopening, closing, reopening],
     ]);
   });
 
@@ -272,19 +334,29 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
       ['later_event', TRADE_REQUEST, NOW + HOUR_MS, NOW + HOUR_MS],
     ]);
     expect(kinds(after.caveats)).toContain('several_events');
-    expect(kinds(after.updates)).toStrictEqual(['event_added', 'caveats_changed']);
+    expect(
+      after.updates.map(({ kind, playerEventId, sectionId }) => [kind, playerEventId, sectionId]),
+    ).toStrictEqual([
+      ['event_added', later, after.sections[1]?.id],
+      ['caveats_changed', null, null],
+    ]);
     expect(await db.select({ id: alertSheets.id }).from(alertSheets)).toStrictEqual([
       { id: sheet.number },
     ]);
   });
 
-  it('[ALE-20] [CA-ALE-10] puts an event of the same type in the existing section', async () => {
-    const sheet = await produced(await detected());
-    const later = await detected({ referenceAt: new Date(NOW + 1) });
-    await place(later);
-    const after = await reread(sheet.number);
-    expect(after.sections.map((section) => section.events.length)).toStrictEqual([2]);
+  it('[ALE-20] [CA-ALE-10] puts an event of the same type in the existing section of its own sheet, a joining that changes no caveat writing no change of them', async () => {
+    const earlier = await produced(await detected());
+    const tipOff = nov10.scheduledStartAt;
+    const sheet = await produced(await detected({ referenceAt: new Date(tipOff + 1) }));
+    await place(await detected({ referenceAt: new Date(tipOff + 2) }));
+    await place(await detected({ referenceAt: new Date(tipOff + 3) }));
+    const [before, after] = [await reread(earlier.number), await reread(sheet.number)];
+    expect(
+      [before, after].map((read) => read.sections.map((section) => section.events.length)),
+    ).toStrictEqual([[1], [3]]);
     expect(kinds(after.caveats)).toContain('several_events');
+    expect(kinds(after.updates)).toStrictEqual(['event_added', 'caveats_changed', 'event_added']);
   });
 
   it('[ALE-20] [CL-ALE-16] holds a vacated later section again when an event of its type joins, the initial section keeping its mark', async () => {
@@ -295,48 +367,68 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
       .update(alertSheetSections)
       .set({ vacatedByEventId: first })
       .where(eq(alertSheetSections.alertSheetId, sheet.number));
-    await place(await detected({ ...OF_TRADE, referenceAt: new Date(NOW + 2) }));
-    await place(await detected({ referenceAt: new Date(NOW + 3) }));
-    const sections = await db
-      .select({
-        kind: alertSheetSections.kind,
-        vacatedByEventId: alertSheetSections.vacatedByEventId,
-      })
-      .from(alertSheetSections)
-      .where(eq(alertSheetSections.alertSheetId, sheet.number))
-      .orderBy(asc(alertSheetSections.id));
-    expect(sections).toStrictEqual([
-      { kind: 'initial', vacatedByEventId: first },
-      { kind: 'later_event', vacatedByEventId: null },
+    const marks = async () =>
+      db
+        .select({ vacatedByEventId: alertSheetSections.vacatedByEventId })
+        .from(alertSheetSections)
+        .where(eq(alertSheetSections.alertSheetId, sheet.number))
+        .orderBy(asc(alertSheetSections.id));
+    await place(await detected({ referenceAt: new Date(NOW + 2) }));
+    const afterInitialType = await marks();
+    await place(await detected({ ...OF_TRADE, referenceAt: new Date(NOW + 3) }));
+    expect([afterInitialType, await marks()]).toStrictEqual([
+      [{ vacatedByEventId: first }, { vacatedByEventId: first }],
+      [{ vacatedByEventId: first }, { vacatedByEventId: null }],
     ]);
   });
 
-  it('[CL-ALE-14] [TEL-11] [ALE-26] reopens a canceled sheet of the game for a new event, with its alert when it was never notified', async () => {
+  it('[CL-ALE-14] [TEL-11] [ALE-26] reopens a canceled sheet of the game for a new event, with its alert again when it was never notified, its first fact already consumed', async () => {
     const first = await detected();
-    const sheet = await produced(first, OWNER);
-    await db
-      .update(events)
-      .set({
-        detectedStatus: 'dismissed',
-        dismissalReason: 'not_an_event',
-        dismissedAt: new Date(NOW),
-      })
-      .where(eq(events.id, first));
-    await db
-      .update(alertSheets)
-      .set({ status: 'canceled', cancellationReason: 'all_events_dismissed' })
-      .where(eq(alertSheets.id, sheet.number));
-    await place(await detected({ referenceAt: new Date(NOW + 1) }));
+    const sheet = await produced(first);
+    await db.transaction(async (tx) => {
+      const [fact] = await tx.select({ id: outboxFacts.id }).from(outboxFacts);
+      await markConsumed(tx, [fact?.id ?? 0]);
+    });
+    const message = await insertNotificationMessage(db, {
+      overrides: { kind: 'alert', status: 'discarded', discardReason: 'moot' },
+    });
+    await insertMessageFact(db, { message, overrides: { alertSheetId: sheet.number } });
+    await cancel(sheet.number, first);
+    await place(await detected({ referenceAt: new Date(NOW + 1) }), {
+      kind: 'pass',
+      passId: NEXT_PASS_ID,
+    });
     const after = await reread(sheet.number);
     expect([after.status, after.cancellationReason]).toStrictEqual(['open', null]);
-    const reopened = after.updates.find((update) => update.kind === 'status_changed');
-    expect(reopened?.detail).toStrictEqual({ from: 'canceled', to: 'open' });
-    expect(await facts()).toStrictEqual([
-      { kind: 'alert_sheet_produced', lot2SubjectId: sheet.number, passId: PASS_ID },
-    ]);
+    expect(statusChanges(after)).toStrictEqual([{ from: 'canceled', to: 'open' }]);
+    const unconsumed = await pending(db);
+    expect(
+      unconsumed.map(({ kind, lot2SubjectId, passId }) => [kind, lot2SubjectId, passId]),
+    ).toStrictEqual([['alert_sheet_produced', sheet.number, NEXT_PASS_ID]]);
   });
 
-  it('[CL-ALE-17] [TEL-12] makes an event joining a notified sheet an alert update about its entry', async () => {
+  it('[CL-ALE-09] [CL-ALE-17] [TEL-11] emits nothing when a pass event joins an open sheet never notified, nor when it reopens a canceled sheet whose initial values are pending', async () => {
+    const open = await produced(await detected(), OWNER);
+    await place(await detected({ referenceAt: new Date(NOW + 1) }));
+    await job();
+    const tradeAt = (offsetMs: number) => ({
+      ...OF_TRADE,
+      referenceAt: new Date(nov10.scheduledStartAt + offsetMs),
+    });
+    const first = await detected(tradeAt(1));
+    const canceled = await produced(first, OWNER);
+    await cancel(canceled.number, first);
+    await place(await detected(tradeAt(2)));
+    const [joined, reopened] = [await reread(open.number), await reread(canceled.number)];
+    expect([joined.status, reopened.status, reopened.sections[0]?.profileState]).toStrictEqual([
+      'open',
+      'open',
+      'pending',
+    ]);
+    expect(await facts()).toStrictEqual([]);
+  });
+
+  it('[CL-ALE-17] [TEL-12] [CL-TEL-05] makes an event joining a notified sheet before its tip-off an alert update about its entry, and one joining after it none', async () => {
     const sheet = await produced(await detected(), OWNER);
     const message = await insertNotificationMessage(db, {
       overrides: { kind: 'alert', status: 'grouped' },
@@ -344,12 +436,17 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     await insertMessageFact(db, { message, overrides: { alertSheetId: sheet.number } });
     const later = await detected({ referenceAt: new Date(NOW + 1) });
     await place(later);
-    const [added] = await db
-      .select({ id: alertSheetUpdates.id })
-      .from(alertSheetUpdates)
-      .where(eq(alertSheetUpdates.kind, 'event_added'));
+    clock.advance(nov10.scheduledStartAt + HOUR_MS - NOW);
+    const afterTipOff = await detected({ referenceAt: new Date(nov10.scheduledStartAt - HOUR_MS) });
+    expect(await place(afterTipOff)).toMatchObject({ kind: 'joined' });
+    const after = await reread(sheet.number);
+    const added = after.updates.filter((update) => update.kind === 'event_added');
+    expect(added.map(({ playerEventId, sectionId }) => [playerEventId, sectionId])).toStrictEqual([
+      [later, after.sections[0]?.id],
+      [afterTipOff, after.sections[0]?.id],
+    ]);
     expect(await facts()).toStrictEqual([
-      { kind: 'alert_sheet_updated', lot2SubjectId: added?.id, passId: PASS_ID },
+      { kind: 'alert_sheet_updated', lot2SubjectId: added[0]?.id, passId: PASS_ID },
     ]);
   });
 
