@@ -31,7 +31,9 @@ test.describe('the event page', () => {
 
     await expect(page).toHaveURL(/\/events\/\d+$/u);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Event page');
-    await expect(page.getByText('Times in Paris time')).toBeVisible();
+    // The player page, which states the zone too, stays in the document, hidden, after
+    // the client navigation.
+    await expect(page.getByText('Times in Paris time').filter({ visible: true })).toBeVisible();
     await expect(page.getByRole('link', { name: PLAYER })).toHaveAttribute(
       'href',
       `/players/${PLAYER_ID}`,
