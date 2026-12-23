@@ -12,9 +12,9 @@ export type MergeResultProps = Readonly<{
   /** The absorbed types, in the order chosen. */
   absorbed: readonly Pick<TypeToMerge, 'name' | 'typeId'>[];
   /** The address of the surviving type's sheet. */
-  typeSheetPath: Route;
+  typeSheetPath: Route<`/types/${string}`>;
   /** The address of the surviving type's events to review. */
-  eventsToReviewPath: Route;
+  eventsToReviewPath: Route<`/types/${string}/review-events`>;
 }>;
 
 /**

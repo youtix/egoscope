@@ -34,9 +34,9 @@ export type MergeFormProps = Readonly<{
   /** The points of the checklist of a research type (TAX-12, CL-TAX-20). */
   points: ValidationChecklist;
   /** The address of the surviving type's sheet, for the result. */
-  typeSheetPath: Route;
+  typeSheetPath: Route<`/types/${string}`>;
   /** The address of the surviving type's events to review, for the result. */
-  eventsToReviewPath: Route;
+  eventsToReviewPath: Route<`/types/${string}/review-events`>;
 }>;
 
 // The fields of a sheet that the notice shows, in the order of the form.
