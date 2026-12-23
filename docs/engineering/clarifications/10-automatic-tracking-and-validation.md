@@ -58,8 +58,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
     - Readiness at a later run N: the source has arrived before N and no current historical case of the pair, whatever its creation instant, is `awaiting_game`, whatever the reason: a case that waits for the owner (`mapping_not_established`, `dating_to_verify`) holds the late forecast back like one that waits for its statistics, and no rule ends the wait.
     - The late forecast is computed at N from the values in force at N (`forecast_frozen_at` = N) and is SUI-08 whole: it may come from the type's general trend. A start corrected after the freeze changes neither the freeze nor the flag.
     - Accepted limits: a historical case rebuilt between T and the freeze run (CL-SUI-17) whose remaining history starts after T reads "not measured at T"; a merge or a split of the type in that window dates the survivor's coverage at the merge; both can only add a late flag, in a window of one pass.
-  - The two reads are built: `typeCoveredBefore` (`src/lib/backtests/coverage-before.ts`) for condition 1 and `historicalCaseStatusesAt` (`src/lib/sensitivity/case-statuses-at.ts`) for condition 3.
-  - Not in the code on `main`: AT-tracking-forecasts (issue #160) builds the predicates; condition 2 waits for the calendar derivation (SS-calendar-derive, issue #208) and a follow-up after it.
+  - As built (AT-tracking-forecasts, #774): `refreshForecasts(tx)` of `src/lib/tracking/forecasts.ts` freezes a case whose measured game is established against its scheduled start T; when the last version before T gives no forecast, the case awaits a late forecast (`awaiting_late_forecast`) unless `wasDataAvailableAt(tx, pair, T)` of `src/lib/tracking/late-forecast.ts` holds (`isAwaitingLateForecast` of `@/lib/stats-engine`).
+    - `wasDataAvailableAt` answers false for a researched type (`calendarDerivation === null`) that `isTypeCoveredBefore` (`src/lib/backtests/coverage-before.ts`) does not find covered before T (condition 1), and for a pair whose `historicalCaseStatusesAt` (`src/lib/sensitivity/case-statuses-at.ts`: the historical cases created before T, each with its last history entry before T, or null) is not empty and holds no status other than null and `awaiting_game` (condition 3); it judges a calendar-derived type on its cases alone.
+    - In the same run, `settleLateForecasts` takes each case that awaits a late forecast whose pair is ready at the run's instant N (`isDataReady`: a researched type covered before N, and no historical case of the pair in the `awaitingGame` part of `listCases`), and either freezes the forecast in force at N, marked late (`chosenColumns('late', forecast, N)`), or, when that forecast is none, clears `awaitingLateForecast` and leaves the case without forecast.
+  - Not in the code on `main`: AT-game-tracking-task (issue #219) runs `refreshForecasts` in the `game-tracking` task; condition 2 waits for F-followups-late-forecast-derived, a task to come, which reads the completion of the calendar derivation (`derivationCompletedBefore`).
 - **Why:** the glossary of file 00 defines the late forecast by a missing backtest or historical cases not yet measured; waiting until all of them are measured avoids freezing a forecast on a partial import.
 - **Owner review:** yes — a late forecast waits until the pair's historical data is complete, "measured" read as "has left `awaiting_game`", a case that waits for the owner holding it back with no end, and it may come from the type's general trend.
 
@@ -239,9 +241,33 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - After a statistics update, the recalculation run counts the newly measured case in its profile first; game tracking runs after the recalculation run that counted the newly measured case (CL-TRV-08).
   - For each case that left "awaiting game", in one transaction, it records the category with its entry, then the result and, for a first result, its fact, read from the stored profile, then closes the alert sheets of the case's events (`alerts.close`), which freeze the profile as that recalculation stored it (ALE-27, CL-ALE-12, CL-TRV-08).
   - Game tracking requests no recalculation; a case without a frozen forecast is left to the next run.
-  - Not in the code on `main`: AT-tracking-results (issue #190) and AT-game-tracking-task (issue #219) build it.
+  - As built: `runAfterStatsUpdate` of `src/lib/tracking/results.ts` handles each due case in a transaction of its own (`handleCase`): the category with its entry when `hasCategoryChange`, then the result and, when the case had none (`!due.hasResult`), its `tracked_result_ready` fact (`transmit`), then the closure of the open sheets of its events (`closeSheets`, through `closeSheetsOfCase` of `result-sheets.ts`); it requests no recalculation, and `dueCases` of `result-states.ts` leaves out a case whose measured game is known and whose forecast is not frozen yet (`isWaitingForForecast`: `row.measuredGameId !== null && tracked.forecastState === null`).
+  - Not in the code on `main`: AT-game-tracking-task (issue #219) runs it after the recalculation run.
 - **Why:** the outcome of a sheet and the result message show the profile that counts the case they report, and a run that requests no recalculation never feeds itself.
 - **Owner review:** yes — should game tracking wait for the recalculation that counts the newly measured case, so that its results and the sheets it closes show the profile with that case? The other choice records the results and closes the sheets first, on the profile without the case.
+
+## CL-SUI-23 — When a tracked result says that the verdict changed
+
+- **Affects:** SUI-19, TEL-13; CL-SUI-13, CL-SUI-22
+- **Problem:** SUI-19 has a tracked result say whether the player's verdict changed, without saying against which verdict the one of the result is compared, nor whether a change of confidence counts.
+- **Ruling:**
+  - `verdictChanged` of a tracked result compares the level and the direction of the default view's verdict, as stored when the result is built, with those that the view had at the scheduled start of the measured game (the instant the forecast froze, CL-SUI-13), read from the verdict history: the `from` of the earliest entry strictly after that start, or the stored verdict when no entry follows the start.
+  - A change of confidence alone is no change of verdict; a change that a later entry undid is none; no instant is compared for equality (a later unit rewrites the profile without an entry, and `cases.computed_at` comes a few milliseconds after its unit).
+  - A case without a measured game has `verdictChanged` false.
+  - As built: `hasVerdictChanged` of `src/lib/tracking/verdict-changed.ts`, which `resultContent` (`result-content.ts`) calls with the default-view profile that `getProfile` gives and the measured game's `scheduledStartAt`: false when `startAt === null`; otherwise it takes the `from.verdict` of the first entry of `verdictHistory` whose `changedAt > startAt`, false when there is none, and answers `before.level !== verdict.level || before.direction !== verdict.direction`.
+- **Why:** the result reports a game against the forecast that froze at its start, so its verdict is set against the verdict of that instant; reading it from the history, rather than from the profile's `computedAt`, keeps a second job of the same run or a resumed run from turning a change into a false "verdict unchanged".
+- **Owner review:** yes — should "verdict changed" compare the verdict at the measured game's scheduled start, read from the verdict history, with the verdict when the result is built, ignoring a change of confidence alone?
+
+## CL-SUI-24 — A dismissed case gets no tracked result
+
+- **Affects:** SUI-19, TEL-13, TEL-23, TEL-38; CL-DET-15, CL-SUI-22
+- **Problem:** a tracked case all of whose events are dismissed still leaves "awaiting game". CL-DET-15 sends no tracked-game result for a case dismissed at or after its start, but nothing says whether game tracking stores a result and emits a fact for such a case, nor whether the instant of the dismissal matters there.
+- **Ruling:**
+  - A case all of whose events are dismissed gets no tracked result and no fact, whatever the instant.
+  - Game tracking judges no position of a dismissal, which is the evaluation's (against STA-27's expected game, CL-DET-15) and the validation table's.
+  - As built: `dueResult` of `src/lib/tracking/result-states.ts` answers `null` when `!state.hasLiveEvent`, the case having no event that `LIVE_EVENT` of `result-content.ts` keeps (`detected_status` null or other than `dismissed`), so `transmit` of `results.ts` stores no result and emits no `tracked_result_ready` fact for it.
+- **Why:** a result message about a case whose events the owner dismissed would report an event that no longer counts, and where the dismissal falls is already judged by the rules that place the case.
+- **Owner review:** no
 
 ## Passed to the glossary
 

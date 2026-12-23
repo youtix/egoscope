@@ -240,7 +240,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** TEL-07 and IHM-10 forbid secrets in links, while TEL-29 carries a one-time code in the "Open Telegram" button.
 - **Ruling:** As written: TEL-29 says the code is « porté par le bouton « Ouvrir Telegram » »; TEL-07 and IHM-10 concern the return links to the app and its screens' addresses. The code is single-use, valid 15 minutes by default (the TEL-29 parameter), and its value is never written to the activity journal, refused attempts included (TEL-31).
   - Linking as built, no other ruling of this file ruling the link itself:
-    - Without `TELEGRAM_WEBHOOK_SECRET`, linking writes no inbound filter: `writeFilter` (`src/lib/notifications/linking.ts`) returns when `secret === undefined`, so the webhook refuses every request and polling reads the database.
+    - Without `TELEGRAM_WEBHOOK_SECRET`, linking writes no inbound filter: `writeFilter` (`src/lib/notifications/linking.ts`) returns when `filterDigests` of the same file answers null, which it does when `secret === undefined`, so the webhook refuses every request and polling reads the database.
     - A link confirmation whose first send fails, waits for the quota or cannot be written yet, without `APP_BASE_URL`, stays `to_send`, as the delivery expects it: `sendConfirmation` (`src/lib/notifications/link-messages.ts`) returns without a write when `!settingsUrl.ok` or `!sent.ok`, and marks it `sent` only where its status is still `to_send`.
     - The notice to a replaced chat (TEL-30) is written after its attempt, made a second time only when the quota held the first back and frees within a second, as sent or abandoned, never `to_send`: `sendUnlinkedNotice` (`link-messages.ts`) makes it again when `availableAt - now() <= NOTICE_WAIT_MAX_MS`, then writes it `discarded` with the reason `unlinked` when it is still held back or Telegram refused it; held back by the daily cap, it is abandoned as CL-TEL-07 says.
 - **Why:** the code is the linking mechanism itself, short-lived and single-use; the confirmation is the one message the owner waits for, so the delivery takes it over, while the notice goes to a chat that the delivery no longer serves.
@@ -295,7 +295,12 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The subject of an incident cycle is `(kind, cause_key)` as `incidents` stores it, as the Home screen tells incidents apart, so Telegram says the same as the screen.
   - Reminder k of a cycle is due at its first opening plus k × `notifications.incidentReminderDays` of 24 hours; reminders follow only a start that was sent, and their numbering continues after a reopening within the cycle.
   - A request created, or whose deadline moved, inside the lead window of TEL-10 is reminded at once.
-  - Not in the code on `main`: AT-notify-reminders (issue #158) builds it.
+  - As built, by the internal functions of `src/lib/notifications/reminders.ts`, `dueDeadlineReminders`, `dueIncidentReminders`, `incidentFactMessages` and `nextReminderAt`, which register no task and write nothing:
+    1. A reminder whose instant falls while every incident of the cycle is closed is never given (`cycleReminder`: `isOpenAt(cycle, dueAt)`), and after a reopening the next reminder takes the next number due (`Math.floor((at - startedAt) / periodMs)`).
+    2. A cycle ends when the end message of its last closing has left, sent or grouped into a digest or a catch-up that was sent (`wasSent(facts, row, 'incident_end')`): an incident of its subject that opens afterwards starts a new cycle, whatever its `opened_at`, so a back-dated opening (CA-TRV-14) never joins the old cycle.
+    3. An incident that opens before the previous incident of its subject has stayed closed `notifications.incidentRecurrenceGraceHours` continues its cycle, and one that opens exactly at the end of that window starts a new one (`cyclesOf`: `row.openedAt.getTime() < chain.until`, the previous closing plus the grace); the cycles are worked out again with the grace in force at each read (`readCycles`).
+    4. The deadline game is read through `requestsToDo(db, at)` of `@/lib/backtests`, a game whose time is to be determined counting from its deemed start (CL-BKT-24); only a request born of a detection whose deadline is a game gets one (`reminderOf`: `request.origin === 'from_detection'` and `deadline.kind === 'game'`).
+    5. Nothing is given while no message may be created (`canNotify`: the chat unlinked, the master switch or the category off), judged at the read, until CL-TEL-33 is built.
 - **Why:** one subject for the screen and the message, and a reminder schedule that a reopening does not reset.
 - **Owner review:** no
 
@@ -318,7 +323,8 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Ruling:**
   - When a calendar-derived event is dropped, only the pending single messages about it are discarded, and the rows that tie it to messages are deleted (CL-TEL-31).
   - A pending digest or catch-up goes out without the line about that event.
-  - Not in the code on `main`: AT-notify-event-references (issue #783) builds it.
+  - As built (AT-notify-event-references, #845): `onCalendarEventDropped` of `src/lib/notifications/calendar-drop.ts` locks the rows that tie the event to messages (`lockEventRows`), discards as moot through `discardAsMoot` the messages they name that are still pending and are no digest or catch-up (`PENDING.has(status) && !GROUPING_KINDS.has(kind)` in `src/lib/notifications/event-messages.ts`), then deletes every row of `notification_message_events` that names the event; a sent message keeps its text.
+  - Not in the code on `main`: the reaction is not called yet, since `LOT_2_REACTIONS` of `src/lib/tasks/calendar-derivation.ts` is empty and its `notifications` slot is a comment; SS-tasks-lot2-wiring (issue #281) fills it.
 - **Why:** the other facts of a digest or a catch-up are still owed to the owner, and the line about the dropped event is the only part that TEL-38 abandons.
 - **Owner review:** yes — should a pending digest or catch-up still go out, without the line about a dropped event? The other choice discards the whole digest or catch-up.
 
@@ -328,9 +334,12 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** a withdrawal counts and deletes the messages about an event (CL-TEL-09, CL-DSN-19), and a dropped event abandons them (CL-TEL-30), but `domain-model/notifications.md` §1.5 does not say which messages carry a tie to the event: an alert, its updates, the digest that grouped one of them, the catch-up.
 - **Ruling:**
   - An event is tied to the alert about it, to that alert's updates, to the digest that grouped one of them and, when a first send failed, to the catch-up message.
-  - A message grouped into a digest and never sent alone gets no tie of its own: the digest carries it.
+  - A message grouped into a digest and never sent alone gets no tie of its own: the digest carries it. A message grouped into the pass digest at its creation is written without event ties; a deferred message that the release groups has its ties moved to the digest, or deleted where the digest already names the event (`notification_message_events_uq`). Not in the code on `main`: AT-notify-dispatch (issue #188) builds it.
   - A withdrawal follows these ties to delete or count the messages about an event.
-  - Not in the code on `main`: AT-notify-event-references (issue #783) builds it.
+  - As built (AT-notify-event-references, #845), the ties of an event that joins a sheet and of a merge, each in the caller's transaction:
+    - `addEventToPendingMessages(tx, sheetId, eventId)` of `src/lib/notifications/message-references.ts` locks the sheet's alert, its updates, the digests that grouped one of them and the pending catch-up, and ties the event to those still pending, the catch-up only when one of the others failed (`kind !== CATCH_UP || hasFailed`); a row that exists is kept;
+    - `moveEventReferences(tx, fromEventId, intoEventId)` of the same file repoints each row of the absorbed event to the kept one, or deletes it where its message already names the kept event, and refuses `same_event` and `event_not_found` before it writes.
+  - Not in the code on `main`: no module outside `src/lib/notifications/` reads `notification_message_events`, the test factories of `@/lib/testing` apart, so a withdrawal does not follow these ties yet; AT-notify-event-messages (issue #240) builds it.
 - **Why:** the ties name exactly the messages that reached the conversation with the event in them, which are the ones a withdrawal counts and deletes.
 - **Owner review:** yes — should a message grouped into a digest and never sent alone get no tie of its own, the digest carrying it? The other choice ties every message, grouped ones included.
 
@@ -343,6 +352,49 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - Not in the code on `main`: AT-notify-dispatch (issue #188) builds it.
 - **Why:** one start for every rule that needs one, the earliest instant the game can start, so that no message about it waits past its start.
 - **Owner review:** no
+
+## CL-TEL-33 — Switches turned off silence reminders and facts
+
+- **Affects:** TEL-24, TEL-25, TEL-26, TEL-30; CL-TEL-20, CL-TEL-28
+- **Problem:** TEL-24 and TEL-25 let the owner turn off all messages or a category of them. For the master switch, TEL-25 rules that nothing that happened during the suspension is sent once it is back on; but nothing says the same of a category switch or a sub-option (TEL-26 abandons only the deferred messages of a category turned off), nor at which instant a reminder or a fact is judged.
+- **Ruling:**
+  1. A reminder (incident, deadline, export) whose due instant fell while the master switch (TEL-25) or the switch of its category was off is never given: a reminder is given only when both were on at its due instant (`valueAt` of `@/lib/params`) and are on now; a skipped reminder is never given later, and the next one of its subject is the next of its cadence.
+  2. A sub-option counts as its category.
+  3. A deadline reminder is judged at the later of its `dueAt` and the request's `createdAt` (CL-TEL-28); a deadline moved inside the lead is judged at its `dueAt`, a known limit.
+  4. A fact emitted while the master switch (TEL-25), its category or its sub-option was off creates no message, whenever the dispatch consumes it.
+  5. A reminder that came due while no chat was linked, after a broken link or after the owner's own unlink, stays due and is given once a chat is linked again, if still current: with no chat linked there is nowhere to send, which is not the owner saying that the message is unwanted, as a switch turned off is; CL-TEL-20 abandons the messages that were pending at the unlink and says nothing of a reminder whose instant comes later, for which no message existed.
+  - Not in the code on `main`: AT-notify-dispatch (issue #188) builds it, with `canNotify` in `src/lib/notifications/switches.ts`.
+- **Why:** a switch turned off says that the owner wants none of these messages for that time, and giving them all at once when it is turned back on would send a burst of stale news; a chat that is not linked, whether the link broke or the owner unlinked it, only leaves nowhere to send, which says nothing of the messages the owner wants, so a reminder that came due meanwhile is still owed, while the messages pending at the unlink stay abandoned (CL-TEL-20).
+- **Owner review:** yes — TEL-25 already settles the master switch: should a reminder or a fact whose instant fell while the switch of its category or a sub-option alone was off never be given, even once that switch is back on? And should a reminder that came due while the owner had unlinked the chat be given once a chat is linked again, as after a broken link? The other choice treats the unlink as the master switch and gives none.
+
+## CL-TEL-34 — What an inbound update does
+
+- **Affects:** TEL-03, TEL-31, TEL-37; CL-TRV-21, CL-TRV-25; record 0024
+- **Problem:** TEL-31 ignores the updates of strangers, and the application receives updates by a webhook or by polling (record 0024, not TEL-37, which is the permanent failure of a delivery), but nothing says what an update from the linked chat itself does, what the removal of the bot does, which updates are claimed, nor how the webhook route answers a call it refuses.
+- **Ruling:**
+  1. A third kind of update, `blocked`, is the bot removed from a chat (`my_chat_member` with the status `kicked`) with a readable chat; the link break it causes is written once, in `src/lib/notifications/link-break.ts`, which the delivery also calls.
+  2. The linked chat's own ordinary updates journal nothing (TEL-03); an update from another chat is the stranger's update of TEL-31 (CL-TRV-21).
+  3. On the polling path every update read is claimed, inside the transaction of `confirmChatLink` when it links; an update with no readable chat is claimed and nothing else.
+  4. The webhook route opens no database for a refused call: the lot gate comes first; a call without Telegram's secret is answered 401 and counted nowhere (no attempt recorded, unlike a refused tick); a body that is no update gets 200 and one warning log line without its content.
+  - As built (AT-notify-inbound, #842):
+    - `src/lib/telegram/inbound.ts` reads a change of the bot's membership to `kicked` in a chat it can read as the kind `blocked`;
+    - `processUpdate(db, bot, update)` of `src/lib/notifications/inbound.ts` claims the update first, in the transaction that handles it (`claimOf`: one conditional write of `last_update_id` and `last_update_at`, refused for an update at or below the last one handled while that one is less than 24 hours old); a `/start <code>` goes to `confirmChatLink`, which runs the claim inside its own transaction; `readClaimed` then gives `no_chat` for an update without a readable chat, breaks the link through `breakLink(tx, at)` of `src/lib/notifications/link-break.ts` when the linked chat sends `blocked`, journals nothing for any other update of the linked chat, and journals `telegram_update_ignored` with the kind of conversation for another chat's update;
+    - `handleInbound(bot, update, at)` of the same file, for the webhook, returns at once for an update without a readable chat (`chat === null`), which opens nothing and is not counted; for any other update it opens the database only when the inbound filter says the update needs it (`requiresDatabase`: the linked chat, or a `/start` from a private chat with the pending code), and otherwise counts it without the database (`bumpCounter`, CL-TRV-25); a database that cannot be opened is logged, and the update is not counted;
+    - While the inbound filter or its key (`TELEGRAM_WEBHOOK_SECRET`) is missing or unreadable, `requiresDatabase` answers false for every update, so the linked chat's own update is counted as a stranger's and the next pass journals it (module map §1.9): on that path, point 2 does not hold.
+  - Not in the code on `main`: AT-notify-polling (issue #273) builds the polling path that calls `processUpdate`, AT-notify-delivery (issue #221) the delivery's call of `breakLink`, and AT-telegram-webhook (issue #274) the webhook route of point (4).
+- **Why:** the owner's own messages to the bot are not activity of the application, the removal of the bot breaks the link as a failed delivery does and in the same words, and a call that does not carry Telegram's secret is no update of Telegram's, so it never wakes the database nor fills the journal.
+- **Owner review:** yes — should a webhook call without Telegram's secret be refused without being counted, and the linked chat's own messages journal nothing?
+
+## CL-TEL-35 — Registering the webhook
+
+- **Affects:** TEL-31, TEL-37; record 0024
+- **Problem:** the application receives updates through a webhook (record 0024, its services table and its entry of 2026-11-13; TEL-37 is the permanent failure of a delivery and names no webhook), but nothing says what the registration reads from Telegram before it changes anything, when the stored mode changes, nor what happens when Telegram can never deliver.
+- **Ruling:**
+  - `registerWebhook` and `webhookStatus` (`src/lib/notifications/webhook.ts`): the delivery error that Telegram reports is read before anything changes; it counts while Telegram still holds updates that it could not deliver (a last error and at least one pending update), never by a date; the stored mode only follows what Telegram confirmed; without the address or the secret, the webhook is deleted and the mode is `polling`; the link row is created when missing; no `service_call_failed` entry is written.
+  - Known limit, for the deployment guide: when Telegram can never deliver (a certificate it refuses), the owner's linking does not confirm; running the installation check then switches to polling, and "I tapped Start" confirms the link.
+  - Not in the code on `main`: F-telegram-webhook-registration (issue #834) builds it.
+- **Why:** Telegram alone knows whether it delivers, so the stored mode follows its answers; an error that Telegram has since overcome, with nothing left pending, says nothing of the webhook as it stands.
+- **Owner review:** yes — is it acceptable that, when Telegram can never deliver to the webhook, linking confirms only after the installation check switches to polling?
 
 ## Passed to the glossary
 
