@@ -2,7 +2,6 @@
 
 import { useActionState, useMemo } from 'react';
 
-import { paths } from '@/lib/navigation';
 import { OnlineOnlySubmit, useOnlineStatus } from '@/lib/offline';
 import {
   Card,
@@ -288,7 +287,7 @@ export function ReviewRow({ action, typeId, event, targets, isFirst }: ReviewRow
         <StatusPill label={valueLabel('EventTypeLinkMark', event.mark)} />
         <DefinitionList items={factsOf(event, isFirst)} />
         <LongText label={sentence('interface.description')} text={event.description} />
-        <TextLink href={paths.event(event.eventId)} label={sentence('taxonomy.reviewOpenEvent')} />
+        <TextLink href={event.href} label={sentence('taxonomy.reviewOpenEvent')} />
         <ChangedElsewhere state={state} />
         {mark === 'to_requalify' && <RequalifyChoices {...choices} />}
         {mark === 'to_distribute' && <DistributeChoices {...choices} />}
