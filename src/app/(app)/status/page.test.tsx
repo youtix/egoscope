@@ -1,0 +1,86 @@
+import { render, screen } from '@testing-library/react';
+import { redirect } from 'next/navigation';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { createTestDatabase } from '@/lib/db';
+import { registry } from '@/lib/tasks';
+import { DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
+import { toEpochMs } from '@/lib/time';
+
+import AppStatusPage from './page';
+import { TasksSection } from './tasks-section';
+import { TriggerSection } from './trigger-section';
+
+import type { DatabaseResult } from '@/lib/db';
+import type { guardScreen } from '@/lib/navigation';
+
+// The guard proves itself on a database of its own (screen-guard.test.ts): the page owns the
+// path it passes, that it calls the guard first, and that a refusal of the guard stops it.
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<() => Promise<DatabaseResult>>(),
+  guardScreen: vi.fn<typeof guardScreen>(),
+}));
+vi.mock(import('@/lib/db'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getDb: harness.getDb,
+}));
+vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  guardScreen: harness.guardScreen,
+}));
+// Each section proves itself in its own test: the page owns their order and their props.
+vi.mock(import('./tasks-section'), () => ({ TasksSection: vi.fn<typeof TasksSection>() }));
+vi.mock(import('./trigger-section'), () => ({ TriggerSection: vi.fn<typeof TriggerSection>() }));
+
+// The sections of the page, in its order.
+const SECTIONS = [TasksSection, TriggerSection];
+
+describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  beforeEach(async () => {
+    harness.guardScreen.mockResolvedValue({
+      id: 4,
+      device: 'Phone',
+      openedAt: toEpochMs(Date.UTC(2026, 10, 25, 9)),
+      passwordStatus: 'chosen',
+    });
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    await setOwnerParam(database.db, 'display.timeZone', 'America/New_York');
+    harness.getDb.mockResolvedValue({ ok: true, db: database.db });
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it('[TRV-46] [CL-TRV-02] guards its address, then names the owner’s zone, in which it writes its instants', async () => {
+    render(await AppStatusPage());
+
+    expect(harness.guardScreen).toHaveBeenCalledExactlyOnceWith('/status');
+    expect(screen.getByRole('heading', { level: 1, name: 'App status' })).toBeVisible();
+    expect(screen.getByText('Times in New York time')).toBeVisible();
+  });
+
+  it('[TRV-46] [TRV-26] shows the scheduled tasks of the registry of the app, then the trigger', async () => {
+    render(await AppStatusPage());
+
+    const orders = SECTIONS.map((section) => vi.mocked(section).mock.invocationCallOrder[0] ?? 0);
+    expect(orders.every((order) => order > 0)).toBe(true);
+    expect(orders).toStrictEqual(orders.toSorted((left, right) => left - right));
+    const listed = vi.mocked(TasksSection).mock.calls[0]?.[0].registry.map(({ key }) => key);
+    expect(listed).toStrictEqual(registry().map(({ key }) => key));
+    expect(listed).toContain('purge');
+  });
+
+  it('[TRV-46] reads nothing when the guard sends the visitor to the login page', async () => {
+    harness.guardScreen.mockImplementation(async () => {
+      await Promise.resolve();
+      return redirect('/log-in?next=%2Fstatus');
+    });
+
+    await expect(AppStatusPage()).rejects.toMatchObject({
+      digest: 'NEXT_REDIRECT;replace;/log-in?next=%2Fstatus;307;',
+    });
+
+    expect(harness.getDb).not.toHaveBeenCalled();
+    for (const section of SECTIONS) {
+      expect(section).not.toHaveBeenCalled();
+    }
+  });
+});

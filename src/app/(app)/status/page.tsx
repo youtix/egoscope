@@ -1,14 +1,53 @@
 import { guardScreen, paths } from '@/lib/navigation';
+import { registry } from '@/lib/tasks';
+import { formatZoneStatement } from '@/lib/time';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
+
+import { statusContext } from './queries';
+import { TasksSection } from './tasks-section';
+import { TriggerSection } from './trigger-section';
 
 import type { ReactNode } from 'react';
 
 /**
- * The placeholder of a screen of module map section 3.3, until its task replaces it:
- * /status.
+ * The app status, /status (module map section 3.3; IHM-70, TRV-26, TRV-32, TRV-46), read
+ * once the session is checked: the zone of its instants, then one section per subject, each
+ * reading its owner's API on the server.
  */
 export default async function AppStatusPage(): Promise<ReactNode> {
   await guardScreen(paths.status());
-  return <PageHeader title={sentence('interface.appStatus')} />;
+  const { zone } = await statusContext();
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={sentence('interface.appStatus')} description={formatZoneStatement(zone)} />
+      <TasksSection registry={registry()} />
+
+      <TriggerSection />
+
+      {/* --- Slot: services, which SX-status-sections adds --- */}
+
+      {/* --- Slot: incidents, which SX-status-sections adds --- */}
+
+      {/* --- Slot: pending work, which SX-status-sections adds --- */}
+
+      {/* --- Slot: run a task, which SX-status-run-task adds --- */}
+
+      {/* --- Slot: refetch, which SX-status-run-task adds --- */}
+
+      {/* --- Slot: installation check, which SX-installation-check adds --- */}
+
+      {/* --- Slot: quotas, which SX-status-resources adds --- */}
+
+      {/* --- Slot: storage, which SX-status-resources adds --- */}
+
+      {/* --- Slot: backups, which SX-status-resources adds --- */}
+
+      {/* --- Slot: exports, which SX-status-resources adds --- */}
+
+      {/* --- Slot: restore, which SX-status-resources adds --- */}
+
+      {/* --- Slot: Lot 2 pending work, which SX-status-lot2 adds --- */}
+    </div>
+  );
 }
