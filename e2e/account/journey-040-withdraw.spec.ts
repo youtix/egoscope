@@ -124,7 +124,8 @@ test.describe('the withdrawal of an event', () => {
 
     await page.getByRole('link', { name: "Go to the player's page" }).click();
     await expect(page).toHaveURL(`/players/${player.id}`);
-    await expect(page.getByRole('heading', { level: 1, name: player.name })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Player page' })).toBeVisible();
+    await expect(shown(page, player.name).first()).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(`/events/${String(calendarEvent.id)}/withdraw`);
     await expect(shown(page, calendarEvent.description)).toHaveCount(0);
