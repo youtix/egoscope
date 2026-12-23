@@ -1,7 +1,8 @@
 import { asc, eq, inArray } from 'drizzle-orm';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, eventTypes, typeSheetVersions } from '@/lib/db';
+import { createTestDatabase, events, eventTypes, typeSheetVersions } from '@/lib/db';
+import { processRecalculationJobs, requestFullRecalculation } from '@/lib/sensitivity';
 import { eventsToReview, resolveTypeId } from '@/lib/taxonomy';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -9,6 +10,14 @@ import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { ownEventsToReview } from './own-events-to-review';
 
 import type { Database } from '@/lib/db';
+import type { StatsSourceAccess } from '@/lib/stats-source';
+
+// The recalculation reads the statistics source: the fake, as on the hermetic server.
+vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
+  const original = await importOriginal();
+  const access = (): StatsSourceAccess => ({ ok: true, source: original.fakeStatsSource() });
+  return { ...original, statsSource: vi.fn(access) };
+});
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 // The keys of two instances, as two tests would have them.
@@ -16,6 +25,8 @@ const A = '188785e9f1';
 const B = 'd97933a0b4';
 const NARROWED = `own-narrowed-${A}`;
 const SPLIT = `own-split-${A}`;
+// An hour after AT, the end of the recalculation's budget.
+const LATER = toEpochMs(AT + 3_600_000);
 const AN_ID: unknown = expect.any(Number);
 const A_UUID: unknown = expect.any(String);
 
@@ -165,6 +176,29 @@ describe(
         typeId: SPLIT,
         into: written.split.into,
       });
+    });
+
+    it('[CL-IHM-18] leaves its events as a recalculation finds them, so that no choice of the journey meets a version that the run moved', async () => {
+      const db = await openDatabase();
+      const written = await ownEventsToReview.write(db, A);
+      const ids = [...written.narrowed.events, ...written.split.events].map(({ id }) => id);
+      const stored = async () =>
+        db
+          .select({
+            id: events.id,
+            version: events.rowVersion,
+            caseId: events.caseId,
+            precedence: events.precedence,
+          })
+          .from(events)
+          .where(inArray(events.id, ids))
+          .orderBy(asc(events.id));
+      const before = await stored();
+
+      await db.transaction(async (tx) => requestFullRecalculation(tx, 'recalculation'));
+      await processRecalculationJobs({ db, budget: { endsAt: LATER } }, []);
+
+      await expect(stored()).resolves.toStrictEqual(before);
     });
 
     it('knows an instance it wrote, and writes another under another key beside it', async () => {
