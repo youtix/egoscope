@@ -1,5 +1,4 @@
 import { render, screen, within } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -21,7 +20,7 @@ import {
   insertUnmappedPlayer,
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
-import { withdrawEvent } from '@/lib/withdrawal';
+import { eraseEventWithScope } from '@/lib/withdrawal';
 
 import type { Database, DatabaseResult } from '@/lib/db';
 import type { EventRow } from '@/lib/testing';
@@ -206,7 +205,7 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     const event = await insertDetectedEvent(db, {
       playerId,
       overrides: {
-        description: `Public since ${new Date(referenceAt).toISOString()}.`,
+        description: `A trade rumor, public at instant ${String(referenceAt)}.`,
         referenceAt: new Date(referenceAt),
         ...overrides,
       },
@@ -303,10 +302,13 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     const kept = await attach(request, BEFORE_PLAYED_GAME);
     const withdrawn = await attach(request, BEFORE_NEXT_GAME);
 
-    const outcome = await withdrawEvent(db, withdrawn.id);
+    // The erasure of a withdrawal, without the fingerprint, whose bytes jsdom cannot store.
+    const erased = await db.transaction(async (tx) =>
+      eraseEventWithScope(tx, withdrawn.id, { kind: 'restore_reapplication' }),
+    );
     const view = await open(request);
 
-    expect(outcome.ok).toBe(true);
+    expect(erased.ok).toBe(true);
     expect(linesOf(view)).toStrictEqual([playedLine(kept)]);
     expect(within(view).queryByText('Urgent')).not.toBeInTheDocument();
   });
@@ -363,7 +365,6 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of the detected event on the heading and of the measured game on its first line only', async () => {
-    const user = userEvent.setup();
     await schedule({ startsAt: PLAYED_GAME }, { startsAt: NEXT_GAME });
     const request = await detectionRequest();
     await attach(request, BEFORE_PLAYED_GAME);
@@ -371,12 +372,19 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
 
     const view = await open(request);
 
-    const buttons = within(view)
-      .getAllByRole('button')
-      .map((button) => button.textContent);
-    expect(buttons).toStrictEqual(['Detected events', 'Measured game']);
-    await user.click(within(view).getByRole('button', { name: 'Detected events' }));
-    expect(screen.getByText('An event that the daily detection found in the press.')).toBeVisible();
+    // jsdom opens no popover: each label is a button that targets its definition.
+    const [heading, measured, ...others] = within(view).getAllByRole('button');
+    const headingDefinition = screen.getByText(
+      'An event that the daily detection found in the press.',
+    );
+    const measuredDefinition = screen.getByText(
+      'The first game the player played after the event became public.',
+    );
+    expect(others).toStrictEqual([]);
+    expect(heading).toHaveAccessibleName('Detected events');
+    expect(heading).toHaveAttribute('popovertarget', headingDefinition.id);
+    expect(measured).toHaveAccessibleName('Measured game');
+    expect(measured).toHaveAttribute('popovertarget', measuredDefinition.id);
   });
 
   it('[CL-IHM-08] has no accessibility violation that axe finds', async () => {
