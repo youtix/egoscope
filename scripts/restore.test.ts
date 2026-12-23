@@ -12,15 +12,18 @@ import {
   accounts,
   cases,
   createTestDatabase,
+  createTestDatabaseAt,
   deletedPlayerEntries,
   events,
   followedPlayers,
   imports,
+  migrationCounts,
   restoreReports,
   withdrawalFingerprints,
   withdrawnEventCounter,
 } from '@/lib/db';
 import { parseServerEnv, readServerEnv } from '@/lib/env';
+import { err } from '@/lib/result';
 import { getProfile, processRecalculationJobs, requestFullRecalculation } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -93,6 +96,8 @@ const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } }
 const NAME = 'egoscope-backup-20261201T090000Z-manual.bin';
 const MAX_FILE_BYTES = 1_000_000;
 const CONTEXT = { deadline: LATER, signal: new AbortController().signal };
+// An earlier version: the migrations before 0016_expected_game_start_time_tbd.
+const EARLIER = 16;
 // The end of the ten minutes that the command gives the download of a backup.
 const DOWNLOAD_DEADLINE = toEpochMs(T + 600_000);
 // A backup key of 32 bytes in base64, as the deployment configuration holds it.
@@ -169,6 +174,9 @@ function printed() {
   });
 }
 
+/** The exit status and the output of a command that restores nothing and says `line`. */
+const refusalOf = (line: string) => [1, { info: [], error: [`✖ restore: ${line}`] }];
+
 /** What the command restores from `source`, a full export, with `steps`. */
 const restoring = (source: Source, steps: RestoreSteps = stepsOf(null)) => ({
   source,
@@ -201,8 +209,8 @@ const ledgerOf = async (db: Database) => ({
 });
 
 /**
- * Gives `main` the target `target`, migrated, and an environment of these variables beside
- * both connection strings, with no previous database.
+ * Gives `main` the target `target`, which holds this version's structure, and an environment
+ * of these variables beside both connection strings, with no previous database.
  */
 function commandInto(target: Database, variables: Readonly<Record<string, string>> = {}): void {
   vi.mocked(readServerEnv).mockReturnValue(
@@ -213,7 +221,6 @@ function commandInto(target: Database, variables: Readonly<Record<string, string
       ...variables,
     }),
   );
-  harness.migrateDatabase.mockResolvedValue({ ok: true });
   harness.getDirectDb.mockResolvedValue({ ok: true, db: target });
   harness.getPreviousDirectDb.mockResolvedValue(NOT_CONFIGURED);
 }
@@ -228,6 +235,21 @@ const refused = () =>
 async function freshDatabase(): Promise<Database> {
   const created = await createTestDatabase();
   onTestFinished(created.close);
+  return created.db;
+}
+
+/** Gives `main` a new target that has applied the first `applied` migrations, and its migration, which applies the others. */
+async function commandIntoNew(
+  applied: number,
+  variables: Readonly<Record<string, string>> = {},
+): Promise<Database> {
+  const created = await createTestDatabaseAt(applied);
+  onTestFinished(created.close);
+  commandInto(created.db, variables);
+  harness.migrateDatabase.mockImplementation(async () => {
+    await created.migrate();
+    return { ok: true };
+  });
   return created.db;
 }
 
@@ -283,7 +305,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(status).toBe(1);
     expect(lines).toContain(
-      '✖ restore: the target database could not be migrated (ECONNREFUSED): nothing was restored.',
+      '✖ restore: the target database could not be read (ECONNREFUSED): nothing was restored.',
     );
     expect(lines.join('\n')).not.toMatch(/127\.0\.0\.1|hunter2-value/u);
   });
@@ -305,6 +327,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     commandInto(target, { ...KEYED, INITIAL_PASSWORD: INITIAL });
     const withKey = await main(['--backup', NAME]);
     await recalculate(target);
+    expect(harness.migrateDatabase).not.toHaveBeenCalled();
 
     const counts = await countsOf(source);
     expect(counts.events).toBe(profiled.events.length);
@@ -339,15 +362,11 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const status = await main([file]);
 
-    expect([status, output()]).toStrictEqual([
-      1,
-      {
-        info: [],
-        error: [
-          '✖ restore: The target database has no account: set INITIAL_PASSWORD, from which the restore creates it. Nothing was restored.',
-        ],
-      },
-    ]);
+    expect([status, output()]).toStrictEqual(
+      refusalOf(
+        'The target database has no account: set INITIAL_PASSWORD, from which the restore creates it. Nothing was restored.',
+      ),
+    );
     await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
     await expect(target.select().from(accounts)).resolves.toStrictEqual([]);
   });
@@ -358,7 +377,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   ])(
     '[TRV-53] throws as a bug when %s answers "not configured" beside both connection strings',
     async (_what, refuse) => {
-      commandInto(await freshDatabase());
+      await commandIntoNew(0);
       refuse();
 
       await expect(main([fileOf('')])).rejects.toThrow(
@@ -366,6 +385,35 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       );
     },
   );
+
+  it.each([
+    [
+      'at the structure of an earlier version, which it leaves as it is',
+      async () => commandIntoNew(EARLIER),
+      'the target database holds the structure of an earlier version, which only a deployment changes, after a backup: deploy this version first, or run the command with the version deployed. Nothing was restored.',
+    ],
+    [
+      'empty, whose migration fails',
+      async () => {
+        const target = await commandIntoNew(0);
+        harness.migrateDatabase.mockResolvedValue(
+          err({ kind: 'migration-failed', reason: '42501' }),
+        );
+        return target;
+      },
+      'the target database could not be migrated (42501): nothing was restored.',
+    ],
+  ])('[TRV-53] [CL-TRV-19] restores nothing into a target %s', async (_what, prepare, line) => {
+    const target = await prepare();
+    const before = await migrationCounts(target);
+    const output = printed();
+
+    const status = await main([fileOf('')]);
+
+    expect([status, output()]).toStrictEqual(refusalOf(line));
+    expect(before.pending).toBeGreaterThan(0);
+    await expect(migrationCounts(target)).resolves.toStrictEqual(before);
+  });
 
   it('[TRV-53] [CL-TRV-06] keeps a restore whose consistency check fails, prints each failed check and exits with 1', async () => {
     const source = await freshDatabase();
@@ -429,15 +477,11 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const steps = { ...stepsOf(await freshDatabase()), copyLedger };
       const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
 
-      expect([status, output()]).toStrictEqual([
-        1,
-        {
-          info: [],
-          error: [
-            `✖ restore: the restore stopped (${code}); its transaction keeps all of it or none of it: run the command again.`,
-          ],
-        },
-      ]);
+      expect([status, output()]).toStrictEqual(
+        refusalOf(
+          `the restore stopped (${code}); its transaction keeps all of it or none of it: run the command again.`,
+        ),
+      );
       await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
     },
   );
@@ -446,7 +490,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ['given, from which it carries the ledger over first', true],
     ['not configured, which leaves the ledger behind', false],
   ])(
-    '[TRV-53] [CL-TRV-06] [CL-DSN-08] restores into the target of its environment, the previous database %s',
+    '[TRV-53] [CL-TRV-06] [CL-DSN-08] restores into the target of its environment, new and empty, which it migrates first, the previous database %s',
     async (_what, given) => {
       const file = fileOf(await exported(await freshDatabase()));
       const previous = await freshDatabase();
@@ -457,9 +501,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
       await insertDeletedPlayerEntry(previous, 'player-b');
       await insertWithdrawnEventCount(previous, 3);
-      const target = await freshDatabase();
-      const untouched = await ledgerOf(target);
-      commandInto(target, { INITIAL_PASSWORD: INITIAL });
+      const target = await commandIntoNew(0, { INITIAL_PASSWORD: INITIAL });
       harness.getPreviousDirectDb.mockResolvedValue(
         given ? { ok: true, db: previous } : NOT_CONFIGURED,
       );
@@ -485,13 +527,11 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           error: [],
         },
       ]);
-      expect(harness.migrateDatabase).toHaveBeenCalledOnce();
       const ledger = await ledgerOf(target);
-      expect(ledger).toStrictEqual(given ? await ledgerOf(previous) : untouched);
-      expect([ledger.fingerprints.length, ledger.deletedPlayers.length]).toStrictEqual(
-        given ? [1, 1] : [0, 0],
+      expect(ledger).toStrictEqual(
+        given ? await ledgerOf(previous) : { fingerprints: [], deletedPlayers: [], counter: [] },
       );
-      expect(ledger.counter.map(({ value }) => value).includes(3)).toBe(given);
+      expect(ledger.counter).toStrictEqual(given ? [{ value: 3 }] : []);
     },
   );
 
@@ -506,15 +546,11 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const status = await restoreFrom(target, restoring({ kind: 'file', path: missing }));
 
-    expect([status, output()]).toStrictEqual([
-      1,
-      {
-        info: [],
-        error: [
-          `✖ restore: The file ${missing} cannot be read (${code}): give the path of an export or a backup.`,
-        ],
-      },
-    ]);
+    expect([status, output()]).toStrictEqual(
+      refusalOf(
+        `The file ${missing} cannot be read (${code}): give the path of an export or a backup.`,
+      ),
+    );
     await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
   });
 
@@ -531,15 +567,11 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
 
-      expect([status, output()]).toStrictEqual([
-        1,
-        {
-          info: [],
-          error: [
-            `✖ restore: the restore is kept, but its summary could not be read (${code}): do not run the command again; run the installation check of the status screen.`,
-          ],
-        },
-      ]);
+      expect([status, output()]).toStrictEqual(
+        refusalOf(
+          `the restore is kept, but its summary could not be read (${code}): do not run the command again; run the installation check of the status screen.`,
+        ),
+      );
       await expect(
         target.select({ passed: restoreReports.consistencyCheckPassed }).from(restoreReports),
       ).resolves.toStrictEqual([{ passed: true }]);

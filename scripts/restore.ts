@@ -10,6 +10,10 @@
  * It restores a full export, or a backup that is a local file or that it downloads from the
  * backup storage by name, into the database of DATABASE_URL_UNPOOLED: the current database,
  * whose application data it replaces, or a new empty one, which it migrates first. It never
+ * changes the structure of a database that holds one, since no backup would precede the change
+ * (CL-TRV-19): it refuses a target behind this version. The backup taken before an update holds
+ * the structure of the version before it: restore it with that version, into a new empty
+ * database when the update has changed the structure of the current one. The command never
  * overwrites the withdrawal ledger nor the account data. Stop the application and its
  * scheduled tasks first: whatever they write meanwhile is replaced or lost. Its environment:
  *
@@ -39,7 +43,7 @@ import { readFile } from 'node:fs/promises';
 
 import { backupStorage } from '@/lib/backup-storage';
 import { archiveOf, downloadBackup, restore, restoreSummary } from '@/lib/backups';
-import { getDirectDb, getPreviousDirectDb, migrateDatabase } from '@/lib/db';
+import { getDirectDb, getPreviousDirectDb, migrateDatabase, migrationCounts } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
 import { copyLedger } from '@/lib/events';
 import { err, ok } from '@/lib/result';
@@ -48,7 +52,7 @@ import { now, toEpochMs } from '@/lib/time';
 import { checkText, refusalText, summaryLines } from './restore-texts';
 
 import type { LedgerReapplied, Restored, RestoreSteps } from '@/lib/backups';
-import type { Database } from '@/lib/db';
+import type { Database, MigrationCounts } from '@/lib/db';
 import type { Secret, ServerEnv } from '@/lib/env';
 import type { Result } from '@/lib/result';
 
@@ -83,6 +87,9 @@ const reapplyLedger: RestoreSteps['reapplyLedger'] = () => NOTHING_REAPPLIED;
 /** What the command says when it has no Postgres server to restore into. */
 const NO_TARGET =
   '✖ restore: no target database: set DATABASE_URL and DATABASE_URL_UNPOOLED to the connection strings of the database to restore into. Nothing was restored.';
+/** What the command says of a target that holds the structure of an earlier version. */
+const TARGET_BEHIND =
+  '✖ restore: the target database holds the structure of an earlier version, which only a deployment changes, after a backup: deploy this version first, or run the command with the version deployed. Nothing was restored.';
 
 /** Where the file comes from: a local path, or the name of a backup in the backup storage. */
 export type Source =
@@ -203,10 +210,10 @@ async function restoredFrom(
 }
 
 /**
- * The restore of `source` into `target`, migrated, with `steps`, and the summary it prints
- * (TRV-53, CL-TRV-06): its exit status, 1 for a refusal, a stop, or a restore kept whose
- * consistency check failed. A stop after the commit says that the restore is kept, since a
- * second run would restore again.
+ * The restore of `source` into `target`, in the structure of this version, with `steps`, and
+ * the summary it prints (TRV-53, CL-TRV-06): its exit status, 1 for a refusal, a stop, or a
+ * restore kept whose consistency check failed. A stop after the commit says that the restore
+ * is kept, since a second run would restore again.
  */
 export async function restoreFrom(target: Database, restoring: Restoring): Promise<number> {
   const restored = await restoredFrom(target, restoring);
@@ -224,35 +231,65 @@ export async function restoreFrom(target: Database, restoring: Restoring): Promi
   }
 }
 
+/** The bug of a connection "not configured", which both connection strings of a valid environment exclude. */
+const notConfigured = () =>
+  new Error('The target database is not configured, though both its connection strings are set.');
+
+/** The migrations that `target` has applied and those it has not, or what the command says when it cannot read them. */
+async function countsOf(target: Database): Promise<Result<MigrationCounts, string>> {
+  try {
+    return ok(await migrationCounts(target));
+  } catch (error) {
+    return err(
+      `✖ restore: the target database could not be read (${codeOf(error)}): nothing was restored.`,
+    );
+  }
+}
+
+/** Migrates the empty target `target`, or gives what the command says when the migration fails. */
+async function migrated(target: Database): Promise<Result<Database, string>> {
+  const migration = await migrateDatabase();
+  if (migration.ok) {
+    return ok(target);
+  }
+  if (migration.error.kind === 'database-not-configured') {
+    throw notConfigured();
+  }
+  return err(
+    `✖ restore: the target database could not be migrated (${migration.error.reason}): nothing was restored.`,
+  );
+}
+
 /**
- * The target of the command, the Postgres server of DATABASE_URL_UNPOOLED, migrated, or what
- * the command says instead: without DATABASE_URL beside it, the application would take a
- * database in memory, which the command refuses.
+ * The target of the command, the Postgres server of DATABASE_URL_UNPOOLED, in the structure of
+ * this version, or what the command says instead. Without DATABASE_URL beside it, the
+ * application would take a database in memory, which the command refuses. It migrates only a
+ * database that no migration has reached, which holds nothing to back up, and refuses one that
+ * lacks some of them: no structure changes without a backup first (CL-TRV-19).
  */
-async function migratedTarget(env: ServerEnv): Promise<Result<Database, string>> {
+async function targetOf(env: ServerEnv): Promise<Result<Database, string>> {
   if (env.DATABASE_URL === undefined || env.DATABASE_URL_UNPOOLED === undefined) {
     return err(NO_TARGET);
   }
-  const migrated = await migrateDatabase();
-  if (!migrated.ok && migrated.error.kind === 'migration-failed') {
-    return err(
-      `✖ restore: the target database could not be migrated (${migrated.error.reason}): nothing was restored.`,
-    );
-  }
   const target = await getDirectDb();
-  if (!migrated.ok || !target.ok) {
-    // Both connection strings of a valid environment are set, so neither connection is "not configured".
-    throw new Error(
-      'The target database is not configured, though both its connection strings are set.',
-    );
+  if (!target.ok) {
+    throw notConfigured();
   }
-  return ok(target.db);
+  const counts = await countsOf(target.db);
+  if (!counts.ok) {
+    return counts;
+  }
+  const { applied, pending } = counts.value;
+  if (applied === 0) {
+    return migrated(target.db);
+  }
+  return pending === 0 ? ok(target.db) : err(TARGET_BEHIND);
 }
 
-/** What the command restores and into which database, migrated, or what it says instead. */
+/** What the command restores and into which database, in the structure of this version. */
 type Prepared = Readonly<{ source: Source; key: Secret | null; target: Database }>;
 
-/** The source, the backup key and the target of the command, migrated, or what the command says instead. */
+/** The source, the backup key and the target of the command, or what the command says instead. */
 async function prepared(args: readonly string[]): Promise<Result<Prepared, string>> {
   const source = sourceOf(args);
   if (source === null) {
@@ -262,7 +299,7 @@ async function prepared(args: readonly string[]): Promise<Result<Prepared, strin
   if (!env.ok) {
     return err(`✖ restore: the server environment is invalid: ${env.error.variables.join(', ')}.`);
   }
-  const target = await migratedTarget(env.env);
+  const target = await targetOf(env.env);
   return target.ok
     ? ok({ source, key: env.env.BACKUP_ENCRYPTION_KEY ?? null, target: target.value })
     : target;

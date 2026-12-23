@@ -18,9 +18,9 @@ import type { EpochMs } from '@/lib/time';
 /**
  * Why an archive is not restored (TRV-53, operations.md §5.1): it is no archive, or one
  * cut short; its manifest is unreadable; its tables or columns are not this build's, since
- * another version of the application made it or it is the backup taken before a migration
- * that changed them (TRV-55); or a table's file is missing or is not the one its manifest
- * describes.
+ * it holds the structure of another version of the application, as does the backup taken
+ * before a migration that changed them (TRV-55); or a table's file is missing or is not the
+ * one its manifest describes.
  */
 export type ArchiveRefusal =
   | Readonly<{ kind: 'not_an_archive' }>
@@ -221,11 +221,18 @@ function camelKeys(value: unknown): unknown {
 /** A table of the manifest beside the table of this build that it must describe. */
 type Pair = readonly [definition: ArchiveTable, listed: RawTable];
 
+/** `columns` by name, the order in which two lists of the same columns are compared. */
+const byName = (columns: Readonly<RawTable['columns']>) =>
+  columns.toSorted((left, right) => left.name.localeCompare(right.name, 'en'));
+
 /**
  * Each table of this build beside the manifest's table at its place, or null when the
  * manifest has another format version, or another table, file, column (its name, type,
- * nullability or reference) or second-pass column, at any place: the archive holds the
- * structure of another version of the application.
+ * nullability or reference) or second-pass column: the archive holds the structure of another
+ * version of the application. The order of the columns is no difference, since the load reads
+ * each value by its column's name: the backup that a later version takes before it drops or
+ * renames a column lists that column last, and this version, whose structure it holds, must
+ * restore it (TRV-55, CA-TRV-25).
  */
 function pairedWithBuild(manifest: RawManifest): readonly Pair[] | null {
   const built = archivedTables();
@@ -236,11 +243,15 @@ function pairedWithBuild(manifest: RawManifest): readonly Pair[] | null {
   for (const [index, definition] of built.entries()) {
     const listed = manifest.tables[index];
     const file = `${definition.name}.jsonl`;
-    const layout = [definition.name, file, columnsOf(definition), definition.secondPass];
+    const layout = [definition.name, file, byName(columnsOf(definition)), definition.secondPass];
     if (
       listed === undefined ||
-      JSON.stringify([listed.name, listed.file, listed.columns, listed.secondPassColumns]) !==
-        JSON.stringify(layout)
+      JSON.stringify([
+        listed.name,
+        listed.file,
+        byName(listed.columns),
+        listed.secondPassColumns,
+      ]) !== JSON.stringify(layout)
     ) {
       return null;
     }

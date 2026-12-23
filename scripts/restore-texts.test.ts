@@ -25,7 +25,7 @@ describe('the texts of the restore command', () => {
     ],
     [
       { kind: 'foreign_schema' as const },
-      'Another version of Egoscope made this archive: restore it with the version that made it.',
+      'This archive holds the structure of another version of Egoscope: restore it with that version.',
     ],
     [
       { kind: 'changed_file' as const, table: 'teams' },

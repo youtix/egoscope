@@ -1,11 +1,12 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { createTestDatabase, teams, teamSourceRefs } from '@/lib/db';
+import { createTestDatabase, events, teams, teamSourceRefs } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertEventType,
   insertWithdrawnEventCount,
+  profiledPlayer,
 } from '@/lib/testing';
 
 import { archivedTables } from './archive';
@@ -14,8 +15,9 @@ import { consistencyFailures, rowFailures } from './restore-check';
 import type { CheckedArchive } from './restore-check';
 import type { Database } from '@/lib/db';
 
-// A team that no row holds.
+// A team, and a version of a type's sheet, that no row holds.
 const MISSING_TEAM = 999;
+const MISSING_VERSION = 999;
 
 /** The archive of every table, `rows` rows in the manifest of `teams` and none elsewhere, as the check reads it. */
 function archiveWith(
@@ -110,6 +112,28 @@ describe('consistencyFailures', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(failures).toStrictEqual([
       { check: 'foreign_key', table: 'team_source_refs', columns: ['team_id'], rows: 2 },
+    ]);
+  });
+
+  it('[TRV-53] names a foreign key of several columns that a row breaks, though each of its columns but one names a row', async () => {
+    const profiled = await profiledPlayer(db);
+
+    const failures = await db.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`);
+      await tx
+        .update(events)
+        .set({ sheetVersionNumber: MISSING_VERSION })
+        .where(eq(events.id, profiled.events[0]?.id ?? 0));
+      return consistencyFailures(tx, empty());
+    });
+
+    expect(failures).toStrictEqual([
+      {
+        check: 'foreign_key',
+        table: 'events',
+        columns: ['sheet_event_type_id', 'sheet_version_number'],
+        rows: 1,
+      },
     ]);
   });
 

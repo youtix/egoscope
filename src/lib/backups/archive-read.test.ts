@@ -1,23 +1,33 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
-import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { asc } from 'drizzle-orm';
+import { getTableConfig, integer, pgTable } from 'drizzle-orm/pg-core';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 
-import { createTestDatabase, createTestDatabaseAt, teams } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { createTestDatabase, createTestDatabaseAt, eventTypes, teams } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { archivedTables, archiveEntries } from './archive';
+import { archivedTables, archiveEntries, schemaTables } from './archive';
 import { openArchive } from './archive-read';
 import { catalogEntries, readCatalog } from './catalog-archive';
 import { FORMER_TABLES } from './former-tables';
+import { clearTables, loadTables } from './restore-load';
 import { zip } from './zip';
 
 import type { BackupKind } from './archive';
 import type { OpenedArchive } from './archive-read';
 import type { ZipEntry } from './zip';
 import type { Database } from '@/lib/db';
+import type { PgTable } from 'drizzle-orm/pg-core';
+
+// The tables of the build that reads the catalog, which a test makes those of a later version.
+vi.mock(import('./archive'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, schemaTables: vi.fn(original.schemaTables) };
+});
 
 const EXPORTED_AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30, 12, 345));
 const encoder = new TextEncoder();
@@ -50,6 +60,7 @@ const tablesShape = z.array(
 );
 type Manifest = z.infer<typeof manifestShape>;
 type ManifestTables = z.infer<typeof tablesShape>;
+type ManifestColumns = z.infer<typeof columnsShape>;
 // A table whose columns only foreign keys declared on the table reference, one of them a key of two columns.
 const TABLE_KEYED = 'backtest_request_types';
 
@@ -72,14 +83,36 @@ const filesOf = async (db: Database, kind?: BackupKind): Promise<Files> =>
   db.transaction(async (tx) => textsOf(archiveEntries(tx, EXPORTED_AT, kind)));
 
 /** The entries of the backup of `db` taken before a migration, read from its catalog, each as text. */
-const filesBeforeMigration = async (db: Database): Promise<Files> =>
+const filesBeforeMigration = async (db: Database, former = FORMER_TABLES): Promise<Files> =>
   db.transaction(async (tx) => {
-    const catalog = await readCatalog(tx, FORMER_TABLES);
+    const catalog = await readCatalog(tx, former);
     if (!catalog.ok) {
       throw new Error(`The catalog was refused: ${catalog.error.kind}.`);
     }
     return textsOf(catalogEntries(tx, catalog.value, EXPORTED_AT));
   });
+
+/** The tables of a later version, which declares `table` with the columns `columns`, of which the catalog reads the names alone. */
+const laterTables = (table: PgTable, columns: readonly string[]): readonly PgTable[] => {
+  const { name } = getTableConfig(table);
+  const later = pgTable(
+    name,
+    Object.fromEntries(columns.map((column) => [column, integer(column)])),
+  );
+  return schemaTables().map((declared) => (declared === table ? later : declared));
+};
+
+/** The names of the columns of `table`, but `dropped`. */
+const columnsBut = (table: PgTable, dropped: string): readonly string[] =>
+  getTableConfig(table)
+    .columns.map((column) => column.name)
+    .filter((name) => name !== dropped);
+
+/** The teams and the event types of `db`. */
+const rowsOf = async (db: Database) => ({
+  teams: await db.select().from(teams).orderBy(asc(teams.id)),
+  types: await db.select().from(eventTypes).orderBy(asc(eventTypes.id)),
+});
 
 /** `files` packed as a ZIP archive, in their order. */
 async function packed(files: Files): Promise<Uint8Array> {
@@ -112,6 +145,18 @@ const withTables = (files: Files, change: (tables: ManifestTables) => unknown): 
     tables: change(tablesShape.parse(manifest['tables'])),
   }));
 
+/** `files` with the manifest's columns of `table` those that `change` makes of theirs. */
+const withColumns = (
+  files: Files,
+  table: string,
+  change: (columns: ManifestColumns) => unknown,
+): Files =>
+  withTables(files, (tables) =>
+    tables.map((listed) =>
+      listed.name === table ? { ...listed, columns: change(listed.columns) } : listed,
+    ),
+  );
+
 /**
  * `files` with the manifest's first column of `table` whose name is not `id` changed by
  * `change`: `abbreviation` of `teams`, a `text` that takes no null, `team_id` of
@@ -119,25 +164,19 @@ const withTables = (files: Files, change: (tables: ManifestTables) => unknown): 
  * `backtest_request_types`, which a foreign key declared on its table references.
  */
 const withColumn = (files: Files, table: string, change: Readonly<Record<string, unknown>>) =>
-  withTables(files, (tables) =>
-    tables.map((listed) => {
-      if (listed.name !== table) {
-        return listed;
-      }
-      const at = listed.columns.findIndex((column) => column.name !== 'id');
-      const columns = listed.columns.map((column, index) =>
-        index === at ? { ...column, ...change } : column,
-      );
-      return { ...listed, columns };
-    }),
-  );
+  withColumns(files, table, (columns) => {
+    const at = columns.findIndex((column) => column.name !== 'id');
+    return columns.map((column, index) => (index === at ? { ...column, ...change } : column));
+  });
+
+/** The columns that the manifest of `files` lists for `table`, in its order. */
+const columnsIn = (files: Files, table: string): ManifestColumns =>
+  tablesShape.parse(manifestOf(files)['tables']).find((entry) => entry.name === table)?.columns ??
+  [];
 
 /** What the manifest of `files` says that the column `column` of TABLE_KEYED references. */
 const referenceIn = (files: Files, column: string): unknown =>
-  tablesShape
-    .parse(manifestOf(files)['tables'])
-    .find((entry) => entry.name === TABLE_KEYED)
-    ?.columns.find((listed) => listed.name === column)?.['references'];
+  columnsIn(files, TABLE_KEYED).find((listed) => listed.name === column)?.['references'];
 
 /** The identity sequences of the manifest of `files`. */
 const sequencesOf = (files: Files) =>
@@ -272,6 +311,59 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(opened).toStrictEqual({ ok: false, error: { kind: 'foreign_schema' } });
   });
 
+  it.each([
+    ['changes no column', () => schemaTables(), ['teams', 'name']],
+    [
+      'drops a column',
+      () => laterTables(teams, columnsBut(teams, 'abbreviation')),
+      ['teams', 'abbreviation'],
+    ],
+    [
+      'renames a column',
+      () => laterTables(teams, ['id', 'code', 'name']),
+      ['teams', 'abbreviation'],
+    ],
+    [
+      'drops a column of the second pass',
+      () => laterTables(eventTypes, columnsBut(eventTypes, 'merged_into_type_id')),
+      ['event_types', 'merged_into_type_id'],
+    ],
+    ['drops a table', () => schemaTables().filter((table) => table !== teams), ['teams', 'name']],
+  ])(
+    '[TRV-53] [TRV-55] [CA-TRV-25] opens and loads, with the version whose structure it holds, the backup that a later version took before a migration that %s',
+    async (_what, later, [table = '', last]) => {
+      const source = await createTestDatabase();
+      onTestFinished(source.close);
+      const target = await createTestDatabase();
+      onTestFinished(target.close);
+      await source.db.insert(teams).values({ abbreviation: 'ZZQ', name: 'Quietvale Herons' });
+      const storm = await insertEventType(source.db);
+      await insertEventType(source.db, {
+        id: 'quiet-surge',
+        name: 'Quiet surge',
+        status: 'withdrawn',
+        withdrawalReasonKind: 'merged_into',
+        mergedIntoTypeId: storm.id,
+      });
+      vi.mocked(schemaTables).mockReturnValueOnce(later());
+      const backup = await filesBeforeMigration(source.db, { archived: ['teams'], outside: [] });
+
+      const { tables } = await open(await packed(backup));
+      await target.db.transaction(async (tx) => {
+        await clearTables(tx, archivedTables());
+        await loadTables(tx, tables);
+      });
+
+      expect(columnsIn(backup, table).at(-1)?.name).toBe(last);
+      const restored = await rowsOf(target.db);
+      expect(restored.teams).toStrictEqual([
+        { id: 1, abbreviation: 'ZZQ', name: 'Quietvale Herons' },
+      ]);
+      expect(restored).toStrictEqual(await rowsOf(source.db));
+      expect(restored.types.map((type) => type.mergedIntoTypeId)).toContain(storm.id);
+    },
+  );
+
   it('[TRV-53] gives the lines of a table in batches of a thousand, whole across the parts of its file', async () => {
     const lines = Array.from(
       { length: ROWS },
@@ -375,6 +467,15 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ['of another format version', (all: Files) => withKey(all, 'format_version', '1.1')],
     ['with a table fewer', (all: Files) => withTables(all, (tables) => tables.slice(1))],
     ['with a table more', (all: Files) => withTables(all, (tables) => [...tables, tables[0]])],
+    [
+      'with a column fewer',
+      (all: Files) => withColumns(all, 'teams', (columns) => columns.slice(0, -1)),
+    ],
+    [
+      'with a column more',
+      (all: Files) =>
+        withColumns(all, 'teams', (columns) => [...columns, { ...columns[0], name: 'zone' }]),
+    ],
     ['with a column renamed', (all: Files) => withColumn(all, 'teams', { name: 'label' })],
     [
       'with a column of another type',

@@ -36,7 +36,7 @@ function archiveText(refusal: ArchiveRefusal): string {
       return 'The manifest of this archive cannot be read: take an archive that Egoscope made, unchanged.';
     }
     case 'foreign_schema': {
-      return 'Another version of Egoscope made this archive: restore it with the version that made it.';
+      return 'This archive holds the structure of another version of Egoscope: restore it with that version.';
     }
     case 'changed_file': {
       return `The file ${refusal.table}.jsonl of this archive does not match its manifest: take a copy of the archive that has not changed.`;
