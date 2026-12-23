@@ -375,6 +375,24 @@ describe('the split screen', () => {
     expect(refusalShown()).toStrictEqual({ summary: null, refusedNames: [false, false, false] });
   });
 
+  it('[TAX-29] shows no refusal of a removed sheet once another one is removed after it', async () => {
+    const user = userEvent.setup();
+    shown(FEUD, SECOND_REFUSED);
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.click(screen.getByRole('button', { name: ADD_SHEET }));
+    await user.click(screen.getByRole('button', { name: SPLIT_TYPE }));
+    await screen.findByRole('alert');
+    expect(refusalShown()).toStrictEqual({
+      summary: sheetRefused(2),
+      refusedNames: [false, true, false, false],
+    });
+
+    await user.click(removeButtonOf(2));
+    await user.click(removeButtonOf(2));
+
+    expect(refusalShown()).toStrictEqual({ summary: null, refusedNames: [false, false] });
+  });
+
   it('[TAX-29] names a refused sheet by the position it takes once a sheet before it is removed, its error still on its field', async () => {
     const user = userEvent.setup();
     shown(FEUD, SECOND_REFUSED);
