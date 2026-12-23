@@ -91,5 +91,23 @@ export const taxonomySentences = {
   checklistDifficultyGiven: 'The documentation difficulty is given.',
   checklistNoRealPerson: 'The example names no real person.',
 
+  // The sheet fields and the checklist that the edit, merge, split and validation screens
+  // share (TAX-01, TAX-12, CL-TAX-14, CL-TAX-17, ADR 0016): the legend of the checklist,
+  // the hint of the coverage threshold, and the error of each field or point that an
+  // operation refuses; the bounds are written by `formatCount`
+  checklistTitle: 'Clean and datable checklist',
+  sheetThresholdHint:
+    'Leave both empty for no threshold, or give {minOutlets} to {maxOutlets} distinct outlets within {minDays} to {maxDays} days.',
+  sheetNameRequired: 'Enter a name for the type.',
+  sheetNameNoLettersOrDigits:
+    'Enter a name with at least one letter or digit, from which the type gets its identifier.',
+  sheetElementRequired: '{field} is needed for a validated type: fill it in.',
+  sheetThresholdOutOfRange:
+    'Give the coverage threshold in whole numbers, {minOutlets} to {maxOutlets} outlets within {minDays} to {maxDays} days, or leave both empty.',
+  sheetCriterionNotOffered:
+    'Co-occurring cases are not counted as doubtful at the moment, so they cannot be switched off: choose another criterion or none.',
+  sheetChoiceUnknown: 'Choose one of the values in the list.',
+  unconfirmedPoint: 'Confirm this point before you go on: {point}',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
