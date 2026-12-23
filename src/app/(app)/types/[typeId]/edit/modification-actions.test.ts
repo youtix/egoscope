@@ -238,7 +238,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
   });
 
   it.each(['broadens', 'both'])(
-    '[TAX-24] [BKT-05] records on the new version of a change that %s the type the supplementary request it proposes, in the same save',
+    '[TAX-24] [BKT-05] records on the new version of a change of scope %s the supplementary request it proposes, in the same save',
     async (scope) => {
       const db = await servedDatabase();
       await researchType(db);
