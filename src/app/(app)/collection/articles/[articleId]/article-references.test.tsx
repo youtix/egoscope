@@ -79,12 +79,24 @@ describe('ArticleReferences', () => {
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
-  it('[IHM-14] writes both instants in another zone when the owner has set one', () => {
-    render(<ArticleReferences fate={FATE} stored={STORED} zone="America/New_York" />);
+  it('[IHM-14] writes the date and the time of both instants in another zone when the owner has set one', () => {
+    // 10 November 2026, 03:30 and 04:45 UTC: still 9 November in New York.
+    const published = Date.UTC(2026, 10, 10, 3, 30);
+    render(
+      <ArticleReferences
+        fate={{ ...FATE, retainedPublishedAt: toEpochMs(published) }}
+        stored={{
+          ...STORED,
+          retainedPublishedAt: new Date(published),
+          firstCollectedAt: new Date(Date.UTC(2026, 10, 10, 4, 45)),
+        }}
+        zone="America/New_York"
+      />,
+    );
 
     expect(factsOf().slice(3, REFERENCE_COUNT)).toStrictEqual([
-      ['Published', 'Mon 9 Nov 2026, 04:00 (Approximate)'],
-      ['First collected', 'Mon 9 Nov 2026, 06:30'],
+      ['Published', 'Mon 9 Nov 2026, 22:30 (Approximate)'],
+      ['First collected', 'Mon 9 Nov 2026, 23:45'],
     ]);
   });
 

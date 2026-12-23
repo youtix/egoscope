@@ -60,17 +60,30 @@ describe('provenanceItems', () => {
     ]);
   });
 
-  it('[IHM-14] writes the instants in the zone it is given', () => {
-    expect(
-      provenanceItems({ ...MODEL_RESULT, playerCorrectedAt: CORRECTED_AT }, 'America/New_York').map(
-        ({ details }): unknown => details,
-      ),
-    ).toStrictEqual([
-      'Mon 9 Nov 2026, 07:00',
+  it('[IHM-14] writes the dates and the times of the instants in the zone it is given', () => {
+    // 9 November 23:30 and 10 November 00:15 UTC: already 10 November in Paris for the first,
+    // still 9 November in New York for both.
+    const nearMidnight: ResultProvenance = {
+      ...MODEL_RESULT,
+      classifiedAt: toEpochMs(Date.UTC(2026, 10, 9, 23, 30)),
+      playerCorrectedAt: toEpochMs(Date.UTC(2026, 10, 10, 0, 15)),
+    };
+    const written = (zone: string): unknown[] =>
+      provenanceItems(nearMidnight, zone).map(({ details }): unknown => details);
+
+    expect(written(PARIS)).toStrictEqual([
+      'Tue 10 Nov 2026, 00:30',
       'Model',
       MODEL,
       'classification-v3',
-      'You corrected the player on Mon 9 Nov 2026, 09:15.',
+      'You corrected the player on Tue 10 Nov 2026, 01:15.',
+    ]);
+    expect(written('America/New_York')).toStrictEqual([
+      'Mon 9 Nov 2026, 18:30',
+      'Model',
+      MODEL,
+      'classification-v3',
+      'You corrected the player on Mon 9 Nov 2026, 19:15.',
     ]);
   });
 });
