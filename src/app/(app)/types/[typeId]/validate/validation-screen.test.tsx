@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -15,11 +16,21 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { ValidationScreen } from './validation-screen';
 
+import type { acceptTypeSupplement, validateType } from './actions';
 import type { Database, DatabaseResult } from '@/lib/db';
 import type { LeaguePlayer } from '@/lib/testing';
 
-// The database that `getDb()` serves the screen: each test's own.
-const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
+// The database that `getDb()` serves the screen: each test's own. The Server Actions that the
+// screen hands its forms: actions.test.ts proves them.
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<() => Promise<DatabaseResult>>(),
+  validateType: vi.fn<typeof validateType>(),
+  acceptTypeSupplement: vi.fn<typeof acceptTypeSupplement>(),
+}));
+vi.mock(import('./actions'), () => ({
+  validateType: harness.validateType,
+  acceptTypeSupplement: harness.acceptTypeSupplement,
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
@@ -75,6 +86,8 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     onTestFinished(database.close);
     db = database.db;
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
+    harness.validateType.mockReset().mockResolvedValue({ status: 'succeeded' });
+    harness.acceptTypeSupplement.mockReset().mockResolvedValue({ status: 'succeeded' });
     await insertEventType(db);
   }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -128,11 +141,27 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const { container } = await renderScreen();
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Validation' })).toBeVisible();
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toStrictEqual([
+      'Validation',
+      'Sheet to validate',
+    ]);
     expect(screen.getAllByRole('button', { name: 'Dating rule' })).toHaveLength(1);
     expect(hasPoints([...POINTS_AROUND_DATING, PRESS_DATING, ...LAST_POINTS])).toBe(true);
     expect(screen.getByRole('button', { name: VALIDATE })).toHaveAttribute('type', 'submit');
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[CL-IHM-18] hands the form of its checklist the proposal at the version that it shows', async () => {
+    await proposal({ rowVersion: 3 });
+    await renderScreen();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: VALIDATE }));
+
+    await waitFor(() => {
+      expect(harness.validateType.mock.calls.map(([target]) => target)).toStrictEqual([
+        { typeId: PROPOSAL, expectedVersion: 3 },
+      ]);
+    });
   });
 
   it('[CA-TAX-02] [CL-TAX-20] reads the dating point of a calendar-derived proposal as established by the schedule', async () => {
@@ -152,6 +181,8 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     }
     await insertPlayer(db, { source: 'p04' });
     await proposal({ status: 'validated' });
+    // Another research type that these players lack too, whose supplements this screen leaves out.
+    await insertEventType(db, { id: 'public-feud', name: 'Public feud', status: 'validated' });
 
     const { container } = await renderScreen();
 
@@ -166,6 +197,21 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       '/types/contract-dispute',
     );
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[CA-TAX-11] [BKT-05] hands the acceptance of a line the validated type and the player of the line', async () => {
+    const player = await insertPlayer(db, { source: 'p01' });
+    await insertImport(db, { request: await insertRequest(db, { playerId: player.id }) });
+    await proposal({ status: 'validated' });
+    await renderScreen();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: ACCEPT }));
+
+    await waitFor(() => {
+      expect(harness.acceptTypeSupplement.mock.calls.map(([target]) => target)).toStrictEqual([
+        { typeId: PROPOSAL, playerId: player.id },
+      ]);
+    });
   });
 
   it('[CL-TAX-20] [CL-TAX-19] says that a validated calendar-derived type started its derivation, proposes no supplement, and leads to its sheet', async () => {
@@ -197,6 +243,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       const { container } = await renderScreen();
 
+      expect(screen.getByText('Contract dispute')).toBeVisible();
       expect(screen.getByRole('status')).toHaveTextContent(
         `This type is no longer a proposal, so it cannot be validated here. Its status: ${written}.`,
       );

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -57,6 +57,14 @@ function facts(element: HTMLElement): readonly (readonly [string | null, string 
   return within(element)
     .getAllByRole('term')
     .map((term) => [term.textContent, term.nextElementSibling?.textContent ?? null]);
+}
+
+/** The browser going off or back on line, as the network does. */
+function connection(isOnline: boolean): void {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(isOnline);
+  act(() => {
+    globalThis.dispatchEvent(new Event(isOnline ? 'online' : 'offline'));
+  });
 }
 
 /** The boxes that the form sent checked, by name. */
@@ -135,13 +143,26 @@ describe('ChecklistForm', () => {
     expect(within(summary).getByText(message)).toBeVisible();
   });
 
-  it('[CL-IHM-18] shows the proposal as it now stands after a change made elsewhere, and validates that version next', async () => {
+  it('[IHM-57] [IHM-58] makes "Validate this type" unavailable offline, and says why', () => {
+    renderForm(vi.fn<Action>());
+    connection(false);
+
+    expect(screen.getByRole('button', { name: VALIDATE })).toBeDisabled();
+    expect(screen.getByRole('button', { name: VALIDATE })).toHaveAccessibleDescription(
+      'Unavailable offline: connect to the internet to do this.',
+    );
+    connection(true);
+    expect(screen.getByRole('button', { name: VALIDATE })).toBeEnabled();
+  });
+
+  it('[CL-IHM-18] shows the proposal as it now stands after a change made elsewhere, and validates that version next, after a later refusal too', async () => {
     const action = vi
       .fn<Action>()
       .mockResolvedValueOnce({
         status: 'changed_elsewhere',
         current: { version: 5, sheet: { ...SHEET, datingRule: null } },
       })
+      .mockResolvedValueOnce({ status: 'failed', message: 'Refused.', errors: {} })
       .mockResolvedValue({ status: 'succeeded' });
     const { container } = renderForm(action);
     const user = userEvent.setup();
@@ -162,8 +183,10 @@ describe('ChecklistForm', () => {
     expect(screen.getByRole('checkbox', { name: PUBLIC_FACT })).toBeChecked();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
     await user.click(screen.getByRole('button', { name: VALIDATE }));
+    await screen.findByRole('alert', { name: NOT_VALIDATED });
+    await user.click(screen.getByRole('button', { name: VALIDATE }));
     await waitFor(() => {
-      expect(action.mock.calls.map(([target]) => target.expectedVersion)).toStrictEqual([3, 5]);
+      expect(action.mock.calls.map(([target]) => target.expectedVersion)).toStrictEqual([3, 5, 5]);
     });
   });
 });

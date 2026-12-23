@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,14 @@ const PROPOSALS: readonly SupplementProposal[] = [
   }),
 ];
 
+/** The browser going off or back on line, as the network does. */
+function connection(isOnline: boolean): void {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(isOnline);
+  act(() => {
+    globalThis.dispatchEvent(new Event(isOnline ? 'online' : 'offline'));
+  });
+}
+
 describe('SupplementsStep', () => {
   type Action = (
     target: AcceptanceTarget,
@@ -82,6 +90,20 @@ describe('SupplementsStep', () => {
 
     const heading = screen.getByRole('heading', { level: 2 });
     expect(within(heading).getByRole('button', { name: 'Supplementary requests' })).toBeVisible();
+  });
+
+  it('[IHM-57] [IHM-58] makes "Accept the supplement" unavailable offline, and says why', () => {
+    render(
+      <SupplementsStep action={vi.fn<Action>()} typeId="contract-dispute" proposals={PROPOSALS} />,
+    );
+    connection(false);
+
+    expect(screen.getByRole('button', { name: ACCEPT })).toBeDisabled();
+    expect(screen.getByRole('button', { name: ACCEPT })).toHaveAccessibleDescription(
+      'Unavailable offline: connect to the internet to do this.',
+    );
+    connection(true);
+    expect(screen.getByRole('button', { name: ACCEPT })).toBeEnabled();
   });
 
   it('[BKT-05] shows why an acceptance was refused', async () => {
