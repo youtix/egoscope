@@ -12,6 +12,7 @@ describe('the value labels of the journal', () => {
       'JournalLevel',
       'JournalEntryCategory',
       'TaskRunResult',
+      'ParameterOrigin',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -89,5 +90,11 @@ describe('the value labels of the journal', () => {
       'Telegram link broken',
       'Export reminder',
     ]);
+  });
+
+  it('[TRV-34] labels the origin of a parameter as glossary section 4.1 does', () => {
+    expect(
+      JOURNAL_VALUE_LABELS.ParameterOrigin.map(([origin]) => valueLabel('ParameterOrigin', origin)),
+    ).toStrictEqual(['Decision', 'Hypothesis', 'Local hypothesis, to be confirmed']);
   });
 });

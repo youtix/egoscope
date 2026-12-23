@@ -1,14 +1,15 @@
 // The sets that the screens of the journal, the scheduled tasks and the incidents show, in
 // the shape of `VALUE_LABELS`, which takes this table whole: each set by the glossary's type
 // name, with the label of each value in the order of its table. The levels and categories of
-// the journal and the results of a task run come from glossary section 4.1, the names of the
-// scheduled tasks from section 9.1 and those of the incident kinds from section 9.2; the two
-// quota kinds take the name before " — {service function}", which their writer adds: "Quota
-// reached — Language model".
+// the journal, the results of a task run and the origins of the parameters come from
+// glossary section 4.1, the names of the scheduled tasks from section 9.1 and those of the
+// incident kinds from section 9.2; the two quota kinds take the name before " — {service
+// function}", which their writer adds: "Quota reached — Language model".
 
 /**
- * The sets of glossary sections 4.1 (the journal), 9.1 (the scheduled tasks) and 9.2 (the
- * incident kinds), by type name: stored value, English label (TRV-26, TRV-41, TRV-43).
+ * The sets of glossary sections 4.1 (the journal and the parameter origins), 9.1 (the
+ * scheduled tasks) and 9.2 (the incident kinds), by type name: stored value, English label
+ * (TRV-26, TRV-34, TRV-41, TRV-43).
  */
 export const JOURNAL_VALUE_LABELS = {
   // --- Operations (section 4.1) ------------------------------------------------------
@@ -35,6 +36,11 @@ export const JOURNAL_VALUE_LABELS = {
     ['failed', 'Failed'],
     ['interrupted', 'Interrupted'],
     ['source_late', 'Source late'],
+  ],
+  ParameterOrigin: [
+    ['journal_decision', 'Decision'],
+    ['journal_hypothesis', 'Hypothesis'],
+    ['local_hypothesis', 'Local hypothesis, to be confirmed'],
   ],
   // --- Scheduled tasks (section 9.1) and incident kinds (section 9.2) ----------------
   TaskKey: [
