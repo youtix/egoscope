@@ -6,6 +6,8 @@
  *   that code out of the coverage gate without anyone noticing.
  * - `no-tool-pragmas`: comments that switch another tool of the gate off.
  * - `no-skipped-tests`: tests switched off while the suite runs.
+ * - `database-hook-timeout`, in eslint-database-hooks.ts: a `beforeEach` or `beforeAll`
+ *   that builds a test database without a timeout of its own.
  * - `no-local-time`, `no-ambient-time` and `no-default-locale`, in
  *   eslint-time-rules.ts: local time in the pure core, the clock, the machine's
  *   time zone, date parsing and default locales, whose results depend on the
@@ -27,6 +29,7 @@
 import { AST_NODE_TYPES, AST_TOKEN_TYPES, ASTUtils, ESLintUtils } from '@typescript-eslint/utils';
 import ts from 'typescript';
 
+import { databaseHookTimeout } from './eslint-database-hooks';
 import { noAdHocFormat } from './eslint-format-rule';
 import { hermeticTestRoutes } from './eslint-hermetic-routes';
 import { layerImports, lotBoundary, moduleOrder } from './eslint-module-order';
@@ -389,6 +392,7 @@ const noSkippedTests = createRule({
 });
 
 const rules = {
+  'database-hook-timeout': databaseHookTimeout,
   'hermetic-test-routes': hermeticTestRoutes,
   'layer-imports': layerImports,
   'lot-boundary': lotBoundary,

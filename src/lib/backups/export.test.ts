@@ -180,7 +180,7 @@ describe('the exports', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     db = created.db;
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
     harness.getDirectDb.mockReset().mockResolvedValue({ ok: true, db });
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   /** A profile of the media storm for `playerId` in `view`, with seven valid cases. */
   async function insertProfile(playerId: string, view: 'all_cases' | 'historical_only') {

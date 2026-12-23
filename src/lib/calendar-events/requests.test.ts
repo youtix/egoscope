@@ -77,7 +77,7 @@ describe('the calendar derivation requests', { timeout: DATABASE_TEST_TIMEOUT_MS
     await insertEventType(db, { id: MEDIA_STORM });
     request = async (scope) => db.transaction(async (tx) => requestIn(tx, scope));
     dueAt = async () => loaded.requests.nextDueAt(db);
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const rows = async () =>
     db

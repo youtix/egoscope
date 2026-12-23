@@ -65,7 +65,7 @@ describe('the recalculation jobs', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     request = async (scope, cause) => db.transaction(async (tx) => requestIn(tx, scope, cause));
     isInProgress = async (playerId, eventTypeId) =>
       loaded.recalculation.isRecalculating(db, playerId, eventTypeId);
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   const jobs = async () =>
     db.select(ROW_COLUMNS).from(recalculationJobs).orderBy(asc(recalculationJobs.id));

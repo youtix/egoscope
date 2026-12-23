@@ -29,7 +29,7 @@ describe('the export reminder', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     onTestFinished(created.close);
     onTestFinished(installFakeClock(fixedClock(FIRST_START)));
     db = created.db;
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   async function reminderDue(at: EpochMs): Promise<number | null> {
     return db.transaction(async (tx) => exportReminderDue(tx, { now: at, passId: PASS_ID }));

@@ -189,7 +189,7 @@ describe('the reads and writers of the collection', { timeout: DATABASE_TEST_TIM
       restoreClock();
       await database.close();
     };
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('sources', () => {
     it('[COL-11] [CL-COL-21] gives each source its figures over the window, its last read, its health and since when', async () => {
