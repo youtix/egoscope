@@ -330,7 +330,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - The verdict history shows, as text, the fields that SEN-37 stores at each change, and no count of valid cases, since none is stored then: this is no breach of VUE-05, whose verdict is the one the summary shows.
   - The links to the sources that SEN-40 names are reached through each case's sheet, IHM-24 fixing what a row shows.
   - The four groups of cases are always shown with their count, an empty group says so (IHM-48), and an empty filtered list offers the link that clears the filter (IHM-56).
-  - Not in the code on `main`: SS-screen-profile-cases (issue #232) builds it.
+  - As built (SS-screen-profile-cases, #896): `ProfileCases` of `profile-cases.tsx`, in `src/app/(app)/players/[playerId]/profiles/[typeId]/`, renders `caseListProps` and `verdictHistoryProps` of `@/lib/screen-parts`. `caseListProps` gives the four groups of `GROUPS` whatever they hold, each with its count and the sentence it shows when empty, each case with the link to its sheet, and, when the filter by origin leaves no case (`origin !== null && shown === 0`), a notice above the groups with the link that clears it. `verdictHistoryProps` gives each change its instant, the verdict and the profile confidence before and after, and its cause.
 - **Why:** the screen shows what is stored, and the case sheet already holds each case's sources.
 - **Owner review:** yes — possible change: storing the count of valid cases at each verdict change, which needs a column and a change of the writer of `@/lib/sensitivity`, so that the history can show it.
 
