@@ -190,6 +190,17 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
     ]);
   });
 
+  it('[COL-22] [COL-48] counts the date anomaly of an item at each read that offers it, known or new', async () => {
+    const tomorrow = new Date(AT + DAY_MS).toISOString();
+    const link = 'https://bayside.example.test/a/tomorrow';
+    const items = await itemsOf({ items: [{ link, title: 'Bayside plays', published: tomorrow }] });
+    const first = await record(items);
+    const again = await record(items, { outletName: 'Hoops Aggregator' });
+    const anomaly = { ...NO_COUNT, itemsRead: 1, dateAnomalies: 1 };
+    expect(first.counters).toStrictEqual({ ...anomaly, newArticles: 1 });
+    expect(again.counters).toStrictEqual({ ...anomaly, duplicates: 1 });
+  });
+
   it('[COL-31] [COL-48] counts an article that two sources offer in one run as new for the first source only', async () => {
     const archive = await itemsOf(fixtures.feeds.archive);
     const items = archive.slice(0, 1);

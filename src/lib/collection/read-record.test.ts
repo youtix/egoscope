@@ -48,6 +48,9 @@ const FEED = 'https://ridgeway.example.test/feed.xml';
 const MOVED = 'https://ridgeway.example.test/moved.xml';
 const MOVED_AGAIN = 'https://ridgeway.example.test/moved-again.xml';
 const ITEM = { link: 'https://ridgeway.example.test/a/1', title: 'Ridgeway wins again' };
+const UNREACHABLE = { kind: 'unreachable' } as const;
+// One error for each read that the parameter allows by default.
+const EVERY_READ_FAILS = [UNREACHABLE, UNREACHABLE, UNREACHABLE];
 const ago = (durationMs: number): Date => new Date(AT - durationMs);
 const publishedAgo = (durationMs: number) => ({
   link: `https://ridgeway.example.test/a/${String(durationMs)}`,
@@ -141,10 +144,10 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
   it('[COL-48] [COL-15] [CL-COL-19] reads the stored address, writes the redirect on the read and proposes its address on the source', async () => {
     const source = await movedSource();
-    // Another source, with a proposal of its own, keeps it and its version.
-    const otherUrl = 'https://lakeshore.example.test/feed.xml';
-    const otherProposal = { feedUrl: otherUrl, proposedFeedUrl: MOVED_AGAIN, rowVersion: 4 };
-    await insertPressSource(db, { overrides: otherProposal });
+    // A withdrawn source of the same address keeps its own proposal and its version.
+    const withdrawn = { activationStatus: 'withdrawn' as const, withdrawnAt: ago(DAY_MS) };
+    const otherProposal = { feedUrl: FEED, proposedFeedUrl: MOVED_AGAIN, rowVersion: 4 };
+    await insertPressSource(db, { overrides: { ...withdrawn, ...otherProposal } });
     const { outcome, read } = await collect(source);
     expect(outcome).toStrictEqual({ pressSourceId: source.id, outcome: 'success' });
     expect(read).toMatchObject({
@@ -155,13 +158,10 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       itemsRead: 1,
       newArticles: 1,
     });
-    expect({
-      sources: await proposals(),
-      moved: await entries('press_feed_moved'),
-    }).toStrictEqual({
+    expect(await movesSoFar()).toStrictEqual({
       sources: [
         { url: FEED, proposed: MOVED, version: source.rowVersion + 1 },
-        { url: otherUrl, proposed: MOVED_AGAIN, version: 4 },
+        { url: FEED, proposed: MOVED_AGAIN, version: 4 },
       ],
       moved: [{ params: {}, sourceId: source.id }],
     });
@@ -246,21 +246,58 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
-  it('[CL-COL-19] keeps the proposal of a source whose address no longer redirects, and dates no new article when none came', async () => {
-    const source = await sourceOf({ items: [] });
-    await db
-      .update(pressSources)
-      .set({ proposedFeedUrl: MOVED })
-      .where(eq(pressSources.id, source.id));
-    const read = await readOf(source);
-    expect(read).toMatchObject({ outcome: 'success', permanentRedirectUrl: null, newArticles: 0 });
+  it('[CL-COL-19] [CL-COL-27] clears the proposal once the stored address no longer redirects, moving the version once, and keeps it through a failed read', async () => {
+    const source = await movedSource();
+    await collect(source);
+    const moved = [{ params: {}, sourceId: source.id }];
+    const proposed = { url: FEED, proposed: MOVED, version: source.rowVersion + 1 };
+    feeds.failNext(FEED, EVERY_READ_FAILS);
+    await collect(source);
+    expect(await movesSoFar()).toStrictEqual({ sources: [proposed], moved });
+    // The outlet serves its feed at the old address again.
+    feeds = createFakePressFeeds();
+    feeds.publish(FEED, { items: [] });
+    const cleared = { url: FEED, proposed: null, version: source.rowVersion + 2 };
+    expect(await readOf(source)).toMatchObject({ outcome: 'success', permanentRedirectUrl: null });
+    expect(await movesSoFar()).toStrictEqual({ sources: [cleared], moved });
+    // Neither a redirect nor a proposal: nothing is written on the source.
+    await collect(source);
+    expect(await movesSoFar()).toStrictEqual({ sources: [cleared], moved });
+  });
+
+  it('[CL-COL-19] proposes nothing on a source whose address the owner changed since the run listed it', async () => {
+    const source = await movedSource();
+    const accepted = { feedUrl: MOVED, feedUrlKey: MOVED, rowVersion: source.rowVersion + 1 };
+    await db.update(pressSources).set(accepted).where(eq(pressSources.id, source.id));
+    expect(await readOf(source)).toMatchObject({ feedUrlRead: FEED, permanentRedirectUrl: MOVED });
     expect(await movesSoFar()).toStrictEqual({
-      sources: [{ url: FEED, proposed: MOVED, version: source.rowVersion }],
+      sources: [{ url: MOVED, proposed: null, version: accepted.rowVersion }],
       moved: [],
     });
-    const [health] = await db.select().from(pressSources);
-    expect(health).toMatchObject({ lastSuccessfulReadAt: new Date(AT), lastNewArticleAt: null });
   });
+
+  // Dated in the future, the known item also counts as an anomaly, which brings no article.
+  it.each([
+    { kind: 'known', item: publishedAgo(-HOUR_MS), counts: { duplicates: 1, dateAnomalies: 1 } },
+    { kind: 'too old', item: publishedAgo(4 * DAY_MS), counts: { tooOld: 1 } },
+    {
+      kind: 'in another language',
+      item: { ...publishedAgo(HOUR_MS), language: 'de' },
+      counts: { unsupportedLanguage: 1 },
+    },
+  ])(
+    '[COL-42] [CA-COL-18] dates no new article and lets the source fall silent at a read whose one item is $kind',
+    async ({ item, counts }) => {
+      const source = await sourceOf({ items: [publishedAgo(-HOUR_MS)] }, DAY_MS);
+      await collect(source);
+      const quiet = { silencePeriodDays: 1, lastNewArticleAt: ago(DAY_MS) };
+      await db.update(pressSources).set(quiet).where(eq(pressSources.id, source.id));
+      feeds.publish(FEED, { items: [item] });
+      expect(await readOf(source)).toMatchObject({ itemsRead: 1, newArticles: 0, ...counts });
+      const [health] = await db.select().from(pressSources);
+      expect(health).toMatchObject({ healthStatus: 'silent', lastNewArticleAt: ago(DAY_MS) });
+    },
+  );
 
   it('[CL-COL-04] takes R from the last successful read when it is later than the last reactivation', async () => {
     const source = await sourceOf({ items: [publishedAgo(4 * DAY_MS)] }, DAY_MS);
@@ -310,7 +347,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(warning).toStrictEqual([]);
   });
 
-  it('[COL-46] [COL-42] [CL-COL-13] opens the warnings of a read under the run’s pass: a source silent, and a feed too short after the previous pass read it', async () => {
+  it('[COL-46] [COL-42] [CL-COL-13] opens the warnings of a read under the run’s pass: a source silent, and a feed too short after the previous pass read it, which an undated feed leaves open', async () => {
     // A dated item without a title is not stored, yet it ends a gap from R a day ago.
     const { link, published } = publishedAgo(HOUR_MS);
     const source = await sourceOf({ items: [{ link, title: '<b></b>', published }] }, DAY_MS);
@@ -331,6 +368,11 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       { cause: 'feed_too_short', fact: 'incident_opened', passId },
       { cause: 'press_source_silent', fact: 'incident_opened', passId },
     ]);
+    // A feed without a dated item gets no gap test, so its read does not close the warning.
+    feeds.publish(FEED, fixtures.feeds.undated);
+    await collect(source);
+    const warning = await db.select().from(incidents).where(eq(incidents.kind, 'feed_too_short'));
+    expect(warning).toMatchObject([{ status: 'open' }]);
   });
 
   it('[COL-24] [COL-45] [CA-COL-20] with R six days ago and a 3-day maximum age, stores an item 8 days old and counts one 10 days old as too old', async () => {
@@ -435,11 +477,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       pressSourceId: source.id,
       overrides: { deactivatedAt: ago(DAY_MS), reactivatedAt: ago(0) },
     });
-    feeds.failNext(FEED, [
-      { kind: 'unreachable' },
-      { kind: 'unreachable' },
-      { kind: 'unreachable' },
-    ]);
+    feeds.failNext(FEED, EVERY_READ_FAILS);
     const failed = await collect(source);
     expect(failed.read).toMatchObject({
       outcome: 'failure',
@@ -484,11 +522,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       throw new Error('The finish failed.');
     };
     await expect(collect(source, 0, failingFinish)).rejects.toThrow('The finish failed.');
-    feeds.failNext(FEED, [
-      { kind: 'unreachable' },
-      { kind: 'unreachable' },
-      { kind: 'unreachable' },
-    ]);
+    feeds.failNext(FEED, EVERY_READ_FAILS);
     await expect(collect(source, 0, failingFinish)).rejects.toThrow('The finish failed.');
     expect(seen).toStrictEqual([
       { pressSourceId: source.id, outcome: 'success' },

@@ -232,7 +232,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await streakOf(bayside.id)).toStrictEqual([{ runs: 0, since: null }]);
   });
 
-  it('[COL-15] [TRV-30] starts a source only when the budget leaves room for all its reads, and answers more with the sources read', async () => {
+  it('[COL-15] [TRV-30] starts a source only when the budget leaves room for all its reads, and answers more with the sources read, whose success stands', async () => {
     const first = await source('bayside');
     const second = await source('lakeshore');
     const run = await startRun();
@@ -250,9 +250,14 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(next).toStrictEqual(exact);
     expect(await runChunk(run)).toStrictEqual(SUCCEEDED);
     const rows = await reads();
-    expect({ reached, sources: rows.map(({ sourceId }) => sourceId) }).toStrictEqual({
+    expect({
+      reached,
+      sources: rows.map(({ sourceId }) => sourceId),
+      streak: await streakOf(first.id),
+    }).toStrictEqual({
       reached: [feedAt('bayside'), feedAt('lakeshore')],
       sources: [first.id, second.id],
+      streak: [{ runs: 0, since: null }],
     });
   });
 

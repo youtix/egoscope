@@ -107,20 +107,27 @@ const uncollectedPeriod = (period: Period | undefined) =>
       };
 
 /**
- * Proposes `movedTo`, the address that a permanent redirect announced, on the source
- * (CL-COL-19), moving its version since the press-sources screen shows the proposal, and
- * journals it, both only when the proposed address changes: finding the same redirect
- * again writes nothing on the source, which would make the owner's open form stale.
+ * Keeps on the source, as its proposed address, what the address just read announces
+ * (CL-COL-19): `movedTo`, the address of a permanent redirect, or none, which clears a
+ * proposal that the feed no longer announces. Its version moves too, since the press-sources
+ * screen shows the proposal, and a new proposal is journaled, both only when the proposal
+ * changes (CL-COL-27): a read that finds the same again writes nothing on the source, which
+ * would make the owner's open form stale. A source whose address the owner changed since the
+ * run listed it keeps what that change left.
  */
-async function propose(tx: Transaction, pressSourceId: number, movedTo: string): Promise<void> {
+async function updateProposal(
+  tx: Transaction,
+  { id, feedUrl }: RunSource,
+  movedTo: string | null,
+): Promise<void> {
   const changesProposal = sql`${pressSources.proposedFeedUrl} is distinct from ${movedTo}`;
-  const proposed = await tx
+  const changed = await tx
     .update(pressSources)
     .set({ proposedFeedUrl: movedTo, rowVersion: sql`${pressSources.rowVersion} + 1` })
-    .where(and(eq(pressSources.id, pressSourceId), changesProposal))
+    .where(and(eq(pressSources.id, id), eq(pressSources.feedUrl, feedUrl), changesProposal))
     .returning({ id: pressSources.id });
-  if (proposed.length > 0) {
-    await record(tx, { messageKey: 'press_feed_moved', pressSourceId });
+  if (movedTo !== null && changed.length > 0) {
+    await record(tx, { messageKey: 'press_feed_moved', pressSourceId: id });
   }
 }
 
@@ -205,9 +212,7 @@ async function recordSuccess(
       interruptionStartedAt:
         interruptionStartedAt === null ? null : new Date(interruptionStartedAt),
     });
-    if (movedTo !== null) {
-      await propose(tx, source.id, movedTo);
-    }
+    await updateProposal(tx, source, movedTo);
     return finished(tx, finish, { pressSourceId: source.id, outcome: 'success' });
   });
 }
@@ -253,9 +258,10 @@ async function recordFailure(
  * "Add a collection time" when the gap shows a feed too short (`isFeedTooShort`); the read's
  * row, with its counters, its reads, R when catch-up applied, the permanent redirect, the
  * uncollected period of the first read after a reactivation, and the interruption it ends
- * (COL-48); then the proposal of the redirect's address (CL-COL-19). For a failure: the
- * read's row, with its reason, its reads and the uncollected period, and one
- * `service_call_failed` entry with the kind of the last error. Last, for the run's last
+ * (COL-48); then the source's proposed address, that of the redirect or none (CL-COL-19). For
+ * a failure, which leaves the proposal as it is: the read's row, with its reason, its reads
+ * and the uncollected period, and one `service_call_failed` entry with the kind of the last
+ * error. Last, for the run's last
  * read, its `finish`, after which the incidents of the run's end open. Gives the source's
  * outcome, for `health.finishRun`.
  */

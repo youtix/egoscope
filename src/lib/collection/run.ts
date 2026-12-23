@@ -122,7 +122,9 @@ const cursorSources = (cursor: string | null): ReadonlySet<number> =>
  * cursor lists was followed by a `more`, so the health waits; one that it does not list is
  * taken as that last read, also after a stop in the middle of a chunk whose unread sources
  * were all deactivated before the resumption, where the run then counts no failure rather
- * than count one twice (COL-15, COL-41).
+ * than count one twice (COL-15, COL-41). A chunk that found nothing left to read and applied
+ * the health by itself leaves no such trace: a stop right after it, before the scheduler
+ * writes the result, has the resumption count the run's failures once more.
  */
 const isHealthApplied = (reads: RunReads, listed: ReadonlySet<number>): boolean =>
   reads.latest !== null && !listed.has(reads.latest);
