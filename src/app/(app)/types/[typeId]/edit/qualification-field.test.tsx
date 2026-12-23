@@ -36,5 +36,6 @@ describe('QualificationField', () => {
       screen.getByRole('radiogroup', { name: 'Scope of the change' }),
     ).toHaveAccessibleDescription('Needed for a substantive change only.');
     expect(screen.getByRole('textbox', { name: /^Reason for the change/u })).toBeRequired();
+    expect(screen.getByRole('radiogroup', { name: /^Kind of change/u })).toBeRequired();
   });
 });

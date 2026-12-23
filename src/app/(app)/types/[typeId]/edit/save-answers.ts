@@ -27,48 +27,52 @@ import type {
 } from '@/lib/taxonomy';
 import type { FieldErrors } from '@/lib/ui';
 
-/** A refusal of a save: the database out of reach, or a refusal of the operation. */
-export type SaveRefusal = DatabaseError | ProposalEditRefusal | ModificationRefusal;
+/**
+ * A qualification sent as the form preset it, for a sheet that is no longer preset so: what
+ * the form said of the change is not true of the sheet it sent (TAX-22, H-TAX-08).
+ */
+export type PresetChanged = Readonly<{ kind: 'preset_changed' }>;
 
 /**
- * What a save of the screen reads from the form's bound arguments and its last state: the
- * type, the version it sends, the one the screen rendered or, once a save was refused
- * because the type changed elsewhere, the one of the type as it then stood, which the form
- * shows until a save succeeds (CL-IHM-18), and what a refusal carries on: that sheet and the
- * preset of a modification's first step (TAX-22).
+ * A refusal of a save: the database out of reach, a refusal of the operation, or a preset
+ * that no longer holds.
+ */
+export type SaveRefusal = DatabaseError | ProposalEditRefusal | ModificationRefusal | PresetChanged;
+
+/**
+ * What a save of the screen reads from the form's bound type and its last state: the type,
+ * and what a refusal carries on: the version that the save sends, the one the form's fields
+ * were filled from; the sheet last shown as changed elsewhere, until a save succeeds
+ * (CL-IHM-18); and the preset of a modification (TAX-22).
  */
 export type SaveTarget = Readonly<{
   typeId: string;
-  expectedVersion: number;
-  carried: Pick<EditState, 'current' | 'preset'>;
+  carried: Pick<EditState, 'version' | 'current' | 'preset'>;
 }>;
 
-// The bound argument of a form, which a forged request may change.
-const TARGET = z.strictObject({ typeId: z.string(), renderedVersion: z.int().nonnegative() });
+// The version of the answer to a target that no screen renders: no row holds it, so that no
+// later save of that form goes through.
+const NO_VERSION = 0;
 // A fact of the sheet as it stands: its label and its value, written out.
 const FACT = z.tuple([z.string(), z.string()]).readonly();
 // The part of the last state that a save reads, which the device sends back as it is.
 const CARRIED = z.object({
-  current: z
-    .strictObject({ rowVersion: z.int().nonnegative(), facts: z.array(FACT).readonly() })
-    .optional(),
+  version: z.int32().nonnegative(),
+  current: z.array(FACT).readonly().optional(),
   preset: z.enum(MODIFICATION_KINDS).optional(),
 });
-// The type that a bound argument names, whatever else it holds.
-const NAMED_TYPE = z.object({ typeId: z.string() });
 
 /** The bounds and the prefix with which the errors of the one sheet of the screen are named. */
 const SHEET_ERRORS = { prefix: '', bounds: coverageThresholdBounds } as const;
 
 /**
  * Sends a device without an open session back to the edit screen of the type that the
- * bound argument `target` names, or to the list of types, whose guard sends it to the login
+ * bound argument `typeId` names, or to the list of types, whose guard sends it to the login
  * page with that screen to come back to, before anything is read (TRV-58, IHM-10): a
  * Server Action is a public endpoint, so it checks the session first.
  */
-export async function requireOwner(target: unknown): Promise<void> {
-  const named = NAMED_TYPE.safeParse(target);
-  const back = named.success ? paths.editTypeSheet(named.data.typeId) : paths.types();
+export async function requireOwner(typeId: unknown): Promise<void> {
+  const back = typeof typeId === 'string' ? paths.editTypeSheet(typeId) : paths.types();
   const session = await requireSession(back);
   if (!session.ok) {
     redirect(back);
@@ -76,22 +80,23 @@ export async function requireOwner(target: unknown): Promise<void> {
 }
 
 /**
- * The target of a save that the bound argument `bound` gives, the type and the version the
- * screen rendered, with what the last state `previous` carries on; null for a bound
- * argument that no screen renders (CL-IHM-18). A last state that is not one the screen
- * gives carries nothing.
+ * The target of a save of the type that the bound argument `typeId` names, with what the
+ * last state `previous` carries on, its version included (CL-IHM-18); null for a bound
+ * argument or a last state that no screen gives.
  */
-export function saveTarget(bound: unknown, previous: unknown): SaveTarget | null {
-  const target = TARGET.safeParse(bound);
-  if (!target.success) {
+export function saveTarget(typeId: unknown, previous: unknown): SaveTarget | null {
+  const read = CARRIED.safeParse(previous);
+  if (typeof typeId !== 'string' || !read.success) {
     return null;
   }
-  const read = CARRIED.safeParse(previous);
-  const { current, preset } = read.success ? read.data : {};
+  const { version, current, preset } = read.data;
   return {
-    typeId: target.data.typeId,
-    expectedVersion: current?.rowVersion ?? target.data.renderedVersion,
-    carried: { ...(current !== undefined && { current }), ...(preset !== undefined && { preset }) },
+    typeId,
+    carried: {
+      version,
+      ...(current !== undefined && { current }),
+      ...(preset !== undefined && { preset }),
+    },
   };
 }
 
@@ -109,9 +114,9 @@ export async function withDatabase(
     : { ...target.carried, message: sentence('taxonomy.editUnavailable') };
 }
 
-/** The answer to bound arguments that name no type the screen rendered. */
+/** The answer to a bound argument or a last state that no screen gives. */
 export function unknownTarget(): EditState {
-  return { message: sentence('taxonomy.typeGone') };
+  return { version: NO_VERSION, message: sentence('taxonomy.typeGone') };
 }
 
 /** A text of the sheet as it stands, "None" when it is empty. */
@@ -131,8 +136,8 @@ function yesOrNo(isSet: boolean): string {
 
 /**
  * The sheet of `row` as the "changed elsewhere" notice shows it, each field by its label in
- * the order of the form, with its value written out, and the version that the next save
- * sends (CL-IHM-18, TAX-01, CL-TAX-14, CL-TAX-17).
+ * the order of the form, with its value written out (CL-IHM-18, TAX-01, CL-TAX-14,
+ * CL-TAX-17).
  */
 export function currentSheetOf(row: EventTypeRow): CurrentSheet {
   const sheet = sheetContent(row);
@@ -159,10 +164,7 @@ export function currentSheetOf(row: EventTypeRow): CurrentSheet {
       criterion === null ? textOrNone(null) : valueLabel('DoubtfulCaseCriterion', criterion),
     ],
   ];
-  return {
-    rowVersion: row.rowVersion,
-    facts: fields.map(([field, details]) => [sheetFieldLabel(field), details] as const),
-  };
+  return fields.map(([field, details]) => [sheetFieldLabel(field), details] as const);
 }
 
 /** The errors of a sheet that the form sent with a choice outside its list (TAX-01). */
@@ -201,15 +203,17 @@ function reasonErrors(problem: TextProblem | undefined): FieldErrors {
 
 /**
  * What a refused save shows, with the owner's input kept by the form and what `carried`
- * carries on: the sheet as it now stands for a stale version, with no remark on the typed
- * values (CL-IHM-18, CL-IHM-34); the error of each field to fix, the reason's included
- * (TAX-01, TAX-21); or one message for a type gone (CL-IHM-19), one that changed state,
- * and a database out of reach.
+ * carries on: the sheet as it now stands for a stale version, which the next save sends,
+ * with no remark on the typed values (CL-IHM-18, CL-IHM-34); the error of each field to
+ * fix, the reason's included (TAX-01, TAX-21); or one message for a type gone (CL-IHM-19),
+ * one that changed state, a preset that no longer holds (TAX-22), and a database out of
+ * reach.
  */
 export function refusedState(refusal: SaveRefusal, carried: SaveTarget['carried']): EditState {
   switch (refusal.kind) {
     case 'changed_elsewhere': {
-      return { ...carried, current: currentSheetOf(refusal.current) };
+      const { current } = refusal;
+      return { ...carried, version: current.rowVersion, current: currentSheetOf(current) };
     }
     case 'invalid_fields': {
       const fields: ModificationFieldErrors = refusal.fields;
@@ -226,6 +230,9 @@ export function refusedState(refusal: SaveRefusal, carried: SaveTarget['carried'
     }
     case 'no_longer_exists': {
       return { ...carried, message: sentence('taxonomy.typeGone') };
+    }
+    case 'preset_changed': {
+      return { ...carried, message: sentence('taxonomy.presetChanged') };
     }
     case 'database-not-configured': {
       return { ...carried, message: sentence('taxonomy.editUnavailable') };

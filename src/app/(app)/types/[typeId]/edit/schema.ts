@@ -26,14 +26,10 @@ export const SUBSTANTIVE_CHANGE_SCOPES: readonly SubstantiveChangeScope[] = [
 ];
 
 /**
- * The sheet as it now stands, changed elsewhere since the screen showed it: its version,
- * which the next save sends, and its facts written out, each field's label with its value
- * (CL-IHM-18).
+ * The sheet as it now stands, changed elsewhere since the form's fields were filled: its
+ * facts written out, each field's label with its value (CL-IHM-18).
  */
-export type CurrentSheet = Readonly<{
-  rowVersion: number;
-  facts: readonly (readonly [term: string, details: string])[];
-}>;
+export type CurrentSheet = readonly (readonly [term: string, details: string])[];
 
 /**
  * What a substantive change of a research type did besides its version: the supplementary
@@ -75,21 +71,22 @@ export type ResultLinks = Readonly<{
 }>;
 
 /**
- * What a form of the screen shows after a submit: the errors of its fields or a message on
- * the whole save; the sheet as it now stands, changed elsewhere, until a save succeeds
- * (CL-IHM-18); or the accepted save. The modification form also holds the qualification
- * that its first step preset, which shows its second step (TAX-22).
+ * What a form of the screen holds: the version that its next save sends, the one its fields
+ * were filled from, which a new rendering of the screen never moves on, since the fields
+ * keep what they hold (CL-IHM-18, IHM-04): only an accepted save, whose values the fields
+ * then hold, or the sheet shown as changed elsewhere does. Then what it shows after a
+ * submit: the errors of its fields or a message on the whole save; the sheet as it now
+ * stands, changed elsewhere, until a save succeeds; or the accepted save. The modification
+ * form also holds the qualification last preset, which shows its second step (TAX-22).
  */
 export type EditState = Readonly<{
+  version: number;
   errors?: FieldErrors;
   message?: string;
   current?: CurrentSheet;
   result?: SaveResult;
   preset?: ModificationKind;
 }>;
-
-/** The state of a form before its first submit. */
-export const NOTHING_SENT: EditState = {};
 
 /** A field of the qualification that the form sent wrong: a choice outside its list, or a scope left out. */
 export type QualificationRefusal = Readonly<{

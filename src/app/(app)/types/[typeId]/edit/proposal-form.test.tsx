@@ -22,7 +22,7 @@ function actionOf(answers: readonly EditState[]) {
   const action = vi.fn<EditAction>(async (_previous, formData) => {
     sent.push(Object.fromEntries(formData));
     await Promise.resolve();
-    return answers[sent.length - 1] ?? {};
+    return answers[sent.length - 1] ?? { version: 1 };
   });
   return { action, sent };
 }
@@ -32,6 +32,7 @@ function renderForm(action: EditAction, isCoOccurringOffered = false) {
   return render(
     <ProposalForm
       action={action}
+      version={1}
       defaults={{ name: 'Bench dispute', switchedOffCriterion: null }}
       links={{
         typeSheet: '/types/bench-dispute',
@@ -52,7 +53,7 @@ describe('ProposalForm', () => {
   it('[TAX-01] [TAX-20] sends every element of the sheet as typed, then says that the proposal was saved, without a version', async () => {
     const user = userEvent.setup();
     const { action, sent } = actionOf([
-      { result: { kind: 'proposal_saved', typeId: 'bench-dispute' } },
+      { version: 2, result: { kind: 'proposal_saved', typeId: 'bench-dispute' } },
     ]);
     const { container } = renderForm(action);
 
@@ -91,7 +92,7 @@ describe('ProposalForm', () => {
   it('[TAX-01] [IHM-56] shows a refusal in the summary and beside its field, keeping what was typed', async () => {
     const user = userEvent.setup();
     const error = 'Enter a name for the type.';
-    const { action } = actionOf([{ errors: { name: error } }]);
+    const { action } = actionOf([{ version: 1, errors: { name: error } }]);
     const { container } = renderForm(action);
     const name = screen.getByRole('textbox', { name: 'Name' });
 
@@ -110,16 +111,16 @@ describe('ProposalForm', () => {
 
   it('[CL-IHM-18] shows the sheet as it now stands beside the kept input, which a new save sends', async () => {
     const user = userEvent.setup();
-    const current = {
-      rowVersion: 2,
-      facts: [
+    const changed: EditState = {
+      version: 2,
+      current: [
         ['Name', 'Bench quarrel'],
         ['Definition', 'None'],
-      ] as const,
+      ],
     };
     const { action, sent } = actionOf([
-      { current },
-      { result: { kind: 'proposal_saved', typeId: 'x' } },
+      changed,
+      { version: 3, result: { kind: 'proposal_saved', typeId: 'x' } },
     ]);
     const { container } = renderForm(action);
 
@@ -127,15 +128,33 @@ describe('ProposalForm', () => {
     await user.click(screen.getByRole('button', { name: SAVE }));
 
     expect(await screen.findByRole('heading', { name: 'Changed elsewhere' })).toBeVisible();
-    expect(screen.getByRole('alert')).toHaveTextContent(/Current version.*Bench quarrel/u);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /compare it with the current version, then save again\..*Current version.*Bench quarrel/u,
+    );
     expect(screen.getByRole('textbox', { name: 'Definition' })).toHaveValue(DEFINITION);
     await noViolations(container);
 
     await user.click(screen.getByRole('button', { name: SAVE }));
     await waitFor(() => {
-      expect(action.mock.calls.map(([previous]) => previous)).toStrictEqual([{}, { current }]);
+      expect(action.mock.calls.map(([previous]) => previous)).toStrictEqual([
+        { version: 1 },
+        changed,
+      ]);
     });
     expect(sent[1]).toMatchObject({ definition: DEFINITION });
+  });
+
+  it('[CL-IHM-19] shows a refusal that no field explains, keeping what was typed', async () => {
+    const user = userEvent.setup();
+    const message = 'This type no longer exists, so nothing was saved.';
+    const { action } = actionOf([{ version: 1, message }]);
+    renderForm(action);
+
+    await user.type(screen.getByRole('textbox', { name: 'Definition' }), DEFINITION);
+    await user.click(screen.getByRole('button', { name: SAVE }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('textbox', { name: 'Definition' })).toHaveValue(DEFINITION);
   });
 
   it('[IHM-58] keeps the save from running offline, and says why', () => {

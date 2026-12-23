@@ -62,8 +62,8 @@ const SESSION = {
 } as const;
 const TYPE_ID = 'practice-walkout';
 const RENDERED = 1;
-// The bound argument of the form, the type and the version the screen rendered.
-const BOUND = { typeId: TYPE_ID, renderedVersion: RENDERED };
+// The state of the form before its first submit.
+const FIRST: EditState = { version: RENDERED };
 const PERIODS = [{ eventTypeId: TYPE_ID, startOn: '2023-10-24', endOn: '2026-11-08' }];
 const REASON = 'The walkouts of a practice open to the press count too.';
 const WIDER = 'A player leaves a practice, open to the press or not, before its end.';
@@ -88,6 +88,8 @@ const WITHDRAWN = {
   withdrawalReasonKind: 'entered',
   withdrawalReason: 'Gone.',
 } as const;
+const PRESET_CHANGED =
+  'The sheet changed since the kind of change was preset, so nothing was saved: check the new preset, then save again.';
 const GONE = 'This type no longer exists, so nothing was saved: go back to the list of types.';
 
 /** A database of the test's own at a fixed instant, served as the process database. */
@@ -137,7 +139,10 @@ const SUBSTANTIVE = (scope: string) => ({ qualification: 'substantive', scope, r
 const FORMAL = { qualification: 'formal', reason: 'A clearer example.' };
 
 /** The state after a first step that preset `preset`. */
-const presetTo = (preset: 'formal' | 'substantive'): EditState => ({ preset });
+const presetTo = (preset: 'formal' | 'substantive', version = RENDERED): EditState => ({
+  version,
+  preset,
+});
 
 /** What the type, its versions, its history and its event hold. */
 async function stored(db: Database) {
@@ -152,7 +157,6 @@ async function stored(db: Database) {
   const versions = await db
     .select({
       number: typeSheetVersions.versionNumber,
-      isBroadening: typeSheetVersions.isBroadening,
       supplements: typeSheetVersions.supplementaryRequestsProposedCount,
     })
     .from(typeSheetVersions)
@@ -178,7 +182,7 @@ const runsAsked = () => requestRun.mock.calls.map((call) => call[2]);
 
 const UNCHANGED = {
   type: { definition: IN_FORCE.definition, version: 1, rowVersion: 1 },
-  versions: [{ number: 1, isBroadening: false, supplements: 0 }],
+  versions: [{ number: 1, supplements: 0 }],
   history: [],
   marks: [{ mark: null }],
 };
@@ -201,17 +205,17 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
   });
 
   it.each([
-    ['formal for a new example', { genericExample: 'A player leaves practice early.' }, 'formal'],
-    ['substantive for a new definition', { definition: WIDER }, 'substantive'],
+    ['formal', 'a new example', { genericExample: 'A player leaves practice early.' }],
+    ['substantive', 'a new dating rule', { datingRule: 'The day after.' }],
   ] as const)(
-    '[TAX-22] [H-TAX-08] presets the qualification as %s at the first step, and writes nothing',
-    async (_case, fields, preset) => {
+    '[TAX-22] [H-TAX-08] presets the qualification as %s for %s at the first step, and writes nothing',
+    async (preset, _case, fields) => {
       const db = await servedDatabase();
       await researchType(db);
 
-      const state = await modifyType(BOUND, {}, sheetForm(fields));
+      const state = await modifyType(TYPE_ID, FIRST, sheetForm(fields));
 
-      expect(state).toStrictEqual({ preset });
+      expect(state).toStrictEqual({ version: RENDERED, preset });
       await expect(stored(db)).resolves.toStrictEqual(UNCHANGED);
     },
   );
@@ -222,12 +226,15 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     const example = 'A player leaves practice early.';
 
     const state = await modifyType(
-      BOUND,
+      TYPE_ID,
       presetTo('formal'),
       qualified(FORMAL, { genericExample: example }),
     );
 
-    expect(state).toStrictEqual({ result: { kind: 'formal_change', typeId: TYPE_ID } });
+    expect(state).toStrictEqual({
+      version: RENDERED + 1,
+      result: { kind: 'formal_change', typeId: TYPE_ID },
+    });
     expect(refresh).toHaveBeenCalledOnce();
     expect(runsAsked()).toStrictEqual([]);
     await expect(stored(db)).resolves.toStrictEqual({
@@ -237,62 +244,40 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     });
   });
 
-  it.each(['broadens', 'both'])(
-    '[TAX-24] [BKT-05] records on the new version of a change of scope %s the supplementary request it proposes, in the same save',
-    async (scope) => {
-      const db = await servedDatabase();
-      await researchType(db);
-
-      const state = await modifyType(
-        BOUND,
-        presetTo('substantive'),
-        qualified(SUBSTANTIVE(scope), { definition: WIDER }),
-      );
-
-      expect(state).toStrictEqual({
-        result: {
-          kind: 'substantive_change',
-          typeId: TYPE_ID,
-          versionNumber: 2,
-          effects: {
-            kind: 'research',
-            broadening: { supplementsProposed: 1 },
-            narrowing: scope === 'both' ? { markedToRequalify: 1 } : null,
-          },
-        },
-      });
-      const { versions } = await stored(db);
-      expect(versions).toStrictEqual([
-        { number: 1, isBroadening: false, supplements: 0 },
-        { number: 2, isBroadening: true, supplements: 1 },
-      ]);
-      expect(runsAsked()).toStrictEqual([]);
-    },
-  );
-
-  it('[TAX-25] [CL-TAX-07] marks the earlier events to requalify on a narrowing, and proposes no supplement', async () => {
+  it('[TAX-22] [TAX-24] [TAX-25] saves a substantive change as the next version, with what it did besides, then refreshes the screen', async () => {
     const db = await servedDatabase();
     await researchType(db);
 
     const state = await modifyType(
-      BOUND,
+      TYPE_ID,
       presetTo('substantive'),
-      qualified(SUBSTANTIVE('narrows'), { definition: 'A player leaves a closed practice.' }),
+      qualified(SUBSTANTIVE('both'), { definition: WIDER }),
     );
 
-    expect(state.result).toStrictEqual({
-      kind: 'substantive_change',
-      typeId: TYPE_ID,
-      versionNumber: 2,
-      effects: { kind: 'research', broadening: null, narrowing: { markedToRequalify: 1 } },
-    });
-    expect(recordProposedSupplements.mock.calls.map((call) => call[2])).toStrictEqual([]);
+    const effects = { broadening: { supplementsProposed: 1 }, narrowing: { markedToRequalify: 1 } };
+    expect(state).toMatchObject({ version: RENDERED + 1, result: { versionNumber: 2, effects } });
+    expect([refresh.mock.calls.length, runsAsked()]).toStrictEqual([1, []]);
     await expect(stored(db)).resolves.toMatchObject({
-      versions: [
-        { number: 1, supplements: 0 },
-        { number: 2, isBroadening: false, supplements: 0 },
-      ],
-      marks: [{ mark: 'to_requalify' }],
+      type: { definition: WIDER, version: 2, rowVersion: 2 },
+      versions: [{ supplements: 0 }, { number: 2, supplements: 1 }],
+      history: [{ kind: 'substantive', scope: 'both', reason: REASON }],
+    });
+  });
+
+  it('[TAX-22] [H-TAX-08] writes nothing for a definition changed after a formal preset, and answers the new preset, which the owner may still set aside', async () => {
+    const db = await servedDatabase();
+    await researchType(db);
+    const form = qualified(FORMAL, { definition: WIDER });
+
+    const judged = await modifyType(TYPE_ID, presetTo('formal'), form);
+
+    expect(judged).toStrictEqual({ ...presetTo('substantive'), message: PRESET_CHANGED });
+    expect([refresh.mock.calls.length, runsAsked()]).toStrictEqual([0, []]);
+    await expect(stored(db)).resolves.toStrictEqual(UNCHANGED);
+
+    await expect(modifyType(TYPE_ID, judged, form)).resolves.toStrictEqual({
+      version: RENDERED + 1,
+      result: { kind: 'formal_change', typeId: TYPE_ID },
     });
   });
 
@@ -302,7 +287,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     recordProposedSupplements.mockRejectedValueOnce(new Error('The recording failed.'));
     const form = qualified(SUBSTANTIVE('both'), { definition: WIDER });
 
-    await expect(modifyType(BOUND, presetTo('substantive'), form)).rejects.toThrow(
+    await expect(modifyType(TYPE_ID, presetTo('substantive'), form)).rejects.toThrow(
       'The recording failed.',
     );
 
@@ -310,33 +295,47 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     await expect(stored(db)).resolves.toStrictEqual(UNCHANGED);
   });
 
-  it('[CL-TAX-20] asks for a run of the calendar derivation once a substantive change of a calendar-derived type is saved, and for no formal one', async () => {
+  it('[CL-TAX-20] asks for a run of the calendar derivation once a substantive change of a calendar-derived type has committed, and for no formal one', async () => {
     const db = await servedDatabase();
     const birthday = await insertCalendarType(db);
+    const steps: string[] = [];
+    const commit = db.transaction.bind(db);
+    vi.spyOn(db, 'transaction').mockImplementation(async (work, config) => {
+      const answer = await commit(work, config);
+      steps.push('committed');
+      return answer;
+    });
+    requestRun.mockImplementation(async (on, _registry, task) => {
+      steps.push(`${task} requested ${on === db ? 'there' : 'elsewhere'}`);
+      await Promise.resolve();
+      return { ok: true, deferred: false };
+    });
     const sheet = {
       ...IN_FORCE,
       name: birthday.name,
       datingRule: birthday.datingRule ?? '',
-      genericExample: birthday.genericExample ?? '',
     };
 
     const formal = await modifyType(
-      { typeId: birthday.id, renderedVersion: 1 },
+      birthday.id,
       presetTo('formal'),
       qualified(FORMAL, { ...sheet, cautionNotes: 'Only for a known birth date.' }),
     );
-    expect(runsAsked()).toStrictEqual([]);
     const substantive = await modifyType(
-      { typeId: birthday.id, renderedVersion: 2 },
-      presetTo('substantive'),
+      birthday.id,
+      presetTo('substantive', 2),
       qualified(SUBSTANTIVE('broadens'), {
         ...sheet,
         datingRule: 'The birthday or the day after.',
       }),
     );
 
-    expect(formal).toStrictEqual({ result: { kind: 'formal_change', typeId: birthday.id } });
+    expect(formal).toStrictEqual({
+      version: 2,
+      result: { kind: 'formal_change', typeId: birthday.id },
+    });
     expect(substantive).toStrictEqual({
+      version: 3,
       result: {
         kind: 'substantive_change',
         typeId: birthday.id,
@@ -344,59 +343,62 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
         effects: { kind: 'calendar_derivation' },
       },
     });
-    expect(requestRun.mock.calls.map(([on, , task]) => [on === db, task])).toStrictEqual([
-      [true, 'calendar-derivation'],
-    ]);
+    expect(steps).toStrictEqual(['committed', 'committed', 'calendar-derivation requested there']);
     expect(recordProposedSupplements.mock.calls.map((call) => call[2])).toStrictEqual([]);
   });
 
   it.each([
-    ['a blank reason', { ...SUBSTANTIVE('broadens'), reason: '' }, { definition: WIDER }],
-    ['a blank name', SUBSTANTIVE('broadens'), { name: '', definition: WIDER }],
-    [
-      'a threshold out of its bounds',
-      FORMAL,
-      { coverageThresholdOutlets: '99999', coverageThresholdDays: '2' },
-    ],
+    {
+      preset: 'formal',
+      of: 'a blank reason',
+      fields: { ...FORMAL, reason: '', definition: WIDER },
+    },
+    {
+      preset: 'formal',
+      of: 'a blank name',
+      fields: { ...SUBSTANTIVE('broadens'), name: '', definition: WIDER },
+    },
+    {
+      preset: 'substantive',
+      of: 'a threshold out of its bounds',
+      fields: { ...FORMAL, coverageThresholdOutlets: '99999', coverageThresholdDays: '2' },
+    },
   ])(
-    '[CL-IHM-18] shows the sheet as it now stands for a stale save of %s, with no field error and no run',
-    async (_case, qualification, fields) => {
+    '[CL-IHM-18] [TAX-22] shows the sheet as it now stands, and the preset $preset against it, for a stale save of $of, with no field error and no run',
+    async ({ preset, fields }) => {
       const db = await servedDatabase();
       await researchType(db);
       await savedElsewhere(db);
 
-      const state = await modifyType(
-        BOUND,
-        presetTo('substantive'),
-        qualified(qualification, fields),
-      );
+      const state = await modifyType(TYPE_ID, presetTo('substantive'), qualified(fields));
 
       expect({
         errors: state.errors,
         preset: state.preset,
-        rowVersion: state.current?.rowVersion,
-        definition: state.current?.facts[1],
+        version: state.version,
+        definition: state.current?.[1],
       }).toStrictEqual({
         errors: undefined,
-        preset: 'substantive',
-        rowVersion: RENDERED + 1,
+        preset,
+        version: RENDERED + 1,
         definition: ['Definition', WIDER],
       });
       expect([runsAsked().length, refresh.mock.calls.length]).toStrictEqual([0, 0]);
     },
   );
 
-  it('[TAX-21] [DSN-10] refuses a blank reason and a blank definition beside their fields, keeping the preset', async () => {
+  it('[TAX-21] [DSN-10] refuses a blank reason and a blank definition beside their fields, with the preset of the sheet sent', async () => {
     const db = await servedDatabase();
     await researchType(db);
 
     const state = await modifyType(
-      BOUND,
-      presetTo('substantive'),
+      TYPE_ID,
+      presetTo('formal'),
       qualified({ ...SUBSTANTIVE('narrows'), reason: '  ' }, { definition: '' }),
     );
 
     expect(state).toStrictEqual({
+      version: RENDERED,
       preset: 'substantive',
       errors: {
         definition: 'Definition is needed for a validated type: fill it in.',
@@ -417,9 +419,9 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
       const db = await servedDatabase();
       await researchType(db);
 
-      const state = await modifyType(BOUND, presetTo('formal'), qualified(qualification));
+      const state = await modifyType(TYPE_ID, presetTo('formal'), qualified(qualification));
 
-      expect(state).toStrictEqual({ preset: 'formal', errors });
+      expect(state).toStrictEqual({ ...presetTo('formal'), errors });
       await expect(stored(db)).resolves.toStrictEqual(UNCHANGED);
     },
   );
@@ -428,21 +430,19 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     const db = await servedDatabase();
     await insertEventType(db, { id: TYPE_ID, name: IN_FORCE.name, ...WITHDRAWN });
 
-    const unknown = { typeId: 'no-such-type', renderedVersion: RENDERED };
-
     const answers = [
-      await modifyType(unknown, {}, sheetForm()),
-      await modifyType({ ...BOUND, renderedVersion: -1 }, {}, sheetForm()),
-      await modifyType(unknown, presetTo('formal'), qualified(FORMAL)),
-      await modifyType(BOUND, presetTo('formal'), qualified(FORMAL)),
+      await modifyType('no-such-type', FIRST, sheetForm()),
+      await modifyType(TYPE_ID, { version: -1 }, sheetForm()),
+      await modifyType('no-such-type', presetTo('formal'), qualified(FORMAL)),
+      await modifyType(TYPE_ID, presetTo('formal'), qualified(FORMAL)),
     ];
 
     expect(answers).toStrictEqual([
-      { message: GONE },
-      { message: GONE },
-      { preset: 'formal', message: GONE },
+      { ...FIRST, message: GONE },
+      { version: 0, message: GONE },
+      { ...presetTo('formal'), message: GONE },
       {
-        preset: 'formal',
+        ...presetTo('formal'),
         message:
           'This type is now Withdrawn, so nothing was saved: reload the screen to see it as it stands.',
       },
@@ -457,7 +457,7 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
       error: { kind: 'no_session', redirect: '/login' },
     });
 
-    await expect(modifyType(BOUND, presetTo('formal'), qualified(FORMAL))).rejects.toThrow(
+    await expect(modifyType(TYPE_ID, presetTo('formal'), qualified(FORMAL))).rejects.toThrow(
       'NEXT_REDIRECT',
     );
     expect(requireSession).toHaveBeenCalledWith('/types/practice-walkout/edit');

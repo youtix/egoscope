@@ -23,13 +23,16 @@ function presetHint(preset: ModificationKind): string {
 
 /**
  * The second step of a modification (TAX-21, TAX-22): the qualification, chosen at first as
- * the first step preset it and said why; the scope of a substantive change; and the
- * required reason. Their errors come from the `Form` around them, by name.
+ * it is preset, which a new preset chooses again, with the reason of the preset; the scope
+ * of a substantive change; and the required reason, both kept from one preset to the next.
+ * Their errors come from the `Form` around them, by name.
  */
 export function QualificationField({ preset }: Readonly<{ preset: ModificationKind }>): ReactNode {
   return (
     <div className="flex flex-col gap-6">
       <RadioGroup
+        // A new preset is a new proposal: the choice made under the old one starts over.
+        key={preset}
         name={QUALIFICATION_FIELD}
         legend={sentence('taxonomy.changeKind')}
         hint={presetHint(preset)}

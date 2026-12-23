@@ -10,7 +10,6 @@ import { sentence } from '@/lib/wording';
 import { ChangedSheetNotice } from './changed-sheet-notice';
 import { ModificationResult } from './modification-result';
 import { QualificationField } from './qualification-field';
-import { NOTHING_SENT } from './schema';
 
 import type { EditAction } from './proposal-form';
 import type { ResultLinks } from './schema';
@@ -19,8 +18,10 @@ import type { CoverageThresholdBounds } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
 
 export type ModificationFormProps = Readonly<{
-  /** The modification, `modifyType` with its type and the version the screen rendered. */
+  /** The modification, `modifyType` with its type. */
   action: EditAction;
+  /** The version of the sheet that `defaults` holds, which the first save sends (CL-IHM-18). */
+  version: number;
   /** The sheet in force, as the screen read it. */
   defaults: SheetDefaults;
   /** The addresses that the result of a save links to (TAX-25, IHM-56). */
@@ -37,17 +38,20 @@ export type ModificationFormProps = Readonly<{
  * calendar" mark, which no form offers (CL-TAX-20). A first submit asks for the preset
  * qualification and writes nothing; the form then shows the qualification, the scope and
  * the reason, which the second submit saves with the sheet. Then the result of the save,
- * or the sheet as it now stands beside the kept input when it changed elsewhere
- * (CL-IHM-18). Its submits need the server (IHM-58).
+ * or the sheet as it now stands beside the kept input when it changed elsewhere. The state
+ * of the action holds the version that a save sends, so that a screen rendered again around
+ * the kept input never passes it off as current (CL-IHM-18, IHM-04). Its submits need the
+ * server (IHM-58).
  */
 export function ModificationForm({
   action,
+  version,
   defaults,
   links,
   bounds,
   showsKnownInAdvance,
 }: ModificationFormProps): ReactNode {
-  const [state, dispatch] = useActionState(action, NOTHING_SENT);
+  const [state, dispatch] = useActionState(action, { version });
   return (
     <Form
       action={dispatch}

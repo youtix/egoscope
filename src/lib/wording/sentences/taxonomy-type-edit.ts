@@ -28,6 +28,8 @@ export const taxonomyTypeEditSentences = {
     'Preset as formal: the definition, the criteria, the dating rule and the coverage threshold are unchanged.',
   presetSubstantive:
     'Preset as substantive: the definition, a criterion, the dating rule or the coverage threshold changed.',
+  presetChanged:
+    'The sheet changed since the kind of change was preset, so nothing was saved: check the new preset, then save again.',
   changeScope: 'Scope of the change',
   changeScopeHint: 'Needed for a substantive change only.',
   changeScopeRequired:

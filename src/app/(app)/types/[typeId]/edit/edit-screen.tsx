@@ -75,8 +75,8 @@ function NoEdit({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
 
 /**
  * The form of `type`: the free edit of a proposal, with its switched-off criterion (TAX-20,
- * ADR 0016), or the qualified modification of a validated sheet (TAX-21, TAX-22); each sends
- * the version the screen rendered (CL-IHM-18), and neither shows the known-in-advance mark
+ * ADR 0016), or the qualified modification of a validated sheet (TAX-21, TAX-22); each starts
+ * from the version that fills its fields (CL-IHM-18), and neither shows the known-in-advance mark
  * of a calendar-derived type, which stays known in advance (CL-TAX-20).
  */
 function SheetForm({
@@ -84,14 +84,14 @@ function SheetForm({
   isCoOccurringShown,
 }: Readonly<{ type: TypeDetail; isCoOccurringShown: boolean }>): ReactNode {
   const isKnownInAdvanceShown = type.calendarDerivation === null;
-  const bound = { typeId: type.id, renderedVersion: type.rowVersion };
   const links = {
     typeSheet: paths.typeSheet(type.id),
     eventsToReview: paths.eventsToReview(type.id),
   };
   return type.status === 'proposed' ? (
     <ProposalForm
-      action={saveProposal.bind(null, bound)}
+      action={saveProposal.bind(null, type.id)}
+      version={type.rowVersion}
       defaults={defaultsOf(type)}
       links={links}
       bounds={coverageThresholdBounds}
@@ -100,7 +100,8 @@ function SheetForm({
     />
   ) : (
     <ModificationForm
-      action={modifyType.bind(null, bound)}
+      action={modifyType.bind(null, type.id)}
+      version={type.rowVersion}
       defaults={defaultsOf(type)}
       links={links}
       bounds={coverageThresholdBounds}

@@ -9,6 +9,7 @@ import {
   refusedState,
   saveTarget,
   sheetParseErrors,
+  unknownTarget,
   withDatabase,
 } from './save-answers';
 
@@ -22,58 +23,51 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 }));
 
 const TYPE_ID = 'bench-dispute';
-const CURRENT: CurrentSheet = { rowVersion: 7, facts: [['Name', 'Bench dispute']] };
+const CURRENT: CurrentSheet = [['Name', 'Bench dispute']];
+// What a form carries on when nothing else happened before its save.
+const AT_3 = { version: 3 } as const;
 const RELOAD = 'reload the screen to see it as it stands.';
 const CHOOSE_LISTED = 'Choose one of the values in the list.';
 
 describe('the target of a save', () => {
-  it('[CL-IHM-18] sends the version that the screen rendered, and carries nothing on a first save', () => {
-    expect(saveTarget({ typeId: TYPE_ID, renderedVersion: 3 }, {})).toStrictEqual({
-      typeId: TYPE_ID,
-      expectedVersion: 3,
-      carried: {},
-    });
-  });
-
-  it('[CL-IHM-18] [TAX-22] sends the version of the sheet shown as changed elsewhere, and carries it on with the preset', () => {
-    expect(
-      saveTarget(
-        { typeId: TYPE_ID, renderedVersion: 3 },
-        { current: CURRENT, preset: 'substantive' },
-      ),
-    ).toStrictEqual({
-      typeId: TYPE_ID,
-      expectedVersion: 7,
-      carried: { current: CURRENT, preset: 'substantive' },
-    });
+  it('[CL-IHM-18] [TAX-22] carries on the version that the form holds, the sheet shown as changed elsewhere and the preset', () => {
+    expect([
+      saveTarget(TYPE_ID, { version: 3 }),
+      saveTarget(TYPE_ID, {
+        version: 7,
+        current: CURRENT,
+        preset: 'substantive',
+        message: 'Not carried on.',
+        errors: { name: 'Nor this.' },
+      }),
+    ]).toStrictEqual([
+      { typeId: TYPE_ID, carried: { version: 3 } },
+      { typeId: TYPE_ID, carried: { version: 7, current: CURRENT, preset: 'substantive' } },
+    ]);
   });
 
   it.each([
-    [{ current: { rowVersion: -1, facts: [] } }],
-    [{ current: { rowVersion: 7 } }],
-    [{ preset: 'cosmetic' }],
-    ['a forged state'],
-    [null],
+    [42, { version: 3 }],
+    [TYPE_ID, {}],
+    [TYPE_ID, { version: -1 }],
+    [TYPE_ID, { version: 2.5 }],
+    [TYPE_ID, { version: '3' }],
+    [TYPE_ID, { version: 2 ** 31 }],
+    [TYPE_ID, { version: 3, current: [['Name']] }],
+    [TYPE_ID, { version: 3, preset: 'cosmetic' }],
+    [TYPE_ID, null],
   ])(
-    '[CL-IHM-18] carries nothing from a last state that no screen gives, and sends the rendered version: %j',
-    (previous) => {
-      expect(saveTarget({ typeId: TYPE_ID, renderedVersion: 3 }, previous)).toStrictEqual({
-        typeId: TYPE_ID,
-        expectedVersion: 3,
-        carried: {},
-      });
+    '[CL-IHM-18] refuses a type or a last state that no screen gives: %j, %j',
+    (typeId, previous) => {
+      expect(saveTarget(typeId, previous)).toBeNull();
     },
   );
 
-  it.each([
-    [{ typeId: 42, renderedVersion: 3 }],
-    [{ typeId: TYPE_ID, renderedVersion: -1 }],
-    [{ typeId: TYPE_ID, renderedVersion: 2.5 }],
-    [{ typeId: TYPE_ID, renderedVersion: '3' }],
-    [{ typeId: TYPE_ID, renderedVersion: 3, extra: true }],
-    [TYPE_ID],
-  ])('[CL-IHM-18] refuses a bound argument that no screen renders: %j', (bound) => {
-    expect(saveTarget(bound, {})).toBeNull();
+  it('[CL-IHM-19] answers it with a version that no type holds, so that no later save of that form goes through', () => {
+    expect(unknownTarget()).toStrictEqual({
+      version: 0,
+      message: 'This type no longer exists, so nothing was saved: go back to the list of types.',
+    });
   });
 });
 
@@ -84,7 +78,10 @@ describe('the answer to a refused save', () => {
   ] as const)(
     '[CL-IHM-18] says that a type %s meanwhile changed state, written by its label, and carries the rest on',
     (kind, status, message) => {
-      expect(refusedState({ kind, status }, { current: CURRENT, preset: 'formal' })).toStrictEqual({
+      expect(
+        refusedState({ kind, status }, { ...AT_3, current: CURRENT, preset: 'formal' }),
+      ).toStrictEqual({
+        ...AT_3,
         current: CURRENT,
         preset: 'formal',
         message,
@@ -93,13 +90,28 @@ describe('the answer to a refused save', () => {
   );
 
   it('[CL-IHM-19] says that a type gone meanwhile was not saved, and where to go', () => {
-    expect(refusedState({ kind: 'no_longer_exists' }, {})).toStrictEqual({
+    expect(refusedState({ kind: 'no_longer_exists' }, AT_3)).toStrictEqual({
+      ...AT_3,
       message: 'This type no longer exists, so nothing was saved: go back to the list of types.',
     });
   });
 
+  it('[TAX-22] says that a preset no longer holds, with the new one', () => {
+    expect(
+      refusedState({ kind: 'preset_changed' }, { ...AT_3, preset: 'substantive' }),
+    ).toStrictEqual({
+      ...AT_3,
+      preset: 'substantive',
+      message:
+        'The sheet changed since the kind of change was preset, so nothing was saved: check the new preset, then save again.',
+    });
+  });
+
   it('[TRV-14] says that nothing was saved when the database is out of reach', () => {
-    expect(refusedState({ kind: 'database-not-configured' }, { preset: 'formal' })).toStrictEqual({
+    expect(
+      refusedState({ kind: 'database-not-configured' }, { ...AT_3, preset: 'formal' }),
+    ).toStrictEqual({
+      ...AT_3,
       preset: 'formal',
       message: 'Nothing was saved because the server cannot be reached: try again later.',
     });
@@ -111,10 +123,11 @@ describe('the answer to a refused save', () => {
         kind: 'invalid_fields',
         fields: { reason: 'required', definition: 'required', name: 'required' },
       },
-      {},
+      AT_3,
     );
 
     expect(state).toStrictEqual({
+      ...AT_3,
       errors: {
         name: 'Enter a name for the type.',
         definition: 'Definition is needed for a validated type: fill it in.',
@@ -135,7 +148,7 @@ describe('the answer to a refused save', () => {
           ],
         },
       },
-      {},
+      AT_3,
     );
 
     expect(state.errors).toStrictEqual({
@@ -152,7 +165,7 @@ describe('the answer to a refused save', () => {
           kind: 'invalid_fields',
           fields: { coverageThreshold: 'out_of_range', switchedOffCriterion: 'not_offered' },
         },
-        {},
+        AT_3,
       ).errors,
     ).toStrictEqual({
       coverageThresholdOutlets:
@@ -181,8 +194,8 @@ describe('the errors of a form that no screen sends', () => {
 });
 
 describe('the database of a save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  const target = { typeId: TYPE_ID, expectedVersion: 3, carried: { preset: 'formal' } } as const;
-  const SAVED: EditState = { result: { kind: 'formal_change', typeId: TYPE_ID } };
+  const target = { typeId: TYPE_ID, carried: { ...AT_3, preset: 'formal' } } as const;
+  const SAVED: EditState = { version: 4, result: { kind: 'formal_change', typeId: TYPE_ID } };
 
   it('[TRV-14] runs the step on the database that the server holds', async () => {
     const { db, close } = await createTestDatabase();
@@ -199,6 +212,7 @@ describe('the database of a save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const step = vi.fn<(db: Database) => Promise<EditState>>().mockResolvedValue(SAVED);
 
     await expect(withDatabase(target, step)).resolves.toStrictEqual({
+      ...AT_3,
       preset: 'formal',
       message: 'Nothing was saved because the server cannot be reached: try again later.',
     });
@@ -224,23 +238,41 @@ describe('the sheet as it now stands', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       switchedOffCriterion: 'co_occurring',
     });
 
-    expect(currentSheetOf(row)).toStrictEqual({
-      rowVersion: 1,
-      facts: [
-        ['Name', 'Bench dispute'],
-        ['Definition', 'None'],
-        ['Inclusion criteria', 'Three outlets or more write about the player within two days.'],
-        ['Exclusion criteria', 'The routine coverage of a game.'],
-        ['Dating rule', 'The day of the first article.'],
-        ['Known in advance', 'Yes'],
-        ['Example', 'A player leads every sports page for two days.'],
-        ['Documentation difficulty', 'None'],
-        ['Caution notes', 'None'],
-        ['Intimate subject', 'Yes'],
-        ['Coverage threshold, outlets', '10'],
-        ['Coverage threshold, days', '2'],
-        ['Criterion switched off', 'Co-occurring'],
-      ],
+    expect(currentSheetOf(row)).toStrictEqual([
+      ['Name', 'Bench dispute'],
+      ['Definition', 'None'],
+      ['Inclusion criteria', 'Three outlets or more write about the player within two days.'],
+      ['Exclusion criteria', 'The routine coverage of a game.'],
+      ['Dating rule', 'The day of the first article.'],
+      ['Known in advance', 'Yes'],
+      ['Example', 'A player leads every sports page for two days.'],
+      ['Documentation difficulty', 'None'],
+      ['Caution notes', 'None'],
+      ['Intimate subject', 'Yes'],
+      ['Coverage threshold, outlets', '10'],
+      ['Coverage threshold, days', '2'],
+      ['Criterion switched off', 'Co-occurring'],
+    ]);
+  });
+
+  it('[CL-IHM-18] writes out the difficulty, and a mark, a threshold or a criterion that the sheet does not have', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const row = await insertEventType(database.db, {
+      id: TYPE_ID,
+      name: 'Bench dispute',
+      documentationDifficulty: 'hard',
     });
+
+    expect(currentSheetOf(row).slice(5)).toStrictEqual([
+      ['Known in advance', 'No'],
+      ['Example', 'A player leads every sports page for two days.'],
+      ['Documentation difficulty', 'Hard'],
+      ['Caution notes', 'None'],
+      ['Intimate subject', 'No'],
+      ['Coverage threshold, outlets', 'None'],
+      ['Coverage threshold, days', 'None'],
+      ['Criterion switched off', 'None'],
+    ]);
   });
 });
