@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requestDerivation } from '@/lib/calendar-events';
@@ -425,7 +425,7 @@ describe('what the update changes in the statistics', { timeout: DATABASE_TEST_T
   });
 });
 
-/** The database of 9 November with two seasons stored: a line incomplete at the end of its window, the last game of the season before to consolidate, and the game of 30 October 2025, between the teams of both players, without lines. */
+/** The database of 9 November with two seasons stored: a line incomplete whose window has ended, its game and the last one of the season before to consolidate, and the game of 30 October 2025, between the teams of both players, without lines. */
 async function unsettled(): Promise<Database> {
   const { db, moveTo } = await world();
   moveTo(nov(9, 14));
@@ -437,7 +437,8 @@ async function unsettled(): Promise<Database> {
     await insertBoxScores(db, { playerId: VARGA, source: 'p01', season });
     await insertBoxScores(db, { playerId: CASTELL, source: 'p03', season });
   }
-  await db.update(games).set({ consolidatedAt: null }).where(eq(games.sourceGameRef, ENDING_GAME));
+  const open = inArray(games.sourceGameRef, [OPEN_GAME, ENDING_GAME]);
+  await db.update(games).set({ consolidatedAt: null }).where(open);
   await leaveIncomplete(db);
   return db;
 }
