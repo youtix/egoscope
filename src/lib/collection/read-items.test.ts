@@ -12,6 +12,7 @@ import { linkDigest } from './dedup';
 import { recordItems } from './read-items';
 
 import type { ItemsRead } from './read-items';
+import type { PressSourceRow } from './types';
 import type { Database } from '@/lib/db';
 import type { FakeFeed, FeedItem } from '@/lib/press-feeds';
 
@@ -54,7 +55,7 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
   /** Records `items` as read now by a new source of `outlet` in the run `taskRun`, or a new one. */
   async function record(
     items: readonly FeedItem[],
-    outlet: Readonly<{ outletName?: string; outletTimeZone?: string }> = {},
+    outlet: Partial<Pick<PressSourceRow, 'outletName' | 'outletTimeZone' | 'language'>> = {},
     taskRun?: Awaited<ReturnType<typeof insertCollectionRun>>,
   ) {
     const overrides = { outletName: 'Bayside Hoops Wire', ...outlet };
@@ -154,6 +155,28 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
     const endOfDay = new Date(Date.UTC(2026, 10, 19, 4, 59, 59, 999));
     expect(await stored()).toStrictEqual([
       expect.objectContaining({ retainedAt: endOfDay, precision: 'approximate', language: 'fr' }),
+    ]);
+  });
+
+  it('[COL-17] stores an item that declares no language in the language of its source, and one that declares its own in that one', async () => {
+    const published = '2026-11-20T21:00:00Z';
+    const undeclared = {
+      link: 'https://bayside.example.test/a/match',
+      title: 'Bayside match',
+      published,
+    };
+    const declared = {
+      link: 'https://bayside.example.test/a/game',
+      title: 'Bayside game',
+      published,
+      language: 'en',
+    };
+    const items = await itemsOf({ items: [undeclared, declared] });
+    await record(items, { language: 'fr' });
+    const rows = await stored();
+    expect(rows.map(({ title, language }) => [title, language])).toStrictEqual([
+      ['Bayside match', 'fr'],
+      ['Bayside game', 'en'],
     ]);
   });
 

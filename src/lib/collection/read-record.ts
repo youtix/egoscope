@@ -261,9 +261,8 @@ async function recordFailure(
  * (COL-48); then the source's proposed address, that of the redirect or none (CL-COL-19). For
  * a failure, which leaves the proposal as it is: the read's row, with its reason, its reads
  * and the uncollected period, and one `service_call_failed` entry with the kind of the last
- * error. Last, for the run's last
- * read, its `finish`, after which the incidents of the run's end open. Gives the source's
- * outcome, for `health.finishRun`.
+ * error. Last, for the run's last read, its `finish`, after which the incidents of the run's
+ * end open. Gives the source's outcome, for `health.finishRun`.
  */
 export async function collectSource(
   db: Database,

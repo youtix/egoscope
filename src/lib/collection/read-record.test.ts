@@ -225,10 +225,11 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
-  it('[COL-13] [CL-COL-09] records a read that a retry saved as a success with its reads, and journals no failure', async () => {
+  it('[COL-13] [COL-48] [CL-COL-09] records a read that a retry saved as a success dated at its read, with its reads, and journals no failure', async () => {
     const source = await sourceOf({ items: [ITEM] });
     feeds.failNext(FEED, [{ kind: 'requires_identification' }]);
-    const { read } = await collect(source);
+    // The run started an hour before the read: the row dates the read, not the run.
+    const { read } = await collect(source, HOUR_MS);
     expect(read).toMatchObject({
       outcome: 'success',
       failureReason: null,
@@ -383,9 +384,10 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
   it('[COL-45] [CL-COL-04] with R six days before the run’s start and a 3-day maximum age, admits an item exactly 9 days old and not one a millisecond older', async () => {
     const items = [publishedAgo(9 * DAY_MS), publishedAgo(9 * DAY_MS + 1)];
-    // Another source, never read, comes first: R is the read source's own.
+    // Other sources, never read, come before and after: R is the read source's own.
     await insertPressSource(db);
     const source = await sourceOf({ items }, 6 * DAY_MS);
+    await insertPressSource(db);
     const { read } = await collect(source);
     expect(read).toMatchObject({ itemsRead: 2, newArticles: 1, tooOld: 1 });
     const stored = await db.select({ title: articles.title }).from(articles);
