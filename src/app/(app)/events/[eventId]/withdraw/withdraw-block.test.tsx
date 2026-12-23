@@ -1,8 +1,14 @@
 import { render, screen } from '@testing-library/react';
+import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
-import { applySeed, DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
+import { createTestDatabase, events } from '@/lib/db';
+import {
+  applySeed,
+  DATABASE_TEST_TIMEOUT_MS,
+  insertHistoricalEvent,
+  setOwnerParam,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { WithdrawBlock } from './withdraw-block';
@@ -83,6 +89,26 @@ describe('WithdrawBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       `/cases/${String(trackedCaseId)}`,
     );
     expect(limits()).toContainEqual(expect.stringContaining('Until Sat 16 Jan 2027, detection'));
+  });
+
+  it('[DSN-28] says nothing of a case for an event in none', async () => {
+    const { db, historicalId } = await seeded();
+    const [event] = await db.select().from(events).where(eq(events.id, historicalId));
+    const alone = await insertHistoricalEvent(db, {
+      playerId: event?.playerId ?? '',
+      originImportId: event?.originImportId ?? 0,
+      overrides: {
+        eventTypeId: event?.eventTypeId ?? '',
+        sheetEventTypeId: event?.sheetEventTypeId ?? '',
+        referenceDateOn: '2025-01-14',
+        description: 'The player changes agents.',
+      },
+    });
+
+    await show(alone.id);
+
+    expect(screen.getByText('The player changes agents.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Case' })).not.toBeInTheDocument();
   });
 
   it('[CL-DSN-05] shows the one generic page for an event that is gone', async () => {

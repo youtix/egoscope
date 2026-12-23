@@ -4,7 +4,7 @@
 import { expect, test } from '../fixtures/test';
 import { logInAsOwner } from './account-state';
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 // Two withdrawals on pages that the accessibility watch checks: three times Playwright's
 // thirty seconds.
@@ -15,14 +15,50 @@ const WITHDRAWN = 'An event was withdrawn.';
 // What a calendar-derived event adds to the limits (CL-DSN-09).
 const CALENDAR_LIMIT = /A later full derivation can bring it back once 56 days have passed/u;
 
+/** The places where the owner sees `text`: the router keeps the pages he left, hidden, in the document. */
+function shown(page: Page, text: string): Locator {
+  return page.getByText(text).filter({ visible: true });
+}
+
+/**
+ * Goes back in the history of `page`, within its document, to `address`, whose object is
+ * gone, and tells whether any frame on the way showed `description`, however briefly. The
+ * hidden page that the document still holds as it leaves proves that the look finds the text.
+ */
+async function wasShownOnTheWayBack(
+  page: Page,
+  address: string,
+  description: string,
+): Promise<boolean> {
+  const frames = await page.evaluateHandle((text) => {
+    const seen = { isFound: false, isShown: false };
+    const look = (): void => {
+      const holders = [...document.querySelectorAll('main *')].filter(
+        (element) => element.childElementCount === 0 && element.textContent.includes(text),
+      );
+      seen.isFound ||= holders.length > 0;
+      seen.isShown ||= holders.some((element) => element.checkVisibility());
+      requestAnimationFrame(look);
+    };
+    look();
+    return seen;
+  }, description);
+  await page.goBack();
+  await expect(page).toHaveURL(address);
+  await expect(page.getByRole('heading', { level: 1, name: GONE })).toBeVisible();
+  const { isFound, isShown } = await frames.jsonValue();
+  expect(isFound, 'The look never found the text, even hidden').toBe(true);
+  return isShown;
+}
+
 /** Opens the withdrawal screen of the event `eventId` from its page, which shows `description`. */
 async function openWithdrawal(page: Page, eventId: number, description: string): Promise<void> {
   await page.goto(`/events/${String(eventId)}`);
-  await expect(page.getByText(description).first()).toBeVisible();
+  await expect(shown(page, description).first()).toBeVisible();
   await page.getByRole('link', { name: SCREEN }).click();
   await expect(page).toHaveURL(`/events/${String(eventId)}/withdraw`);
   await expect(page.getByRole('heading', { level: 1, name: SCREEN })).toBeVisible();
-  await expect(page.getByText(description).first()).toBeVisible();
+  await expect(shown(page, description).first()).toBeVisible();
 }
 
 /** Agrees to both questions, the first of which says `draft` when it is given. */
@@ -42,7 +78,7 @@ async function expectGone(page: Page, eventId: number, description: string): Pro
   for (const address of [`/events/${String(eventId)}`, `/events/${String(eventId)}/withdraw`]) {
     await page.goto(address);
     await expect(page.getByRole('heading', { level: 1, name: GONE })).toBeVisible();
-    await expect(page.getByText(description)).toHaveCount(0);
+    await expect(shown(page, description)).toHaveCount(0);
   }
 }
 
@@ -64,18 +100,16 @@ test.describe('the withdrawal of an event', () => {
     await withdraw(page, draft);
 
     // The result names nothing, and stays when the owner leaves the app and comes back to it.
-    await expect(page.getByText(historicalEvent.description)).toHaveCount(0);
-    await expect(page.getByText(player.name)).toHaveCount(0);
+    await expect(shown(page, historicalEvent.description)).toHaveCount(0);
+    await expect(shown(page, player.name)).toHaveCount(0);
     const elsewhere = await page.context().newPage();
     await elsewhere.bringToFront();
     await elsewhere.close();
     await page.bringToFront();
     await expect(page.getByText(WITHDRAWN)).toBeVisible();
 
-    await page.goBack();
-    await expect(page).toHaveURL(`/events/${String(historicalEvent.id)}`);
-    await expect(page.getByRole('heading', { level: 1, name: GONE })).toBeVisible();
-    await expect(page.getByText(historicalEvent.description)).toHaveCount(0);
+    const eventPage = `/events/${String(historicalEvent.id)}`;
+    expect(await wasShownOnTheWayBack(page, eventPage, historicalEvent.description)).toBe(false);
     await expectGone(page, historicalEvent.id, historicalEvent.description);
 
     // The first withdrawal discarded the draft, so that the second announces none.
@@ -93,7 +127,7 @@ test.describe('the withdrawal of an event', () => {
     await expect(page.getByRole('heading', { level: 1, name: player.name })).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(`/events/${String(calendarEvent.id)}/withdraw`);
-    await expect(page.getByText(calendarEvent.description)).toHaveCount(0);
+    await expect(shown(page, calendarEvent.description)).toHaveCount(0);
     await expectGone(page, calendarEvent.id, calendarEvent.description);
   });
 });
