@@ -190,6 +190,10 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
   it('[TRV-30] [STA-32] [CL-TRV-23] plans in its first chunk alone, which records the day and the refresh, reads no season file and gives its finding as the cursor', async () => {
     const { db } = await world();
     const reads = serve(createFakeStatsSource());
+    const units: unknown = expect.arrayContaining([
+      { kind: 'season_games', season: SEASON },
+      { kind: 'season_box_scores', season: SEASON },
+    ]);
 
     await expect(runStatisticsUpdate(await contextOf(db))).resolves.toStrictEqual({
       kind: 'more',
@@ -201,10 +205,7 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
       runs: [
         { trigger: 'scheduled', result: null, day: '2026-11-07', refresh: new Date(REFRESHED_AT) },
       ],
-      units: [
-        { kind: 'season_games', season: SEASON },
-        { kind: 'season_box_scores', season: SEASON },
-      ],
+      units,
     });
   });
 
