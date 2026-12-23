@@ -14,6 +14,15 @@ describe('FieldsSample', () => {
     expect(screen.getByRole('checkbox', { name: 'I have read the explanation' })).not.toBeChecked();
   });
 
+  it('[IHM-15] shows a list labeled by the first label of a glossary term, with its definition', () => {
+    render(<FieldsSample />);
+
+    const button = screen.getByRole('button', { name: 'Research confidence' });
+    expect(button).toHaveAttribute('popovertarget');
+    expect(screen.getByLabelText('Research confidence')).toHaveValue('high');
+    expect(screen.getByRole('combobox', { name: 'Research confidence' })).toBeVisible();
+  });
+
   it('refuses an empty name, reason and box, in the summary and beside each field', async () => {
     const user = userEvent.setup();
     render(<FieldsSample />);

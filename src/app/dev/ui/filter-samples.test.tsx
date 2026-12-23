@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FilterSample } from './filter-samples';
+import { FilterSample, TermFilterSample } from './filter-samples';
 
 // The query string of the address that the sample reads.
 const address = vi.hoisted(() => ({ query: '' }));
@@ -102,6 +102,48 @@ describe('FilterSample', () => {
     ['refused', ENDS_BEFORE_START],
   ])('[IHM-61] passes the WCAG 2.2 AA rules %s', async (_state, query) => {
     sampleOn(query);
+
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+});
+
+/** The sample's filter of cases, on the address whose query string is `query`. */
+function termSampleOn(query: string): HTMLElement {
+  address.query = query;
+  render(<TermFilterSample />);
+  return screen.getByRole('search', { name: 'Sample cases' });
+}
+
+describe('TermFilterSample', () => {
+  beforeEach(() => {
+    address.query = '';
+  });
+
+  it('[IHM-18] shows its fields empty on the gallery with no parameter', () => {
+    const filter = termSampleOn('');
+
+    expect(filter).toHaveFormValues({ confidence: '', fragile: false });
+  });
+
+  it('[IHM-18] shows the values that the address applies', () => {
+    const filter = termSampleOn('confidence=high&fragile=on');
+
+    expect(filter).toHaveFormValues({ confidence: 'high', fragile: true });
+  });
+
+  it('[IHM-15] [CL-IHM-26] has a definition button beside each label, and the one that applies them', () => {
+    const filter = termSampleOn('');
+
+    expect(
+      within(filter)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toStrictEqual(['Detection confidence', 'Fragile', 'Apply']);
+    expect(filter).toHaveAttribute('action', '/dev/ui');
+  });
+
+  it('[IHM-61] passes the WCAG 2.2 AA rules', async () => {
+    termSampleOn('confidence=high&fragile=on');
 
     await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });

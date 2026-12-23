@@ -166,6 +166,10 @@ describe('Gallery', () => {
       'action',
       '/dev/ui',
     );
+    expect(within(filters).getByRole('search', { name: 'Sample cases' })).toHaveAttribute(
+      'action',
+      '/dev/ui',
+    );
   });
 
   it(

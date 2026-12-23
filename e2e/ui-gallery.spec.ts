@@ -571,6 +571,7 @@ for (const colorScheme of THEMES) {
       await samples.getByRole('combobox', { name: 'State' }).selectOption('Closed');
       await samples.getByRole('button', { name: 'Apply' }).click();
       await expect(page).toHaveURL(/\/dev\/ui\?state=closed&q=$/u);
+      await expect(samples.getByRole('combobox', { name: 'State' })).toHaveValue('closed');
     });
   });
 }

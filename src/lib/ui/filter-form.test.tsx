@@ -134,6 +134,136 @@ async function applyCourierThenChooseHarbor(user: User): Promise<void> {
   await chooseSource(user, 'Harbor Gazette');
 }
 
+const VERDICT_DEFINITION =
+  'The conclusion of a profile or a trend: probable, possible or inconclusive.';
+const PLAYER_DEFINITION = 'An NBA player you put on the follow list.';
+const FRAGILE_DEFINITION =
+  'A verdict whose level or direction changes when the case that supports it most is set aside; the profile confidence then drops one level.';
+
+/** A choice, a search and a mark, each the first label of a glossary term when `hasTerms`. */
+function termFields(hasTerms: boolean): readonly FilterField[] {
+  return [
+    {
+      kind: 'choice',
+      name: 'verdict',
+      label: 'Verdict',
+      term: hasTerms ? 'verdict' : undefined,
+      options: [{ value: '', label: 'Every verdict' }],
+      value: '',
+    },
+    {
+      kind: 'search',
+      name: 'player',
+      label: 'Player',
+      term: hasTerms ? 'followedPlayer' : undefined,
+      value: 'north',
+    },
+    {
+      kind: 'flag',
+      name: 'fragile',
+      label: 'Fragile',
+      term: hasTerms ? 'fragileVerdict' : undefined,
+      checked: true,
+    },
+  ];
+}
+
+/** A filter of profiles, with the fields that `termFields` gives. */
+function ProfileFilter({ hasTerms }: Readonly<{ hasTerms: boolean }>): ReactNode {
+  return (
+    <FilterForm
+      label="Profiles"
+      path="/players"
+      fields={termFields(hasTerms)}
+      applyLabel="Apply the filters"
+    />
+  );
+}
+
+/** The data that the filter of profiles sends. */
+function profileData(): [string, FormDataEntryValue][] {
+  const form = screen.getByRole('search', { name: 'Profiles' });
+  if (!(form instanceof HTMLFormElement)) {
+    throw new TypeError('The filter is a form.');
+  }
+  return [...new FormData(form)];
+}
+
+/**
+ * Shows the definitions, as a browser shows one that is open. jsdom has no popover API, so
+ * a definition is never open here: its own style sheet gives an unopened one `display:
+ * none`, and this rule shows it, to see what names and describes a control while it shows.
+ * A real browser opens and closes it in e2e/ui-gallery-terms.spec.ts.
+ */
+function showDefinitions(): void {
+  const rule = document.createElement('style');
+  rule.textContent = '[popover] { display: block !important; }';
+  document.head.append(rule);
+  onTestFinished(() => {
+    rule.remove();
+  });
+}
+
+describe('FilterForm with glossary terms', () => {
+  it.each([
+    ['Verdict', VERDICT_DEFINITION],
+    ['Player', PLAYER_DEFINITION],
+    ['Fragile', FRAGILE_DEFINITION],
+  ])(
+    '[IHM-15] [CL-IHM-26] gives the field "%s" a button named by its label, outside it, which opens its definition',
+    (label, text) => {
+      render(<ProfileFilter hasTerms />);
+
+      const button = screen.getByRole('button', { name: label });
+      const definition = screen.getByText(text, { exact: true });
+
+      expect(button).toHaveAttribute('popovertarget', definition.id);
+      const control = screen.getByLabelText<HTMLInputElement | HTMLSelectElement>(label);
+      expect(control.labels).toHaveLength(1);
+      expect(control.labels?.[0]).not.toContainElement(button);
+    },
+  );
+
+  it('[IHM-18] sends the same data as the same fields without terms', () => {
+    const { unmount } = render(<ProfileFilter hasTerms={false} />);
+    const without = profileData();
+    unmount();
+
+    render(<ProfileFilter hasTerms />);
+
+    expect(without).toStrictEqual([
+      ['verdict', ''],
+      ['player', 'north'],
+      ['fragile', 'on'],
+    ]);
+    expect(profileData()).toStrictEqual(without);
+  });
+
+  it('[IHM-15] takes no term on a period, whose labels are no glossary term', () => {
+    const period: FilterField = {
+      kind: 'period',
+      legend: 'Period',
+      from: { name: 'from', label: 'First day', value: '' },
+      to: { name: 'to', label: 'Last day', value: '' },
+      // @ts-expect-error -- a period takes no term.
+      term: 'verdict',
+    };
+
+    render(<FilterForm label="Days" path="/players" fields={[period]} applyLabel="Apply" />);
+
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeVisible();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('[IHM-15] [IHM-61] passes the WCAG 2.2 AA rules, the definitions shown', async () => {
+    showDefinitions();
+    render(<ProfileFilter hasTerms />);
+
+    expect(screen.getByText(VERDICT_DEFINITION)).toBeVisible();
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+});
+
 describe('FilterForm', () => {
   beforeEach(() => {
     openBareAddress();

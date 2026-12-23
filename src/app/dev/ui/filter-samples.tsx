@@ -13,8 +13,17 @@ import type { ReactNode } from 'react';
 // and `closedState`.
 const PARAMS = { source: 'source', title: 'title', from: 'from', to: 'to', late: 'late' } as const;
 
+// The parameters of the sample with glossary terms, out of the way of all the others.
+const TERM_PARAMS = { confidence: 'confidence', fragile: 'fragile' } as const;
+
 // What a ticked mark sends.
 const TICKED = 'on';
+
+const CONFIDENCE_LEVELS = [
+  { value: '', label: 'Every confidence' },
+  { value: 'high', label: 'High' },
+  { value: 'low', label: 'Low' },
+];
 
 const SOURCES = [
   { value: '', label: 'Every source' },
@@ -98,6 +107,39 @@ export function FilterSample(): ReactNode {
         : {
             refusal: { title: 'The filters were not applied', errors: periodErrors(period.error) },
           })}
+    />
+  );
+}
+
+/**
+ * A filter of sample cases on the gallery's own address, whose two labels are the
+ * first of their glossary terms on the gallery, so that each opens its definition:
+ * it shows the values that the address applies.
+ */
+export function TermFilterSample(): ReactNode {
+  const params = useSearchParams();
+  return (
+    <FilterForm
+      label="Sample cases"
+      path="/dev/ui"
+      fields={[
+        {
+          kind: 'choice',
+          name: TERM_PARAMS.confidence,
+          label: 'Detection confidence',
+          term: 'detectionConfidence',
+          options: CONFIDENCE_LEVELS,
+          value: params.get(TERM_PARAMS.confidence) ?? '',
+        },
+        {
+          kind: 'flag',
+          name: TERM_PARAMS.fragile,
+          label: 'Fragile',
+          term: 'fragileVerdict',
+          checked: params.get(TERM_PARAMS.fragile) === TICKED,
+        },
+      ]}
+      applyLabel="Apply"
     />
   );
 }

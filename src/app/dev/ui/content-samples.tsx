@@ -1,3 +1,7 @@
+'use client';
+
+import { useSearchParams } from 'next/navigation';
+
 import {
   Button,
   Card,
@@ -30,15 +34,16 @@ const ROWS = [
   { key: 'second', cells: { name: 'Courrier du Sport', language: 'French', count: '87' } },
 ];
 
+// The parameters of the two lists' filters on the gallery's own address.
+const PARAMS = { state: 'state', search: 'q', closedState: 'closedState' } as const;
+
 const STATES = {
   kind: 'choice',
   label: 'State',
-  name: 'state',
   options: [
     { value: 'open', label: 'Open' },
     { value: 'closed', label: 'Closed' },
   ],
-  value: 'open',
 } as const;
 
 const ITEMS = [
@@ -100,9 +105,14 @@ export function BlockSamples(): ReactNode {
 
 /**
  * The table, the tabs, the paged list with its filter and its pages, the first and
- * the last slice of a list, and an empty list.
+ * the last slice of a list, and an empty list. The filters show what the gallery's
+ * address applies.
  */
 export function ListSamples(): ReactNode {
+  const params = useSearchParams();
+  const state = params.get(PARAMS.state) ?? 'open';
+  const search = params.get(PARAMS.search) ?? '';
+  const closedState = params.get(PARAMS.closedState) ?? 'closed';
   return (
     <div className="flex flex-col gap-6">
       <Table caption="Sample sources" columns={COLUMNS} rows={ROWS} />
@@ -117,7 +127,10 @@ export function ListSamples(): ReactNode {
         label="Samples"
         filter={{
           path: '/dev/ui',
-          fields: [STATES, { kind: 'search', label: 'Search by name', name: 'q', value: '' }],
+          fields: [
+            { ...STATES, name: PARAMS.state, value: state },
+            { kind: 'search', label: 'Search by name', name: PARAMS.search, value: search },
+          ],
           applyLabel: 'Apply',
         }}
         items={ITEMS}
@@ -145,7 +158,7 @@ export function ListSamples(): ReactNode {
         label="Closed samples"
         filter={{
           path: '/dev/ui',
-          fields: [{ ...STATES, name: 'closedState', value: 'closed' }],
+          fields: [{ ...STATES, name: PARAMS.closedState, value: closedState }],
           applyLabel: 'Apply',
         }}
         items={[]}
