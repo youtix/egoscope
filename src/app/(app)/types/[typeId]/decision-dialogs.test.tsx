@@ -241,7 +241,7 @@ describe('RejectDecision', () => {
     });
   });
 
-  it('[IHM-57] [IHM-58] offline, the rejection is unavailable and says why', () => {
+  it('[IHM-58] offline, the rejection is unavailable and says why', () => {
     rejection(false);
     connection(false);
 
@@ -278,7 +278,7 @@ describe('ReopenDecision', () => {
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
-  it('[IHM-57] offline, reopening is unavailable and says why', () => {
+  it('[IHM-58] offline, reopening is unavailable and says why', () => {
     const { action } = actionOf([]);
     render(<ReopenDecision typeId={TYPE_ID} version={VERSION} action={action} />);
     connection(false);

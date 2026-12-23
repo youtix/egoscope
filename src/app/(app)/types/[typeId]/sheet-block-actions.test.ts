@@ -347,7 +347,7 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       await expect(traces(db)).resolves.toStrictEqual(before);
     });
 
-    it('[IHM-16] says that the decision could not be saved when the session cannot be read, and changes nothing', async () => {
+    it('says that the decision could not be saved when the session cannot be read, and changes nothing', async () => {
       const db = await servedDatabase();
       const type = await proposal(db);
       const before = await traces(db);

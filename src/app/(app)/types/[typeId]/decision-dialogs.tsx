@@ -106,7 +106,7 @@ type RejectDecisionProps = DecisionProps &
  * Reject a proposal (TAX-13, CL-TAX-11): a reason of the closed list, an optional comment,
  * then a confirmation, with a second question when the rejection erases illustration
  * sources, which cannot be brought back (CL-TAX-16). Offline, it is unavailable and says
- * why (IHM-57, IHM-58).
+ * why (IHM-58).
  */
 export function RejectDecision({ reasons, hasSources, ...props }: RejectDecisionProps): ReactNode {
   const { state, dispatch, errors, message } = useDecision(props);
