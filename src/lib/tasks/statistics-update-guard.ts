@@ -14,7 +14,6 @@ import type { RecentRun } from '@/lib/games';
 import type { ReadyGuard } from '@/lib/scheduler';
 import type { IsoDate } from '@/lib/time';
 
-const UPDATE = eq(taskRuns.taskKey, 'statistics-update');
 // A game that was played, or will be, on its day: the others make no day with games (STA-32).
 const PLAYED = notInArray(games.status, ['postponed', 'canceled']);
 
@@ -95,7 +94,8 @@ export async function recentRunsOf(db: Database, run: JudgedRun): Promise<readon
       result: taskRuns.result,
     })
     .from(taskRuns)
-    .where(and(UPDATE, ne(taskRuns.id, run.runId), gte(taskRuns.competitionDayOn, from)))
+    // Only the runs of the update hold a competition day, as the table checks.
+    .where(and(ne(taskRuns.id, run.runId), gte(taskRuns.competitionDayOn, from)))
     .orderBy(desc(taskRuns.startedAt), desc(taskRuns.id));
   return rows.map(({ competitionDayOn, ...row }) => ({
     ...row,
