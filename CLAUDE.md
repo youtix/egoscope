@@ -410,6 +410,9 @@ touches it and its prefix, its letters before the first hyphen, is that of an ID
   `pg_advisory_xact_lock` inside a transaction.
 - Name a Drizzle database `db` and a transaction `tx`: lint refuses a `delete` or an `update` on
   them without `.where(...)`.
+- An error or an object of drizzle-orm is recognized with `is(value, Class)`, never with
+  `instanceof`, which lint refuses outside the tests, since the production build holds more than
+  one copy of drizzle-orm; a `DrizzleQueryError` has no kind, so its `cause` is read.
 - The schema follows the data model: one file per owning module, `src/lib/db/schema/<module>.ts`,
   re-exported by `schema/index.ts` and, table by table, by `src/lib/db/index.ts`. Tables are
   snake_case plurals and columns snake_case, each named explicitly; `id` is an integer identity

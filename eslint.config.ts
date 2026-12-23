@@ -1022,6 +1022,19 @@ const composed = defineConfig(
     },
   },
 
+  // --- drizzle-orm ----------------------------------------------------------------
+  {
+    // The production build holds more than one copy of drizzle-orm, and `instanceof` knows
+    // the classes of one copy only. The tests are left out: Vitest loads a single copy, and
+    // the proof of src/lib/db/other-copy-rollbacks.test.ts needs an `instanceof`.
+    name: 'egoscope/drizzle-classes',
+    files: [...SRC_FILES, ...SCRIPT_FILES, ...E2E_FILES],
+    ignores: TEST_FILES,
+    rules: {
+      'egoscope/no-drizzle-instanceof': 'error',
+    },
+  },
+
   // --- Formats (IHM-13) -----------------------------------------------------------
   {
     // People read numbers and dates only as the formatters of the wording and time
