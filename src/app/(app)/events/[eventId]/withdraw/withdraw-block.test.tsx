@@ -1,0 +1,130 @@
+import { render, screen } from '@testing-library/react';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { createTestDatabase, events } from '@/lib/db';
+import {
+  applySeed,
+  DATABASE_TEST_TIMEOUT_MS,
+  insertHistoricalEvent,
+  setOwnerParam,
+} from '@/lib/testing';
+import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { WithdrawBlock } from './withdraw-block';
+import { WithdrawView } from './withdraw-view';
+
+import type { Database, getDb } from '@/lib/db';
+
+// The database that `getDb()` gives the block: each test serves one of its own.
+const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
+
+vi.mock(import('@/lib/db'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getDb: harness.getDb,
+}));
+
+const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
+const INSTANCE = '4b7d02e9c1';
+const UNKNOWN_EVENT = 999;
+// 23:30 in Paris on Friday 20 November 2026, already Saturday in Tokyo.
+const LATE_EVENING = toEpochMs(Date.UTC(2026, 10, 20, 22, 30));
+
+/** The events and the cases that the paused player of `own-player-to-delete` has, in a database that the block reads. */
+async function seeded(): Promise<
+  Readonly<{ db: Database; historicalId: number; calendarId: number; trackedCaseId: number }>
+> {
+  onTestFinished(installFakeClock(fixedClock(LATE_EVENING)));
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  harness.getDb.mockResolvedValue({ ok: true, db: database.db });
+  await applySeed(database.db, { scenarios: ['own-player-to-delete'], instance: INSTANCE });
+  const written = await database.db.query.events.findMany();
+  const historical = written.find(({ origin }) => origin === 'historical');
+  const calendar = written.find(({ origin }) => origin === 'calendar');
+  return {
+    db: database.db,
+    historicalId: historical?.id ?? 0,
+    calendarId: calendar?.id ?? 0,
+    trackedCaseId: calendar?.caseId ?? 0,
+  };
+}
+
+/** Shows the block of the event `eventId`, inside the view that the page gives it. */
+async function show(eventId: number): Promise<void> {
+  const block = await WithdrawBlock({ eventId });
+  render(<WithdrawView action={vi.fn()}>{block}</WithdrawView>);
+}
+
+/** The text of each limit. */
+const limits = () => screen.getAllByRole('listitem').map((item) => item.textContent.trim());
+
+describe('WithdrawBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[DSN-28] [IHM-68] [CL-DSN-07] [CL-DSN-19] [CL-DSN-22] shows the event, the horizon of 56 days with its last day in Paris, and the draft of its player', async () => {
+    const { historicalId } = await seeded();
+
+    await show(historicalId);
+
+    expect(
+      screen.getByText(`Every outlet covered the player on the same day, instance ${INSTANCE}.`),
+    ).toBeVisible();
+    expect(screen.getByText('Erased with the event: it holds no other.')).toBeVisible();
+    expect(limits()).toStrictEqual([
+      'Backups keep this event until they rotate out, at most 56 days. A restore made before then withdraws it again, except a restore into a new database without the old one.',
+      'Exports you already downloaded keep it; deleting them is up to you.',
+      'A device left offline shows it until its next refresh.',
+      `The import draft in progress for Corwin Tallis ${INSTANCE} will be discarded. A device keeps its copy of that draft until it next connects, and at most until the draft expires.`,
+      'Until Fri 15 Jan 2027, detection will not recreate it and a later import will flag it; after that, collection or a later backtest can bring it back, to decline or withdraw again.',
+    ]);
+  });
+
+  it('[DSN-28] [CL-DSN-09] links the calendar-derived event to its own case, and counts the horizon from the day of the owner’s zone', async () => {
+    const { db, calendarId, trackedCaseId } = await seeded();
+    await setOwnerParam(db, 'display.timeZone', 'Asia/Tokyo');
+
+    await show(calendarId);
+
+    expect(screen.getByRole('link', { name: 'Open the case' })).toHaveAttribute(
+      'href',
+      `/cases/${String(trackedCaseId)}`,
+    );
+    expect(limits()).toContainEqual(expect.stringContaining('Until Sat 16 Jan 2027, detection'));
+  });
+
+  it('[DSN-28] says nothing of a case for an event in none', async () => {
+    const { db, historicalId } = await seeded();
+    const [event] = await db.select().from(events).where(eq(events.id, historicalId));
+    const alone = await insertHistoricalEvent(db, {
+      playerId: event?.playerId ?? '',
+      originImportId: event?.originImportId ?? 0,
+      overrides: {
+        eventTypeId: event?.eventTypeId ?? '',
+        sheetEventTypeId: event?.sheetEventTypeId ?? '',
+        referenceDateOn: '2025-01-14',
+        description: 'The player changes agents.',
+      },
+    });
+
+    await show(alone.id);
+
+    expect(screen.getByText('The player changes agents.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Case' })).not.toBeInTheDocument();
+  });
+
+  it('[CL-DSN-05] shows the one generic page for an event that is gone', async () => {
+    await seeded();
+
+    await expect(WithdrawBlock({ eventId: UNKNOWN_EVENT })).rejects.toMatchObject({
+      digest: NOT_FOUND,
+    });
+  });
+
+  it('[IHM-55] says that the event could not be read without a database, and offers no confirmation', async () => {
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+
+    await show(1);
+
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+});

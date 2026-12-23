@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { eventIdOf, SOURCE_LINK_FIELD, sourceField } from './historical-edit-fields';
+import { SOURCE_LINK_FIELD, sourceField } from './historical-edit-fields';
 
 describe('sourceField', () => {
   it('[IMP-32] names each part of a source row under the key of its row', () => {
@@ -28,20 +28,4 @@ describe('SOURCE_LINK_FIELD', () => {
   ])('[IMP-32] names no source row for the field %s', (name) => {
     expect(SOURCE_LINK_FIELD.exec(name)).toBeNull();
   });
-});
-
-describe('eventIdOf', () => {
-  it.each([
-    ['1', 1],
-    ['2147483647', 2_147_483_647],
-  ])('[CL-IHM-19] reads the event of the segment %s', (segment, id) => {
-    expect(eventIdOf(segment)).toBe(id);
-  });
-
-  it.each(['0', '-1', '01', '1.5', 'abc', '', '2147483648', '99999999999'])(
-    '[CL-IHM-19] names no event for the segment %s',
-    (segment) => {
-      expect(eventIdOf(segment)).toBeNull();
-    },
-  );
 });

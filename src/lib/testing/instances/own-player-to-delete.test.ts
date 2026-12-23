@@ -20,9 +20,11 @@ import {
   teamSourceRefs,
 } from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
+import { withdrawnEventCount } from '@/lib/events';
 import { withdraw } from '@/lib/players';
 import { err } from '@/lib/result';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { withdrawEvent } from '@/lib/withdrawal';
 
 import { insertLeagueSeason } from '../factories/games';
 import { insertPlayer } from '../factories/players';
@@ -348,6 +350,18 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(db.select().from(followedPlayers)).resolves.toStrictEqual([]);
     await expect(db.select().from(drafts)).resolves.toStrictEqual([]);
+  });
+
+  it('[CL-DSN-22] still writes the import draft of an instance on a server that has withdrawn an event', async () => {
+    const mine = await ownPlayerToDelete.write(db, A);
+    await expect(withdrawEvent(db, mine.historicalEvent.id)).resolves.toMatchObject({ ok: true });
+    await expect(withdrawnEventCount(db)).resolves.toBe(1);
+
+    const theirs = await ownPlayerToDelete.write(db, B);
+
+    await expect(
+      db.select({ requestId: drafts.backtestRequestId }).from(drafts),
+    ).resolves.toStrictEqual([{ requestId: theirs.requestToDo.id }]);
   });
 
   it('[JOU-15] gives a player whom the withdrawal accepts, and who is no active one', async () => {
