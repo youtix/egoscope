@@ -153,7 +153,7 @@ async function measuredCase(db: Database, plan: Plan) {
       ...plan.event,
     },
   });
-  const tracked = await insertTrackedCase(db, { caseId: row.id, overrides: plan.freeze });
+  const tracked = await insertTrackedCase(db, { caseId: row.id, overrides: plan.freeze ?? {} });
   return { caseId: row.id, trackedCaseId: tracked.id, eventId: event.id };
 }
 
@@ -544,18 +544,18 @@ describe('the cases spreadsheet of Lot 2', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await insertValidCase(db, { playerId: P01, measuredGameId: required(measured).gameId });
 
     const rows = await exportedCases(db);
-    const cells = rows.map((row) => [row.case_id, ...TRACKED_COLUMNS.map((name) => row[name])]);
+    const cells = rows.map((row) => [row['case_id'], ...TRACKED_COLUMNS.map((name) => row[name])]);
     const expected = await Promise.all(
       rows.map(async (row) => [
-        row.case_id,
-        ...cellsOf(await trackedCase(db, Number(row.case_id))),
+        row['case_id'],
+        ...cellsOf(await trackedCase(db, Number(row['case_id']))),
       ]),
     );
 
     expect(applied.ok).toBe(true);
     expect(cells).toStrictEqual(expected);
     expect(rows.map(({ origin }) => origin)).toContain('historical');
-    expect(rows.map((row) => [row.recorded_in_time, row.forecast_late])).toStrictEqual(
+    expect(rows.map((row) => [row['recorded_in_time'], row['forecast_late']])).toStrictEqual(
       expect.arrayContaining([
         ['true', 'false'],
         ['true', 'true'],

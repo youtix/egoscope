@@ -503,7 +503,7 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const first = await validationTable(db);
     const second = await validationTable(db);
     await db.transaction(async (tx) => requestFullRecalculation(tx, 'recalculation'));
-    const budget = { endsAt: NOW + DAY };
+    const budget = { endsAt: toEpochMs(NOW + DAY) };
     const recalculated = await processRecalculationJobs({ db, budget }, []);
     const afterRecalculation = await validationTable(db);
 
