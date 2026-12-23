@@ -215,18 +215,19 @@ tracking reads to build forecast versions and freeze the last one before tip-off
 CL-SEN-19, CL-SUI-03). The glossary's `ProfileSnapshot` is the alert sheet's frozen copy, hence
 another name.
 
-| column                   | type             | null | default  | constraint or reference                                                                                                                                                                         | class | spec IDs          |
-| ------------------------ | ---------------- | ---- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------- |
-| `id`                     | integer          | no   | identity | primary key                                                                                                                                                                                     | EV    | —                 |
-| `sensitivity_profile_id` | integer          | yes  | —        | `REFERENCES sensitivity_profiles(id) ON DELETE CASCADE`, named `profile_value_versions_sensitivity_profile_id_fk`; a profile of view `historical_only`                                          | EV    | SUI-08, CL-SEN-19 |
-| `general_trend_id`       | integer          | yes  | —        | `REFERENCES general_trends(id) ON DELETE CASCADE`; a trend of view `historical_only`                                                                                                            | EV    | SUI-09, CL-SEN-19 |
-| `effective_at`           | timestamptz      | no   | —        | the instant the job wrote these values, the row's `computed_at` (CL-SEN-16), except the single version that replaces all the others, effective as the Deletion paragraph below says (CL-SEN-18) | EV    | SUI-08, CL-SUI-03 |
-| `valid_count`            | integer          | no   | —        | —                                                                                                                                                                                               | EV    | SUI-08            |
-| `mean_gap`               | double precision | yes  | —        | null when no valid case                                                                                                                                                                         | EV    | SUI-08            |
-| `verdict_level`          | text             | no   | —        | values of `verdict_level`                                                                                                                                                                       | EV    | SUI-08            |
-| `verdict_direction`      | text             | yes  | —        | values of `verdict_direction`                                                                                                                                                                   | EV    | SUI-08            |
-| `profile_confidence`     | text             | no   | —        | values of `profile_confidence`                                                                                                                                                                  | EV    | SUI-08            |
-| `valid_case_threshold`   | smallint         | yes  | —        | the case threshold, the parameter `sensitivity.minValidCases` in force at this calculation; null for a row of a general trend                                                                   | EV    | SUI-08            |
+| column                   | type             | null | default  | constraint or reference                                                                                                                                                                                                              | class | spec IDs          |
+| ------------------------ | ---------------- | ---- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ----------------- |
+| `id`                     | integer          | no   | identity | primary key                                                                                                                                                                                                                          | EV    | —                 |
+| `sensitivity_profile_id` | integer          | yes  | —        | `REFERENCES sensitivity_profiles(id) ON DELETE CASCADE`, named `profile_value_versions_sensitivity_profile_id_fk`; a profile of view `historical_only`                                                                               | EV    | SUI-08, CL-SEN-19 |
+| `general_trend_id`       | integer          | yes  | —        | `REFERENCES general_trends(id) ON DELETE CASCADE`; a trend of view `historical_only`                                                                                                                                                 | EV    | SUI-09, CL-SEN-19 |
+| `effective_at`           | timestamptz      | no   | —        | the instant the job wrote these values, the row's `computed_at` (CL-SEN-16), except the single version that replaces all the others, effective as the Deletion paragraph below says (CL-SEN-18)                                      | EV    | SUI-08, CL-SUI-03 |
+| `recorded_at`            | timestamptz      | yes  | —        | the instant of the job that wrote the version (`recordVersion` of `src/lib/sensitivity/profile-store.ts`); null for a row written before migration `0017_value_version_recorded_at`, which reads as written at its effective instant | EV    | CL-SEN-18         |
+| `valid_count`            | integer          | no   | —        | —                                                                                                                                                                                                                                    | EV    | SUI-08            |
+| `mean_gap`               | double precision | yes  | —        | null when no valid case                                                                                                                                                                                                              | EV    | SUI-08            |
+| `verdict_level`          | text             | no   | —        | values of `verdict_level`                                                                                                                                                                                                            | EV    | SUI-08            |
+| `verdict_direction`      | text             | yes  | —        | values of `verdict_direction`                                                                                                                                                                                                        | EV    | SUI-08            |
+| `profile_confidence`     | text             | no   | —        | values of `profile_confidence`                                                                                                                                                                                                       | EV    | SUI-08            |
+| `valid_case_threshold`   | smallint         | yes  | —        | the case threshold, the parameter `sensitivity.minValidCases` in force at this calculation; null for a row of a general trend                                                                                                        | EV    | SUI-08            |
 
 Row checks: exactly one of `sensitivity_profile_id` and `general_trend_id` is not null;
 `(verdict_level = 'inconclusive') = (verdict_direction IS NULL)`;
@@ -252,27 +253,54 @@ these rows too (CL-SEN-18). The versions also leave no trace of a withdrawal on 
 that survives it (SEN-33, DSN-29, CL-SEN-18): the full job that follows a withdrawal, a player-data
 deletion (JOU-24, which withdraws each of his events; sensitive-data.md section 2.2) or a restore's
 re-application of the withdrawal ledger (CL-TRV-06; operations.md section 2.5) replaces all the
-versions of every historical-only profile and trend whose values it changes by one version
-holding the new values, effective at the creation of the earliest tracked case of that pair (for a
-trend, of that type) whose measured game has not started — before the scheduled start of its
-measured game, or of its expected game while no measured game is established, or at any time while no game is known —, or at the job's
-instant when there is none; a waiting case whose expected game has started keeps its forecast
-versions, since SUI-09 freezes the last one before that start, and gets a version dated at the
-job's instant when the job changes its forecast (CL-SUI-03; tracking-and-validation.md section
+versions of every historical-only profile and trend whose values it changes by one version holding
+the new values, effective at the creation of the earliest tracked case of that pair (for a trend, of
+that type) whose measured game has not started — before the scheduled start of its measured game, or
+of its expected game while no measured game is established, or at any time while no game is known —,
+or at the job's instant when there is none; a waiting case whose expected game has started keeps its
+forecast versions, since SUI-09 freezes the last one before that start, and gets a version dated at
+the job's instant when the job changes its forecast (CL-SUI-03; tracking-and-validation.md section
 1.8), unless it has no version, such as a case that the operation's rebuild turned tracked at or
 after that start: that case gets none (CL-SUI-17) — unless SUI-18 moves its expected game: it then
-gets versions like any waiting case (SUI-09) —, and CL-SUI-18 freezes « sans pronostic »; so no count or mean gap from before the withdrawal stays in the history of the historical-only view to be compared with the new one. Outside a
-withdrawal, versions are kept only while needed: the daily purge deletes every version of a pair or
-trend older than the last one effective before the creation of its earliest tracked case still
-waiting for its measured game, and, with no such case, every version but the latest.
+gets versions like any waiting case (SUI-09) —, and CL-SUI-18 freezes « sans pronostic »; so no
+count or mean gap from before the withdrawal stays in the history of the historical-only view to be
+compared with the new one.
 
-As built: only the full job of cause `recalculation` replaces the versions of a profile or a trend by one (`versionWrite` of `src/lib/sensitivity/job-units.ts`: `job.scope === 'full' && job.cause === 'recalculation'`): the job that follows a withdrawal, a player-data deletion or a restore's re-application of the withdrawal ledger, and the full recalculation that the owner asks for, which is the same job; every other job appends one only when one of the values that the versions keep changed, and the full job of cause `recalculation` replaces them only when a value of the row changed (`recordVersion` of `src/lib/sensitivity/profile-store.ts` returns early when `hasSameValues` finds the stored row unchanged). The single version is dated from the waiting tracked cases (`trackedCaseTimings` of `tracked-case-timing.ts`), and the daily purge (`purgeValueVersions(tx, at)` of `value-version-purge.ts`) keeps what they need. A waiting tracked case is a case of origin `tracked` and status `awaiting_game` whose measured game, else expected game, has not started at the instant, or which has no known game (`trackedCaseTimings` and `isWaiting` of `tracked-case-timing.ts`; CL-SEN-18, CL-SEN-33).
+Outside a withdrawal, versions are kept only while needed. The daily purge keeps, for each pair and
+each type's trend, every value version from the last one in force at the creation of the earliest
+tracked case that still needs them: a case awaiting its game whose game, measured or expected, has
+not started or is not known; a case awaiting its game whose game has started while its forecast is
+not settled (`tracked_cases.forecast_state` unset); and a case whose measured game file 08 has
+established while its forecast is not settled. With no such case, it keeps only the latest version.
+A tracked case awaiting its game that waits for the owner (`mapping_not_established`,
+`dating_to_verify`, `precedence_to_verify`) holds the pair's and the type's versions after its
+expected game's start until the owner acts. As built, `holdingTimings` of
+`src/lib/sensitivity/tracked-case-timing.ts` reads the tracked cases of status `awaiting_game` and
+those with `forecast_state` unset whose measured game is established by the rule of
+`isMeasuredGameEstablished` (measured or excluded, or held at `baseline_building`,
+`insufficient_baseline`, `box_score_incomplete` or `box_score_suspect`), and
+`purgeValueVersions(tx, at)` of `value-version-purge.ts` keeps the versions that those of them still
+need, as `doesNeedVersions` judges: `isWaiting(timing, at) || !timing.isForecastSettled`.
+
+As built: only the full job of cause `recalculation` replaces the versions of a profile or a trend
+by one (`versionWrite` of `src/lib/sensitivity/job-units.ts`:
+`job.scope === 'full' && job.cause === 'recalculation'`): the job that follows a withdrawal, a
+player-data deletion or a restore's re-application of the withdrawal ledger, and the full
+recalculation that the owner asks for, which is the same job; every other job appends one only when
+one of the values that the versions keep changed, and the full job of cause `recalculation` replaces
+them only when a value of the row changed (`recordVersion` of `src/lib/sensitivity/profile-store.ts`
+returns early when `hasSameValues` finds the stored row unchanged). The single version is dated from
+the waiting tracked cases (`trackedCaseTimings` of `tracked-case-timing.ts`). A waiting tracked case
+is a case of origin `tracked` and status `awaiting_game` whose measured game, else expected game,
+has not started at the instant, or which has no known game (`trackedCaseTimings` and `isWaiting` of
+`tracked-case-timing.ts`; CL-SEN-18, CL-SEN-33).
 
 ```ts
 type ConclusiveLevel = Exclude<VerdictLevel, 'inconclusive'>;
 type ProfileValueVersion = Readonly<{
   id: number; // orders two versions at one instant
   effectiveAt: EpochMs;
+  recordedAt: EpochMs; // the job's instant (`recordedAt` of `profileValueVersionsUntil`)
   validCount: number;
   profileConfidence: ProfileConfidence;
   validCaseThreshold: number | null; // null for a trend

@@ -98,6 +98,16 @@ Indexes, with the query each serves:
 - `events_origin_import_idx (origin_import_id)` — a replacement's scope and an import trace
   (IMP-29, IMP-31).
 
+Writes of a detected event. A detected event's row of `events` is written only by `createDetected`,
+`setDetectedStatus` and `recomputeDetected` of `@/lib/events`. Two other writers of `@/lib/events`
+serve events of every origin and stand beside these three: `applyCorrection`, the owner's
+correction, which writes the corrected columns of a detected event, its player and its reference
+date included, with one correction row for each field changed (DET-52), except the detection
+confidence and the classification origin, which follow the articles that the traced action changed
+(`isTraced` of `src/lib/events/correction-fields.ts`, CL-DET-07); and `links.ts`, which writes the
+links of an event to its type and its case, at an operation on types or a recalculation. A
+correction by the owner therefore goes through `applyCorrection`, never through `recomputeDetected`.
+
 Deletion: an event row is deleted only by the erasure step of
 [sensitive-data.md](sensitive-data.md) section 2.1, called by a withdrawal (DSN-27), a manual
 deletion (IMP-33), a replacement (IMP-29), a requalification or split erasure (TAX-25, TAX-29), a
