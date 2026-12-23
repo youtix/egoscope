@@ -40,9 +40,10 @@ const FIRST_COVERED = '2024-25';
 const OLDEST_SEASON = '1993-94';
 const P03 = leaguePlayerId('p03');
 const P07 = leaguePlayerId('p07');
-// The read of the established mappings, as the database receives it (CL-JOU-11).
+// The two locking reads of the derivations, as the database receives them (CL-JOU-11).
+const PLAYERS_LOCK = 'select "id" from "followed_players" for key share skip locked';
 const MAPPINGS_READ =
-  'select "player_id", "source_player_ref" from "stats_source_mappings" where ("stats_source_mappings"."stats_source" = $1 and "stats_source_mappings"."status" = $2) order by "stats_source_mappings"."player_id" asc for share';
+  'select "player_id", "source_player_ref" from "stats_source_mappings" where ("stats_source_mappings"."stats_source" = $1 and "stats_source_mappings"."status" = $2 and "stats_source_mappings"."player_id" in ($3, $4)) order by "stats_source_mappings"."player_id" asc for share skip locked';
 
 type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
 
@@ -55,6 +56,15 @@ function recordStatements(session: Transaction, statements: Statement[]): void {
       },
     },
   });
+}
+
+/** A role of the name `role`, with every right on the public schema, for a row-level security policy to bind. */
+async function createWatcherRole(db: Database, role: string): Promise<void> {
+  const name = sql.identifier(role);
+  await db.execute(sql`create role ${name}`);
+  await db.execute(sql`grant usage on schema public to ${name}`);
+  await db.execute(sql`grant all on all tables in schema public to ${name}`);
+  await db.execute(sql`grant all on all sequences in schema public to ${name}`);
 }
 
 type PlayerLine = Readonly<{
@@ -409,7 +419,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     });
   });
 
-  it('[STA-46] [CL-JOU-11] reads the established mappings for share, in ascending player id, before any line', async () => {
+  it('[STA-46] [CL-JOU-11] locks the players’ rows for key share, then reads their established mappings for share, in ascending player id, before any line, waiting for neither', async () => {
     await followIn('2025-26');
     await insertPlayer(db, { source: 'p07' });
     const statements: Statement[] = [];
@@ -421,10 +431,10 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     expect(players.map(({ playerId }) => playerId)).toStrictEqual(
       [P03, P07].toSorted((left, right) => left.localeCompare(right, 'en')),
     );
-    expect(statements[0]).toStrictEqual({
-      query: MAPPINGS_READ,
-      params: [STATS_SOURCE, 'established'],
-    });
+    expect(statements.slice(0, 2)).toStrictEqual([
+      { query: PLAYERS_LOCK, params: [] },
+      { query: MAPPINGS_READ, params: [STATS_SOURCE, 'established', P03, P07] },
+    ]);
   });
 
   it('[STA-46] [CL-JOU-11] derives the indicators under the share lock of the mappings: a policy shows a mapping only to a transaction that holds a row lock on the table', async () => {
@@ -432,10 +442,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     // share lock on the table, which every select … for share takes: a read made without
     // the lock would find no mapping.
     await followIn('2025-26');
-    await db.execute(sql`create role mapping_lock_watcher`);
-    await db.execute(sql`grant usage on schema public to mapping_lock_watcher`);
-    await db.execute(sql`grant all on all tables in schema public to mapping_lock_watcher`);
-    await db.execute(sql`grant all on all sequences in schema public to mapping_lock_watcher`);
+    await createWatcherRole(db, 'mapping_lock_watcher');
     await db.execute(sql`alter table stats_source_mappings enable row level security`);
     await db.execute(
       sql`create policy mappings_under_row_lock on stats_source_mappings using (exists (select 1 from pg_locks where locktype = 'relation' and relation = 'stats_source_mappings'::regclass and mode = 'RowShareLock' and pid = pg_backend_pid() and granted))`,
@@ -449,6 +456,48 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     expect(refreshed).toStrictEqual({ refreshed: [P03], seasonNotRead: [] });
     expect(await stored()).toMatchObject({ gamesPlayedThisSeason: 9 });
   });
+
+  it.each([
+    { held: 'row', table: 'followed_players', key: 'id' },
+    { held: 'mapping', table: 'stats_source_mappings', key: 'player_id' },
+  ])(
+    '[STA-46] [CL-JOU-11] leaves a player whose $held another transaction holds out of the derivations, which keep the row he has and refresh the others',
+    async ({ table, key }) => {
+      // A locking read passes the policies for update as well as those for select: this pair
+      // keeps p07's row out of the locking read, as `skip locked` does with a row held
+      // elsewhere, and leaves it to every other read.
+      await followIn('2025-26');
+      await insertPlayer(db, { source: 'p07' });
+      await refresh(START, OLDEST_SEASON);
+      await createWatcherRole(db, 'held_row_watcher');
+      await db.execute(sql`alter table ${sql.identifier(table)} enable row level security`);
+      await db.execute(
+        sql`create policy every_row_read on ${sql.identifier(table)} for select using (true)`,
+      );
+      // A policy takes no parameter: the invented identifier is written into its text.
+      const held = sql.raw(`'${P07}'`);
+      await db.execute(
+        sql`create policy rows_not_held on ${sql.identifier(table)} for update using (${sql.identifier(key)} <> ${held})`,
+      );
+
+      const refreshed = await db.transaction(async (tx) => {
+        await tx.execute(sql`set local role held_row_watcher`);
+        return refreshIndicators(tx, {
+          now: toEpochMs(START + HOUR_MS),
+          firstCoveredSeason: OLDEST_SEASON,
+        });
+      });
+
+      expect(refreshed).toStrictEqual({ refreshed: [P03], seasonNotRead: [] });
+      const rows = await db
+        .select({ id: playerIndicators.playerId, at: playerIndicators.computedAt })
+        .from(playerIndicators);
+      expect(Object.fromEntries(rows.map(({ id, at }) => [id, at.getTime()]))).toStrictEqual({
+        [P03]: START + HOUR_MS,
+        [P07]: START,
+      });
+    },
+  );
 
   it('[STA-47] [CL-JOU-11] writes no row for a player whose mapping a change reopened, so that no reader takes the former identity’s first NBA game', async () => {
     await insertLeagueSeason(db, FIRST_COVERED);
