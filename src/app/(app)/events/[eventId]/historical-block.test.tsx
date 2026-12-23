@@ -52,7 +52,10 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
     throw new harness.Redirected(to);
   },
 }));
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requireSession: vi.fn(),
+}));
 vi.mock(import('@/lib/events'), async (importOriginal) => {
   const original = await importOriginal();
   return { ...original, getEvent: vi.fn(original.getEvent) };
