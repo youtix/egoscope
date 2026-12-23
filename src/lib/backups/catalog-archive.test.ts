@@ -10,10 +10,11 @@ import { createTestDatabase, createTestDatabaseAt, isOutsideArchive } from '@/li
 import { applyScenarios, DATABASE_TEST_TIMEOUT_MS, scenarios } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { archiveEntries, schemaTables } from './archive';
+import { archiveEntries, archiveTableOf, schemaTables } from './archive';
 import { ARCHIVED_TYPES, catalogEntries, readCatalog } from './catalog-archive';
 import { FORMER_TABLES } from './former-tables';
 
+import type { ArchiveTable } from './archive';
 import type { FormerTables } from './former-tables';
 import type { ZipEntry } from './zip';
 import type { Database } from '@/lib/db';
@@ -273,6 +274,36 @@ function seededFacts(entries: readonly ReadEntry[]) {
   };
 }
 
+// The columns of events that two foreign keys hold, its case's key among them, and the
+// column that each references: that of its own one-column key, never the case's.
+const SHARED_KEY_COLUMNS = [
+  { name: 'player_id', references: 'followed_players.id' },
+  { name: 'event_type_id', references: 'event_types.id' },
+  { name: 'case_id', references: 'cases.id' },
+];
+
+// Three tables and how each is keyed: a uuid key without identity, a composite key in its
+// declared order, and an identity key.
+const KEYED_TABLES = [
+  { name: 'followed_players', key: ['id'], identity: undefined },
+  { name: 'team_seasons', key: ['team_id', 'season'], identity: undefined },
+  { name: 'teams', key: ['id'], identity: 'id' },
+];
+
+/** How `table` is keyed: its name, the columns of its primary key and its identity column. */
+function keyingOf({ name, key, identity }: ArchiveTable) {
+  return { name, key, identity };
+}
+
+/** What the manifest of `entries` says each column of SHARED_KEY_COLUMNS references. */
+function sharedKeyReferences(entries: readonly ReadEntry[]) {
+  const columns = tableOf(entries, 'events')?.columns ?? [];
+  return SHARED_KEY_COLUMNS.map(({ name }) => ({
+    name,
+    references: columns.find((column) => column.name === name)?.references,
+  }));
+}
+
 describe('the archive read from the catalog', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it("[TRV-55] [TRV-51] [CL-TRV-19] writes, from the catalog of the build's structure, the archive that the schema writes, byte for byte", async () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
@@ -305,6 +336,46 @@ describe('the archive read from the catalog', { timeout: DATABASE_TEST_TIMEOUT_M
       cutCycle: true,
       events: true,
     });
+  });
+
+  it("[TRV-55] [TRV-53] names, for a column of two foreign keys, the reference of the first key that holds it, in the catalog's archive and the schema's", async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const { db } = database;
+
+    const fromCatalog = await catalogArchive(db);
+    const fromSchema = await db.transaction(
+      async (tx) => readAll(archiveEntries(tx, AT, 'before_update')),
+      SNAPSHOT,
+    );
+
+    expect({
+      catalog: sharedKeyReferences(fromCatalog),
+      schema: sharedKeyReferences(fromSchema),
+    }).toStrictEqual({ catalog: SHARED_KEY_COLUMNS, schema: SHARED_KEY_COLUMNS });
+  });
+
+  it('[TRV-51] [TRV-53] keys every table by its primary key, in its declared order, with its identity column, alike from the catalog and from the schema', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+
+    const catalog = await database.db.transaction(
+      async (tx) => readCatalog(tx, FORMER_TABLES),
+      SNAPSHOT,
+    );
+    const fromCatalog = (catalog.ok ? catalog.value.tables : [])
+      .map((table) => keyingOf(table))
+      .toSorted(byName);
+    const fromSchema = schemaTables()
+      .filter((table) => !isOutsideArchive(table))
+      .map((table) => keyingOf(archiveTableOf(table, [])))
+      .toSorted(byName);
+
+    const named = new Set(KEYED_TABLES.map((table) => table.name));
+    expect({
+      catalog: fromCatalog,
+      named: fromSchema.filter((table) => named.has(table.name)),
+    }).toStrictEqual({ catalog: fromSchema, named: KEYED_TABLES });
   });
 
   it('[TRV-55] [CL-TRV-19] archives a database of an earlier version as its structure stands: the tables, columns, types and nullability of its snapshot, and the rows written', async () => {

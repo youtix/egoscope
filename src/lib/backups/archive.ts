@@ -129,7 +129,8 @@ function referencesOf(keys: readonly ArchiveKey[]): ReadonlyMap<string, string> 
  * The table `table` as the archive reads and loads it, from its foreign keys `keys`: a
  * self-reference and the key of a cycle's cut are loaded in the second pass, every other
  * key's table before it, and a column's reference is that of the first key that holds it;
- * its primary key and identity column are those of its definition (operations.md §5.1).
+ * its primary key and identity column are those of its definition (TRV-51, TRV-53, TRV-55,
+ * operations.md §5.1).
  */
 export function archiveTableOf(table: PgTable, keys: readonly ArchiveKey[]): ArchiveTable {
   const config = getTableConfig(table);
@@ -160,7 +161,10 @@ export function archiveTableOf(table: PgTable, keys: readonly ArchiveKey[]): Arc
   };
 }
 
-/** `tables`, each after every table it references among them, in name order within a rank. */
+/**
+ * `tables`, each after every table it references among them, in name order within a rank,
+ * so that a restore loads them in that order (TRV-51, TRV-53, TRV-55, operations.md §5.1).
+ */
 export function loadOrder(tables: readonly ArchiveTable[]): readonly ArchiveTable[] {
   const names = new Set(tables.map((table) => table.name));
   const order: ArchiveTable[] = [];
@@ -185,7 +189,10 @@ export function loadOrder(tables: readonly ArchiveTable[]): readonly ArchiveTabl
   return order;
 }
 
-/** Every table of the build's schema, which `@/lib/db` exports, those kept out of the archive included. */
+/**
+ * Every table of the build's schema, which `@/lib/db` exports, those kept out of the archive
+ * included (TRV-51, TRV-55, CL-TRV-05, CL-DSN-08).
+ */
 export function schemaTables(): readonly PgTable[] {
   const exported: readonly unknown[] = Object.values(database);
   return exported.filter((value): value is PgTable => is(value, PgTable));
@@ -338,8 +345,8 @@ function tableEntry(tx: Transaction, table: ArchiveTable, entries: TableEntry[])
 /**
  * The entries of the archive of `source`, read in `tx`, which the caller opens as one
  * repeatable-read snapshot: the readme, each table's file in loading order, then the
- * manifest (operations.md §5.1). The archive of the schema and that of the catalog, taken
- * before a migration, are both written here.
+ * manifest (TRV-51, TRV-52, TRV-53, operations.md §5.1). The archive of the schema and that
+ * of the catalog, taken before a migration (TRV-55, CL-TRV-19), are both written here.
  * @yields {ZipEntry} The readme, each table's file, then the manifest.
  */
 export async function* entriesOf(

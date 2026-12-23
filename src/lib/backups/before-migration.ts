@@ -79,6 +79,7 @@ async function catalogOf(
   db: Database,
 ): Promise<Result<Result<CatalogArchive, CatalogRefusal>, string>> {
   return guarded(async () =>
+    // Read only as a safety: readCatalog only selects, so no test can tell the option apart.
     db.transaction(async (tx) => readCatalog(tx, FORMER_TABLES), { accessMode: 'read only' }),
   );
 }
@@ -98,19 +99,36 @@ async function openIncident(db: Database, cause: BackupFailureCause): Promise<In
 }
 
 /**
- * Writes the stored backup of `attempt` into the register, journals it, then rotates, once
- * the structure is up to date: a refused write is reported in the outcome, never thrown.
+ * The access of the step's storage calls to `storage`, which record nothing in the
+ * application's tables, bounded from `startedAt` by the step's time limit.
+ */
+function accessOf(storage: BackupStorage, startedAt: EpochMs): StorageCallAccess {
+  return {
+    storage,
+    context: {
+      deadline: toEpochMs(startedAt + STEP_TIMEOUT_MS),
+      signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+    },
+    recording: 'nothing',
+  };
+}
+
+/**
+ * Writes the stored backup of `attempt` into the register, journals it, then rotates in
+ * `storage`, once the structure is up to date: a refused write is reported in the outcome,
+ * never thrown. The rotation's calls are bounded from its own start, however long the
+ * migration lasted.
  */
 async function register(
   db: Database,
-  access: StorageCallAccess,
+  storage: BackupStorage,
   { attempt, stored }: Readonly<{ attempt: Attempt; stored: StoredFile }>,
 ): Promise<Registration> {
   const recorded = await guarded(async () => recordStored(db, attempt, stored));
   if (!recorded.ok) {
     return { written: false, step: 'record', reason: recorded.error };
   }
-  const { storage, context } = access;
+  const { context } = accessOf(storage, now());
   const rotation = await guarded(async () => pruneBackups(db, { storage, context }));
   return rotation.ok
     ? { written: true, inDoubt: rotation.value.inDoubt }
@@ -126,21 +144,6 @@ async function migrated(
   return result.ok
     ? ok(null)
     : err({ kind: 'migration_failed', error: result.error, backup: name });
-}
-
-/**
- * The access of the step's storage calls to `storage`, which record nothing in the
- * application's tables, bounded from `startedAt` by the step's time limit.
- */
-function accessOf(storage: BackupStorage, startedAt: EpochMs): StorageCallAccess {
-  return {
-    storage,
-    context: {
-      deadline: toEpochMs(startedAt + STEP_TIMEOUT_MS),
-      signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
-    },
-    recording: 'nothing',
-  };
 }
 
 /**
@@ -169,7 +172,10 @@ async function backUpThenMigrate(
   if (!migration.ok) {
     return migration;
   }
-  const registration = await register(db, access, { attempt, stored: stored.value.value });
+  const registration = await register(db, request.storage, {
+    attempt,
+    stored: stored.value.value,
+  });
   return ok({ backup: 'stored', name, registration });
 }
 

@@ -27,6 +27,7 @@ import type { ZipEntry } from './zip';
 import type { BackupStorage, FakeBackupStorage } from '@/lib/backup-storage';
 import type { Database, MigrationResult, TestDatabase, Transaction } from '@/lib/db';
 import type { Secret } from '@/lib/env';
+import type { FixedClock } from '@/lib/time';
 
 // Friday 20 November 2026, 08:15:00.250 UTC: the instant of the backup before the update.
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15, 0, 250));
@@ -39,6 +40,8 @@ const HOUR_MS = 3_600_000;
 const STEP_TIMEOUT_MS = 600_000;
 const CONTEXT = { deadline: toEpochMs(AT + HOUR_MS), signal: new AbortController().signal };
 const UNAVAILABLE = { kind: 'unavailable' } as const;
+// A migration that lasts eleven minutes, longer than the step's time limit.
+const MIGRATION_MS = 660_000;
 // An earlier version: the migrations up to 0015_row_checks_and_order_indexes, before
 // 0016_expected_game_start_time_tbd added a column to alert_sheet_expected_games.
 const EARLIER = 16;
@@ -84,6 +87,22 @@ function migrationDouble(work: () => Promise<MigrationResult>) {
 /** A migration that the test watches, which ends with `result`. */
 function migrationEnding(result: MigrationResult = SUCCEEDED) {
   return vi.fn<() => Promise<MigrationResult>>().mockResolvedValue(result);
+}
+
+/** A migration's work in `storage` and on `clock`: the next deletion keeps its file, then MIGRATION_MS go by. */
+async function keepAndWait(storage: FakeBackupStorage, clock: FixedClock): Promise<void> {
+  storage.keepNextDeletion();
+  clock.advance(MIGRATION_MS);
+  await Promise.resolve();
+}
+
+/** A backup stored with `registration`, the deadlines of the rotation's deletions and the open causes. */
+function storedWith(registration: unknown, deadlines: number[] = [], open: string[] = []) {
+  return {
+    outcome: { ok: true, value: { backup: 'stored', name: NAME, registration } },
+    deadlines,
+    open,
+  };
 }
 
 /** The files that `storage` holds, by name and completeness, once its access is restored. */
@@ -313,6 +332,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     expect({
       outcome,
       atMigration,
+      migrations: migrate.mock.calls.length,
       deadlines: uploads.mock.calls.map((call) => call[2].deadline),
     }).toStrictEqual({
       outcome: {
@@ -323,6 +343,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
         { name: OLDER_NAME, complete: true },
         { name: NAME, complete: true },
       ],
+      migrations: 1,
       deadlines: [AT + STEP_TIMEOUT_MS],
     });
     const decrypted = modules.encryption.decrypt(await contentOf(fake, NAME), keyOf(KEY_TEXT));
@@ -533,46 +554,41 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await expect(heldFiles(fake)).resolves.toStrictEqual([]);
   });
 
-  it('[TRV-55] reports a register row or a rotation that the new structure refuses, and still succeeds', async () => {
-    onTestFinished(installFakeClock(fixedClock(AT)));
-    const outcomes: BeforeMigrationOutcome[] = [];
+  it('[TRV-55] [CL-TRV-04] reports a register row or a rotation that the new structure refuses, or a rotation that leaves the register in doubt, and still succeeds; the rotation is bounded from its own start', async () => {
+    const clock = fixedClock(AT);
+    onTestFinished(installFakeClock(clock));
+    const results: unknown[] = [];
     for (const change of [
       sql`alter table backups drop column size_bytes`,
       sql`drop table quota_usage cascade`,
+      null,
     ]) {
       const database = await pendingDatabase();
+      await setOwnerParam(database.db, 'backups.kept', 1);
       const fake = createFakeBackupStorage({ maxFileBytes: MAX_FILE_BYTES });
-      outcomes.push(
-        await run(
-          database.db,
-          fake,
-          migrationDouble(async () => {
-            await database.db.execute(change);
-            return SUCCEEDED;
-          }),
-        ),
-      );
+      await fake.ensureContainer(CONTEXT);
+      await fake.upload(OLDER_NAME, new TextEncoder().encode('an older backup'), CONTEXT);
+      const deletions = vi.spyOn(fake, 'delete');
+      const migrate = migrationDouble(async () => {
+        // The third keeps the older file through its deletion and outlasts the step's time limit.
+        await (change === null ? keepAndWait(fake, clock) : database.db.execute(change));
+        return SUCCEEDED;
+      });
+      const outcome = await run(database.db, fake, migrate);
+      const deadlines = deletions.mock.calls.map((call) => call[1].deadline);
+      results.push({ outcome, deadlines, open: await openCauses(database.db) });
       // One database open at a time.
       await database.close();
     }
 
-    expect(outcomes).toStrictEqual([
-      {
-        ok: true,
-        value: {
-          backup: 'stored',
-          name: NAME,
-          registration: { written: false, step: 'record', reason: '42703' },
-        },
-      },
-      {
-        ok: true,
-        value: {
-          backup: 'stored',
-          name: NAME,
-          registration: { written: false, step: 'rotation', reason: '42P01' },
-        },
-      },
+    expect(results).toStrictEqual([
+      storedWith({ written: false, step: 'record', reason: '42703' }),
+      storedWith({ written: false, step: 'rotation', reason: '42P01' }),
+      storedWith(
+        { written: true, inDoubt: true },
+        [AT + MIGRATION_MS + STEP_TIMEOUT_MS],
+        ['verification_failed'],
+      ),
     ]);
   });
 });
