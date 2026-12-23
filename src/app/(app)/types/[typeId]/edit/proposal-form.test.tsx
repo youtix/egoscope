@@ -33,6 +33,10 @@ function renderForm(action: EditAction, isCoOccurringOffered = false) {
     <ProposalForm
       action={action}
       defaults={{ name: 'Bench dispute', switchedOffCriterion: null }}
+      links={{
+        typeSheet: '/types/bench-dispute',
+        eventsToReview: '/types/bench-dispute/review-events',
+      }}
       bounds={coverageThresholdBounds}
       offersCoOccurring={isCoOccurringOffered}
       showsKnownInAdvance

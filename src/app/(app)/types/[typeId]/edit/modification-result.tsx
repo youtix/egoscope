@@ -1,10 +1,9 @@
 'use client';
 
-import { paths } from '@/lib/navigation';
 import { LinkButton, Notice } from '@/lib/ui';
 import { formatCount, sentence } from '@/lib/wording';
 
-import type { ResearchEffects, SaveResult } from './schema';
+import type { ResearchEffects, ResultLinks, SaveResult } from './schema';
 import type { ReactNode } from 'react';
 
 /** What an accepted save says first: that it was saved, and under which version (TAX-20, TAX-22). */
@@ -30,9 +29,9 @@ function savedSentence(result: SaveResult): string {
  * narrowing marked to requalify, with the screen that reviews them (TAX-25).
  */
 function ResearchLines({
-  typeId,
   effects,
-}: Readonly<{ typeId: string; effects: ResearchEffects }>): ReactNode {
+  reviewHref,
+}: Readonly<{ effects: ResearchEffects; reviewHref: string }>): ReactNode {
   const { broadening, narrowing } = effects;
   return (
     <>
@@ -51,10 +50,7 @@ function ResearchLines({
             })}
           </p>
           <div>
-            <LinkButton
-              href={paths.eventsToReview(typeId)}
-              label={sentence('taxonomy.reviewEvents')}
-            />
+            <LinkButton href={reviewHref} label={sentence('taxonomy.reviewEvents')} />
           </div>
         </>
       )}
@@ -63,12 +59,15 @@ function ResearchLines({
 }
 
 /** What an accepted save did besides its sheet, none for a proposal or a formal change. */
-function EffectLines({ result }: Readonly<{ result: SaveResult }>): ReactNode {
+function EffectLines({
+  result,
+  reviewHref,
+}: Readonly<{ result: SaveResult; reviewHref: string }>): ReactNode {
   if (result.kind !== 'substantive_change') {
     return null;
   }
   return result.effects.kind === 'research' ? (
-    <ResearchLines typeId={result.typeId} effects={result.effects} />
+    <ResearchLines effects={result.effects} reviewHref={reviewHref} />
   ) : (
     <p>{sentence('taxonomy.derivationRunsAgain')}</p>
   );
@@ -82,16 +81,17 @@ function EffectLines({ result }: Readonly<{ result: SaveResult }>): ReactNode {
  */
 export function ModificationResult({
   result,
-}: Readonly<{ result: SaveResult | undefined }>): ReactNode {
+  links,
+}: Readonly<{ result: SaveResult | undefined; links: ResultLinks }>): ReactNode {
   return (
     <div className="flex flex-col gap-3">
       <Notice tone="success" message={result === undefined ? undefined : savedSentence(result)} />
       {result !== undefined && (
         <>
-          <EffectLines result={result} />
+          <EffectLines result={result} reviewHref={links.eventsToReview} />
           <div>
             <LinkButton
-              href={paths.typeSheet(result.typeId)}
+              href={links.typeSheet}
               label={sentence('taxonomy.openTypeSheet')}
               variant="secondary"
             />

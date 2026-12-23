@@ -85,10 +85,15 @@ function SheetForm({
 }: Readonly<{ type: TypeDetail; isCoOccurringShown: boolean }>): ReactNode {
   const isKnownInAdvanceShown = type.calendarDerivation === null;
   const bound = { typeId: type.id, renderedVersion: type.rowVersion };
+  const links = {
+    typeSheet: paths.typeSheet(type.id),
+    eventsToReview: paths.eventsToReview(type.id),
+  };
   return type.status === 'proposed' ? (
     <ProposalForm
       action={saveProposal.bind(null, bound)}
       defaults={defaultsOf(type)}
+      links={links}
       bounds={coverageThresholdBounds}
       offersCoOccurring={isCoOccurringShown}
       showsKnownInAdvance={isKnownInAdvanceShown}
@@ -97,6 +102,7 @@ function SheetForm({
     <ModificationForm
       action={modifyType.bind(null, bound)}
       defaults={defaultsOf(type)}
+      links={links}
       bounds={coverageThresholdBounds}
       showsKnownInAdvance={isKnownInAdvanceShown}
     />

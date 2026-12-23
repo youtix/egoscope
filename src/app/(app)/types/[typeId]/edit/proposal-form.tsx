@@ -11,7 +11,7 @@ import { ChangedSheetNotice } from './changed-sheet-notice';
 import { ModificationResult } from './modification-result';
 import { NOTHING_SENT } from './schema';
 
-import type { EditState } from './schema';
+import type { EditState, ResultLinks } from './schema';
 import type { SheetDefaults } from '@/lib/screen-parts';
 import type { CoverageThresholdBounds } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
@@ -24,6 +24,8 @@ export type ProposalFormProps = Readonly<{
   action: EditAction;
   /** The sheet as the screen read it, with its switched-off criterion. */
   defaults: SheetDefaults;
+  /** The addresses that the result of a save links to (TAX-25, IHM-56). */
+  links: ResultLinks;
   /** The bounds of the coverage threshold (CL-TAX-14). */
   bounds: CoverageThresholdBounds;
   /** Whether co-occurring cases may be switched off (ADR 0016, CL-TAX-17). */
@@ -41,6 +43,7 @@ export type ProposalFormProps = Readonly<{
 export function ProposalForm({
   action,
   defaults,
+  links,
   bounds,
   offersCoOccurring,
   showsKnownInAdvance,
@@ -53,7 +56,7 @@ export function ProposalForm({
       message={state.message}
       errorSummaryTitle={sentence('taxonomy.proposalNotSaved')}
     >
-      <ModificationResult result={state.result} />
+      <ModificationResult result={state.result} links={links} />
       <ChangedSheetNotice current={state.current} />
       <SheetFields
         prefix=""
