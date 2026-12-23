@@ -240,7 +240,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         fieldErrors: { reason: [message] },
       });
       expect(refresh).not.toHaveBeenCalled();
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(requestRun).toHaveBeenCalledTimes(0);
       await expect(traces(db)).resolves.toStrictEqual(before);
     },
   );
@@ -271,7 +271,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ],
       },
     });
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(traces(db)).resolves.toStrictEqual(before);
   });
 
@@ -294,7 +294,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'This type is no longer validated (its status is now Proposed): reload the screen to see it.',
       fieldErrors: {},
     });
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
   });
 
   it('[CL-SEN-16] [CL-IHM-19] refuses a type that no longer exists and asks for no run', async () => {
@@ -307,7 +307,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       message: 'This item no longer exists',
       fieldErrors: {},
     });
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
   });
 
   it('[CL-SEN-16] [TRV-58] sends a device without a session to the login page, changes nothing and asks for no run', async () => {
@@ -325,7 +325,7 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         withdrawalForm(REASON),
       ),
     ).rejects.toStrictEqual(new Redirected(LOGIN));
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     expect(steps).toStrictEqual([]);
     await expect(traces(db)).resolves.toStrictEqual(before);
   });
