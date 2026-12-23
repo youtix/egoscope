@@ -179,7 +179,9 @@ describe('the run check at app opening', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       { task: 'purge', dueAt: nov30(3) - 24 * HOUR },
       { task: 'purge', dueAt: nov30(3) },
     ]);
-    expect(await runsStartedSince(nov30(0))).toStrictEqual([
+    // Its runs alone: the statistics update, never run, is due in the same pass.
+    const runs = await runsStartedSince(nov30(0));
+    expect(runs.filter(({ taskKey }) => taskKey === 'purge')).toStrictEqual([
       {
         taskKey: 'purge',
         trigger: 'scheduled',

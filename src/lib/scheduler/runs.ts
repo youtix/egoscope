@@ -10,7 +10,7 @@ import { toEpochMs } from '@/lib/time';
 import type { ScheduledTask, TaskRunResult, WaitingRun } from './types';
 import type { Database, Transaction } from '@/lib/db';
 import type { JournalEntryInput } from '@/lib/journal';
-import type { EpochMs } from '@/lib/time';
+import type { EpochMs, IsoDate } from '@/lib/time';
 import type { TaskKey } from '@/lib/wake-plan';
 import type { SQL } from 'drizzle-orm';
 
@@ -227,6 +227,36 @@ export async function markProgress(
     .update(taskRuns)
     .set({ cursor: run.cursor, progressAt: new Date(at) })
     .where(eq(taskRuns.id, run.id));
+}
+
+/** What a run of the statistics update judged: its competition day, and the last refresh of the source it knows. */
+export type UpdateDayFacts = Readonly<{
+  competitionDayOn: IsoDate;
+  lastRefreshSeenAt: EpochMs | null;
+}>;
+
+/**
+ * Writes on the run `runId` of the statistics update the competition day that it judges and
+ * the last refresh instant of the source, null while none was ever seen (STA-32, CL-TRV-23),
+ * which the status lines and the last update of Home read. Only while it is a running run of
+ * that task: one that ended keeps what it had, and a run of another task has neither.
+ */
+export async function recordUpdateDay(
+  db: Database | Transaction,
+  runId: number,
+  facts: UpdateDayFacts,
+): Promise<void> {
+  const { competitionDayOn, lastRefreshSeenAt: seenAt } = facts;
+  const runningUpdate = and(
+    eq(taskRuns.id, runId),
+    eq(taskRuns.taskKey, 'statistics-update'),
+    isNotNull(taskRuns.startedAt),
+    isNull(taskRuns.result),
+  );
+  await db
+    .update(taskRuns)
+    .set({ competitionDayOn, lastRefreshSeenAt: seenAt === null ? null : new Date(seenAt) })
+    .where(runningUpdate);
 }
 
 /** The journal entry of a run that ended with `result`. */

@@ -233,8 +233,13 @@ describe('the calendar derivation task', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
 
     it('[TRV-33] [CL-TAX-19] processes the pending request in the run that requestRun starts after the response', async () => {
       await requestFull();
-      const { requestRun, registry } = await load();
-      expect(await requestRun(db, registry(1), 'calendar-derivation')).toStrictEqual({
+      const { requestRun, registry, PRODUCTION_HANDLERS, notYetImplemented } = await load();
+      // Without the statistics update, due in the same pass, which asks for a derivation of its own.
+      const tasks = registry(1, {
+        ...PRODUCTION_HANDLERS,
+        'statistics-update': { run: notYetImplemented },
+      });
+      expect(await requestRun(db, tasks, 'calendar-derivation')).toStrictEqual({
         ok: true,
         deferred: false,
       });

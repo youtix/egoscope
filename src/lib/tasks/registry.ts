@@ -14,6 +14,8 @@ import { notYetImplemented } from './not-yet-implemented';
 import { purge } from './purge';
 import { runRecalculation } from './recalculation';
 import { runStatisticsFetch } from './statistics-fetch';
+import { runStatisticsUpdate } from './statistics-update';
+import { statisticsUpdateGuard } from './statistics-update-guard';
 
 import type { Lot } from '@/lib/env';
 import type { ParamReader } from '@/lib/params';
@@ -192,7 +194,7 @@ const NOT_BUILT: TaskHandlers = { run: notYetImplemented };
 
 /** The handlers of the application, each task's owner replacing its placeholder (module map §4). */
 export const PRODUCTION_HANDLERS: HandlerTable = {
-  'statistics-update': NOT_BUILT,
+  'statistics-update': { run: runStatisticsUpdate, readyGuard: statisticsUpdateGuard },
   'statistics-fetch': { run: runStatisticsFetch, nextDueAt: statisticsFetchDueAt },
   'news-collection': NOT_BUILT,
   detection: NOT_BUILT,
