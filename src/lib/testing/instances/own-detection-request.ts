@@ -33,7 +33,6 @@ export type OwnDetectionRequest = Readonly<{
 
 // The season of the games, which the league's scenarios store too: its row is written once.
 const SEASON = '2026-27';
-const STATS_SOURCE = 'sportsdataverse_espn';
 // The ages and leads of the rows before and after the clock of the seed: the players joined
 // their team a month ago; the first game started a day ago and the second starts in three;
 // the event of the played game became public before the first game, that of the upcoming one
@@ -83,7 +82,7 @@ async function insertTeamAndGames(db: Database, key: InstanceKey): Promise<numbe
   const starts = [at - PLAYED_GAME_AGE_MS, at + UPCOMING_GAME_LEAD_MS];
   await db.insert(games).values(
     starts.map((start, index) => ({
-      statsSource: STATS_SOURCE,
+      statsSource: 'sportsdataverse_espn' as const,
       sourceGameRef: `own-detection-${key}-${String(index + 1)}`,
       season: SEASON,
       phase: 'regular_season' as const,

@@ -94,7 +94,7 @@ describe('the line of an event attached to a request', () => {
 
   it('[CL-STA-28] says why the schedule cannot tell the game, never that no game is scheduled', () => {
     const event = eventOf({
-      expectedGame: { kind: 'schedule_not_read', candidates: ['2027-28'] },
+      expectedGame: { kind: 'schedule_not_read', candidates: ['2026-27', '2027-28'] },
       timing: null,
     });
 
