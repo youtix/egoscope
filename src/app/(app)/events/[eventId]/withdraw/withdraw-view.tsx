@@ -1,0 +1,222 @@
+'use client';
+
+import { createContext, use, useActionState, useMemo } from 'react';
+
+import { useOnlineStatus } from '@/lib/offline';
+import {
+  Card,
+  ConfirmDialog,
+  DefinitionList,
+  Form,
+  GlossaryTerm,
+  LinkButton,
+  Notice,
+  TextLink,
+} from '@/lib/ui';
+import { definition, sentence } from '@/lib/wording';
+
+import type { WithdrawalState } from './schema';
+import type { DefinitionItem } from '@/lib/ui';
+import type { WithdrawalPreview } from '@/lib/withdrawal';
+import type { Route } from 'next';
+import type { ReactNode } from 'react';
+
+/** The attempts at the withdrawal, which the screen keeps above the block that reads the event. */
+type Attempts = Readonly<{ state: WithdrawalState; withdraw: () => void }>;
+
+const IDLE: WithdrawalState = { status: 'idle' };
+const AttemptsContext = createContext<Attempts | null>(null);
+
+export type WithdrawViewProps = Readonly<{
+  /** The Server Action that withdraws the event of the page, already bound to it. */
+  action: () => Promise<WithdrawalState>;
+  /** The block that reads the event and asks for the confirmation, in its `Suspense`. */
+  children: ReactNode;
+}>;
+
+/**
+ * The withdrawal screen around the block that reads the event (IHM-68): it shows the block
+ * until the event is withdrawn, then the result in its place, which names nothing and leads
+ * to the player's page. The state lives here, above the block, so that the result outlives
+ * a refresh of the route, on which the block of an event that is gone would show the generic
+ * page; it is in memory only, never stored (CL-TEL-09). A withdrawal confirmed twice keeps
+ * its first result.
+ */
+export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode {
+  const [state, withdraw] = useActionState(
+    async (previous: WithdrawalState) => (previous.status === 'withdrawn' ? previous : action()),
+    IDLE,
+  );
+  const attempts = useMemo(() => ({ state, withdraw }), [state, withdraw]);
+  const isWithdrawn = state.status === 'withdrawn';
+  return (
+    <AttemptsContext value={attempts}>
+      <Notice
+        tone="success"
+        message={isWithdrawn ? sentence('sensitiveData.withdrawalDone') : undefined}
+      />
+      {isWithdrawn ? (
+        <div className="flex flex-col items-start gap-6">
+          {/* --- Slot: the Telegram outcome (Lot 2), `state.outcome`, which SX-withdrawal-lot2 adds --- */}
+          <LinkButton href={state.playerPath} label={sentence('sensitiveData.openPlayerPage')} />
+        </div>
+      ) : (
+        children
+      )}
+    </AttemptsContext>
+  );
+}
+
+export type EventWithdrawalProps = Readonly<{
+  event: Pick<WithdrawalPreview, 'description' | 'origin'>;
+  /** The case that holds the event, with its address, or null when it is in none. */
+  heldCase: Readonly<{ isRebuilt: boolean; path: Route }> | null;
+  /** The name of the player whose import draft will be discarded, or null without one. */
+  importDraftOf: string | null;
+  /** The fingerprint horizon, "56 days", and the day it ends for a withdrawal made now, both written. */
+  horizon: Readonly<{ length: string; end: string }>;
+}>;
+
+/**
+ * What disappears with the event (DSN-27, DSN-28): a calendar-derived event has no source
+ * and no import, and no correction but those of its context (CL-DSN-20); only an import
+ * brings a historical event; an event in no case has no case line.
+ */
+function whatDisappears({ event, heldCase }: EventWithdrawalProps): readonly DefinitionItem[] {
+  const isDerived = event.origin === 'calendar';
+  return [
+    { term: <GlossaryTerm term="event" />, key: 'event', details: event.description },
+    ...(isDerived
+      ? []
+      : [
+          {
+            term: sentence('sensitivity.sources'),
+            details: sentence('sensitiveData.sourcesErased'),
+          },
+        ]),
+    { term: sentence('sensitiveData.context'), details: sentence('sensitiveData.contextErased') },
+    ...(heldCase === null
+      ? []
+      : [
+          {
+            term: <GlossaryTerm term="case" />,
+            key: 'case',
+            details: heldCase.isRebuilt
+              ? sentence('sensitiveData.caseRebuilt')
+              : sentence('sensitiveData.caseErased'),
+          },
+        ]),
+    {
+      term: sentence('interface.correctionHistory'),
+      details: isDerived
+        ? sentence('sensitiveData.contextCorrectionsErased')
+        : sentence('sensitiveData.correctionsErased'),
+    },
+    ...(event.origin === 'historical'
+      ? [
+          {
+            term: sentence('backtests.importHistory'),
+            details: sentence('sensitiveData.importMentionsErased'),
+          },
+        ]
+      : []),
+  ];
+}
+
+/** The limits of the withdrawal, in the order of CL-DSN-19, those that concern the event. */
+function Limits({
+  event,
+  heldCase,
+  importDraftOf,
+  horizon,
+}: Readonly<EventWithdrawalProps>): ReactNode {
+  return (
+    <ul className="flex list-disc flex-col gap-2 pl-5">
+      {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2 adds --- */}
+      <li>{sentence('sensitiveData.limitBackups', { horizon: horizon.length })}</li>
+      <li>{sentence('sensitiveData.limitExports')}</li>
+      <li>{sentence('sensitiveData.limitDevices')}</li>
+      {importDraftOf !== null && (
+        <li>
+          {sentence('sensitiveData.importDraftDiscarded', { player: importDraftOf })}{' '}
+          {sentence('sensitiveData.limitDraftCopy')}
+        </li>
+      )}
+      <li>{sentence('sensitiveData.limitReturn', { horizonEnd: horizon.end })}</li>
+      {event.origin === 'calendar' && (
+        <li>
+          {sentence('sensitiveData.limitCalendarDerived', { horizon: horizon.length })}{' '}
+          {heldCase !== null && (
+            <TextLink href={heldCase.path} label={sentence('alerts.openCase')} />
+          )}
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/**
+ * The confirmation of the withdrawal, asked twice since nothing undoes it, which says that
+ * the player's import draft will be discarded (DSN-28, IHM-68, CL-DSN-22). Offline it is
+ * unavailable and says why (IHM-57, IHM-58); an attempt that withdrew nothing says why.
+ */
+function Confirmation({
+  importDraftOf,
+}: Readonly<Pick<EventWithdrawalProps, 'importDraftOf'>>): ReactNode {
+  const isOffline = useOnlineStatus() === 'offline';
+  const attempts = use(AttemptsContext);
+  if (attempts === null) {
+    throw new Error('EventWithdrawal renders only inside a WithdrawView, which keeps its result.');
+  }
+  const { state, withdraw } = attempts;
+  return (
+    <Form
+      action={withdraw}
+      message={state.status === 'failed' ? state.message : undefined}
+      errorSummaryTitle={sentence('sensitiveData.eventNotWithdrawn')}
+    >
+      <ConfirmDialog
+        variant="danger"
+        triggerLabel={definition('eventWithdrawal').label}
+        title={sentence('sensitiveData.withdrawalTitle')}
+        description={sentence('sensitiveData.withdrawalDescription')}
+        confirmLabel={sentence('sensitiveData.withdrawalContinue')}
+        cancelLabel={sentence('imports.keepEvent')}
+        secondStep={{
+          title: sentence('sensitiveData.withdrawalSecondTitle'),
+          description: sentence('sensitiveData.withdrawalSecondDescription'),
+          confirmLabel: sentence('sensitiveData.withdrawalForGood'),
+        }}
+        {...(isOffline ? { disabledReason: sentence('interface.unavailableOffline') } : {})}
+      >
+        {importDraftOf !== null && (
+          <p>{sentence('sensitiveData.importDraftDiscarded', { player: importDraftOf })}</p>
+        )}
+      </ConfirmDialog>
+    </Form>
+  );
+}
+
+/**
+ * What the owner reads before he withdraws an event, then his confirmation (DSN-28, IHM-68,
+ * CL-DSN-19): a withdrawal is a permanent erasure, neither a dismissal nor a deletion, that
+ * answers a sensitivity reason and never the game that followed; what disappears; the
+ * limits that concern this event. Renders only inside a `WithdrawView`.
+ */
+export function EventWithdrawal(props: EventWithdrawalProps): ReactNode {
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <p>{sentence('sensitiveData.withdrawalExplained')}</p>
+        <p>{sentence('sensitiveData.withdrawalReminder')}</p>
+      </div>
+      <Card title={sentence('sensitiveData.whatDisappears')}>
+        <DefinitionList items={whatDisappears(props)} />
+      </Card>
+      <Card title={sentence('sensitiveData.withdrawalLimits')}>
+        <Limits {...props} />
+      </Card>
+      <Confirmation importDraftOf={props.importDraftOf} />
+    </>
+  );
+}

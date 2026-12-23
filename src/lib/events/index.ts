@@ -116,6 +116,9 @@ export type { FingerprintPurge } from './ledger-purge';
 export { eraseEvent, scrubPlayerFromCorrections } from './erase';
 export type { ErasedEvent, ErasureVariant } from './erase';
 
+// event-id.ts
+export { eventIdOf } from './event-id';
+
 // queries.ts: getEvent, eventsOfPlayer, uncheckedSources, and the views they give
 export { eventsOfPlayer, getEvent, uncheckedSources } from './queries';
 export type { UncheckedSource } from './queries';

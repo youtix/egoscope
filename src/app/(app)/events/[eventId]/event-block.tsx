@@ -3,7 +3,7 @@ import 'server-only';
 import { notFound } from 'next/navigation';
 
 import { getDb } from '@/lib/db';
-import { getEvent } from '@/lib/events';
+import { eventIdOf, getEvent } from '@/lib/events';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { get as getPlayer } from '@/lib/players';
@@ -26,17 +26,6 @@ import type { PlayerDetail } from '@/lib/players';
 import type { TypeDetail } from '@/lib/taxonomy';
 import type { DefinitionItem } from '@/lib/ui';
 import type { ReactNode } from 'react';
-
-// An identifier of an `events` row: a whole number of at least 1, which its integer
-// identity column holds up to 2^31 - 1; any other text names no event.
-const EVENT_ID = /^[1-9]\d{0,9}$/u;
-const MAX_EVENT_ID = 2_147_483_647;
-
-/** The event that `eventId`, the route's parameter, names, if it can name one. */
-function eventIdOf(eventId: string): number | null {
-  const id = EVENT_ID.test(eventId) ? Number(eventId) : null;
-  return id !== null && id <= MAX_EVENT_ID ? id : null;
-}
 
 /** A row that a foreign key keeps, found missing: a bug. */
 function kept<T>(row: T | null, what: string): T {
