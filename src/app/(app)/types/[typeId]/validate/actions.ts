@@ -46,10 +46,9 @@ const TYPE_GONE = failed(sentence('taxonomy.validationTypeGone'));
 const VALIDATION_UNAVAILABLE = failed(sentence('taxonomy.validationUnavailable'));
 const VALIDATION_DONE: ValidationState = { status: 'succeeded' };
 const ACCEPTANCE_DONE: AcceptanceState = { status: 'succeeded' };
-const ACCEPTANCE_UNAVAILABLE: AcceptanceState = {
-  status: 'failed',
-  message: sentence('taxonomy.supplementUnavailable'),
-};
+/** The answer of an acceptance refused with `message`. */
+const failedAcceptance = (message: string): AcceptanceState => ({ status: 'failed', message });
+const ACCEPTANCE_UNAVAILABLE = failedAcceptance(sentence('backtests.actionUnavailable'));
 
 /** What the checklist form shows of a refusal of `validate` (TAX-01, TAX-12, CL-IHM-18). */
 function refusalState(refusal: ValidationRefusal): ValidationState {
@@ -175,15 +174,22 @@ export async function validateType(
   return VALIDATION_DONE;
 }
 
-/** What an acceptance form shows of a refusal (BKT-05, CL-BKT-10, CL-BKT-25). */
+/** What an acceptance form shows of a refusal, as the backtest block of a player writes it (BKT-01, BKT-05, CL-BKT-10, CL-BKT-25). */
 function acceptanceRefusal(refusal: SupplementRefusal): AcceptanceState {
-  return {
-    status: 'failed',
-    message:
-      refusal === 'career_not_started'
-        ? sentence('taxonomy.supplementCareerNotStarted')
-        : sentence('taxonomy.supplementNoLongerProposed'),
-  };
+  switch (refusal) {
+    case 'player_not_found': {
+      return failedAcceptance(sentence('backtests.playerNotFound'));
+    }
+    case 'player_withdrawn': {
+      return failedAcceptance(sentence('backtests.playerWithdrawn'));
+    }
+    case 'not_proposed': {
+      return failedAcceptance(sentence('backtests.supplementNotProposed'));
+    }
+    case 'career_not_started': {
+      return failedAcceptance(sentence('backtests.careerNotStarted'));
+    }
+  }
 }
 
 /**

@@ -38,7 +38,7 @@ function AcceptForm({
     <Form
       action={dispatch}
       message={state.status === 'failed' ? state.message : undefined}
-      errorSummaryTitle={sentence('taxonomy.supplementNotAccepted')}
+      errorSummaryTitle={sentence('backtests.supplementNotAccepted')}
     >
       <OnlineOnlySubmit label={sentence('backtests.acceptSupplement')} />
     </Form>

@@ -85,7 +85,8 @@ describe('SupplementsStep', () => {
   });
 
   it('[BKT-05] shows why an acceptance was refused', async () => {
-    const message = 'This supplement is no longer proposed: reload the screen to see those left.';
+    const message =
+      'This supplement is no longer proposed. Reload the page to see what is proposed now.';
     const { container } = render(
       <SupplementsStep
         action={vi.fn<Action>().mockResolvedValue({ status: 'failed', message })}
@@ -96,7 +97,7 @@ describe('SupplementsStep', () => {
 
     await userEvent.setup().click(screen.getByRole('button', { name: ACCEPT }));
 
-    const summary = await screen.findByRole('alert', { name: 'Supplement not accepted' });
+    const summary = await screen.findByRole('alert', { name: 'The supplement was not accepted' });
     expect(within(summary).getByText(message)).toBeVisible();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
