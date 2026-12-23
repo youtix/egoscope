@@ -182,7 +182,7 @@ describe('mergeWithCoverage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     { coversUnion: true, coversMore: true, supplements: 3, toReview: null },
     { coversUnion: false, coversMore: true, supplements: 3, toReview: 3 },
   ])(
-    '[TAX-26] [TAX-24] [TAX-25] [CL-TAX-08] records $supplements supplements on the merge version, a waiting one included, and counts $toReview events to review, when it covers the union: $coversUnion, and more: $coversMore',
+    '[TAX-26] [TAX-24] [TAX-25] [CL-TAX-08] records $supplements supplements on the merge version, that of a player with a request to do included, and counts $toReview events to review, when it covers the union: $coversUnion, and more: $coversMore',
     async ({ coversUnion, coversMore, supplements, toReview }) => {
       const db = await servedDatabase();
       const { request } = await seed(db);
