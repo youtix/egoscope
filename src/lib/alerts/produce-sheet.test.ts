@@ -29,6 +29,7 @@ import {
   insertProfile,
   insertRequest,
   leaguePlayerId,
+  readInStorageOrder,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -48,6 +49,8 @@ const NEXT_PASS_ID = '7a2b3c45-6d7e-4f80-9a1b-2c3d4e5f6a7b';
 const OWNER: PlacementTrigger = { kind: 'owner_action' };
 const P01 = leaguePlayerId('p01');
 const TRADE_REQUEST = 'trade-request';
+// Under the default threshold of 70 plus the vigilance margin of 10.
+const NEAR_THRESHOLD = 75;
 const OF_TRADE = { eventTypeId: TRADE_REQUEST, sheetEventTypeId: TRADE_REQUEST } as const;
 // A measured case: a final gap of 0.5 above a final baseline of 12.4 with a deviation of 3.1.
 const MEASURED = {
@@ -128,8 +131,9 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     const event = await insertDetectedEvent(db, { playerId: P01, overrides });
     return event.id;
   }
+  // Places in storage order, so that a read that lets in another row can meet it first.
   const place = async (eventId: number, trigger: PlacementTrigger = PASS) =>
-    db.transaction(async (tx) => placeSheetEvent(tx, eventId, trigger));
+    readInStorageOrder(db, async (tx) => placeSheetEvent(tx, eventId, trigger));
   /** The sheet `sheetId` as its screen reads it. */
   async function reread(sheetId: number) {
     const read = await get(db, sheetId);
@@ -172,19 +176,26 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
       .map((update) => update.detail);
 
   it('[ALE-24] [ALE-06] marks late a sheet produced after its expected game’s tip-off, with the late caveat', async () => {
+    const later = await detected({ referenceAt: new Date(nov10.scheduledStartAt + 1) });
+    const onTime = await produced(later);
     const eventId = await detected({ referenceAt: new Date(nov10.scheduledStartAt - HOUR_MS) });
-    clock.advance(nov10.scheduledStartAt + HOUR_MS - NOW);
+    const at = nov10.scheduledStartAt + HOUR_MS;
+    clock.advance(at - NOW);
     const sheet = await produced(eventId);
-    expect([sheet.isLate, sheet.expectedGames[0]?.gameId]).toStrictEqual([true, nov10.gameId]);
+    const onTimeAfter = await reread(onTime.number);
+    expect([onTimeAfter.isLate, sheet.isLate]).toStrictEqual([false, true]);
+    expect(sheet.expectedGames[0]?.gameId).toBe(nov10.gameId);
+    expect(sheet.caveats.map((caveat) => caveat.computedAt)).toStrictEqual([at, at, at]);
     expect(kinds(sheet.caveats)).toStrictEqual(['small_sample', 'effect_direction', 'late_sheet']);
   });
 
   it('[ALE-24] [ALE-06] judges the late mark against the measured game that the event’s awaiting case already has, before the expected game', async () => {
     const nov13 = await teamOneGameOn(db, '2026-11-13');
-    const awaiting = await insertAwaitingCase(db, {
-      playerId: P01,
-      overrides: { measuredGameId: nov13.gameId },
-    });
+    const awaitingOn = async (measuredGameId: number) =>
+      insertAwaitingCase(db, { playerId: P01, overrides: { measuredGameId } });
+    // Another event's case, written first, is measured on the game that has started.
+    const [other, awaiting] = [await awaitingOn(nov10.gameId), await awaitingOn(nov13.gameId)];
+    await detected({ caseId: other.id });
     const eventId = await detected({
       caseId: awaiting.id,
       referenceAt: new Date(nov10.scheduledStartAt - HOUR_MS),
@@ -199,7 +210,7 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     expect(kinds(sheet.caveats)).toStrictEqual(['small_sample', 'effect_direction']);
   });
 
-  it('[ALE-24] [ALE-26] gives a sheet whose case is already measured its closure at birth, and keeps open one whose case awaits its game', async () => {
+  it('[ALE-24] [ALE-26] [CL-ALE-28] gives a sheet whose case is already measured its closure at birth, and keeps open one whose case awaits its game', async () => {
     const measured = await insertAwaitingCase(db, {
       playerId: P01,
       overrides: { ...MEASURED, measuredGameId: nov10.gameId },
@@ -296,7 +307,7 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     expect(await facts()).toStrictEqual([]);
   });
 
-  it('[TEL-18] [CL-ALE-09] emits the alert at production of a frozen initial section, and none when a pending later section is added', async () => {
+  it('[TEL-18] [CL-ALE-09] [CL-ALE-28] emits the alert at production of a frozen initial section, and none when a pending later section is added', async () => {
     const sheet = await produced(await detected());
     await job();
     const later = await detected({ ...OF_TRADE, referenceAt: new Date(NOW + 1) });
@@ -315,6 +326,7 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
 
   it('[ALE-20] [CA-ALE-10] [ALE-03] adds an event of another type before the same game as a dated section of the same sheet, with the several-events caveat', async () => {
     const sheet = await produced(await detected());
+    const at = NOW + HOUR_MS;
     clock.advance(HOUR_MS);
     const later = await detected({ ...OF_TRADE });
     expect(await place(later)).toStrictEqual({
@@ -323,22 +335,34 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     });
     const after = await reread(sheet.number);
     expect(
-      after.sections.map(({ kind, eventTypeId, addedAt, frozenAt }) => [
+      after.sections.map(({ kind, eventTypeId, addedAt, frozenAt, events: placed }) => [
         kind,
         eventTypeId,
         addedAt,
         frozenAt,
+        placed[0]?.addedAt,
       ]),
     ).toStrictEqual([
-      ['initial', 'media-storm', NOW, NOW],
-      ['later_event', TRADE_REQUEST, NOW + HOUR_MS, NOW + HOUR_MS],
+      ['initial', 'media-storm', NOW, NOW, NOW],
+      ['later_event', TRADE_REQUEST, at, at, at],
     ]);
-    expect(kinds(after.caveats)).toContain('several_events');
+    expect(after.caveats.map(({ kind, computedAt }) => [kind, computedAt])).toStrictEqual([
+      ['small_sample', NOW],
+      ['effect_direction', NOW],
+      ['effect_direction', at],
+      ['several_events', at],
+      ['type_not_covered', at],
+    ]);
     expect(
-      after.updates.map(({ kind, playerEventId, sectionId }) => [kind, playerEventId, sectionId]),
+      after.updates.map((update) => [
+        update.kind,
+        update.occurredAt,
+        update.playerEventId,
+        update.sectionId,
+      ]),
     ).toStrictEqual([
-      ['event_added', later, after.sections[1]?.id],
-      ['caveats_changed', null, null],
+      ['event_added', at, later, after.sections[1]?.id],
+      ['caveats_changed', at, null, null],
     ]);
     expect(await db.select({ id: alertSheets.id }).from(alertSheets)).toStrictEqual([
       { id: sheet.number },
@@ -383,8 +407,13 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
   });
 
   it('[CL-ALE-14] [TEL-11] [ALE-26] reopens a canceled sheet of the game for a new event, with its alert again when it was never notified, its first fact already consumed', async () => {
-    const first = await detected();
+    const [first, onNov13] = [
+      await detected(),
+      await detected({ referenceAt: new Date(nov10.scheduledStartAt + 1) }),
+    ];
     const sheet = await produced(first);
+    const canceled = await produced(onNov13, OWNER);
+    await cancel(canceled.number, onNov13);
     await db.transaction(async (tx) => {
       const [fact] = await tx.select({ id: outboxFacts.id }).from(outboxFacts);
       await markConsumed(tx, [fact?.id ?? 0]);
@@ -394,13 +423,17 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     });
     await insertMessageFact(db, { message, overrides: { alertSheetId: sheet.number } });
     await cancel(sheet.number, first);
+    clock.advance(HOUR_MS);
     await place(await detected({ referenceAt: new Date(NOW + 1) }), {
       kind: 'pass',
       passId: NEXT_PASS_ID,
     });
-    const after = await reread(sheet.number);
-    expect([after.status, after.cancellationReason]).toStrictEqual(['open', null]);
+    const [after, other] = [await reread(sheet.number), await reread(canceled.number)];
+    expect([after.status, other.status]).toStrictEqual(['open', 'canceled']);
+    expect(after.cancellationReason).toBeNull();
     expect(statusChanges(after)).toStrictEqual([{ from: 'canceled', to: 'open' }]);
+    const reopening = after.updates.find((update) => update.kind === 'status_changed');
+    expect(reopening?.occurredAt).toBe(NOW + HOUR_MS);
     const unconsumed = await pending(db);
     expect(
       unconsumed.map(({ kind, lot2SubjectId, passId }) => [kind, lot2SubjectId, passId]),
@@ -450,24 +483,61 @@ describe('the sheet of a placement and its joinings', { timeout: DATABASE_TEST_T
     ]);
   });
 
-  it('[ALE-19] [ALE-20] [CL-ALE-07] adds after the freeze only the caveats of the section and event added, the frozen ones unchanged', async () => {
-    const sheet = await produced(await detected());
+  it('[CL-ALE-14] [CL-ALE-28] [CL-ALE-29] [TEL-11] emits nothing when a canceled sheet reopens whose initial section is pending, whatever the state of its later section', async () => {
+    await job();
+    const first = await detected(OF_TRADE);
+    const sheet = await produced(first, OWNER);
+    // The media storm has a profile, so its section is frozen beside the pending one.
+    await place(await detected({ referenceAt: new Date(NOW + 1) }), OWNER);
+    // Written again, the initial section is stored after the later one, and stays there:
+    // the event that reopens the sheet is of its type, and writes neither section.
     await db
-      .update(alertSheets)
-      .set({ caveatsFrozenAt: new Date(NOW) })
-      .where(eq(alertSheets.id, sheet.number));
-    await db
-      .update(games)
-      .set({ phase: 'playoffs', isEliminationGame: true })
-      .where(eq(games.id, nov10.gameId));
-    await place(await detected({ ...OF_TRADE, referenceAt: new Date(NOW + 1) }));
+      .update(alertSheetSections)
+      .set({ frozenAt: null })
+      .where(eq(alertSheetSections.kind, 'initial'));
+    await cancel(sheet.number, first);
+    await place(await detected({ ...OF_TRADE, referenceAt: new Date(NOW + 2) }));
     const after = await reread(sheet.number);
-    expect(after.caveats.map(({ kind, eventTypeId }) => [kind, eventTypeId])).toStrictEqual([
-      ['small_sample', 'media-storm'],
-      ['effect_direction', 'media-storm'],
-      ['effect_direction', TRADE_REQUEST],
-      ['several_events', null],
-      ['type_not_covered', TRADE_REQUEST],
+    expect([after.status, after.sections.map((section) => section.profileState)]).toStrictEqual([
+      'open',
+      ['pending', 'frozen'],
     ]);
+    expect(await facts()).toStrictEqual([]);
   });
+
+  it.each([
+    { change: 'gained', known: [] },
+    { change: 'lost', known: ['known_context'] },
+  ])(
+    '[ALE-16] [ALE-19] [ALE-20] [CL-ALE-07] adds to the caveats shown before the tip-off only those of an event and section joining after it, an elimination flag $change since changing nothing',
+    async ({ change, known }) => {
+      const setElimination = async (isEliminationGame: boolean) =>
+        db
+          .update(games)
+          .set({ phase: 'playoffs', isEliminationGame })
+          .where(eq(games.id, nov10.gameId));
+      await setElimination(change === 'lost');
+      const sheet = await produced(await detected());
+      clock.advance(nov10.scheduledStartAt + HOUR_MS - NOW);
+      await setElimination(change === 'gained');
+      const later = await detected({
+        ...OF_TRADE,
+        referenceAt: new Date(nov10.scheduledStartAt - HOUR_MS),
+        detectionConfidence: NEAR_THRESHOLD,
+      });
+      await place(later);
+      const after = await reread(sheet.number);
+      expect(
+        after.caveats.map((row) => [row.kind, row.eventTypeId ?? row.playerEventId]),
+      ).toStrictEqual([
+        ['small_sample', 'media-storm'],
+        ['effect_direction', 'media-storm'],
+        ...known.map((kind) => [kind, null]),
+        ['effect_direction', TRADE_REQUEST],
+        ['several_events', null],
+        ['confidence_near_threshold', later],
+        ['type_not_covered', TRADE_REQUEST],
+      ]);
+    },
+  );
 });

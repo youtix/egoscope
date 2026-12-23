@@ -218,10 +218,13 @@ describe(
       db = database.db;
       await insertLeagueSeason(db, '2026-27');
       const player = await insertPlayer(db);
-      ({ id: sheetId } = await insertAlertSheet(db, { playerId: player.id }));
       const nov7 = await teamOneGameOn(db, '2026-11-07');
       const nov10 = await teamOneGameOn(db, '2026-11-10');
       tipOff = nov10.scheduledStartAt;
+      // Another sheet of the player, written first, still ends on the game of the 7th.
+      const other = await insertAlertSheet(db, { playerId: player.id });
+      await insertExpectedGame(db, { alertSheetId: other.id, gameId: nov7.gameId });
+      ({ id: sheetId } = await insertAlertSheet(db, { playerId: player.id }));
       // The game of the 7th, played before AT, was the sheet's expected game until it moved.
       await insertExpectedGame(db, {
         alertSheetId: sheetId,
@@ -252,7 +255,7 @@ describe(
       isInitialFrozen: true,
     });
 
-    it('[TEL-12] [CL-TEL-05] makes a joining known before the tip-off of the sheet’s current game an alert update, and one at or after it none', async () => {
+    it('[TEL-12] [CL-TEL-05] makes a joining known before the tip-off of the sheet’s own current game an alert update, and one at or after it none', async () => {
       await db.transaction(async (tx) => {
         await emitJoiningFact(tx, joiningAt(tipOff), PASS);
         await emitJoiningFact(tx, joiningAt(tipOff + HOUR_MS), PASS);

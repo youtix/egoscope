@@ -1,5 +1,5 @@
 // The section freeze and the snapshots it writes (ALE-05, ALE-09, ALE-11, ALE-12, ALE-14,
-// ALE-19, CL-ALE-09): a section of a sheet freezes the player's profile and the general
+// ALE-19, CL-ALE-09, CL-ALE-27): a section of a sheet freezes the player's profile and the general
 // trend of its type exactly as the profiles give them in their default view, with the
 // detail that the sheet shows beside their values, or waits for its values while the
 // profile of a player who has none yet is being computed.
@@ -117,7 +117,7 @@ async function coverageWarningOf(
 }
 
 /**
- * The notice of a frozen section (ALE-05, 09 edge cases, SEN-36): "recalculation in
+ * The notice of a frozen section (ALE-05, SEN-36, CL-ALE-27): "recalculation in
  * progress" beside the last complete values; "no measured case for this type yet" without
  * a profile, or with one that counts no measured case, valid or excluded.
  */
@@ -143,11 +143,11 @@ export type NewSection = Readonly<{
 
 /**
  * Writes the section `section` and freezes it at its instant (ALE-05, ALE-09, ALE-11,
- * ALE-13, ALE-14, ALE-19): pending exactly when the player has no profile of the type and a
- * recalculation is requested or running, with no snapshot until its values enter; frozen
- * otherwise, with the default-view profile and trend read in `tx`, an inconclusive profile
- * included, "type not covered" from his coverage and the notice that noticeOf gives. Gives
- * the section's id and state.
+ * ALE-13, ALE-14, ALE-19, CL-ALE-27): pending exactly when the player has no profile of the
+ * type and a recalculation is requested or running, with no snapshot until its values enter;
+ * frozen otherwise, with the default-view profile and trend read in `tx`, an inconclusive
+ * profile included, "type not covered" from his coverage and the notice that noticeOf gives.
+ * Gives the section's id and state.
  */
 export async function freezeSection(
   tx: Transaction,

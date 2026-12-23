@@ -14,6 +14,8 @@ import { getProfile, getTrend } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
+  insertAwaitingCase,
+  insertDetectedEvent,
   insertEventType,
   insertImport,
   insertPlayer,
@@ -103,6 +105,16 @@ const TREND_A = {
   distinctPlayerCount: 17,
   topContributorValidCount: 9,
 } as const;
+// A trend with every key of its detail filled: 4 cases excluded for an injury return, below
+// a threshold of 62 cases, its confidence stepped down.
+const TREND_C = {
+  eventCount: 65,
+  caseCount: 65,
+  excludedCount: 4,
+  validCaseThreshold: 62,
+  confidenceStepDownReasons: ['dominant_player'],
+  tallyReasons: { awaitingGame: {}, notMeasurable: {}, excluded: { [INJURY_RETURN]: 4 } },
+} satisfies Partial<typeof generalTrends.$inferInsert>;
 // The snapshot of sheet A's profile and trend, as the sheet keeps them.
 const PROFILE_SNAPSHOT_A = {
   kind: 'profile',
@@ -171,6 +183,13 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
   async function trendA() {
     const trend = await insertTrend(db);
     await db.update(generalTrends).set(TREND_A).where(eq(generalTrends.id, trend.id));
+  }
+
+  /** A case of the player `ofPlayer` that holds an event of an earlier sheet version (SEN-46). */
+  async function earlierVersionCase(ofPlayer: string) {
+    const { id: caseId } = await insertAwaitingCase(db, { playerId: ofPlayer });
+    const overrides = { caseId, typeLinkMark: 'to_requalify' } as const;
+    await insertDetectedEvent(db, { playerId: ofPlayer, overrides });
   }
 
   /** The player profiled by a research result covering the media storm, up to `endOn`. */
@@ -286,7 +305,7 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     ]).toStrictEqual([2, 1.4, 'inconclusive', null]);
   });
 
-  it('[CL-ALE-09] [ALE-09] leaves pending, without a snapshot, the section of a player whose profile of the type is being computed', async () => {
+  it('[CL-ALE-09] [CL-ALE-27] [ALE-09] leaves pending, without a snapshot, the section of a player whose profile of the type is being computed', async () => {
     await profiled();
     await trendA();
     await db
@@ -303,7 +322,7 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(await snapshotsOf(section.id)).toStrictEqual([]);
   });
 
-  it('[ALE-09] [SEN-36] freezes the last complete values during a recalculation, saying the recalculation is in progress', async () => {
+  it('[ALE-09] [SEN-36] [CL-ALE-27] freezes the last complete values during a recalculation, saying the recalculation is in progress', async () => {
     await profiled();
     await profileWith(PROFILE_A);
     await db
@@ -322,7 +341,7 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     ]);
   });
 
-  it('[ALE-09] says no case is measured yet for a player without a profile of the type, the trend frozen alone', async () => {
+  it('[ALE-09] [CL-ALE-27] says no case is measured yet for a player without a profile of the type, the trend frozen alone', async () => {
     await profiled();
     await trendA();
     const section = await freeze();
@@ -345,7 +364,7 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     });
   });
 
-  it('[ALE-09] says no case is measured yet for a profile that counts none, its values frozen', async () => {
+  it('[ALE-09] [CL-ALE-27] says no case is measured yet for a profile that counts none, its values frozen', async () => {
     await profiled();
     await insertProfile(db, { playerId });
     const section = await freeze();
@@ -378,30 +397,73 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(snapshot?.detail).toMatchObject({ isIncomplete: true });
   });
 
-  it('[ALE-09] [CA-ALE-04] [SEN-46] freezes each column and each detail key from the field of the profile that it copies', async () => {
+  it('[ALE-09] [ALE-11] [CA-ALE-04] [SEN-46] freezes each column and each detail key from the field of the profile and of the trend that it copies', async () => {
     await profiled();
     await profileWith(PROFILE_C);
+    await trendA();
+    await db.update(generalTrends).set(TREND_C).where(eq(generalTrends.eventTypeId, MEDIA_STORM));
+    const { id: otherPlayerId } = await insertPlayer(db, { source: 'p02' });
+    await earlierVersionCase(playerId);
+    await earlierVersionCase(playerId);
+    await earlierVersionCase(otherPlayerId);
     await db
       .update(eventTypes)
       .set({ switchedOffCriterion: 'opponent_strength' })
       .where(eq(eventTypes.id, MEDIA_STORM));
     const section = await freeze();
-    const [profile] = await snapshotsOf(section.id);
-    expect(profile).toStrictEqual({
-      ...PROFILE_SNAPSHOT_A,
-      historicalCount: 4,
-      trackedCount: 3,
-      fragile: true,
-      validCaseThreshold: 8,
-      detail: {
-        confidenceStepDownReasons: ['fragile_verdict'],
-        earlierVersionCaseCount: 0,
-        notices: ['below_threshold'],
-        warnings: [{ kind: 'confounder_not_separable', criterion: 'opponent_strength' }],
-        excludedReasons: { [INJURY_RETURN]: 2 },
-        isIncomplete: false,
+    const shared = {
+      notices: ['below_threshold'],
+      warnings: [{ kind: 'confounder_not_separable', criterion: 'opponent_strength' }],
+      isIncomplete: false,
+    };
+    expect(await snapshotsOf(section.id)).toStrictEqual([
+      {
+        ...PROFILE_SNAPSHOT_A,
+        historicalCount: 4,
+        trackedCount: 3,
+        fragile: true,
+        validCaseThreshold: 8,
+        detail: {
+          ...shared,
+          confidenceStepDownReasons: ['fragile_verdict'],
+          earlierVersionCaseCount: 2,
+          excludedReasons: { [INJURY_RETURN]: 2 },
+        },
       },
+      {
+        ...TREND_SNAPSHOT_A,
+        detail: {
+          ...shared,
+          confidenceStepDownReasons: ['dominant_player'],
+          earlierVersionCaseCount: 3,
+          excludedReasons: { [INJURY_RETURN]: 4 },
+        },
+      },
+    ]);
+  });
+
+  it('[ALE-09] [SEN-36] [CL-ALE-27] says the recalculation is in progress before saying that no case is measured yet', async () => {
+    await profiled();
+    await insertProfile(db, { playerId });
+    await db
+      .insert(recalculationJobs)
+      .values({ scope: 'import', cause: 'new_cases', playerIds: [playerId] });
+    const section = await freeze();
+    expect(await sectionOf(section.id)).toStrictEqual({
+      ...FROZEN,
+      profileStatusNotice: 'recalculation_in_progress',
     });
+  });
+
+  it('[ALE-14] [SEN-46] freezes the profile of a type that the coverage does not include as not covered, never as incomplete', async () => {
+    const request = await insertRequest(db, { playerId });
+    const covered = [{ eventTypeId: TRADE_REQUEST, startOn: '2023-10-24', endOn: '2026-11-08' }];
+    await insertImport(db, { request, covered });
+    await profileWith(PROFILE_A);
+    const section = await freeze();
+    const [snapshot] = await snapshotsOf(section.id);
+    expect(await sectionOf(section.id)).toStrictEqual({ ...FROZEN, typeNotCovered: true });
+    expect(snapshot?.detail).toMatchObject({ isIncomplete: false });
   });
 
   it('[ALE-09] counts an excluded case as a measured one: a profile of excluded cases alone has no notice', async () => {

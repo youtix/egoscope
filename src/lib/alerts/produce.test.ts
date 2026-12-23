@@ -49,6 +49,7 @@ const PASS_ID = '6f1c2a34-5b6d-4e7f-8a9b-0c1d2e3f4a5b';
 const PASS: PlacementTrigger = { kind: 'pass', passId: PASS_ID };
 const P01 = leaguePlayerId('p01');
 const WITHDRAWN_TYPE = 'withdrawn-rumor';
+const PROPOSED_TYPE = 'proposed-rumor';
 const B_CONFIDENCE = 86;
 // Worked example 09, sheet A: the profile +0.83 on 7 valid cases, the trend +0.18 on 61.
 const PROFILE_A = {
@@ -347,6 +348,8 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
       eventTypeId: WITHDRAWN_TYPE,
       sheetEventTypeId: WITHDRAWN_TYPE,
     });
+    await insertEventType(db, { id: PROPOSED_TYPE, name: 'Proposed rumor', status: 'proposed' });
+    const proposed = await detected({ eventTypeId: PROPOSED_TYPE });
     const { id: historical } = await insertHistoricalEvent(db, {
       playerId: P01,
       originImportId: importId,
@@ -354,10 +357,12 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
     expect([
       await place(dismissed),
       await place(withdrawn),
+      await place(proposed),
       await place(historical),
       await place(999_999),
     ]).toStrictEqual([
       { kind: 'not_placed', reason: 'event_dismissed' },
+      { kind: 'not_placed', reason: 'type_not_validated' },
       { kind: 'not_placed', reason: 'type_not_validated' },
       { kind: 'not_placed', reason: 'historical_event' },
       { kind: 'not_placed', reason: 'event_not_found' },
@@ -377,6 +382,24 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
     });
     expect(await everything()).toStrictEqual(before);
     expect(await addEvent(db, eventId, PASS_ID)).toStrictEqual([]);
+  });
+
+  it('[CA-ALE-10] [CL-ALE-13] [ALE-20] joins a calendar-derived event to the sheet of its derived game, not to his sheet of another game', async () => {
+    const nov10 = await teamOneGameOn(db, '2026-11-10');
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    await place(await detected());
+    const ofNov13 = await place(
+      await detected({ referenceAt: new Date(nov10.scheduledStartAt + 1) }),
+    );
+    const { event } = await insertCalendarCase(db, {
+      playerId: P01,
+      derivedGameId: nov13.gameId,
+      createdAt: NOW,
+    });
+    const sheetId = ofNov13.kind === 'produced' ? ofNov13.sheetId : 0;
+    expect(await addEvent(db, event.id, PASS_ID)).toStrictEqual([{ sheetId, eventId: event.id }]);
+    const { sheets } = await everything();
+    expect(sheets).toHaveLength(2);
   });
 
   it('[ALE-06] [CL-ALE-11] numbers the sheets from one sequence and never reuses a number', async () => {
