@@ -264,24 +264,37 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
     expect(harness.setCookie.mock.calls).toStrictEqual([ERASE_COOKIE]);
   });
 
-  it('[IHM-08] [TRV-64] says that the server could not log the owner out, and logs why', async () => {
-    harness.logOut.mockResolvedValue({ ok: false, error: NOT_CONFIGURED });
+  it.each(['this-device', 'all-devices'] as const)(
+    '[IHM-08] [TRV-64] says that the server could not log the owner out of %s, and logs why',
+    async (scope) => {
+      harness.logOut.mockResolvedValue({ ok: false, error: NOT_CONFIGURED });
 
-    await expect(logOutAllDevices()).resolves.toStrictEqual({
-      message: 'The app cannot log you out right now: try again in a few minutes.',
-    });
+      await expect(
+        scope === 'this-device' ? logOutThisDevice() : logOutAllDevices(),
+      ).resolves.toStrictEqual({
+        message: 'The app cannot log you out right now: try again in a few minutes.',
+      });
+
+      expect({
+        logged: harness.logError.mock.calls,
+        cookies: harness.setCookie.mock.calls,
+      }).toStrictEqual({
+        logged: [['The session could not be ended.', { cause: 'database-not-configured', scope }]],
+        cookies: [],
+      });
+    },
+  );
+
+  it('[IHM-08] [TRV-62] lets a database failure reach the error boundary: no cookie set, nothing logged, no redirect', async () => {
+    const dropped = new Error('Connection terminated unexpectedly');
+    harness.logOut.mockRejectedValue(dropped);
+
+    await expect(logOutThisDevice()).rejects.toBe(dropped);
+    await expect(logOutAllDevices()).rejects.toBe(dropped);
 
     expect({
       logged: harness.logError.mock.calls,
       cookies: harness.setCookie.mock.calls,
-    }).toStrictEqual({
-      logged: [
-        [
-          'The session could not be ended.',
-          { cause: 'database-not-configured', scope: 'all-devices' },
-        ],
-      ],
-      cookies: [],
-    });
+    }).toStrictEqual({ logged: [], cookies: [] });
   });
 });

@@ -49,8 +49,9 @@ export const interfaceSettingsSentences = {
   // settings, /settings/account (IHM-08, IHM-09, TRV-60, TRV-63, CL-IHM-10, CL-TRV-15): the
   // password change with its minimum length and the logout of the other devices, its
   // outcome, the procedure for a forgotten password, the two logouts, the warning before a
-  // logout that would erase a draft not yet sent, the logouts unavailable until the device has
-  // read its drafts, and a logout the server cannot make
+  // logout that would erase a draft not yet sent, the warning when the device could not look for
+  // drafts, the logouts unavailable until the device has read its drafts, and a logout the
+  // server cannot make
   accountSummary: 'Change your password, or log out of this device or of all devices.',
   openAccount: 'Open the account settings',
   displaySummary: 'Choose the time zone of every date and time, and your research tool address.',

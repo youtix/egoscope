@@ -12,8 +12,8 @@ import { now } from '@/lib/time';
 import { lockedAccount, readyDatabase } from './account';
 import { lockEnd, recordFailure, refuseWhileLocked } from './lockout';
 import { hashPassword, isLongEnough, isSamePassword } from './password';
-import { clearSessionCookie, readSessionCookie, writeSessionCookie } from './session-cookie';
-import { ACCOUNT_ID, endAllSessions, endSession, openSession, sessionState } from './sessions';
+import { readSessionCookie, writeSessionCookie } from './session-cookie';
+import { ACCOUNT_ID, endAllSessions, openSession, sessionState } from './sessions';
 
 import type { ReadyError } from './account';
 import type { LoginRefusal } from './lockout';
@@ -47,9 +47,6 @@ export type PasswordRefusal =
   | Readonly<{ kind: 'too-short'; minLength: number }>
   | LoginRefusal
   | Readonly<{ kind: 'password-already-chosen' }>;
-
-/** Which sessions a logout ends: this device's, or every device's (TRV-62, IHM-08). */
-export type LogOutScope = 'this-device' | 'all-devices';
 
 type Account = Awaited<ReturnType<typeof lockedAccount>>;
 /** A replacement asked for at `at`, in `tx`, which holds the lock of the account's row. */
@@ -310,40 +307,4 @@ export async function changePassword(
             lastLockEnd: account.loginLockedUntil,
           }),
   });
-}
-
-/**
- * Ends the open session of the cookie `value` in `tx`, or every session, journaled (IHM-08).
- * The account's row is locked first, as logins and password changes lock it before they
- * touch a session row, so that two endings at once take turns instead of deadlocking.
- */
-async function endIn(tx: Transaction, value: string, scope: LogOutScope) {
-  await lockedAccount(tx);
-  const state = await sessionState(tx, value);
-  if (state.state !== 'open') {
-    return err(NO_SESSION);
-  }
-  if (scope === 'all-devices') {
-    await endAllSessions(tx, 'logged_out');
-    await record(tx, { messageKey: 'logged_out_everywhere' });
-  } else {
-    await endSession(tx, state.session.id);
-  }
-  return ok(undefined);
-}
-
-/**
- * Logs out this device, or every device (TRV-62, IHM-08): the session cookie is removed,
- * and the ended sessions answer `logged_out` to their devices at their next contact.
- */
-export async function logOut(
-  scope: LogOutScope,
-): Promise<Result<void, Readonly<{ kind: 'no-session' }> | ReadyError>> {
-  const value = await readSessionCookie();
-  await clearSessionCookie();
-  if (value === undefined) {
-    return err(NO_SESSION);
-  }
-  const ready = await readyDatabase();
-  return ready.ok ? ready.value.transaction(async (tx) => endIn(tx, value, scope)) : ready;
 }

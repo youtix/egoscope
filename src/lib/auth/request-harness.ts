@@ -3,17 +3,18 @@ import { asc } from 'drizzle-orm';
 import { createTestDatabase, incidents, journalEntries, loginFailures, sessions } from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import type * as LogOut from './log-out';
 import type * as Requests from './requests';
 import type { Database } from '@/lib/db';
 import type { FixedClock } from '@/lib/time';
 import type { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
 
-// The requests of the tests of `requests.ts`, shared by `requests.test.ts` and
-// `lockout.test.ts`. Their `vi.mock` factories and the `vi.hoisted` object those read stay in
-// each test file: this file imports nothing from the test runner. `instance()` resets the
-// modules, so the cookies live in one jar that the test file creates and hands both to its
-// `next/headers` mock and to the helpers here.
+// The requests of the tests of `requests.ts` and `log-out.ts`, shared by `requests.test.ts`,
+// `lockout.test.ts` and `log-out.test.ts`. Their `vi.mock` factories and the `vi.hoisted` object
+// those read stay in each test file: this file imports nothing from the test runner.
+// `instance()` resets the modules, so the cookies live in one jar that the test file creates
+// and hands both to its `next/headers` mock and to the helpers here.
 
 /** The session cookie that a response sets, as the device reads it. */
 type SentCookie = ReturnType<NextResponse['cookies']['get']>;
@@ -21,8 +22,8 @@ type SentCookie = ReturnType<NextResponse['cookies']['get']>;
 /** The cookies that `next/headers` gives a request. */
 type RequestCookieStore = Awaited<ReturnType<typeof cookies>>;
 
-/** The request handlers of one server instance. */
-type Auth = typeof Requests;
+/** The request handlers of one server instance: those of `requests.ts` and of `log-out.ts`. */
+type Auth = typeof Requests & typeof LogOut;
 
 /** The session cookie of the requests: the one the device sends, and the one it is sent back. */
 export type CookieJar = Readonly<{
@@ -127,17 +128,24 @@ export function requestHarness(jar: CookieJar, reload: ModuleReload): RequestHar
     instance: async (initial = INITIAL) => {
       reload.resetModules();
       reload.stubEnv('INITIAL_PASSWORD', initial);
-      return import('./requests');
+      const [requests, logOut] = await Promise.all([import('./requests'), import('./log-out')]);
+      return { ...requests, ...logOut };
     },
     lastSent: jar.lastSent,
     device: (name = 'Phone', cookie?: string) => {
       const kept: { cookie: string | undefined } = { cookie };
+      // The browser takes the cookie that a response set even when the request then fails:
+      // Next.js writes it as soon as the action sets it.
       const request = async <T>(call: () => Promise<T>): Promise<T> => {
-        const { result, sent } = await jar.exchange(kept.cookie, call);
-        if (sent !== undefined) {
-          kept.cookie = sent.maxAge === 0 ? undefined : sent.value;
+        try {
+          const { result } = await jar.exchange(kept.cookie, call);
+          return result;
+        } finally {
+          const sent = jar.lastSent();
+          if (sent !== undefined) {
+            kept.cookie = sent.maxAge === 0 ? undefined : sent.value;
+          }
         }
-        return result;
       };
       return { name, kept, request };
     },
