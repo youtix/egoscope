@@ -11,10 +11,10 @@ import type { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
 
 // The requests of the tests of `requests.ts` and `log-out.ts`, shared by `requests.test.ts`,
-// `lockout.test.ts` and `log-out.test.ts`. Their `vi.mock` factories and the `vi.hoisted` object those read stay in
-// each test file: this file imports nothing from the test runner. `instance()` resets the
-// modules, so the cookies live in one jar that the test file creates and hands both to its
-// `next/headers` mock and to the helpers here.
+// `lockout.test.ts` and `log-out.test.ts`. Their `vi.mock` factories and the `vi.hoisted` object
+// those read stay in each test file: this file imports nothing from the test runner.
+// `instance()` resets the modules, so the cookies live in one jar that the test file creates
+// and hands both to its `next/headers` mock and to the helpers here.
 
 /** The session cookie that a response sets, as the device reads it. */
 type SentCookie = ReturnType<NextResponse['cookies']['get']>;
@@ -134,12 +134,18 @@ export function requestHarness(jar: CookieJar, reload: ModuleReload): RequestHar
     lastSent: jar.lastSent,
     device: (name = 'Phone', cookie?: string) => {
       const kept: { cookie: string | undefined } = { cookie };
+      // The browser takes the cookie that a response set even when the request then fails:
+      // Next.js writes it as soon as the action sets it.
       const request = async <T>(call: () => Promise<T>): Promise<T> => {
-        const { result, sent } = await jar.exchange(kept.cookie, call);
-        if (sent !== undefined) {
-          kept.cookie = sent.maxAge === 0 ? undefined : sent.value;
+        try {
+          const { result } = await jar.exchange(kept.cookie, call);
+          return result;
+        } finally {
+          const sent = jar.lastSent();
+          if (sent !== undefined) {
+            kept.cookie = sent.maxAge === 0 ? undefined : sent.value;
+          }
         }
-        return result;
       };
       return { name, kept, request };
     },

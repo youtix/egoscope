@@ -15,7 +15,7 @@ import {
   START,
 } from './request-harness';
 
-import type { Database, DatabaseResult } from '@/lib/db';
+import type { Database, DatabaseResult, Transaction } from '@/lib/db';
 import type { FixedClock } from '@/lib/time';
 
 // The logout as the requests reach it (IHM-08, TRV-62, DSN-33, CL-IHM-10): the sessions end in
@@ -43,7 +43,7 @@ type Scope = Parameters<Auth['logOut']>[0];
 const DATABASE_SUITE = { timeout: DATABASE_TEST_TIMEOUT_MS };
 const SCOPES = ['this-device', 'all-devices'] as const satisfies readonly Scope[];
 const DAY = 86_400_000;
-// A day of the first login, 30 days idle expiry (`auth.sessionIdleDays`) and a day more.
+// 31 days: one more than the 30 days without use (`auth.sessionIdleDays`) that expire a session.
 const PAST_IDLE_EXPIRY = 31 * DAY;
 const NO_SESSION = { ok: false, error: { kind: 'no-session' } };
 const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } };
@@ -70,6 +70,17 @@ async function twoDevices() {
   await chosenOn(auth, computer);
   await logIn(auth, phone, CHOSEN);
   return { auth, computer, phone };
+}
+
+/** Notes every statement that `tx` sends from now on, as its query logger receives it. */
+function recordStatements(tx: Transaction, statements: string[]): void {
+  Object.assign(tx._.session, {
+    logger: {
+      logQuery: (query: string) => {
+        statements.push(query);
+      },
+    },
+  });
 }
 
 /** Logs `on` out with `scope`, as a request. */
@@ -209,6 +220,43 @@ describe('logging out', DATABASE_SUITE, () => {
   );
 
   it.each(SCOPES)(
+    '[IHM-08] [CL-IHM-10] answers no-session for %s from a device whose cookie names no session, removes it and ends nothing',
+    async (scope) => {
+      const { auth, computer } = await twoDevices();
+      // A well-formed value whose token no session row holds.
+      const stranger = device('Stranger', `${'A'.repeat(43)}.${String(START)}`);
+      const before = await rows();
+
+      await expect(logOutOf(auth, stranger, scope)).resolves.toStrictEqual(NO_SESSION);
+
+      expect(lastSent()).toStrictEqual(REMOVAL);
+      expect(stranger.kept.cookie).toBeUndefined();
+      expect(await rows()).toStrictEqual(before);
+      await expect(check(auth, computer)).resolves.toMatchObject({ ok: true });
+    },
+  );
+
+  it.each(SCOPES)(
+    "locks the account's row before it reads a session, so that two endings take turns, for %s",
+    async (scope) => {
+      const { auth, phone } = await twoDevices();
+      const statements: string[] = [];
+      const transaction = db.transaction.bind(db);
+      vi.spyOn(db, 'transaction').mockImplementationOnce(async (callback, config) =>
+        transaction(async (tx) => {
+          recordStatements(tx, statements);
+          return callback(tx);
+        }, config),
+      );
+
+      await expect(logOutOf(auth, phone, scope)).resolves.toStrictEqual(OK);
+
+      expect(statements[0]).toMatch(/ from "accounts" for update$/u);
+      expect(statements[1]).toMatch(/ from "sessions" where "sessions"\."token_hash" = \$1$/u);
+    },
+  );
+
+  it.each(SCOPES)(
     '[IHM-08] [TRV-62] keeps the cookie and the open session of a device when the database is not ready, for %s',
     async (scope) => {
       const { phone } = await twoDevices();
@@ -274,18 +322,22 @@ describe('logging out', DATABASE_SUITE, () => {
       const dropped = new Error('Connection terminated unexpectedly');
       vi.spyOn(db, 'transaction').mockRejectedValueOnce(dropped);
       await expect(logOutOf(auth, phone, scope)).rejects.toBe(dropped);
+      clock.advance(DAY);
+      const at = START + DAY;
 
       await expect(logOutOf(auth, phone, scope)).resolves.toStrictEqual(OK);
 
       expect(lastSent()).toStrictEqual(REMOVAL);
-      const after = await rows();
-      expect({ last: after.sessions.at(-1), account: after.account }).toStrictEqual({
-        last: loggedOut(START),
-        account:
-          scope === 'all-devices'
-            ? [{ endedAt: new Date(START), reason: 'logged_out' }]
-            : before.account,
-      });
+      expect(phone.kept.cookie).toBeUndefined();
+      expect(await rows()).toStrictEqual(
+        scope === 'all-devices'
+          ? {
+              sessions: [PASSWORD_CHANGED, loggedOut(at), loggedOut(at)],
+              account: [{ endedAt: new Date(at), reason: 'logged_out' }],
+              journal: [...before.journal, 'logged_out_everywhere'],
+            }
+          : { ...before, sessions: [PASSWORD_CHANGED, OPEN, loggedOut(at)] },
+      );
     },
   );
 
