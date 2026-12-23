@@ -24,6 +24,7 @@ import {
 import { namesOfPlayers, screenContext, trendScreen, trendZoneStatement } from './queries';
 
 import type { Database } from '@/lib/db';
+import type { LeaguePlayer } from '@/lib/testing';
 
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
@@ -75,7 +76,7 @@ async function trendDatabase(): Promise<Readonly<{ db: Database; ansel: string }
 /** Writes the invented player `source` with a profile of `eventTypeId`, and an import that covered `covered` of what its request `planned`. */
 async function insertCoveredPlayer(
   db: Database,
-  source: string,
+  source: LeaguePlayer,
   {
     planned,
     covered,
