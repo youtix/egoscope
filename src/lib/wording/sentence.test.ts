@@ -397,6 +397,7 @@ describe('fixed sentences', () => {
         'sensitivity.decrease',
         'sensitivity.levelAndDirection',
         'sensitivity.proportionAsCounts',
+        'tracking.pairName',
         'interface.deviceDescription',
         'interface.teamName',
         'interface.correctionEntry',
