@@ -298,16 +298,17 @@ describe('the runs of a task', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ]);
     });
 
-    it('[STA-32] [CL-TRV-23] leaves a run that ended, one that has not started and a run of another task as they are', async () => {
+    it('[STA-32] [CL-TRV-23] leaves a run that ended, one that has not started and a run of another task as they are, and the one that runs meanwhile', async () => {
       const finished = await insert({ ...update, ...started, ...ended });
       const requested = await insert({ ...update, trigger: 'on_demand' });
       const purging = await insert(started);
+      const running = await insert({ ...update, ...started });
 
       for (const { id } of [finished, requested, purging]) {
         await recordUpdateDay(db, id, FACTS);
       }
 
-      expect(await allRuns(db)).toStrictEqual([finished, requested, purging]);
+      expect(await allRuns(db)).toStrictEqual([finished, requested, purging, running]);
     });
   });
 });
