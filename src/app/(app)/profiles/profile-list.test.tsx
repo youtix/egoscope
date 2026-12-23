@@ -33,6 +33,7 @@ type LineShape = Readonly<{
   verdict?: CalculationValues['verdict'];
   confidence?: CalculationValues['profileConfidence'];
   validCount?: number;
+  trackedValidCount?: number;
   threshold?: number;
   isArchived?: boolean;
 }>;
@@ -47,14 +48,15 @@ const NO_GAPS: CalculationValues['gaps'] = {
   rangeHigh: null,
 };
 
-/** The values of a profile of `validCount` historical valid cases, none other, with its verdict, confidence and threshold. */
+/** The values of a profile of `validCount` valid cases, `trackedValidCount` of them tracked and the others historical, with its verdict, confidence and threshold. */
 function valuesOf({
   validCount,
+  trackedValidCount,
   verdict,
   profileConfidence,
   validCaseThreshold,
 }: Pick<CalculationValues, 'verdict' | 'profileConfidence' | 'validCaseThreshold'> &
-  Readonly<{ validCount: number }>): CalculationValues {
+  Readonly<{ validCount: number; trackedValidCount: number }>): CalculationValues {
   return {
     view: 'all_cases',
     tally: {
@@ -68,8 +70,8 @@ function valuesOf({
       notMeasurableCount: 0,
       coOccurringCount: 0,
       provisionalGapCount: 0,
-      historicalValidCount: validCount,
-      trackedValidCount: 0,
+      historicalValidCount: validCount - trackedValidCount,
+      trackedValidCount,
       lowResearchConfidenceCount: 0,
       aboveZeroCount: validCount,
       belowZeroCount: 0,
@@ -99,6 +101,7 @@ function lineOf(shape: LineShape): ProfileLine {
     typeName: type.name,
     values: valuesOf({
       validCount: shape.validCount ?? 7,
+      trackedValidCount: shape.trackedValidCount ?? 0,
       verdict: shape.verdict ?? { level: 'probable', direction: 'increase' },
       profileConfidence: shape.confidence ?? 'high',
       validCaseThreshold: shape.threshold ?? 5,
@@ -200,6 +203,10 @@ describe('ProfileList', () => {
     renderList(screenOf([], { total: 41, query: { ...NO_FILTER, eventTypeId: BIRTHDAY.id } }));
 
     expect(screen.getByText('0 "Player\'s birthday" profiles of 41')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
+    expect(
+      screen.getByText('No profile matches these filters: clear them to see every profile.'),
+    ).toBeVisible();
   });
 
   it('[IHM-49] states the total alone while no filter applies, and offers no way back to it', () => {
@@ -222,6 +229,7 @@ describe('ProfileList', () => {
       ['All types', 'Media storm', "Player's birthday"],
     ]);
     expect(screen.getByRole('combobox', { name: 'Player' })).toHaveValue(OREN.id);
+    expect(screen.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Type' })).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Show the profiles' })).toBeVisible();
   });
@@ -255,6 +263,20 @@ describe('ProfileList', () => {
       screen.getByRole('link', { name: "Open the profile of Player's birthday" }),
     ).toHaveAttribute('href', `/players/${OREN.id}/profiles/birthday`);
     await expectSoundScreen();
+  });
+
+  it('[SEN-31] [SEN-38] [CL-VUE-13] counts the tracked valid cases with the historical ones against the threshold of the calculation', () => {
+    renderList(screenOf([lineOf({ id: 1, validCount: 6, trackedValidCount: 2, threshold: 6 })]));
+
+    const line = screen.getByRole('article');
+    expect(within(line).getByText('probable, increase')).toBeVisible();
+    expect(within(line).getByText('6 valid cases')).toBeVisible();
+    expect(within(line).queryByText(/inconclusive for this player/u)).not.toBeInTheDocument();
+    expect(
+      within(line)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toStrictEqual(['Verdict', 'Profile confidence']);
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definitions of the verdict labels on the first verdict shown, and writes the later ones as text', () => {

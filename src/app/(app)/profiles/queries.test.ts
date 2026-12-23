@@ -61,17 +61,27 @@ async function openDatabase(): Promise<Database> {
   return database.db;
 }
 
-/** Two players, each with a profile of the media storm and one of the rookie wall, inconclusive below the case threshold. */
-async function twoPlayersTwoTypes(db: Database): Promise<void> {
+/** The media storm and the rookie wall, then the players of `typesOf`, each with an inconclusive profile below the case threshold for each of his types. */
+async function profilesOf(
+  db: Database,
+  typesOf: readonly (readonly [LeaguePlayer, readonly string[]])[],
+): Promise<void> {
   await insertEventType(db);
   await insertEventType(db, ROOKIE_TYPE);
-  for (const source of ['p04', 'p01'] as const) {
+  for (const [source, eventTypeIds] of typesOf) {
     await insertPlayer(db, { source });
-    for (const eventTypeId of [ROOKIE_TYPE.id, MEDIA_STORM]) {
+    for (const eventTypeId of eventTypeIds) {
       await insertProfile(db, { playerId: leaguePlayerId(source), eventTypeId });
     }
   }
 }
+
+/** Two players, each with a profile of the media storm and one of the rookie wall. */
+const twoPlayersTwoTypes = async (db: Database): Promise<void> =>
+  profilesOf(db, [
+    ['p04', [ROOKIE_TYPE.id, MEDIA_STORM]],
+    ['p01', [ROOKIE_TYPE.id, MEDIA_STORM]],
+  ]);
 
 /** The players, the types and the lines of a screen, by name. */
 const shown = (list: Awaited<ReturnType<typeof readProfilesScreen>>) => ({
@@ -156,7 +166,12 @@ async function lowerPossibleThreshold(db: Database): Promise<void> {
 describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[IHM-49] lists every profile without a filter, and offers every player in the order of the list and every type by name', async () => {
     const db = await openDatabase();
-    await twoPlayersTwoTypes(db);
+    // The first player of the list has the media storm alone, so that the types appear in
+    // the list in another order than their names.
+    await profilesOf(db, [
+      ['p04', [ROOKIE_TYPE.id, MEDIA_STORM]],
+      ['p01', [MEDIA_STORM]],
+    ]);
 
     const list = await readProfilesScreen(db, NO_FILTER);
 
@@ -164,12 +179,11 @@ describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       players: ['Ansel Varga', 'Corwin Ashgrove'],
       types: ['A rookie wall', 'Media storm'],
       lines: [
-        'Ansel Varga, A rookie wall',
         'Ansel Varga, Media storm',
         'Corwin Ashgrove, A rookie wall',
         'Corwin Ashgrove, Media storm',
       ],
-      total: 4,
+      total: 3,
     });
     expect([list.query, list.zone]).toStrictEqual([NO_FILTER, 'Europe/Paris']);
   });
