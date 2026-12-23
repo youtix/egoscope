@@ -367,6 +367,7 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-SEN-16] starts the recalculation that the deletion recorded once its transaction has committed', async () => {
     const db = await servedDatabase();
     const { event } = await historicalEvent(db);
+    steps.length = 0;
 
     await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toBeInstanceOf(
       harness.Redirected,
