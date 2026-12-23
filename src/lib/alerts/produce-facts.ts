@@ -79,12 +79,15 @@ export type JoiningFact = Readonly<{
 }>;
 
 /**
- * Whether the joining is known before the tip-off of its sheet's current expected game
- * (TEL-12): its instant comes strictly before the start that the live entry records, the
- * deemed start of a game whose time is to be determined included; always so while the
- * expected game is unknown.
+ * Whether the instant of a joining comes before the tip-off of its sheet's current expected
+ * game (TEL-12, CL-ALE-07), which decides its alert update and the freeze of the caveats:
+ * strictly before the start that the live entry records, the deemed start of a game whose
+ * time is to be determined included; always so while the expected game is unknown.
  */
-async function isBeforeTipOff(tx: Transaction, joining: JoiningFact): Promise<boolean> {
+export async function isBeforeTipOff(
+  tx: Transaction,
+  joining: Pick<JoiningFact, 'sheetId' | 'at'>,
+): Promise<boolean> {
   const [current] = await tx
     .select({ start: alertSheetExpectedGames.scheduledStartAt })
     .from(alertSheetExpectedGames)

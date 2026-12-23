@@ -1,7 +1,7 @@
-import { and, asc, eq, or } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { alertSheetCaveats, createTestDatabase, eventTypes, games } from '@/lib/db';
+import { createTestDatabase, eventTypes, games } from '@/lib/db';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
@@ -13,19 +13,18 @@ import {
   insertExpectedGame,
   insertLeagueSeason,
   insertPlayer,
-  insertSheetCaveat,
   insertSheetEvent,
   insertSheetSection,
   insertSheetSnapshot,
   MEDIA_STORM,
+  readInStorageOrder,
   setOwnerParam,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { sheetCaveatSet, writeCaveats } from './produce-caveats';
+import { sheetCaveatSet } from './produce-caveats';
 
-import type { CaveatScope } from './produce-caveats';
 import type { AlertSheetRow } from './types';
 import type {
   alertSheetExpectedGames,
@@ -95,11 +94,14 @@ const B_CONFIDENCE = 86;
 // Under the default threshold of 70 plus the vigilance margin of 10.
 const NEAR_THRESHOLD = 75;
 const SMALL_SAMPLE: Caveat = { kind: 'small_sample', eventTypeId: MEDIA_STORM };
+const HIGH_STAKES: Caveat = { kind: 'known_context', knownContextReasons: ['high_stakes'] };
 const EITHER_WAY: Caveat = {
   kind: 'effect_direction',
   eventTypeId: MEDIA_STORM,
   form: 'either_way',
 };
+/** The kinds of `caveats`, in their order. */
+const kindsOf = (caveats: readonly Caveat[]) => caveats.map((caveat) => caveat.kind);
 
 describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -188,27 +190,6 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
   const caveatsOf = async (sheet: AlertSheetRow) =>
     db.transaction(async (tx) => sheetCaveatSet(tx, sheet));
 
-  /** The caveats of the sheet as stored, in the order they were written. */
-  async function storedOf(sheetId: number) {
-    const rows = await db
-      .select()
-      .from(alertSheetCaveats)
-      .where(eq(alertSheetCaveats.alertSheetId, sheetId))
-      .orderBy(asc(alertSheetCaveats.id));
-    return rows.map(({ kind, eventTypeId, playerEventId, knownContextReasons, computedAt }) => ({
-      kind,
-      eventTypeId,
-      playerEventId,
-      knownContextReasons,
-      computedAt: computedAt.getTime(),
-    }));
-  }
-
-  const write = async (sheetId: number, caveats: readonly Caveat[], scope: CaveatScope) =>
-    db.transaction(async (tx) =>
-      writeCaveats(tx, { sheetId, caveats, at: new Date(AT + 1) }, scope),
-    );
-
   it('[ALE-16] [CL-ALE-03] gives worked example B only the small sample and the direction either way', async () => {
     const { sheet } = await sheetWith();
     expect(await caveatsOf(sheet)).toStrictEqual([SMALL_SAMPLE, EITHER_WAY]);
@@ -256,11 +237,7 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       .set({ phase: 'playoffs', isEliminationGame: true })
       .where(eq(games.id, gameId));
     const { sheet } = await sheetWith({ gameId });
-    expect(await caveatsOf(sheet)).toStrictEqual([
-      SMALL_SAMPLE,
-      EITHER_WAY,
-      { kind: 'known_context', knownContextReasons: ['high_stakes'] },
-    ]);
+    expect(await caveatsOf(sheet)).toStrictEqual([SMALL_SAMPLE, EITHER_WAY, HIGH_STAKES]);
   });
 
   it('[ALE-16] [H-ALE-06] [DET-32] marks a confidence near the threshold, a dating to verify and the known context of its event, never a lifted mark', async () => {
@@ -309,64 +286,6 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       ['small_sample', 'effect_direction', 'several_events'],
       ['small_sample', 'effect_direction'],
     ]);
-  });
-
-  it('[ALE-16] [CL-ALE-07] replaces the whole set before the freeze: the rows that no longer apply go, the new ones come, the others stay', async () => {
-    const { sheet } = await sheetWith();
-    await insertSheetCaveat(db, {
-      alertSheetId: sheet.id,
-      overrides: { eventTypeId: MEDIA_STORM },
-    });
-    await insertSheetCaveat(db, { alertSheetId: sheet.id, overrides: { kind: 'late_sheet' } });
-    const highStakes: Caveat = { kind: 'known_context', knownContextReasons: ['high_stakes'] };
-    const caveats = [SMALL_SAMPLE, EITHER_WAY, highStakes];
-    expect(await write(sheet.id, caveats, { kind: 'whole' })).toBe(3);
-    expect(await storedOf(sheet.id)).toStrictEqual([
-      {
-        kind: 'small_sample',
-        eventTypeId: MEDIA_STORM,
-        playerEventId: null,
-        knownContextReasons: null,
-        computedAt: AT,
-      },
-      {
-        kind: 'effect_direction',
-        eventTypeId: MEDIA_STORM,
-        playerEventId: null,
-        knownContextReasons: null,
-        computedAt: AT + 1,
-      },
-      {
-        kind: 'known_context',
-        eventTypeId: null,
-        playerEventId: null,
-        knownContextReasons: ['high_stakes'],
-        computedAt: AT + 1,
-      },
-    ]);
-    expect(await write(sheet.id, caveats, { kind: 'whole' })).toBe(0);
-  });
-
-  it('[ALE-19] [ALE-20] [CL-ALE-07] adds after the freeze only what a section added then brings, the frozen caveats unchanged', async () => {
-    const { sheet, playerEventId } = await sheetWith();
-    await insertSheetCaveat(db, { alertSheetId: sheet.id, overrides: { kind: 'late_sheet' } });
-    const scope: CaveatScope = { kind: 'added', eventTypeId: TRADE_REQUEST, playerEventId };
-    const caveats: readonly Caveat[] = [
-      SMALL_SAMPLE,
-      { kind: 'effect_direction', eventTypeId: TRADE_REQUEST, form: 'either_way' },
-      { kind: 'known_context', knownContextReasons: ['high_stakes'] },
-      { kind: 'several_events' },
-      { kind: 'dating_to_verify', playerEventId },
-    ];
-    expect(await write(sheet.id, caveats, scope)).toBe(3);
-    const stored = await storedOf(sheet.id);
-    expect(stored.map(({ kind, eventTypeId }) => [kind, eventTypeId])).toStrictEqual([
-      ['late_sheet', null],
-      ['effect_direction', TRADE_REQUEST],
-      ['several_events', null],
-      ['dating_to_verify', null],
-    ]);
-    expect(await write(sheet.id, caveats, scope)).toBe(0);
   });
 
   it('[ALE-16] [ALE-14] [CL-ALE-13] marks a type not covered unless it is calendar-derived, and a criterion switched off for the type', async () => {
@@ -476,18 +395,88 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     expect(await caveatsOf(sheet)).toStrictEqual([SMALL_SAMPLE, EITHER_WAY]);
   });
 
-  it('[ALE-16] [CL-ALE-07] replaces a known context whose reasons changed', async () => {
-    const { sheet } = await sheetWith();
-    await insertSheetCaveat(db, {
-      alertSheetId: sheet.id,
-      overrides: { kind: 'known_context', knownContextReasons: ['high_stakes'] },
+  it('[ALE-16] [H-ALE-06] [CL-ALE-07] compares the frozen values with the thresholds in force, not with their defaults', async () => {
+    const profile = await sheetWith({ snapshots: [MEDIUM_A] });
+    const uncovered = await sheetWith({
+      snapshots: [MEDIUM_A, TREND_B],
+      section: { typeNotCovered: true },
     });
-    const injury: Caveat = {
-      kind: 'known_context',
-      knownContextReasons: ['injury_return_flagged'],
-    };
-    expect(await write(sheet.id, [injury], { kind: 'whole' })).toBe(2);
-    const stored = await storedOf(sheet.id);
-    expect(stored.map((row) => row.knownContextReasons)).toStrictEqual([['injury_return_flagged']]);
+    const byDefault = [
+      kindsOf(await caveatsOf(profile.sheet)),
+      kindsOf(await caveatsOf(uncovered.sheet)),
+    ];
+    // The profile has 7 valid cases and the trend 15 players.
+    await setOwnerParam(db, 'sensitivity.minValidCases', 8);
+    const moreCases = kindsOf(await caveatsOf(profile.sheet));
+    await setOwnerParam(db, 'sensitivity.minValidCases', 5);
+    await setOwnerParam(db, 'sensitivity.trendMinPlayers', 16);
+    const morePlayers = kindsOf(await caveatsOf(uncovered.sheet));
+    // The detection confidence is 86: below 77 plus the margin of 10, then below 70 plus 17.
+    await setOwnerParam(db, 'detection.threshold', 77);
+    const higherThreshold = kindsOf(await caveatsOf(profile.sheet));
+    await setOwnerParam(db, 'detection.threshold', 70);
+    await setOwnerParam(db, 'alerts.confidenceVigilanceMargin', 17);
+    const widerMargin = kindsOf(await caveatsOf(profile.sheet));
+    expect(byDefault).toStrictEqual([
+      ['effect_direction'],
+      ['effect_direction', 'type_not_covered'],
+    ]);
+    expect([moreCases, morePlayers, higherThreshold, widerMargin]).toStrictEqual([
+      ['small_sample', 'effect_direction'],
+      ['small_sample', 'effect_direction', 'type_not_covered'],
+      ['effect_direction', 'confidence_near_threshold'],
+      ['effect_direction', 'confidence_near_threshold'],
+    ]);
+  });
+
+  it('[ALE-16] [SEN-14] [CL-ALE-19] gives a playoff game that eliminates nobody high stakes only while every playoff game counts as such, and only to the sheet that ends on it', async () => {
+    const nov10 = await teamOneGameOn(db, '2026-11-10');
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    await db.update(games).set({ phase: 'playoffs' }).where(eq(games.id, nov13.gameId));
+    const { sheet } = await sheetWith({ gameId: nov13.gameId });
+    const other = await sheetWith({ gameId: nov10.gameId });
+    const byDefault = await caveatsOf(sheet);
+    await setOwnerParam(db, 'sensitivity.allPlayoffGamesUnusualStakes', true);
+    expect([byDefault, await caveatsOf(sheet), await caveatsOf(other.sheet)]).toStrictEqual([
+      [SMALL_SAMPLE, EITHER_WAY],
+      [SMALL_SAMPLE, EITHER_WAY, HIGH_STAKES],
+      [SMALL_SAMPLE, EITHER_WAY],
+    ]);
+  });
+
+  it('[ALE-16] [D-19] names the high stakes flagged on the event itself, whatever its expected game', async () => {
+    const { sheet } = await sheetWith({
+      event: { gameStakes: 'high', gameStakesOrigin: 'classification' },
+    });
+    expect(await caveatsOf(sheet)).toStrictEqual([SMALL_SAMPLE, EITHER_WAY, HIGH_STAKES]);
+  });
+
+  it('[ALE-16] [ALE-20] gives each section its own events and snapshots, in the order the sections and the events were added', async () => {
+    const { sheet, sectionId, playerEventId } = await sheetWith({
+      snapshots: [MEDIUM_A],
+      confidence: NEAR_THRESHOLD,
+      section: { addedAt: new Date(AT + 2) },
+    });
+    const earlier = await insertSheetSection(db, {
+      alertSheetId: sheet.id,
+      overrides: { kind: 'later_event', eventTypeId: TRADE_REQUEST, addedAt: new Date(AT + 1) },
+    });
+    const overrides = { detectionConfidenceAtIssue: NEAR_THRESHOLD, addedAt: new Date(AT - 1) };
+    const { id: first } = await insertDetectedEvent(db, { playerId });
+    await insertSheetEvent(db, { sectionId, playerEventId: first, overrides });
+    const { id: ofTrade } = await insertDetectedEvent(db, {
+      playerId,
+      overrides: { eventTypeId: TRADE_REQUEST, sheetEventTypeId: TRADE_REQUEST },
+    });
+    await insertSheetEvent(db, { sectionId: earlier.id, playerEventId: ofTrade, overrides });
+    expect(await readInStorageOrder(db, async (tx) => sheetCaveatSet(tx, sheet))).toStrictEqual([
+      { ...EITHER_WAY, eventTypeId: TRADE_REQUEST },
+      OPPOSITE,
+      { kind: 'several_events' },
+      ...[ofTrade, first, playerEventId].map((id) => ({
+        kind: 'confidence_near_threshold',
+        playerEventId: id,
+      })),
+    ]);
   });
 });

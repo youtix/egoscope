@@ -120,6 +120,20 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
       expectedGameEntry(tx, { alertSheetId: 5, expected, recordedAt: new Date(NOW) }),
     );
 
+  /** The team that team 1 plays in the game `gameId`. */
+  async function opponentIn(gameId: number): Promise<number> {
+    const [row] = await db.select().from(games).where(eq(games.id, gameId));
+    const opponent = row?.homeTeamId === team1 ? row.awayTeamId : row?.homeTeamId;
+    return opponent ?? 0;
+  }
+
+  /** Has team 1 play the game `gameId` at home or away, against the same opponent. */
+  async function onSide(gameId: number, isHome: boolean) {
+    const opponent = await opponentIn(gameId);
+    const [homeTeamId, awayTeamId] = isHome ? [team1, opponent] : [opponent, team1];
+    await db.update(games).set({ homeTeamId, awayTeamId }).where(eq(games.id, gameId));
+  }
+
   it('[ALE-15] [SUI-03] [CL-ALE-02] gives a detected event the first game of his team after its reference instant, no game of its day being passed', async () => {
     const nov10 = await teamOneGameOn(db, '2026-11-10');
     const expected = await read({ origin: 'detected', playerId: P01, referenceAt: NOW });
@@ -147,6 +161,46 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
       [nov7.gameId, team1, null],
       [nov10.gameId, team1, nov7.gameId],
     ]);
+  });
+
+  it('[ALE-15] [CL-ALE-02] names the passed game whether his team plays it at home or away', async () => {
+    const nov7 = await teamOneGameOn(db, '2026-11-07');
+    const referenceAt = toEpochMs(nov7.scheduledStartAt + MINUTE_MS);
+    const passed = [];
+    for (const isHome of [true, false]) {
+      await onSide(nov7.gameId, isHome);
+      const expected = await read({ origin: 'detected', playerId: P01, referenceAt });
+      passed.push(expected.state === 'current' && expected.passedGameId);
+    }
+    expect(passed).toStrictEqual([nov7.gameId, nov7.gameId]);
+  });
+
+  it('[ALE-15] [CL-ALE-02] names the latest of two games of the reference day as passed, and no other team’s game', async () => {
+    const nov7 = await teamOneGameOn(db, '2026-11-07');
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    const [other] = await db
+      .select({ id: games.id })
+      .from(games)
+      .where(
+        and(
+          eq(games.gameDayOn, '2026-11-07'),
+          ne(games.homeTeamId, team1),
+          ne(games.awayTeamId, team1),
+        ),
+      );
+    const startAfter = async (gameId: number, minutes: number) =>
+      db
+        .update(games)
+        .set({
+          gameDayOn: '2026-11-07',
+          scheduledStartAt: new Date(nov7.scheduledStartAt + minutes * MINUTE_MS),
+        })
+        .where(eq(games.id, gameId));
+    await startAfter(nov13.gameId, 1);
+    await startAfter(other?.id ?? 0, 2);
+    const referenceAt = toEpochMs(nov7.scheduledStartAt + 3 * MINUTE_MS);
+    const expected = await read({ origin: 'detected', playerId: P01, referenceAt });
+    expect(expected.state === 'current' && expected.passedGameId).toBe(nov13.gameId);
   });
 
   it('[CL-ALE-02] names no game whose time is to be determined, or that was postponed or canceled, as passed', async () => {
@@ -226,23 +280,30 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
     ]);
   });
 
-  it('[ALE-15] [CL-ALE-02] [CL-ALE-20] records the game with the start and time-TBD flag of its row, the opponent, the side and the passed game', async () => {
+  it('[ALE-15] [CL-ALE-02] [CL-ALE-20] records the game with the start and time-TBD flag of its row, the side, the opponent of that side and the passed game', async () => {
+    const nov7 = await teamOneGameOn(db, '2026-11-07');
     const nov10 = await teamOneGameOn(db, '2026-11-10');
     await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, nov10.gameId));
-    const expected = await read({ origin: 'detected', playerId: P01, referenceAt: NOW });
-    const [row] = await db.select().from(games).where(eq(games.id, nov10.gameId));
-    const isHome = row?.homeTeamId === team1;
-    expect(await entryOf(expected)).toStrictEqual({
+    const referenceAt = toEpochMs(nov7.scheduledStartAt + MINUTE_MS);
+    const entries = [];
+    for (const isHome of [true, false]) {
+      await onSide(nov10.gameId, isHome);
+      entries.push(await entryOf(await read({ origin: 'detected', playerId: P01, referenceAt })));
+    }
+    const recorded = {
       alertSheetId: 5,
       state: 'current',
       gameId: nov10.gameId,
       scheduledStartAt: new Date(nov10.scheduledStartAt),
       isStartTimeTbd: true,
-      opponentTeamId: isHome ? row.awayTeamId : row?.homeTeamId,
-      isHome,
-      passedGameId: null,
+      opponentTeamId: await opponentIn(nov10.gameId),
+      passedGameId: nov7.gameId,
       recordedAt: new Date(NOW),
-    });
+    };
+    expect(entries).toStrictEqual([
+      { ...recorded, isHome: true },
+      { ...recorded, isHome: false },
+    ]);
   });
 
   it('[ALE-15] [CL-ALE-20] records an unknown game with its reason, without a start and not to be determined', async () => {

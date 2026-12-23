@@ -1,6 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { alertSheetEvents, alertSheets, createTestDatabase } from '@/lib/db';
 import { placeEvent } from '@/lib/stats-engine';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -12,6 +13,7 @@ import {
   insertPlayer,
   insertSheetEvent,
   insertSheetSection,
+  readInStorageOrder,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -152,6 +154,32 @@ describe(
         sheets,
       );
       expect(placement).toStrictEqual({ kind: 'new_sheet', relatedSheets: sheets });
+    });
+
+    it('[ALE-03] [ALE-20] gives each of two sheets its own game and events, by sheet number, its events in the order they were placed', async () => {
+      const [one, two, three] = [await eventId(), await eventId(), await eventId()];
+      const first = await sheetWith([one, two]);
+      const second = await sheetWith([three]);
+      await insertExpectedGame(db, { alertSheetId: first, gameId: nov10 });
+      await insertExpectedGame(db, { alertSheetId: second, gameId: nov13 });
+      // A row written again is stored last, so that only the order asked for gives it first.
+      await db.update(alertSheets).set({ isLate: true }).where(eq(alertSheets.id, first));
+      await db
+        .update(alertSheetEvents)
+        .set({ detectionConfidenceAtIssue: 80 })
+        .where(eq(alertSheetEvents.playerEventId, one));
+      const sheets = await readInStorageOrder(db, async (tx) => groupingSheets(tx, playerId));
+      expect(
+        sheets.map((sheet) => [
+          sheet.number,
+          sheet.expectedGameIdAtDetection,
+          sheet.currentExpectedGameId,
+          sheet.eventIds,
+        ]),
+      ).toStrictEqual([
+        [first, nov10, nov10, [one, two]],
+        [second, nov13, nov13, [three]],
+      ]);
     });
 
     it('[ALE-03] reads the sheets of this player alone', async () => {
