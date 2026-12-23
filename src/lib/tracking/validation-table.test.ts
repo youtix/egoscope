@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -49,6 +49,8 @@ import type { EpochMs } from '@/lib/time';
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const FOURTH_TIP_OFF = toEpochMs(Date.UTC(2026, 10, 5, 0, 30));
 const HOUR = 3_600_000;
+// An hour after NOW, when the owner changes a parameter.
+const LATER = toEpochMs(NOW + 3_600_000);
 const DAY = 24 * HOUR;
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
@@ -250,25 +252,31 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[SUI-25] [CL-SUI-04] heads the rows with the withdrawn-events counter, the last change that affects calculations with its journal entry, and the instant of the read', async () => {
     await insertWithdrawnEventCount(db, WITHDRAWN_EVENTS);
+    // `insertLeagueSeason` set the league's baseline of nine games at NOW, a change that affects
+    // calculations; the owner changes a threshold an hour later.
     const before = await validationTable(db);
-    await setOwnerParam(db, 'tracking.categoryThreshold', 0.3);
+    const restoreClock = installFakeClock(fixedClock(LATER));
+    try {
+      await setOwnerParam(db, 'tracking.categoryThreshold', 0.3);
+    } finally {
+      restoreClock();
+    }
     const [change] = await db
       .select({ journalEntryId: parameterChanges.journalEntryId })
-      .from(parameterChanges);
+      .from(parameterChanges)
+      .orderBy(desc(parameterChanges.id))
+      .limit(1);
 
     const after = await validationTable(db);
 
-    expect(before).toMatchObject({
-      withdrawnEventCount: WITHDRAWN_EVENTS,
-      lastCalculationChange: null,
-      computedAt: NOW,
-    });
-    expect(change?.journalEntryId).not.toBeNull();
+    expect([before.withdrawnEventCount, before.computedAt]).toStrictEqual([WITHDRAWN_EVENTS, NOW]);
+    expect(before.lastCalculationChange?.changedAt).toBe(NOW);
     expect(after).toMatchObject({
       withdrawnEventCount: WITHDRAWN_EVENTS,
-      lastCalculationChange: { changedAt: NOW, journalEntryId: change?.journalEntryId },
+      lastCalculationChange: { changedAt: LATER, journalEntryId: change?.journalEntryId },
       computedAt: NOW,
     });
+    expect(change?.journalEntryId).not.toBe(before.lastCalculationChange?.journalEntryId);
   });
 
   it('[SUI-23] [CL-SUI-20] keeps the rows that name the chosen player, type or both, with the overall rows computed over every case', async () => {

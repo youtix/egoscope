@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, eventTypes } from '@/lib/db';
+import { boxScores, createTestDatabase, eventTypes, games as gameRows } from '@/lib/db';
 import {
   applyScenarios,
   DATABASE_TEST_TIMEOUT_MS,
@@ -24,6 +24,7 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { trackedCase } from './queries';
+import { required } from './stored-values';
 import { validationInput } from './validation-input';
 
 import type { TrackedCase } from './queries';
@@ -220,6 +221,26 @@ const dismissedAt = (at: number) =>
     dismissedAt: new Date(at),
   }) as const;
 
+/**
+ * The first two games that the first player played in 2024-25, after which the league's lines
+ * give him a final baseline: the measured games of his valid historical cases.
+ */
+async function historicalGames(db: Database): Promise<readonly Game[]> {
+  await insertLeagueSeason(db, '2024-25');
+  await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2024-25' });
+  const rows = await db
+    .select({ gameId: gameRows.id, scheduledStartAt: gameRows.scheduledStartAt })
+    .from(boxScores)
+    .innerJoin(gameRows, eq(gameRows.id, boxScores.gameId))
+    .where(eq(boxScores.playerId, P01))
+    .orderBy(asc(gameRows.scheduledStartAt))
+    .limit(2);
+  return rows.map(({ gameId, scheduledStartAt }) => ({
+    gameId,
+    scheduledStartAt: toEpochMs(scheduledStartAt.getTime()),
+  }));
+}
+
 /** The scheduled start of the case's expected game, as the read model gives it. */
 async function expectedStartOf(db: Database, caseId: number): Promise<EpochMs | null> {
   const tracked = await trackedCase(db, caseId);
@@ -403,15 +424,14 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
       eventTypeId: MEDIA_STORM,
       overrides: { overallSubrow: 'general_trend', gapInForecastDirection: OTHER_GAP },
     });
+    const [measured, excluded] = await historicalGames(db);
     const valid = await insertValidCase(db, {
       playerId: P01,
-      measuredGameId: games.first.gameId,
-      eventOn: '2026-10-31',
+      measuredGameId: required(measured).gameId,
     });
     await insertValidCase(db, {
       playerId: P01,
-      measuredGameId: games.fourth.gameId,
-      eventOn: '2026-11-03',
+      measuredGameId: required(excluded).gameId,
       overrides: { status: 'excluded', statusWithoutDecision: 'measured' },
     });
 
@@ -431,7 +451,7 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
         caseId: valid.id,
         playerId: P01,
         eventTypeId: MEDIA_STORM,
-        measuredGameScheduledStartAt: games.first.scheduledStartAt,
+        measuredGameScheduledStartAt: required(measured).scheduledStartAt,
         normalizedGap: valid.normalizedGap,
       },
     ]);
@@ -449,7 +469,6 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
       .where(eq(eventTypes.id, MEDIA_STORM));
     for (const [id, status, days] of [
       ['e-type', 'proposed', 1],
-      ['f-type', 'rejected', 1],
       ['b-type', 'proposed', 1],
       ['a-type', 'withdrawn', 1],
       ['c-type', 'validated', 2],
@@ -508,17 +527,11 @@ describe('the cases spreadsheet of Lot 2', { timeout: DATABASE_TEST_TIMEOUT_MS }
     onTestFinished(database.close);
     const { db } = database;
     await insertEventType(db);
-    await insertLeagueSeason(db, '2026-27');
     await insertPlayer(db);
-    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2026-27' });
     const applied = await applyScenarios(db, ['validation-table']);
     await insertDetectedTrackedCase(db, { playerId: P01 });
-    const first = await teamOneGameOn(db, '2026-11-01');
-    await insertValidCase(db, {
-      playerId: P01,
-      measuredGameId: first.gameId,
-      eventOn: '2026-10-31',
-    });
+    const [measured] = await historicalGames(db);
+    await insertValidCase(db, { playerId: P01, measuredGameId: required(measured).gameId });
 
     const rows = await exportedCases(db);
     const cells = rows.map((row) => [row.case_id, ...TRACKED_COLUMNS.map((name) => row[name])]);

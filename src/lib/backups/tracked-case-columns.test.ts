@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { cases, createTestDatabase, games } from '@/lib/db';
+import { boxScores, cases, createTestDatabase, games } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCase,
@@ -26,8 +26,6 @@ const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const P01 = leaguePlayerId('p01');
-// A second type, so that a historical case of the measured game is no duplicate of its tracked one.
-const ARENA = 'arena-change';
 const HEADERS = [
   'recorded_in_time',
   'forecast_source',
@@ -152,13 +150,16 @@ describe(
       });
       const waiting = await insertAwaitingCase(db, { playerId: P01 });
       await insertTrackedCase(db, { caseId: waiting.id });
-      await insertEventType(db, { id: ARENA, name: 'Arena change' });
-      await insertValidCase(db, {
-        playerId: P01,
-        measuredGameId: fourth.gameId,
-        eventOn: '2026-11-03',
-        overrides: { eventTypeId: ARENA },
-      });
+      await insertLeagueSeason(db, '2024-25');
+      await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2024-25' });
+      const [historical] = await db
+        .select({ gameId: boxScores.gameId })
+        .from(boxScores)
+        .innerJoin(games, eq(games.id, boxScores.gameId))
+        .where(eq(boxScores.playerId, P01))
+        .orderBy(asc(games.scheduledStartAt))
+        .limit(1);
+      await insertValidCase(db, { playerId: P01, measuredGameId: historical?.gameId ?? 0 });
 
       await expect(columnsOfCases(db)).resolves.toStrictEqual([
         [true, 'player_profile', 'probable', 'increase', 0.8, false, 'confirmed'],
