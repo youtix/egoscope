@@ -1,4 +1,3 @@
-import { paths } from '@/lib/navigation';
 import { err, ok } from '@/lib/result';
 import { getType, listByStatus } from '@/lib/taxonomy';
 import { sentence } from '@/lib/wording';
@@ -7,6 +6,7 @@ import type { MergeChoice } from './merge-fields';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { EventTypeStatus, TypeDetail, TypeRef } from '@/lib/taxonomy';
+import type { Route } from 'next';
 
 // The fewest types that a merge takes: a surviving type and one absorbed type (TAX-27).
 const MINIMUM_MERGED_TYPES = 2;
@@ -142,12 +142,12 @@ export function refusalSentence(refusal: ChoiceRefusal): string {
  * The address of the chosen types (TAX-27): /types/merge with `type` once per chosen type,
  * the surviving type first, and `survivor` once, each identifier as the database gives it.
  */
-export function chosenAddress({ survivor, absorbed }: ChosenTypes): string {
+export function chosenAddress({ survivor, absorbed }: ChosenTypes): Route {
   const parameters = new URLSearchParams(
     [survivor, ...absorbed].map((type) => [TYPE_PARAMETER, type.id]),
   );
   parameters.append(SURVIVOR_PARAMETER, survivor.id);
-  return `${paths.mergeTypes()}?${parameters.toString()}`;
+  return `/types/merge?${parameters.toString()}`;
 }
 
 /**
