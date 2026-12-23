@@ -302,6 +302,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-request-to-do',
       'own-request-to-edit',
       'own-type-to-reject',
+      'own-type-to-split',
       'own-type-to-withdraw',
       'own-types-to-merge',
       'own-types-to-validate',

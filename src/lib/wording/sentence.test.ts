@@ -20,6 +20,7 @@ import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
 import { taxonomyTypeSheetSentences } from './sentences/taxonomy-type-sheet';
+import { taxonomyTypeSplitSentences } from './sentences/taxonomy-type-split';
 import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
 import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
 import { trackingSentences } from './sentences/tracking';
@@ -44,6 +45,7 @@ const SPEC_FILES = [
   'sensitivity.ts',
   'statistics.ts',
   'taxonomy-type-sheet.ts',
+  'taxonomy-type-split.ts',
   'taxonomy-type-validate.ts',
   'taxonomy-types-merge.ts',
   'taxonomy.ts',
@@ -62,6 +64,7 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
     ...taxonomyTypesMergeSentences,
     ...taxonomyTypeSheetSentences,
     ...taxonomyTypeValidateSentences,
+    ...taxonomyTypeSplitSentences,
   },
   collection: collectionSentences,
   detection: detectionSentences,
@@ -84,6 +87,7 @@ const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, strin
     taxonomyTypesMergeSentences,
     taxonomyTypeSheetSentences,
     taxonomyTypeValidateSentences,
+    taxonomyTypeSplitSentences,
   ],
   interface: [interfaceSentences, interfaceSettingsSentences],
 };
