@@ -37,7 +37,7 @@ export async function identityToEdit(playerId: string): Promise<IdentityToEdit |
       { value: NONE, label: sentence('players.withoutTeam') },
       ...teamNames.map((team) => ({
         value: String(team.teamId),
-        label: `${team.location} ${team.name}`,
+        label: sentence('interface.teamName', { location: team.location, name: team.name }),
       })),
     ],
   };
