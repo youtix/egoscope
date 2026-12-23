@@ -71,8 +71,7 @@ export type BacktestRequestToDoData = Readonly<{
   kind: 'backtest_request_to_do';
   playerName: string;
   teamName: string | null;
-  // null for its line in a digest, whose rows carry the event (CL-TEL-31)
-  event: EventDesignation | null;
+  event: EventDesignation;
   deadline: MessageGame | null;
   // the instant of the composition, from which the time remaining is counted (CL-BKT-24)
   composedAt: EpochMs;
@@ -85,8 +84,7 @@ export type BacktestRequestToDoData = Readonly<{
 export type DeadlineChangedData = Readonly<{
   kind: 'deadline_changed';
   playerName: string;
-  // null for its line in a digest, whose rows carry the event (CL-TEL-31)
-  event: EventDesignation | null;
+  event: EventDesignation;
   deadline: MessageGame;
   // the instant of the composition, from which the time remaining is counted (CL-BKT-24)
   composedAt: EpochMs;

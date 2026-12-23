@@ -55,8 +55,7 @@ function requestEnd(isAfterTipOff: boolean, requestUrl: string): readonly (strin
 
 /**
  * A request to do: the player without a backtest, the event, the deadline and the time left,
- * the prompt ready and the link to the request (TEL-09, TEL-21); no event line without an
- * event, for its line in a digest (CL-TEL-31).
+ * the prompt ready and the link to the request (TEL-09, TEL-21).
  */
 export function backtestRequest(data: BacktestRequestToDoData, zone: string): string {
   const player = data.playerName;
@@ -68,7 +67,7 @@ export function backtestRequest(data: BacktestRequestToDoData, zone: string): st
     firstLine(title),
     urgentLine(data.isUrgent),
     plain(sentence('notifications.playerWithoutBacktest', { player, team })),
-    data.event === null ? null : eventLine(data.event, zone),
+    eventLine(data.event, zone),
     deadlineLine(data.deadline, data.composedAt, zone),
     ...requestEnd(data.tipOffPassed, data.requestUrl),
   ]);
@@ -76,8 +75,7 @@ export function backtestRequest(data: BacktestRequestToDoData, zone: string): st
 
 /**
  * A new event that moves a request's deadline: the event, the new and the previous deadline,
- * and whether the request would take in its type (TEL-09, CL-TEL-18); no event line without an
- * event, for its line in a digest (CL-TEL-31).
+ * and whether the request would take in its type (TEL-09, CL-TEL-18).
  */
 export function deadlineChanged(data: DeadlineChangedData, zone: string): string {
   const player = data.playerName;
@@ -93,7 +91,7 @@ export function deadlineChanged(data: DeadlineChangedData, zone: string): string
     firstLine(title),
     urgentLine(data.isUrgent),
     plain(sentence('notifications.noBacktestYetFor', { player })),
-    data.event === null ? null : eventLine(data.event, zone),
+    eventLine(data.event, zone),
     deadlineLine(data.deadline, data.composedAt, zone),
     plain(previousLine),
     data.typeNotInRequest ? plain(sentence('notifications.typeNotInRequest')) : null,

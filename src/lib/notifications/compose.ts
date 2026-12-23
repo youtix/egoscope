@@ -85,14 +85,12 @@ const COMPOSERS: ReadonlyMap<NotificationMessageRow['kind'], Composer> = new Map
 
 /**
  * The composer of a message read at `now` in the owner's `zone`, with links built on `base`:
- * its data, before its text. It composes a message alone, or for its line in a digest, as
- * every message that a digest groups, at any depth.
+ * its data, before its text.
  */
 function composerAt(
   db: Reader,
-  settings: Readonly<{ now: EpochMs; zone: string; base: string; isDigestLine: boolean }>,
+  { now, zone, base }: Readonly<{ now: EpochMs; zone: string; base: string }>,
 ): ComposeMember {
-  const { now, zone, base, isDigestLine } = settings;
   const composeAt: ComposeMember = async (messageId) => {
     const [message] = await db
       .select()
@@ -118,11 +116,9 @@ function composerAt(
       message,
       facts,
       eventIds: events.map((row) => row.eventId),
-      isDigestLine,
       url: (path) => `${base}${path}`,
     };
-    const composeMember = composerAt(db, { ...settings, isDigestLine: true });
-    return present(COMPOSERS.get(message.kind), 'composer')(context, composeMember);
+    return present(COMPOSERS.get(message.kind), 'composer')(context, composeAt);
   };
   return composeAt;
 }
@@ -135,10 +131,10 @@ function composerAt(
  * link each. Its text names only the events of its rows (TEL-06) and never the type of an
  * intimate subject (DSN-35, CA-DSN-19); its links are absolute (TEL-07). Each fact says
  * whether it still holds and whether its game has started, for the send's check (TEL-23).
- * A message that no longer exists, a fact gone, a deployment without APP_BASE_URL, and an alert
- * whose profile values are not in yet or a digest that groups one are refused as values. A
- * message of a digest is composed for its line, which needs none of the event rows that the
- * digest carries (CL-TEL-31). It only reads; inside a transaction, pass it as `db`.
+ * A message that no longer exists, a fact gone, a deployment without APP_BASE_URL, an alert
+ * whose profile values are not in yet or a digest that groups one, and a pass digest whose
+ * task has no label yet are refused as values. It only reads; inside a transaction, pass it
+ * as `db`.
  */
 export async function composeMessage(
   db: Reader,
@@ -150,8 +146,7 @@ export async function composeMessage(
     return err('app_base_url_missing');
   }
   const zone = await getParam(db, 'display.timeZone');
-  const compose = composerAt(db, { now, zone, base: base.value, isDigestLine: false });
-  const composed = await compose(messageId);
+  const composed = await composerAt(db, { now, zone, base: base.value })(messageId);
   if (!composed.ok) {
     return composed;
   }
