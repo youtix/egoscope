@@ -22,9 +22,10 @@ import { refetchStatistics } from './games-block-actions';
 
 import type { RefetchState } from './games-block-actions';
 import type { Database, getDb } from '@/lib/db';
-import type { StoredGame } from '@/lib/games';
+import type { FetchPriority, StoredGame } from '@/lib/games';
 import type { RunRequest } from '@/lib/scheduler';
-import type { TeamGame } from '@/lib/stats-engine';
+import type { SeasonSpan, TeamGame } from '@/lib/stats-engine';
+import type { EpochMs } from '@/lib/time';
 
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
 
@@ -64,6 +65,19 @@ vi.mock(import('next/cache'), async (importOriginal) => ({
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 9));
 const CURRENT = '2026-27';
 const EARLIER = '2025-26';
+const EARLIER_SPAN: SeasonSpan = {
+  season: EARLIER,
+  firstGameOn: '2025-10-21',
+  lastGameOn: '2026-06-19',
+};
+const CURRENT_SPAN: SeasonSpan = {
+  season: CURRENT,
+  firstGameOn: '2026-10-20',
+  lastGameOn: null,
+};
+const BOTH_SPANS = [EARLIER_SPAN, CURRENT_SPAN];
+// A day between those two seasons.
+const SUMMER_AT = toEpochMs(Date.UTC(2026, 7, 15, 9));
 const SESSION = { id: 4, device: 'Phone', openedAt: AT, passwordStatus: 'chosen' } as const;
 const STARTED: RunRequest = { ok: true, deferred: false };
 const REQUESTED =
@@ -127,10 +141,12 @@ function teamGame(
 /**
  * A database of the test's own with a followed player whose indicators name 2026-27, whose
  * team log of that season holds the final game 80 and the scheduled game 81, and whose
- * seasons are 2025-26 and 2026-27.
+ * seasons are 2025-26 and 2026-27; the action runs at `at`.
  */
-async function servedPlayer(): Promise<Readonly<{ db: Database; playerId: string }>> {
-  onTestFinished(installFakeClock(fixedClock(AT)));
+async function servedPlayer(
+  at: EpochMs = AT,
+): Promise<Readonly<{ db: Database; playerId: string }>> {
+  onTestFinished(installFakeClock(fixedClock(at)));
   const database = await createTestDatabase();
   onTestFinished(database.close);
   harness.getDb.mockResolvedValue({ ok: true, db: database.db });
@@ -143,9 +159,7 @@ async function servedPlayer(): Promise<Readonly<{ db: Database; playerId: string
     lastGamePlayedOn: '2026-11-02',
     consecutiveTeamGamesMissed: 0,
   });
-  vi.mocked(seasonSpans).mockResolvedValue([
-    { season: CURRENT, firstGameOn: '2026-10-20', lastGameOn: null },
-  ]);
+  vi.mocked(seasonSpans).mockResolvedValue([CURRENT_SPAN]);
   vi.mocked(gameLog).mockResolvedValue([
     teamGame(80, '2026-11-02'),
     teamGame(81, '2026-12-01', 'scheduled'),
@@ -167,6 +181,11 @@ function callsOf(
   db: Database,
 ): readonly (readonly unknown[])[] {
   return mock.mock.calls.map((call) => call.map((argument) => (argument === db ? 'db' : argument)));
+}
+
+/** How many times `mock` was called: a failing assertion on the mock itself would print the whole database. */
+function callCount(mock: (...parameters: never[]) => unknown): number {
+  return vi.mocked(mock).mock.calls.length;
 }
 
 /** The units of the fetch queue, in their order: kind, season, level and manual mark. */
@@ -237,18 +256,98 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[STA-44] [STA-40] queues every season at level 5 while no indicator names his season in progress', async () => {
-    const { db, playerId } = await servedPlayer();
-    vi.mocked(indicators).mockResolvedValue(null);
+  // The current season is known without his indicators, which are null from the confirmation
+  // of his mapping to the first answer that stores rows.
+  it.each<
+    Readonly<{
+      what: string;
+      at: EpochMs;
+      spans: readonly SeasonSpan[];
+      season: string;
+      priority: FetchPriority;
+    }>
+  >([
+    { what: 'the season in progress', at: AT, spans: BOTH_SPANS, season: CURRENT, priority: 3 },
+    { what: 'the season before it', at: AT, spans: BOTH_SPANS, season: EARLIER, priority: 5 },
+    {
+      what: 'the season that ended last, between seasons',
+      at: SUMMER_AT,
+      spans: [EARLIER_SPAN],
+      season: EARLIER,
+      priority: 3,
+    },
+    {
+      what: 'the season that ended last, the next one scheduled and not begun',
+      at: SUMMER_AT,
+      spans: BOTH_SPANS,
+      season: EARLIER,
+      priority: 3,
+    },
+    {
+      what: 'the coming season, between seasons',
+      at: SUMMER_AT,
+      spans: [EARLIER_SPAN],
+      season: CURRENT,
+      priority: 3,
+    },
+    {
+      what: 'the season that ended last, at 22:00 in the US on the eve of the next one',
+      at: toEpochMs(Date.UTC(2026, 9, 20, 2)),
+      spans: BOTH_SPANS,
+      season: EARLIER,
+      priority: 3,
+    },
+    {
+      what: 'the later season of an autumn day, no schedule read',
+      at: AT,
+      spans: [],
+      season: CURRENT,
+      priority: 3,
+    },
+    {
+      what: 'the season before it, no schedule read',
+      at: AT,
+      spans: [],
+      season: EARLIER,
+      priority: 5,
+    },
+    {
+      what: 'the season before it, only an older schedule read',
+      at: AT,
+      spans: [{ season: '2024-25', firstGameOn: '2024-10-22', lastGameOn: '2025-06-22' }],
+      season: EARLIER,
+      priority: 5,
+    },
+    {
+      what: 'the later season that lists him on a spring day, no schedule read',
+      at: toEpochMs(Date.UTC(2027, 2, 15, 9)),
+      spans: [],
+      season: CURRENT,
+      priority: 3,
+    },
+    {
+      what: 'his last season, long before the day, no schedule read',
+      at: toEpochMs(Date.UTC(2029, 2, 15, 9)),
+      spans: [],
+      season: CURRENT,
+      priority: 5,
+    },
+  ])(
+    '[STA-44] [STA-40] [CL-STA-21] before his first indicators, queues $what at level $priority',
+    async ({ at, spans, season, priority }) => {
+      const { db, playerId } = await servedPlayer(at);
+      vi.mocked(indicators).mockResolvedValue(null);
+      vi.mocked(seasonSpans).mockResolvedValue(spans);
 
-    await refetched(playerId, { scope: 'season', season: CURRENT });
+      await refetched(playerId, { scope: 'season', season });
 
-    await expect(queued(db)).resolves.toStrictEqual([
-      { kind: 'season_games', season: CURRENT, priority: 5, isManualRefetch: true },
-      { kind: 'season_box_scores', season: CURRENT, priority: 5, isManualRefetch: true },
-    ]);
-    expect(callsOf(vi.mocked(gameLog), db)).toStrictEqual([]);
-  });
+      await expect(queued(db)).resolves.toStrictEqual([
+        { kind: 'season_games', season, priority, isManualRefetch: true },
+        { kind: 'season_box_scores', season, priority, isManualRefetch: true },
+      ]);
+      expect(callsOf(vi.mocked(gameLog), db)).toStrictEqual([]);
+    },
+  );
 
   it('[STA-44] [STA-40] [CL-STA-33] refetches one final game of his season at level 3', async () => {
     const { db, playerId } = await servedPlayer();
@@ -288,7 +387,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'db',
       { kind: 'history', playerId, priority: 5 },
     ]);
-    expect(requestRun).toHaveBeenCalledOnce();
+    expect(callCount(requestRun)).toBe(1);
     expect(requireSession).toHaveBeenCalledWith(`/players/${playerId}`);
   });
 
@@ -339,8 +438,8 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       );
     }
 
-    expect(requestRefetch).not.toHaveBeenCalled();
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(callCount(requestRefetch)).toBe(0);
+    expect(callCount(requestRun)).toBe(0);
   });
 
   it('[STA-44] refuses a form that chose no scope', async () => {
@@ -351,7 +450,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       failed(CHOOSE_SCOPE, 'scope'),
     );
 
-    expect(requestRefetch).not.toHaveBeenCalled();
+    expect(callCount(requestRefetch)).toBe(0);
   });
 
   it('[STA-44] says a game gone from the schedule cannot be refetched, and asks for no run', async () => {
@@ -362,8 +461,8 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       failed('This game is no longer in the schedule: reload the page to choose another one.'),
     );
 
-    expect(requestRefetch).toHaveBeenCalledOnce();
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(callCount(requestRefetch)).toBe(1);
+    expect(callCount(requestRun)).toBe(0);
     expect(refresh).not.toHaveBeenCalled();
   });
 
@@ -377,8 +476,8 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ),
     );
 
-    expect(requestRefetch).toHaveBeenCalledOnce();
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(callCount(requestRefetch)).toBe(1);
+    expect(callCount(requestRun)).toBe(0);
   });
 
   it('[STA-44] says there is nothing to refetch when his history holds no season, and asks for no run', async () => {
@@ -389,7 +488,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       failed(NOTHING_TO_READ),
     );
 
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(callCount(requestRun)).toBe(0);
     expect(refresh).not.toHaveBeenCalled();
   });
 
@@ -399,7 +498,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     expect(harness.getDb).not.toHaveBeenCalled();
-    expect(requestRefetch).not.toHaveBeenCalled();
+    expect(callCount(requestRefetch)).toBe(0);
   });
 
   it('[IHM-10] [TRV-58] sends a device without an open session to the login page, and queues nothing', async () => {
@@ -411,7 +510,8 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       error: { kind: 'log-in', redirect: logIn, ended: null },
     });
 
-    await expect(refetched(playerId, { scope: 'history' })).rejects.toMatchObject({
+    // A choice that an open session would queue.
+    await expect(refetched(playerId, { scope: 'season', season: CURRENT })).rejects.toMatchObject({
       digest: redirected,
     });
 
@@ -419,22 +519,22 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(callsOf(vi.mocked(requestRun), db)).toStrictEqual([]);
   });
 
-  it('says the refetch cannot be requested when the session cannot be checked or the database fails', async () => {
+  it('[STA-44] [TRV-58] says the refetch cannot be requested when the session cannot be checked or the database fails', async () => {
     const { playerId } = await servedPlayer();
     vi.mocked(requireSession).mockResolvedValueOnce({
       ok: false,
       error: { kind: 'database-not-configured' },
     });
 
-    await expect(refetched(playerId, { scope: 'history' })).resolves.toStrictEqual(
+    await expect(refetched(playerId, { scope: 'season', season: CURRENT })).resolves.toStrictEqual(
       failed(UNAVAILABLE),
     );
 
     harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
 
-    await expect(refetched(playerId, { scope: 'history' })).resolves.toStrictEqual(
+    await expect(refetched(playerId, { scope: 'season', season: CURRENT })).resolves.toStrictEqual(
       failed(UNAVAILABLE),
     );
-    expect(requestRefetch).not.toHaveBeenCalled();
+    expect(callCount(requestRefetch)).toBe(0);
   });
 });

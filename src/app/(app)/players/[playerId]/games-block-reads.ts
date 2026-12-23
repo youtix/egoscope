@@ -1,7 +1,8 @@
 import 'server-only';
 
 import { firstCoveredSeason, gameLog, indicators, seasonsOf, seasonSpans } from '@/lib/games';
-import { gameDayStart, toEpochMs, toIsoDate } from '@/lib/time';
+import { seasonOfDate } from '@/lib/stats-engine';
+import { gameDay, gameDayStart, toEpochMs, toIsoDate } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
 import type { StoredGame } from '@/lib/games';
@@ -67,6 +68,27 @@ export async function playerSeason(
   const seasonGames =
     stored === null ? [] : await teamGamesOf(db, playerId, stored.indicatorSeason);
   return { indicators: stored, seasonGames, seasons: await seasonsOfPlayer(db, playerId, at) };
+}
+
+/**
+ * The current season at `at`, for the level of a refetch (STA-40, STA-44): the season in
+ * progress or, between seasons, the one that ended last, the season that his indicators
+ * cover once stored (CL-STA-21, STA-48). The spans of the stored seasons tell it, so that
+ * it is known before his first indicators are stored. While they cannot tell the season of
+ * the day, it is the later of the two that the day can belong to among `seasons`, those
+ * where the directory lists him, and undefined when he is listed in neither.
+ */
+export async function currentSeasonAt(
+  db: Database,
+  at: EpochMs,
+  seasons: readonly string[],
+): Promise<string | undefined> {
+  const spans = await seasonSpans(db);
+  const todayOn = gameDay(at);
+  const today = seasonOfDate(todayOn, spans);
+  return today.ok
+    ? spans.findLast(({ firstGameOn }) => firstGameOn <= todayOn)?.season
+    : today.error.candidates.findLast((candidate) => seasons.includes(candidate));
 }
 
 /** The games of his season that a refetch offers: those that are final, whose box scores the source holds (STA-44). */

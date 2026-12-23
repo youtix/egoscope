@@ -15,7 +15,7 @@ import { now } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
 import { GAME_FIELD, SCOPE_FIELD, SCOPES, SEASON_FIELD } from './games-block-fields';
-import { playerSeason, refetchableGames } from './games-block-reads';
+import { currentSeasonAt, playerSeason, refetchableGames } from './games-block-reads';
 
 import type { Scope } from './games-block-fields';
 import type { PlayerSeason } from './games-block-reads';
@@ -34,9 +34,10 @@ type Refusal =
   | Readonly<{ kind: 'invalid_scope' | 'invalid_season' | 'invalid_game' }>
   | Readonly<{ kind: 'nothing_to_read' | 'unavailable' }>;
 
-// The levels of STA-40 that the owner's refetch follows (STA-44): a game or a season of the
-// season in progress goes with the past day's results and the corrections, level 3; an
-// earlier season or the whole history with the rest of the career, level 5.
+// The levels of STA-40 that the owner's refetch follows (STA-44): a game of the season that
+// the block shows, or the current season, goes with the past day's results and the
+// corrections, level 3; an earlier season or the whole history with the rest of the career,
+// level 5.
 const CURRENT_SEASON_LEVEL: FetchPriority = 3;
 const CAREER_LEVEL: FetchPriority = 5;
 
@@ -89,15 +90,29 @@ const MESSAGES: ActionMessages<Refusal> = {
 };
 
 /**
+ * The level of a refetch of `season`, one of the player's `seasons` (STA-40, STA-44): that
+ * of the career for a season earlier than the current one. Seasons, named by their years,
+ * sort as they were played.
+ */
+async function seasonLevel(
+  db: Database,
+  season: string,
+  { at, seasons }: Readonly<{ at: EpochMs; seasons: readonly string[] }>,
+): Promise<FetchPriority> {
+  const current = await currentSeasonAt(db, at, seasons);
+  return current !== undefined && season >= current ? CURRENT_SEASON_LEVEL : CAREER_LEVEL;
+}
+
+/**
  * The need of the refetch that the form chose, at the level of STA-40 (STA-44, CL-STA-33):
  * his whole history; one of his seasons; or one of the final games of the season that his
  * indicators name, a game of an earlier season being refetched with its season.
  */
-function needOf(
-  scope: Scope,
-  formData: FormData,
-  { playerId, season }: Readonly<{ playerId: string; season: PlayerSeason }>,
-): Result<RefetchNeed, Refusal> {
+async function needOf(
+  db: Database,
+  { scope, formData }: Readonly<{ scope: Scope; formData: FormData }>,
+  { playerId, season, at }: Readonly<{ playerId: string; season: PlayerSeason; at: EpochMs }>,
+): Promise<Result<RefetchNeed, Refusal>> {
   switch (scope) {
     case 'history': {
       return ok({ kind: 'history', playerId, priority: CAREER_LEVEL });
@@ -107,12 +122,8 @@ function needOf(
       if (!season.seasons.includes(chosen)) {
         return err(INVALID_SEASON);
       }
-      const isCurrent = chosen === season.indicators?.indicatorSeason;
-      return ok({
-        kind: 'season',
-        season: chosen,
-        priority: isCurrent ? CURRENT_SEASON_LEVEL : CAREER_LEVEL,
-      });
+      const priority = await seasonLevel(db, chosen, { at, seasons: season.seasons });
+      return ok({ kind: 'season', season: chosen, priority });
     }
     case 'game': {
       const chosen = CHOICE.parse(formData.get(GAME_FIELD));
@@ -136,8 +147,9 @@ async function chosenNeed(
   if (!scope.success) {
     return err(INVALID_SCOPE);
   }
-  const season = await playerSeason(db, playerId, now());
-  return needOf(scope.data, formData, { playerId, season });
+  const at = now();
+  const season = await playerSeason(db, playerId, at);
+  return needOf(db, { scope: scope.data, formData }, { playerId, season, at });
 }
 
 /**

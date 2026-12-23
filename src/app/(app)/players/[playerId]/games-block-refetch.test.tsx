@@ -12,12 +12,12 @@ import type { SelectOption } from '@/lib/ui';
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const SEASONS: readonly SelectOption[] = [
-  { value: '2023-24', label: '2023-24' },
   { value: '2024-25', label: '2024-25' },
+  { value: '2023-24', label: '2023-24' },
 ];
 const GAMES: readonly SelectOption[] = [
-  { value: '41', label: 'Tuesday 22 October 2024, 01:30 Paris time — Monday evening in the US' },
   { value: '42', label: 'Friday 25 October 2024, time TBD' },
+  { value: '41', label: 'Tuesday 22 October 2024, 01:30 Paris time — Monday evening in the US' },
 ];
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 const REQUESTED =
@@ -89,7 +89,7 @@ describe('RefetchForm', () => {
       within(screen.getByRole('combobox', { name: 'Season' }))
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toStrictEqual(['2023-24', '2024-25']);
+    ).toStrictEqual(['2024-25', '2023-24']);
     expect(
       within(screen.getByRole('combobox', { name: 'Game' }))
         .getAllByRole('option')
@@ -131,7 +131,7 @@ describe('RefetchForm', () => {
 
     await user.click(screen.getByRole('radio', { name: 'One season' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Season' }), '2023-24');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Game' }), '42');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Game' }), '41');
     await user.click(submit());
 
     expect(await screen.findByText(REQUESTED)).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('RefetchForm', () => {
     expect(Object.fromEntries(sent[0] ?? new FormData())).toStrictEqual({
       scope: 'season',
       season: '2023-24',
-      game: '42',
+      game: '41',
     });
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
@@ -156,8 +156,9 @@ describe('RefetchForm', () => {
     await user.click(submit());
 
     const summary = await screen.findByRole('alert');
-    expect(within(summary).getByText('The refetch was not requested')).toBeInTheDocument();
     expect(within(summary).getByRole('link', { name: CHOOSE_SEASON })).toBeInTheDocument();
+    // Once in the summary and once beside the list, never a third time as the form's own message.
+    expect(screen.getAllByText(CHOOSE_SEASON)).toHaveLength(2);
     expect(screen.getByRole('combobox', { name: 'Season' })).toHaveAccessibleDescription(
       CHOOSE_SEASON,
     );
@@ -172,7 +173,9 @@ describe('RefetchForm', () => {
     await user.click(submit());
 
     const summary = await screen.findByRole('alert');
+    expect(within(summary).getByText('The refetch was not requested')).toBeInTheDocument();
     expect(within(summary).getByText(NOT_CONFIGURED)).toBeInTheDocument();
+    expect(screen.getAllByText(NOT_CONFIGURED)).toHaveLength(1);
     await waitFor(() => {
       expect(summary).toHaveFocus();
     });

@@ -80,10 +80,11 @@ type Statistics = Readonly<{
   season: PlayerSeason;
   baselines: readonly ShownBaseline[];
   progress: readonly DefinitionItem[];
+  seasons: readonly SelectOption[];
   games: readonly SelectOption[];
 }>;
 
-/** His statistics: his season, its baselines, the progress of a long fetch while it runs and the games a refetch offers. */
+/** His statistics: his season, its baselines, the progress of a long fetch while it runs, and the seasons and games a refetch offers, the latest first. */
 async function statisticsOf(
   db: Database,
   { playerId, zone, at }: Readonly<{ playerId: string; zone: string; at: EpochMs }>,
@@ -95,14 +96,20 @@ async function statisticsOf(
     season,
     baselines,
     progress: progress.ok && !progress.value.isFinished ? progressItems(progress.value, zone) : [],
-    games: refetchableGames(season.seasonGames).map(({ game }) => ({
-      value: String(game.id),
-      label: formatGameTime(
-        { scheduledStartAt: toEpochMs(game.scheduledStartAt), isStartTimeTbd: game.isStartTimeTbd },
-        zone,
-        'full',
-      ),
-    })),
+    seasons: season.seasons.toReversed().map((value) => ({ value, label: value })),
+    games: refetchableGames(season.seasonGames)
+      .toReversed()
+      .map(({ game }) => ({
+        value: String(game.id),
+        label: formatGameTime(
+          {
+            scheduledStartAt: toEpochMs(game.scheduledStartAt),
+            isStartTimeTbd: game.isStartTimeTbd,
+          },
+          zone,
+          'full',
+        ),
+      })),
   };
 }
 
@@ -111,7 +118,7 @@ function StatisticsPart({
   playerId,
   statistics,
 }: Readonly<{ playerId: string; statistics: Statistics }>): ReactNode {
-  const { season, baselines, progress, games } = statistics;
+  const { season, baselines, progress, seasons, games } = statistics;
   return (
     <>
       {season.indicators === null ? (
@@ -137,7 +144,7 @@ function StatisticsPart({
       <Subheading>{sentence('statistics.refetch')}</Subheading>
       <RefetchForm
         action={refetchStatistics.bind(null, playerId)}
-        seasons={season.seasons.map((value) => ({ value, label: value }))}
+        seasons={seasons}
         games={games}
       />
     </>
@@ -161,8 +168,7 @@ function knownPlayer(next: Result<NextGame | NoGameScheduled, ReadRefusal>): Nex
  * establish, one line that says why no statistics show (JOU-25); otherwise his
  * indicators, the baselines of their season, the progress of a long fetch of his career
  * and the refetch of a game, a season or his whole history. An identifier that matches no
- * player shows the one generic page (CL-IHM-19); a database that fails is told in words
- * (IHM-16).
+ * player shows the one generic page (CL-IHM-19); a database that fails is told in words.
  */
 export async function GamesBlock({ playerId }: Readonly<{ playerId: string }>): Promise<ReactNode> {
   if (!isUuid(playerId)) {

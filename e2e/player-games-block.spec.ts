@@ -26,7 +26,7 @@ async function openAnsel(page: Page): Promise<void> {
 // refetch, which would queue reads of the stats source on the shared server. It asserts
 // nothing that depends on the date, since the server's clock is the whole server's.
 test.describe('the games block of the player page', () => {
-  test('[STA-30] [JOU-02] [STA-44] [IHM-58] shows his next game or why there is none, his statistics or why there are none yet, and the refetch with his whole history checked', async ({
+  test('[STA-44] [IHM-58] shows his next game or why there is none, his statistics or why there are none yet, and the refetch with his whole history checked', async ({
     page,
   }) => {
     const seeded = await page.request.post('/api/test/seed', {

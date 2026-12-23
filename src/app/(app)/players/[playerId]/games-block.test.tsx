@@ -16,6 +16,7 @@ import {
   team,
 } from '@/lib/games';
 import { err, ok } from '@/lib/result';
+import { paramsInForce } from '@/lib/sensitivity';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertPlayer,
@@ -28,7 +29,7 @@ import { assertNoBettingWords } from '@/lib/wording';
 import { GamesBlock } from './games-block';
 
 import type { Database, getDb } from '@/lib/db';
-import type { StoredGame } from '@/lib/games';
+import type { FetchProgress, StoredGame } from '@/lib/games';
 import type { NextGame, PlayerIndicators, SeasonBaseline, TeamGame } from '@/lib/stats-engine';
 
 // The database that `getDb()` gives the block: each test serves one of its own.
@@ -77,6 +78,12 @@ const MAPPING_REASON =
   'No statistics are shown until his stats-source mapping is established: confirm it from the to-do list.';
 // The estimated end of a long fetch: 23:30 UTC on 28 November 2026, 00:30 on 29 November in Paris.
 const ESTIMATED_END_AT = toEpochMs(Date.UTC(2026, 10, 28, 23, 30));
+const CAREER_FETCH: FetchProgress = {
+  seasonsRead: 9,
+  seasonsTotal: 14,
+  isFinished: false,
+  estimatedEndAt: ESTIMATED_END_AT,
+};
 // The words of a cause of absence, which the block never writes (JOU-21).
 const CAUSE_WORDS = /injur|suspen|personal|illness|cause/iu;
 
@@ -201,6 +208,18 @@ function facts(): readonly (readonly [string | null, string | null | undefined])
     );
 }
 
+/** The headings of the block, in their order: each level with its text. */
+function headings(): readonly string[] {
+  return screen
+    .getAllByRole('heading')
+    .map((heading) => `${heading.tagName} ${heading.textContent}`);
+}
+
+/** How many definition lists `root` holds, an empty one included. */
+function listCount(root: Element): number {
+  return root.querySelectorAll('dl').length;
+}
+
 /** The value beside the term `name`, the first that the block shows. */
 function valueOf(name: string): string | null | undefined {
   return facts().find(([term]) => term === name)?.[1];
@@ -249,17 +268,24 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Phase', 'Regular season'],
     ]);
     expect(callsOf(vi.mocked(team), db)).toContainEqual(['db', OPPONENT.teamId, '2024-25']);
+    // Asked at the instant of the page.
+    expect(callsOf(vi.mocked(nextGame), db)).toStrictEqual([['db', player.id, AT]]);
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
-  it('[STA-30] writes his next game in the zone of the setting', async () => {
+  it('[STA-30] writes his next game, the end of a long fetch and the games to refetch in the zone of the setting', async () => {
     const db = await servedDatabase();
-    const player = await followed(db);
+    const player = await followed(db, { games: [teamGame(80, '2026-11-02')] });
+    vi.mocked(fetchProgress).mockResolvedValueOnce(ok(CAREER_FETCH));
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
 
     await block(player.id);
 
     expect(valueOf('Next game')).toBe('Friday 14 March 2025, 19:30 New York time');
+    expect(valueOf('Estimated end')).toBe('Sat 28 Nov 2026');
+    expect(optionsOf('Game')).toStrictEqual([
+      ['80', 'Monday 2 November 2026, 23:00 New York time'],
+    ]);
   });
 
   it('[STA-26] writes the opponent as unknown while the season of the game day is not read', async () => {
@@ -297,9 +323,6 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const { container } = await block(player.id);
 
-    expect(
-      screen.getByRole('heading', { name: 'No statistics yet', level: 3 }),
-    ).toBeInTheDocument();
     expect(screen.getByText(NO_STATISTICS_REASON)).toBeInTheDocument();
     // His next game alone: no indicator and no baseline.
     expect(facts().map(([term]) => term)).toStrictEqual([
@@ -308,6 +331,8 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'Home or away',
       'Phase',
     ]);
+    // No heading stands over a baseline that does not show.
+    expect(headings()).toStrictEqual(['H2 Statistics', 'H3 No statistics yet', 'H3 Refetch']);
     expect(screen.getByRole('button', { name: 'Refetch the statistics' })).toBeEnabled();
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
@@ -316,6 +341,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const db = await servedDatabase();
     const player = await followed(db);
     const user = userEvent.setup();
+    await setOwnerParam(db, 'games.minBaselineGames', 12);
 
     const { container } = await block(player.id);
 
@@ -329,7 +355,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       [
         'db',
         { playerId: player.id, season: SEASON, phase: { regularSeasonAt: AT } },
-        expect.any(Object),
+        await paramsInForce(db),
       ],
     ]);
     await user.click(screen.getByRole('button', { name: 'Season baseline' }));
@@ -339,9 +365,11 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[STA-18] [CL-STA-02] shows beside it the postseason baseline of his team while it plays a postseason that season', async () => {
     const db = await servedDatabase();
+    const playIn = teamGame(89, '2027-04-14', { phase: 'play_in' });
     const playoff = teamGame(90, '2027-04-20', { phase: 'playoffs' });
     const player = await followed(db, {
-      games: [teamGame(80, '2026-11-02'), { ...playoff, teamId: 7 }],
+      // The team of the last of its postseason games, whatever the team of an earlier one.
+      games: [teamGame(80, '2026-11-02'), { ...playIn, teamId: 5 }, { ...playoff, teamId: 7 }],
       baselines: [
         FINAL_BASELINE,
         { gameCount: 1, isPartial: false, status: 'building', mean: 0.2, standardDeviation: null },
@@ -369,17 +397,26 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
+  it('[STA-18] [CL-STA-02] shows the postseason baseline of a team whose only postseason game is a play-in game', async () => {
+    const db = await servedDatabase();
+    const playIn = teamGame(89, '2027-04-14', { phase: 'play_in' });
+    const player = await followed(db, {
+      games: [teamGame(80, '2026-11-02'), { ...playIn, teamId: 7 }],
+      baselines: [FINAL_BASELINE, FINAL_BASELINE],
+    });
+
+    await block(player.id);
+
+    expect(callsOf(vi.mocked(seasonBaseline), db).map(([, query]) => query)).toStrictEqual([
+      { playerId: player.id, season: SEASON, phase: { regularSeasonAt: AT } },
+      { playerId: player.id, season: SEASON, phase: { postseasonTeamId: 7 } },
+    ]);
+  });
+
   it('[STA-41] shows the progress of a long fetch of his career, "9 of 14 seasons", and its estimated end', async () => {
     const db = await servedDatabase();
     const player = await followed(db);
-    vi.mocked(fetchProgress).mockResolvedValueOnce(
-      ok({
-        seasonsRead: 9,
-        seasonsTotal: 14,
-        isFinished: false,
-        estimatedEndAt: ESTIMATED_END_AT,
-      }),
-    );
+    vi.mocked(fetchProgress).mockResolvedValueOnce(ok(CAREER_FETCH));
 
     const { container } = await block(player.id);
 
@@ -396,9 +433,11 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ok({ seasonsRead: 14, seasonsTotal: 14, isFinished: true, estimatedEndAt: null }),
     );
 
-    await block(player.id);
+    const { container } = await block(player.id);
 
     expect(screen.queryByText('Career fetch')).not.toBeInTheDocument();
+    // His next game, his indicators and one baseline: no empty list where the progress was.
+    expect(listCount(container)).toBe(3);
   });
 
   it('[STA-41] shows no progress while the stats source is not configured', async () => {
@@ -412,7 +451,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(valueOf('Games played')).toBe('14');
   });
 
-  it('[STA-44] [CL-STA-33] offers his seasons and the final games of the season that his indicators name', async () => {
+  it('[STA-44] [CL-STA-33] offers his seasons and the final games of the season that his indicators name, the latest first', async () => {
     const db = await servedDatabase();
     const player = await followed(db, {
       games: [
@@ -445,12 +484,12 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
     ]);
     expect(optionsOf('Season')).toStrictEqual([
-      ['2025-26', '2025-26'],
       [SEASON, SEASON],
+      ['2025-26', '2025-26'],
     ]);
     expect(optionsOf('Game')).toStrictEqual([
-      ['80', 'Tuesday 3 November 2026, 05:00 Paris time — Monday evening in the US'],
       ['82', 'Saturday 7 November 2026, time TBD'],
+      ['80', 'Tuesday 3 November 2026, 05:00 Paris time — Monday evening in the US'],
     ]);
   });
 
@@ -549,7 +588,7 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(harness.getDb).not.toHaveBeenCalled();
   });
 
-  it('[IHM-16] says in words that his statistics cannot be read when the database fails', async () => {
+  it('[IHM-22] says in words that his statistics cannot be read when the database fails', async () => {
     harness.getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
 
     const { container } = await block(UNKNOWN_PLAYER);

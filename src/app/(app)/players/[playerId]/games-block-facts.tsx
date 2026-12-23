@@ -84,13 +84,27 @@ export function nextGameItems(
 }
 
 /**
+ * His minutes per game played. Without an average, he played no game that season, or the
+ * minutes of none of those he played can be used: a suspect line, or one without a known
+ * time on court, counts as a game played and stays out of the average (CL-STA-21, CL-JOU-15).
+ */
+function minutesPerGame(stored: PlayerIndicators): string {
+  const minutes = stored.averageMinutesThisSeason;
+  if (minutes !== null) {
+    return formatDecimal(minutes, ONE_DECIMAL);
+  }
+  return stored.gamesPlayedThisSeason === 0
+    ? sentence('statistics.noGamePlayed')
+    : sentence('interface.unknownValue');
+}
+
+/**
  * His indicators of the season they name: the games he played and his minutes per game
  * played, the date of his last game played and the team games he missed in a row since,
  * never a cause (JOU-02, JOU-21, STA-46).
  */
 export function indicatorItems(stored: PlayerIndicators): readonly DefinitionItem[] {
   const none = sentence('statistics.noGamePlayed');
-  const minutes = stored.averageMinutesThisSeason;
   const lastOn = stored.lastGamePlayedOn;
   return [
     { term: sentence('sensitivity.season'), details: stored.indicatorSeason },
@@ -100,7 +114,7 @@ export function indicatorItems(stored: PlayerIndicators): readonly DefinitionIte
     },
     {
       term: sentence('statistics.minutesPerGame'),
-      details: minutes === null ? none : formatDecimal(minutes, ONE_DECIMAL),
+      details: minutesPerGame(stored),
     },
     {
       term: sentence('statistics.lastGamePlayed'),

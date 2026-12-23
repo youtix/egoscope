@@ -18,9 +18,9 @@ export type RefetchAction = (previous: RefetchState, formData: FormData) => Prom
 
 export type RefetchFormProps = Readonly<{
   action: RefetchAction;
-  /** His seasons, each with its label, oldest first. */
+  /** His seasons, each with its label, the latest first. */
   seasons: readonly SelectOption[];
-  /** The final games of the season that his indicators name, each written with its tip-off. */
+  /** The final games of the season that his indicators name, each written with its tip-off, the latest first. */
   games: readonly SelectOption[];
 }>;
 

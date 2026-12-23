@@ -189,6 +189,27 @@ describe('indicatorItems', () => {
       ['Consecutive games missed', '0'],
     ]);
   });
+
+  it('[JOU-02] [CL-STA-21] [CL-JOU-15] writes his minutes as unknown, never "No game played", when he played and the minutes of no game can be used', () => {
+    const { facts } = shown(
+      indicatorItems(
+        stored({
+          gamesPlayedThisSeason: 1,
+          averageMinutesThisSeason: null,
+          lastGamePlayedOn: '2024-10-22',
+          consecutiveTeamGamesMissed: 0,
+        }),
+      ),
+    );
+
+    expect(facts).toStrictEqual([
+      ['Season', '2024-25'],
+      ['Games played', '1'],
+      ['Minutes per game', 'Unknown'],
+      ['Last game played', 'Tue 22 Oct 2024'],
+      ['Consecutive games missed', '0'],
+    ]);
+  });
 });
 
 describe('baselineItems', () => {
