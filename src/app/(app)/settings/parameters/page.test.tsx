@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
+import { paths } from '@/lib/navigation';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
@@ -77,7 +78,7 @@ describe('the parameters page', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     // The guard sends the device away once it has read its session, as the real one does.
     harness.guardScreen.mockImplementation(async () => {
       await Promise.resolve();
-      redirect('/login');
+      redirect(paths.logIn('/settings/parameters'));
     });
     const ParametersPage = await pageOfLot('1');
 

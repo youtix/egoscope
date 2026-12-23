@@ -139,7 +139,7 @@ describe('parametersScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CA-TRV-28] [TRV-38] [TRV-39] gives an entry to every requirement that the register lists as defining a tunable value', async () => {
     const listed = new Set(registerRequirements());
     const rows = await listRegistry(db, 2);
-    const owning = new Set(rows.map((row) => row.requirement));
+    const owning = new Set<string>(rows.map((row) => row.requirement));
     const exceptions = [...SELF_REFERENCES, ...NO_VALUE_OF_ITS_OWN];
 
     // The reading of the register: its ranges in full, its own exceptions, and nothing of

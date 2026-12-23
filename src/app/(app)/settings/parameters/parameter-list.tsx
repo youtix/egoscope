@@ -21,7 +21,7 @@ type ParameterListProps = Readonly<{ screen: ParametersScreen }>;
 type EditableRow = Extract<RegistryRow, Readonly<{ setting: Setting }>>;
 
 /** The heading of each owning spec file, the name that module map section 1.1 gives it. */
-const FILE_NAMES: Readonly<Record<SpecFile, SentenceKey>> = {
+const FILE_NAMES = {
   '01': 'crossCutting.parametersFile01',
   '02': 'crossCutting.parametersFile02',
   '03': 'crossCutting.parametersFile03',
@@ -36,14 +36,13 @@ const FILE_NAMES: Readonly<Record<SpecFile, SentenceKey>> = {
   '12': 'crossCutting.parametersFile12',
   '13': 'crossCutting.parametersFile13',
   '14': 'crossCutting.parametersFile14',
-};
+} as const satisfies Readonly<Record<SpecFile, SentenceKey>>;
 
 /** The screen where a value edited elsewhere is set, and the name of its section (CL-IHM-23). */
-const EDIT_SCREENS: Readonly<Record<EditScreen, Readonly<{ href: Route; section: SentenceKey }>>> =
-  {
-    '/settings/display': { href: paths.display(), section: 'interface.display' },
-    '/types': { href: paths.types(), section: 'interface.types' },
-  };
+const EDIT_SCREENS = {
+  '/settings/display': { href: paths.display(), section: 'interface.display' },
+  '/types': { href: paths.types(), section: 'interface.types' },
+} as const satisfies Readonly<Record<EditScreen, Readonly<{ href: Route; section: SentenceKey }>>>;
 
 /** The parameters whose name is the label of a term of glossary section 7.7 (IHM-15). */
 const TERMS: Readonly<Partial<Record<ParameterKey, DefinedTerm>>> = {
