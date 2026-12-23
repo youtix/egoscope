@@ -130,9 +130,17 @@ const fieldRefused = (field: string, message: string): ReviewState => ({
   fieldErrors: { [field]: [message] },
 });
 
+/**
+ * The tasks whose run was asked, each with whether it was asked of `db`: never the calls
+ * themselves, whose database a failed assertion would print, hundreds of megabytes of it.
+ */
+function runsAsked(db: Database): readonly Readonly<{ ofTheDatabase: boolean; task: string }>[] {
+  return requestRun.mock.calls.map((call) => ({ ofTheDatabase: call[0] === db, task: call[2] }));
+}
+
 /** Expects nothing asked after a refusal: no run, no new read of the list. */
 function expectNothingAsked(): void {
-  expect(requestRun).not.toHaveBeenCalled();
+  expect(requestRun.mock.calls.map((call) => call[2])).toStrictEqual([]);
   expect(refresh).not.toHaveBeenCalled();
 }
 
@@ -263,7 +271,7 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
 
   /** Expects the recalculation asked once, in this request, of the test's database (CL-SEN-16). */
   function expectRecalculationAsked(): void {
-    expect(requestRun).toHaveBeenCalledExactlyOnceWith(db, expect.any(Array), 'recalculation');
+    expect(runsAsked(db)).toStrictEqual([{ ofTheDatabase: true, task: 'recalculation' }]);
     expect(refresh).toHaveBeenCalledOnce();
   }
 
@@ -315,10 +323,12 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       jobs: [{ scope: 'event_or_case_change', playerIds: [playerId], eventTypeIds: [MEDIA_STORM] }],
       counter: 0,
     });
-    expect(eraseEventWithScope).toHaveBeenCalledWith(expect.anything(), event.id, {
-      kind: 'requalification_erasure',
-      sentMessageIds: [],
-    });
+    // The calls without their transaction, which a failed assertion would print whole.
+    expect(
+      eraseEventWithScope.mock.calls.map(([, eventId, variant]) => ({ eventId, variant })),
+    ).toStrictEqual([
+      { eventId: event.id, variant: { kind: 'requalification_erasure', sentMessageIds: [] } },
+    ]);
     expectRecalculationAsked();
   });
 
