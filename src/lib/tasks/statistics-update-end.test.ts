@@ -409,12 +409,19 @@ describe('what the update changes in the statistics', { timeout: DATABASE_TEST_T
   it('[STA-33] [CL-SEN-16] consolidates the game whose correction window ends on a day when no file changed, with the job of its cases', async () => {
     const here = await world();
     const { db } = here;
-    holder.source = createFakeStatsSource();
+    const fake = createFakeStatsSource();
+    // One file gives the lines and the directory of a season, under one version, unlike the fake.
+    holder.source = {
+      ...fake,
+      getSeasonPlayers: async (ctx, { season, knownVersion }) => {
+        const known = knownVersion?.replace('season_box_scores', 'season_players') ?? null;
+        return fake.getSeasonPlayers(ctx, { season, knownVersion: known });
+      },
+    };
     await insertPlayer(db, { source: 'p01' });
-    // Three runs, after which every file that the update asks for is stored.
-    for (const hour of [14, 15, 16]) {
-      await updateAt(here, nov(8, hour));
-    }
+    // Two runs, after which every file that the update asks for is stored.
+    await updateAt(here, nov(8, 14));
+    await updateAt(here, nov(8, 15));
     await db.delete(recalculationJobs).where(eq(recalculationJobs.status, 'pending'));
     await leaveIncomplete(db);
     // Any answer that the queue stores computes his indicators again.
