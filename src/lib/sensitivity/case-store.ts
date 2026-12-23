@@ -15,7 +15,12 @@ import { present, writeCase } from './case-rows';
 import { regroupingsOf } from './case-store-regrouping';
 
 import type { RecalculationCause } from './recalculate';
-import type { CaseRow, RegroupingReactions } from './types';
+import type {
+  CaseReviewFlagRow,
+  CaseRow,
+  CaseTriggeredCriterionRow,
+  RegroupingReactions,
+} from './types';
 import type { Transaction } from '@/lib/db';
 import type { CaseLink } from '@/lib/events';
 import type { Err, Result } from '@/lib/result';
@@ -33,11 +38,34 @@ export type PlayerCaseResults = Readonly<{
   cause: RecalculationCause;
 }>;
 
+/** What the choice of the kept cases reads of the results: the player and his evaluated cases. */
+type CaseResults = Pick<PlayerCaseResults, 'playerId' | 'cases'>;
+
 /** An evaluated case of the player, its earliest-recorded event, and the stored case it keeps, null for a new one. */
-type Target = Readonly<{ evaluated: EvaluatedCase; earliest: StoredEvent; kept: CaseRow | null }>;
+export type Target = Readonly<{
+  evaluated: EvaluatedCase;
+  earliest: StoredEvent;
+  kept: CaseRow | null;
+}>;
 
 /** A written case: what it was written from, and its id. */
 type Written = Readonly<{ target: Target; caseId: CaseId }>;
+
+/** An event of the evaluation as it is stored: its player, its case, and whether it would make its own case tracked. */
+type StoredEvent = Readonly<{
+  id: PlayerEventId;
+  playerId: string;
+  caseId: CaseId | null;
+  isTracked: boolean;
+}>;
+
+/** What the player's stored cases hold before the write, his events in the order they were recorded. */
+type StoredState = Readonly<{
+  cases: readonly CaseRow[];
+  criteria: readonly CaseTriggeredCriterionRow[];
+  flags: readonly CaseReviewFlagRow[];
+  events: readonly StoredEvent[];
+}>;
 
 /**
  * Reads what the write compares and regroups: the player's cases with their criteria and
@@ -46,7 +74,7 @@ type Written = Readonly<{ target: Target; caseId: CaseId }>;
  * CL-VUE-13); the database compares instants finer than a JavaScript date, and a
  * calendar-derived event always has its game (`events_calendar_check`).
  */
-async function readState(tx: Transaction, results: PlayerCaseResults) {
+export async function readState(tx: Transaction, results: CaseResults): Promise<StoredState> {
   const rows = await tx.select().from(cases).where(eq(cases.playerId, results.playerId));
   const caseIds = rows.map(({ id }) => id);
   return {
@@ -76,12 +104,6 @@ async function readState(tx: Transaction, results: PlayerCaseResults) {
   };
 }
 
-/** What the player's stored cases hold before the write, his events in the order they were recorded. */
-type StoredState = Awaited<ReturnType<typeof readState>>;
-
-/** An event of the evaluation as it is stored: its player, its case, and whether it would make its own case tracked. */
-type StoredEvent = StoredState['events'][number];
-
 /** The target of `evaluated`, with the stored case of its type that already has its measured game. */
 function targetOf(evaluated: EvaluatedCase, state: StoredState) {
   const { eventIds, eventTypeId, measuredGameId } = evaluated;
@@ -102,7 +124,7 @@ function targetOf(evaluated: EvaluatedCase, state: StoredState) {
  * it first, in the order of their earliest-recorded events, the case of its
  * earliest-recorded event; else none, and a new case.
  */
-function targetsOf(results: PlayerCaseResults, state: StoredState): readonly Target[] {
+export function targetsOf(results: CaseResults, state: StoredState): readonly Target[] {
   const targets = results.cases.map((evaluated) => targetOf(evaluated, state));
   const claimed = new Set(targets.flatMap(({ kept }) => (kept === null ? [] : kept.id)));
   const rank = (target: Target) => state.events.indexOf(target.earliest);

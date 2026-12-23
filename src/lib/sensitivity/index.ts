@@ -131,3 +131,11 @@ export { withValidCaseTotal } from './valid-case-totals';
 
 // detected-case.ts: createCaseOfDetectedEvent (Lot 2)
 export { createCaseOfDetectedEvent } from './detected-case';
+
+// recalculated-cases.ts: recalculatedCasesOf
+export { recalculatedCasesOf } from './recalculated-cases';
+export type {
+  RecalculatedCase,
+  RecalculatedCasesQuery,
+  RecalculatedCasesRefusal,
+} from './recalculated-cases';
