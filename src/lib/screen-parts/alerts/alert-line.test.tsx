@@ -427,11 +427,9 @@ describe('AlertLine', () => {
   });
 
   it('[IHM-15] [CL-IHM-26] opens on a full line the definition of the player, and of the gap and the category at their first outcome', () => {
-    const outcomes = [
-      outcome(1, { gap: null, gapStatus: null }),
-      outcome(2),
-      outcome(3, { category: 'confirmed' }),
-    ];
+    const withoutGap = outcome(1, { gap: null, gapStatus: null });
+    const withoutCategory = outcome(2, { category: null });
+    const outcomes = [withoutGap, withoutCategory, outcome(3)];
     const opened = (['followedPlayer', 'normalizedGap', 'caseCategory'] as const).map((term) => {
       const { unmount } = renderFull({ status: 'closed', outcomes }, { [term]: false });
       const terms = openTerms();
@@ -440,14 +438,21 @@ describe('AlertLine', () => {
     });
     expect(opened).toStrictEqual([['Player'], ['Gap'], ['Category']]);
 
-    const { container } = renderFull(
-      { status: 'closed', expectedGame: null, outcomes },
-      { normalizedGap: false, caseCategory: false },
-    );
-    const labels = within(container).getAllByRole('term').slice(2);
-    expect(
-      labels.map((term) => within(term).queryByRole('button')?.textContent ?? null),
-    ).toStrictEqual(['Category', 'Gap', null, null, null]);
+    // An outcome without a gap, then one without a category, before the one that has both; and the reverse.
+    const openedAmong = [outcomes, [withoutCategory, withoutGap, outcome(3)]].map((shown) => {
+      const { container, unmount } = renderFull(
+        { status: 'closed', expectedGame: null, outcomes: shown },
+        { normalizedGap: false, caseCategory: false },
+      );
+      const labels = within(container).getAllByRole('term').slice(2);
+      const buttons = labels.map((term) => within(term).queryByRole('button')?.textContent ?? null);
+      unmount();
+      return buttons;
+    });
+    expect(openedAmong).toStrictEqual([
+      ['Category', 'Gap', null, null],
+      ['Gap', 'Category', null, null],
+    ]);
   });
 
   it('[IHM-61] passes the WCAG 2.2 AA rules in each state', async () => {

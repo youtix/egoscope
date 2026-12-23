@@ -167,6 +167,36 @@ describe('readAlertsScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it('[IHM-33] offers a player or a type for each identifier, those of a later section included, in the order that a person reads', async () => {
+    const accented = await insertPlayer(db, {
+      source: 'p02',
+      overrides: { displayName: 'Águeda Marsh' },
+    });
+    const namesake = await insertPlayer(db, {
+      source: 'p03',
+      overrides: { displayName: 'Ansel Varga' },
+    });
+    const id = await sheet(ANSEL);
+    await insertSheetSection(db, {
+      alertSheetId: id,
+      overrides: { kind: 'later_event', eventTypeId: ROOKIE_WALL.id },
+    });
+    await sheet(namesake.id);
+    await sheet(accented.id);
+
+    const { players, types } = await readAlertsScreen(db, addressOf({}));
+
+    expect(players.map(({ name }) => name)).toStrictEqual([
+      'Águeda Marsh',
+      'Ansel Varga',
+      'Ansel Varga',
+    ]);
+    expect(new Set(players.slice(1).map((player) => player.id))).toStrictEqual(
+      new Set([ANSEL, namesake.id]),
+    );
+    expect(types).toStrictEqual([ROOKIE_WALL, { id: MEDIA_STORM, name: 'Media storm' }]);
+  });
+
   it('[IHM-33] [IHM-49] keeps the sheets of each filter, alone and together, with the total and every option of the history', async () => {
     const plain = await sheet(ANSEL);
     const late = await sheet(CORWIN, { columns: { isLate: true } });
@@ -240,21 +270,23 @@ describe('readAlertsScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const rows = await db.select({ id: games.id }).from(games).orderBy(asc(games.scheduledStartAt));
     const [first, last] = [rows.at(0)?.id, rows.at(-1)?.id];
     assert.ok(first !== undefined && last !== undefined);
+    // In each section, a sheet that is neither its first nor its last is late.
+    const late = { isLate: true };
     const closed = { status: 'closed' } as const;
     const canceled = {
       status: 'canceled',
       cancellationReason: 'attachment_corrected',
     } as const;
     const unknown = [await sheet(ANSEL), await sheet(CORWIN)];
-    const later = await sheet(ANSEL, { gameId: last, columns: { producedAt: at(1) } });
+    const later = await sheet(ANSEL, { gameId: last, columns: { ...late, producedAt: at(1) } });
     const soon = [await sheet(ANSEL, { gameId: first }), await sheet(CORWIN, { gameId: first })];
     const closedOld = await sheet(ANSEL, { columns: { ...closed, producedAt: at(-1) } });
     const closedNew = [
-      await sheet(ANSEL, { columns: closed }),
+      await sheet(ANSEL, { columns: { ...closed, ...late } }),
       await sheet(CORWIN, { columns: closed }),
     ];
     const canceledNew = [
-      await sheet(ANSEL, { columns: canceled }),
+      await sheet(ANSEL, { columns: { ...canceled, ...late } }),
       await sheet(CORWIN, { columns: canceled }),
     ];
     const canceledOld = await sheet(ANSEL, { columns: { ...canceled, producedAt: at(-1) } });

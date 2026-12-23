@@ -46,6 +46,11 @@ const CASE_LEAD_HOURS = 48;
 // A few sheets of each state, then ten times as many, read with as many statements.
 const FEW_SHEETS = 3;
 const MANY_SHEETS = 30;
+// Eighty years: a sheet produced so long before AT or after it is out of any instant that
+// would stand for an open bound, such as 1970 or 2100.
+const FAR_HOURS = 80 * 365 * 24;
+// A section that waits for its profile.
+const PENDING = { profileState: 'pending', frozenAt: null } as const;
 
 /** An instant `hours` after AT, as a column takes it. */
 const at = (hours: number): Date => new Date(AT + hours * HOUR_MS);
@@ -56,6 +61,12 @@ const instantAt = (hours: number) => toEpochMs(AT + hours * HOUR_MS);
 /** The numbers of the lines, in their order. */
 const numbers = (lines: readonly Readonly<{ number: number }>[]) =>
   lines.map((line) => line.number);
+
+/** The numbers of the sheets that `filters` keep, whatever their section, in ascending order. */
+async function kept(db: Database, filters: alerts.AlertSheetFilters): Promise<readonly number[]> {
+  const { open, closed, canceled } = await list(db, filters);
+  return numbers([...open, ...closed, ...canceled]).toSorted((a, b) => a - b);
+}
 
 /** Whether the expected game on the line of sheet `number` records its time as to be determined. */
 const flagOf = (lines: readonly alerts.AlertSheetLine[], number: number) =>
@@ -92,7 +103,7 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     cancellationReason?: AlertSheetRow['cancellationReason'];
     isLate?: boolean;
     gameId?: number | null;
-    verdict?: 'possible' | 'probable';
+    verdict?: 'inconclusive' | 'possible' | 'probable';
   }>;
 
   /** A sheet of `shape`, its initial media storm frozen with its verdict, its live game, or an unknown one. */
@@ -103,12 +114,22 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       overrides: { ...columns, producedAt: at(producedAt) },
     });
     const section = await insertSheetSection(db, { alertSheetId: id });
+    const verdictDirection = verdict === 'inconclusive' ? null : 'increase';
     await insertSheetSnapshot(db, {
       owner: { sectionId: section.id },
-      overrides: { verdictLevel: verdict },
+      overrides: { verdictLevel: verdict, verdictDirection },
     });
     await insertExpectedGame(db, { alertSheetId: id, gameId });
     return id;
+  }
+
+  /** A sheet of the first player whose initial section has no profile: it waits for it, or was frozen without one. */
+  async function sheetWithoutProfile(state: 'pending' | 'frozen', producedAt = 0) {
+    const columns = { producedAt: at(producedAt) };
+    const { id } = await insertAlertSheet(db, { playerId: p01, overrides: columns });
+    const overrides = state === 'pending' ? PENDING : {};
+    const section = await insertSheetSection(db, { alertSheetId: id, overrides });
+    return { id, sectionId: section.id };
   }
 
   /** A later section of the trade request on the sheet. */
@@ -328,7 +349,7 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const [first = 0, second = 0] = gameIds;
     const late = await sheet({ playerId: p01, gameId: second });
     const soon = await sheet({ playerId: p02, gameId: first, producedAt: -5 });
-    const soonToo = await sheet({ playerId: p01, gameId: first, producedAt: 3 });
+    const soonToo = await sheet({ playerId: p01, gameId: first, producedAt: 3, isLate: true });
     const unknownOld = await sheet({ playerId: p01, producedAt: -4 });
     const unknownNew = await sheet({ playerId: p02, producedAt: 1 });
     const unknownNewToo = await sheet({ playerId: p01, producedAt: 1 });
@@ -370,17 +391,18 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[ALE-28] [IHM-33] lists the closed and the canceled sheets the most recently produced first, ties by number, the highest first', async () => {
     const closedOld = await sheet({ playerId: p01, status: 'closed', producedAt: -3 });
-    const closedNew = await sheet({ playerId: p01, status: 'closed', producedAt: 2 });
+    const closedNew = await sheet({ playerId: p01, status: 'closed', producedAt: 2, isLate: true });
     const closedNewToo = await sheet({ playerId: p02, status: 'closed', producedAt: 2 });
-    const canceledOf = async (producedAt: number) =>
+    const canceledOf = async (producedAt: number, isLate: boolean) =>
       sheet({
         playerId: p02,
         status: 'canceled',
         cancellationReason: 'attachment_corrected',
         producedAt,
+        isLate,
       });
-    const canceledOld = await canceledOf(-1);
-    const canceledNew = await canceledOf(1);
+    const canceledOld = await canceledOf(-1, true);
+    const canceledNew = await canceledOf(1, false);
 
     const history = await list(db);
 
@@ -397,31 +419,18 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       owner: { sectionId: tradeSectionId },
       overrides: { verdictLevel: 'probable' },
     });
-    const { id: pending } = await insertAlertSheet(db, {
-      playerId: p01,
-      overrides: { producedAt: at(6) },
-    });
-    await insertSheetSection(db, {
-      alertSheetId: pending,
-      overrides: { profileState: 'pending', frozenAt: null },
-    });
-    const kept = async (filters: alerts.AlertSheetFilters) => {
-      const { open, closed, canceled } = await list(db, filters);
-      return numbers([...open, ...closed, ...canceled]).toSorted((a, b) => a - b);
-    };
+    const { id: pending } = await sheetWithoutProfile('pending', 6);
 
     expect({
-      none: await kept({}),
-      player: await kept({ playerId: p02 }),
-      type: await kept({ eventTypeId: TRADE_REQUEST }),
-      probable: await kept({ verdict: 'probable' }),
-      possible: await kept({ verdict: 'possible' }),
-      period: await kept({ period: { from: instantAt(2), to: instantAt(6) } }),
-      openEnd: await kept({ period: { from: instantAt(2), to: null } }),
-      openStart: await kept({ period: { from: null, to: instantAt(2) } }),
-      late: await kept({ lateOnly: true }),
-      notOnlyLate: await kept({ lateOnly: false }),
-      together: await kept({ playerId: p02, lateOnly: true, verdict: 'possible' }),
+      none: await kept(db, {}),
+      player: await kept(db, { playerId: p02 }),
+      type: await kept(db, { eventTypeId: TRADE_REQUEST }),
+      probable: await kept(db, { verdict: 'probable' }),
+      possible: await kept(db, { verdict: 'possible' }),
+      period: await kept(db, { period: { from: instantAt(2), to: instantAt(6) } }),
+      late: await kept(db, { lateOnly: true }),
+      notOnlyLate: await kept(db, { lateOnly: false }),
+      together: await kept(db, { playerId: p02, lateOnly: true, verdict: 'possible' }),
     }).toStrictEqual({
       none: [ofP01, ofP02, withTrade, pending],
       player: [ofP02, withTrade],
@@ -429,8 +438,6 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       probable: [ofP01],
       possible: [ofP02, withTrade],
       period: [ofP02, withTrade],
-      openEnd: [ofP02, withTrade, pending],
-      openStart: [ofP01],
       late: [ofP02],
       notOnlyLate: [ofP01, ofP02, withTrade, pending],
       together: [ofP02],
@@ -443,16 +450,42 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it('[IHM-33] [CL-ALE-27] keeps under a verdict filter the sheets whose frozen profile has that level, and never one without a profile, whether it waits for it or was frozen without one', async () => {
+    await sheetWithoutProfile('pending');
+    const { sectionId } = await sheetWithoutProfile('frozen');
+    // The trend of the type, all that such a section holds, is no verdict at issue.
+    await insertSheetSnapshot(db, {
+      owner: { sectionId },
+      overrides: { kind: 'trend', playerCount: 6, verdictLevel: 'probable' },
+    });
+    const inconclusive = await sheet({ playerId: p01, verdict: 'inconclusive' });
+    const possible = await sheet({ playerId: p01 });
+
+    expect({
+      inconclusive: await kept(db, { verdict: 'inconclusive' }),
+      possible: await kept(db, { verdict: 'possible' }),
+      probable: await kept(db, { verdict: 'probable' }),
+    }).toStrictEqual({ inconclusive: [inconclusive], possible: [possible], probable: [] });
+  });
+
+  it('[ALE-28] [IHM-33] sets no limit where a bound of the period is open, the start given included and the end excluded', async () => {
+    const longAgo = await sheet({ playerId: p01, producedAt: -FAR_HOURS });
+    const atBound = await sheet({ playerId: p01 });
+    const farAhead = await sheet({ playerId: p01, producedAt: FAR_HOURS });
+
+    expect({
+      openStart: await kept(db, { period: { from: null, to: instantAt(0) } }),
+      openEnd: await kept(db, { period: { from: instantAt(0), to: null } }),
+    }).toStrictEqual({ openStart: [longAgo], openEnd: [atBound, farAhead] });
+  });
+
   it('[CL-ALE-27] says that a profile is being computed only while the initial section waits for it, never for a section frozen without a profile', async () => {
-    const pendingSection = { profileState: 'pending', frozenAt: null } as const;
-    const { id: pending } = await insertAlertSheet(db, { playerId: p01 });
-    await insertSheetSection(db, { alertSheetId: pending, overrides: pendingSection });
-    const { id: withoutProfile } = await insertAlertSheet(db, { playerId: p01 });
-    await insertSheetSection(db, { alertSheetId: withoutProfile });
+    const { id: pending } = await sheetWithoutProfile('pending');
+    const { id: withoutProfile } = await sheetWithoutProfile('frozen');
     // Its later section waits for its own profile, which the line does not show.
     await insertSheetSection(db, {
       alertSheetId: withoutProfile,
-      overrides: { kind: 'later_event', eventTypeId: TRADE_REQUEST, ...pendingSection },
+      overrides: { kind: 'later_event', eventTypeId: TRADE_REQUEST, ...PENDING },
     });
     const withProfile = await sheet({ playerId: p01 });
 

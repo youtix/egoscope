@@ -18,6 +18,7 @@ const DARNELL = { id: '5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f', name: 'Darnell Qua
 const OREN = { id: '0b8e2f4c-6d1a-4e3b-9c5f-7a8d9e0f1a2b', name: 'Oren Halloway' };
 const STORM = { id: 'media-storm', name: 'Media storm' };
 const BIRTHDAY = { id: 'birthday', name: "Player's birthday" };
+const HOUR_MS = 3_600_000;
 const PRODUCED = toEpochMs(Date.UTC(2026, 10, 17, 9));
 // Tuesday 17 November 2026, 19:30 in New York: 01:30 the next day in Paris (CA-IHM-15).
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
@@ -215,6 +216,9 @@ const openLabels = (line: HTMLElement): readonly (string | null)[] =>
     .queryAllByRole('button')
     .map((button) => button.textContent);
 
+/** The labels that open a definition on each line of a section. */
+const labelsOf = (name: string) => section(name).map((line) => openLabels(line));
+
 describe('AlertList', () => {
   it('[IHM-33] [ALE-28] shows the three sections, each line with its number, player, types, game and, once closed, its gap and category', async () => {
     renderList(
@@ -242,11 +246,21 @@ describe('AlertList', () => {
   });
 
   it('[IHM-33] [CL-IHM-22] [CL-IHM-27] lists the sheets of each section in the order that the read gives', () => {
+    // The second sheet of each section differs from the two others in all that a line shows, so
+    // that a sort by any of it, up or down, moves a sheet.
+    const second: Partial<AlertSheetLine> = {
+      player: { id: OREN.id, displayName: OREN.name },
+      producedAt: toEpochMs(PRODUCED + HOUR_MS),
+      eventTypes: [BIRTHDAY],
+      issuedProfile: { ...ISSUED, verdictLevel: 'possible', validCount: 9 },
+      expectedGame: { ...CURRENT_GAME, scheduledStartAt: toEpochMs(TIP_OFF + HOUR_MS) },
+      isLate: true,
+    };
     renderList(
       screenOf({
-        open: [12, 9, 15].map((number) => lineOf(number)),
-        closed: [7, 8, 3].map((number) => closedLine(number)),
-        canceled: [5, 6, 4].map((number) => canceledLine(number)),
+        open: [lineOf(12), lineOf(9, second), lineOf(15)],
+        closed: [closedLine(7), closedLine(8, second), closedLine(3)],
+        canceled: [canceledLine(5), canceledLine(6, second), canceledLine(4)],
       }),
     );
 
@@ -278,7 +292,7 @@ describe('AlertList', () => {
     expect(screen.getByText('Tuesday 17 November 2026, 19:30 New York time')).toBeVisible();
   });
 
-  it('[CA-ALE-16] [ALE-28] [ALE-30] offers no control but the filter and the links to the sheets, a refuted closed sheet included', () => {
+  it('[CA-ALE-16] [ALE-28] offers no control but the filter and the links to the sheets, a refuted closed sheet included', () => {
     const history = { closed: [closedLine(7)], canceled: [canceledLine(5)] };
     const sheets = [
       ['Sheet no. 7', '/alerts/7'],
@@ -331,9 +345,9 @@ describe('AlertList', () => {
       errors: {},
     };
     const kept = { open: [lineOf(12)], closed: [closedLine(7)], canceled: [canceledLine(5)] };
-    renderList(screenOf(kept, { address, isFiltered: true, total: 41 }));
+    renderList(screenOf(kept, { address, isFiltered: true, total: 1204 }));
 
-    expect(screen.getByText('3 alert sheets of 41')).toBeVisible();
+    expect(screen.getByText('3 alert sheets of 1,204')).toBeVisible();
     expectFields(
       { player: OREN.id, type: 'birthday', verdict: 'possible' },
       ['2026-11-16', '2026-11-20'],
@@ -454,24 +468,32 @@ describe('AlertList', () => {
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of each term at its first label on the screen, whatever its section', async () => {
-    const withoutGap = { ...REFUTED, gap: null, gapStatus: null };
-    renderList(
-      screenOf({
-        open: [lineOf(12, { issuedProfile: null }), lineOf(11), lineOf(10)],
-        closed: [
-          closedLine(8, { outcomes: [] }),
-          closedLine(7, { outcomes: [withoutGap] }),
-          closedLine(6),
-          closedLine(3),
-        ],
-      }),
+    const open = [lineOf(12, { issuedProfile: null }), lineOf(11), lineOf(10)];
+    const empty = closedLine(8, { outcomes: [] });
+    const withoutGap = closedLine(7, { outcomes: [{ ...REFUTED, gap: null, gapStatus: null }] });
+    const withoutCategory = closedLine(6, { outcomes: [{ ...REFUTED, category: null }] });
+    const { unmount } = renderList(
+      screenOf({ open, closed: [empty, withoutGap, withoutCategory, closedLine(3)] }),
     );
-
-    const labels = ['Open', 'Closed'].map((name) => section(name).map((line) => openLabels(line)));
-    expect(labels).toStrictEqual([
+    expect([labelsOf('Open'), labelsOf('Closed')]).toStrictEqual([
       [['Player', 'Type'], ['Verdict', 'Profile confidence'], []],
       [[], ['Category'], ['Gap'], []],
     ]);
     await expectSoundScreen();
+    unmount();
+
+    // The same closed sheets, the one without a category before the one without a gap.
+    const view = renderList(
+      screenOf({ open, closed: [empty, withoutCategory, withoutGap, closedLine(3)] }),
+    );
+    expect(labelsOf('Closed')).toStrictEqual([[], ['Gap'], ['Category'], []]);
+    view.unmount();
+
+    renderList(screenOf({ canceled: [canceledLine(5), canceledLine(4)] }));
+
+    expect(labelsOf('Canceled')).toStrictEqual([
+      ['Player', 'Type', 'Verdict', 'Profile confidence'],
+      [],
+    ]);
   });
 });

@@ -82,8 +82,24 @@ describe('readAddress', () => {
       days: { from: 'yesterday', to: '2026-11-20' },
       errors: { from: UNREADABLE },
     });
-    expect(readAddress({ from: '2026-11-18', to: 'tomorrow', late: 'on' })).toStrictEqual({
-      query: { ...NO_FILTER, lateOnly: true },
+    expect(readAddress({ from: 'yesterday', to: 'tomorrow' })).toStrictEqual({
+      query: NO_FILTER,
+      days: { from: 'yesterday', to: 'tomorrow' },
+      errors: { from: UNREADABLE, to: UNREADABLE },
+    });
+  });
+
+  it('[IHM-33] [IHM-49] keeps the player, the type, the verdict and the late mark of an address whose period is refused', () => {
+    const others = { player: PLAYER_ID, type: 'media-storm', verdict: 'possible', late: 'on' };
+
+    expect(readAddress({ ...others, from: '2026-11-18', to: 'tomorrow' })).toStrictEqual({
+      query: {
+        playerId: PLAYER_ID,
+        eventTypeId: 'media-storm',
+        verdict: 'possible',
+        period: OPEN_PERIOD,
+        lateOnly: true,
+      },
       days: { from: '2026-11-18', to: 'tomorrow' },
       errors: { to: UNREADABLE },
     });
