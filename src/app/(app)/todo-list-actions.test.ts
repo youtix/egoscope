@@ -12,9 +12,11 @@ import {
 } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
   insertLeagueSeason,
   insertPlayer,
   leaguePlayerId,
+  profiledPlayer,
   setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -123,6 +125,19 @@ async function absentPlayer(db: Database): Promise<PauseSuggestionTodoItem> {
     throw new Error('The list suggests no pause.');
   }
   return suggestion;
+}
+
+/** The items of the list that name `playerId` by a player reference: their kind, and the type a supplement proposes. */
+async function playerItems(db: Database, playerId: string) {
+  const list = await todoList(db);
+  return list.sections
+    .flatMap((section) => section.items)
+    .filter((item) => item.ref.kind === 'player' && item.ref.id === playerId)
+    .map((item) => ({
+      kind: item.ref.kind,
+      proposal: 'proposal' in item ? item.proposal : null,
+      eventType: 'eventType' in item ? item.eventType.name : null,
+    }));
 }
 
 /** What a press left behind: the message keys of the journal, oldest first, and the refreshes of the screen. */
@@ -316,6 +331,10 @@ describe('the actions of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS },
 
     it('[JOU-22] [CL-IHM-18] after the same answer given on another device, says the pause is no longer suggested, and records no second decline', async () => {
       const db = await servedDatabase();
+      // The same player also has a proposed supplement, whose item names him by the same kind
+      // of reference: a type validated after his import.
+      await profiledPlayer(db);
+      await insertEventType(db, { id: 'public-feud', name: 'Public feud' });
       const suggestion = await absentPlayer(db);
       // A second player whose pause is still suggested, which says nothing of the first.
       const other = await insertPlayer(db, { source: 'p02' });
@@ -349,6 +368,9 @@ describe('the actions of the to-do list', { timeout: DATABASE_TEST_TIMEOUT_MS },
         journal: ['pause_suggestion_declined'],
         refreshes: 1,
       });
+      expect(await playerItems(db, P01)).toStrictEqual([
+        { kind: 'player', proposal: 'type', eventType: 'Public feud' },
+      ]);
     });
 
     it('[JOU-22] [CL-IHM-18] refuses a player paused meanwhile before his version, saying the suggestion no longer applies', async () => {
