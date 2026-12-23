@@ -15,14 +15,24 @@
 // status terms take the label of the row of their state set, which names them by a
 // shorter term: "Status", of the sheet status and of the baseline status.
 
-/** The label of a term that screens show, and its one-sentence definition (IHM-15). */
-export type GlossaryEntry = Readonly<{ label: string; text: string }>;
+/**
+ * The label of a term that screens show, and its one-sentence definition (IHM-15). A label
+ * that is a short form, which does not name the term on a page of its own, has a `name`
+ * beside it: the English term of glossary section 7.7 in sentence case, which the Help
+ * glossary shows (CL-IHM-26).
+ */
+export type GlossaryEntry = Readonly<{ label: string; text: string; name?: string }>;
 
 /** Each term of glossary section 7.7, by its English term in camelCase. */
 export const GLOSSARY = {
-  followedPlayer: { label: 'Player', text: 'An NBA player you put on the follow list.' },
+  followedPlayer: {
+    label: 'Player',
+    name: 'Followed player',
+    text: 'An NBA player you put on the follow list.',
+  },
   eventType: {
     label: 'Type',
+    name: 'Event type',
     text: 'A category of events, defined by a type sheet you validated.',
   },
   typeSheet: {
@@ -49,6 +59,7 @@ export const GLOSSARY = {
   },
   researchPrompt: {
     label: 'Prompt',
+    name: 'Research prompt',
     text: 'The text the app writes for you to paste into a deep-research AI.',
   },
   researchResult: {
@@ -73,6 +84,7 @@ export const GLOSSARY = {
   },
   performanceIndex: {
     label: 'Index',
+    name: 'Performance index',
     text: "The game's Game Score divided by the minutes played.",
   },
   seasonBaseline: {
@@ -81,6 +93,7 @@ export const GLOSSARY = {
   },
   normalizedGap: {
     label: 'Gap',
+    name: 'Normalized gap',
     text: "How far the measured game's performance index is from the season mean, in season standard deviations.",
   },
   doubtfulCase: {
@@ -89,6 +102,7 @@ export const GLOSSARY = {
   },
   sensitivityProfile: {
     label: 'Profile',
+    name: 'Sensitivity profile',
     text: 'For one player and one event type, the number of valid cases, the mean gap, the verdict and the profile confidence.',
   },
   generalTrend: {
@@ -117,6 +131,7 @@ export const GLOSSARY = {
   },
   coOccurringCase: {
     label: 'Co-occurring',
+    name: 'Co-occurring case',
     text: 'A case whose measured game is also that of an event of another type; it counts in the profile of each of these types and carries this mark.',
   },
   recordedInTime: {
@@ -129,6 +144,7 @@ export const GLOSSARY = {
   },
   caseCategory: {
     label: 'Category',
+    name: 'Case category',
     text: 'Where a valid tracked case stands against its frozen forecast: confirmed, refuted, neutral or no forecast.',
   },
   supplementaryRequest: {
@@ -161,10 +177,12 @@ export const GLOSSARY = {
   },
   alertSheetStatus: {
     label: 'Status',
+    name: 'Alert sheet status',
     text: 'Open while one of its events awaits its game, closed when their cases are measured, excluded or not measurable, and canceled when all its events are dismissed, or when a correction or a calendar-derived event that no longer applies leaves it no event for this player; the late mark can come on top.',
   },
   seasonBaselineStatus: {
     label: 'Status',
+    name: 'Season baseline status',
     text: 'Final, provisional, being built or insufficient, sometimes marked partial; only a final or provisional baseline lets a case be measured.',
   },
   boxScore: {
@@ -173,10 +191,12 @@ export const GLOSSARY = {
   },
   lateSheet: {
     label: 'Late',
+    name: 'Late sheet',
     text: 'An alert sheet produced, or completed with the profile values, after the tip-off of its measured game; it is kept for the history and the validation.',
   },
   plausibleRange: {
     label: 'Range',
+    name: 'Plausible range',
     text: 'Twice the expected noise on either side of the mean gap, shown with it to show the uncertainty that comes from the number of cases.',
   },
   referenceInstant: {
@@ -185,11 +205,17 @@ export const GLOSSARY = {
   },
   profiledPlayer: {
     label: 'Profiled',
+    name: 'Profiled player',
     text: 'A followed player for whom at least one research result has been imported, even an empty one.',
   },
-  toDoList: { label: 'To do', text: 'The actions in the app that are waiting for you.' },
+  toDoList: {
+    label: 'To do',
+    name: 'To-do list',
+    text: 'The actions in the app that are waiting for you.',
+  },
   usableGame: {
     label: 'Usable',
+    name: 'Usable game',
     text: 'A game the player played whose box score is complete and consistent and in which he reached the playing-time threshold; only these games enter a season baseline.',
   },
   pass: {
@@ -210,14 +236,17 @@ export const GLOSSARY = {
   },
   explorationPrompt: {
     label: 'Explore new types',
+    name: 'Exploration prompt',
     text: 'The text the app writes for you to paste into a deep-research AI to get proposals of clean and datable event types.',
   },
   typeProposal: {
     label: 'Proposal',
+    name: 'Type proposal',
     text: 'An event type with the proposed status: its sheet is not validated yet, and it serves no calculation.',
   },
   signalToNoiseRatio: {
     label: 'Signal-to-noise',
+    name: 'Signal-to-noise ratio',
     text: "A profile's mean gap divided by the expected noise, the size that chance commonly gives a mean of that many cases; the verdict depends on it.",
   },
   deepResearch: {
@@ -238,6 +267,7 @@ export const GLOSSARY = {
   },
   eventWithdrawal: {
     label: 'Withdraw and erase',
+    name: 'Event withdrawal',
     text: "Your permanent erasure of an event and its traces, for a sensitivity reason, of which only a global counter of withdrawn events keeps the number, unlike a dismissal, an exclusion or a player's or type's withdrawal, which erase nothing.",
   },
   playingTimeThreshold: {
@@ -250,6 +280,7 @@ export const GLOSSARY = {
   },
   fragileVerdict: {
     label: 'Fragile',
+    name: 'Fragile verdict',
     text: 'A verdict whose level or direction changes when the case that supports it most is set aside; the profile confidence then drops one level.',
   },
   sheetVersion: {
@@ -270,4 +301,20 @@ export type DefinedTerm = keyof typeof GLOSSARY;
  */
 export function definition(term: DefinedTerm): GlossaryEntry {
   return GLOSSARY[term];
+}
+
+/** One line of the Help glossary: the name a term is listed under and its definition. */
+export type GlossaryListing = Readonly<{ name: string; text: string }>;
+
+/**
+ * Every defined term in the order of glossary section 7.7, each with its name and its
+ * one-sentence definition, for the Help glossary (IHM-15, CL-IHM-26): the name is the
+ * entry's `name`, or its label where the label already names the term, so that a short
+ * form such as "Gap" is listed as "Normalized gap".
+ */
+export function glossaryListing(): readonly GlossaryListing[] {
+  return Object.values<GlossaryEntry>(GLOSSARY).map(({ name, label, text }) => ({
+    name: name ?? label,
+    text,
+  }));
 }

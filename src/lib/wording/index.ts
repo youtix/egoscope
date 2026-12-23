@@ -1,6 +1,6 @@
 export { assertNoBettingWords } from './banned-words';
-export { definition } from './glossary';
-export type { DefinedTerm, GlossaryEntry } from './glossary';
+export { definition, glossaryListing } from './glossary';
+export type { DefinedTerm, GlossaryEntry, GlossaryListing } from './glossary';
 export {
   formatChanceShare,
   formatCount,
