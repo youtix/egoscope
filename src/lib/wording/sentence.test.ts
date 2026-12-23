@@ -19,12 +19,14 @@ import { sensitiveDataSentences } from './sentences/sensitive-data';
 import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
+import { taxonomyTypeSplitSentences } from './sentences/taxonomy-type-split';
 import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
 const SENTENCES_FOLDER = path.join(import.meta.dirname, 'sentences');
-// The names of the module map, section 2.1: one file per spec file, 00 to 14, and a second
-// file for 12, whose sentences pass the cap of one file.
+// The names of the module map, section 2.1: one file per spec file, 00 to 14, and the other
+// files of an area whose sentences pass the cap of one file: the settings screens of 12 and
+// the split screen of 02.
 const SPEC_FILES = [
   'alerts.ts',
   'backtests.ts',
@@ -40,6 +42,7 @@ const SPEC_FILES = [
   'sensitive-data.ts',
   'sensitivity.ts',
   'statistics.ts',
+  'taxonomy-type-split.ts',
   'taxonomy.ts',
   'tracking.ts',
 ];
@@ -51,7 +54,7 @@ const AREA_SLOT =
 const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   overview: overviewSentences,
   players: playersSentences,
-  taxonomy: taxonomySentences,
+  taxonomy: { ...taxonomySentences, ...taxonomyTypeSplitSentences },
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
@@ -253,13 +256,17 @@ describe('fixed sentences', () => {
     expect(withoutSlot).toStrictEqual([]);
   });
 
-  it('keeps each name of 12 Interface and access in one of its two files, so that neither replaces the other', () => {
-    const settingsNames = new Set(Object.keys(interfaceSettingsSentences));
+  it.each([
+    ['12 Interface and access', [interfaceSentences, interfaceSettingsSentences]],
+    ['02 Event taxonomy', [taxonomySentences, taxonomyTypeSplitSentences]],
+  ] as const)(
+    'keeps each name of %s in one of its files, so that none replaces another',
+    (_area, files) => {
+      const names = files.flatMap((file) => Object.keys(file));
 
-    expect(Object.keys(interfaceSentences).filter((name) => settingsNames.has(name))).toStrictEqual(
-      [],
-    );
-  });
+      expect(names.filter((name, index) => names.indexOf(name) !== index)).toStrictEqual([]);
+    },
+  );
 
   it('[VUE-08] fills every placeholder of every fixed sentence, and leaves no brace to reach a screen', () => {
     const withBraces = TEMPLATES.map(([, text]) => filled(text));

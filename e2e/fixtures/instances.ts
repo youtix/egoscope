@@ -140,6 +140,11 @@ const INSTANCE_SCHEMAS = {
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
   }),
+  'own-type-to-split': z.strictObject({
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    eventCount: z.int(),
+  }),
 };
 
 // What each per-caller scenario answers, by name, and the schema of each answer as a plain
