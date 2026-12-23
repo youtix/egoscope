@@ -9,10 +9,17 @@ import { definition } from '@/lib/wording';
 import { MergeScreen } from './merge-screen';
 
 import type { MergeScreenState } from './merge-choice';
+import type { SaveState } from './schema';
 import type { TypeDetail } from '@/lib/taxonomy';
+import type { UserEvent } from '@testing-library/user-event';
 
-// The Server Action stands in for the real one, which actions.test.ts proves.
+// The Server Actions stand in for the real ones, which actions.test.ts and
+// save-actions.test.ts prove.
+const harness = vi.hoisted(() => ({
+  saveMerge: vi.fn<(previous: SaveState, formData: FormData) => Promise<SaveState>>(),
+}));
 vi.mock(import('./actions'), () => ({ chooseTypes: vi.fn() }));
+vi.mock(import('./save-actions'), () => ({ saveMerge: harness.saveMerge }));
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -20,6 +27,7 @@ const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag
 const FEUD = { id: 'public-feud', name: 'Public feud' };
 const RIFT = { id: 'locker-room-rift', name: 'Locker room rift' };
 const STANDOFF = { id: 'contract-standoff', name: 'Contract standoff' };
+const RUMOR = { id: 'trade-rumor', name: 'Trade rumor' };
 const CANDIDATES = [FEUD, RIFT, STANDOFF];
 const TOO_FEW = 'Choose two types or more to merge.';
 const TYPE_GONE = 'One of the chosen types no longer exists: choose the types again.';
@@ -27,6 +35,8 @@ const TYPE_GONE = 'One of the chosen types no longer exists: choose the types ag
 const VERSION = 7;
 const ROW_VERSION = 9;
 const OCCURRENCES = 4;
+// The points of the checklist of a research type (CL-TAX-20).
+const RESEARCH_POINTS = 8;
 
 /** A validated research type as `getType` reads it, by its identifier and name. */
 function detail({ id, name }: Readonly<{ id: string; name: string }>): TypeDetail {
@@ -71,10 +81,10 @@ function detail({ id, name }: Readonly<{ id: string; name: string }>): TypeDetai
 // The characters that a pattern reads as more than themselves.
 const SPECIAL_CHARACTERS = /[.*+?^${}()|[\]\\]/gu;
 
-/** A pattern that matches `text` alone, whole. */
-const exactly = (text: string): RegExp => {
+/** A pattern that matches a content that starts with `text`. */
+const startingWith = (text: string): RegExp => {
   const escaped = text.replaceAll(SPECIAL_CHARACTERS, String.raw`\$&`);
-  return new RegExp(`^${escaped}$`, 'u');
+  return new RegExp(`^${escaped}`, 'u');
 };
 
 // The first step of the address without a parameter.
@@ -99,6 +109,45 @@ const shown = () => ({
 
 /** The screen in `state`. */
 const renderScreen = (state: MergeScreenState) => render(<MergeScreen screen={state} />);
+
+/** The rift, which survives, and the feud, as one read of the address finds them. */
+const chosenState = (rift: Partial<TypeDetail> = {}): MergeScreenState => ({
+  kind: 'chosen',
+  chosen: { survivor: { ...detail(RIFT), ...rift }, absorbed: [detail(FEUD)] },
+});
+
+const MERGE = 'Merge these types';
+const CHOICE = 'rift and feud';
+const TYPED = 'Any quarrel.';
+// The types as the first render read them.
+const TYPES_READ = {
+  survivor: { typeId: RIFT.id, name: RIFT.name, expectedVersion: ROW_VERSION },
+  absorbed: [{ typeId: FEUD.id, name: FEUD.name, expectedVersion: ROW_VERSION }],
+};
+
+const definitionField = () => screen.getByRole('textbox', { name: /^Definition/u });
+
+/** Types another definition over the one that the form shows. */
+async function typeDefinition(user: UserEvent): Promise<void> {
+  await user.clear(definitionField());
+  await user.type(definitionField(), TYPED);
+}
+
+/** Sends the form of the merge, which the save answers as done, and waits for the result. */
+async function save(user: UserEvent): Promise<void> {
+  harness.saveMerge.mockReset().mockImplementation(async ({ types }) => {
+    await Promise.resolve();
+    return {
+      types,
+      status: 'saved',
+      survivorName: 'Public rift',
+      versionNumber: VERSION + 1,
+      eventsToReview: null,
+    };
+  });
+  await user.click(screen.getByRole('button', { name: MERGE }));
+  await screen.findByText('Public feud is merged into Public rift.');
+}
 
 describe('MergeScreen', () => {
   it('[TAX-27] shows the first step under the heading Merge', async () => {
@@ -184,13 +233,18 @@ describe('MergeScreen', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Public feud' }));
     await user.click(screen.getByRole('radio', { name: 'Contract standoff' }));
 
-    rerender(<MergeScreen screen={{ ...CLEAN, candidates: [...CANDIDATES], ticked: [] }} />);
-
-    expect(shown()).toStrictEqual({
+    const kept = {
       ticked: ['merge-type-public-feud'],
       survivor: [STANDOFF.id],
       reasons: [],
-    });
+    };
+    rerender(<MergeScreen screen={{ ...CLEAN, candidates: [...CANDIDATES], ticked: [] }} />);
+    expect(shown()).toStrictEqual(kept);
+
+    // A type validated elsewhere meanwhile: one more candidate.
+    rerender(<MergeScreen screen={{ ...CLEAN, candidates: [...CANDIDATES, RUMOR] }} />);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(CANDIDATES.length + 1);
+    expect(shown()).toStrictEqual(kept);
   });
 
   it('[IHM-56] [TAX-27] says why no merge can be chosen with fewer than two types, and leads to the Types screen', async () => {
@@ -227,9 +281,9 @@ describe('MergeScreen', () => {
       'Public feud',
       'Contract standoff',
     ]);
-    // Everything the screen writes, in its order: no state, no version, no count.
+    // Everything the screen writes above the form, in its order: no state, no version, no count.
     expect(container).toHaveTextContent(
-      exactly(
+      startingWith(
         [
           'Merge',
           'Chosen types',
@@ -240,10 +294,12 @@ describe('MergeScreen', () => {
           'Public feud',
           'Contract standoff',
           'Change the choice',
+          // The first words of the form.
+          definition('typeSheet').label,
         ].join(''),
       ),
     );
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Public feud' })).not.toBeInTheDocument();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
@@ -256,5 +312,79 @@ describe('MergeScreen', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Chosen types' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Chosen types' })).toHaveTextContent('Chosen types');
     expect(screen.getAllByText(definition('eventType').text)).toHaveLength(1);
+  });
+
+  it('[TAX-27] [CL-IHM-18] [CL-TAX-14] sends the types at the versions read with the sheet of the surviving type, then shows the card and the result together', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
+    expect(definitionField()).toHaveValue('A public quarrel of the player.');
+    expect(screen.getAllByRole('checkbox', { name: /\.$/u })).toHaveLength(RESEARCH_POINTS);
+
+    await save(user);
+
+    expect(harness.saveMerge.mock.calls[0]?.[0]).toStrictEqual({
+      types: TYPES_READ,
+      status: 'idle',
+    });
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toStrictEqual([
+      'Locker room rift',
+      'Public feud',
+      'Change the choice',
+      'Type sheet',
+    ]);
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  // The route is read again when the owner returns to the app: a version that the form took
+  // from there would hide the change that its save must refuse.
+  it('[CL-IHM-18] [IHM-04] keeps what was typed, and the versions first read, through a read that finds the type changed', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
+    await typeDefinition(user);
+
+    const { sheet } = detail(RIFT);
+    const changed = chosenState({
+      rowVersion: ROW_VERSION + 1,
+      sheet: { ...sheet, definition: 'Changed elsewhere.' },
+    });
+    rerender(<MergeScreen screen={changed} addressChoice={CHOICE} />);
+
+    expect(definitionField()).toHaveValue(TYPED);
+    await save(user);
+    expect(harness.saveMerge.mock.calls[0]?.[0].types).toStrictEqual(TYPES_READ);
+    expect(harness.saveMerge.mock.calls[0]?.[1].get('definition')).toBe(TYPED);
+  });
+
+  it.each<[string, MergeScreenState]>([
+    ['no longer holds', { ...CLEAN, ticked: [RIFT.id], survivor: RIFT.id, message: TOO_FEW }],
+    ['leaves nothing to merge', { kind: 'none_to_merge' }],
+  ])(
+    '[TAX-27] [IHM-04] keeps the sheet being typed, then the result, when a later read finds that the choice %s',
+    async (_what, later) => {
+      const user = userEvent.setup();
+      const { rerender } = render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
+      await typeDefinition(user);
+
+      rerender(<MergeScreen screen={later} addressChoice={CHOICE} />);
+      expect(definitionField()).toHaveValue(TYPED);
+
+      await save(user);
+      rerender(<MergeScreen screen={{ ...later }} addressChoice={CHOICE} />);
+      expect(screen.getByText('Public feud is merged into Public rift.')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Chosen types' })).toBeInTheDocument();
+    },
+  );
+
+  it('[TAX-27] starts afresh for another choice, and shows the first step for an address without one', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
+    await typeDefinition(user);
+
+    rerender(<MergeScreen screen={chosenState()} addressChoice="another choice" />);
+    expect(definitionField()).toHaveValue('A public quarrel of the player.');
+
+    rerender(<MergeScreen screen={CLEAN} />);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(CANDIDATES.length);
+    expect(screen.queryByRole('button', { name: MERGE })).not.toBeInTheDocument();
   });
 });

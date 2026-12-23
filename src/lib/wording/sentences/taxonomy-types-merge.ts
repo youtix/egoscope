@@ -34,5 +34,26 @@ export const taxonomyTypesMergeSentences = {
   mergeAbsorbedTypes: 'Absorbed types',
   mergeChangeChoice: 'Change the choice',
 
+  // The merge: the save and its result (TAX-27, TAX-25, TAX-26, CL-TAX-08, CL-IHM-18): what the
+  // merged sheet and its dating rule are, the two questions and one left without an answer,
+  // the button, the title of the summary, the refusals that the choice does not have, and
+  // the result: each absorbed type, the new version and the events to review
+  mergeSheetIntro:
+    'Write the sheet of the merged type: it starts from the sheet of the surviving type and becomes its next version.',
+  mergeDatingIntro: 'Write one rule that dates the events of every chosen type.',
+  mergeCoversUnion:
+    'Does the merged sheet cover at least everything that the sheets of the chosen types cover?',
+  mergeCoversMore: 'Does the merged sheet also cover facts that none of these sheets covers?',
+  mergeAnswerMissing: 'Answer yes or no: {question}',
+  mergeSave: 'Merge these types',
+  mergeRefused: 'These types were not merged',
+  mergeSurvivorAbsorbed: 'The surviving type cannot be merged into itself: choose the types again.',
+  mergeTypeTwice: '{type} is chosen twice: choose the types again.',
+  mergeUnavailable: 'The app cannot merge these types right now: try again in a few minutes.',
+  mergeDone: 'The types are merged.',
+  mergeTypeMerged: '{type} is merged into {survivor}.',
+  mergeNewVersion: 'The sheet of {type} is now at version {version}.',
+  mergeEventsToReview: '{type} now has {n} {n|event|events} to review.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

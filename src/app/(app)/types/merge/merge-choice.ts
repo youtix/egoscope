@@ -172,6 +172,18 @@ function choiceFromAddress(params: SearchParams): MergeChoice {
 }
 
 /**
+ * What tells the choice that the address of `params` names from any other (TAX-27): its
+ * identifiers alone, the surviving type's first, each absorbed type once, so that a type
+ * changed or withdrawn since leaves it the same; undefined for an address without a choice.
+ */
+export function addressChoice(params: SearchParams): string | undefined {
+  const { typeIds, survivor } = choiceFromAddress(params);
+  return survivor === undefined && typeIds.length === 0
+    ? undefined
+    : JSON.stringify([survivor ?? null, ...new Set(typeIds.filter((id) => id !== survivor))]);
+}
+
+/**
  * The merge screen at the address of `params` (TAX-27, CL-TAX-20, IHM-56): with fewer than
  * two types to offer and no choice that holds, no merge to choose; without a choice, the
  * first step with nothing ticked; with a choice that holds on the database, the chosen
