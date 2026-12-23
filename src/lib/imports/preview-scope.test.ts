@@ -296,6 +296,27 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     ]);
   });
 
+  it('[CL-IMP-09] [IMP-12] [IMP-10] starts a period asked from his first NBA game on the declared start while that game is unknown', async () => {
+    await db
+      .update(backtestRequestTypes)
+      .set({ periodStartOn: null })
+      .where(eq(backtestRequestTypes.backtestRequestId, requestId));
+
+    const { checks, coverage } = await scoped(
+      resultText(
+        reference,
+        DAYS.map((on) => ({ on })),
+        [MEDIA_STORM],
+      ),
+    );
+
+    expect(checks.map(({ outcome }) => outcome)).toStrictEqual(DAYS.map(() => 'added'));
+    expect(coverage).toMatchObject({
+      retainedPeriods: [{ eventTypeId: MEDIA_STORM, startOn: PERIOD_START, endOn: PERIOD_END }],
+      coverageGaps: [{ eventTypeId: DISPUTE, startOn: undefined, endOn: PERIOD_END }],
+    });
+  });
+
   it('[IMP-13] [IMP-14] [IMP-17] checks the events with the parameters in force, the disallowed domains and the instant of the check', async () => {
     await setOwnerParam(db, 'events.maxDescriptionLength', MAX_DESCRIPTION);
     await setOwnerParam(db, 'backtests.maxSourcesPerEvent', MAX_SOURCES);

@@ -65,7 +65,8 @@ const GAME_STAKES = 'game_stakes';
 const UNVERIFIED_LEADS = 'unverified_leads';
 const APPROXIMATE_PERIOD = 'approximate_period';
 // Every table of the database, whichever module owns it.
-const TABLES = Object.values(schema).filter((value): value is PgTable => is(value, PgTable));
+const EXPORTS: readonly unknown[] = Object.values(schema);
+const TABLES = EXPORTS.filter((value): value is PgTable => is(value, PgTable));
 
 const NO_DECISION: CheckDecisions = {
   mode: undefined,
