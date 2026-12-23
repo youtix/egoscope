@@ -1,5 +1,5 @@
 // The change of a calculation parameter, a setting of the whole installation: the "possible"
-// signal-to-noise threshold. journey-order.spec.ts runs it after the display settings; it
+// signal-to-noise threshold. journey-order.spec.ts runs it after the account settings; it
 // logs in with the password the access journeys leave, and puts the threshold back to its
 // default, whatever step fails.
 import { expect, test } from '../fixtures/test';
@@ -57,7 +57,10 @@ async function openAnselProfile(page: Page): Promise<void> {
   await page.getByRole('combobox', { name: 'Status' }).selectOption({ label: 'Active' });
   await page.getByRole('searchbox', { name: 'Search by name' }).fill(ANSEL);
   await page.getByRole('button', { name: 'Show the players' }).click();
+  // The search loads a new address: its list, not the one it leaves, holds the link to follow.
+  await expect(page).toHaveURL(/[?&]q=Ansel\+Varga(?:&|$)/u);
   await page.getByRole('link', { name: ANSEL, exact: true }).click();
+  await expect(page).toHaveURL(/\/players\/[0-9a-f-]{36}$/u);
   await expect(page.getByRole('heading', { level: 1, name: 'Player page' })).toBeVisible();
   await page.getByRole('link', { name: 'Open the profile of Media storm' }).click();
   await expect(page).toHaveURL(/\/players\/[0-9a-f-]{36}\/profiles\/media-storm$/u);

@@ -244,6 +244,34 @@ describe('ParameterEditor', () => {
     expect(screen.queryByText('42 players')).not.toBeInTheDocument();
   });
 
+  it('[CL-IHM-18] sends the version that the screen read after a save of the other form, newer than that of a refused restore', async () => {
+    const user = userEvent.setup();
+    const props = editorProps({
+      isAtDefault: false,
+      restore: vi
+        .fn<Action>()
+        .mockResolvedValueOnce({ current: { version: 7, written: '42 players' } })
+        .mockResolvedValueOnce({ saved: true }),
+    });
+    const { rerender } = render(<ParameterEditor {...props} />);
+
+    await user.click(screen.getByRole('button', { name: 'Restore default' }));
+    await screen.findByText('42 players');
+    await typeValue(user, MAX_ACTIVE, '25');
+    await user.click(screen.getByRole('button', { name: 'Save the value' }));
+    await screen.findByText('Value saved: it applies from its next use.');
+    rerender(<ParameterEditor {...props} version={8} formValues={['25']} />);
+    await user.click(screen.getByRole('button', { name: 'Restore default' }));
+
+    expect(
+      await screen.findByText('Default restored: it applies from its next use.'),
+    ).toBeVisible();
+    expect(sent(vi.mocked(props.restore)).map((fields) => fields['version'])).toStrictEqual([
+      '3',
+      '8',
+    ]);
+  });
+
   it('[TRV-35] shows the value read again once the screen reads a new version of the setting', async () => {
     const user = userEvent.setup();
     const { rerender } = render(<ParameterEditor {...editorProps()} />);

@@ -13,7 +13,7 @@ export type ParameterAction = (previous: SaveState, formData: FormData) => Promi
  * (CL-IHM-18): the one that the screen read, `version`, or once a submission was refused
  * because the setting changed elsewhere, the version of the setting as it then stood, which
  * the form shows beside the owner's kept input until a submission succeeds, through any
- * refusal in between.
+ * refusal in between, unless the screen has read a newer version since.
  */
 export function useParameterAction(
   action: ParameterAction,
@@ -22,7 +22,9 @@ export function useParameterAction(
 ): readonly [SaveState, (formData: FormData) => void] {
   const [state, dispatch] = useActionState(async (previous: SaveState, formData: FormData) => {
     formData.set(KEY_FIELD, key);
-    formData.set(VERSION_FIELD, String(previous.current?.version ?? version));
+    // A version never comes back (`Setting.version`), so the larger one is the newer: a
+    // refusal's version until the screen reads a newer one, after a save of the other form.
+    formData.set(VERSION_FIELD, String(Math.max(previous.current?.version ?? version, version)));
     const next = await action(previous, formData);
     // Until a submission succeeds, the setting changed elsewhere stays the one that stands,
     // so a later refusal keeps it shown and its version for the next submission.

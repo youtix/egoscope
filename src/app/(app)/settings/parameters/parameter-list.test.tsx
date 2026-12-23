@@ -264,13 +264,17 @@ describe('ParameterList', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-15] [CL-IHM-23] once Lot 2 runs, lists its parameters, the label of a glossary term opening its definition', async () => {
-    const container = await showList(2);
+    await showList(2);
 
     expect(screen.getByRole('button', { name: 'Quiet hours' })).toBeVisible();
     expect(
       within(rowOf('Quiet hours')).getByRole('textbox', { name: 'Start of Quiet hours' }),
     ).toHaveValue('23:00');
     expect(screen.getByRole('heading', { level: 2, name: '11 Telegram' })).toBeVisible();
-    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    // The whole list of Lot 1 is checked above; here the group of the glossary term and of the
+    // time range, which only Lot 2 shows.
+    await expect(
+      axe.run(screen.getByRole('region', { name: '11 Telegram' }), WCAG_22_AA),
+    ).resolves.toHaveProperty('violations', []);
   });
 });

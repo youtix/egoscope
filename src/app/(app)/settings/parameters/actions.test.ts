@@ -9,16 +9,31 @@ import { toEpochMs } from '@/lib/time';
 import type { SaveState } from './schema';
 import type { Database } from '@/lib/db';
 import type { OverridableKey, ParamValue } from '@/lib/params';
+import type { requestRun } from '@/lib/scheduler';
+import type { requestRecalculation } from '@/lib/sensitivity';
 
-// The session check, the database behind `getDb()`, the refresh of the screen and the work
-// that Next.js runs once the response is sent, the same functions in every copy of the
-// modules that a test loads afresh.
-const harness = vi.hoisted(() => ({
-  requireSession: vi.fn(),
-  getDb: vi.fn(),
-  refresh: vi.fn(),
-  after: vi.fn(),
-}));
+// The session check, the database behind `getDb()`, the refresh of the screen, the work
+// that Next.js runs once the response is sent, and the recording and the start of a
+// recalculation, the same functions in every copy of the modules that a test loads afresh.
+// The last two do the work of the modules they stand for, through `actual`, and say in
+// `steps` when the start was asked for.
+const harness = vi.hoisted(() => {
+  const actual: {
+    requestRecalculation?: typeof requestRecalculation;
+    requestRun?: typeof requestRun;
+  } = {};
+  const steps: string[] = [];
+  return {
+    requireSession: vi.fn(),
+    getDb: vi.fn(),
+    refresh: vi.fn(),
+    after: vi.fn(),
+    requestRecalculation: vi.fn<typeof requestRecalculation>(),
+    requestRun: vi.fn<typeof requestRun>(),
+    actual,
+    steps,
+  };
+});
 
 /** What `redirect()` throws in these tests: the address it sends the device to. */
 class Redirected extends Error {
@@ -52,6 +67,16 @@ vi.mock(import('next/server'), async (importOriginal) => ({
   ...(await importOriginal()),
   after: harness.after,
 }));
+vi.mock(import('@/lib/sensitivity'), async (importOriginal) => {
+  const original = await importOriginal();
+  harness.actual.requestRecalculation = original.requestRecalculation;
+  return { ...original, requestRecalculation: harness.requestRecalculation };
+});
+vi.mock(import('@/lib/scheduler'), async (importOriginal) => {
+  const original = await importOriginal();
+  harness.actual.requestRun = original.requestRun;
+  return { ...original, requestRun: harness.requestRun };
+});
 
 const NOTHING_SENT: SaveState = {};
 const NOT_SAVED = {
@@ -88,6 +113,22 @@ describe('the actions of the parameters screen', { timeout: DATABASE_TEST_TIMEOU
     db = database.db;
     harness.getDb.mockResolvedValue({ ok: true, db });
     harness.refresh.mockClear();
+    harness.steps.length = 0;
+    harness.requestRecalculation.mockImplementation(async (...args) => {
+      const original = harness.actual.requestRecalculation;
+      if (original === undefined) {
+        throw new Error('The actions were loaded without the sensitivity module.');
+      }
+      return original(...args);
+    });
+    harness.requestRun.mockImplementation(async (...args) => {
+      const original = harness.actual.requestRun;
+      if (original === undefined) {
+        throw new Error('The actions were loaded without the scheduler.');
+      }
+      harness.steps.push('run requested');
+      return original(...args);
+    });
     harness.requireSession.mockResolvedValue({
       ok: true,
       value: {
@@ -150,6 +191,40 @@ describe('the actions of the parameters screen', { timeout: DATABASE_TEST_TIMEOU
         'Verdict thresholds — signal-to-noise for "possible" changed from 2 times the expected noise to 2.5 times the expected noise. Every profile is recalculated with it, and the date of the last parameter change moves. What to do: nothing.',
       ]);
       expect(harness.refresh).toHaveBeenCalledOnce();
+    });
+
+    it('[CA-TRV-11] keeps nothing of a save whose recalculation cannot be recorded, since both share one transaction', async () => {
+      const { saveParameter } = await load();
+      harness.requestRecalculation.mockRejectedValueOnce(new Error('No job could be recorded.'));
+
+      await expect(
+        saveParameter(NOTHING_SENT, form({ key: POSSIBLE, version: '0', value: '2.5' })),
+      ).rejects.toThrow('No job could be recorded.');
+
+      expect(await getParam(db, POSSIBLE)).toBe(2);
+      expect(await recalculations()).toStrictEqual({ jobs: [], runs: [] });
+      expect(await journaled()).toStrictEqual([]);
+      expect(harness.refresh).not.toHaveBeenCalled();
+    });
+
+    it('[CA-TRV-11] starts the recalculation that a save recorded once its transaction has committed', async () => {
+      const { saveParameter } = await load();
+      const transaction = db.transaction.bind(db);
+      vi.spyOn(db, 'transaction').mockImplementation(async (callback, config) => {
+        const committed = await transaction(callback, config);
+        harness.steps.push('committed');
+        return committed;
+      });
+
+      await saveParameter(NOTHING_SENT, form({ key: POSSIBLE, version: '0', value: '2.5' }));
+
+      expect(harness.steps).toStrictEqual(['committed', 'run requested']);
+      expect(
+        harness.requestRun.mock.calls.map(([database, , task]) => ({
+          served: database === db,
+          task,
+        })),
+      ).toStrictEqual([{ served: true, task: 'recalculation' }]);
     });
 
     it('[CA-TRV-11] [CL-TRV-16] refuses an out-of-bounds value with the allowed values, and saves, records and journals nothing', async () => {
