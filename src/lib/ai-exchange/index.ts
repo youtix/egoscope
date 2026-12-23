@@ -79,7 +79,7 @@ export { checkEventParts } from './research-result/check-event-parts';
 export type { EventPartChecks } from './research-result/check-event-parts';
 
 // research-result/check-sources.ts
-export { checkSources } from './research-result/check-sources';
+export { checkSources, oldestFirst } from './research-result/check-sources';
 export type {
   CheckedSource,
   SourceCheckRules,

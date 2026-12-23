@@ -3,7 +3,7 @@
 // blocking errors of the reader and of the import, and the warnings on the whole result,
 // a lead or a limitation. messages.ts words those of an event, and says what a message is
 // made of.
-import { locatedMessage, NOTHING_TO_CORRECT, parts } from './messages';
+import { locatedMessage, NOTHING_TO_CORRECT, parts, typeAsRead } from './messages';
 
 import type { JsonPath } from '../extract-json';
 import type { PastedTextSizeResult } from '../pasted-text-size';
@@ -30,14 +30,14 @@ export type BlockingError =
  * A warning on the whole result, a result-scope code of the glossary's
  * `ImportWarningKind`: one of the reader (IMP-06, IMP-09, IMP-16, CL-IMP-19) or of the
  * checks of the leads and the limitations (IMP-15), or one of the import (IMP-07, IMP-10,
- * CL-BKT-20).
+ * CL-BKT-20). The detail of `declared_type_not_requested` is the declared types outside the
+ * request, as read, at least one (IMP-10, CL-IMP-02).
  */
 export type ResultWarning =
   | ReadResultWarning
   | ResultTextWarning
-  | Readonly<{
-      kind: 'player_name_differs' | 'declared_type_not_requested' | 'covered_period_clamped';
-    }>
+  | Readonly<{ kind: 'player_name_differs' | 'covered_period_clamped' }>
+  | Readonly<{ kind: 'declared_type_not_requested'; detail: readonly string[] }>
   | Readonly<{ kind: 'other_request_to_do'; reference: string }>;
 
 type PlainError = Exclude<
@@ -45,12 +45,18 @@ type PlainError = Exclude<
   Readonly<{ path: unknown }> | Readonly<{ message: string }> | Readonly<{ kind: 'other_request' }>
 >;
 type DetailedWarning = Extract<ResultWarning, Readonly<{ detail: number }>>;
-type PlainWarning = Exclude<ResultWarning, DetailedWarning | Readonly<{ reference: string }>>;
+type PlainWarning = Exclude<
+  ResultWarning,
+  Readonly<{ detail: unknown }> | Readonly<{ reference: string }>
+>;
 
 // The location of a problem of the whole result (glossary section 7.3).
 const WHOLE_RESULT = 'the whole result';
 const SEND_CORRECTION = 'Copy the correction message and send it to the AI.';
 const EVENTS_KEY = 'events';
+// The placeholder of a declared type that has not the shape of an identifier (glossary
+// section 7.3), with its parentheses, since no location holds it.
+const NO_TYPE = '(no type)';
 
 /** The 1-based position of the event that a JSON path lies in, if it lies in one (IMP-04, IMP-05). */
 export function eventAt(path: JsonPath): number | undefined {
@@ -187,12 +193,6 @@ function plainWarningParts(warning: PlainWarning): MessageParts {
         'Check that the result is about the right player.',
       );
     }
-    case 'declared_type_not_requested': {
-      return parts(
-        'The result declares as covered a type that the request does not hold.',
-        'Nothing to correct: that type is ignored.',
-      );
-    }
     case 'covered_period_clamped': {
       return parts(
         'The covered period goes beyond the requested period.',
@@ -200,6 +200,27 @@ function plainWarningParts(warning: PlainWarning): MessageParts {
       );
     }
   }
+}
+
+/**
+ * The declared types that the request does not hold (IMP-10, CL-IMP-02), in the order
+ * declared: each quoted when it has the shape of an identifier, and shown with the
+ * placeholder otherwise, since a free text of the result never reaches a message.
+ */
+function notRequestedTypesParts(
+  types: readonly string[],
+  { writeCount }: MessageContext,
+): MessageParts {
+  const named = types.map((type) => typeAsRead(type, NO_TYPE)).join(', ');
+  return types.length === 1
+    ? parts(
+        `The result declares as covered a type that the request does not hold: ${named}.`,
+        'Nothing to correct: that type is ignored.',
+      )
+    : parts(
+        `The result declares as covered ${writeCount(types.length)} types that the request does not hold: ${named}.`,
+        'Nothing to correct: those types are ignored.',
+      );
 }
 
 /**
@@ -274,6 +295,9 @@ export function resultWarningMessage(
   warning: ResultWarning,
   context: MessageContext,
 ): ImportMessage {
+  if (warning.kind === 'declared_type_not_requested') {
+    return wholeMessage(notRequestedTypesParts(warning.detail, context));
+  }
   if ('detail' in warning) {
     return detailedWarningMessage(warning, context);
   }
