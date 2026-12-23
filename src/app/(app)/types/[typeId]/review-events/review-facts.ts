@@ -16,11 +16,16 @@ import type { Route } from 'next';
 
 /**
  * An event as its row shows it, in written values: its version, which the next choice
- * sends (CL-IHM-18), and its mark, null once it is settled, when the row offers no choice.
+ * sends (CL-IHM-18), its type, whose list shows it while it is marked, and its mark, null
+ * once it is settled, when the row offers no choice.
  */
 export type CurrentEvent = Readonly<{
   version: number;
   mark: TypeLinkMark | null;
+  typeId: string;
+  typeName: string;
+  /** The address of the events to review of its type, written here as `href` is. */
+  listHref: Route<`/types/${string}/review-events`>;
   referenceDate: string;
   sheetVersion: string;
   description: string;
@@ -36,7 +41,7 @@ export type ShownEvent = CurrentEvent &
     href: Route<`/events/${string}`>;
   }>;
 
-/** The names of the types, by identifier, which name the sheet of another type (CL-TAX-08). */
+/** The names of the types, by identifier: an event's own, and that of another type's sheet (CL-TAX-08). */
 export type TypeNames = ReadonlyMap<string, string>;
 
 /** The names of every type of `groups`, the groups of `listByStatus`, by identifier (CL-TAX-08). */
@@ -70,23 +75,28 @@ function referenceDateOf(event: EventValues, zone: string): string {
   return formatDate(event.referenceDateOn);
 }
 
-/** The name of the type whose sheet qualifies an event of another type (CL-TAX-08), else null. */
-function otherSheetName(event: EventValues, names: TypeNames): string | null {
-  if (event.sheet.typeId === event.typeId) {
-    return null;
-  }
-  const name = names.get(event.sheet.typeId);
+/** The name of the type `typeId`, which `names` holds as it holds every type. */
+function nameOf(typeId: string, names: TypeNames): string {
+  const name = names.get(typeId);
   if (name === undefined) {
-    throw new Error(`The type ${event.sheet.typeId} of a sheet is not among the types.`);
+    throw new Error(`The type ${typeId} of an event is not among the types.`);
   }
   return name;
 }
 
-/** What a row shows of `event`: its version and mark, and its facts written in `zone`. */
+/** The name of the type whose sheet qualifies an event of another type (CL-TAX-08), else null. */
+function otherSheetName(event: EventValues, names: TypeNames): string | null {
+  return event.sheet.typeId === event.typeId ? null : nameOf(event.sheet.typeId, names);
+}
+
+/** What a row shows of `event`: its version, type and mark, and its facts written in `zone`. */
 function currentOf(event: EventValues, zone: string, names: TypeNames): CurrentEvent {
   return {
     version: event.rowVersion,
     mark: event.mark,
+    typeId: event.typeId,
+    typeName: nameOf(event.typeId, names),
+    listHref: paths.eventsToReview(event.typeId),
     referenceDate: referenceDateOf(event, zone),
     sheetVersion: sheetVersionLabel(event.sheet.versionNumber, otherSheetName(event, names)),
     description: event.description,
@@ -124,8 +134,8 @@ export type EventFacts = Pick<
 
 /**
  * The event `row` as it now stands, for the notice of a choice refused because it changed
- * elsewhere (CL-IHM-18): the same facts as its row, in `zone`, and its mark, null once it is
- * settled.
+ * elsewhere (CL-IHM-18): the same facts as its row, in `zone`, the type it now has, and its
+ * mark, null once it is settled.
  */
 export function currentEvent(row: EventFacts, zone: string, names: TypeNames): CurrentEvent {
   return currentOf(

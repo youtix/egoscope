@@ -127,7 +127,8 @@ async function writeCase(db: Database, playerId: string, type: OwnType): Promise
 /**
  * Writes the historical events of `playerId`, which `importId` recorded, each of its type
  * of `marked` under version 1, marked as `marked` says, one per day of `EVENT_DAYS`, each in
- * a case of its own.
+ * a case of its own and with its precedence to verify, as the recalculation leaves an event
+ * of a player whose mapping is not established (IMP-18, CL-SEN-05), for the same reason.
  */
 async function writeEvents(
   db: Database,
@@ -151,6 +152,7 @@ async function writeEvents(
         sheetEventTypeId: type.id,
         sheetVersionNumber: FIRST_VERSION,
         typeLinkMark: mark,
+        precedence: 'to_verify',
         caseId: await writeCase(db, playerId, type),
         referenceDateOn: EVENT_DAYS[index],
         description: `Event ${String(index + 1)} of ${type.name}, to review.`,

@@ -9,7 +9,8 @@ export const taxonomyTypeReviewEventsSentences = {
   // CL-TAX-09, CL-TAX-20, CL-TAX-22, IHM-56): what the list is for, by the mark of its
   // events; each event's link to its page; the choices of an event to requalify and of an
   // event to distribute, their fields and buttons; the confirmation of an erasure, which is
-  // permanent and counted on the type sheet; the refusals of a choice; and the empty list
+  // permanent and counted on the type sheet; the refusals of a choice; an event that another
+  // device settled or marked otherwise meanwhile (CL-IHM-18); and the empty list
   reviewIntroRequalify:
     'The sheet of this type changed: judge each of these events against its version in force, and keep it, give it another validated type or erase it.',
   reviewIntroDistribute:
@@ -23,17 +24,19 @@ export const taxonomyTypeReviewEventsSentences = {
     'No other validated research type can take this event: it conforms, or it is erased.',
   reviewSaveChoice: 'Save the choice',
   reviewDistribute: 'Give the event this type',
+  reviewNoSplitType:
+    'None of the types that this type was split into is validated any more: reactivate one of them from its type sheet to give it the event.',
   reviewFitsNone: 'Fits none of the new types',
   reviewEraseHint:
-    'The event is erased with its case, as a withdrawal erases it, and counted on the type sheet.',
+    'The event is erased as a withdrawal erases it, with its case unless another event shares it, and counted on the type sheet.',
   reviewErase: 'Erase the event',
   reviewEraseTitle: 'Erase this event?',
   reviewEraseDescription:
-    'The event and its case are erased for good, and the erasure is counted on the type sheet of this version.',
+    'The event is erased for good, with its case unless another event shares it, and the erasure is counted on the type sheet of this version.',
   reviewEraseContinue: 'Continue erasing',
   reviewEraseSecondTitle: 'Erase this event for good?',
   reviewEraseSecondDescription:
-    'An erased event cannot be brought back. The other events and cases of the player stay as they are.',
+    'An erased event cannot be brought back. The other events of the player stay as they are.',
   reviewEraseForGood: 'Erase the event for good',
   reviewNotSaved: 'The choice was not saved',
   reviewChoiceSaved: 'The choice is saved.',
@@ -46,6 +49,10 @@ export const taxonomyTypeReviewEventsSentences = {
   reviewTypeNotValidated: 'This type is no longer validated: choose another one.',
   reviewEventGone: 'This event no longer exists: it was erased meanwhile, so it needs no choice.',
   reviewAlreadySettled: 'This event is already settled: read it to see the type it now has.',
+  reviewSettledElsewhere: 'This event is settled: it needs no choice any more.',
+  reviewMovedElsewhere:
+    'This event now waits for another choice: open the list of the type it now has to make it.',
+  reviewOpenList: 'Open its list of events to review',
   reviewUnavailable: 'The choice cannot be saved right now: try again in a few minutes.',
   reviewListUnavailable:
     'The events to review cannot be read right now: try again in a few minutes.',

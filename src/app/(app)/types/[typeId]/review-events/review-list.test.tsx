@@ -20,6 +20,7 @@ import {
   insertRequest,
   insertValidCase,
   MEDIA_STORM,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -55,6 +56,11 @@ const TATTOO = 'tattoo-reveal';
 const SPLIT = 'trade-saga';
 // Wednesday 18 November 2026, 00:30 UTC: 01:30 in Paris.
 const INSTANT = new Date(Date.UTC(2026, 10, 18, 0, 30));
+// What the list says of the events of each mark.
+const REQUALIFY_INTRODUCTION =
+  'The sheet of this type changed: judge each of these events against its version in force, and keep it, give it another validated type or erase it.';
+const DISTRIBUTE_INTRODUCTION =
+  'This type was split: give each of its events one of the new types, or erase it if it fits none.';
 // The sheet of the media storm as `modify` receives it from its edit screen.
 const NARROWER_SHEET = {
   name: 'Media storm',
@@ -91,6 +97,12 @@ function shownRow(row: HTMLElement) {
       .map((fact) => fact.textContent),
     link: within(row).getByRole('link', { name: 'Read the event' }).getAttribute('href'),
   };
+}
+
+/** What the list says of its events: the introduction of each mark, and the zone of its instants. */
+function introduction(): string[] {
+  const texts = [REQUALIFY_INTRODUCTION, DISTRIBUTE_INTRODUCTION, 'Times in Paris time'];
+  return texts.filter((text) => screen.queryByText(text) !== null);
 }
 
 /** The texts of the options of the field `name`. */
@@ -133,6 +145,15 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       overrides: { typeLinkMark: mark, ...overrides },
     });
 
+  /** The trade saga, withdrawn as split into the types that name it. */
+  const insertSplitType = async () =>
+    insertEventType(db, {
+      id: SPLIT,
+      name: 'Trade saga',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'split_into',
+    });
+
   /** Ten valid cases of the media storm, each holding a historical event, and his profile (CA-TAX-12). */
   async function tenValidCases(): Promise<void> {
     await insertBoxScores(db, { playerId, source: 'p01', season: MEASURED_SEASON });
@@ -151,7 +172,7 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     await insertProfile(db, { playerId });
   }
 
-  it('[CA-TAX-12] [TAX-21] [TAX-25] [SEN-46] after a substantive narrowing of a type with ten events, lists the ten to requalify, which still count and which its profile reports on an earlier version', async () => {
+  it('[CA-TAX-12] [TAX-25] [SEN-46] after a substantive narrowing of a type with ten events, lists the ten to requalify, which still count and which its profile reports on an earlier version', async () => {
     await tenValidCases();
     const narrowed = await db.transaction(async (tx) =>
       modify(tx, MEDIA_STORM, {
@@ -186,7 +207,7 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
   });
 
-  it('[TAX-25] [CL-IHM-04] [IHM-15] shows each event with its player, reference date, version and description, its instant in the zone of the display', async () => {
+  it('[TAX-25] [CL-IHM-04] shows each event with its player, reference date, version and description, its instant in the zone of the display', async () => {
     await marked('to_requalify', { description: 'Every outlet writes about his trade request.' });
     await marked('to_requalify', {
       referenceAt: INSTANT,
@@ -216,17 +237,45 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       'href',
       '/types/media-storm',
     );
-    expect(
-      [
-        'Times in Paris time',
-        'The sheet of this type changed: judge each of these events against its version in force, and keep it, give it another validated type or erase it.',
-        'This type was split: give each of its events one of the new types, or erase it if it fits none.',
-      ].filter((text) => screen.queryByText(text) !== null),
-    ).toStrictEqual([
-      'Times in Paris time',
-      'The sheet of this type changed: judge each of these events against its version in force, and keep it, give it another validated type or erase it.',
-    ]);
+    expect(introduction()).toStrictEqual([REQUALIFY_INTRODUCTION, 'Times in Paris time']);
     await expect(violationsOfPage()).resolves.toStrictEqual([]);
+  });
+
+  it('[IHM-15] opens the definition of the sheet version on the first row alone', async () => {
+    await marked('to_requalify');
+    await marked('to_requalify');
+
+    render(await ReviewList({ typeId: MEDIA_STORM }));
+
+    expect(
+      rows().map((row) => within(row).queryAllByRole('button', { name: 'Sheet version' }).length),
+    ).toStrictEqual([1, 0]);
+  });
+
+  it('[CL-IHM-04] writes an instant in the zone that the owner displays, and names that zone', async () => {
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    await marked('to_requalify', {
+      referenceAt: INSTANT,
+      referenceOffsetMinutes: 60,
+      referenceDatePrecision: 'exact',
+    });
+
+    render(await ReviewList({ typeId: MEDIA_STORM }));
+
+    expect(rows().map((row) => shownRow(row).facts)).toStrictEqual([
+      ['Tue 17 Nov 2026, 19:30', '1'],
+    ]);
+    expect(screen.getByText('Times in New York time')).toBeInTheDocument();
+  });
+
+  it('[TAX-25] leaves out the events of another type', async () => {
+    await insertEventType(db, { id: FEUD, name: 'Locker room feud' });
+    await marked('to_requalify', { eventTypeId: FEUD, sheetEventTypeId: FEUD });
+    const own = await marked('to_requalify');
+
+    render(await ReviewList({ typeId: MEDIA_STORM }));
+
+    expect(rows().map((row) => shownRow(row).link)).toStrictEqual([`/events/${String(own.id)}`]);
   });
 
   it('[TAX-25] [CL-TAX-20] offers as reassignment targets the other validated research types alone', async () => {
@@ -252,12 +301,7 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
   });
 
   it('[TAX-29] [CL-TAX-22] [CL-TAX-08] offers an event of a split type the types of the split, and names the sheet of another type', async () => {
-    await insertEventType(db, {
-      id: SPLIT,
-      name: 'Trade saga',
-      status: 'withdrawn',
-      withdrawalReasonKind: 'split_into',
-    });
+    await insertSplitType();
     await insertEventType(db, { id: FEUD, name: 'Locker room feud', splitFromTypeId: SPLIT });
     await insertEventType(db, { id: TATTOO, name: 'Tattoo reveal', splitFromTypeId: SPLIT });
     await marked('to_distribute', {
@@ -281,7 +325,56 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       'Locker room feud',
       'Tattoo reveal',
     ]);
-    expect(screen.queryByText('Times in Paris time')).not.toBeInTheDocument();
+    expect(introduction()).toStrictEqual([DISTRIBUTE_INTRODUCTION]);
+    await expect(violationsOfPage()).resolves.toStrictEqual([]);
+  });
+
+  it('[TAX-29] [CL-TAX-22] offers the survivor of a type of the split that a later merge absorbed', async () => {
+    await insertSplitType();
+    await insertEventType(db, { id: FEUD, name: 'Locker room feud', splitFromTypeId: SPLIT });
+    await insertEventType(db, {
+      id: TATTOO,
+      name: 'Tattoo reveal',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'merged_into',
+      mergedIntoTypeId: MEDIA_STORM,
+      splitFromTypeId: SPLIT,
+    });
+    await marked('to_distribute', { eventTypeId: SPLIT, sheetEventTypeId: SPLIT });
+
+    render(await ReviewList({ typeId: SPLIT }));
+
+    expect(new Set(optionsOf('New type'))).toStrictEqual(
+      new Set(['Choose a type', 'Locker room feud', 'Media storm']),
+    );
+  });
+
+  it('[TAX-29] says how to get a type back when no type of the split is validated any more', async () => {
+    await insertSplitType();
+    for (const [id, name] of [
+      [FEUD, 'Locker room feud'],
+      [TATTOO, 'Tattoo reveal'],
+    ] as const) {
+      await insertEventType(db, {
+        id,
+        name,
+        status: 'withdrawn',
+        withdrawalReasonKind: 'entered',
+        withdrawalReason: 'Too few cases.',
+        splitFromTypeId: SPLIT,
+      });
+    }
+    await marked('to_distribute', { eventTypeId: SPLIT, sheetEventTypeId: SPLIT });
+
+    render(await ReviewList({ typeId: SPLIT }));
+
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    const give = screen.getByRole('button', { name: 'Give the event this type' });
+    expect(give).toBeDisabled();
+    expect(give).toHaveAccessibleDescription(
+      'None of the types that this type was split into is validated any more: reactivate one of them from its type sheet to give it the event.',
+    );
+    expect(screen.getByRole('button', { name: 'Erase the event' })).toBeEnabled();
     await expect(violationsOfPage()).resolves.toStrictEqual([]);
   });
 
@@ -305,7 +398,7 @@ describe('the list of the events to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     );
   });
 
-  it('[IHM-16] says in words that the list cannot be read when the database fails, and logs it', async () => {
+  it('says in words that the list cannot be read when the database fails, and logs it', async () => {
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
     render(await ReviewList({ typeId: MEDIA_STORM }));

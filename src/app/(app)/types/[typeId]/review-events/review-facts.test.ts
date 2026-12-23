@@ -45,6 +45,9 @@ describe('what a row of the events to review shows', () => {
     expect(shownEvent(TO_REVIEW, PARIS, NAMES)).toStrictEqual({
       eventId: 7,
       mark: 'to_requalify',
+      typeId: STORM,
+      typeName: 'Media storm',
+      listHref: '/types/media-storm/review-events',
       playerName: 'Ilario Venkman',
       href: '/events/7',
       version: 3,
@@ -83,20 +86,32 @@ describe('what a row of the events to review shows', () => {
     expect(currentEvent(row, PARIS, NAMES)).toStrictEqual({
       version: 4,
       mark: null,
+      typeId: STORM,
+      typeName: 'Media storm',
+      listHref: '/types/media-storm/review-events',
       referenceDate: 'Wed 18 Nov 2026, 01:30',
       sheetVersion: '2',
       description: 'Every outlet writes about his trade request.',
     });
     expect(
       currentEvent(
-        { ...row, typeLinkMark: 'to_requalify', referenceAt: null, sheetEventTypeId: FEUD },
+        {
+          ...row,
+          typeLinkMark: 'to_requalify',
+          referenceAt: null,
+          eventTypeId: FEUD,
+          sheetEventTypeId: STORM,
+        },
         PARIS,
         NAMES,
       ),
     ).toMatchObject({
       mark: 'to_requalify',
+      typeId: FEUD,
+      typeName: 'Locker room feud',
+      listHref: '/types/locker-room-feud/review-events',
       referenceDate: 'Wed 20 Nov 2024',
-      sheetVersion: '2, sheet of Locker room feud',
+      sheetVersion: '2, sheet of Media storm',
     });
   });
 
@@ -106,7 +121,7 @@ describe('what a row of the events to review shows', () => {
     );
     expect(() =>
       shownEvent({ ...TO_REVIEW, version: { typeId: 'gone', versionNumber: 1 } }, PARIS, NAMES),
-    ).toThrow('The type gone of a sheet is not among the types.');
+    ).toThrow('The type gone of an event is not among the types.');
   });
 
   it('[CL-TAX-08] names every type of every status group', () => {
