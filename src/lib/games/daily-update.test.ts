@@ -71,6 +71,16 @@ const unit = (kind: string, season: string | null, priority: number) => ({
 const DAILY = [unit('season_games', '2026-27', 2), unit('season_box_scores', '2026-27', 3)];
 const RECORDS = unit('player_records', null, 2);
 
+/** A player's entry in the directory of 2025-26, which names a season of his to fetch. */
+const listed = (ref: string) => ({
+  statsSource: SOURCE,
+  season: '2025-26',
+  sourcePlayerRef: ref,
+  displayName: ref,
+  searchNames: [ref],
+  fetchedAt: new Date(AT),
+});
+
 /** The update as a server instance loads it, over a fresh fake of the runtime cache. */
 async function load(variables: Readonly<Record<string, string>> = {}) {
   vi.resetModules();
@@ -413,22 +423,48 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertPlayer(db, { source: 'p02' });
     await insertPlayer(db, { source: 'p03' });
     const three = await counted();
-    await db.insert(playerDirectoryEntries).values(
-      ['p01', 'p02', 'p03'].map((ref) => ({
-        statsSource: SOURCE,
-        season: '2025-26',
-        sourcePlayerRef: ref,
-        displayName: ref,
-        searchNames: [ref],
-        fetchedAt: new Date(AT),
-      })),
-    );
-    const listed = await counted();
+    await db.insert(playerDirectoryEntries).values(['p01', 'p02', 'p03'].map((ref) => listed(ref)));
+    const named = await counted();
     // Each day again: his season is asked for at each update while no line of his is stored.
     const again = await counted();
 
-    expect([one - none, three - none, listed - none, again - none]).toStrictEqual([1, 3, 6, 6]);
+    expect([one - none, three - none, named - none, again - none]).toStrictEqual([1, 3, 6, 6]);
   });
+
+  // The refresh of 02:00 UTC on the 8th is before the threshold of the 7th, 03:30 UTC.
+  it.each([
+    { found: 'refresh', refreshedAt: REFRESHED_AT, at: AT, day: '2026-11-07' },
+    { found: 'no_refresh', refreshedAt: utc(11, 8, 2), at: AT, day: '2026-11-07' },
+    {
+      found: 'no_competition_day',
+      refreshedAt: utc(11, 8, 2),
+      at: utc(11, 10, 14),
+      day: '2026-11-09',
+    },
+  ] as const)(
+    '[STA-32] [CL-TRV-23] [CL-STA-29] queues the update and the histories on a scheduled or manual run that finds $found',
+    async ({ found, refreshedAt, at, day }) => {
+      await world(at, ['2025-26', '2026-27']);
+      await insertPlayer(db, { source: 'p01' });
+      await db.insert(playerDirectoryEntries).values(listed('p01'));
+      const source = createFakeStatsSource();
+      source.refresh(refreshedAt);
+      const queuedBy = async (trigger: DailyUpdateRun['trigger']) => {
+        await db.delete(fetchQueueItems).where(eq(fetchQueueItems.isManualRefetch, false));
+        const run = { at, competitionDay: toIsoDate(day), trigger };
+        await expect(plan(run, source)).resolves.toStrictEqual(
+          ok({ found, lastRefreshAt: refreshedAt }),
+        );
+        return units();
+      };
+
+      const scheduled = await queuedBy('scheduled');
+      const manual = await queuedBy('on_demand');
+
+      const queued = [...DAILY, RECORDS, unit('season_box_scores', '2025-26', 5)];
+      expect([scheduled, manual]).toStrictEqual([queued, queued]);
+    },
+  );
 
   it('[CL-TRV-23] [CL-TRV-30] [TRV-33] finds no refresh before the threshold, a manual run adding no late day, then closes the incident when the refresh lands', async () => {
     await world(AT, ['2026-27']);

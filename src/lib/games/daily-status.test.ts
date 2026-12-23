@@ -284,13 +284,13 @@ describe('the status of the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }
     // One run that succeeded, which saw the refresh of 12:00 UTC on 5 November.
     await db.insert(taskRuns).values(ended(5, 'succeeded', utc(5, 12)));
     const afterSuccess = await status.lastUpdateAt(db);
-    await db
-      .insert(taskRuns)
-      .values([
-        ended(6, 'source_late', utc(6, 12)),
-        ended(7, 'failed', utc(7, 12)),
-        ended(8, 'succeeded', null),
-      ]);
+    await db.insert(taskRuns).values([
+      ended(6, 'source_late', utc(6, 12)),
+      ended(7, 'failed', utc(7, 12)),
+      ended(8, 'succeeded', null),
+      // Still waiting: it has seen a refresh that no run ingested yet.
+      { ...ended(9, 'succeeded', utc(9, 12)), finishedAt: null, result: null },
+    ]);
 
     expect(before).toBeNull();
     expect(afterSuccess).toBe(utc(5, 12));
