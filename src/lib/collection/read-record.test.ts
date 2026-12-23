@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
 
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  articles,
   collectionGaps,
   collectionSourceReads,
   createTestDatabase,
+  incidents,
   journalEntries,
   journalTechnicalDetails,
   pressSources,
 } from '@/lib/db';
+import { record } from '@/lib/journal';
 import { getParams } from '@/lib/params';
 import { createFakePressFeeds } from '@/lib/press-feeds';
 import {
@@ -26,6 +29,7 @@ import fixtures from '@data/fixtures/collection/run-feeds.json';
 import { run as journalOfRun } from './collection-journal';
 import { collectSource } from './read-record';
 
+import type { RunFinish } from './read-record';
 import type { Database } from '@/lib/db';
 import type { FakeFeed, FakePressFeeds } from '@/lib/press-feeds';
 
@@ -75,7 +79,11 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
   }
 
   /** Collects `source` in a new run started `startedAgo` before AT, and gives its read row. */
-  async function collect(source: Awaited<ReturnType<typeof sourceOf>>, startedAgo = 0) {
+  async function collect(
+    source: Awaited<ReturnType<typeof sourceOf>>,
+    startedAgo = 0,
+    finish: RunFinish | null = null,
+  ) {
     const startedAt = ago(startedAgo);
     const row = await insertCollectionRun(db, { overrides: { passId: randomUUID(), startedAt } });
     const run = {
@@ -86,7 +94,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       params: await getParams(db),
       signal: new AbortController().signal,
     };
-    const outcome = await collectSource(db, feeds, { source, run });
+    const outcome = await collectSource(db, feeds, { source, run, finish });
     const [read] = await db
       .select()
       .from(collectionSourceReads)
@@ -113,7 +121,8 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
         proposed: pressSources.proposedFeedUrl,
         version: pressSources.rowVersion,
       })
-      .from(pressSources);
+      .from(pressSources)
+      .orderBy(asc(pressSources.id));
 
   const movesSoFar = async () => ({
     sources: await proposals(),
@@ -130,6 +139,10 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
   it('[COL-48] [COL-15] [CL-COL-19] reads the stored address, writes the redirect on the read and proposes its address on the source', async () => {
     const source = await movedSource();
+    // Another source, with a proposal of its own, keeps it and its version.
+    const otherUrl = 'https://lakeshore.example.test/feed.xml';
+    const otherProposal = { feedUrl: otherUrl, proposedFeedUrl: MOVED_AGAIN, rowVersion: 4 };
+    await insertPressSource(db, { overrides: otherProposal });
     const { outcome, read } = await collect(source);
     expect(outcome).toStrictEqual({ pressSourceId: source.id, outcome: 'success' });
     expect(read).toMatchObject({
@@ -144,7 +157,10 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
       sources: await proposals(),
       moved: await entries('press_feed_moved'),
     }).toStrictEqual({
-      sources: [{ url: FEED, proposed: MOVED, version: source.rowVersion + 1 }],
+      sources: [
+        { url: FEED, proposed: MOVED, version: source.rowVersion + 1 },
+        { url: otherUrl, proposed: MOVED_AGAIN, version: 4 },
+      ],
       moved: [{ params: {}, sourceId: source.id }],
     });
   });
@@ -253,8 +269,22 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(read).toMatchObject({ catchUpReferenceAt: null, tooOld: 1, newArticles: 0 });
   });
 
-  it('[COL-45] [COL-46] [COL-47] [CA-COL-20] [CL-COL-07] after six days without collection, stores four days of items, records the gap from R and marks the run with catch-up', async () => {
+  it('[COL-45] [COL-46] [COL-47] [CA-COL-20] [CL-COL-07] [CL-COL-13] after six days without collection, stores four days of items, records the gap from R without the warning and marks the run with catch-up', async () => {
     const source = await sourceOf(fixtures.feeds.fourDays, 6 * DAY_MS);
+    // The previous pass read the source; the occurrences since were missed, so the gap
+    // shows no feed too short (COL-46).
+    const previousPass = { passId: randomUUID(), startedAt: ago(6 * DAY_MS) };
+    const previous = await insertCollectionRun(db, { overrides: previousPass });
+    const lastRead = { readAt: ago(6 * DAY_MS) };
+    await insertSourceRead(db, {
+      taskRunId: previous.id,
+      pressSourceId: source.id,
+      overrides: lastRead,
+    });
+    const missed = { task: 'news-collection', dueAt: toEpochMs(AT - 3 * DAY_MS) } as const;
+    await db.transaction(async (tx) =>
+      record(tx, { messageKey: 'task_run_missed', params: missed }),
+    );
     const { read, runId } = await collect(source);
     expect(read).toMatchObject({
       itemsRead: 4,
@@ -273,12 +303,38 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
         { pressSourceId: source.id, outletName: source.outletName, admittedAgeMs: 9 * DAY_MS },
       ],
     });
+    const warning = await db.select().from(incidents).where(eq(incidents.kind, 'feed_too_short'));
+    expect(warning).toStrictEqual([]);
   });
 
   it('[COL-24] [COL-45] [CA-COL-20] with R six days ago and a 3-day maximum age, stores an item 8 days old and counts one 10 days old as too old', async () => {
     const source = await sourceOf(fixtures.feeds.catchUpBounds, 6 * DAY_MS);
     const { read } = await collect(source);
     expect(read).toMatchObject({ itemsRead: 2, newArticles: 1, tooOld: 1 });
+  });
+
+  it('[COL-45] [CL-COL-04] with R six days before the run’s start and a 3-day maximum age, admits an item exactly 9 days old and not one a millisecond older', async () => {
+    const items = [publishedAgo(9 * DAY_MS), publishedAgo(9 * DAY_MS + 1)];
+    // Another source, never read, comes first: R is the read source's own.
+    await insertPressSource(db);
+    const source = await sourceOf({ items }, 6 * DAY_MS);
+    const { read } = await collect(source);
+    expect(read).toMatchObject({ itemsRead: 2, newArticles: 1, tooOld: 1 });
+    const stored = await db.select({ title: articles.title }).from(articles);
+    expect(stored).toStrictEqual([{ title: items[0]?.title }]);
+  });
+
+  it('[COL-21] [COL-46] dates a date-only item and ends the gap at the end of its day in the outlet’s zone', async () => {
+    const source = await sourceOf({ items: [{ ...ITEM, published: '2026-11-18' }] }, 6 * DAY_MS);
+    await collect({ ...source, outletTimeZone: 'America/New_York' });
+    // 23:59:59.999 on 18 November in New York, at UTC−5.
+    const endOfDay = new Date(Date.UTC(2026, 10, 19, 4, 59, 59, 999));
+    const stored = await db.select({ at: articles.retainedPublishedAt }).from(articles);
+    const gaps = await db.select({ end: collectionGaps.gapEndAt }).from(collectionGaps);
+    expect({ stored, gaps }).toStrictEqual({
+      stored: [{ at: endOfDay }],
+      gaps: [{ end: endOfDay }],
+    });
   });
 
   it('[COL-45] [CL-COL-04] measures the time since R at the run’s start, and applies catch-up only past the maximum age', async () => {
@@ -370,20 +426,52 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
   });
 
-  it('[CL-COL-04] [CL-COL-13] gives a source never read successfully neither catch-up nor a gap test, whatever its reactivations', async () => {
-    const source = await sourceOf(fixtures.feeds.archive);
+  it('[CL-COL-04] [CL-COL-13] [COL-24] gives a source never read successfully neither catch-up nor a gap test, whatever its reactivations', async () => {
+    // Taken from the reactivation, R would admit 3 + 9 days and record a gap to the older item.
+    const items = [publishedAgo(HOUR_MS), publishedAgo(5 * DAY_MS + HOUR_MS)];
+    const source = await sourceOf({ items });
     await insertDeactivation(db, {
       pressSourceId: source.id,
-      overrides: { deactivatedAt: ago(9 * DAY_MS), reactivatedAt: ago(HOUR_MS) },
+      overrides: { deactivatedAt: ago(10 * DAY_MS), reactivatedAt: ago(9 * DAY_MS) },
     });
     const { read } = await collect(source);
     expect(read).toMatchObject({
-      newArticles: 2,
-      tooOld: 3,
+      newArticles: 1,
+      tooOld: 1,
       catchUpReferenceAt: null,
-      uncollectedPeriodEndAt: ago(HOUR_MS),
+      uncollectedPeriodStartAt: ago(10 * DAY_MS),
+      uncollectedPeriodEndAt: ago(9 * DAY_MS),
     });
     expect(await db.select().from(collectionGaps)).toStrictEqual([]);
+  });
+
+  it('[COL-15] [COL-41] writes the finish of the pass’s last read in the read’s transaction, after its row, and nothing of the read when the finish fails', async () => {
+    const source = await sourceOf({ items: [ITEM] });
+    const seen: unknown[] = [];
+    const failingFinish: RunFinish = async (tx, outcome) => {
+      const rows = await tx.select().from(collectionSourceReads);
+      seen.push(outcome, rows.length);
+      throw new Error('The finish failed.');
+    };
+    await expect(collect(source, 0, failingFinish)).rejects.toThrow('The finish failed.');
+    feeds.failNext(FEED, [
+      { kind: 'unreachable' },
+      { kind: 'unreachable' },
+      { kind: 'unreachable' },
+    ]);
+    await expect(collect(source, 0, failingFinish)).rejects.toThrow('The finish failed.');
+    expect(seen).toStrictEqual([
+      { pressSourceId: source.id, outcome: 'success' },
+      1,
+      { pressSourceId: source.id, outcome: 'failure', readAt: AT },
+      1,
+    ]);
+    const written = {
+      reads: await db.select().from(collectionSourceReads),
+      articles: await db.select().from(articles),
+      entries: await db.select().from(journalEntries),
+    };
+    expect(written).toStrictEqual({ reads: [], articles: [], entries: [] });
   });
 
   it('[COL-48] [COL-41] writes on the read the start of the interruption that it ends', async () => {

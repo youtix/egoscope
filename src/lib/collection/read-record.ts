@@ -50,8 +50,22 @@ export type SourceRun = Readonly<{
   signal: AbortSignal;
 }>;
 
-/** A source with its run and the instant at which its reads ended. */
-type ReadContext = Readonly<{ source: RunSource; run: SourceRun; readAt: EpochMs }>;
+/**
+ * What the pass's last read also writes in its transaction, given the source's outcome: the
+ * health of the pass's failures (`health.finishRun`), so that the read and that health
+ * commit together (COL-15, COL-41).
+ */
+export type RunFinish = (tx: Transaction, outcome: SourceOutcome) => Promise<void>;
+
+/** A source to read in a run, and what its read also writes when it is the pass's last. */
+export type SourceToCollect = Readonly<{
+  source: RunSource;
+  run: SourceRun;
+  finish: RunFinish | null;
+}>;
+
+/** A source with its run, the instant at which its reads ended, and its read's finish. */
+type ReadContext = SourceToCollect & Readonly<{ readAt: EpochMs }>;
 
 /** The source's latest deactivation period that a reactivation ended, and whether a read came since. */
 async function lastPeriod(tx: Transaction, pressSourceId: number) {
@@ -133,10 +147,20 @@ async function referenceInstant(
 const catchUpReference = (referenceAt: EpochMs | null, run: SourceRun): EpochMs | null =>
   referenceAt !== null && run.startedAt - referenceAt > run.maxAgeMs ? referenceAt : null;
 
+/** Gives the outcome of a read written in `tx`, once its `finish`, if any, is written there too. */
+async function finished(
+  tx: Transaction,
+  finish: RunFinish | null,
+  outcome: SourceOutcome,
+): Promise<SourceOutcome> {
+  await finish?.(tx, outcome);
+  return outcome;
+}
+
 /** Writes a successful read and all it brings, in one transaction, in the order of `collectSource`. */
 async function recordSuccess(
   db: Database,
-  { source, run, readAt }: ReadContext,
+  { source, run, readAt, finish }: ReadContext,
   { feed, movedTo, attempts }: Readonly<{ feed: Feed; movedTo: string | null; attempts: number }>,
 ): Promise<SourceOutcome> {
   return db.transaction(async (tx) => {
@@ -182,14 +206,14 @@ async function recordSuccess(
     if (movedTo !== null) {
       await propose(tx, source.id, movedTo);
     }
-    return { pressSourceId: source.id, outcome: 'success' };
+    return finished(tx, finish, { pressSourceId: source.id, outcome: 'success' });
   });
 }
 
 /** Writes a failed read and its journal entry, in one transaction (COL-41, TRV-41, CL-TRV-31). */
 async function recordFailure(
   db: Database,
-  { source, run, readAt }: ReadContext,
+  { source, run, readAt, finish }: ReadContext,
   {
     error,
     attempts,
@@ -212,7 +236,7 @@ async function recordFailure(
       params: { service: 'news_feeds' },
       technicalDetails: { service: 'news_feeds', errorCode: error.kind },
     });
-    return { pressSourceId: source.id, outcome: 'failure', readAt };
+    return finished(tx, finish, { pressSourceId: source.id, outcome: 'failure', readAt });
   });
 }
 
@@ -229,19 +253,20 @@ async function recordFailure(
  * uncollected period of the first read after a reactivation, and the interruption it ends
  * (COL-48); then the proposal of the redirect's address (CL-COL-19). For a failure: the
  * read's row, with its reason, its reads and the uncollected period, and one
- * `service_call_failed` entry with the kind of the last error; the incidents wait for the
- * run's end. Gives the source's outcome, for `health.finishRun`.
+ * `service_call_failed` entry with the kind of the last error. Last, for the pass's last
+ * read, its `finish`, after which the incidents of the run's end open. Gives the source's
+ * outcome, for `health.finishRun`.
  */
 export async function collectSource(
   db: Database,
   feeds: PressFeeds,
-  { source, run }: Readonly<{ source: RunSource; run: SourceRun }>,
+  { source, run, finish }: SourceToCollect,
 ): Promise<SourceOutcome> {
   const reads = await readFeed(db, feeds, {
     url: source.feedUrl,
     signal: run.signal,
     attempts: run.params.get('collection.readAttempts'),
   });
-  const context = { source, run, readAt: now() };
+  const context = { source, run, finish, readAt: now() };
   return reads.ok ? recordSuccess(db, context, reads) : recordFailure(db, context, reads);
 }

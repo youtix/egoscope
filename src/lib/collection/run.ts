@@ -4,6 +4,7 @@
 import 'server-only';
 
 import { asc, eq } from 'drizzle-orm';
+import { z } from 'zod';
 
 import { collectionSourceReads, pressSources, taskRuns } from '@/lib/db';
 import { getParams, valueAt } from '@/lib/params';
@@ -15,8 +16,9 @@ import { collectSource } from './read-record';
 import { readsDurationMs } from './source-read';
 
 import type { SourceOutcome } from './health';
-import type { RunSource, SourceRun } from './read-record';
-import type { Database } from '@/lib/db';
+import type { RunFinish, RunSource, SourceRun } from './read-record';
+import type { Database, Transaction } from '@/lib/db';
+import type { PressFeeds } from '@/lib/press-feeds';
 import type { ChunkOutcome } from '@/lib/scheduler';
 import type { EpochMs } from '@/lib/time';
 
@@ -25,6 +27,9 @@ const DAY_MS = 86_400_000;
 
 const SUCCEEDED: ChunkOutcome = { kind: 'done', result: 'succeeded' };
 const FAILED: ChunkOutcome = { kind: 'done', result: 'failed' };
+
+// The cursor of a chunk that the budget stopped: the sources that its pass had read then.
+const cursorSchema = z.strictObject({ readSourceIds: z.array(z.number().int().positive()) });
 
 /**
  * One chunk of a run of `news-collection`, as its task handler passes it: the run's row
@@ -53,10 +58,14 @@ async function runStart(db: Database, runId: number): Promise<EpochMs> {
 }
 
 /**
- * The outcome of every source that a run of the pass `passId` read, whichever run of the
- * pass read it: its read rows, which a read writes in its own transaction (COL-15).
+ * The reads of the pass `passId`, whichever of its runs made them, which a read writes in its
+ * own transaction (COL-15): the outcome of each source it read, and the source of its latest
+ * read, null before its first.
  */
-async function passOutcomes(db: Database, passId: string): Promise<Map<number, SourceOutcome>> {
+type PassReads = Readonly<{ outcomes: Map<number, SourceOutcome>; latest: number | null }>;
+
+/** The reads of the pass `passId`, in the order they were written. */
+async function passReads(db: Database, passId: string): Promise<PassReads> {
   const reads = await db
     .select({
       pressSourceId: collectionSourceReads.pressSourceId,
@@ -65,8 +74,9 @@ async function passOutcomes(db: Database, passId: string): Promise<Map<number, S
     })
     .from(collectionSourceReads)
     .innerJoin(taskRuns, eq(taskRuns.id, collectionSourceReads.taskRunId))
-    .where(eq(taskRuns.passId, passId));
-  return new Map(
+    .where(eq(taskRuns.passId, passId))
+    .orderBy(asc(collectionSourceReads.id));
+  const outcomes = new Map(
     reads.map(({ pressSourceId, outcome, readAt }): [number, SourceOutcome] => [
       pressSourceId,
       outcome === 'success'
@@ -74,7 +84,27 @@ async function passOutcomes(db: Database, passId: string): Promise<Map<number, S
         : { pressSourceId, outcome, readAt: toEpochMs(readAt.getTime()) },
     ]),
   );
+  return { outcomes, latest: reads.at(-1)?.pressSourceId ?? null };
 }
+
+/**
+ * The sources that `cursor` lists, none for a run's first chunk. A cursor that no chunk of a
+ * collection wrote is a bug of the handler that throws.
+ */
+const cursorSources = (cursor: string | null): ReadonlySet<number> =>
+  new Set(cursor === null ? [] : cursorSchema.parse(JSON.parse(cursor)).readSourceIds);
+
+/**
+ * Whether a chunk of the pass already applied the health of its failures, which it does in
+ * the transaction of the pass's last read: then that read is the pass's latest, and no
+ * cursor lists it, since its chunk answered `done` right after it. A latest read that the
+ * cursor lists was followed by a `more`, so the health waits; one that it does not list is
+ * taken as that last read, also after a stop in the middle of a chunk whose unread sources
+ * were all deactivated before the resumption, where the pass then counts no failure rather
+ * than count one twice (COL-15, COL-41).
+ */
+const isHealthApplied = (reads: PassReads, listed: ReadonlySet<number>): boolean =>
+  reads.latest !== null && !listed.has(reads.latest);
 
 /** The active sources, in the order they were added: deactivated and withdrawn ones are not read (COL-09, COL-10). */
 async function activeSources(db: Database): Promise<readonly RunSource[]> {
@@ -109,37 +139,77 @@ async function sourceRun(db: Database, chunk: CollectionChunk): Promise<SourceRu
 const cursorOf = (outcomes: ReadonlyMap<number, SourceOutcome>): string =>
   JSON.stringify({ readSourceIds: [...outcomes.keys()] });
 
+/** Applies the health of the pass `passId`'s failures, one outcome per source it read (COL-41, COL-44). */
+const finishPass = async (
+  tx: Transaction,
+  passId: string,
+  outcomes: Iterable<SourceOutcome>,
+): Promise<void> => finishRun(tx, { outcomes: [...outcomes], passId });
+
+/** The sources left to read in a chunk, with the outcomes of those that the pass read. */
+type ChunkReads = Readonly<{
+  run: SourceRun;
+  unread: readonly RunSource[];
+  outcomes: Map<number, SourceOutcome>;
+  chunk: CollectionChunk;
+}>;
+
+/**
+ * Reads the sources `unread` one after the other while the budget leaves room for the reads
+ * of one more, the last of them applying the health of the pass with its read; answers `more`
+ * with the sources that the pass has read as soon as it does not.
+ */
+async function readSources(
+  db: Database,
+  feeds: PressFeeds,
+  { run, unread, outcomes, chunk }: ChunkReads,
+): Promise<ChunkOutcome> {
+  const duration = readsDurationMs(run.params.get('collection.readAttempts'));
+  const last = unread.at(-1);
+  for (const source of unread) {
+    if (now() + duration > chunk.endsAt) {
+      return { kind: 'more', cursor: cursorOf(outcomes) };
+    }
+    const finish: RunFinish | null =
+      source === last
+        ? async (tx, outcome) => finishPass(tx, run.passId, [...outcomes.values(), outcome])
+        : null;
+    outcomes.set(source.id, await collectSource(db, feeds, { source, run, finish }));
+  }
+  return SUCCEEDED;
+}
+
 /**
  * Runs one chunk of a collection run (module map §4 `news-collection`; COL-13, COL-15,
  * COL-41, COL-44, TRV-30): reads, one after the other, each active source that no run of the
  * chunk's pass has read, each with `collectSource`, as long as the budget leaves room for
- * its reads with their pauses before `chunk.endsAt`, and answers `more` when it does not.
+ * its reads with their pauses (`collection.readAttempts` of them) before `chunk.endsAt`, and
+ * answers `more` with a cursor that lists the sources the pass has read when it does not.
  * The sources that the pass read are those of its read rows, which each read commits with
  * itself, so a resumed run, a new row in the same pass, reads none of them again, even one
- * that a crash kept out of the last cursor, and the cursor, which lists them, is not read
- * back. Once every active source is read, it applies the failures of the pass, one outcome
- * per source (`health.finishRun`), and answers `succeeded`, whatever the sources' outcomes:
- * their incidents say what failed (COL-41, COL-44). When this installation reads no press
- * feed, it reads and writes nothing and answers `failed`. It never answers `source_late`.
+ * that a stop kept out of the last cursor. The pass's last read applies, in its own
+ * transaction, the failures of the pass, one outcome per source (`health.finishRun`), so
+ * that a stop after it counts no failure twice; a chunk that finds every active source read
+ * applies them only when no chunk did (`isHealthApplied`). It then answers `succeeded`,
+ * whatever the sources' outcomes: their incidents say what failed (COL-41, COL-44). When
+ * this installation reads no press feed, it reads and writes nothing and answers `failed`.
+ * It never answers `source_late`; a cursor that it did not write throws.
  */
 export async function runCollection(db: Database, chunk: CollectionChunk): Promise<ChunkOutcome> {
+  const listed = cursorSources(chunk.cursor);
   const access = pressFeeds();
   if (!access.ok) {
     return FAILED;
   }
   const run = await sourceRun(db, chunk);
-  const outcomes = await passOutcomes(db, chunk.passId);
-  const duration = readsDurationMs(run.params.get('collection.readAttempts'));
+  const reads = await passReads(db, chunk.passId);
   const sources = await activeSources(db);
-  const unread = sources.filter((source) => !outcomes.has(source.id));
-  for (const source of unread) {
-    if (now() + duration > chunk.endsAt) {
-      return { kind: 'more', cursor: cursorOf(outcomes) };
-    }
-    outcomes.set(source.id, await collectSource(db, access.feeds, { source, run }));
+  const unread = sources.filter((source) => !reads.outcomes.has(source.id));
+  if (unread.length > 0) {
+    return readSources(db, access.feeds, { run, unread, outcomes: reads.outcomes, chunk });
   }
-  await db.transaction(async (tx) =>
-    finishRun(tx, { outcomes: [...outcomes.values()], passId: chunk.passId }),
-  );
+  if (!isHealthApplied(reads, listed)) {
+    await db.transaction(async (tx) => finishPass(tx, chunk.passId, reads.outcomes.values()));
+  }
   return SUCCEEDED;
 }

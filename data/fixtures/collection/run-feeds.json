@@ -33,6 +33,7 @@
           "link": "https://bayside.example.test/2026/11/20/home-win",
           "title": "<b>Bayside</b> wins at home &amp; climbs to third",
           "published": "2026-11-20T15:00:00Z",
+          "originOutlet": "Courtside Wire",
           "excerpt": "<p>A late run sealed it.</p>"
         },
         {
@@ -109,6 +110,32 @@
           "link": "https://ridgeway.example.test/2026/11/10/ten-days",
           "title": "Ridgeway drops its opener",
           "published": "2026-11-10T22:00:00Z"
+        }
+      ]
+    },
+    "refusals": {
+      "language": "en",
+      "items": [
+        {
+          "link": "https://bayside.example.test/2026/11/20/fichaje",
+          "title": "El base renueva dos temporadas",
+          "published": "2026-11-20T12:00:00Z",
+          "language": "es"
+        },
+        {
+          "link": "https://bayside.example.test/2026/11/10/pretemporada",
+          "title": "Cuaderno de pretemporada",
+          "published": "2026-11-10T12:00:00Z",
+          "language": "es"
+        },
+        {
+          "title": "Bayside preseason notebook",
+          "published": "2026-11-10T11:00:00Z"
+        },
+        {
+          "link": " ",
+          "title": "Bayside media day notes",
+          "published": "2026-11-10T10:00:00Z"
         }
       ]
     },

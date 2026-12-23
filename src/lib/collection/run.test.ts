@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { ZodError } from 'zod';
 
 import {
   articles,
@@ -38,6 +39,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 // The reads of one source at the default three: 3 × 15 seconds and pauses of 3 then 6.
 const SOURCE_BUDGET_MS = 54_000;
+// The reads of one source at two: 2 × 15 seconds and a pause of 3.
+const TWO_READS_BUDGET_MS = 33_000;
 const UNREACHABLE: PressFeedsError = { kind: 'unreachable' };
 const EVERY_READ_FAILS = [UNREACHABLE, UNREACHABLE, UNREACHABLE];
 const CRASH = 'The process stopped.';
@@ -119,12 +122,16 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   }
 
-  /** Runs one chunk of `run` with a budget ending at `endsAt`. */
-  async function runChunk(run: Awaited<ReturnType<typeof startRun>>, endsAt = now() + DAY_MS) {
+  /** Runs one chunk of `run` from `cursor` with a budget ending at `endsAt`. */
+  async function runChunk(
+    run: Awaited<ReturnType<typeof startRun>>,
+    endsAt = now() + DAY_MS,
+    cursor: string | null = null,
+  ) {
     const chunk = {
       runId: run.id,
       passId: run.passId ?? '',
-      cursor: null,
+      cursor,
       endsAt: toEpochMs(endsAt),
       signal: new AbortController().signal,
     };
@@ -251,6 +258,88 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       failures: [{ key: 'service_call_failed' }],
       stored: [{ title: story('lakeshore', AT - HOUR_MS).title }],
     });
+  });
+
+  it('[COL-15] [COL-41] resumed after a stop that followed the pass’s last read, reads nothing again and counts no failure twice', async () => {
+    const failing = await source('bayside');
+    await source('lakeshore');
+    feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
+    const stopped = await startRun();
+    readMs = 1;
+    const cursor = `{"readSourceIds":[${String(failing.id)}]}`;
+    expect(await runChunk(stopped, AT + SOURCE_BUDGET_MS)).toStrictEqual({ kind: 'more', cursor });
+    expect(await runChunk(stopped, undefined, cursor)).toStrictEqual(SUCCEEDED);
+    // The process stopped before the scheduler wrote the result: a new row of the pass
+    // resumes from the cursor that the scheduler saved.
+    clock.advance(5 * MINUTE_MS);
+    const resumed = await startRun(stopped.passId ?? '', now(), stopped.id);
+    expect(await runChunk(resumed, undefined, cursor)).toStrictEqual(SUCCEEDED);
+    const rows = await reads();
+    expect({
+      reached: reached.length,
+      reads: rows.length,
+      streak: await streakOf(failing.id),
+    }).toStrictEqual({ reached: 4, reads: 2, streak: [{ runs: 1, since: new Date(AT + 3) }] });
+  });
+
+  it('[COL-41] [COL-09] applies the pass’s failures in a later chunk when the sources left to read were deactivated meanwhile', async () => {
+    const failing = await source('bayside');
+    const second = await source('lakeshore');
+    feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
+    const run = await startRun();
+    readMs = 1;
+    const cursor = `{"readSourceIds":[${String(failing.id)}]}`;
+    expect(await runChunk(run, AT + SOURCE_BUDGET_MS)).toStrictEqual({ kind: 'more', cursor });
+    const deactivated = { activationStatus: 'deactivated' } as const;
+    await db.update(pressSources).set(deactivated).where(eq(pressSources.id, second.id));
+    expect(await runChunk(run, undefined, cursor)).toStrictEqual(SUCCEEDED);
+    // Three reads of a millisecond each came before the failed read's row.
+    expect(await streakOf(failing.id)).toStrictEqual([{ runs: 1, since: new Date(AT + 3) }]);
+  });
+
+  it('throws for a cursor that no chunk of a collection wrote, which is a bug of its handler', async () => {
+    await source('bayside');
+    const run = await startRun();
+    const chunkFrom = async (cursor: string) => runChunk(run, undefined, cursor);
+    // The link check's cursor, one with a key more, and a text that is no JSON.
+    await expect(chunkFrom('{"checked":3,"notFound":1}')).rejects.toThrow(ZodError);
+    await expect(chunkFrom('{"readSourceIds":[1],"done":true}')).rejects.toThrow(ZodError);
+    await expect(chunkFrom('not a cursor')).rejects.toThrow(SyntaxError);
+    expect({ reached, reads: await reads() }).toStrictEqual({ reached: [], reads: [] });
+  });
+
+  it('throws for a cursor that lists an identifier no source can have', async () => {
+    await source('bayside');
+    const run = await startRun();
+    const chunkFrom = async (cursor: string) => runChunk(run, undefined, cursor);
+    await expect(chunkFrom('{"readSourceIds":[0]}')).rejects.toThrow(ZodError);
+    await expect(chunkFrom('{"readSourceIds":[1.5]}')).rejects.toThrow(ZodError);
+  });
+
+  it('[COL-13] [CL-COL-09] reads a source at most collection.readAttempts times, and keeps that many reads of the budget for it', async () => {
+    const failing = await source('bayside');
+    feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
+    const change = { key: 'collection.readAttempts', value: 2, expectedVersion: 0 } as const;
+    expect(await db.transaction(async (tx) => setParam(tx, change))).toMatchObject({ ok: true });
+    const result = await runChunk(await startRun(), AT + TWO_READS_BUDGET_MS);
+    const [read] = await db.select().from(collectionSourceReads);
+    expect({ result, reached, read }).toMatchObject({
+      result: SUCCEEDED,
+      reached: [feedAt('bayside'), feedAt('bayside')],
+      read: { pressSourceId: failing.id, outcome: 'failure', readAttempts: 2 },
+    });
+  });
+
+  it('[COL-45] [CL-COL-04] measures the time since R from the start of the chunk’s own run row', async () => {
+    // R four days ago: from a run started now, catch-up admits 3 + 4 days; from the earlier
+    // run of another pass, started five days ago, it would not apply.
+    const lastRead = new Date(AT - 4 * DAY_MS);
+    const readBefore = { firstSuccessfulReadAt: lastRead, lastSuccessfulReadAt: lastRead };
+    await source('bayside', readBefore, { items: [story('bayside', AT - 5 * DAY_MS)] });
+    await startRun(randomUUID(), AT - 5 * DAY_MS);
+    expect(await collectOnce()).toStrictEqual(SUCCEEDED);
+    const [read] = await db.select().from(collectionSourceReads);
+    expect(read).toMatchObject({ newArticles: 1, tooOld: 0, catchUpReferenceAt: lastRead });
   });
 
   it('[COL-24] [CL-COL-04] applies the maximum age in force at the run’s start, not a change made since', async () => {

@@ -50,13 +50,14 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
     onTestFinished(database.close);
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  /** Records `items` as read now by a new source of `outletName` in the run `taskRun`, or a new one. */
+  /** Records `items` as read now by a new source of `outlet` in the run `taskRun`, or a new one. */
   async function record(
     items: readonly FeedItem[],
-    outletName = 'Bayside Hoops Wire',
+    outlet: Readonly<{ outletName?: string; outletTimeZone?: string }> = {},
     taskRun?: Awaited<ReturnType<typeof insertCollectionRun>>,
   ) {
-    const source = await insertPressSource(db, { overrides: { outletName } });
+    const overrides = { outletName: 'Bayside Hoops Wire', ...outlet };
+    const source = await insertPressSource(db, { overrides });
     const run = taskRun ?? (await insertCollectionRun(db));
     const read: ItemsRead = {
       source,
@@ -73,6 +74,9 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
     db
       .select({
         title: articles.title,
+        outlet: articles.outletName,
+        excerpt: articles.excerpt,
+        language: articles.language,
         retainedAt: articles.retainedPublishedAt,
         precision: articles.retainedPublishedAtPrecision,
         status: articles.processingStatus,
@@ -92,26 +96,63 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
       dateAnomalies: 1,
     });
     const hour = (h: number) => new Date(Date.UTC(2026, 10, 20, h));
-    const toAnalyze = { status: 'to_analyze', runId: run.id };
+    const toAnalyze = { status: 'to_analyze', runId: run.id, language: 'en' };
+    const ownOutlet = { outlet: 'Bayside Hoops Wire', excerpt: null };
     expect(await stored()).toStrictEqual([
       {
         title: 'Bayside guard signs a two-year extension',
+        ...ownOutlet,
         retainedAt: new Date(AT),
         precision: 'approximate',
         ...toAnalyze,
       },
       {
         title: 'Bayside wins at home & climbs to third',
+        outlet: 'Courtside Wire',
+        excerpt: 'A late run sealed it.',
         retainedAt: hour(15),
         precision: 'exact',
         ...toAnalyze,
       },
       {
         title: 'Bayside trims its roster to fifteen',
+        ...ownOutlet,
         retainedAt: hour(14),
         precision: 'exact',
         ...toAnalyze,
       },
+    ]);
+    const sightings = await db
+      .select({ identifier: articleSightings.feedItemId })
+      .from(articleSightings)
+      .orderBy(asc(articleSightings.id));
+    expect(sightings).toStrictEqual([
+      { identifier: 'bayside-301' },
+      { identifier: null },
+      { identifier: null },
+    ]);
+  });
+
+  it('[COL-17] [COL-18] [COL-24] [CA-COL-12] refuses an incomplete item or one in another language before its age, each in its own counter', async () => {
+    const { counters } = await record(await itemsOf(fixtures.feeds.refusals));
+    expect(counters).toStrictEqual({
+      ...NO_COUNT,
+      itemsRead: 4,
+      incomplete: 2,
+      unsupportedLanguage: 2,
+    });
+    expect(await stored()).toStrictEqual([]);
+  });
+
+  it('[COL-21] [COL-17] dates a date-only item at the end of its day in the outlet’s zone, and stores the language it declares', async () => {
+    const link = 'https://bayside.example.test/2026/11/18/recap';
+    const recap = { link, title: 'Bayside recap', published: '2026-11-18', language: 'fr' };
+    const items = await itemsOf({ items: [recap] });
+    await record(items, { outletTimeZone: 'America/New_York' });
+    // 23:59:59.999 on 18 November in New York, at UTC−5.
+    const endOfDay = new Date(Date.UTC(2026, 10, 19, 4, 59, 59, 999));
+    expect(await stored()).toStrictEqual([
+      expect.objectContaining({ retainedAt: endOfDay, precision: 'approximate', language: 'fr' }),
     ]);
   });
 
@@ -151,8 +192,8 @@ describe('the items of a successful read', { timeout: DATABASE_TEST_TIMEOUT_MS }
   it('[COL-31] [COL-48] counts an article that two sources offer in one run as new for the first source only', async () => {
     const archive = await itemsOf(fixtures.feeds.archive);
     const items = archive.slice(0, 1);
-    const first = await record(items, 'Lakeshore Daily');
-    const second = await record(items, 'Hoops Aggregator', first.run);
+    const first = await record(items, { outletName: 'Lakeshore Daily' });
+    const second = await record(items, { outletName: 'Hoops Aggregator' }, first.run);
     expect(first.counters).toStrictEqual({ ...NO_COUNT, itemsRead: 1, newArticles: 1 });
     expect(second.counters).toStrictEqual({ ...NO_COUNT, itemsRead: 1, duplicates: 1 });
     const sightings = await db
