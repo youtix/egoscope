@@ -15,6 +15,10 @@
  *   takes whichever slot is free, trying slot 2 first, and when both are busy it waits
  *   and takes the first that frees. So one whole-project command runs at a time, with
  *   at most one narrow command beside it, or two narrow commands run together.
+ * - The first command of a line starts whatever the memory; any other, of either line,
+ *   starts only while the machine has room for it (scripts/memory-admission.ts). Until then
+ *   it tries no slot, says that it waits for memory, and its ticket names every slot of its
+ *   line, so that no younger run passes it.
  * - Waiters take their turn in arrival order (scripts/lock-queue.ts). Each has a ticket,
  *   a file in `egoscope-heavy-queue` beside the lock files that it rewrites at every
  *   poll, and tries a slot only when no older live ticket names it. A ticket that has
@@ -42,8 +46,9 @@
  *   its own (scripts/commit-lint-line.ts): its own slots, one per 5 GiB of installed
  *   memory and at least one, and its own line, under the ceiling of a narrow command. It
  *   never reads, waits for or holds a heavy slot or the heavy line, and no heavy run reads
- *   its files. It gives up once it has waited five minutes, with status 75 and a sentence
- *   that says the machine is busy, so that the commit fails with a reason; it never skips
+ *   its files, except that each counts the memory that the other's commands may take. It
+ *   gives up once it has waited five minutes, with status 75 and a sentence that says the
+ *   machine is busy or short of memory, so that the commit fails with a reason; it never skips
  *   the lint, and runs it directly wherever a heavy command runs without the lock.
  * - CI never locks, in either class, and neither does a command started by a run that
  *   already holds a slot, whichever it is: `bun run gate` takes slot 1 once for all its
@@ -60,15 +65,16 @@
  *   take and the runs ahead of it, and for how long, and gives up as soon as one holder
  *   has held its slot for more than 30 minutes. A holder with no live record is judged
  *   from the first of the attempts in a row that found its slot busy, never by the
- *   waiter's own wait. A slot whose lock file cannot be used is passed over, and only
+ *   waiter's own wait. While it waits for memory, it watches both slots. A slot whose lock file cannot be used is passed over, and only
  *   when no slot that the command may take can be used does it run without the lock.
  * - Watch, UI and dev-server modes are refused: they would hold a slot until stopped.
  *
  * Tests override the lock folder, the limit and the frozen delay with EGOSCOPE_LOCK_DIR,
  * EGOSCOPE_LOCK_LIMIT_SECONDS and EGOSCOPE_LOCK_FROZEN_SECONDS, the number of commit slots
  * and the commit lint's wait limit with EGOSCOPE_LOCK_COMMIT_SLOTS and
- * EGOSCOPE_LOCK_COMMIT_WAIT_SECONDS, and the file of the kill priority with
- * EGOSCOPE_LOCK_OOM_FILE.
+ * EGOSCOPE_LOCK_COMMIT_WAIT_SECONDS, the file of the kill priority with
+ * EGOSCOPE_LOCK_OOM_FILE, and the folder of the system's memory files with
+ * EGOSCOPE_LOCK_SYSTEM_ROOT.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -81,20 +87,17 @@ import { fileURLToPath } from 'node:url';
 import { commandScope } from './command-scope';
 import { COMMIT_LINT_FLAG, COMMIT_LINT_HELD, commitLine } from './commit-lint-line';
 import { raiseKillPriority } from './kill-priority';
-import { readHolder, readRecord } from './lock-holder';
-import {
-  checkWait,
-  formatDuration,
-  joinQueue,
-  QUEUE_FOLDER,
-  readDelays,
-  unknownSince,
-} from './lock-queue';
+import { readRecord, viewSlots } from './lock-holder';
+import { checkWait, formatDuration, joinQueue, QUEUE_FOLDER, readDelays } from './lock-queue';
+import { admissionOf, describeShortage } from './memory-admission';
 import { commandLine, killNotice, startCeiling } from './memory-ceiling';
 import { catchSignals, endOf, runUnlocked } from './signal-relay';
+import { watchMode } from './watch-mode';
 
 import type { Line, LineRule } from './commit-lint-line';
-import type { Place, SlotState } from './lock-queue';
+import type { Waiting } from './lock-holder';
+import type { Place, SlotState, Ticket } from './lock-queue';
+import type { Shortage } from './memory-admission';
 import type { Limit } from './memory-ceiling';
 import type { Command, Relay } from './signal-relay';
 import type { ChildProcess, StdioOptions } from 'node:child_process';
@@ -105,29 +108,29 @@ type Env = Readonly<Record<string, string | undefined>>;
 /** What came of one slot at one poll: the line may have kept the run from trying it. */
 type Trial = Readonly<{ state: 'held' | 'busy' | 'unlockable' | 'deferred'; code: number }>;
 /**
- * A run's wait: the slots it may take, in order, since when, its signals, its place in
- * line, the memory ceiling of its command and the rule of its line.
+ * A run's wait: the slots it may take, in order, every slot of its line, since when, its
+ * signals, its place in line, the memory ceiling of its command, how it asks for memory and
+ * the rule of its line.
  */
 type Wait = Readonly<{
+  folder: string;
   lockPaths: readonly string[];
+  everySlot: readonly string[];
   waitStart: number;
   limitMs: number;
   relay: Relay;
   place: Place;
   limit: Limit;
+  admit: ReturnType<typeof admissionOf>;
   rule: LineRule;
 }>;
-/** A slot that a waiter waits for, and whether its last attempt found it busy. */
-type Waiting = Readonly<{ lockPath: string; busy: boolean }>;
 
 const HELD = 'EGOSCOPE_LOCK_HELD';
 const VERBOSE = 'EGOSCOPE_LOCK_VERBOSE';
 const SLOT_1 = 'egoscope-heavy.lock';
 const SLOT_2 = 'egoscope-heavy-2.lock';
+const HEAVY_SLOTS = [SLOT_1, SLOT_2];
 const CI_OFF_VALUES: ReadonlySet<string> = new Set(['', '0', 'false']);
-// `-w` is the short form of `--watch` for Vitest and tsc.
-const WATCH_FLAGS: ReadonlySet<string> = new Set(['--watch', '-w', '--ui', '--hot']);
-const VITEST_ONE_SHOT: ReadonlySet<string> = new Set(['run', 'list']);
 // The hold shell first waits for the wrapper's go-ahead, a line on descriptor 3, and
 // ends without one (see letRun).
 const GO_AHEAD = 'read -r go <&3 || exit 1';
@@ -175,29 +178,6 @@ export function shouldLock(env: Env, isCommitLint = false): boolean {
   const isCi = !CI_OFF_VALUES.has(env['CI'] ?? '');
   const held = env[HELD];
   return !isCi && (held === undefined || (isCommitLint && held !== COMMIT_LINT_HELD));
-}
-
-/** Says whether the words from `index` on start Vitest in watch mode. */
-const isVitestWatch = (words: readonly string[], index: number): boolean =>
-  path.basename(words[index] ?? '') === 'vitest' &&
-  !VITEST_ONE_SHOT.has(words[index + 1] ?? '') &&
-  !words.includes('--run');
-
-/** Names the watch, UI or dev-server mode that `command` would start, if any. */
-export function watchMode(command: readonly string[]): string | undefined {
-  // Splitting on spaces also reads the tools that `sh -c '…'` starts.
-  const words = command.flatMap((argument) => argument.split(/\s+/u));
-  const flag = words.find((word) => WATCH_FLAGS.has(word));
-  if (flag !== undefined) {
-    return `the ${flag} flag`;
-  }
-  if (words.some((_word, index) => isVitestWatch(words, index))) {
-    return '`vitest` without `run`';
-  }
-  const isDevServer = words.some(
-    (word, index) => path.basename(word) === 'next' && words[index + 1] === 'dev',
-  );
-  return isDevServer ? '`next dev`' : undefined;
 }
 
 /**
@@ -300,23 +280,6 @@ async function attempt(command: Command, lockPath: string, wait: Wait): Promise<
 }
 
 /**
- * What a waiter knows, after a poll, of each slot it waits for, given what it knew
- * `before`: the slot's live holder, or how long it has found the slot busy without one.
- */
-function viewSlots(
-  waiting: readonly Waiting[],
-  before: readonly SlotState[],
-  now: number,
-): SlotState[] {
-  const counts = new Map(before.map((slot) => [slot.lockPath, slot.unknownSince]));
-  return waiting.map(({ lockPath, busy }) => {
-    const holder = readHolder(`${lockPath}.json`);
-    const since = unknownSince(counts.get(lockPath), { holder, busy, now });
-    return { lockPath, holder, unknownSince: since };
-  });
-}
-
-/**
  * Tries once each slot of the wait that its turn in line lets it try, in order, and
  * settles the run: the command's exit code if it ran on one, or the run's status if the
  * wrapper was told to stop. Otherwise it returns the slots for which the run waits, those
@@ -347,25 +310,58 @@ async function tryEach(
 }
 
 /**
+ * The slots that a waiter views after a poll: those it `tried`, or every slot of its line
+ * while it waits for memory, since the holder of any of them may be the one it waits for.
+ */
+const viewed = (
+  { folder, everySlot }: Wait,
+  tried: readonly Waiting[],
+  shortage: Shortage | undefined,
+): readonly Waiting[] =>
+  shortage === undefined
+    ? tried
+    : everySlot.map((slot) => ({ lockPath: path.join(folder, slot), busy: false }));
+
+/**
+ * Judges a wait after a poll by the rule of its line, prints what the waiter says when the
+ * poll is one of a report or when it gives up, and says whether it does.
+ */
+function hasGivenUp(
+  wait: Wait,
+  slots: readonly SlotState[],
+  poll: Readonly<{ count: number; ahead: readonly Ticket[]; shortage: Shortage | undefined }>,
+): boolean {
+  const { count, ahead, shortage } = poll;
+  const now = monotonicNow();
+  const { giveUp, message } = wait.rule.check(slots, ahead, { ...wait, now, shortage });
+  const isShort = !giveUp && shortage !== undefined;
+  if (giveUp || count % POLLS_PER_REPORT === 0) {
+    console.error(isShort ? describeShortage(shortage, now - wait.waitStart) : message);
+  }
+  return giveUp;
+}
+
+/**
  * Waits in line for a slot and runs the command on the first one it takes. Resolves to
  * the command's exit code, to its line's status when the run gives up, to the run's status when it is
- * told to stop, or to undefined when no slot's lock file is usable.
+ * told to stop, or to undefined when no slot's lock file is usable. While the machine is
+ * short of memory it tries no slot, and while it waits for that memory, its ticket claims
+ * every slot of its line.
  */
 async function waitInLine(command: Command, wait: Wait): Promise<number | undefined> {
   let slots: readonly SlotState[] = [];
-  for (let poll = 0; ; poll += 1) {
-    const turn = wait.place.poll(monotonicNow());
-    const tried = await tryEach(command, wait, turn.mayTry);
+  let shortage: Shortage | undefined;
+  for (let count = 0; ; count += 1) {
+    const claimed = shortage === undefined ? undefined : wait.everySlot;
+    const turn = wait.place.poll(monotonicNow(), claimed);
+    const admission = wait.admit(turn.mayTry);
+    shortage = admission.shortage;
+    const tried = await tryEach(command, wait, admission.mayTry);
     if (typeof tried !== 'object') {
       return tried;
     }
-    const now = monotonicNow();
-    slots = viewSlots(tried, slots, now);
-    const verdict = wait.rule.check(slots, turn.ahead, { ...wait, now });
-    if (verdict.giveUp || poll % POLLS_PER_REPORT === 0) {
-      console.error(verdict.message);
-    }
-    if (verdict.giveUp) {
+    slots = viewSlots(viewed(wait, tried, shortage), slots, monotonicNow());
+    if (hasGivenUp(wait, slots, { count, ahead: turn.ahead, shortage })) {
       return wait.rule.giveUpStatus;
     }
     // A termination signal cuts the pause short, and the next poll ends the run.
@@ -388,8 +384,8 @@ function lineOf(argv: Command, isCommitLint: boolean): ReturnType<typeof commitL
   }
   const scope = commandScope(argv, process.cwd());
   const slots = scope === 'narrow' ? [SLOT_2, SLOT_1] : [SLOT_1];
-  const { delays } = settings;
-  return { ok: true, line: { slots, queue: QUEUE_FOLDER, scope, delays, rule: HEAVY_RULE } };
+  const line = { slots, everySlot: HEAVY_SLOTS, queue: QUEUE_FOLDER, scope, rule: HEAVY_RULE };
+  return { ok: true, line: { ...line, delays: settings.delays } };
 }
 
 /**
@@ -401,7 +397,7 @@ function lineOf(argv: Command, isCommitLint: boolean): ReturnType<typeof commitL
 async function waitAndRun(
   argv: Command,
   relay: Relay,
-  { folder, slots, queue, scope, delays, rule }: Line & Readonly<{ folder: string }>,
+  { folder, slots, everySlot, queue, scope, delays, rule }: Line & Readonly<{ folder: string }>,
 ): Promise<number> {
   const limit = startCeiling(scope, process.env[VERBOSE] === '1');
   const waitStart = monotonicNow();
@@ -409,7 +405,22 @@ async function waitAndRun(
   const own = { pid: process.pid, arrivedAt: waitStart, slots, command, cwd: process.cwd() };
   const place = joinQueue(folder, own, { ...delays, queue });
   const lockPaths = slots.map((slot) => path.join(folder, slot));
-  const wait = { lockPaths, waitStart, limitMs: delays.limitMs, relay, place, limit, rule };
+  const wait = {
+    folder,
+    lockPaths,
+    everySlot,
+    waitStart,
+    limitMs: delays.limitMs,
+    relay,
+    place,
+    limit,
+    admit: admissionOf(
+      limit,
+      { scope, everySlot, installedBytes: totalmem(), folder },
+      process.env,
+    ),
+    rule,
+  };
   let code: number | undefined;
   try {
     code = await waitInLine(argv, wait);

@@ -15,27 +15,42 @@
  * - There are `n` slots, one per 5 GiB of installed memory and at least one, three on a
  *   machine of 16 GB, so that every worktree of the machine counts the same number;
  *   EGOSCOPE_LOCK_COMMIT_SLOTS, a positive whole number, overrides it for tests.
- * - Each lint runs under the ceiling of a narrow command, whatever its command line.
- * - A waiter gives up once it has waited 300 seconds, on its own clock alone, or the
- *   seconds of EGOSCOPE_LOCK_COMMIT_WAIT_SECONDS: it leaves the line, never runs the
- *   lint, and ends with status 75 (`EX_TEMPFAIL`: try again) and one sentence, so that
- *   the commit fails with a reason instead of being killed with none. The line deletes a
- *   ticket that has not polled within that limit.
+ * - Each lint runs under the ceiling of a narrow command, whatever its command line. The
+ *   first of the line starts whatever the memory, so that commits never stop, and another
+ *   one only while the machine has room for it (scripts/memory-admission.ts), so that fewer
+ *   lints than slots may run at once.
+ * - A waiter gives up once it has waited 300 seconds, for its slot and for memory together,
+ *   on its own clock alone, or the seconds of EGOSCOPE_LOCK_COMMIT_WAIT_SECONDS: it leaves
+ *   the line, never runs the lint, and ends with status 75 (`EX_TEMPFAIL`: try again) and
+ *   one sentence, which says whether a slot or memory was missing, so that the commit fails
+ *   with a reason instead of being killed with none. The line deletes a ticket that has not
+ *   polled within that limit.
  * - Its waiting message names each holder by its worktree, pid and time held, never by
  *   its command, which carries every staged path.
  *
  * This module reads no clock: the caller passes its times in.
  */
 import { formatDuration } from './lock-queue';
+import { leftBytes } from './memory-admission';
+import { inGib } from './memory-ceiling';
 
 import type { Scope } from './command-scope';
 import type { Delays, SlotState, Ticket } from './lock-queue';
+import type { Shortage } from './memory-admission';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** A result that is either `T` or the line that says what is wrong. */
 type Failing<T> = Readonly<({ ok: true } & T) | { ok: false; error: string }>;
-/** The times of a wait: now, its start and its limit, in milliseconds. */
-type Timing = Readonly<{ now: number; waitStart: number; limitMs: number }>;
+/**
+ * The times of a wait: now, its start and its limit, in milliseconds, and the shortage of
+ * memory that its last poll found, if the run waits for memory.
+ */
+type Timing = Readonly<{
+  now: number;
+  waitStart: number;
+  limitMs: number;
+  shortage?: Shortage | undefined;
+}>;
 /** What to tell a waiter at a poll, and whether it gives up. */
 type Verdict = Readonly<{ giveUp: boolean; message: string }>;
 /** How the runs of one class wait in their line. */
@@ -48,11 +63,13 @@ export type LineRule = Readonly<{
   giveUpStatus: number;
 }>;
 /**
- * The line of a class: the slots that a run may take, in its order of trial, the folder
- * of its tickets, the kind of ceiling of its command, its delays and its rule.
+ * The line of a class: the slots that a run may take, in its order of trial, every slot of
+ * the line, the folder of its tickets, the kind of ceiling of its command, its delays and
+ * its rule.
  */
 export type Line = Readonly<{
   slots: readonly string[];
+  everySlot: readonly string[];
   queue: string;
   scope: Scope;
   delays: Delays;
@@ -128,18 +145,29 @@ function describeHolder({ holder, unknownSince, lockPath }: SlotState, now: numb
     : [`a process that an earlier lint left running (find it with \`fuser -v ${lockPath}\`)`];
 }
 
+/** What a commit lint says when it gives up: what the machine lacks, memory or a slot. */
+function giveUpMessage(count: number, limitMs: number, shortage: Shortage | undefined): string {
+  const waited = `this commit's lint waited more than ${formatDuration(limitMs)}`;
+  const [state, reason] =
+    shortage === undefined
+      ? ['busy', `for a commit lint slot (${String(count)} on this machine)`]
+      : [
+          'short of memory',
+          `and needs ${inGib(shortage.neededBytes)}, with ${inGib(leftBytes(shortage))} left`,
+        ];
+  return `[lock] The machine is ${state}: ${waited} ${reason}, so nothing was committed; commit again in a few minutes.`;
+}
+
 /**
  * The rule of the commit line on a machine of `count` commit slots: a waiter names the
- * holders it knows of and its place, and gives up once its own wait passes the limit.
+ * holders it knows of and its place, and gives up once its own wait, for its slot and for
+ * memory together, passes the limit.
  */
 export function commitRule(count: number): LineRule {
   const slots = count === 1 ? '1 slot' : `${String(count)} slots`;
-  const check: LineRule['check'] = (states, ahead, { now, waitStart, limitMs }) => {
+  const check: LineRule['check'] = (states, ahead, { now, waitStart, limitMs, shortage }) => {
     if (now - waitStart > limitMs) {
-      return {
-        giveUp: true,
-        message: `[lock] The machine is busy: this commit's lint waited more than ${formatDuration(limitMs)} for a commit lint slot (${String(count)} on this machine), so nothing was committed; commit again in a few minutes.`,
-      };
+      return { giveUp: true, message: giveUpMessage(count, limitMs, shortage) };
     }
     const holders = states.flatMap((state) => describeHolder(state, now));
     const held = holders.length === 0 ? '' : `, held by ${holders.join(', and by ')}`;
@@ -169,10 +197,12 @@ export function commitLine(
   if (!wait.ok) {
     return wait;
   }
+  const everySlot = commitSlots(slots.count);
   return {
     ok: true,
     line: {
-      slots: commitSlots(slots.count),
+      slots: everySlot,
+      everySlot,
       queue: COMMIT_QUEUE,
       scope: 'narrow',
       delays: { ...delays, limitMs: wait.ms },

@@ -204,6 +204,27 @@ describe('the commit lint line', () => {
     );
   });
 
+  it.each([
+    [2_000_000_000, '0.93 GiB'],
+    [500_000_000, '0.00 GiB'],
+  ])(
+    'gives up with a sentence that names its need and what is left of %i bytes, when short of memory',
+    (availableBytes, left) => {
+      const shortage = {
+        availableBytes,
+        reservedBytes: 1_000_000_000,
+        runningCount: 1,
+        neededBytes: 2_752_576_853,
+      };
+      const timing = { now: 300_001, waitStart: 0, limitMs: 300_000, shortage };
+
+      expect(commitRule(3).check([HELD_SLOT], [], timing)).toStrictEqual({
+        giveUp: true,
+        message: `[lock] The machine is short of memory: this commit's lint waited more than 5m 00s and needs 2.56 GiB, with ${left} left, so nothing was committed; commit again in a few minutes.`,
+      });
+    },
+  );
+
   it('does not give up on a holder past the heavy limit while its own wait is short', () => {
     const old = { ...HELD_SLOT, holder: { ...HOLDER, startedAt: -3_600_000 } };
 

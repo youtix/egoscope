@@ -114,24 +114,26 @@ succeeded.
 Several agents may share one machine, so the heavy scripts (`build`, `typecheck`, `lint`,
 `lint:fix`, `test`, `test:coverage`, `test:mutation`, `e2e`, `knip`, `check:changed` and `gate`)
 take turns, in arrival order, on a lock with two slots that every worktree of the clone shares:
-`egoscope-heavy.lock` in the git directory, managed by [`scripts/with-lock.ts`](scripts/with-lock.ts).
-A whole-project script, every test run included, runs alone on the first slot, and a narrow one, an
-ESLint run with paths (`bun scripts/with-lock.ts node_modules/.bin/eslint <paths>`), on either. The
-command holds the lock itself, so the lock lasts as long as the command, even if the script that
-started it is killed, and SIGINT, SIGTERM and SIGHUP reach the command. Watch, UI and dev-server
-modes are refused under the lock. A waiting script says its place in line, whom it waits for and
-for how long, and gives up when one run has held the lock for more than 30 minutes. CI never locks.
-Once it holds its slot, the command runs under a memory ceiling of its own wherever
-`systemd-run --user --scope` works, half of the installed memory for a whole-project script and a
-quarter for a narrow one, without swap, so that a command that runs away is ended alone with status
-137 and a line that says so; the cure is to find what grows, never a larger ceiling. Each Node
-process under it gets the 4 GiB V8 heap it has without a ceiling on a machine of 16 GB, or the whole
-ceiling where that is smaller. The pre-commit hook's ESLint run takes turns on a line of its own,
-one slot per 5 GiB of installed memory and at least one, under the ceiling of a narrow command, and
-never waits behind a heavy script; a lint that has waited five minutes fails the commit with a
-sentence that says the machine is busy, and the commit can be made again a few minutes later. On
-Linux the wrapper raises the out-of-memory kill priority of every command it starts, so that the
-system ends one of them before anything else.
+`egoscope-heavy.lock` in the git directory, managed by
+[`scripts/with-lock.ts`](scripts/with-lock.ts). A whole-project script, every test run included,
+runs alone on the first slot, and a narrow one, an ESLint run with paths (`bun scripts/with-lock.ts
+node_modules/.bin/eslint <paths>`), on either. The command holds the lock itself, so the lock lasts
+as long as the command, even if the script that started it is killed, and SIGINT, SIGTERM and SIGHUP
+reach the command. Watch, UI and dev-server modes are refused under the lock. A waiting script says
+its place in line, whom it waits for and for how long, and gives up when one run has held the lock
+for more than 30 minutes. CI never locks. Once it holds its slot, the command runs under a memory
+ceiling of its own wherever `systemd-run --user --scope` works, half of the installed memory for a
+whole-project script and a quarter for a narrow one, without swap, so that a command that runs away
+is ended alone with status 137 and a line that says so; the cure is to find what grows, never a
+larger ceiling. Each Node process under it gets the 4 GiB V8 heap it has without a ceiling on a
+machine of 16 GB, or the whole ceiling where that is smaller. The pre-commit hook's ESLint run takes
+turns on a line of its own, one slot per 5 GiB of installed memory and at least one, under the
+ceiling of a narrow command, and never waits behind a heavy script; a lint that has waited five
+minutes fails the commit with a sentence that says the machine is busy, and the commit can be made
+again a few minutes later. The first command of each line starts whatever the memory; any other, on
+either line, starts only while the available memory, less what the running commands may still take,
+holds two thirds of its own ceiling. On Linux the wrapper raises the out-of-memory kill priority of
+every command it starts, so that the system ends one of them before anything else.
 
 ## Layout
 

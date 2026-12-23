@@ -8,7 +8,8 @@
  *   files, `egoscope-heavy-queue` for the heavy scripts, named `<pid>-<arrival rounded to
  *   the millisecond>.json`. It holds the waiter's pid, `arrivedAt` (when it first
  *   registered), `polls` (raised at every poll), `polledAt` (when it last polled), `slots`
- *   (the lock files it may take, in its order of trial), and its `command` and `cwd`.
+ *   (the lock files it may take, in its order of trial, or every slot of its line while it
+ *   waits for memory, so that no younger run passes it), and its `command` and `cwd`.
  *   The caller names the folder of the line. The owner writes the ticket
  *   whole at every poll, to `<name>.tmp` first, then renames it over the ticket, so that
  *   a reader never sees half a ticket. It registers before its first attempt, and
@@ -109,8 +110,12 @@ type Turn = Readonly<{
 }>;
 /** A waiter's place in the line, which it keeps until it leaves. */
 export type Place = Readonly<{
-  /** Writes the ticket for this poll, reads the line, and says what the waiter may try. */
-  poll: (now: number) => Turn;
+  /**
+   * Writes the ticket for this poll, reads the line, and says what the waiter may try. The
+   * ticket names the slots `claimed`, by default those that the waiter may take: claiming
+   * another one holds the younger runs back from it, and never lets the waiter try it.
+   */
+  poll: (now: number, claimed?: readonly string[]) => Turn;
   /** Takes the ticket out of the line; an absent ticket is no error. */
   leave: () => void;
 }>;
@@ -321,10 +326,10 @@ export function joinQueue(
   let sightings: ReadonlyMap<string, Sighting> = new Map();
   let hasToldUnplaced = false;
   return {
-    poll: (now) => {
+    poll: (now, claimed = own.slots) => {
       const ticket = { ...own, polls, polledAt: now };
       polls += 1;
-      const isPlaced = hasWrittenTicket(folder, file, ticket);
+      const isPlaced = hasWrittenTicket(folder, file, { ...ticket, slots: claimed });
       if (!isPlaced && !hasToldUnplaced) {
         hasToldUnplaced = true;
         console.error(`[lock] Cannot join the queue in ${folder}: waiting without a place in it.`);
