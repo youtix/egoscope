@@ -28,7 +28,10 @@ import type { TeamGame } from '@/lib/stats-engine';
 
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
 
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+vi.mock(import('@/lib/auth'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requireSession: vi.fn(),
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,

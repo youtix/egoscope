@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
@@ -58,9 +58,13 @@ function stored(overrides: Partial<PlayerIndicators> = {}): PlayerIndicators {
 function shown(items: readonly DefinitionItem[]) {
   const view = render(<DefinitionList items={items} />);
   const definitions = screen.getAllByRole('definition');
+  // A term that opens its definition is named by its button, its definition aside.
   const facts = screen
     .getAllByRole('term')
-    .map((term, index) => [term.textContent, definitions[index]?.textContent]);
+    .map((term, index) => [
+      within(term).queryByRole('button')?.textContent ?? term.textContent,
+      definitions[index]?.textContent,
+    ]);
   return { ...view, facts };
 }
 
