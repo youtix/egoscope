@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { and, asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { boxScores, caseTriggeredCriteria, createTestDatabase, games } from '@/lib/db';
+import { boxScores, cases, caseTriggeredCriteria, createTestDatabase, games } from '@/lib/db';
 import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
@@ -147,7 +147,17 @@ const countsIn = (group: HTMLElement, texts: readonly string[]): readonly number
 
 describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[IHM-24] [SEN-40] [IHM-48] [IHM-46] lists the valid cases of the profile, each with its origin in full, each opening its page', async () => {
-    const { playerId } = await everyStatusDatabase();
+    const { db, playerId } = await everyStatusDatabase();
+    const measured = await db
+      .select({ id: cases.id })
+      .from(cases)
+      .where(
+        and(
+          eq(cases.playerId, playerId),
+          eq(cases.eventTypeId, MEDIA_STORM),
+          eq(cases.status, 'measured'),
+        ),
+      );
 
     render(await blockOf(playerId, MEDIA_STORM));
 
@@ -155,6 +165,9 @@ describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(valid).toHaveAccessibleName(/^Valid cases\s?7$/u);
     expect(countsIn(valid, ['Historical', 'Tracked'])).toStrictEqual([7, 0]);
     expect(caseLinks(valid)).toHaveLength(7);
+    expect(new Set(caseLinks(valid))).toStrictEqual(
+      new Set(measured.map(({ id }) => `/cases/${String(id)}`)),
+    );
     expect(screen.getAllByText('The source rounds minutes to the nearest minute.')).toHaveLength(1);
   });
 
