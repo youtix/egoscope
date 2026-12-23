@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { getNodeText, render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
@@ -199,14 +199,8 @@ const linksIn = (container: HTMLElement): readonly (readonly [string, string | n
     .map((link) => [link.textContent, link.getAttribute('href')]);
 
 /** Every text that the screen shows, each element's own text apart, as a person reads them. */
-function shownTexts(): string {
-  const texts: string[] = [];
-  screen.queryAllByText((content) => {
-    texts.push(content);
-    return false;
-  });
-  return texts.join(' ');
-}
+const shownTexts = (): string =>
+  Array.from(screen.getAllByText(/\S/u), (element) => getNodeText(element)).join(' ');
 
 /** The options of `choice`: value and label. */
 const optionsIn = (choice: HTMLElement) =>
@@ -560,15 +554,29 @@ describe('TableBody', () => {
     ]);
   });
 
-  it('[IHM-35] [IHM-50] passes the WCAG 2.2 AA rules, closed and open, and holds no betting word', async () => {
-    const rows = ROWS.map((line) => ({ ...line, lateSheetNumbers: [12, 3] }));
-    const query = { playerId: VARGA.id, eventTypeId: null };
-    const { container } = render(<TableBody {...bodyOf({ rows, query })} />);
+  // One archived pair: axe reads every element of every block, closed ones included, so that
+  // the whole table would take it seconds.
+  const archivedPair = (): BodyProps => {
+    const rows = rowsOf([trackedCase({ playerId: HELLER.id })]);
+    const query = { playerId: HELLER.id, eventTypeId: null };
+    return bodyOf({ rows: rows.map((line) => ({ ...line, lateSheetNumbers: [12, 3] })), query });
+  };
+
+  it.each([
+    { state: 'closed', opened: [] },
+    { state: 'open', opened: ['Overall', 'Bram Heller, Media storm'] },
+  ])('[IHM-61] passes the WCAG 2.2 AA rules with its rows $state', async ({ opened }) => {
+    const { container } = render(<TableBody {...archivedPair()} />);
+    for (const name of opened) {
+      await openRow(name);
+    }
 
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
-    await openRow('Overall');
-    await openRow('Ansel Varga, Media storm');
-    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[IHM-35] holds no betting word', () => {
+    render(<TableBody {...archivedPair()} />);
+
     expect(() => {
       assertNoBettingWords(shownTexts());
     }).not.toThrow();
