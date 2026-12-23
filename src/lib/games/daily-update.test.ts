@@ -231,12 +231,9 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CL-STA-29] [STA-42] [IMP-34] asks for the installation read until it is finished, then for each history, a pending case first', async () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     await insertLeagueSeason(db, '2026-27');
+    await insertLeagueSeason(db, '2025-26');
     await insertPlayer(db, { source: 'p01' });
-
-    await plan({ pendingCaseDays: new Map([[leaguePlayerId('p01'), [toIsoDate('2025-11-01')]]]) });
-    const reading = await units();
-    await db.delete(fetchQueueItems).where(eq(fetchQueueItems.isManualRefetch, false));
-    await world(AT, ['2025-26']);
+    // His directory already names a season of his: his history still waits for the read.
     await db.insert(playerDirectoryEntries).values({
       statsSource: SOURCE,
       season: '2025-26',
@@ -245,6 +242,11 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       searchNames: ['ansel varga'],
       fetchedAt: new Date(AT),
     });
+
+    await plan({ pendingCaseDays: new Map([[leaguePlayerId('p01'), [toIsoDate('2025-11-01')]]]) });
+    const reading = await units();
+    await db.delete(fetchQueueItems).where(eq(fetchQueueItems.isManualRefetch, false));
+    await world(AT, []);
     await plan({ pendingCaseDays: new Map([[leaguePlayerId('p01'), [toIsoDate('2025-11-01')]]]) });
 
     const installation = ['2025-26', '2024-25'].flatMap((season) => [
@@ -389,12 +391,29 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     const waiting = await state(AT + 80 * MINUTE);
     const inNewYork = await state(AT + 80 * MINUTE, 'America/New_York');
+    // 03:00 on the 9th in Auckland: the day of the run, and of its cut-off, is the 9th there.
+    const inAuckland = await state(AT + 80 * MINUTE, 'Pacific/Auckland');
+    const progress = { progressAt: new Date(AT + 90 * MINUTE) };
+    await db.update(taskRuns).set(progress).where(eq(taskRuns.id, id));
+    const working = await state(AT + 90 * MINUTE);
     const ended = { finishedAt: new Date(utc(11, 8, 19)), result: 'source_late' } as const;
     await db.update(taskRuns).set(ended).where(eq(taskRuns.id, id));
     const late = await state(utc(11, 8, 19));
     await db.update(taskRuns).set({ result: 'succeeded' }).where(eq(taskRuns.id, id));
+    const succeeded = await state(utc(11, 8, 19));
+    // A manual run that has started never waits for the source.
+    const manualAt = new Date(utc(11, 8, 20));
+    await db.insert(taskRuns).values({
+      taskKey: 'statistics-update',
+      passId: PASS_ID,
+      trigger: 'on_demand',
+      dueAt: manualAt,
+      startedAt: manualAt,
+    });
+    const manual = await state(utc(11, 8, 20));
 
-    expect([none, unread, waiting, inNewYork, late]).toStrictEqual([
+    const ends = [working, succeeded, manual];
+    expect([none, unread, waiting, inNewYork, inAuckland, late, ...ends]).toStrictEqual([
       null,
       {
         kind: 'waiting',
@@ -417,9 +436,18 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         nextProbeAt: AT + 140 * MINUTE,
         cutoffAt: utc(11, 9, 1),
       },
+      {
+        kind: 'waiting',
+        lastRefreshAt: utc(11, 8, 11),
+        probes: 3,
+        nextProbeAt: AT + 140 * MINUTE,
+        cutoffAt: utc(11, 9, 7),
+      },
       { kind: 'late', lastRefreshAt: utc(11, 8, 11), nextAttemptAt: utc(11, 9, 14) },
+      null,
+      null,
+      null,
     ]);
-    await expect(state(utc(11, 8, 19))).resolves.toBeNull();
   });
 
   it('[IHM-19] [CL-TRV-23] gives the last refresh whose data a run fetched for the home screen', async () => {
