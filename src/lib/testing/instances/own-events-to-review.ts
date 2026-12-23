@@ -1,11 +1,13 @@
 import { eq } from 'drizzle-orm';
 
-import { eventTypes, followedPlayers, typeSheetVersions } from '@/lib/db';
+import { cases, eventTypes, followedPlayers, typeSheetVersions } from '@/lib/db';
+import { now } from '@/lib/time';
 
 import { insertImport, insertRequest } from '../factories/backtests';
 import { insertHistoricalEvent } from '../factories/events';
 import { insertUnmappedPlayer } from '../factories/players';
 import { insertEventType } from '../factories/taxonomy';
+import { firstRow } from '../rows';
 
 import type { InstanceKey, InstanceScenario } from '../instance-scenario';
 import type { Database } from '@/lib/db';
@@ -101,8 +103,31 @@ async function writeTypes(db: Database, types: ReturnType<typeof typesOf>): Prom
 }
 
 /**
+ * Writes a case of `playerId` and `type`, not measurable for want of a game, as the
+ * recalculation leaves one historical event of a player without games: each event of the
+ * instance holds one from the start, so that the run that a choice asks links no event
+ * anew and moves no version that the list shows (CL-IHM-18).
+ */
+async function writeCase(db: Database, playerId: string, type: OwnType): Promise<number> {
+  const written = await db
+    .insert(cases)
+    .values({
+      playerId,
+      eventTypeId: type.id,
+      origin: 'historical',
+      status: 'not_measurable',
+      statusReason: 'no_game_within_window',
+      referenceInstantAt: new Date(now()),
+      referenceInstantOrigin: 'date_only',
+    })
+    .returning({ id: cases.id });
+  return firstRow(written, 'the case of an event of the instance').id;
+}
+
+/**
  * Writes the historical events of `playerId`, which `importId` recorded, each of its type
- * of `marked` under version 1, marked as `marked` says, one per day of `EVENT_DAYS`.
+ * of `marked` under version 1, marked as `marked` says, one per day of `EVENT_DAYS`, each in
+ * a case of its own.
  */
 async function writeEvents(
   db: Database,
@@ -126,6 +151,7 @@ async function writeEvents(
         sheetEventTypeId: type.id,
         sheetVersionNumber: FIRST_VERSION,
         typeLinkMark: mark,
+        caseId: await writeCase(db, playerId, type),
         referenceDateOn: EVENT_DAYS[index],
         description: `Event ${String(index + 1)} of ${type.name}, to review.`,
       },
