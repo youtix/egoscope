@@ -22,6 +22,8 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 // The deadline of the calls to the fake bot on the database path: a day.
 const CALL_BUDGET_MS = DAY_MS;
+// The instant of a tick whose probe calls Telegram a second later.
+const TICK = toEpochMs(NOW - 1000);
 // How long a tick's probe waits for Telegram's answer.
 const PROBE_CALL_BUDGET_MS = 10_000;
 // The `getUpdates` calls of one pass at most.
@@ -87,8 +89,10 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const [row] = await db.select().from(telegramLinks);
     return row;
   };
-  const linkIn = async (inboundMode: 'webhook' | 'polling', overrides = {}) =>
-    insertTelegramLink(db, { overrides: { ...AWAITING, inboundMode, ...overrides } });
+  const linkIn = async (
+    inboundMode: 'webhook' | 'polling',
+    overrides: Partial<NewTelegramLinkRow> = {},
+  ) => insertTelegramLink(db, { overrides: { ...AWAITING, inboundMode, ...overrides } });
   const probeCalls = async () => {
     const drained = await loaded.wakePlan.drainCounters();
     return drained.ok ? drained.counters.probeCalls : drained;
@@ -338,10 +342,10 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     it("[CL-TRV-23] [TRV-03] finds work when any update waits, a stranger's too, confirms none and counts its call", async () => {
       const strangerId = idOf(fake.deliver(STRANGER, 'hello'));
 
-      const found = await loaded.notifications.probeUpdates(probeOf({ codeHash: CODE_HASH }), NOW);
+      const found = await loaded.notifications.probeUpdates(probeOf({ codeHash: CODE_HASH }), TICK);
 
       expect(found).toStrictEqual({ found: true });
-      expect(await probeCalls()).toStrictEqual([{ service: 'telegram', at: NOW }]);
+      expect(await probeCalls()).toStrictEqual([{ service: 'telegram', at: TICK }]);
       expect(await waiting()).toStrictEqual([strangerId]);
     });
 

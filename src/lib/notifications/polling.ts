@@ -172,9 +172,9 @@ export async function pollingProbeState(db: Database, at: EpochMs): Promise<Prob
  * CL-TRV-23, TRV-03): calls `getUpdates` with the offset of its state as written, or with none,
  * never applying the 24-hour rule itself, and finds work when an update waits, whoever sent it;
  * otherwise the probe stays as it is, to be made again at the next tick, since moving the offset
- * would confirm updates that no pass handled. Counts each request it made as a probe call to
- * `telegram` in the wake plan's counters, written before it ends, for the next pass to hand to
- * `quotas`. Without a bot, calls and counts nothing; a failed call finds nothing.
+ * would confirm updates that no pass handled. Counts its call, once it reached Telegram, as a
+ * probe call to `telegram` in the wake plan's counters, written before it ends, for the next pass
+ * to hand to `quotas`. Without a bot, calls and counts nothing; a failed call finds nothing.
  */
 export async function probeUpdates(probe: WakeProbe, at: EpochMs): Promise<PollingProbeOutcome> {
   const access = telegram();
