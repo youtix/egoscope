@@ -1,10 +1,12 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { alertSheetCaveats, createTestDatabase, games } from '@/lib/db';
+import { alertSheetCaveats, createTestDatabase, eventTypes, games } from '@/lib/db';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
+  insertCalendarType,
   insertDetectedEvent,
   insertEventMark,
   insertEventType,
@@ -16,6 +18,7 @@ import {
   insertSheetSection,
   insertSheetSnapshot,
   MEDIA_STORM,
+  setOwnerParam,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -24,7 +27,13 @@ import { sheetCaveatSet, writeCaveats } from './produce-caveats';
 
 import type { CaveatScope } from './produce-caveats';
 import type { AlertSheetRow } from './types';
-import type { alertSheetSnapshots, Database, events } from '@/lib/db';
+import type {
+  alertSheetExpectedGames,
+  alertSheetSections,
+  alertSheetSnapshots,
+  Database,
+  events,
+} from '@/lib/db';
 import type { Caveat } from '@/lib/stats-engine';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
@@ -75,6 +84,13 @@ const PROFILE_A = {
   verdictDirection: 'increase',
   profileConfidence: 'low',
 } as const;
+// Sheet A's profile of medium confidence, which gives no small sample of its own.
+const MEDIUM_A = { ...PROFILE_A, profileConfidence: 'medium' } as const;
+const OPPOSITE: Caveat = {
+  kind: 'effect_direction',
+  eventTypeId: MEDIA_STORM,
+  form: 'opposite_effect_possible',
+};
 const B_CONFIDENCE = 86;
 // Under the default threshold of 70 plus the vigilance margin of 10.
 const NEAR_THRESHOLD = 75;
@@ -112,17 +128,24 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     snapshots = [PROFILE_B, TREND_B],
     gameId = null,
     sheet = {},
+    section: sectionOverrides = {},
     event = {},
     confidence = B_CONFIDENCE,
+    entry = {},
   }: Readonly<{
     snapshots?: readonly Partial<typeof alertSheetSnapshots.$inferInsert>[];
     gameId?: number | null;
     sheet?: Partial<AlertSheetRow>;
+    section?: Partial<typeof alertSheetSections.$inferInsert>;
     event?: Partial<typeof events.$inferInsert>;
     confidence?: number | null;
+    entry?: Partial<typeof alertSheetExpectedGames.$inferInsert>;
   }> = {}) {
     const row = await insertAlertSheet(db, { playerId, overrides: sheet });
-    const section = await insertSheetSection(db, { alertSheetId: row.id });
+    const section = await insertSheetSection(db, {
+      alertSheetId: row.id,
+      overrides: sectionOverrides,
+    });
     for (const overrides of snapshots) {
       await insertSheetSnapshot(db, { owner: { sectionId: section.id }, overrides });
     }
@@ -132,8 +155,34 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       playerEventId,
       overrides: { detectionConfidenceAtIssue: confidence },
     });
-    await insertExpectedGame(db, { alertSheetId: row.id, gameId });
+    await insertExpectedGame(db, { alertSheetId: row.id, gameId, overrides: entry });
     return { sheet: row, sectionId: section.id, playerEventId };
+  }
+
+  /**
+   * Leaves the opponent criterion of 2026-27 one team to judge, the visitors of `gameId`:
+   * every final game of the home team no longer counts, the visitors win each of theirs,
+   * and one game is enough to judge a team.
+   */
+  async function strongVisitorsOf(gameId: number) {
+    const [game] = await db.select().from(games).where(eq(games.id, gameId));
+    const [home, away] = [game?.homeTeamId ?? 0, game?.awayTeamId ?? 0];
+    const final = and(eq(games.season, '2026-27'), eq(games.status, 'final'));
+    const ofHome = or(eq(games.homeTeamId, home), eq(games.awayTeamId, home));
+    await db.update(games).set({ status: 'scheduled' }).where(and(final, ofHome));
+    const won = {
+      home: { homeScore: 110, awayScore: 90 },
+      away: { homeScore: 90, awayScore: 110 },
+    };
+    await db
+      .update(games)
+      .set(won.home)
+      .where(and(final, eq(games.homeTeamId, away)));
+    await db
+      .update(games)
+      .set(won.away)
+      .where(and(final, eq(games.awayTeamId, away)));
+    await setOwnerParam(db, 'sensitivity.opponentMinGames', 1);
   }
 
   const caveatsOf = async (sheet: AlertSheetRow) =>
@@ -246,13 +295,19 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
   it('[ALE-16] [H-ALE-02] marks several events when a related sheet of the player ends on the same game', async () => {
     const { gameId } = await teamOneGameOn(db, '2026-11-10');
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
     const { sheet } = await sheetWith({ gameId });
     const alone = await caveatsOf(sheet);
     await sheetWith({ gameId });
     const together = await caveatsOf(sheet);
-    expect([alone, together].map((caveats) => caveats.map((caveat) => caveat.kind))).toStrictEqual([
+    const other = await sheetWith({ gameId: nov13.gameId });
+    const ofOtherGame = await caveatsOf(other.sheet);
+    expect(
+      [alone, together, ofOtherGame].map((caveats) => caveats.map((caveat) => caveat.kind)),
+    ).toStrictEqual([
       ['small_sample', 'effect_direction'],
       ['small_sample', 'effect_direction', 'several_events'],
+      ['small_sample', 'effect_direction'],
     ]);
   });
 
@@ -312,5 +367,127 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       ['dating_to_verify', null],
     ]);
     expect(await write(sheet.id, caveats, scope)).toBe(0);
+  });
+
+  it('[ALE-16] [ALE-14] [CL-ALE-13] marks a type not covered unless it is calendar-derived, and a criterion switched off for the type', async () => {
+    await insertCalendarType(db);
+    const uncovered = await sheetWith({
+      snapshots: [MEDIUM_A, TREND_B],
+      section: { typeNotCovered: true },
+    });
+    const birthday = await sheetWith({
+      snapshots: [MEDIUM_A],
+      section: { eventTypeId: BIRTHDAY, typeNotCovered: true },
+    });
+    const [ofUncovered, ofBirthday] = [
+      await caveatsOf(uncovered.sheet),
+      await caveatsOf(birthday.sheet),
+    ];
+    await db
+      .update(eventTypes)
+      .set({ switchedOffCriterion: 'unusual_stakes' })
+      .where(eq(eventTypes.id, MEDIA_STORM));
+    const switched = await sheetWith({ snapshots: [MEDIUM_A] });
+    expect([ofUncovered, ofBirthday, await caveatsOf(switched.sheet)]).toStrictEqual([
+      [OPPOSITE, { kind: 'type_not_covered', eventTypeId: MEDIA_STORM }],
+      [{ ...OPPOSITE, eventTypeId: BIRTHDAY }],
+      [OPPOSITE, { kind: 'confounder_not_separable', eventTypeId: MEDIA_STORM }],
+    ]);
+  });
+
+  it('[ALE-16] [ALE-14] reads a small sample from the frozen counts: the profile’s valid cases, and for a type not covered the trend’s cases, players and confidence', async () => {
+    const few = await sheetWith({
+      snapshots: [{ ...MEDIUM_A, validCount: 3, historicalCount: 1, trackedCount: 2 }],
+    });
+    const trends = [
+      TREND_B,
+      { ...TREND_B, validCount: 3 },
+      { ...TREND_B, playerCount: 2 },
+      { ...TREND_B, profileConfidence: 'low' },
+    ] as const;
+    const uncovered = [];
+    for (const trend of trends) {
+      const { sheet } = await sheetWith({
+        snapshots: [MEDIUM_A, trend],
+        section: { typeNotCovered: true },
+      });
+      uncovered.push(await caveatsOf(sheet));
+    }
+    const notCovered: Caveat = { kind: 'type_not_covered', eventTypeId: MEDIA_STORM };
+    expect([await caveatsOf(few.sheet), ...uncovered]).toStrictEqual([
+      [SMALL_SAMPLE, OPPOSITE],
+      [OPPOSITE, notCovered],
+      [SMALL_SAMPLE, OPPOSITE, notCovered],
+      [SMALL_SAMPLE, OPPOSITE, notCovered],
+      [SMALL_SAMPLE, OPPOSITE, notCovered],
+    ]);
+  });
+
+  it('[ALE-16] [CL-ALE-14] leaves a dismissed event of the sheet out of its caveats, and reads only a set dating mark as one to verify', async () => {
+    const { sheet, sectionId, playerEventId } = await sheetWith();
+    const { id: dismissed } = await insertDetectedEvent(db, {
+      playerId,
+      overrides: {
+        detectedStatus: 'dismissed',
+        dismissalReason: 'not_an_event',
+        dismissedAt: new Date(AT),
+        injuryReturn: 'yes',
+        injuryReturnOrigin: 'classification',
+      },
+    });
+    await insertSheetEvent(db, {
+      sectionId,
+      playerEventId: dismissed,
+      overrides: { detectionConfidenceAtIssue: NEAR_THRESHOLD },
+    });
+    await insertEventMark(db, { playerEventId: dismissed });
+    await insertEventMark(db, { playerEventId, overrides: { mark: 'description_to_review' } });
+    expect(await caveatsOf(sheet)).toStrictEqual([SMALL_SAMPLE, EITHER_WAY]);
+  });
+
+  it('[ALE-16] [SEN-15] [CL-ALE-19] judges the opponent of the side his team plays on, with the win shares in force', async () => {
+    const { gameId } = await teamOneGameOn(db, '2026-11-13');
+    await strongVisitorsOf(gameId);
+    const atHome = await sheetWith({ gameId });
+    const away = await sheetWith({ gameId, entry: { isHome: false } });
+    const [ofHome, ofAway] = [await caveatsOf(atHome.sheet), await caveatsOf(away.sheet)];
+    await setOwnerParam(db, 'sensitivity.opponentWinShareHigh', 100);
+    const strength: Caveat = { kind: 'known_context', knownContextReasons: ['opponent_strength'] };
+    const several: Caveat = { kind: 'several_events' };
+    expect([ofHome, ofAway, await caveatsOf(atHome.sheet)]).toStrictEqual([
+      [SMALL_SAMPLE, EITHER_WAY, strength, several],
+      [SMALL_SAMPLE, EITHER_WAY, several],
+      [SMALL_SAMPLE, EITHER_WAY, several],
+    ]);
+  });
+
+  it('[ALE-16] [ALE-23] [CL-ALE-07] reads the known context from the sheet’s current game, never from a game it moved away from', async () => {
+    const nov10 = await teamOneGameOn(db, '2026-11-10');
+    const nov13 = await teamOneGameOn(db, '2026-11-13');
+    await db
+      .update(games)
+      .set({ phase: 'playoffs', isEliminationGame: true })
+      .where(eq(games.id, nov10.gameId));
+    const { sheet } = await sheetWith({
+      gameId: nov10.gameId,
+      entry: { state: 'superseded', supersededAt: new Date(AT), supersessionReason: 'postponed' },
+    });
+    await insertExpectedGame(db, { alertSheetId: sheet.id, gameId: nov13.gameId });
+    expect(await caveatsOf(sheet)).toStrictEqual([SMALL_SAMPLE, EITHER_WAY]);
+  });
+
+  it('[ALE-16] [CL-ALE-07] replaces a known context whose reasons changed', async () => {
+    const { sheet } = await sheetWith();
+    await insertSheetCaveat(db, {
+      alertSheetId: sheet.id,
+      overrides: { kind: 'known_context', knownContextReasons: ['high_stakes'] },
+    });
+    const injury: Caveat = {
+      kind: 'known_context',
+      knownContextReasons: ['injury_return_flagged'],
+    };
+    expect(await write(sheet.id, [injury], { kind: 'whole' })).toBe(2);
+    const stored = await storedOf(sheet.id);
+    expect(stored.map((row) => row.knownContextReasons)).toStrictEqual([['injury_return_flagged']]);
   });
 });
