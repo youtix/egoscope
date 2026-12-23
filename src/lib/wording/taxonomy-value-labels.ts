@@ -14,4 +14,8 @@ export const TAXONOMY_VALUE_LABELS = {
     ['to_requalify', 'To requalify'],
     ['to_distribute', 'To distribute'],
   ],
+  ExplorationMode: [
+    ['general', 'General'],
+    ['targeted', 'Targeted'],
+  ],
 } as const;

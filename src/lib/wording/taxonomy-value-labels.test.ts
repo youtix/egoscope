@@ -11,6 +11,7 @@ describe('the value labels of the event types', () => {
     expect(sets.map(([set]) => set)).toStrictEqual([
       'DocumentationDifficulty',
       'EventTypeLinkMark',
+      'ExplorationMode',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -28,5 +29,11 @@ describe('the value labels of the event types', () => {
       valueLabel('EventTypeLinkMark', 'to_requalify'),
       valueLabel('EventTypeLinkMark', 'to_distribute'),
     ]).toStrictEqual(['To requalify', 'To distribute']);
+  });
+
+  it('[TAX-16] labels the two modes of an exploration', () => {
+    expect(
+      (['general', 'targeted'] as const).map((mode) => valueLabel('ExplorationMode', mode)),
+    ).toStrictEqual(['General', 'Targeted']);
   });
 });
