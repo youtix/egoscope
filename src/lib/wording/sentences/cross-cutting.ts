@@ -78,5 +78,49 @@ export const crossCuttingSentences = {
   journalExportPeriod: 'Export this period',
   journalExportNeedsDays: 'Choose the first and the last day of the period to export it.',
 
+  // The status screen, its scheduled tasks: the schedule of each task in clock times, by the
+  // tasks it follows or by the work it finds due; its last run with its trigger and its
+  // instants; the tasks whose pass its last run shares; its last success, which shows a
+  // complete outage; an on-demand run that waits; and its next scheduled run, which can be
+  // due already (TRV-26, TRV-32, TRV-33, CL-TRV-08)
+  statusTasks: 'Scheduled tasks',
+  statusSchedule: 'Schedule',
+  statusEveryDayAt: 'Every day at {times}',
+  statusEveryWeekdayAt: 'Every {day} at {time}',
+  statusAfterTasks: 'After each successful run of: {tasks}',
+  statusWhenWorkIsDue: 'When it has work to do',
+  statusLastRun: 'Last run',
+  statusRunning: 'Running',
+  statusRunStarted: '{trigger}, started {start}',
+  statusRunEnded: '{trigger}, started {start}, ended {end}',
+  statusNotRunYet: 'Not run yet',
+  statusSharedPass: 'Shared with {tasks}',
+  statusLastSuccess: 'Last success',
+  statusNoSuccessYet: 'No success yet',
+  statusRequestedRun: 'Requested run',
+  statusRequestWaits: 'Waiting since {date}',
+  statusNextRun: 'Next run',
+  statusDueSince: 'Due since {date}',
+  statusNoNextRun: 'None planned for now',
+
+  // The status screen, its task trigger: the service's status, its last accepted call and
+  // that of each caller, the runtime cache, and the wake plan's next wake-up or why the plan
+  // cannot be used (TRV-32, TRV-46, module map section 4)
+  statusServiceStatus: 'Service status',
+  statusLastCall: 'Last accepted call',
+  statusCallers: 'Last call of each caller',
+  statusNoCallYet: 'No call yet',
+  statusRuntimeCache: 'Runtime cache',
+  statusNextWake: 'Next wake-up',
+  statusNothingDue: 'None planned: no task is due',
+  statusPlanMissing: 'No wake plan yet: the next call of the trigger checks the database.',
+  statusPlanUnreadable:
+    'The wake plan is damaged: the next call of the trigger checks the database.',
+  statusPlanForeign:
+    'The wake plan is that of another version of the app: the next call of the trigger checks the database.',
+  statusPlanStale:
+    'The wake plan is more than an hour old: the next call of the trigger checks the database.',
+  statusPlanUnavailable: 'The wake plan cannot be read while the runtime cache fails.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
