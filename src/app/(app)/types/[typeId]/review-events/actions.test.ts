@@ -13,7 +13,9 @@ import {
 import { withdrawnEventCount } from '@/lib/events';
 import { err } from '@/lib/result';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertCalendarType,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -93,6 +95,7 @@ const SESSION = {
 const FEUD = 'locker-room-feud';
 const SPLIT = 'trade-saga';
 const LOCAL = 'local-trade-saga';
+const TATTOO = 'tattoo-reveal';
 const NEW_VERSION = 2;
 const MISSING_EVENT_ID = 999_999;
 const IDLE: ReviewState = { status: 'idle' };
@@ -364,6 +367,20 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       message: 'Choose a validated type other than the type of the event.',
     },
     {
+      kind: 'calendar_derived_type',
+      mark: 'to_requalify',
+      typeId: MEDIA_STORM,
+      form: choiceOf('reassigned', BIRTHDAY),
+      message: 'A calendar-derived type takes no event by hand: choose a research type.',
+    },
+    {
+      kind: 'type_not_validated',
+      mark: 'to_requalify',
+      typeId: MEDIA_STORM,
+      form: choiceOf('reassigned', TATTOO),
+      message: 'This type is no longer validated: choose another one.',
+    },
+    {
       kind: 'not_among_split_types',
       mark: 'to_distribute',
       typeId: SPLIT,
@@ -374,6 +391,8 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     '[TAX-25] [TAX-29] [CL-TAX-20] refuses a target that the choice cannot take ($kind) beside the field, and changes nothing',
     async ({ mark, typeId, form, message }) => {
       await splitType();
+      await insertCalendarType(db);
+      await insertEventType(db, { id: TATTOO, name: 'Tattoo reveal', status: 'proposed' });
       const event = await markedEvent(mark, typeId);
 
       await expect(reviewEvent(targetOf(event, typeId), IDLE, form)).resolves.toStrictEqual(
