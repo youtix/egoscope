@@ -56,5 +56,32 @@ export const playersSentences = {
   fullList:
     'The list already has {max} active {max|player|players}, the maximum: pause or withdraw an active player, or raise the maximum in the settings, knowing that more players use more quota.',
 
+  // The edit-identity screen: his name, his name variants, his current team and his day and
+  // month of birth, with what a birthday change adds and drops (JOU-09, JOU-12, CL-JOU-13,
+  // CL-JOU-16, CL-JOU-20, CL-IHM-18)
+  nameVariantNumber: 'Name variant {n}',
+  variantKind: 'Kind',
+  variantText: 'Text',
+  addNameVariant: 'Add a name variant',
+  removeNameVariant: 'Remove this name variant',
+  currentTeamHint: 'Another team, or Without team, records a team change that you entered.',
+  birthdayHint: 'Day and month only: the year is never recorded.',
+  birthdayNotRecorded: 'Not recorded',
+  saveIdentity: 'Save the identity',
+  identityNotSaved: 'The identity was not saved',
+  identityNotStored: 'The app cannot save this identity right now: try again in a few minutes.',
+  nameRequired: 'Enter his name as the press most often writes it.',
+  variantRequired: 'Enter this name variant, or remove it.',
+  variantDuplicate: 'This is already one of his names: change it or remove it.',
+  impossibleBirthday: 'Choose a day that this month has.',
+  birthdayChangePreview:
+    'This birthday change adds {added} birthday {added|event|events} and {addedCases} {addedCases|case|cases}, and drops {dropped} {dropped|event|events} and {droppedCases} {droppedCases|case|cases}. Save the identity to apply it.',
+  variantWritten: '{text} ({kind}, not ambiguous)',
+  ambiguousVariantWritten: '{text} ({kind}, ambiguous)',
+  identitySaved: 'Identity saved.',
+  sharedNamesWarning: 'Some of his names are also names of other followed players.',
+  sharedWith: 'Shared with {player}',
+  openPlayerPage: 'Open the player page',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
