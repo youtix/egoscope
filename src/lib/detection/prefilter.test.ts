@@ -31,7 +31,7 @@ import { reprefilterForPlayer } from './reprefilter';
 
 import type * as PrefilterModule from './prefilter';
 import type * as ReprefilterModule from './reprefilter';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { OverridableKey, ParamChange } from '@/lib/params';
 import type * as WakePlanModule from '@/lib/wake-plan';
 
@@ -78,6 +78,26 @@ const keptOn = (yesterday: number, today: number) => [
   { day: YESTERDAY, kept: yesterday },
   { day: TODAY, kept: today },
 ];
+
+/** The transaction `tx`, which tells `record` the name of the first of its methods that is called. */
+function firstCallOf(tx: Transaction, record: (name: string) => void): Transaction {
+  let isFirst = true;
+  return new Proxy(tx, {
+    get(target, property) {
+      const member: unknown = Reflect.get(target, property, target);
+      if (typeof member !== 'function') {
+        return member;
+      }
+      return (...args: readonly unknown[]) => {
+        if (isFirst) {
+          isFirst = false;
+          record(String(property));
+        }
+        return Reflect.apply(member, target, args) as unknown;
+      };
+    },
+  });
+}
 
 describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
@@ -325,47 +345,92 @@ describe('prefilter', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(stateOf(absent)).resolves.toMatchObject({ status: 'not_relevant' });
   });
 
-  it('[DET-02] [DET-07] searches a player that the owner adds while a run is under way in the articles it has yet to prefilter', async () => {
-    const earlier = await article('Ansel Varga scores', {
-      retainedPublishedAt: ago(2 * HOUR_MS),
-      firstCollectedAt: ago(2 * HOUR_MS),
-    });
-    const later = await article('Ilias Brenner scores 30');
-    // The owner adds the player of p05, then re-prefilters, once the run prefiltered the
-    // earlier article and before it prefilters the later one: the re-prefilter skips the
-    // later article, still to analyze, so only the run can search him there.
-    const addBrenner = async () => {
-      await insertPlayer(db, { source: 'p05' });
-      return forPlayer(PAUSED);
-    };
-    let transactions = 0;
-    let added: Promise<unknown> = Promise.resolve();
-    const addedDuringRun = new Proxy(db, {
-      get(target, property) {
-        const member: unknown = Reflect.get(target, property, target);
-        return property === 'transaction' && typeof member === 'function'
-          ? async (...args: readonly unknown[]) => {
-              transactions += 1;
-              if (transactions === 2) {
-                added = addBrenner();
-              }
-              await added;
-              return Reflect.apply(member, target, args) as unknown;
-            }
-          : member;
-      },
-    });
+  const AUTOMATIC = 'automatic_reclassification';
+  const FIRST = 'first_classification';
+  // The owner adds the player of p05, then re-prefilters for him, just before the k-th of
+  // the run's three transactions, one per article, or once the run ended (k = 4): either the
+  // run searches him in an article that cites him, or the re-prefilter finds it prefiltered.
+  // Each row, worked out by hand: the run's articles not prefiltered in, the articles that the
+  // re-prefilter queues and the entry kinds of his parts on the first and the last article.
+  const ADDED_AT = [
+    { k: 1, when: 'before its first', notIn: 0, queued: 0, kinds: [FIRST, FIRST] },
+    { k: 2, when: 'before its second', notIn: 1, queued: 1, kinds: [AUTOMATIC, FIRST] },
+    { k: 3, when: 'before its third', notIn: 1, queued: 1, kinds: [AUTOMATIC, FIRST] },
+    { k: 4, when: 'after its last', notIn: 2, queued: 2, kinds: [AUTOMATIC, AUTOMATIC] },
+  ] as const;
 
-    await expect(prefilterNew(addedDuringRun)).resolves.toStrictEqual({
-      ok: true,
-      value: { articlesReceived: 2, articlesNotPrefilteredIn: 0 },
-    });
-    expect([await added, await partsOf(earlier), await partsOf(later)]).toStrictEqual([
-      QUEUED_NONE,
-      [firstClassification(VARGA)],
-      [firstClassification(PAUSED)],
-    ]);
-  });
+  it.each(ADDED_AT)(
+    '[DET-02] [DET-07] gives each article that cites a player exactly one part of his when the owner adds him $when transaction of a prefilter run',
+    async ({ k, notIn, queued, kinds }) => {
+      const first = await article('Ilias Brenner scores 30', {
+        retainedPublishedAt: ago(3 * HOUR_MS),
+        firstCollectedAt: ago(3 * HOUR_MS),
+      });
+      const middle = await article('Ansel Varga scores', {
+        retainedPublishedAt: ago(2 * HOUR_MS),
+        firstCollectedAt: ago(2 * HOUR_MS),
+      });
+      const last = await article('Ilias Brenner again');
+      const addBrenner = async () => {
+        await insertPlayer(db, { source: 'p05' });
+        return forPlayer(PAUSED);
+      };
+      // The first method that each transaction of the run calls: the prefilter's lock.
+      const firstCalls: string[] = [];
+      const added: Promise<unknown>[] = [];
+      const addedDuringRun = new Proxy(db, {
+        get(target, property) {
+          const member: unknown = Reflect.get(target, property, target);
+          return property === 'transaction' && typeof member === 'function'
+            ? async (body: (tx: Transaction) => Promise<unknown>) => {
+                const index = firstCalls.length;
+                firstCalls.push('none');
+                if (firstCalls.length === k) {
+                  added.push(addBrenner());
+                }
+                await Promise.all(added);
+                return Reflect.apply(member, target, [
+                  async (tx: Transaction) =>
+                    body(
+                      firstCallOf(tx, (name) => {
+                        firstCalls[index] = name;
+                      }),
+                    ),
+                ]) as unknown;
+              }
+            : member;
+        },
+      });
+
+      const run = await prefilterNew(addedDuringRun);
+      const again = await (added[0] ?? addBrenner());
+
+      expect({
+        run,
+        again,
+        parts: [await partsOf(first), await partsOf(middle), await partsOf(last)],
+      }).toStrictEqual({
+        run: {
+          ok: true,
+          value: { articlesReceived: 3, articlesNotPrefilteredIn: notIn },
+        },
+        again: { ok: true, value: { articlesQueued: queued } },
+        parts: [
+          [queuedPart(PAUSED, kinds[0])],
+          [firstClassification(VARGA)],
+          [queuedPart(PAUSED, kinds[1])],
+        ],
+      });
+      await expect(counts()).resolves.toStrictEqual({
+        exposure: [
+          { playerId: VARGA, day: TODAY, articles: 1 },
+          { playerId: PAUSED, day: TODAY, articles: 2 },
+        ],
+        kept: keptOn(0, 3),
+      });
+      expect(firstCalls).toStrictEqual(['execute', 'execute', 'execute']);
+    },
+  );
 
   it('[DET-04] [CA-DET-03] [CA-DET-39] [CL-DET-29] recognizes both holders of a shared name unless the team of one singles him out, and a player by an ambiguous variant only with his team', async () => {
     await joinComets(CASTELL);
