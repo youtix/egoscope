@@ -60,6 +60,12 @@ const PERCENT = 100;
 const HUNDREDTHS = 100;
 const BYTES_PER_HUNDREDTH_MEGABYTE = 10_000;
 const SIZE_DECIMALS = 2;
+// The units of a duration written in days.
+const MS_PER_MINUTE = 60_000;
+const MINUTES_PER_HOUR = 60;
+const HOURS_PER_DAY = 24;
+const MINUTES_PER_DAY = MINUTES_PER_HOUR * HOURS_PER_DAY;
+const MINUTE_DIGITS = 2;
 
 /** A run of digits with a comma between thousands: "12,345". */
 function groupThousands(digits: string): string {
@@ -217,4 +223,30 @@ export function formatExpectedCount(count: number): string {
     throw new RangeError(`${String(count)} is not an expected count.`);
   }
   return formatNumber(count, EXPECTED_COUNT_FORMAT);
+}
+
+/**
+ * A duration of days, as people read it (IHM-13, CL-IHM-04), such as the age up to which a
+ * catch-up admits articles (COL-45, CL-COL-07): its whole days, then the hours and minutes
+ * left, each rounded down, so that no part of a day is lost: "4 days 6 h" for 102 hours,
+ * "3 days 23 h 59", "1 day 12 min", "3 days", "1,000 days". The rest of a day is written as a delay below
+ * a day reads ("6 h 05", "12 min"), and below one day there are no days: "6 h", "less than
+ * 1 min". Throws a RangeError for a negative or infinite duration: that is a bug.
+ */
+export function formatDaysDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs < 0) {
+    throw new RangeError(`${String(durationMs)} is not a duration in milliseconds.`);
+  }
+  const minutes = Math.floor(durationMs / MS_PER_MINUTE);
+  const days = Math.floor(minutes / MINUTES_PER_DAY);
+  const hours = Math.floor((minutes % MINUTES_PER_DAY) / MINUTES_PER_HOUR);
+  const rest = minutes % MINUTES_PER_HOUR;
+  const parts = [
+    ...(days > 0 ? [days === 1 ? '1 day' : `${groupThousands(String(days))} days`] : []),
+    ...(hours > 0 ? [`${String(hours)} h`] : []),
+    ...(rest > 0
+      ? [hours > 0 ? String(rest).padStart(MINUTE_DIGITS, '0') : `${String(rest)} min`]
+      : []),
+  ];
+  return parts.length === 0 ? 'less than 1 min' : parts.join(' ');
 }

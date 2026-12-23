@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatChanceShare,
   formatCount,
+  formatDaysDuration,
   formatDecimal,
   formatExpectedCount,
   formatGap,
@@ -381,5 +382,68 @@ describe('number formats', () => {
       expect(() => formatExpectedCount(-1)).toThrow('-1 is not an expected count');
       expect(() => formatExpectedCount(NaN)).toThrow(RangeError);
     });
+  });
+});
+
+describe('formatDaysDuration', () => {
+  const MINUTE_MS = 60_000;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
+  // The admitted age of a catch-up whose reference instant is 30 hours before the start of
+  // its run, with the default `collection.maxArticleAgeDays` of 3 days (COL-45, CL-COL-07).
+  const WORKED_EXAMPLE_MS = 3 * DAY_MS + 30 * HOUR_MS;
+
+  it('[IHM-13] [CL-COL-07] writes the days, then the hours and minutes left, so that no part of a day is lost', () => {
+    expect(formatDaysDuration(WORKED_EXAMPLE_MS)).toBe('4 days 6 h');
+    expect(
+      [
+        3 * DAY_MS,
+        95 * HOUR_MS,
+        4 * DAY_MS - 1,
+        DAY_MS,
+        DAY_MS + 5 * MINUTE_MS,
+        2 * DAY_MS + HOUR_MS + 5 * MINUTE_MS,
+        2 * DAY_MS + 10 * HOUR_MS + 30 * MINUTE_MS,
+        1000 * DAY_MS,
+      ].map((duration) => formatDaysDuration(duration)),
+    ).toStrictEqual([
+      '3 days',
+      '3 days 23 h',
+      '3 days 23 h 59',
+      '1 day',
+      '1 day 5 min',
+      '2 days 1 h 05',
+      '2 days 10 h 30',
+      '1,000 days',
+    ]);
+  });
+
+  it('[IHM-13] writes a duration below one day without days, and one below a minute as less than a minute', () => {
+    expect(
+      [DAY_MS - 1, 6 * HOUR_MS, 12 * MINUTE_MS, MINUTE_MS, MINUTE_MS - 1, 0].map((duration) =>
+        formatDaysDuration(duration),
+      ),
+    ).toStrictEqual(['23 h 59', '6 h', '12 min', '1 min', 'less than 1 min', 'less than 1 min']);
+  });
+
+  it('[IHM-13] writes the whole minutes of any duration, read back to the minute', () => {
+    const PARTS =
+      /^(?:(?<days>[\d,]+) days?)? ?(?:(?<hours>\d+) h)? ?(?:(?<minutes>\d+)(?: min)?)?$/u;
+    fc.assert(
+      fc.property(fc.integer({ min: MINUTE_MS, max: 400 * DAY_MS }), (duration) => {
+        const groups = PARTS.exec(formatDaysDuration(duration))?.groups;
+        const read =
+          Number((groups?.['days'] ?? '0').replaceAll(',', '')) * 24 * 60 +
+          Number(groups?.['hours'] ?? '0') * 60 +
+          Number(groups?.['minutes'] ?? '0');
+        expect(read).toBe(Math.floor(duration / MINUTE_MS));
+      }),
+    );
+  });
+
+  it('fails on a duration that is negative or not finite, which is a bug', () => {
+    expect(() => formatDaysDuration(-1)).toThrow('-1 is not a duration in milliseconds');
+    expect(() => formatDaysDuration(Infinity)).toThrow(RangeError);
+    expect(() => formatDaysDuration(NaN)).toThrow(RangeError);
   });
 });

@@ -55,5 +55,58 @@ export const collectionSentences = {
   hubNoDetectionRun: 'No detection run yet: the first one starts at the next scheduled pass.',
   hubNotRead: 'The collection and detection status could not be read: try again in a moment.',
 
+  // The collection journal and the detail of a run: the filter by source, origin and period
+  // and its refusals, the empty states, the pages, each entry with its origin, catch-up,
+  // failures, gaps, incidents and counters, and the detail's per-source results and articles
+  // (COL-46, COL-48, COL-49, CA-COL-25, CL-COL-04, CL-COL-05, CL-COL-06, CL-COL-07, CL-COL-19)
+  journalRuns: 'Collection runs',
+  journalSource: 'Source',
+  journalAllSources: 'All sources',
+  journalOrigin: 'Origin',
+  journalAllOrigins: 'All origins',
+  journalWithCatchUp: 'With catch-up',
+  journalShowRuns: 'Show the runs',
+  journalSourceUnknown: 'This source is not in the list: choose one of the sources offered.',
+  journalOriginUnknown: 'This origin is not in the list: choose one of the origins offered.',
+  journalNoRun: 'No run to show',
+  journalNothingRun:
+    'No collection has run yet. The journal fills at the next scheduled collection, or when you collect now.',
+  journalNoRunMatches:
+    'No run matches these filters. Choose another source, origin or period, or clear the filters.',
+  journalPages: 'Pages of the runs',
+  journalRunOf: 'Run of {start}',
+  journalEnded: 'Ended',
+  journalStillRunning: 'Still running',
+  journalCatchUpSource: '{outlet}: articles up to {age} old admitted',
+  journalFailedSources: 'Failed sources',
+  journalGaps: 'Possible collection gaps',
+  journalFromTo: 'From {start} to {end}',
+  journalIncidents: 'Incidents',
+  journalSourceIncident: '{incident} for {outlet}',
+  journalIncidentOpened: 'Opened during this run',
+  journalIncidentClosed: 'Closed during this run, after {duration}',
+  journalIncidentOpenedAndClosed: 'Opened and closed during this run',
+  journalCounters: 'Counters by source',
+  journalTotal: 'Total',
+  journalItemsRead: 'Items read',
+  journalNewArticles: 'New articles',
+  journalDuplicates: 'Duplicates',
+  journalTooOld: 'Too old',
+  journalIncomplete: 'Incomplete',
+  journalUnsupportedLanguage: 'Unsupported language',
+  journalDateAnomalies: 'Date anomalies',
+  runResult: 'Result',
+  runFailureReason: 'Failure reason',
+  runReadAttempts: 'Read attempts',
+  runUncollectedPeriod: 'Uncollected period (source deactivated)',
+  runNewFeedAddress: 'New feed address',
+  runInterruptionEnded: 'Interruption ended',
+  runArticles: 'Articles',
+  runArticleCollected: '{outlet}, first collected {date}',
+  runArticlesNoLongerKept: '{k} {k|article|articles} no longer kept, purged or erased',
+  runNoArticle: 'No article recorded',
+  runNoArticleReason:
+    'This run recorded no new article, so there is none to open. The next collection run records the new articles of its sources.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
