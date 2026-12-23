@@ -21,9 +21,12 @@ import {
   insertBoxScores,
   insertDetectedEvent,
   insertEventType,
+  insertHistoricalEvent,
+  insertImport,
   insertLeagueSeason,
   insertPlayer,
   insertRegroupingExit,
+  insertRequest,
   insertSheetEvent,
   insertSheetSection,
   insertSheetSnapshot,
@@ -385,6 +388,30 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           ...NOTHING_APART,
           exit: { count: 1, meanGapInForecastDirection: ONE_CONFIRMING },
         },
+      });
+    }
+  });
+
+  it('[CL-DET-09] [CL-DET-15] keeps counting a case whose detected event was dismissed before the game while it holds an imported event, which has no detected status', async () => {
+    const { caseId } = await measuredCase(db, {
+      game: games.fourth,
+      event: dismissedAt(FOURTH_TIP_OFF - HOUR),
+    });
+    const { id: originImportId } = await insertImport(db, {
+      request: await insertRequest(db, { playerId: P01 }),
+    });
+    await insertHistoricalEvent(db, {
+      playerId: P01,
+      originImportId,
+      overrides: { caseId, referenceDateOn: '2026-11-04' },
+    });
+
+    const table = await validationTable(db);
+
+    for (const place of [['overall'], ['player_type_pair', P01, MEDIA_STORM]]) {
+      expect(rowAt(table, ...place)).toMatchObject({
+        categoryCounts: ONE_CONFIRMED,
+        separateCounts: NOTHING_APART,
       });
     }
   });

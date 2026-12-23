@@ -463,7 +463,7 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[SUI-23] [CL-SUI-11] [CL-SUI-20] passes every player by display name then identifier, and the types that may have a row by creation then identifier, with their statuses', async () => {
     const [p02, p03, p04] = [leaguePlayerId('p02'), leaguePlayerId('p03'), leaguePlayerId('p04')];
-    await insertPlayer(db, { source: 'p03' });
+    await insertPlayer(db, { source: 'p03', overrides: { status: 'paused' } });
     await insertPlayer(db, { source: 'p02' });
     await insertPlayer(db, { source: 'p04', overrides: { status: 'withdrawn' } });
     const daysBefore = (days: number) => new Date(NOW - days * DAY);
@@ -505,7 +505,7 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
       { playerId: P01, status: 'active' },
       { playerId: p04, status: 'withdrawn' },
       { playerId: p02, status: 'active' },
-      { playerId: p03, status: 'active' },
+      { playerId: p03, status: 'paused' },
     ]);
     expect(input.eventTypes).toStrictEqual([
       { eventTypeId: 'd-type', status: 'proposed' },
@@ -558,6 +558,10 @@ describe('the cases spreadsheet of Lot 2', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
     expect(applied.ok).toBe(true);
     expect(cells).toStrictEqual(expected);
+    // The columns of a tracked case come last, after the core's (operations.md §5.3).
+    expect(Object.keys(required(rows[0])).slice(-TRACKED_COLUMNS.length)).toStrictEqual([
+      ...TRACKED_COLUMNS,
+    ]);
     expect(rows.map(({ origin }) => origin)).toContain('historical');
     expect(rows.map((row) => [row['recorded_in_time'], row['forecast_late']])).toStrictEqual(
       expect.arrayContaining([
