@@ -48,7 +48,7 @@ function sharedColumnsOf(values: CalculationValues) {
  * ALE-14, ALE-19), its values exactly as `profile` gives them, `isIncomplete` saying
  * whether his coverage leaves it incomplete.
  */
-export function profileSnapshotRow(
+function profileSnapshotRow(
   sectionId: number,
   profile: ProfileDetail,
   isIncomplete: boolean,
@@ -80,7 +80,7 @@ export function profileSnapshotRow(
  * ALE-12, ALE-19), its values exactly as `trend` gives them, with its distinct players;
  * the counts and marks that only a player's profile has stay empty.
  */
-export function trendSnapshotRow(sectionId: number, trend: TrendSummary): NewAlertSheetSnapshotRow {
+function trendSnapshotRow(sectionId: number, trend: TrendSummary): NewAlertSheetSnapshotRow {
   const { values } = trend;
   const detail: SnapshotDetail = {
     confidenceStepDownReasons: values.confidenceStepDownReasons,
