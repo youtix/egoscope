@@ -89,7 +89,7 @@ async function storedVersionsOf(
 }
 
 /** What the refresh reads of an unfrozen case to follow it: its pair, its creation and its status. */
-type FollowedSubject = Pick<
+export type FollowedSubject = Pick<
   UnfrozenCase,
   'playerId' | 'eventTypeId' | 'createdAt' | 'status' | 'statusReason'
 >;

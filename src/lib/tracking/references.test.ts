@@ -1,4 +1,4 @@
-import { asc, eq, ne } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -6,12 +6,9 @@ import {
   cases,
   createTestDatabase,
   events,
-  forecastVersions,
   games,
-  profileValueVersions,
   regroupingExits,
   trackedCaseDecisions,
-  trackedCases,
 } from '@/lib/db';
 import { ok } from '@/lib/result';
 import { processRecalculationJobs, requestRecalculation } from '@/lib/sensitivity';
@@ -28,23 +25,19 @@ import {
   insertImport,
   insertLeagueSeason,
   insertPlayer,
-  insertProfile,
   insertRequest,
   insertTrackedCase,
   insertTrackedDecision,
-  insertTrend,
   leaguePlayerId,
   MEDIA_STORM,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { refreshForecasts } from './forecasts';
-import { runReads } from './late-forecast';
 import { moveCaseReferences } from './references';
 import { required } from './stored-values';
 
-import type { Database } from '@/lib/db';
+import type { Database, trackedCases } from '@/lib/db';
 import type { Regrouping } from '@/lib/sensitivity';
 import type { StatsSourceAccess } from '@/lib/stats-source';
 import type { FixedClock } from '@/lib/time';
@@ -54,11 +47,6 @@ vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
   const original = await importOriginal();
   const access = (): StatsSourceAccess => ({ ok: true, source: original.fakeStatsSource() });
   return { ...original, statsSource: vi.fn(access) };
-});
-// The reads of the history, watched so that a test sees whether an exit reads it.
-vi.mock(import('./late-forecast'), async (importOriginal) => {
-  const original = await importOriginal();
-  return { ...original, runReads: vi.fn(original.runReads) };
 });
 
 const P01 = leaguePlayerId('p01');
@@ -72,23 +60,6 @@ const AFTER = toEpochMs(TIP_OFF + 2 * HOUR_MS);
 // The season of the run test, and 1 July 2025 at noon UTC, after it: the clock of that test.
 const PAST_SEASON = '2024-25';
 const SEASON_OVER = toEpochMs(Date.UTC(2025, 6, 1, 12));
-// The case threshold of the pair's calculations (SEN-31).
-const THRESHOLD = 6;
-// The values of his historical-only profile, as a recalculation writes them.
-const POSSIBLE = {
-  validCount: 6,
-  meanGap: 0.85,
-  verdictLevel: 'possible',
-  verdictDirection: 'increase',
-  profileConfidence: 'medium',
-} as const;
-const PROBABLE_DECREASE = {
-  validCount: 12,
-  meanGap: -0.4,
-  verdictLevel: 'probable',
-  verdictDirection: 'decrease',
-  profileConfidence: 'high',
-} as const;
 // What file 08 writes once his game is measured: a valid case, its gap 0.5 (SEN-07).
 const MEASURED = {
   status: 'measured',
@@ -112,9 +83,7 @@ const NO_GAME = {
   statusReason: 'game_not_played_yet',
   measuredGameId: null,
 } as const;
-// His case at a game whose line is unavailable: a measured game that the refresh does not follow.
-const UNAVAILABLE = { status: 'not_measurable', statusReason: 'box_score_unavailable' } as const;
-// The stored forecasts of a tracked case: frozen, late and none.
+// The forecast of decrease of a tracked case, frozen at the start.
 const FROZEN_DECREASE = {
   forecastState: 'frozen',
   forecastSource: 'player_profile',
@@ -125,21 +94,6 @@ const FROZEN_DECREASE = {
   forecastProfileConfidence: 'high',
   forecastFrozenAt: new Date(TIP_OFF),
 } as const;
-const LATE_TREND = {
-  forecastState: 'late',
-  forecastSource: 'general_trend',
-  forecastLevel: 'possible',
-  forecastDirection: 'increase',
-  announcedMeanGap: 0.85,
-  forecastCaseCount: 6,
-  forecastProfileConfidence: 'medium',
-  forecastFrozenAt: new Date(AFTER),
-} as const;
-const FROZEN_NONE = {
-  forecastState: 'none',
-  forecastSource: 'none',
-  forecastFrozenAt: new Date(TIP_OFF),
-} as const;
 // A decision that moved the measured game, recorded with the start of the game it replaced.
 const GAME_CHANGE = {
   kind: 'reference_date_corrected',
@@ -147,23 +101,24 @@ const GAME_CHANGE = {
   replacedGameStartAt: new Date(TIP_OFF),
 } as const;
 
-/** The exit expected of his media storm, tied to `playerEventId`. */
-const exitOf = (playerEventId: number, overallSubrow: string | null, gap: number | null) => ({
+/**
+ * The exit expected of his media storm, tied to `playerEventId`: his frozen forecast of
+ * decrease and the opposite of his gap of 0.5.
+ */
+const exitOf = (playerEventId: number) => ({
   playerEventId,
   playerId: P01,
   eventTypeId: MEDIA_STORM,
-  overallSubrow,
-  gapInForecastDirection: gap,
+  overallSubrow: 'probable_profile',
+  gapInForecastDirection: -0.5,
 });
 
 describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   type CaseColumns = Partial<typeof cases.$inferInsert>;
   type TrackedColumns = Partial<typeof trackedCases.$inferInsert>;
-  type ProfileValues = typeof POSSIBLE | typeof PROBABLE_DECREASE;
   let db: Database;
   let clock: FixedClock;
   let gameId: number;
-  let profileId: number;
 
   /**
    * His media storm case created two days before his game of 10 November, `MEASURED` there
@@ -203,18 +158,6 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     });
     return event.id;
   };
-  /**
-   * A version of his historical-only profile, effective at `at` and written by a job at
-   * `recordedAt`, then too unless a replacement dates it back (CL-SEN-18).
-   */
-  const addValues = async (values: ProfileValues, at: number, recordedAt = at) =>
-    db.insert(profileValueVersions).values({
-      sensitivityProfileId: profileId,
-      validCaseThreshold: THRESHOLD,
-      ...values,
-      effectiveAt: new Date(at),
-      recordedAt: new Date(recordedAt),
-    });
   /** The reaction run at `at`, in a transaction of its own. */
   const regroupAt = async (at: number, regrouping: Regrouping) => {
     clock.advance(at - clock.now());
@@ -258,12 +201,6 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
       .update(games)
       .set({ scheduledStartAt: new Date(TIP_OFF) })
       .where(eq(games.id, gameId));
-    ({ id: profileId } = await insertProfile(db, {
-      playerId: P01,
-      view: 'historical_only',
-      caseIds: [],
-    }));
-    await insertTrend(db, { view: 'historical_only', caseIds: [] });
   }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[SUI-17] [CL-SUI-16] [CL-SUI-19] records the exit of a tracked case emptied after its start and moves its decisions to the surviving case, each keeping its id and the start it recorded', async () => {
@@ -282,7 +219,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await expect(regroupAt(AFTER, regrouping)).resolves.toStrictEqual(ok(undefined));
 
-    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved)]);
     await expect(decisions()).resolves.toStrictEqual([
       own,
       { ...change, trackedCaseId: into },
@@ -304,7 +241,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
       survivingCaseId: surviving.caseId,
     });
 
-    await expect(exits()).resolves.toMatchObject([exitOf(earlier, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(earlier)]);
   });
 
   it('[SUI-17] [CL-SUI-16] records no exit for a case left with imported events only, the stated limit, and still moves its decisions', async () => {
@@ -340,7 +277,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
       exits: [],
       decisions: [{ ...exclusion, trackedCaseId: surviving.trackedCaseId }],
     });
-    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved)]);
   });
 
   it('[SUI-17] [CL-SUI-16] records no exit for a case without a measured game, even after its game’s start, and moves its decisions', async () => {
@@ -355,105 +292,6 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     await expect(decisions()).resolves.toStrictEqual([
       { ...exclusion, trackedCaseId: surviving.trackedCaseId },
     ]);
-  });
-
-  it.each([
-    {
-      name: 'a frozen forecast of decrease, the opposite gap',
-      stored: FROZEN_DECREASE,
-      overallSubrow: 'probable_profile',
-      gap: -0.5,
-    },
-    {
-      name: 'a late forecast from the trend',
-      stored: LATE_TREND,
-      overallSubrow: 'general_trend',
-      gap: 0.5,
-    },
-    {
-      name: 'a forecast settled as none, no sub-row and no gap',
-      stored: FROZEN_NONE,
-      overallSubrow: null,
-      gap: null,
-    },
-  ] as const)(
-    '[SUI-17] [CL-SUI-16] [CL-SUI-20] reads the stored forecast as it is, $name, and no history',
-    async ({ stored, overallSubrow, gap }) => {
-      await addValues(POSSIBLE, CREATED + HOUR_MS);
-      const emptied = await emptiedCase(MEASURED, stored);
-      const surviving = await survivingCase();
-      const moved = await detectedIn(surviving.caseId);
-      vi.mocked(runReads).mockClear();
-
-      await regroup(emptied.caseId, [moved], surviving.caseId);
-
-      await expect(exits()).resolves.toMatchObject([exitOf(moved, overallSubrow, gap)]);
-      expect(runReads).not.toHaveBeenCalled();
-    },
-  );
-
-  // His profile's histories that no refresh has followed: each version as its values, its
-  // effective instant and the instant of the job that wrote it.
-  it.each([
-    {
-      name: 'a version before the start, not one effective at the start itself',
-      history: [
-        [POSSIBLE, CREATED + HOUR_MS, CREATED + HOUR_MS],
-        [PROBABLE_DECREASE, TIP_OFF, TIP_OFF],
-      ],
-      exit: ['possible_profile', 0.5],
-      frozen: { forecastState: 'frozen', forecastLevel: 'possible', forecastDirection: 'increase' },
-    },
-    {
-      name: 'no forecast, not a replacement written after the start and dated back',
-      history: [[PROBABLE_DECREASE, CREATED - DAY_MS, TIP_OFF + HOUR_MS]],
-      exit: [null, null],
-      frozen: { forecastState: 'none', forecastLevel: null, forecastDirection: null },
-    },
-  ] as const)(
-    '[SUI-17] [CL-SUI-13] [CL-SUI-16] takes for a case whose game started before its freeze the forecast that the refresh freezes for a twin, $name, and writes no version',
-    async ({ history, exit, frozen: twinFrozen }) => {
-      const [overallSubrow, gap] = exit;
-      for (const [values, at, recordedAt] of history) {
-        await addValues(values, at, recordedAt);
-      }
-      const emptied = await emptiedCase();
-      const surviving = await survivingCase();
-      const moved = await detectedIn(surviving.caseId);
-      const [other] = await db.select().from(games).where(ne(games.id, gameId)).limit(1);
-      const twinGame = required(other).id;
-      await db
-        .update(games)
-        .set({ scheduledStartAt: new Date(TIP_OFF) })
-        .where(eq(games.id, twinGame));
-      const twin = await emptiedCase({ ...MEASURED, measuredGameId: twinGame });
-
-      await regroup(emptied.caseId, [moved], surviving.caseId);
-      const versions = await db
-        .select({ effectiveAt: forecastVersions.effectiveAt })
-        .from(forecastVersions)
-        .where(eq(forecastVersions.trackedCaseId, emptied.trackedCaseId));
-      await db.transaction(async (tx) => refreshForecasts(tx));
-      const [frozen] = await db
-        .select()
-        .from(trackedCases)
-        .where(eq(trackedCases.id, twin.trackedCaseId));
-
-      await expect(exits()).resolves.toMatchObject([exitOf(moved, overallSubrow, gap)]);
-      expect(versions).toStrictEqual([{ effectiveAt: new Date(CREATED) }]);
-      expect(frozen).toMatchObject(twinFrozen);
-    },
-  );
-
-  it('[SUI-17] [CL-SUI-16] reads the stored versions alone of a case that the refresh does not follow, which had no forecast at the start', async () => {
-    await addValues(POSSIBLE, CREATED + HOUR_MS);
-    const emptied = await emptiedCase(UNAVAILABLE);
-    const surviving = await survivingCase();
-    const moved = await detectedIn(surviving.caseId);
-
-    await regroup(emptied.caseId, [moved], surviving.caseId);
-
-    await expect(exits()).resolves.toMatchObject([exitOf(moved, null, null)]);
   });
 
   it('[SUI-17] [CL-SUI-16] records nothing for an emptied case that is not tracked', async () => {
@@ -478,7 +316,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     await db.delete(cases).where(eq(cases.id, emptied.caseId));
 
     expect(kept).toStrictEqual([exclusion]);
-    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved)]);
     await expect(decisions()).resolves.toStrictEqual([]);
   });
 
@@ -493,7 +331,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await regroup(emptied.caseId, [imported, detected], surviving.caseId);
 
-    await expect(exits()).resolves.toMatchObject([exitOf(detected, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(detected)]);
     await expect(decisions()).resolves.toStrictEqual([
       others,
       { ...exclusion, trackedCaseId: surviving.trackedCaseId },

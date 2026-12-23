@@ -4,12 +4,11 @@
 // decisions to the case that takes them. The regrouping reaction calls it here; the merge in
 // `merge-references.ts`. Each runs in its caller's transaction and calls no port.
 
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import {
   cases,
   events,
-  forecastVersions,
   games,
   regroupingExits,
   trackedCaseDecisions,
@@ -19,16 +18,13 @@ import { ok } from '@/lib/result';
 import { gapInForecastDirection, isPostTipOff, overallSubrowOf } from '@/lib/stats-engine';
 import { now } from '@/lib/time';
 
-import { followVersions, forecastAtStart, isFollowed } from './forecasts';
-import { runReads } from './late-forecast';
-import { versionOf } from './stored-forecast';
+import { forecastAtExit } from './exit-forecast';
 import { instantOf } from './stored-values';
 
 import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { Regrouping } from '@/lib/sensitivity';
-import type { CaseId, Forecast, PlayerEventId } from '@/lib/stats-engine';
-import type { EpochMs } from '@/lib/time';
+import type { CaseId, PlayerEventId } from '@/lib/stats-engine';
 
 /**
  * A case that goes: its identifier, the events an exit may be tied to, in their order of
@@ -76,35 +72,6 @@ async function tieOf(
     .where(and(inArray(events.id, [...candidates]), inArray(events.origin, [...TIE_ORIGINS])));
   const ids = new Set(tieable.map(({ id }) => id));
   return candidates.find((id) => ids.has(id)) ?? null;
-}
-
-/**
- * The forecast that the case had at its measured game's start by the freeze rule (SUI-09,
- * CL-SUI-16): its stored frozen or late forecast, which reads no history; otherwise that of its
- * stored versions, brought up to the history in force at `at` in memory as the refresh would,
- * when the refresh follows it.
- */
-async function forecastAtExit(
-  tx: Transaction,
-  leaving: LeavingTracked,
-  { startAt, at }: Readonly<{ startAt: EpochMs; at: EpochMs }>,
-): Promise<Forecast | null> {
-  const { tracked } = leaving;
-  if (tracked.forecastState !== null) {
-    return forecastAtStart(tracked, [], startAt);
-  }
-  const rows = await tx
-    .select()
-    .from(forecastVersions)
-    .where(eq(forecastVersions.trackedCaseId, tracked.id))
-    .orderBy(asc(forecastVersions.effectiveAt));
-  const stored = rows.map((row) => versionOf(row));
-  if (!isFollowed(leaving)) {
-    return forecastAtStart(tracked, stored, startAt);
-  }
-  const run = { reads: runReads(tx, at), at };
-  const { versions } = await followVersions(leaving, { stored, startAt }, run);
-  return forecastAtStart(tracked, versions, startAt);
 }
 
 /**
