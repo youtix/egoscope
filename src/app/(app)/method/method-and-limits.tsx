@@ -1,5 +1,6 @@
-import { DefinitionList, PageHeader } from '@/lib/ui';
-import { formatCount, formatExpectedCount, sentence } from '@/lib/wording';
+import { ChanceVerdicts } from '@/lib/screen-parts';
+import { PageHeader } from '@/lib/ui';
+import { formatCount, sentence } from '@/lib/wording';
 
 import { Pitfalls } from './pitfalls';
 
@@ -64,20 +65,7 @@ function CautionNotes({
     <Section id="method-caution" title={sentence('taxonomy.fieldCautionNotes')}>
       <p>{sentence('overview.cautionChosenPopulation')}</p>
       <p>{sentence('overview.cautionManyProfiles')}</p>
-      <DefinitionList
-        items={[
-          {
-            term: sentence('overview.evaluatedPairs'),
-            details: formatCount(chance.evaluatedPairCount),
-          },
-        ]}
-      />
-      <p>
-        {sentence('overview.chanceVerdicts', {
-          n: formatExpectedCount(chance.atLeastPossibleCount),
-          m: formatExpectedCount(chance.probableCount),
-        })}
-      </p>
+      <ChanceVerdicts chance={chance} />
     </Section>
   );
 }

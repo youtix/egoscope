@@ -1,0 +1,265 @@
+import { and, asc, eq } from 'drizzle-orm';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import { boxScores, createTestDatabase, games } from '@/lib/db';
+import { listRegistry, setParam } from '@/lib/params';
+import { processRecalculationJobs, requestRecalculation, verdictHistory } from '@/lib/sensitivity';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
+  insertEventSource,
+  insertEventType,
+  insertHistoricalEvent,
+  insertImport,
+  insertPlayer,
+  insertProfile,
+  insertRequest,
+  leaguePlayerId,
+  MEDIA_STORM,
+  profiledPlayer,
+} from '@/lib/testing';
+import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
+
+import { readProfilesScreen } from './queries';
+
+import type { ProfilesQuery } from './schema';
+import type { Database } from '@/lib/db';
+import type { RecalculationCause } from '@/lib/sensitivity';
+import type { StatsSourceAccess } from '@/lib/stats-source';
+
+// Every call to the statistics source goes to the shared fake: a recalculation checks that the
+// source is configured, and reads nothing from it.
+vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
+  const original = await importOriginal();
+  const access = (): StatsSourceAccess => ({ ok: true, source: original.fakeStatsSource() });
+  return { ...original, statsSource: vi.fn(access) };
+});
+
+const NO_FILTER: ProfilesQuery = { verdict: null, playerId: null, eventTypeId: null };
+const ROOKIE_TYPE = { id: 'rookie-wall', name: 'A rookie wall' };
+// 1 July 2025 at noon UTC, after the season of the cases: the clock of the recalculations.
+const T = toEpochMs(Date.UTC(2025, 6, 1, 12));
+// A budget an hour past the clock, which lets each call run its whole job.
+const BUDGET_END = toEpochMs(T + 3_600_000);
+const DAY_MS = 86_400_000;
+const SEASON = '2024-25';
+const PERIOD = [{ eventTypeId: MEDIA_STORM, startOn: '2023-10-24', endOn: '2025-06-02' }];
+// The lot of the parameters listed, and the version of a parameter never set.
+const LOT = 1;
+const NO_VERSION = 0;
+const POSSIBLE_KEY = 'sensitivity.possibleSignalToNoise';
+// The "possible" threshold that the change sets, under the profiled player's signal-to-noise.
+const LOWERED_POSSIBLE = 0.5;
+// The most calls that a recalculation of two players may take before it is done.
+const MOST_CALLS = 20;
+
+/** A database of the test's own, closed when the test ends. */
+async function openDatabase(): Promise<Database> {
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  return database.db;
+}
+
+/** Two players, each with a profile of the media storm and one of the rookie wall, inconclusive below the case threshold. */
+async function twoPlayersTwoTypes(db: Database): Promise<void> {
+  await insertEventType(db);
+  await insertEventType(db, ROOKIE_TYPE);
+  for (const source of ['p04', 'p01'] as const) {
+    await insertPlayer(db, { source });
+    for (const eventTypeId of [ROOKIE_TYPE.id, MEDIA_STORM]) {
+      await insertProfile(db, { playerId: leaguePlayerId(source), eventTypeId });
+    }
+  }
+}
+
+/** The players, the types and the lines of a screen, by name. */
+const shown = (list: Awaited<ReturnType<typeof readProfilesScreen>>) => ({
+  players: list.players.map(({ name }) => name),
+  types: list.types.map(({ name }) => name),
+  lines: list.listing.profiles.map(({ playerName, typeName }) => `${playerName}, ${typeName}`),
+  total: list.listing.total,
+});
+
+/**
+ * Follows the invented player p02, named Brennan Oakes, with his lines of the season, and
+ * records two media storms of an import, one the day before each of his first two games,
+ * each public that day: too few cases for a verdict at any threshold.
+ */
+async function followWithTwoStorms(db: Database): Promise<void> {
+  const player = await insertPlayer(db, {
+    source: 'p02',
+    overrides: { displayName: 'Brennan Oakes' },
+  });
+  await insertBoxScores(db, { playerId: player.id, source: 'p02', season: SEASON });
+  const request = await insertRequest(db, { playerId: player.id, types: PERIOD });
+  const imported = await insertImport(db, { request, covered: PERIOD });
+  const played = await db
+    .select({ tipOff: games.scheduledStartAt })
+    .from(boxScores)
+    .innerJoin(games, eq(games.id, boxScores.gameId))
+    .where(and(eq(boxScores.playerId, player.id), eq(games.season, SEASON)))
+    .orderBy(asc(games.scheduledStartAt))
+    .limit(2);
+  for (const game of played) {
+    const referenceDateOn = gameDay(toEpochMs(game.tipOff.getTime() - DAY_MS));
+    const event = await insertHistoricalEvent(db, {
+      playerId: player.id,
+      originImportId: imported.id,
+      overrides: { referenceDateOn, createdAt: new Date(T) },
+    });
+    await insertEventSource(db, {
+      playerEventId: event.id,
+      overrides: { publicationDateOn: referenceDateOn },
+    });
+  }
+}
+
+/** Runs the recalculation jobs until none is left, as the scheduled task does, and fails past `MOST_CALLS`. */
+async function drainJobs(db: Database): Promise<void> {
+  for (let call = 0; call < MOST_CALLS; call += 1) {
+    const progress = await processRecalculationJobs({ db, budget: { endsAt: BUDGET_END } }, []);
+    expect(progress.ok).toBe(true);
+    if (progress.ok && progress.value.kind === 'done') {
+      return;
+    }
+  }
+  throw new Error(`The recalculation was not done after ${String(MOST_CALLS)} calls.`);
+}
+
+/** Records a full recalculation of `cause`, then runs it to its end. */
+async function recalculateAll(db: Database, cause: RecalculationCause): Promise<void> {
+  await db.transaction(async (tx) => requestRecalculation(tx, { kind: 'full' }, cause));
+  await drainJobs(db);
+}
+
+/**
+ * Saves the lowered "possible" threshold from the version in force and records the full
+ * recalculation in the same transaction, as the parameters screen composes them (module
+ * map section 1.7, TRV-35).
+ */
+async function lowerPossibleThreshold(db: Database): Promise<void> {
+  await db.transaction(async (tx) => {
+    const rows = await listRegistry(tx, LOT);
+    const row = rows.find(({ key }) => key === POSSIBLE_KEY);
+    const saved = await setParam(tx, {
+      key: POSSIBLE_KEY,
+      value: LOWERED_POSSIBLE,
+      expectedVersion: row?.setting?.version ?? NO_VERSION,
+    });
+    expect(saved.ok).toBe(true);
+    await requestRecalculation(tx, { kind: 'full' }, 'parameter_change');
+  });
+}
+
+describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[IHM-49] lists every profile without a filter, and offers every player in the order of the list and every type by name', async () => {
+    const db = await openDatabase();
+    await twoPlayersTwoTypes(db);
+
+    const list = await readProfilesScreen(db, NO_FILTER);
+
+    expect(shown(list)).toStrictEqual({
+      players: ['Ansel Varga', 'Corwin Ashgrove'],
+      types: ['A rookie wall', 'Media storm'],
+      lines: [
+        'Ansel Varga, A rookie wall',
+        'Ansel Varga, Media storm',
+        'Corwin Ashgrove, A rookie wall',
+        'Corwin Ashgrove, Media storm',
+      ],
+      total: 4,
+    });
+    expect([list.query, list.zone]).toStrictEqual([NO_FILTER, 'Europe/Paris']);
+  });
+
+  it('[IHM-49] [CA-IHM-12] keeps the profiles of the filter with the total of every profile, and still offers every player and type', async () => {
+    const db = await openDatabase();
+    await twoPlayersTwoTypes(db);
+    const query: ProfilesQuery = {
+      verdict: 'inconclusive',
+      playerId: leaguePlayerId('p04'),
+      eventTypeId: MEDIA_STORM,
+    };
+
+    const list = await readProfilesScreen(db, query);
+    const byPlayer = await readProfilesScreen(db, {
+      ...NO_FILTER,
+      playerId: leaguePlayerId('p01'),
+    });
+    const byType = await readProfilesScreen(db, { ...NO_FILTER, eventTypeId: ROOKIE_TYPE.id });
+    const byVerdict = await readProfilesScreen(db, { ...NO_FILTER, verdict: 'possible' });
+
+    expect(shown(list)).toStrictEqual({
+      players: ['Ansel Varga', 'Corwin Ashgrove'],
+      types: ['A rookie wall', 'Media storm'],
+      lines: ['Corwin Ashgrove, Media storm'],
+      total: 4,
+    });
+    expect([list.query, list.listing.filter]).toStrictEqual([
+      query,
+      { verdict: 'inconclusive', playerId: leaguePlayerId('p04'), eventTypeId: MEDIA_STORM },
+    ]);
+    expect(shown(byPlayer).lines).toStrictEqual([
+      'Ansel Varga, A rookie wall',
+      'Ansel Varga, Media storm',
+    ]);
+    expect(shown(byType).lines).toStrictEqual([
+      'Ansel Varga, A rookie wall',
+      'Corwin Ashgrove, A rookie wall',
+    ]);
+    expect([shown(byVerdict).lines, byVerdict.listing.total]).toStrictEqual([[], 4]);
+  });
+
+  it('[IHM-49] applies no filter for a player or a type that no profile names', async () => {
+    const db = await openDatabase();
+    await twoPlayersTwoTypes(db);
+
+    const list = await readProfilesScreen(db, {
+      verdict: null,
+      playerId: leaguePlayerId('p09'),
+      eventTypeId: 'not-a-type',
+    });
+
+    expect(list.query).toStrictEqual(NO_FILTER);
+    expect([list.listing.filter, shown(list).lines.length]).toStrictEqual([{}, 4]);
+  });
+
+  it('[CA-SEN-18] [SEN-34] [SEN-37] [TRV-35] recalculates every profile after a change of the "possible" threshold, writes each changed verdict with the cause parameter_change, and gives the date of that change', async () => {
+    onTestFinished(installFakeClock(fixedClock(T)));
+    const db = await openDatabase();
+    const profiled = await profiledPlayer(db);
+    await followWithTwoStorms(db);
+    await recalculateAll(db, 'recalculation');
+    const before = await readProfilesScreen(db, NO_FILTER);
+
+    await lowerPossibleThreshold(db);
+    await drainJobs(db);
+
+    const after = await readProfilesScreen(db, NO_FILTER);
+    const verdicts = (list: typeof before) =>
+      list.listing.profiles.map(({ playerName, values }) => [playerName, values.verdict]);
+    expect(verdicts(before)).toStrictEqual([
+      ['Ansel Varga', { level: 'inconclusive', direction: null }],
+      ['Brennan Oakes', { level: 'inconclusive', direction: null }],
+    ]);
+    expect(verdicts(after)).toStrictEqual([
+      ['Ansel Varga', { level: 'possible', direction: 'increase' }],
+      ['Brennan Oakes', { level: 'inconclusive', direction: null }],
+    ]);
+    const histories = await Promise.all(
+      after.listing.profiles.map(async ({ id }) => verdictHistory(db, { profileId: id })),
+    );
+    expect(
+      histories.map((history) =>
+        history
+          .filter(({ cause }) => cause === 'parameter_change')
+          .map(({ changedAt, to }) => [changedAt, to.verdict.level]),
+      ),
+    ).toStrictEqual([[[T, 'possible']], []]);
+    expect([
+      after.listing.profiles[0]?.playerId,
+      before.listing.lastCalculationChange,
+      after.listing.lastCalculationChange?.changedAt,
+    ]).toStrictEqual([profiled.player.id, null, T]);
+  });
+});

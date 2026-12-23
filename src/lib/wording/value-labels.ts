@@ -16,6 +16,7 @@ import { IMPORT_VALUE_LABELS } from './import-value-labels';
 import { JOURNAL_VALUE_LABELS } from './journal-value-labels';
 import { NOTIFICATION_VALUE_LABELS } from './notification-value-labels';
 import { PLAYER_VALUE_LABELS } from './player-value-labels';
+import { SENSITIVITY_VALUE_LABELS } from './sensitivity-value-labels';
 import { labelReader } from './states';
 import { TAXONOMY_VALUE_LABELS } from './taxonomy-value-labels';
 import { TRACKING_VALUE_LABELS } from './tracking-value-labels';
@@ -134,14 +135,6 @@ export const VALUE_LABELS = {
     ['incorrect_context_indication', 'Incorrect context indication'],
     ['criterion_unsuited_to_case', 'Criterion unsuited to this case'],
   ],
-  TallyExitReason: [
-    ['dismissed', 'Dismissed'],
-    ['merged', 'Merged with another event'],
-    ['deleted', 'Deleted'],
-    ['replaced_at_import', 'Replaced at import'],
-    ['erased', 'Erased by requalification'],
-    ['no_longer_derived', 'No longer derived from the calendar'],
-  ],
 
   // --- Games and statistics ----------------------------------------------------------
   NoNextGameReason: [
@@ -176,16 +169,6 @@ export const VALUE_LABELS = {
     ['event_corrected_or_removed', 'Event corrected or removed'],
     ['event_reinstated', 'Event reinstated'],
     ['taxonomy_changed', 'Taxonomy changed'],
-  ],
-  ConfidenceStepDownReason: [
-    ['high_dispersion', 'Cases disagree'],
-    ['high_doubtful_share', 'Many doubtful cases'],
-    ['fragile_verdict', 'Fragile verdict'],
-    ['dominant_player', 'One player brings most cases'],
-  ],
-  CoverageWarningKind: [
-    ['type_not_covered', 'Type not covered by the backtest'],
-    ['incomplete_profile', 'Incomplete profile'],
   ],
 
   // --- Automatic tracking and validation ------------------------------------------
@@ -238,6 +221,7 @@ export const VALUE_LABELS = {
   ...JOURNAL_VALUE_LABELS,
   ...NOTIFICATION_VALUE_LABELS,
   ...PLAYER_VALUE_LABELS,
+  ...SENSITIVITY_VALUE_LABELS,
   ...TAXONOMY_VALUE_LABELS,
   ...TRACKING_VALUE_LABELS,
 } as const;

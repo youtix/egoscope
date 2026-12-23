@@ -4,6 +4,10 @@
 // values the parts read, which they import as types only, since client components import
 // this barrel. Each task adds its group of exports here, one commented group per part.
 
+// --- sensitivity: the verdicts chance alone would produce and the last parameter change ---
+export { ChanceVerdicts } from './sensitivity/chance-verdicts';
+export { ParameterChange } from './sensitivity/parameter-change';
+
 // --- taxonomy: the fields of a type sheet and the clean-and-datable checklist ---
 export { ChecklistFields } from './taxonomy/checklist-fields';
 export type { ChecklistFieldsProps } from './taxonomy/checklist-fields';

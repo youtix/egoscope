@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 
 import { paths } from '@/lib/navigation';
+import { ParameterChange } from '@/lib/screen-parts';
 import { formatInstant } from '@/lib/time';
 import {
   Card,
@@ -22,7 +23,6 @@ import { ProfileWarnings } from './profile-warnings';
 import { profileScreen, screenContext } from './queries';
 
 import type { ProfileScreen } from './queries';
-import type { CalculationChange } from '@/lib/params';
 import type { CalculationValues, ProfileDetail } from '@/lib/sensitivity';
 import type { DefinitionItem } from '@/lib/ui';
 import type { GapStatistic } from '@/lib/wording';
@@ -220,16 +220,6 @@ function trendPart({ trend }: ProfileDetail, isShownBefore: IsShownBefore): Reac
   );
 }
 
-/** The date of the last change of a calculation parameter, linked to its journal entry when it has one (IHM-51, CL-IHM-12). */
-function parameterChangeOf(change: CalculationChange, zone: string): ReactNode {
-  const date = formatInstant(change.changedAt, zone, 'full');
-  return change.journalEntryId === null ? (
-    date
-  ) : (
-    <TextLink href={paths.journal(change.journalEntryId)} label={date} />
-  );
-}
-
 /** The case threshold that the calculation applied, the date of the calculation and that of the last parameter change (SEN-20, IHM-24, IHM-51). */
 function calculationFacts(profile: ProfileDetail, zone: string): readonly DefinitionItem[] {
   const { values, lastCalculationChange: change } = profile;
@@ -250,7 +240,7 @@ function calculationFacts(profile: ProfileDetail, zone: string): readonly Defini
           {
             key: 'parameter',
             term: sentence('sensitivity.lastParameterChange'),
-            details: parameterChangeOf(change, zone),
+            details: <ParameterChange change={change} zone={zone} />,
           },
         ]),
   ];

@@ -138,6 +138,23 @@ describe('ProfileTally', () => {
     await expectSoundTally();
   });
 
+  it('[SEN-20] [IHM-48] lists the reasons of a state in the order of their glossary table, whatever the order of their counts', () => {
+    const reasons: CalculationValues['reasons'] = {
+      awaitingGame: Object.fromEntries([
+        ['statistics_pending', 1],
+        ['game_not_played_yet', 2],
+      ]),
+      notMeasurable: {},
+      excluded: {},
+    };
+    render(<ProfileTally values={{ tally: { ...TALLY, awaitingCount: 3 }, reasons, exits: {} }} />);
+
+    expect(reasonsOf('Awaiting game')).toStrictEqual([
+      'Game not played yet 2',
+      'Statistics pending 1',
+    ]);
+  });
+
   it('[SEN-33] shows no exit while no event left the tally, and no reason for a state without cases', async () => {
     const none = { awaitingGame: {}, notMeasurable: {}, excluded: {} };
     render(<ProfileTally values={{ tally: TALLY, reasons: none, exits: {} }} />);
