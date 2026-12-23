@@ -19,6 +19,7 @@ import { sensitiveDataSentences } from './sentences/sensitive-data';
 import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
+import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
 import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
@@ -40,6 +41,7 @@ const SPEC_FILES = [
   'sensitive-data.ts',
   'sensitivity.ts',
   'statistics.ts',
+  'taxonomy-types-merge.ts',
   'taxonomy.ts',
   'tracking.ts',
 ];
@@ -51,7 +53,7 @@ const AREA_SLOT =
 const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   overview: overviewSentences,
   players: playersSentences,
-  taxonomy: taxonomySentences,
+  taxonomy: { ...taxonomySentences, ...taxonomyTypesMergeSentences },
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
@@ -64,6 +66,12 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
   interface: { ...interfaceSentences, ...interfaceSettingsSentences },
   sensitiveData: sensitiveDataSentences,
   crossCutting: crossCuttingSentences,
+};
+// The files of each area that more than one file holds, spread into one table of names by
+// `sentence`, so that a name in two of them would replace one sentence with another.
+const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, string>>[]>> = {
+  taxonomy: [taxonomySentences, taxonomyTypesMergeSentences],
+  interface: [interfaceSentences, interfaceSettingsSentences],
 };
 // Every fixed sentence, by its key: `sensitivity.possible`.
 const TEMPLATES: readonly (readonly [string, string])[] = Object.entries(SENTENCE_FILES).flatMap(
@@ -253,12 +261,15 @@ describe('fixed sentences', () => {
     expect(withoutSlot).toStrictEqual([]);
   });
 
-  it('keeps each name of 12 Interface and access in one of its two files, so that neither replaces the other', () => {
-    const settingsNames = new Set(Object.keys(interfaceSettingsSentences));
+  it('keeps each name of an area in one of its files, so that none replaces another', () => {
+    const shared = Object.entries(AREA_FILES).flatMap(([area, files]) => {
+      const names = files.flatMap((file) => Object.keys(file));
+      return names
+        .filter((name, index) => names.indexOf(name) !== index)
+        .map((name) => `${area}.${name}`);
+    });
 
-    expect(Object.keys(interfaceSentences).filter((name) => settingsNames.has(name))).toStrictEqual(
-      [],
-    );
+    expect(shared).toStrictEqual([]);
   });
 
   it('[VUE-08] fills every placeholder of every fixed sentence, and leaves no brace to reach a screen', () => {

@@ -37,6 +37,14 @@ export function instanceKey({
 
 // A player that a scenario answers: his identifier and his invented name.
 const NAMED_PLAYER = z.strictObject({ id: z.uuid(), name: z.string() });
+// A type and a historical event of own-types-to-merge, which it answers in lists.
+const OWN_TYPE_TO_MERGE = z.strictObject({ id: z.string(), name: z.string() });
+const OWN_EVENT_TO_MERGE = z.strictObject({
+  id: z.int(),
+  typeId: z.string(),
+  description: z.string(),
+});
+
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
@@ -139,6 +147,11 @@ const INSTANCE_SCHEMAS = {
   'own-request-to-edit': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
+  }),
+  'own-types-to-merge': z.strictObject({
+    types: z.array(OWN_TYPE_TO_MERGE),
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    events: z.array(OWN_EVENT_TO_MERGE),
   }),
 };
 

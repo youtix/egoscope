@@ -106,7 +106,8 @@ export type ImportFactoryOptions = Readonly<
  * import under the next sequence number, a first import that recovered no truncation,
  * made now, unless `mode`, `truncationRecovered` or `importedAt` say otherwise, and the
  * coverage of each type that the result covers, the media storm by default, so that its
- * player is profiled. The request and the coverage take the instant of the import.
+ * player is profiled; with `covered` empty, it writes no coverage. The request and the
+ * coverage take the instant of the import.
  */
 export async function insertImport(
   db: Database,
@@ -137,18 +138,20 @@ export async function insertImport(
       .returning(),
     'the import written',
   );
-  await db.insert(backtestCoveragePeriods).values(
-    covered.map(
-      (period) =>
-        ({
-          playerId: request.playerId,
-          ...period,
-          sheetVersionNumber: SHEET_VERSION,
-          origin: 'import',
-          importId: written.id,
-          recordedAt: importedAt,
-        }) as const,
-    ),
-  );
+  if (covered.length > 0) {
+    await db.insert(backtestCoveragePeriods).values(
+      covered.map(
+        (period) =>
+          ({
+            playerId: request.playerId,
+            ...period,
+            sheetVersionNumber: SHEET_VERSION,
+            origin: 'import',
+            importId: written.id,
+            recordedAt: importedAt,
+          }) as const,
+      ),
+    );
+  }
   return written;
 }
