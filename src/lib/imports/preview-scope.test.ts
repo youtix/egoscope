@@ -30,6 +30,7 @@ import { scopedChecks } from './preview-scope';
 import { readAndTie } from './preview-tie';
 
 import type { Scoped } from './preview-scope';
+import type { SplitChoice } from '@/lib/ai-exchange';
 import type { Database } from '@/lib/db';
 
 const START = toEpochMs(Date.UTC(2026, 11, 1, 9));
@@ -37,6 +38,9 @@ const MERGED_AT = Date.UTC(2026, 10, 10, 9);
 const B = leaguePlayerId('p04');
 const DISPUTE = 'public-dispute';
 const RUMOR = 'trade-rumor';
+// The two types that the dispute type is split into, in the order of the taxonomy.
+const AT_PRACTICE = 'dispute-at-practice';
+const ON_COURT = 'dispute-on-court';
 // The period that the request asks and the results declare covered.
 const PERIOD_START = '2020-10-01';
 const PERIOD_END = '2021-06-30';
@@ -44,6 +48,9 @@ const SAVED_DAY = '2020-12-01';
 // His first NBA game, after the days of the result's events, and a day after it.
 const FIRST_NBA_GAME_ON = '2020-12-15';
 const AFTER_FIRST_GAME = '2021-01-05';
+// A declared period inside the requested one, after that day, and a day after its end.
+const NARROW_DECLARED = { start: '2021-02-01', end: '2021-03-31' };
+const AFTER_DECLARED_END = '2021-05-03';
 // The days of the result's events, a week apart.
 const DAYS = ['2020-11-02', '2020-11-09', '2020-11-16', '2020-11-23', '2020-11-30', '2020-12-07'];
 // The default of `imports.maxPastedTextMegabytes`.
@@ -76,19 +83,23 @@ type Fact = Readonly<{
 // The description of an event that the test does not set.
 const STORY = 'The press covers the player for two days.';
 
+/** What a result declares covered: both requested types over the requested period by default. */
+type Covered = Readonly<{
+  types?: readonly string[];
+  period?: Readonly<{ start: string; end: string }>;
+}>;
+
 /** A research result of format 1.0 for the request `reference` of B, a source published on each fact's day by default. */
-function resultText(
-  reference: string,
-  facts: readonly Fact[],
-  coveredTypes: readonly string[] = [MEDIA_STORM, DISPUTE],
-): string {
+function resultText(reference: string, facts: readonly Fact[], covered: Covered = {}): string {
+  const { types = [MEDIA_STORM, DISPUTE], period = { start: PERIOD_START, end: PERIOD_END } } =
+    covered;
   return JSON.stringify({
     format: 'egoscope-backtest',
     [FORMAT_VERSION]: '1.0',
     [REQUEST_REFERENCE]: reference,
     player: { id: B, name: undefined },
-    [COVERED_TYPES]: coveredTypes,
-    [COVERED_PERIOD]: { start: PERIOD_START, end: PERIOD_END },
+    [COVERED_TYPES]: types,
+    [COVERED_PERIOD]: period,
     events: facts.map(({ on, typeId = MEDIA_STORM, description = STORY, sources }, at) => ({
       [EVENT_TYPE]: typeId,
       [PUBLIC_DATE]: on,
@@ -140,7 +151,7 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
   }, DATABASE_TEST_TIMEOUT_MS);
 
   /** The checks and the coverage of a text pasted from the request, read and tied first. */
-  async function scoped(text: string): Promise<Scoped> {
+  async function scoped(text: string, splitChoices: readonly SplitChoice[] = []): Promise<Scoped> {
     const request = await get(db, requestId, START);
     if (request === null) {
       throw new Error('The request is stored.');
@@ -150,7 +161,21 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       throw new Error(`The result is refused: ${JSON.stringify(tied.error)}`);
     }
     const params = await getParams(db);
-    return scopedChecks({ db, request, at: START, params }, tied.value.result, []);
+    return scopedChecks({ db, request, at: START, params }, tied.value.result, splitChoices);
+  }
+
+  /** Stores his first NBA game, on FIRST_NBA_GAME_ON. */
+  async function storeFirstNbaGame(): Promise<void> {
+    const leagueGames = await insertLeagueSeason(db, '2024-25');
+    const [gameId] = leagueGames.values();
+    await db.insert(playerIndicators).values({
+      playerId: B,
+      indicatorSeason: '2024-25',
+      gamesPlayedThisSeason: 0,
+      firstNbaGameId: gameId,
+      firstNbaGameOn: FIRST_NBA_GAME_ON,
+      computedAt: new Date(START),
+    });
   }
 
   /** Withdraws the dispute type at MERGED_AT with its dated status change, merged into `survivor` when given. */
@@ -229,6 +254,7 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       MEDIA_STORM,
     ]);
     expect(coverage.resultWarnings).toStrictEqual([]);
+    expect(coverage.coverageGaps).toStrictEqual([]);
     expect(await replacementScope(db, B, coverage.retainedPeriods)).toMatchObject({
       deletedCount: 1,
       correctedCount: 0,
@@ -265,27 +291,16 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
   });
 
   it("[CL-IMP-09] [IMP-12] [IMP-10] starts a period asked from his first NBA game on that game's date", async () => {
-    const leagueGames = await insertLeagueSeason(db, '2024-25');
-    const [gameId] = leagueGames.values();
-    await db.insert(playerIndicators).values({
-      playerId: B,
-      indicatorSeason: '2024-25',
-      gamesPlayedThisSeason: 0,
-      firstNbaGameId: gameId,
-      firstNbaGameOn: FIRST_NBA_GAME_ON,
-      computedAt: new Date(START),
-    });
+    await storeFirstNbaGame();
     await db
       .update(backtestRequestTypes)
       .set({ periodStartOn: null })
       .where(eq(backtestRequestTypes.backtestRequestId, requestId));
 
     const { checks, coverage } = await scoped(
-      resultText(
-        reference,
-        [...DAYS.slice(0, 5).map((on) => ({ on })), { on: AFTER_FIRST_GAME }],
-        [MEDIA_STORM],
-      ),
+      resultText(reference, [...DAYS.slice(0, 5).map((on) => ({ on })), { on: AFTER_FIRST_GAME }], {
+        types: [MEDIA_STORM],
+      }),
     );
 
     expect(checks.map((check) => ('reason' in check ? check.reason : check.outcome))).toStrictEqual(
@@ -306,7 +321,7 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       resultText(
         reference,
         DAYS.map((on) => ({ on })),
-        [MEDIA_STORM],
+        { types: [MEDIA_STORM] },
       ),
     );
 
@@ -315,6 +330,98 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       retainedPeriods: [{ eventTypeId: MEDIA_STORM, startOn: PERIOD_START, endOn: PERIOD_END }],
       coverageGaps: [{ eventTypeId: DISPUTE, startOn: undefined, endOn: PERIOD_END }],
     });
+  });
+
+  it('[IMP-12] [CL-IMP-09] keeps an event of the requested period after his first NBA game and outside a narrower declared period, with its warning, and refuses one of an unknown type there', async () => {
+    await storeFirstNbaGame();
+    const facts = [
+      { on: AFTER_FIRST_GAME },
+      { on: AFTER_FIRST_GAME, typeId: 'unknown-type' },
+      { on: AFTER_DECLARED_END },
+    ];
+
+    const { checks } = await scoped(resultText(reference, facts, { period: NARROW_DECLARED }));
+
+    expect(checks).toMatchObject([
+      {
+        position: 1,
+        outcome: 'added_with_warning',
+        warnings: [{ kind: 'outside_declared_period' }],
+      },
+      { position: 2, outcome: 'refused', refusals: [{ reason: 'type_unknown' }] },
+      {
+        position: 3,
+        outcome: 'added_with_warning',
+        warnings: [{ kind: 'outside_declared_period' }],
+      },
+    ]);
+  });
+
+  it('[IMP-30] [CL-IMP-21] records an event under the sheet version of the request, a later version of its type being in force', async () => {
+    await db.insert(typeSheetVersions).values({
+      eventTypeId: MEDIA_STORM,
+      versionNumber: 2,
+      createdAt: new Date(START),
+      kind: 'substantive_change',
+      substantiveScope: 'broadens',
+      content: {},
+    });
+    await db
+      .update(eventTypes)
+      .set({ currentVersionNumber: 2 })
+      .where(eq(eventTypes.id, MEDIA_STORM));
+
+    const { checks } = await scoped(resultText(reference, [{ on: day(0) }]));
+
+    expect(checks).toMatchObject([
+      {
+        outcome: 'added',
+        event: { type: { kind: 'type', typeId: MEDIA_STORM, sheetVersion: 1, toRequalify: false } },
+      },
+    ]);
+  });
+
+  it('[IMP-11] [TAX-30] gives an event of a split type the resulting type that the owner chose, with its version in force, and has another wait for its choice', async () => {
+    await db
+      .update(eventTypes)
+      .set({ status: 'withdrawn', withdrawalReasonKind: 'split_into' })
+      .where(eq(eventTypes.id, DISPUTE));
+    await insertEventType(db, {
+      id: AT_PRACTICE,
+      name: 'Dispute at practice',
+      splitFromTypeId: DISPUTE,
+    });
+    await insertEventType(db, {
+      id: ON_COURT,
+      name: 'Dispute on court',
+      splitFromTypeId: DISPUTE,
+      currentVersionNumber: 2,
+    });
+    const text = resultText(reference, [
+      { on: day(0), typeId: DISPUTE },
+      { on: day(1), typeId: DISPUTE },
+    ]);
+
+    const { checks } = await scoped(text, [{ position: 1, choice: { typeId: ON_COURT } }]);
+
+    expect(checks).toMatchObject([
+      {
+        position: 1,
+        outcome: 'added',
+        event: { type: { kind: 'type', typeId: ON_COURT, sheetVersion: 2, toRequalify: false } },
+      },
+      {
+        position: 2,
+        outcome: 'added',
+        event: {
+          type: {
+            kind: 'split_choice',
+            splitTypeId: DISPUTE,
+            resultingTypeIds: [AT_PRACTICE, ON_COURT],
+          },
+        },
+      },
+    ]);
   });
 
   it('[IMP-13] [IMP-14] [IMP-17] checks the events with the parameters in force, the disallowed domains and the instant of the check', async () => {

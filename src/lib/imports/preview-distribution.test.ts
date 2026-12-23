@@ -69,14 +69,20 @@ describe('the distribution of the events to add by type and season', () => {
     ]);
   });
 
-  it('[CL-IMP-21] [IMP-22] lists a type outside the coverage from the first to the last season that holds one of its events, in their order, a season of an event that no span gives included', () => {
+  it('[CL-IMP-21] [IMP-22] lists a type outside the coverage from the first to the last season that holds one of its events, in their order, a season of an event that no span gives included, and no stored season before or after them', () => {
+    const earlier: SeasonSpan = {
+      season: '2021-22',
+      firstGameOn: toIsoDate('2021-10-19'),
+      lastGameOn: toIsoDate('2022-06-16'),
+    };
+
     const distribution = distributionOf(
       [
         ...filed(MEDIA_STORM, [inSeason('2024-25')]),
         ...filed(SURVIVOR, [inSeason('2025-26'), inSeason('2022-23'), inSeason('2025-26')]),
       ],
       [period(MEDIA_STORM, '2024-10-22', '2024-10-22')],
-      SPANS,
+      [earlier, ...SPANS],
     );
 
     expect(distribution).toStrictEqual([

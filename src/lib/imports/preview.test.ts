@@ -6,6 +6,7 @@ import {
   backtestRequests,
   createTestDatabase,
   eventCorrections,
+  eventTypes,
   imports,
   journalEntries,
 } from '@/lib/db';
@@ -36,6 +37,8 @@ const A_YEAR_LATER = toEpochMs(Date.UTC(2027, 11, 1, 9));
 const A = leaguePlayerId('p01');
 const B = leaguePlayerId('p04');
 const DISPUTE = 'public-dispute';
+// A type that the dispute type is split into.
+const ON_COURT = 'dispute-on-court';
 // The period that the requests ask and the results declare covered.
 const PERIOD_START = '2020-10-01';
 const PERIOD_END = '2021-06-30';
@@ -46,6 +49,9 @@ const DAYS = ['2020-11-02', '2020-11-09', '2020-11-16', '2020-11-23', '2020-11-3
 // The default of `imports.maxPastedTextMegabytes`, in bytes, and the default draw.
 const MAX_PASTED_BYTES = 2_000_000;
 const DRAWN = 3;
+// The default of `events.maxDescriptionLength`, which also caps the texts of a lead.
+const MAX_TEXT = 200;
+const TOO_LONG = MAX_TEXT + 1;
 // A text without a result, of 18 characters, two of them two bytes long in UTF-8.
 const UNREADABLE = 'Désolé, no result.';
 const UNREADABLE_BYTES = 20;
@@ -112,15 +118,6 @@ function resultText(header: ResultHeader, facts: readonly Fact[]): string {
     [UNVERIFIED_LEADS]: [],
     limitations: [],
   });
-}
-
-/** The first item of a list that holds one, or the test fails. */
-function firstOf<T>(list: readonly T[]): T {
-  const [first] = list;
-  if (first === undefined) {
-    throw new Error('The list is empty.');
-  }
-  return first;
 }
 
 /** The preview of a check that gives one, or the test fails. */
@@ -349,11 +346,16 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     });
     const replacing = await checked(ofB([]), { mode: 'replacement' });
 
+    // The covered type has its row of the distribution, without any event to add (BKT-28).
     expect(previewOf(replacing)).toMatchObject({
       mode: 'replacement',
       noNewEvent: false,
       tally: { added: 0 },
+      distribution: [{ eventTypeId: MEDIA_STORM, seasons: [], toConfirm: [] }],
     });
+    const adding = await checked(ofB([{ on: '2021-03-01' }]));
+
+    expect(previewOf(adding)).toMatchObject({ mode: 'addition', noNewEvent: false });
   });
 
   it('[CA-IMP-16] [IMP-29] announces with a replacement the 20 deletions, 2 of them corrected, and asks its own confirmation', async () => {
@@ -382,8 +384,9 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
   it('[IMP-23] draws the configured number of sources among the events to add, the same at each check of the text, an inconsistent verdict recommending to correct', async () => {
     const text = ofB(EVERY_DAY);
     const first = previewOf(await checked(text));
-    const drawn = firstOf(first.spotCheck.sample);
-    const verdicts = [{ ...drawn, verdict: 'inconsistent' as const }];
+    const verdicts = first.spotCheck.sample
+      .slice(0, 1)
+      .map((drawn) => ({ ...drawn, verdict: 'inconsistent' as const }));
 
     const restoreClock = installFakeClock(fixedClock(A_YEAR_LATER));
     const second = previewOf(await checked(text, { verdicts }));
@@ -403,7 +406,7 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     expect(second.spotCheck).toStrictEqual({
       sample: first.spotCheck.sample,
       verdicts,
-      inconsistentPositions: [drawn.position],
+      inconsistentPositions: verdicts.map(({ position }) => position),
       recommendsCorrection: true,
     });
     expect(second.textDigest).toBe(first.textDigest);
@@ -497,11 +500,14 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
           reason: 'No dated article found.',
         },
         { [EVENT_TYPE]: MEDIA_STORM, description: 'A lead without its reason.' },
+        { [EVENT_TYPE]: MEDIA_STORM, description: 'x'.repeat(TOO_LONG), reason: 'None.' },
       ],
       limitations: ['One archive was closed.'],
       events: [event(DAYS[0] ?? ''), event(DAYS[1] ?? '')],
     });
     const text = whole.slice(0, whole.lastIndexOf('"confidence"'));
+    // The third lead, longer than the maximum in force, is ignored (CL-IMP-26).
+    const longLead = { kind: 'lead_ignored', detail: 3, length: TOO_LONG, maxLength: MAX_TEXT };
 
     const preview = previewOf(await checked(text));
 
@@ -511,6 +517,7 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       { kind: 'covered_period_clamped' },
       { kind: 'player_name_differs' },
       { kind: 'lead_ignored', detail: 2 },
+      longLead,
     ]);
     // The recovered cut retains no day after its last complete event (CL-IMP-18).
     expect(preview.coverage.coverageGaps).toStrictEqual([
@@ -520,7 +527,7 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     expect(preview.leadsAndLimitations).toStrictEqual({
       leadCounts: { [MEDIA_STORM]: 1 },
       limitations: ['One archive was closed.'],
-      warnings: [{ kind: 'lead_ignored', detail: 2 }],
+      warnings: [{ kind: 'lead_ignored', detail: 2 }, longLead],
     });
     expect(preview.recovery).toStrictEqual({
       truncationRecovered: true,
@@ -530,6 +537,27 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       lostLists: [],
     });
     expect(preview.tally).toMatchObject({ added: 1 });
+  });
+
+  it('[IMP-11] [TAX-30] records an event of a split type under the resulting type that the owner chose, and has another wait for its choice', async () => {
+    await db
+      .update(eventTypes)
+      .set({ status: 'withdrawn', withdrawalReasonKind: 'split_into' })
+      .where(eq(eventTypes.id, DISPUTE));
+    await insertEventType(db, { id: ON_COURT, name: 'On court', splitFromTypeId: DISPUTE });
+    const facts = [
+      { on: DAYS[0] ?? '', typeId: DISPUTE },
+      { on: DAYS[2] ?? '', typeId: DISPUTE },
+    ];
+    const splitChoices = [{ position: 2, choice: { typeId: ON_COURT } }];
+
+    const preview = previewOf(await checked(ofB(facts), { splitChoices }));
+
+    expect(preview.events).toMatchObject([
+      { position: 1, outcome: 'awaiting_split_choice' },
+      { position: 2, eventTypeId: ON_COURT },
+    ]);
+    expect(preview.tally).toMatchObject({ added: 1, awaitingSplitChoice: 1 });
   });
 
   it('[IMP-07] refuses an unknown request without journaling anything', async () => {

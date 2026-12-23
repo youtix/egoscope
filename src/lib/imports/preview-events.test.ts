@@ -48,6 +48,8 @@ const TEAM_GAME_OF_23_OCTOBER = '2026-27:r02:h2';
 const MORNING_OF_23_OCTOBER = Date.UTC(2026, 9, 23, 15);
 const BEFORE_TIP_OFF_23_OCTOBER = Date.UTC(2026, 9, 23, 20);
 const AFTER_TIP_OFF_23_OCTOBER = Date.UTC(2026, 9, 24, 1);
+// The tip-off of team 1's game of 29 October, 23:30 UTC.
+const TIP_OFF_29_OCTOBER = Date.UTC(2026, 9, 29, 23, 30);
 
 /** An accepted event of `typeId` dated `date`, its one source published the day before. */
 function accepted(date: ExchangeDate, typeId: string | null = MEDIA_STORM): AcceptedEvent {
@@ -340,6 +342,12 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         typeId: RUMOR,
         publicationDate: instant('2026-10-24', AFTER_TIP_OFF_23_OCTOBER),
       }),
+      // At the very tip-off: the first game strictly after it is the next one.
+      sourcedCheck(5, {
+        date: instant('2026-10-29', TIP_OFF_29_OCTOBER),
+        typeId: DISPUTE,
+        publicationDate: instant('2026-10-29', TIP_OFF_29_OCTOBER),
+      }),
     ];
 
     const { events } = await preview(checks);
@@ -349,6 +357,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       'established',
       'established',
       'to_verify',
+      'established',
     ]);
   });
 
@@ -450,13 +459,15 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     const unanswered = addedCheck(3, '2021-02-15');
     const flagged = addedCheck(4, flaggedDay);
     const declined = addedCheck(5, '2021-04-01');
+    const alsoUnanswered = addedCheck(6, '2021-02-13', { typeId: RUMOR });
     const answers: EventAnswer[] = [
       { position: 1, playerEventId: dispute, answer: 'same_fact' },
       { position: 2, playerEventId: dispute, answer: 'distinct_facts' },
       { position: 3, playerEventId: dispute, answer: 'same_fact' },
     ];
 
-    const { events, tally } = await preview([same, distinct, unanswered, flagged, declined], {
+    const checks = [same, distinct, unanswered, flagged, declined, alsoUnanswered];
+    const { events, tally } = await preview(checks, {
       answers,
       declined: [5],
     });
@@ -475,14 +486,36 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       toAdd(unanswered, { possibleDuplicates: [{ playerEventId: laterDispute, answer: null }] }),
       toAdd(flagged, { flagged: true }),
       { position: 5, outcome: 'not_recorded_sensitive_data', event: eventOf(declined) },
+      toAdd(alsoUnanswered, {
+        possibleDuplicates: [{ playerEventId: laterDispute, answer: null }],
+      }),
     ]);
     expect(tally).toMatchObject({
-      added: 3,
+      added: 4,
       flagged: 1,
       duplicates: 1,
       notRecorded: 1,
-      awaitingAnswers: 1,
+      awaitingAnswers: 2,
     });
+  });
+
+  it('[IMP-26] [IMP-25] turns the duplicate of a saved event into an event to add on the answer "Distinct events" only', async () => {
+    const original = await saved(SAVED_DAY);
+    const duplicate = addedCheck(1, RESULT_DAY);
+
+    const { events } = await preview([duplicate], {
+      answers: [{ position: 1, playerEventId: original, answer: 'distinct_facts' }],
+    });
+
+    expect(events).toStrictEqual([
+      {
+        position: 1,
+        outcome: 'duplicate_not_added',
+        of: { playerEventId: original },
+        event: eventOf(duplicate),
+        warnings: [],
+      },
+    ]);
   });
 
   it('[IMP-25] [IMP-19] names the earlier event of the result that an event duplicates by its position, and keeps the ignored ones', async () => {

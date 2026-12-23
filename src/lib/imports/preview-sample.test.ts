@@ -141,6 +141,7 @@ describe('the spot check of a preview', () => {
       { position: 2, sourcePosition: 1, verdict: 'consistent' },
       { position: 3, sourcePosition: 1, verdict: 'inaccessible' },
       { position: 4, sourcePosition: 3, verdict: 'inconsistent' },
+      { position: EVENTS + 1, sourcePosition: 1, verdict: 'inconsistent' },
     ] as const;
 
     expect(spotCheckOf(sample, verdicts)).toStrictEqual({
