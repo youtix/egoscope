@@ -59,7 +59,6 @@ export const playersSentences = {
   // The edit-identity screen: his name, his name variants, his current team and his day and
   // month of birth, with what a birthday change adds and drops (JOU-09, JOU-12, CL-JOU-13,
   // CL-JOU-16, CL-JOU-20, CL-IHM-18)
-  nameVariants: 'Name variants',
   nameVariantNumber: 'Name variant {n}',
   variantKind: 'Kind',
   variantText: 'Text',

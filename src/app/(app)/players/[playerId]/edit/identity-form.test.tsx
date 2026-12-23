@@ -96,6 +96,17 @@ describe('IdentityForm', () => {
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
 
+  it('[CL-JOU-16] [CL-JOU-20] says beside the birthday that no year is kept, and beside the team what another one records', () => {
+    renderForm(vi.fn<IdentityAction>());
+
+    expect(screen.getByRole('combobox', { name: 'Birthday' })).toHaveAccessibleDescription(
+      'Day and month only: the year is never recorded.',
+    );
+    expect(screen.getByRole('combobox', { name: 'Current team' })).toHaveAccessibleDescription(
+      'Another team, or Without team, records a team change that you entered.',
+    );
+  });
+
   it('[IHM-15] renders the heading of the name variants as the glossary term that opens its definition', () => {
     renderForm(vi.fn<IdentityAction>());
 
@@ -118,6 +129,7 @@ describe('IdentityForm', () => {
       within(variantGroup(1)).getByRole('button', { name: 'Remove this name variant' }),
     );
     await user.click(screen.getByRole('button', { name: 'Add a name variant' }));
+    expect(variantOf(2)).toStrictEqual(['spelling', '', false]);
     await user.selectOptions(
       within(variantGroup(2)).getByRole('combobox', { name: 'Kind' }),
       'Nickname',
@@ -220,11 +232,12 @@ describe('IdentityForm', () => {
     const summary = await screen.findByRole('alert');
     expect(summary).toHaveTextContent('The identity was not saved');
     expect(summary).toHaveTextContent(message);
+    expect(screen.queryByText('Identity saved.')).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga Jr');
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
-  it('[CL-IHM-18] shows the player as he now stands beside the owner’s kept input', async () => {
+  it('[CL-IHM-18] [IHM-15] shows the player as he now stands beside the owner’s kept input, its term of the name variants first on the screen', async () => {
     const user = userEvent.setup();
     const current = {
       displayName: 'Ansel Q. Varga',
@@ -253,11 +266,18 @@ describe('IdentityForm', () => {
       'Not recorded',
       'Mesa Ridge Owls',
     ]);
+    expect({
+      terms: screen.getAllByRole('button', { name: 'Name variants' }),
+      heading: screen.getByRole('heading', { level: 2, name: 'Name variants' }).textContent,
+    }).toStrictEqual({
+      terms: [within(notice).getByRole('button', { name: 'Name variants' })],
+      heading: 'Name variants',
+    });
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Ansel Varga Jr');
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
-  it('[CL-IHM-18] [CL-JOU-20] writes a current version without team, with his birthday, for a player shown without team', async () => {
+  it('[CL-IHM-18] [CL-JOU-20] [IHM-56] writes a current version without team or variant, with his birthday, for a player shown without team', async () => {
     const user = userEvent.setup();
     const current = {
       displayName: 'Ansel Varga',
@@ -276,7 +296,7 @@ describe('IdentityForm', () => {
       within(notice)
         .getAllByRole('definition')
         .map((item) => item.textContent),
-    ).toStrictEqual(['Ansel Varga', '', '14 March', 'Without team']);
+    ).toStrictEqual(['Ansel Varga', 'No spelling variant or nickname', '14 March', 'Without team']);
   });
 
   it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, in a region there before it, and names each shared name and the other player who has it', async () => {
@@ -288,6 +308,7 @@ describe('IdentityForm', () => {
     const { container } = renderForm(action);
     // Screen readers announce a change of a region that was already there (`Notice`).
     const [resultRegion] = screen.getAllByRole('status');
+    expect(resultRegion?.textContent).toBe('');
 
     await submitted(user, action);
 
@@ -300,14 +321,15 @@ describe('IdentityForm', () => {
     expect([
       screen.getAllByRole('listitem').map((item) => item.textContent),
       screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
+      screen.queryByRole('button', { name: SAVE }),
     ]).toStrictEqual([
       ['The AnchorShared with Dario Castell'],
       [
         ['Shared with Dario Castell', `/players/${OTHER}`],
         ['Open the player page', `/players/${PLAYER}`],
       ],
+      null,
     ]);
-    expect(screen.queryByRole('button', { name: SAVE })).not.toBeInTheDocument();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 

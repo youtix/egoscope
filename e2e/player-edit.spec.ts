@@ -59,6 +59,7 @@ test.describe('the edit-identity screen', () => {
     await expectNoBettingWords(page);
     await page.getByRole('button', { name: SAVE }).click();
     await expect(page).toHaveURL(`/players/${player.id}`);
+    await expect(page.getByRole('definition').filter({ hasText: /^14 March$/ })).toBeVisible();
 
     await openEdit(page, player.id);
     await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue(renamed);

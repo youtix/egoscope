@@ -18,7 +18,7 @@ import {
   TextInput,
   TextLink,
 } from '@/lib/ui';
-import { formatCount, sentence, valueLabel } from '@/lib/wording';
+import { definition, formatCount, sentence, valueLabel } from '@/lib/wording';
 
 import {
   BIRTHDAY_FIELD,
@@ -92,7 +92,11 @@ const previewSentence = ({ counts }: BirthdayPreview): string =>
     droppedCases: formatCount(counts.casesDropped),
   });
 
-/** The player as he now stands, changed elsewhere since the form showed him (CL-IHM-18). */
+/**
+ * The player as he now stands, changed elsewhere since the form showed him (CL-IHM-18). It
+ * comes above the fields, so its term "Name variants" is the first on the screen and opens
+ * the term's definition (IHM-15); a player with no variant says so (IHM-56).
+ */
 function CurrentVersion({
   current,
   teams,
@@ -108,14 +112,18 @@ function CurrentVersion({
         items={[
           { term: sentence('players.name'), details: current.displayName },
           {
-            term: sentence('players.nameVariants'),
-            details: (
-              <ul>
-                {current.variants.map((variant) => (
-                  <li key={variant.text}>{writtenVariant(variant)}</li>
-                ))}
-              </ul>
-            ),
+            term: <GlossaryTerm term="nameVariants" />,
+            key: 'nameVariants',
+            details:
+              current.variants.length === 0 ? (
+                sentence('players.noNameVariant')
+              ) : (
+                <ul>
+                  {current.variants.map((variant) => (
+                    <li key={variant.text}>{writtenVariant(variant)}</li>
+                  ))}
+                </ul>
+              ),
           },
           { term: sentence('players.birthday'), details: writtenBirthday(current.birthday) },
           { term: sentence('players.currentTeam'), details: team?.label },
@@ -154,8 +162,15 @@ function VariantFields({
   );
 }
 
-/** His name variants, one row each, which the owner adds and removes before he saves (JOU-09). */
-function VariantList({ variants }: Readonly<{ variants: readonly NewNameVariant[] }>): ReactNode {
+/**
+ * His name variants, one row each, which the owner adds and removes before he saves (JOU-09).
+ * Its heading opens the definition of "Name variants" unless the current version of a change
+ * made elsewhere, above it, already does (IHM-15).
+ */
+function VariantList({
+  variants,
+  isTermShownAbove,
+}: Readonly<{ variants: readonly NewNameVariant[]; isTermShownAbove: boolean }>): ReactNode {
   // One variant row, under a key that stays with it while rows are added and removed.
   type VariantRow = Readonly<{ key: number; variant: NewNameVariant }>;
   const [rows, setRows] = useState<readonly VariantRow[]>(() =>
@@ -169,7 +184,7 @@ function VariantList({ variants }: Readonly<{ variants: readonly NewNameVariant[
   return (
     <section className="flex flex-col gap-4">
       <h2 className="text-lg font-semibold">
-        <GlossaryTerm term="nameVariants" label={sentence('players.nameVariants')} />
+        {isTermShownAbove ? definition('nameVariants').label : <GlossaryTerm term="nameVariants" />}
       </h2>
       {rows.map((row, index) => (
         <VariantFields
@@ -249,7 +264,10 @@ export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode
           <FormField name={NAME_FIELD} label={sentence('players.name')}>
             <TextInput defaultValue={identity.displayName} autoComplete="off" />
           </FormField>
-          <VariantList variants={identity.variants} />
+          <VariantList
+            variants={identity.variants}
+            isTermShownAbove={state.current !== undefined}
+          />
           <FormField
             name={TEAM_FIELD}
             label={sentence('players.currentTeam')}
