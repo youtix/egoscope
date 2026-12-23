@@ -1,9 +1,9 @@
-// The incident cycle (TEL-15, CL-TEL-08, notifications domain model §1.7), derived from the
-// core's incidents and the message facts about them, never stored: the one derivation that the
-// reminders plan their messages from and that the composition judges them by, so that the
-// same rows always give both the same cycles.
+// The incident cycle (TEL-15, CL-TEL-08, CL-TEL-28, notifications domain model §1.7), derived
+// from the core's incidents and the message facts about them, never stored: the one derivation
+// that the reminders plan their messages from and that the composition judges them by, so that
+// the same rows always give both the same cycles.
 
-import { and, asc, eq, exists, inArray, notInArray, or } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { incidents, notificationMessageFacts, notificationMessages } from '@/lib/db';
@@ -58,16 +58,14 @@ export const PRESS_KINDS: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
   'press_source_silent',
 ]);
 
-// The kinds whose incidents have an object, their `cause_key`: a press source or a quota's
-// service; the incidents of any other kind share one subject, their kind (domain model §1.7).
-const KINDS_WITH_OBJECT: readonly IncidentKind[] = [...PRESS_KINDS, 'quota_reached'];
-
 const subject = alias(incidents, 'subject');
 const digest = alias(notificationMessages, 'digest');
 
-/** The subject of `row` (§1.7): its kind, with its press source or quota service if it has one. */
-const subjectOf = (row: IncidentRow): string =>
-  KINDS_WITH_OBJECT.includes(row.kind) ? `${row.kind}:${row.causeKey}` : row.kind;
+/**
+ * The subject of `row` (CL-TEL-28, §1.7): `(kind, cause_key)` as `incidents` stores it, for
+ * every kind, as the Home screen tells incidents apart.
+ */
+const subjectOf = (row: IncidentRow): string => `${row.kind}:${row.causeKey}`;
 
 /** The instant `row` closed, or the end of time while it is open. */
 const closingOf = (row: IncidentRow): number => row.closedAt?.getTime() ?? Infinity;
@@ -94,8 +92,9 @@ export const wasSent = (
  * end message of the chain left, it closed no later than the incident of that end, as an
  * incident that the end covered did. That last bound holds for an opening that sorts after the
  * incident of the end: one back-dated before that incident's opening is chained while the end
- * is not yet known, and joins the cycle (no writer of `main` gives that order: the `since` of
- * `not_answering` follows the last answer, and `source_late` has no opener yet, CL-TRV-23).
+ * is not yet known, and joins the cycle, where §1.7 would start a new one. No writer gives that
+ * order yet (the `since` of `not_answering` follows the last answer, and `source_late` has no
+ * opener): the task of that opener (CL-TRV-23) settles it.
  */
 const doesContinue = (chain: Chain | undefined, row: IncidentRow): chain is Chain =>
   chain !== undefined &&
@@ -144,8 +143,8 @@ async function readFacts(db: Reader, ids: readonly number[]) {
 }
 
 /**
- * Every notified incident whose subject (§1.7: its kind, with its press source or quota service
- * if it has one) has an incident that `pick` picks, in the order they opened, then of their
+ * Every notified incident whose subject (CL-TEL-28, §1.7: `(kind, cause_key)`) has an incident
+ * that `pick` picks, in the order they opened, then of their
  * identifiers; the cycles of their subjects, the message facts about them and the recurrence
  * window `notifications.incidentRecurrenceGraceHours` (TEL-15, CL-TEL-08).
  */
@@ -154,14 +153,14 @@ export async function readCycles(
   pick: Picker,
   params: ParamReader,
 ): Promise<CycleRead> {
-  const sameObject = or(
-    notInArray(incidents.kind, [...KINDS_WITH_OBJECT]),
+  const sameSubject = and(
+    eq(subject.kind, incidents.kind),
     eq(subject.causeKey, incidents.causeKey),
   );
   const ofSubject = db
     .select({ id: subject.id })
     .from(subject)
-    .where(and(eq(subject.kind, incidents.kind), sameObject, pick(subject)));
+    .where(and(sameSubject, pick(subject)));
   const rows = await db
     .select()
     .from(incidents)

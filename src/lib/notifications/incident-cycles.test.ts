@@ -32,7 +32,7 @@ import type { PendingFact } from '@/lib/outbox';
 import type { EpochMs } from '@/lib/time';
 
 // The incident cycle (TEL-15, CL-TEL-08, notifications domain model §1.7): the incidents of one
-// kind and subject, each opened within the recurrence window of the previous one's closing,
+// subject, `(kind, cause_key)` (CL-TEL-28), each opened within the recurrence window of a closing,
 // derived once for the reminders, which plan the messages, and for the composition, which judges
 // them at send time. A reminder holds while an incident of its cycle is open; an end covers the
 // cycle from its first start and no longer holds once the cycle reopened.
@@ -60,6 +60,9 @@ const ONE_PM = at(13);
 const TWO_PM = at(14);
 const THREE_PM = at(15);
 const FOUR_PM = at(16);
+const TEN_THIRTY = toEpochMs(TEN + HOUR_MS / 2);
+const TEN_FORTY_FIVE = toEpochMs(TEN + (3 * HOUR_MS) / 4);
+const TWELVE_THIRTY = toEpochMs(TWELVE + HOUR_MS / 2);
 const NOT_ANSWERING = { kind: 'stats_source_unavailable', cause: 'not_answering' } as const;
 const SOURCE_LATE = { kind: 'stats_source_unavailable', cause: 'source_late' } as const;
 const CLASSIFICATION = { kind: 'quota_reached', serviceRole: 'language_model' } as const;
@@ -243,34 +246,6 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(await holdsAt(reminderAfter.id, later)).toStrictEqual([false]);
   });
 
-  it('[TEL-15] [CL-TEL-08] keeps every cause of a stats source incident in one cycle, which ends with its last closing', async () => {
-    const notAnswering = await openAt(TEN, NOT_ANSWERING);
-    const sourceLate = await openAt(ELEVEN, SOURCE_LATE);
-    await closeAt(TWELVE, SOURCE_LATE);
-    const lateEnd = await incidentMessage('incident_end', sourceLate);
-    const whileOpen = await holdsAt(lateEnd.id, ONE_PM);
-    await closeAt(TWO_PM, NOT_ANSWERING);
-    const lastEnd = await incidentMessage('incident_end', notAnswering);
-    const expected: IncidentEndData = {
-      kind: 'incident_end',
-      incidentKind: 'stats_source_unavailable',
-      subjects: [],
-      startedAt: TEN,
-      endedAt: TWO_PM,
-      url: await journalOf(notAnswering),
-    };
-
-    expect(whileOpen).toStrictEqual([false]);
-    expect(await holdsAt(lateEnd.id, THREE_PM)).toStrictEqual([false]);
-    await expect(composeAt(lastEnd.id, THREE_PM)).resolves.toStrictEqual({
-      ok: true,
-      value: {
-        text: renderMessage(expected, zone),
-        facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
-      },
-    });
-  });
-
   it('[TEL-15] [CL-TEL-08] [CL-DET-05] writes in a reminder the queue of the classification incident that reopened its cycle', async () => {
     const first = await openAt(TEN, {
       ...CLASSIFICATION,
@@ -355,7 +330,7 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
     return { ok: true, value: { text: renderMessage(data, zone), facts } };
   };
 
-  it('[TEL-15] [CL-TEL-08] keeps the incidents of a kind without object in one cycle whatever their cause, and those of each press source and each quota service apart', async () => {
+  it('[TEL-15] [CL-TEL-08] [CL-TEL-28] gives each (kind, cause_key) a cycle of its own, whatever the kind: each task not run, each cause of a backup failure, each press source and each quota service', async () => {
     const purge = await openAt(TEN, { kind: 'task_not_run', task: 'purge' });
     const linkCheck = await openAt(ELEVEN, { kind: 'task_not_run', task: 'link-check' });
     const storage = await openAt(TEN, { kind: 'backup_failed', cause: 'storage' });
@@ -371,40 +346,61 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
       quotaCauses,
     });
 
-    const firsts = await cyclesAbout(purge, downOne, language);
-    expect(firsts).toStrictEqual([[purge, linkCheck], [downOne], [language]]);
-    expect(await cyclesAbout(purge, storage, downOne, downTwo, language, stats)).toStrictEqual([
-      [purge, linkCheck],
-      [storage, upload],
-      [downOne],
-      [language],
+    const firsts = await cyclesAbout(purge, storage, downOne, language);
+    expect(firsts).toStrictEqual([[purge], [storage], [downOne], [language]]);
+    expect(await cyclesAbout(linkCheck, upload, downTwo, stats)).toStrictEqual([
+      [linkCheck],
+      [upload],
       [downTwo],
       [stats],
     ]);
+  });
+
+  it('[TEL-15] [CL-TEL-08] [CL-TEL-28] gives each cause of a stats source incident a cycle of its own, ended by its own closing while the other cause is open', async () => {
+    const notAnswering = await openAt(TEN, NOT_ANSWERING);
+    const sourceLate = await openAt(ELEVEN, SOURCE_LATE);
+    await closeAt(TWELVE, SOURCE_LATE);
+    const lateEnd = await incidentMessage('incident_end', sourceLate);
+    const whileOpen = await composeAt(lateEnd.id, ONE_PM);
+    await closeAt(TWO_PM, NOT_ANSWERING);
+    const lastEnd = await incidentMessage('incident_end', notAnswering);
+
+    expect(whileOpen).toStrictEqual(
+      await endComposed('stats_source_unavailable', [ELEVEN, TWELVE], sourceLate),
+    );
+    expect(await holdsAt(lateEnd.id, THREE_PM)).toStrictEqual([true]);
+    await expect(composeAt(lastEnd.id, THREE_PM)).resolves.toStrictEqual(
+      await endComposed('stats_source_unavailable', [TEN, TWO_PM], notAnswering),
+    );
   });
 
   it('[TEL-15] [CL-TEL-08] [STA-37] chains the incidents of a subject in the order of their openings, a back-dated one among them, and not of their identifiers', async () => {
     const first = await openAt(TEN, NOT_ANSWERING);
     await closeAt(ELEVEN, NOT_ANSWERING);
     // After the window of the first closing, so that it continues only the back-dated opening.
-    const late = await openAt(TWO_PM, SOURCE_LATE);
-    const backDated = await openAt(THREE_PM, { ...NOT_ANSWERING, since: TWELVE });
+    const late = await openAt(TWO_PM, NOT_ANSWERING);
+    await closeAt(THREE_PM, NOT_ANSWERING);
+    const backDated = await openAt(FOUR_PM, { ...NOT_ANSWERING, since: TWELVE });
 
     expect(await cyclesAbout(backDated)).toStrictEqual([[first, backDated, late]]);
   });
 
-  it('[TEL-15] [CL-TEL-08] continues a cycle while an incident of it is open, though a later one closed longer than the window ago', async () => {
-    const stillOpen = await openAt(TEN, NOT_ANSWERING);
-    const closed = await openAt(ELEVEN, SOURCE_LATE);
-    await closeAt(TWELVE, SOURCE_LATE);
-    const reopened = await openAt(FOUR_PM, SOURCE_LATE);
+  it('[TEL-15] [CL-TEL-08] [STA-37] continues a cycle within the window of its latest closing, though an incident of it that opened later closed longer than the window ago', async () => {
+    const closed = await openAt(ELEVEN, NOT_ANSWERING);
+    await closeAt(TWELVE, NOT_ANSWERING);
+    // Found at 13:00 unavailable since 10:00, and answering again at 20:00.
+    const longer = await openAt(ONE_PM, { ...NOT_ANSWERING, since: TEN });
+    await closeAt(at(20), NOT_ANSWERING);
+    // Found at 21:00 unavailable since 16:00: within the window of 20:00, not of noon.
+    const reopened = await openAt(at(21), { ...NOT_ANSWERING, since: FOUR_PM });
 
-    expect(await cyclesAbout(reopened)).toStrictEqual([[stillOpen, closed, reopened]]);
+    expect(await cyclesAbout(reopened)).toStrictEqual([[longer, closed, reopened]]);
   });
 
   it('[TEL-15] [CL-TEL-08] takes the first of two incidents opened at one instant by its identifier, wherever the database stores its row', async () => {
     const first = await openAt(TEN, NOT_ANSWERING);
-    const second = await openAt(TEN, SOURCE_LATE);
+    await closeAt(ELEVEN, NOT_ANSWERING);
+    const second = await openAt(TWELVE, { ...NOT_ANSWERING, since: TEN });
     // An update stores the row again, after the other one.
     await db
       .update(incidents)
@@ -418,9 +414,10 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await insertTelegramLink(db);
     const first = await openAt(TEN, NOT_ANSWERING);
     await incidentMessage('incident_start', first, SENT);
-    const second = await openAt(ELEVEN, SOURCE_LATE);
     await closeAt(TWELVE, NOT_ANSWERING);
-    await closeAt(TWELVE, SOURCE_LATE);
+    // Found at noon unavailable since 11:00, and answering again at that very instant.
+    const second = await openAt(TWELVE, { ...NOT_ANSWERING, since: ELEVEN });
+    await closeAt(TWELVE, NOT_ANSWERING);
     const facts = await pending(db);
     const closings = facts.filter(({ kind }) => kind === 'incident_closed');
     const planned = await incidentFactMessages(db, closings);
@@ -433,64 +430,90 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(holds).toStrictEqual([[false], [true]]);
   });
 
-  it('[TEL-15] [CL-TEL-08] gives the end of a cycle at the closing of the incident that opened first and closed last, and none at the earlier closing of the one opened after it, for the reminders and the composition alike', async () => {
+  /**
+   * A cycle of one cause (STA-37): its first incident from 10:00 to 10:30, whose start was sent,
+   * then the noon one, from 11:00 to noon.
+   */
+  const noonCycle = async () => {
     await insertTelegramLink(db);
     const first = await openAt(TEN, NOT_ANSWERING);
     await incidentMessage('incident_start', first, SENT);
-    const second = await openAt(ELEVEN, SOURCE_LATE);
-    await closeAt(TWELVE, SOURCE_LATE);
-    const earlierClosing = await plannedFrom('incident_closed', second);
+    await closeAt(TEN_THIRTY, NOT_ANSWERING);
+    const noon = await openAt(ELEVEN, NOT_ANSWERING);
+    await closeAt(TWELVE, NOT_ANSWERING);
+    return { first, noon };
+  };
+
+  /**
+   * The incident found at 12:30 unavailable since 10:45, before the noon one opened, and closed
+   * at 13:00, with what the reminders plan from its opening and from its closing.
+   */
+  const backDated = async () => {
+    const id = await openAt(TWELVE_THIRTY, { ...NOT_ANSWERING, since: TEN_FORTY_FIVE });
+    const opening = await plannedFrom('incident_opened', id);
     await closeAt(ONE_PM, NOT_ANSWERING);
-    const lastClosing = await plannedFrom('incident_closed', first);
-    const lastEnd = await incidentMessage('incident_end', first);
+    return { id, opening, closing: await plannedFrom('incident_closed', id) };
+  };
+
+  it('[TEL-15] [CL-TEL-08] [STA-37] gives the end of a cycle at the closing of a back-dated incident that closed last, and makes moot the end of the one that opened after it and closed before, for the reminders and the composition alike', async () => {
+    const { noon } = await noonCycle();
+    const noonClosing = await plannedFrom('incident_closed', noon);
+    const noonEnd = await incidentMessage('incident_end', noon);
+    const latest = await backDated();
+    const lastEnd = await incidentMessage('incident_end', latest.id);
     const later = toEpochMs(ONE_PM + graceMs);
 
-    expect([earlierClosing, lastClosing]).toStrictEqual([
-      { messages: [], moot: [] },
-      { messages: [ended(first, ONE_PM)], moot: [] },
+    expect([noonClosing, latest.opening, latest.closing]).toStrictEqual([
+      { messages: [ended(noon, TWELVE)], moot: [] },
+      { messages: [], moot: [noonEnd.id] },
+      { messages: [ended(latest.id, ONE_PM)], moot: [] },
     ]);
+    expect(await holdsAt(noonEnd.id, later)).toStrictEqual([false]);
     await expect(composeAt(lastEnd.id, later)).resolves.toStrictEqual(
-      await endComposed('stats_source_unavailable', [TEN, ONE_PM], first),
+      await endComposed('stats_source_unavailable', [TEN, ONE_PM], latest.id),
     );
   });
 
-  it('[TEL-15] [CL-TEL-08] gives the reminders and the composition one cycle for two tasks not run: the end that the second opening makes moot no longer holds, and the last end covers both', async () => {
+  it('[TEL-15] [CL-TEL-08] [CL-TEL-28] gives two tasks not run two cycles, each with its start and its end, the end of one while the other is open, for the reminders and the composition alike', async () => {
     await insertTelegramLink(db);
     const purge = await openAt(TEN, { kind: 'task_not_run', task: 'purge' });
     await incidentMessage('incident_start', purge, SENT);
-    await closeAt(ELEVEN, { kind: 'task_not_run', task: 'purge' });
+    const linkCheck = await openAt(ELEVEN, { kind: 'task_not_run', task: 'link-check' });
+    const opening = await plannedFrom('incident_opened', linkCheck);
+    await incidentMessage('incident_start', linkCheck, SENT);
+    await closeAt(TWELVE, { kind: 'task_not_run', task: 'link-check' });
+    const linkCheckClosing = await plannedFrom('incident_closed', linkCheck);
+    const linkCheckEnd = await incidentMessage('incident_end', linkCheck);
+    const whileOpen = await composeAt(linkCheckEnd.id, toEpochMs(TWELVE + graceMs));
+    await closeAt(ONE_PM, { kind: 'task_not_run', task: 'purge' });
     const purgeClosing = await plannedFrom('incident_closed', purge);
     const purgeEnd = await incidentMessage('incident_end', purge);
-    const linkCheck = await openAt(TWELVE, { kind: 'task_not_run', task: 'link-check' });
-    const opening = await plannedFrom('incident_opened', linkCheck);
-    await closeAt(ONE_PM, { kind: 'task_not_run', task: 'link-check' });
-    const lastClosing = await plannedFrom('incident_closed', linkCheck);
-    const lastEnd = await incidentMessage('incident_end', linkCheck);
     const later = toEpochMs(ONE_PM + graceMs);
 
-    expect([purgeClosing, opening, lastClosing]).toStrictEqual([
-      { messages: [ended(purge, ELEVEN)], moot: [] },
-      { messages: [], moot: [purgeEnd.id] },
-      { messages: [ended(linkCheck, ONE_PM)], moot: [] },
+    const started = opening.messages.map(({ kind, facts }) => [kind, facts]);
+    expect([started, opening.moot]).toStrictEqual([
+      [['incident_start', [{ incidentId: linkCheck }]]],
+      [],
     ]);
-    expect(await holdsAt(purgeEnd.id, later)).toStrictEqual([false]);
-    await expect(composeAt(lastEnd.id, later)).resolves.toStrictEqual(
-      await endComposed('task_not_run', [TEN, ONE_PM], linkCheck),
+    expect([linkCheckClosing, purgeClosing]).toStrictEqual([
+      { messages: [ended(linkCheck, TWELVE, ELEVEN)], moot: [] },
+      { messages: [ended(purge, ONE_PM)], moot: [] },
+    ]);
+    expect(whileOpen).toStrictEqual(await endComposed('task_not_run', [ELEVEN, TWELVE], linkCheck));
+    expect(await holdsAt(linkCheckEnd.id, later)).toStrictEqual([true]);
+    await expect(composeAt(purgeEnd.id, later)).resolves.toStrictEqual(
+      await endComposed('task_not_run', [TEN, ONE_PM], purge),
     );
   });
 
   it('[TEL-15] [CL-TEL-08] [STA-37] starts a new cycle for the reminders and the composition alike when a reopening back-dated into the window follows an end that left, and keeps in the ended cycle an incident that its end covered', async () => {
-    await insertTelegramLink(db);
-    const first = await openAt(TEN, NOT_ANSWERING);
-    await incidentMessage('incident_start', first, SENT);
-    await openAt(ELEVEN, SOURCE_LATE);
-    await closeAt(TWELVE, SOURCE_LATE);
-    await closeAt(ONE_PM, NOT_ANSWERING);
-    const firstEnd = await incidentMessage('incident_end', first);
-    const firstComposed = await composeAt(firstEnd.id, THREE_PM);
-    await db.update(notificationMessages).set(SENT).where(eq(notificationMessages.id, firstEnd.id));
-    // The source failed again half an hour after its recovery, within the window of the cause
-    // that closed at noon, and is found unavailable hours later (STA-37).
+    const { first, noon } = await noonCycle();
+    const { id: last } = await backDated();
+    const lastEnd = await incidentMessage('incident_end', last);
+    const lastComposed = await composeAt(lastEnd.id, THREE_PM);
+    await db.update(notificationMessages).set(SENT).where(eq(notificationMessages.id, lastEnd.id));
+    // The source failed again half an hour after its recovery, within the window of the closing
+    // that the end reported, and is found unavailable hours later (STA-37).
     const since = toEpochMs(ONE_PM + HOUR_MS / 2);
     const again = await openAt(toEpochMs(ONE_PM + 3 * graceMs), { ...NOT_ANSWERING, since });
     const opening = await plannedFrom('incident_opened', again);
@@ -501,9 +524,10 @@ describe('the incident cycle of a message', { timeout: DATABASE_TEST_TIMEOUT_MS 
     const againEnd = await incidentMessage('incident_end', again);
     const later = toEpochMs(closedAt + graceMs);
 
-    expect(firstComposed).toStrictEqual(
-      await endComposed('stats_source_unavailable', [TEN, ONE_PM], first),
+    expect(lastComposed).toStrictEqual(
+      await endComposed('stats_source_unavailable', [TEN, ONE_PM], last),
     );
+    expect(await cyclesAbout(noon)).toStrictEqual([[first, last, noon], [again]]);
     const started = opening.messages.map(({ kind, facts }) => [kind, facts]);
     expect([started, opening.moot]).toStrictEqual([
       [['incident_start', [{ incidentId: again }]]],
