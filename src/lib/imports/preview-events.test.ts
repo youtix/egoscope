@@ -397,15 +397,20 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
   it('[IMP-26] [IMP-11] reads the events kept as distinct by their index in the result, after an event that awaits its split choice', async () => {
     const original = await saved(SAVED_DAY);
-    const awaiting = addedCheck(1, SAVED_DAY, { typeId: null });
-    const kept = addedCheck(2, RESULT_DAY);
+    const awaiting = addedCheck(1, SAVED_DAY, { typeId: null, warnings: [WARNING] });
+    const kept = addedCheck(2, RESULT_DAY, { warnings: [WARNING] });
 
     const { events, tally } = await preview([awaiting, kept], {
       answers: [{ position: 2, playerEventId: original, answer: 'keep_as_distinct' }],
     });
 
     expect(events).toStrictEqual([
-      { position: 1, outcome: 'awaiting_split_choice', event: eventOf(awaiting), warnings: [] },
+      {
+        position: 1,
+        outcome: 'awaiting_split_choice',
+        event: eventOf(awaiting),
+        warnings: [WARNING],
+      },
       toAdd(kept, { keptDistinctFrom: original }),
     ]);
     expect(tally.awaitingSplitChoice).toBe(1);
@@ -454,7 +459,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       eventTypeId: MEDIA_STORM,
       reference: flaggedDay,
     });
-    const same = addedCheck(1, RESULT_DAY);
+    const same = addedCheck(1, RESULT_DAY, { warnings: [WARNING] });
     const distinct = addedCheck(2, '2021-01-13', { typeId: RUMOR });
     const unanswered = addedCheck(3, '2021-02-15');
     const flagged = addedCheck(4, flaggedDay);
@@ -469,7 +474,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     const checks = [same, distinct, unanswered, flagged, declined, alsoUnanswered];
     const { events, tally } = await preview(checks, {
       answers,
-      declined: [5],
+      declined: [1, 5],
     });
 
     expect(events).toStrictEqual([
@@ -478,7 +483,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         outcome: 'duplicate_not_added',
         of: { playerEventId: dispute },
         event: eventOf(same),
-        warnings: [],
+        warnings: [WARNING],
       },
       toAdd(distinct, {
         possibleDuplicates: [{ playerEventId: dispute, answer: 'distinct_facts' }],
@@ -501,7 +506,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
   it('[IMP-26] [IMP-25] turns the duplicate of a saved event into an event to add on the answer "Distinct events" only', async () => {
     const original = await saved(SAVED_DAY);
-    const duplicate = addedCheck(1, RESULT_DAY);
+    const duplicate = addedCheck(1, RESULT_DAY, { warnings: [WARNING] });
 
     const { events } = await preview([duplicate], {
       answers: [{ position: 1, playerEventId: original, answer: 'distinct_facts' }],
@@ -513,7 +518,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         outcome: 'duplicate_not_added',
         of: { playerEventId: original },
         event: eventOf(duplicate),
-        warnings: [],
+        warnings: [WARNING],
       },
     ]);
   });

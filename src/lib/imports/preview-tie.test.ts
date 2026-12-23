@@ -44,6 +44,28 @@ const REQUEST_REFERENCE = 'request_reference';
 const COVERED_TYPES = 'covered_types';
 const COVERED_PERIOD = 'covered_period';
 const UNVERIFIED_LEADS = 'unverified_leads';
+const PUBLIC_DATE = 'public_date';
+// The day of the event that a cut answer leaves incomplete.
+const CUT_EVENT_DAY = '2020-11-09';
+
+/** A research result of format 1.0 for the request `reference`, without any event; `events` comes last, where a cut falls. */
+function resultOf(
+  reference: string,
+  playerId: string,
+  coveredTypes: readonly string[],
+): Readonly<Record<string, unknown>> {
+  return {
+    format: 'egoscope-backtest',
+    [FORMAT_VERSION]: '1.0',
+    [REQUEST_REFERENCE]: reference,
+    player: { id: playerId },
+    [COVERED_TYPES]: coveredTypes,
+    [COVERED_PERIOD]: { start: '2020-10-01', end: '2021-06-30' },
+    [UNVERIFIED_LEADS]: [],
+    limitations: [],
+    events: [],
+  };
+}
 
 describe(
   'the tie of a result to its request and its player',
@@ -333,17 +355,7 @@ describe(
       const request = await detail(reduced.id);
       const read = async (coveredTypes: readonly string[]): ReturnType<typeof readAndTie> =>
         readAndTie(db, request, {
-          text: JSON.stringify({
-            format: 'egoscope-backtest',
-            [FORMAT_VERSION]: '1.0',
-            [REQUEST_REFERENCE]: request.reference,
-            player: { id: NAMESAKE_C },
-            [COVERED_TYPES]: coveredTypes,
-            [COVERED_PERIOD]: { start: '2020-10-01', end: '2021-06-30' },
-            events: [],
-            [UNVERIFIED_LEADS]: [],
-            limitations: [],
-          }),
+          text: JSON.stringify(resultOf(request.reference, NAMESAKE_C, coveredTypes)),
           maxMegabytes: MAX_MEGABYTES,
         });
 
@@ -356,6 +368,35 @@ describe(
         value: { requestedIds: [DISPUTE], result: { coveredTypes: [DISPUTE] } },
       });
     });
+
+    it.each([
+      { refusal: 'covered_types_invalid', coveredTypes: [DISPUTE], isOfRequest: true },
+      { refusal: 'other_request', coveredTypes: [MEDIA_STORM], isOfRequest: false },
+    ])(
+      '[IMP-04] [IMP-05] [IMP-07] gives with the refusal $refusal the warnings found on the way and what a recovered cut says',
+      async ({ refusal, coveredTypes, isOfRequest }) => {
+        const { reference, player } = isOfRequest ? requestOfB : requestOfA;
+        const whole = JSON.stringify({
+          notes: 'Not a key of the format.',
+          ...resultOf(reference, player.id, coveredTypes),
+          events: ['2020-11-02', CUT_EVENT_DAY].map((on) => ({ [PUBLIC_DATE]: on })),
+        });
+
+        const refused = await readAndTie(db, requestOfB, {
+          text: whole.slice(0, whole.indexOf(CUT_EVENT_DAY)),
+          maxMegabytes: MAX_MEGABYTES,
+        });
+
+        expect(refused).toMatchObject({
+          ok: false,
+          error: {
+            errors: [{ kind: refusal }],
+            resultWarnings: [{ kind: 'unknown_fields', detail: 1 }],
+            recovery: { truncationRecovered: true, recoveredEventCount: 1 },
+          },
+        });
+      },
+    );
 
     it('[CL-BKT-20] [IMP-08] warns that another request of the player stays to do when a canceled request receives its result', async () => {
       await db

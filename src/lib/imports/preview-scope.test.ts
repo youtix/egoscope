@@ -51,6 +51,8 @@ const AFTER_FIRST_GAME = '2021-01-05';
 // A declared period inside the requested one, after that day, and a day after its end.
 const NARROW_DECLARED = { start: '2021-02-01', end: '2021-03-31' };
 const AFTER_DECLARED_END = '2021-05-03';
+// A day after the end of the requested period.
+const AFTER_REQUESTED_END = '2021-07-05';
 // The days of the result's events, a week apart.
 const DAYS = ['2020-11-02', '2020-11-09', '2020-11-16', '2020-11-23', '2020-11-30', '2020-12-07'];
 // The default of `imports.maxPastedTextMegabytes`.
@@ -219,7 +221,9 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       .set({ currentVersionNumber: 2 })
       .where(eq(eventTypes.id, MEDIA_STORM));
 
-    const { checks } = await scoped(resultText(reference, [{ on: day(0), typeId: DISPUTE }]));
+    const { checks, coverage } = await scoped(
+      resultText(reference, [{ on: day(0), typeId: DISPUTE }]),
+    );
 
     expect(checks).toMatchObject([
       {
@@ -228,6 +232,11 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
         warnings: [{ kind: 'attached_to_surviving_type', typeId: MEDIA_STORM }],
         event: { type: { kind: 'type', typeId: MEDIA_STORM, sheetVersion: 2, toRequalify: false } },
       },
+    ]);
+    // Only a type withdrawn outside any merge leaves the coverage (CA-TAX-16).
+    expect(coverage.retainedPeriods.map(({ eventTypeId }) => eventTypeId)).toStrictEqual([
+      MEDIA_STORM,
+      DISPUTE,
     ]);
   });
 
@@ -332,12 +341,13 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     });
   });
 
-  it('[IMP-12] [CL-IMP-09] keeps an event of the requested period after his first NBA game and outside a narrower declared period, with its warning, and refuses one of an unknown type there', async () => {
+  it('[IMP-12] [CL-IMP-09] keeps an event of the requested period after his first NBA game and outside a narrower declared period, with its warning, refuses one of an unknown type there, and ignores one after the requested period', async () => {
     await storeFirstNbaGame();
     const facts = [
       { on: AFTER_FIRST_GAME },
       { on: AFTER_FIRST_GAME, typeId: 'unknown-type' },
       { on: AFTER_DECLARED_END },
+      { on: AFTER_REQUESTED_END },
     ];
 
     const { checks } = await scoped(resultText(reference, facts, { period: NARROW_DECLARED }));
@@ -353,6 +363,24 @@ describe('the scope of a pasted research result', { timeout: DATABASE_TEST_TIMEO
         position: 3,
         outcome: 'added_with_warning',
         warnings: [{ kind: 'outside_declared_period' }],
+      },
+      { position: 4, outcome: 'ignored', reason: 'outside_requested_period' },
+    ]);
+  });
+
+  it('[IMP-11] warns of an event of a requested type that the result does not declare covered', async () => {
+    const { checks } = await scoped(
+      resultText(reference, [{ on: day(0) }, { on: day(1), typeId: DISPUTE }], {
+        types: [MEDIA_STORM],
+      }),
+    );
+
+    expect(checks).toMatchObject([
+      { position: 1, outcome: 'added', warnings: [] },
+      {
+        position: 2,
+        outcome: 'added_with_warning',
+        warnings: [{ kind: 'type_not_declared_covered' }],
       },
     ]);
   });

@@ -7,7 +7,6 @@ import {
   createTestDatabase,
   eventCorrections,
   eventTypes,
-  imports,
   journalEntries,
 } from '@/lib/db';
 import * as schema from '@/lib/db';
@@ -185,6 +184,13 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     return id;
   }
 
+  /** The journal entry of a refusal in B's request. */
+  const refusalEntry = (refusal: string, sizeBytes: number): unknown => ({
+    messageKey: 'import_refused',
+    backtestRequestId: requestId,
+    messageParams: { refusal, sizeBytes },
+  });
+
   /** The journal entries of refused results, and how many entries the journal holds. */
   async function journal(): Promise<{ refused: readonly unknown[]; total: number }> {
     const refused = await db
@@ -218,20 +224,13 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
 
     expect(refused).toMatchObject({ ok: false, error: { kind: 'result_refused', offer: null } });
     expect(await journal()).toStrictEqual({
-      refused: [
-        {
-          messageKey: 'import_refused',
-          backtestRequestId: requestId,
-          messageParams: { refusal: 'text_too_large', sizeBytes: MAX_PASTED_BYTES + 1 },
-        },
-      ],
+      refused: [refusalEntry('text_too_large', MAX_PASTED_BYTES + 1)],
       total: before.total + 1,
     });
     expect(await rowCounts()).toStrictEqual({
       ...tables,
       [getTableName(journalEntries)]: before.total + 1,
     });
-    expect(await db.select({ total: count() }).from(imports)).toStrictEqual([{ total: 1 }]);
   });
 
   it('[CL-IMP-33] [IMP-03] stores nothing for a result that is not refused, whatever it holds and the owner decides', async () => {
@@ -250,13 +249,16 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       ok: false,
       error: { kind: 'result_refused' },
     });
+    // Neither its covered types nor its covered period can be read: two blocking errors.
+    const twice = ofB([]).replace(MEDIA_STORM, 'unknown-type').replace(PERIOD_END, 'unknown');
+    expect(await checked(twice)).toMatchObject({
+      ok: false,
+      error: { errors: [{ kind: 'covered_types_invalid' }, { kind: 'covered_period_invalid' }] },
+    });
     const { refused } = await journal();
     expect(refused).toStrictEqual([
-      {
-        messageKey: 'import_refused',
-        backtestRequestId: requestId,
-        messageParams: { refusal: 'no_result_found', sizeBytes: UNREADABLE_BYTES },
-      },
+      refusalEntry('no_result_found', UNREADABLE_BYTES),
+      refusalEntry('covered_types_invalid', Buffer.byteLength(twice)),
     ]);
   });
 
@@ -277,13 +279,7 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       },
     });
     const { refused } = await journal();
-    expect(refused).toStrictEqual([
-      {
-        messageKey: 'import_refused',
-        backtestRequestId: requestId,
-        messageParams: { refusal: 'other_request', sizeBytes: Buffer.byteLength(text) },
-      },
-    ]);
+    expect(refused).toStrictEqual([refusalEntry('other_request', Buffer.byteLength(text))]);
   });
 
   it('[CL-IMP-32] [IMP-07] asks to confirm the attachment of a result without its reference to the request of its player', async () => {
@@ -326,6 +322,8 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
         toConfirm: [{ candidates: ['2019-20', '2020-21'], count: 5 }],
       },
     ]);
+    const empty = previewOf(await checked(ofB([])));
+    expect(empty).toMatchObject({ mode: 'first_import', noNewEvent: false });
   });
 
   it('[IMP-28] [IMP-25] offers addition by default and replacement over saved events, and announces no new event for the same result pasted again', async () => {

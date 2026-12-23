@@ -279,6 +279,13 @@ describe('the taxonomy facts of the checks', { timeout: DATABASE_TEST_TIMEOUT_MS
       .set({ status: 'validated', withdrawalReasonKind: null, withdrawalReason: null })
       .where(eq(eventTypes.id, T2));
     await absorb(T2, T1, { at: THIRD_MERGE, version: 2, coversUnion: true });
+    // A change of an earlier instant whose row comes last.
+    await db.insert(eventTypeStatusChanges).values({
+      eventTypeId: T2,
+      changedAt: new Date(SECOND_MERGE),
+      fromStatus: 'validated',
+      toStatus: 'withdrawn',
+    });
 
     expect(await factsOf(T2)).toStrictEqual([
       { id: T2, standing: 'merged', survivorId: T1, mergeVersion: 2, mergeCoversUnion: true },
