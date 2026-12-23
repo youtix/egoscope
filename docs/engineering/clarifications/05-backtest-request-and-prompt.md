@@ -274,7 +274,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Ruling:**
   - A detected event attaches to the player's request to do exactly when, without that request, the routing of BKT-30 would have created one: a player who is not profiled (BKT-03), or whose coverage lacks the event's type (BKT-04).
   - For a profiled player whose coverage includes the type, the event gets its alert sheet alone, and nothing is attached, with or without a request to do.
-  - Not in the code on `main`: BI-backtests-detection (issue #192) builds it.
+  - As built (reading (m)(3) of pull request #825, CL-BKT-31): `routeDetectedEvent` of `@/lib/backtests` (`src/lib/backtests/detection.ts`) takes the case from `routingOf`, which gives `backtest_need` when `isProfiled` is false, `alert_sheet` when the coverage has no entry of the type or includes it (`entry === undefined || entry.isIncluded`), and `alert_sheet_type_not_covered` otherwise; for `alert_sheet` it does not look at the player's status and attaches nothing, and for the two others, for an active player only (CL-JOU-05: `requestingPlayer` gives none unless `statusGates(event.playerStatus).detectionBacktestRequests`, and nothing is then attached or created), it attaches the event to the player's request to do when `requestToDo` finds one (`attachDetectedEvent`), and otherwise creates a request born of the detection (`createFromDetection`), unless no research type is validated or none has a day to research (`newRequest` gives none, BKT-02, BKT-08).
 - **Why:** CL-BKT-08 step 1 adds the type of every attached event to the request, which would ask again for a type already covered.
 - **Owner review:** no
 
@@ -298,9 +298,33 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Problem:** a detection run can attach a detected event to a request to do and move its derived deadline while the owner edits that request; nothing says whether such a link moves the request's version, which would refuse the owner's edit as changed elsewhere.
 - **Ruling:** as decided (coordinator ruling of 18 December):
   - An attachment of a detected event to a request, and a move of its derived deadline, leave `backtest_requests.row_version` as it is: the version moves when a save changes the object's own stored fields (CL-IHM-18); a link row that a task attaches is no save of the object, so the owner's open edit of the request is not refused as changed elsewhere because a detection ran.
-  - Not in the code on `main`: BI-backtests-detection (issue #192) builds it.
+  - As built (point (s)(3) of pull request #825): `attachDetectedEvent` of `src/lib/backtests/detection.ts` writes through `link` one row of `backtest_request_events` (`onConflictDoNothing`), with `attached_at` the instant of the routing, and no column of `backtest_requests`; the deadline and the rank are derived again at each read (`urgentDeadlines` of `detection-reads.ts`), so nothing moves the version.
 - **Why:** the owner edits the request's types and periods, which a link does not change; refusing his edit each time a detection runs would make the request hard to edit while detection works.
 - **Owner review:** yes — should a request's version stay unchanged when a task attaches a detected event or moves its derived deadline, so that the owner's edit in progress is not refused?
+
+## CL-BKT-31 — Routing a detected event, as built
+
+- **Affects:** BKT-01, BKT-03, BKT-07, BKT-09, TEL-09; CL-BKT-03, CL-BKT-28
+- **Problem:** BKT-30 routes each detected event by the player's profile and coverage, and CL-BKT-28 says when it attaches to a request to do; nothing says what the routing does in Lot 1, whether it journals, which coverage a calendar-derived type has, for whom a moved deadline is notified, nor in which order a request's attached events show.
+- **Ruling:** as built by BI-backtests-detection (pull request #825), with `routeDetectedEvent(tx, { eventId, passId })` of `@/lib/backtests` (`src/lib/backtests/detection.ts`, its reads in `detection-reads.ts`):
+  1. The lot gate comes before any read: while Lot 2 is inactive, the routing answers `lot_inactive` and writes nothing (`if (!isDetectionActive()) return err('lot_inactive')`, where `isDetectionActive` is `isLotActive(2)`).
+  2. Creating a request or attaching an event writes no journal line of its own (reading (m)(2)): `createFromDetection` and `attachDetectedEvent` call no `record` of `@/lib/journal`, since the journal keys of the requests are the owner's actions and the detection pass journals its own routing; `createFromDetection` emits `backtest_request_to_do` for a player who is not profiled.
+  3. A profiled player whose type a backtest covers gets the alert sheet alone, nothing attached; coverage counts validated research types only (CL-BKT-03), so a detected event of a calendar-derived type gets the alert sheet alone too, for a profiled player: `routingOf` answers `alert_sheet` when `entry === undefined || entry.isIncluded`, and a calendar-derived type has no entry. For a player who is not profiled, `routingOf` answers `backtest_need` for any type, before it reads the coverage. An event of origin `calendar` is not routed here: `detectedEvent` reads events of origin `detected` alone, so the answer is `event_not_found`.
+  4. `deadline_changed` is emitted only for a player who is not profiled (TEL-09), also when the request moves from no urgent deadline to one: `attachDetectedEvent` emits `backtest_request_deadline_changed` when `movedDeadline` of `@/lib/stats-engine` gives a move and `detection.uncovered === undefined`, which holds only for a player who is not profiled.
+  5. `attachedEvents(db, requestId, at)` gives the attached events in a fixed order (point (n)): by the start of the expected game, earliest first, the deemed start for a time to be determined, the events without a known game after the others, then by identifier (`orderAttachedEvents` of `@/lib/stats-engine`); in Lot 1 it gives no event and sends no statement.
+- **Why:** these are the readings of pull request #825 where the specs and CL-BKT-28 leave room: Lot 1 detects nothing, the owner's journal names his own actions, and TEL-11 has a profiled player's alert announce his supplement or deadline.
+- **Owner review:** no
+
+## CL-BKT-32 — The players' rows are locked before a request is decided
+
+- **Affects:** BKT-01, BKT-07, JOU-19; CL-BKT-26
+- **Problem:** a request to do is decided from a player's status, and a withdrawal or a deletion changes that status and cancels the request to do that it finds; a creator that read the status without a lock could insert its request after that cancellation found nothing.
+- **Ruling:**
+  - Every operation that creates a request to do, or reads a player's status to decide one, first locks the rows of the players concerned with `lockPlayers(tx, playerIds)` of `src/lib/backtests/request-player.ts`, `FOR SHARE` and in ascending order of identifier, before its first read of a player.
+  - As built by F-followups-request-withdraw-race (pull request #890): `lockPlayers` drops the identifiers that are no uuid (`isUuid`), sorts the others by code units (`toSorted(byCodeUnits)`) and sends no statement when none is left; `requestablePlayer` reads the player behind the lock; `createRequest` calls it through `requestablePlayer`, and `acceptSupplement` for one player through `playerGate`, before it reads him. The form of `acceptSupplement` for every listed player of a type does not know its players beforehand: it reads the proposals first (`readStates`), then locks the chosen players and judges them again by their locked status (`stillRequestable`, which leaves out a player whose row is gone or withdrawn), before it creates anything. `lockPlayers` and `requestablePlayer` are internal to `backtests`.
+  - Not in the code on `main`: `routeDetectedEvent` takes no lock itself; CD-detection-classify (issue #244), its first caller, locks before it.
+- **Why:** a withdrawal or a deletion that runs at the same time waits for the decision, which never creates a request to do for a player who has just left.
+- **Owner review:** no
 
 ## Passed to the glossary
 

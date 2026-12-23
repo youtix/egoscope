@@ -160,7 +160,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - Hence two date-only public dates are within the window when at most 2 calendar days apart (`CA-IMP-13`: 14 and 15 January), and `CA-IMP-26` holds (a reference date on 1 March and a public date of 2 March).
   - The 2 days are the correspondence window of CL-IMP-34.
   - When an event has several correspondences, the one with the lowest identifier is taken.
-  - Not in the code on `main`: BI-imports-duplicates (issue #193) builds it.
+  - As built (pull request #773): `findDuplicates` of `src/lib/imports/duplicates.ts` compares each result event with the saved ones through `classify` of `@/lib/stats-engine` (`src/lib/stats-engine/correspondence/match.ts`), whose `isWithinWindow` takes two instants as within the window when `Math.abs(date.at - other.at) <= windowDays * MS_PER_DAY`, and otherwise compares the nearest of the days that each date stands for (`daySpan`: the date itself, or the dates of the instant from UTC−12 to UTC+14); a correspondence names the first saved event in ascending identifier for which `classify` gives `duplicate` (`savedDuplicatesOf`, over `eventsOfPlayer`).
 - **Why:** where a time is missing, every zone is allowed for the timed side, so no correspondence is missed. Spreading a date-only day over 50 hours of absolute time on both sides would stretch the 2-day window to 4 calendar days and, since a duplicate is not added by default (IMP-26), silently drop distinct facts (H-01).
 - **Owner review:** yes — this fixes how wide "2 days apart" is in practice; a wider reading would merge more distinct facts by default.
 
@@ -211,8 +211,13 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - It is recomputed whenever the sources, the public date, the schedule or the player's participation in a game changes.
   - The first official game of the player's teams after an instant, which keeps a game he did not play, is the first entry of `gameLog`; it is not the expected game shown (CL-DET-30), and gets no export of its own.
   - As built: `gameLog` of `games` (`src/lib/games/queries.ts`) gives that game as its first entry, which the event page reads for a calendar-derived event's game (`derivedGame`, `src/app/(app)/events/[eventId]/queries.ts`). In the attachment walk, `withPrecedence` (`src/lib/stats-engine/measured-game/attachment.ts`) passes its first candidate, the same game, to `classifyPrecedence` only while the walk reaches no game he played (`measuredGame === undefined`); when it reaches one, it classifies with `precedenceOver` against that measured game, and an uncertain result shifts the reference instant to the end of that game's US date in Pacific time and walks again from there, never classifying again.
+  - The precedence of an event of the evaluation, read with CL-SEN-05, is:
+    - `null` when its attachment has none (calendar-derived and detected events);
+    - `to_verify` when a rule before the walk decides its case (CL-SEN-05 steps 2 to 5: season not covered, mapping not established, season not read), since the case did not use the attachment and its game dates are not known;
+    - otherwise the attachment's precedence, the class its case was decided with (`uncertain` after its one shift included, `to_verify` while the walk reaches no game and no source precedes the first game).
+  - Not in the code on `main`: SS-sensitivity-event-precedence (issue #905) writes it at a recalculation. Today a recalculation never rewrites a stored precedence, an import's `to_verify` included: `playerUnit` of `src/lib/sensitivity/job-units.ts` passes the empty map `NO_PRECEDENCES`, and `recordCaseLinks` of `src/lib/events/links.ts` writes `precedence` only when a link gives one (`precedence !== undefined`).
 - **Why:** follows IMP-18's three rules with one test per source; comparing a date-only source with the game's US date is how IMP-18's "game day" reads under TRV-72, and the shortcut only spares the owner a « à vérifier » that can only end « établie ».
-- **Owner review:** no
+- **Owner review:** yes — should an event whose case a rule before the walk decides show "to verify" rather than the class of an attachment its case did not use?
 
 ## CL-IMP-18 — Recovering a cut result
 
@@ -246,7 +251,7 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
 - **Ruling:**
   - For each type T of the new import's retained coverage, with its retained period P, replacement deletes the player's historical events of type T brought by any earlier import, whatever its request, whose calendar date lies in P. Events of other types, events outside P and detected events are untouched. Coverage periods brought by earlier imports are kept, since coverage is a union; the new import's periods are added. The preview counts the deletions and, among them, the manually corrected events (IMP-29).
   - In a replacement, the saved events of the replaced scope are not candidates for a correspondence.
-  - Not in the code on `main`: BI-imports-duplicates (issue #193) builds it.
+  - As built (pull request #773): `replacementScope(db, playerId, retainedPeriods)` of `src/lib/imports/duplicates.ts` gives, for each type of the retained coverage, the player's events of `origin = 'historical'` whose `reference_date_on` lies between the start and the end of that type's period, both included, with how many were corrected by hand (a row of `event_corrections` exists) and the two totals of the preview; `findDuplicates` leaves them out of its candidates (`candidates`: `event.origin !== 'historical' || deleted.has(event.playerEventId)`).
 - **Why:** coverage is per type, so the deletion follows each type's retained period.
 - **Owner review:** no
 
@@ -319,7 +324,8 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - A matching event is a flagged event: it shows, beside it, the flag "matches an event you withdrew", with no other detail, and the choice "don't record — sensitive data". Nothing is preselected and nothing is declined automatically (ADR 0017). Declining increases the withdrawn-events counter (IMP-37, CL-DSN-04).
   - The save confirmation says how many flagged events will be recorded. Recording a flagged event erases the fingerprints it matches (CL-DSN-06).
   - The withdrawal fingerprints are checked only for the events that the save would record and that have their type.
-  - Not in the code on `main`: BI-imports-duplicates (issue #193) builds it.
+  - As built (pull request #773): `findDuplicates` of `src/lib/imports/duplicates.ts` gives the flag alone, `flagged`, true when `matchesWithdrawalFingerprint` of `@/lib/events` answers other than `none` (`fingerprints[at] !== 'none'`); it asks for the events that the save would record, added or kept as distinct (`kept`), under their type after any merge or split attachment, and declines nothing.
+  - Not in the code on `main`: BI-imports-check (issue #223) gives the flag to the preview; BI-imports-save (issue #242) asks for the confirmation, counts a declined event, and erases the fingerprints that a recorded one matches.
 - **Why:** follows ADR 0017 and file 13's ruling; the confirmation keeps a withdrawn sensitive fact from coming back unseen without asking a separate answer per event.
 - **Owner review:** yes — the save confirmation counts the recorded events that match a withdrawal, and recording one of them takes that withdrawal back.
 
@@ -403,6 +409,19 @@ The decision records (`docs/adr/`, `docs/engineering/spec-deviations.md`) and th
   - Examples: a correction of the research confidence alone on an event of a withdrawn type passes; one that keeps a stored source of a domain disallowed since and changes the description passes; one that adds a source of a disallowed domain is refused with the import's message; one that changes the type to a withdrawn one is refused; one that changes the public date to another day still before the player's first NBA game is refused.
   - The code is `checkEventParts` (`src/lib/ai-exchange/research-result/check-event-parts.ts`), which gives the problems of each part of an event, and `correctionCauses` (`src/lib/imports/correction-causes.ts`), which keeps those that the correction brings.
 - **Why:** IMP-32 judges the modification, not the event, and says that the date checks apply when the owner changes the public date; judged on the whole event, a correction of one field would be refused for a problem it did not make, and the owner could only delete the event.
+- **Owner review:** no
+
+## CL-IMP-38 — Duplicates in a research result, as built
+
+- **Affects:** IMP-25, IMP-26, IMP-29; CL-IMP-13, CL-IMP-20, CL-IMP-28, CL-IMP-34
+- **Problem:** IMP-25 and IMP-26 compare the events of a result with the saved ones and with one another; nothing says which of the two comparisons comes first, which saved event is named when several correspond, how an event kept as distinct is compared, nor by which date and links a chain of duplicates is compared.
+- **Ruling:** as built by BI-imports-duplicates (pull request #773), in `findDuplicates` and `replacementScope` of `src/lib/imports/duplicates.ts`:
+  1. The events that a replacement replaces are not candidates for a correspondence (IMP-25, IMP-29, CL-IMP-20): `candidates` leaves out those of `search.replacement`. Among several saved events that correspond, the one of lowest identifier is named (IMP-26): `savedDuplicatesOf` takes the first (`saved.find`) of the events that `eventsOfPlayer` gives in ascending identifier.
+  2. An event typed `keep_as_distinct` is compared as an added one: `kept` holds it (`!savedOriginals.has(index) || search.keptAsDistinct.has(index)`), so it gets its possible duplicates and its flag, and `keptDistinctFrom` names the saved event it corresponds to. CL-IMP-28 flags an event when its fingerprint is recorded (an answer other than `none`), does not compare an event that awaits its split choice (`awaiting_type`, `eventTypeId === null` in `typedResults`), and does not count a later `same_fact`: an event answered so afterwards is not recorded, so it is not one of the flagged events to record.
+  3. The rule inside the result comes first, over every typed event, the duplicates of a saved event included (`duplicatesInResult` of `@/lib/stats-engine`, whose answer `findDuplicates` reads before `savedOriginals`), so that the same result pasted again in complement mode adds nothing. Events chain by their links only; the first event of a chain is compared with the saved events by its own date and by the links of the whole chain (`chained`), and a later event without a common link joins a chain only when its date is close to that of the chain's first event: one close in date to a duplicate alone is kept (CL-IMP-13). "Distinct events" overrides only against saved events: the first of two corresponding events of the result is always the one kept.
+  4. Example (the bridge): R0 dated 2021-01-13 with link A, R2 dated 2021-06-01 with link C and R3 dated 2021-01-14 with link C, of one type, give `[added, added, resultDuplicate(0)]`: R3 is the duplicate of the first event it corresponds to, and its link joins R0 alone.
+  5. Only the kept events' subjects go to the ledger (`matchesWithdrawalFingerprint(db, kept.map((event) => event.subject))`, one batch), never those of a duplicate left out; the window of CL-IMP-34 is read twice in one call, by `findDuplicates` for the comparisons and by the ledger for the fingerprints, from the same key `imports.duplicateMaxDateGapDays`.
+- **Why:** a chain that does not depend on what is saved gives the same preview for the same result, and the owner's "distinct events" answers a question about a saved event only.
 - **Owner review:** no
 
 ## Passed to the glossary

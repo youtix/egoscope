@@ -266,6 +266,26 @@ The decision records (`docs/adr/`, with the register `docs/engineering/spec-devi
 - **Why:** these readings follow CL-TAX-19 and the lock order of the derivation; a lease no longer than a function of the host may run lets a run that died leave its request to the next one (TRV-30), and reading the types in each player's transaction keeps a withdrawal or a change from being half applied (CL-TAX-20, CL-TAX-22).
 - **Owner review:** no
 
+## CL-TAX-25 — The second confirmation of a rejected proposal
+
+- **Affects:** TAX-13, TAX-17; CL-TAX-16
+- **Problem:** the owner confirms the rejection of a proposed type, and CL-TAX-16 erases its illustration sources with it; nothing says whether the rejection also asks for the second step that a confirmation keeps for what cannot be undone.
+- **Ruling:** as decided (coordinator decisions on the type screens, 22 December):
+  - Rejecting a proposed type asks for a second confirmation (`secondStep` of the confirmation, `CLAUDE.md` "Design system") only when the proposal holds illustration sources, which the rejection erases with it (CL-TAX-16); a proposal without sources is rejected after one confirmation.
+  - Not in the code on `main`: PT-screen-type-sheet (issue #229) builds it.
+- **Why:** the second step is kept for what cannot be undone, and a rejection without sources loses nothing that a new proposal cannot give back.
+- **Owner review:** yes — should the rejection of a proposal ask for a second confirmation only when it holds illustration sources? The other choice asks for it at every rejection.
+
+## CL-TAX-26 — The choice of the surviving type starts empty
+
+- **Affects:** TAX-27
+- **Problem:** the merge screen lets the owner change the type that survives the merge; nothing says whether "Change the choice" starts from the type chosen before or from no type.
+- **Ruling:** as decided (coordinator decisions on the type screens, 22 December):
+  - On the merge screen, "Change the choice" of the surviving type starts with no type chosen, so that the owner chooses it again, and the merge cannot be saved until one is chosen.
+  - Not in the code on `main`: PT-screen-types-merge (issue #231) builds it.
+- **Why:** a choice taken again on purpose is never a default that the owner did not look at.
+- **Owner review:** yes — should "Change the choice" start empty rather than keep the type chosen before?
+
 ## Ruled elsewhere
 
 - **Dating a media storm in detection** — owned by 04: ruled by CL-DET-27 (the event is created only when the grouped articles reach the sheet's coverage threshold, CL-TAX-14, in distinct outlets within its window; the reference instant is that of the article that reaches it).

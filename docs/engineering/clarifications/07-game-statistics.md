@@ -166,7 +166,7 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
   - The known quota is the limit the service sheet states: the provider's, or, for the chosen source, which publishes none, the app's own ceilings (200 file requests and 2 GB a day, a file request counted once whatever its redirect, one download at a time, warning at 80 %). The app counts against it and keeps the 10 % reserve for priority levels 1 and 2 (STA-39). A quota answer stops requests until the reset the answer or the service sheet gives, otherwise until the next period of those ceilings, and opens "quota reached".
   - The end-date estimate of STA-41 uses the known quota.
   - A unit that waits because the application's own ceiling was reached, the reserve kept (STA-39), and that is then raised to level 1 or 2 of STA-40, is due at once, since the reserve is kept for those levels; a wait after an outage (STA-36) is never brought forward by a new need; a quota answer of the source itself stops every level until its reset.
-  - Not in the code on `main`: F-followups-games (issue #615) builds it.
+  - As built (pull request #885): `request` of `src/lib/games/fetch-requests.ts` brings a unit's next attempt forward only when its `wait_reason` is null, its level was above `LAST_RESERVED_LEVEL` (2) and the new one is 1 or 2, so a unit at level 2 asked at level 1 keeps its wait; a unit that waits after an outage (`outage`) or for a quota answer of the source (`quota`) keeps its next attempt. `settleDeferral` of `outage-deferral.ts`, which settles a call that the quota guard deferred, moves `next_attempt_at` alone and releases the lease: the unit keeps its failures in a row and the reason it waited for, null when it had none.
 - **Why:** turns "observed" into tested answer classes and gives the reserve a number to apply to.
 - **Owner review:** no
 
@@ -343,15 +343,14 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
 ## CL-STA-32 — The candidate search: which names, and what a close name is
 
 - **Affects:** STA-03, JOU-08, JOU-10, CA-STA-15; CL-JOU-04, CL-JOU-13 (file 01 rulings), CL-STA-29
-- **Problem:** STA-03 has the application present the candidates « homonymes et noms proches compris », and JOU-10 has the owner confirm one. Neither says which of the player's names are searched or what a close name is. As built, the search also uses a first-name-only spelling variant, which JOU-08 lists for press texts. Over up to 34 seasons, that variant makes every player with a word that starts like it a candidate.
+- **Problem:** STA-03 has the application present the candidates « homonymes et noms proches compris », and JOU-10 has the owner confirm one. Neither says which of the player's names are searched or what a close name is. JOU-08 also lists a first-name-only spelling variant, for press texts: over up to 34 seasons, a search by that variant would make every player with a word that starts like it a candidate.
 - **Ruling:**
-  1. The searched names are the followed player's display name and his spelling variants (kind `spelling`), never his nicknames. A spelling variant of one word is left out when the display name has several words; a display name of one word is searched as it is. A name that has no word once folded (rule 2), such as one made of punctuation alone, is not searched.
+  1. The searched names are the followed player's display name and his spelling variants (kind `spelling`), never his nicknames. A spelling variant of one word is left out when the display name has several words; a display name of one word is searched as it is. As built, `namesToSearch` of `src/lib/games/directory.ts` leaves out a one-word variant when the display name has several words (`!isSeveralWords || wordCount(variant) !== 1`), the words counted once folded. A name that has no word once folded (rule 2), such as one made of punctuation alone, is not searched.
   2. Names are compared folded, as `foldName` (`src/lib/games/directory.ts`) does: normalized as CL-JOU-13 says, then decomposed (NFD), combining marks removed and recomposed (NFC). Words are split on every character that is neither a letter nor a digit.
   3. A stored name is close to a searched name when every word of the searched name is answered by a word of the stored name. A word is answered by a word that starts with it, or, when it has 4 letters or more (`CLOSE_WORD_MIN_LENGTH`), by a word within one substitution, insertion or deletion of it.
   4. A candidate is found when one of its stored folded names is close to one of the searched names.
   5. Candidates are ordered as `byRelevance` orders them: the same names first (a folded stored name equal to a searched name), then the latest season first, then the display name, then the source reference.
   6. Invented examples: a search for "Tobias Renwick" finds "Tobias Renwick Jr.", "Tobias Renwik" and "Tobyas Renwick", and finds neither "Toby Renwick" nor "T. Renwick"; a search for "T. Renwick" finds "Tobias Renwick".
-  7. As built, `searchNamesOf` (`src/lib/games/mapping.ts`) does not leave the one-word variant out yet: a later games task (`F-followups-games`) changes it, with a test of a first-name-only variant.
 - **Why:** a spelling variant serves the detection in press texts, where a first name alone can designate the player; in a directory of every NBA player over the covered seasons, it designates hundreds of them. Folding and one edit catch accents and typing slips without matching another player's whole name.
 - **Owner review:** yes — the candidate search leaves out a one-word spelling variant of a several-word name, and counts a name as close when each word of the searched name is answered by one of its words, one that starts with it or, from 4 letters, is one letter away from it; the owner can still add the candidate's exact spelling as a variant.
 
@@ -381,6 +380,31 @@ These rulings take into account the stats source chosen on 2026-11-11 (`docs/ser
   9. The source's recovery is recorded before the unit's rows, in a transaction of its own (`recordRecovery` in `storeAnswer` of `fetch-store.ts`), so a refused answer still closes "Stats source unavailable" (STA-37, CA-STA-12).
 - **Why:** a new player must get his data at once, and a need that came during a read must never be lost (TRV-29, TRV-30); storing one game's lines for the players the last read asked for keeps the version true to what was stored; and the source's answer proves it is back, whatever becomes of the rows.
 - **Owner review:** no
+
+## CL-STA-35 — Requests for history, as built
+
+- **Affects:** STA-40, STA-41, STA-42, STA-44, IMP-34; CL-STA-22, CL-STA-28, CL-STA-29, CL-STA-30
+- **Problem:** STA-42 reads a player's career once and IMP-34 asks for the seasons of an import's cases; nothing says in which season a pending case's day is asked, when a career or the installation read is complete, what its progress counts, nor what a request answers without a source.
+- **Ruling:** as built by SS-games-history-refetch (pull request #835), in `history.ts`, `refetch.ts` and `fetch-progress.ts` of `src/lib/games`:
+  1. `requestHistory(db, { playerId, pendingCaseDays })` files each pending case day under its season by `seasonOfDate(date, seasonSpans(db))` (`seasonSpans` of `stored-schedule.ts`; coordinator decision C-4), and under both candidates when no stored span settles it (`found.ok ? found.season : found.error.candidates`, CL-STA-28). It asks for the box scores of every season, from the first covered one, where the stored directory lists him under his established mapping and his lines are not stored, newest first: at level 4 when a case day falls in the season, at level 5 otherwise. No season is asked for a case alone.
+  2. `seasonsComplete(db, playerId)` judges from the stored data alone (coordinator decision C-5): every season where the directory lists him holds a line of his that holds data, by the predicate of the hook `onHistoryStored` (`holdsData` of `fetch-ingest.ts`: a status other than `unavailable`), and no unit of that season is pending (`isStored && !isPending`).
+  3. The installation read (`requestInstallationRead`, from `installationRead`) counts a season read once both versions are stored, those of its games (`season_games`) and of its directory (`season_players`); it is finished once every season before the current one is read (`season === current || read.has(season)`), and the current season is excused once it is finished: it then counts in the total only when it is read (`seasonsTotal: isFinished ? read.size : seasons.length`). It queues only the files that `installationRead` gives as `missing`, at level 5, and nothing once the read is finished.
+  4. `fetchProgress(db, playerId?)` gives the progress of a player's history, or of the installation read without a player: the seasons read, their total, whether it is finished, and its estimated end, the end of the UTC day by which the entered quota, its reserve kept, lets the queue read every pending unit, one file each; the estimate is null once it is finished, while no limit is entered or makes room for a file, or while no unit is pending.
+  5. `requestHistory`, `seasonsComplete`, `requestInstallationRead`, `fetchProgress` and a refetch of a player's whole history answer `not_configured` while the stats source is not configured, since they read the first covered season from it (`firstCoveredSeason`); a refetch of one game or of one season reads none, and is queued all the same.
+  6. A request takes a non-empty list of units, written in one statement (`request` of `fetch-requests.ts`); `enqueueAll` of `fetch-queue.ts` sends no statement for no need and answers null.
+- **Why:** the stored data alone says what is still to ask, so that every import can ask again without a second read of a stored season, and a season that the source may not publish yet never keeps the installation unfinished (CL-STA-30).
+- **Owner review:** no
+
+## CL-STA-36 — The level of a refetch asked from the player page
+
+- **Affects:** STA-40, STA-44; CL-STA-33
+- **Problem:** STA-44 has a refetch follow the order of STA-40, whose five levels name none for a refetch that the owner asks for; nothing says at which level the player page queues it, nor how its run starts.
+- **Ruling:** as decided (coordinator settlement of the launch check of SS-screen-games-block, 22 December):
+  - A refetch of a game or a season of the current season is queued at level 3; one of an earlier season or of the whole history at level 5.
+  - The action calls `requestRun(db, registry(), 'statistics-fetch')` after `requestRefetch` has returned, and shows the same success for `{ ok: true }` and for `inactive_task`, since the need is queued either way. On `main` the registry holds the task in both lots (`runStatisticsFetch` of `src/lib/tasks/statistics-fetch.ts`, pull request #881), so `requestRun`, which gives `inactive_task` only for a task that its registry lacks, records its run.
+  - Not in the code on `main`: SS-screen-games-block (issue #210) builds it.
+- **Why:** what the owner asks about the current season comes before the long reads of the past.
+- **Owner review:** yes — should a refetch of the current season go at level 3 and one of an earlier season or of the whole history at level 5?
 
 ## Passed to the glossary
 
