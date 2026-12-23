@@ -244,6 +244,29 @@ describe('logging out', DATABASE_SUITE, () => {
   );
 
   it.each(SCOPES)(
+    '[IHM-08] [TRV-62] keeps the cookie and every open session when the commit fails for %s',
+    async (scope) => {
+      const { auth, phone } = await twoDevices();
+      const before = await rows();
+      const dropped = new Error('Connection terminated unexpectedly');
+      const transaction = db.transaction.bind(db);
+      // The statements run and the transaction then fails, as a failed commit would: it rolls back.
+      vi.spyOn(db, 'transaction').mockImplementationOnce(async (callback, config) =>
+        transaction(async (tx) => {
+          await callback(tx);
+          throw dropped;
+        }, config),
+      );
+
+      await expect(logOutOf(auth, phone, scope)).rejects.toBe(dropped);
+
+      expect(lastSent()).toBeUndefined();
+      expect(phone.kept.cookie).toBeDefined();
+      expect(await rows()).toStrictEqual(before);
+    },
+  );
+
+  it.each(SCOPES)(
     '[IHM-08] [TRV-62] logs the owner out at the next try after a database failure for %s',
     async (scope) => {
       const { auth, phone } = await twoDevices();
