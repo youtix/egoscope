@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { toEpochMs } from '@/lib/time';
 
+import { firstLabels } from './first-labels';
 import { verdictHistoryProps } from './verdict-history-props';
 
 import type { VerdictChangeEntry } from '@/lib/sensitivity';
@@ -30,11 +31,9 @@ const CHANGES: readonly VerdictChangeEntry[] = [
 
 describe('verdictHistoryProps', () => {
   it('[SEN-37] writes each change in the order of the read, dated in the zone, with the old and the new verdict and confidence in words and its cause', () => {
-    expect(verdictHistoryProps(CHANGES, PARIS)).toStrictEqual({
+    expect(verdictHistoryProps(CHANGES, PARIS, firstLabels())).toStrictEqual({
       heading: 'Verdict history',
       labels: {
-        verdict: { text: 'Verdict', term: 'verdict', plain: false },
-        confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: false },
         before: 'Before',
         after: 'After',
         cause: 'Cause',
@@ -43,6 +42,10 @@ describe('verdictHistoryProps', () => {
         {
           key: '0',
           changedAt: 'Tue 1 Jul 2025, 09:00',
+          terms: {
+            verdict: { text: 'Verdict', term: 'verdict', plain: false },
+            confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: false },
+          },
           before: { verdict: 'possible, increase', confidence: 'Medium' },
           after: { verdict: 'inconclusive', confidence: 'Low' },
           cause: 'Parameter change',
@@ -50,6 +53,10 @@ describe('verdictHistoryProps', () => {
         {
           key: '1',
           changedAt: 'Wed 2 Jul 2025, 10:15',
+          terms: {
+            verdict: { text: 'Verdict', term: 'verdict', plain: true },
+            confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: true },
+          },
           before: { verdict: 'inconclusive', confidence: 'Low' },
           after: { verdict: 'probable, decrease', confidence: 'High' },
           cause: 'New cases',
@@ -64,6 +71,21 @@ describe('verdictHistoryProps', () => {
   });
 
   it('[SEN-37] [IHM-56] gives no entry, and why, before any change', () => {
-    expect(verdictHistoryProps([], PARIS).entries).toStrictEqual([]);
+    expect(verdictHistoryProps([], PARIS, firstLabels()).entries).toStrictEqual([]);
+  });
+
+  it("[IHM-15] [CL-IHM-26] writes plain from the first change a term that another part of its block labeled first, by the block's one tracker", () => {
+    const isPlain = firstLabels();
+    isPlain('verdict');
+
+    expect(
+      verdictHistoryProps(CHANGES, PARIS, isPlain).entries.map(({ terms }) => [
+        terms.verdict.plain,
+        terms.confidence.plain,
+      ]),
+    ).toStrictEqual([
+      [true, false],
+      [true, true],
+    ]);
   });
 });

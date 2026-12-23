@@ -236,7 +236,10 @@ const TRACKED: Samples = {
   filter: filtered(TRACKED_BASE),
   filterStatus: '1 "Tracked" case of 4',
 };
-const NO_MATCH_BASE = listOf('Sample cases, filtered to none', []);
+const NO_MATCH_BASE = listOf(
+  'Sample cases, filtered to none',
+  groupsOf({ valid: [], excluded: [], notMeasurable: [], awaiting: [] }, true),
+);
 const NO_MATCH: Samples = {
   ...NO_MATCH_BASE,
   filter: filtered(NO_MATCH_BASE),
@@ -250,10 +253,12 @@ const NO_MATCH: Samples = {
 };
 
 // The verdict figures of the section above open these two terms first on the gallery's
-// page, so that the history writes them plain (CL-IHM-26).
-const HISTORY_LABELS: VerdictHistoryProps['labels'] = {
+// page, so that every change of the history writes them plain (CL-IHM-26).
+const HISTORY_TERMS: VerdictHistoryProps['entries'][number]['terms'] = {
   verdict: { text: 'Verdict', term: 'verdict', plain: true },
   confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: true },
+};
+const HISTORY_LABELS: VerdictHistoryProps['labels'] = {
   before: 'Before',
   after: 'After',
   cause: 'Cause',
@@ -270,6 +275,7 @@ const HISTORY: VerdictHistoryProps = {
     {
       key: '0',
       changedAt: 'Tue 1 Jul 2025, 09:00',
+      terms: HISTORY_TERMS,
       before: { verdict: 'possible, increase', confidence: 'Medium' },
       after: { verdict: 'inconclusive', confidence: 'Low' },
       cause: 'Parameter change',
@@ -277,6 +283,7 @@ const HISTORY: VerdictHistoryProps = {
     {
       key: '1',
       changedAt: 'Mon 17 Nov 2025, 08:30',
+      terms: HISTORY_TERMS,
       before: { verdict: 'inconclusive', confidence: 'Low' },
       after: { verdict: 'possible, increase', confidence: 'Low' },
       cause: 'New cases',
@@ -284,6 +291,7 @@ const HISTORY: VerdictHistoryProps = {
     {
       key: '2',
       changedAt: 'Fri 5 Dec 2025, 18:45',
+      terms: HISTORY_TERMS,
       before: { verdict: 'possible, increase', confidence: 'Low' },
       after: { verdict: 'probable, increase', confidence: 'Medium' },
       cause: 'Baseline updated',
@@ -299,10 +307,11 @@ const NO_HISTORY: VerdictHistoryProps = { ...HISTORY, entries: [] };
  * case excluded by two criteria, one of them the owner's, a provisional gap on a
  * partial baseline, and a tracked case derived from the calendar, without a reference
  * instant, its game's time to be determined; every group empty; a filter by origin
- * with its total and its way back; a filter that leaves no case; a history of changes
- * of several causes, and one without a change. As on a screen, only the first label
- * of each term on the gallery's page opens its definition; the others are plain, the
- * history's verdict and profile confidence among them (CL-IHM-26).
+ * with its total and its way back; a filter that leaves no case, above its four groups
+ * said empty; a history of changes of several causes, and one without a change. As on
+ * a screen, only the first label of each term on the gallery's page opens its
+ * definition; the others are plain, the history's verdict and profile confidence among
+ * them (CL-IHM-26).
  */
 export function CaseSamples(): ReactNode {
   return (

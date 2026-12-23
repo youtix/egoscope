@@ -72,7 +72,7 @@ export type CaseListProps<F extends string, C extends string> = Readonly<{
   groups: readonly CaseListGroup<C>[];
   /** The label of the link that opens a case. */
   openLabel: string;
-  /** What shows instead of the groups when the filter leaves no case: why, and the way back (IHM-56). */
+  /** Why the filter leaves no case, and the way back, shown above the empty groups (IHM-56). */
   noMatch: Readonly<{
     title: string;
     reason: string;
@@ -87,7 +87,10 @@ export const LEVEL_BELOW: Readonly<Record<FigureHeadingLevel, HeadingLevel>> = {
   h3: 'h4',
 };
 
-/** A label as text, or as the glossary term it names, the verdict history's too. */
+/**
+ * A label as text, or as the glossary term it names, the verdict history's too: the term
+ * opens its definition unless the label is `plain` (IHM-15, CL-IHM-26).
+ */
 export function labelOf({ text, term, plain }: CaseListLabel): ReactNode {
   return term === undefined ? text : <GlossaryTerm term={term} label={text} plain={plain} />;
 }
@@ -188,8 +191,9 @@ function Group<C extends string>({
  * its minutes, its index, its baseline and its gap, and the link that opens it, from
  * which every counted event opens its sources or its game (SEN-40, IHM-24, IHM-46,
  * IHM-48, VUE-05, CL-VUE-15); the filter by origin with the cases it leaves of the
- * total; and the statement that the source rounds minutes (CL-STA-06). Every text and
- * value comes written in its props.
+ * total; the statement that the source rounds minutes (CL-STA-06); and, when the filter
+ * leaves no case, why and the way back, above the four groups, which stay shown and say
+ * that they are empty (IHM-48, IHM-56). Every text and value comes written in its props.
  */
 export function CaseList<F extends string, C extends string>({
   heading,
@@ -207,11 +211,7 @@ export function CaseList<F extends string, C extends string>({
       <FilterForm {...filter} />
       {filterStatus !== null && <p className="font-medium">{filterStatus}</p>}
       <p className="text-ink-muted">{notice}</p>
-      {noMatch === null ? (
-        groups.map((group) => (
-          <Group key={group.key} group={group} openLabel={openLabel} level={below} />
-        ))
-      ) : (
+      {noMatch !== null && (
         <EmptyState
           title={noMatch.title}
           reason={noMatch.reason}
@@ -219,6 +219,9 @@ export function CaseList<F extends string, C extends string>({
           headingLevel={below}
         />
       )}
+      {groups.map((group) => (
+        <Group key={group.key} group={group} openLabel={openLabel} level={below} />
+      ))}
     </Card>
   );
 }

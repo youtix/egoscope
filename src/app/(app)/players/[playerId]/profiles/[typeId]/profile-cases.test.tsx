@@ -12,11 +12,14 @@ import {
   MEDIA_STORM,
   playerWithEveryStatus,
   profiledPlayer,
+  setOwnerParam,
 } from '@/lib/testing';
-import { gameDay, toEpochMs } from '@/lib/time';
+import { formatGameTime, gameDay, toEpochMs } from '@/lib/time';
 import { assertNoBettingWords } from '@/lib/wording';
 
 import { ProfileCases } from './profile-cases';
+import { ProfileSummaryView } from './profile-summary';
+import { profileScreen } from './queries';
 
 import type { Database } from '@/lib/db';
 import type { ProfiledPlayer } from '@/lib/testing';
@@ -24,6 +27,8 @@ import type { ReactNode } from 'react';
 
 const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
+// The summary beside the block records the first view of a profile, which no test here reads.
+vi.mock(import('./first-view-actions'), () => ({ recordFirstProfileView: vi.fn() }));
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -35,9 +40,14 @@ const SECOND_EXCLUDED_GAME = 8;
 const DAY_MS = 86_400_000;
 // A uuid that names no player.
 const UNKNOWN_PLAYER = '0b6f3c1e-2d4a-4e5f-9a8b-7c6d5e4f3a2b';
+// An owner's zone that is neither UTC nor the default one, Paris.
+const TOKYO = 'Asia/Tokyo';
 
-/** A case of the profiled player excluded by the owner, on his game after the world's excluded one, with its event. */
-async function insertManuallyExcludedCase(db: Database, profiled: ProfiledPlayer): Promise<number> {
+/** A case of the profiled player excluded by the owner, on his game after the world's excluded one, with its event and that game's tip-off. */
+async function insertManuallyExcludedCase(
+  db: Database,
+  profiled: ProfiledPlayer,
+): Promise<Readonly<{ id: number; tipOff: Date }>> {
   const { player, imported } = profiled;
   const [game] = await db
     .select({ id: games.id, tipOff: games.scheduledStartAt })
@@ -65,7 +75,7 @@ async function insertManuallyExcludedCase(db: Database, profiled: ProfiledPlayer
     originImportId: imported.id,
     overrides: { referenceDateOn: eventOn, caseId: excluded.id },
   });
-  return excluded.id;
+  return { id: excluded.id, tipOff: game.tipOff };
 }
 
 /**
@@ -78,9 +88,9 @@ async function everyStatusDatabase() {
   onTestFinished(database.close);
   getDb.mockResolvedValue({ ok: true, db: database.db });
   const profiled = await profiledPlayer(database.db);
-  const manuallyExcluded = await insertManuallyExcludedCase(database.db, profiled);
+  const { id: manuallyExcluded, tipOff } = await insertManuallyExcludedCase(database.db, profiled);
   const world = await playerWithEveryStatus(database.db, profiled);
-  return { db: database.db, playerId: profiled.player.id, world, manuallyExcluded };
+  return { db: database.db, playerId: profiled.player.id, world, manuallyExcluded, tipOff };
 }
 
 /** The block of the profile at the address of `playerId` and `typeId`, with `params`. */
@@ -90,6 +100,35 @@ async function blockOf(
   params: Readonly<Record<string, string>> = {},
 ): Promise<ReactNode> {
   return ProfileCases({ playerId, typeId, searchParams: Promise.resolve(params) });
+}
+
+/** The fact of the excluded cases that the summary beside the block shows on `db`, and its reasons, each with its count. */
+async function summaryExcluded(
+  db: Database,
+  playerId: string,
+): Promise<Readonly<{ fact: string | null; reasons: readonly (string | null)[] }>> {
+  const shown = await profileScreen(db, playerId, MEDIA_STORM);
+  if (shown === null) {
+    throw new Error('The profiled player has no media storm profile.');
+  }
+  const view = render(<ProfileSummaryView screen={shown} zone="Europe/Paris" />);
+  const labels = within(view.container)
+    .getAllByRole('term')
+    .map((term) => within(term).queryByRole('button')?.textContent ?? term.textContent);
+  const fact = within(view.container).getAllByRole('definition')[
+    labels.indexOf('Excluded (doubtful case)')
+  ];
+  const result = {
+    fact: fact?.textContent ?? null,
+    reasons:
+      fact === undefined
+        ? []
+        : within(fact)
+            .getAllByRole('listitem')
+            .map((item) => item.textContent),
+  };
+  view.unmount();
+  return result;
 }
 
 /** The group of the list, a region named by its heading, whose name starts with `name`. */
@@ -119,8 +158,11 @@ describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getAllByText('The source rounds minutes to the nearest minute.')).toHaveLength(1);
   });
 
-  it('[CA-IHM-11] [IHM-24] [IHM-48] lists the two excluded cases of a profile under "Excluded cases", each with its criteria', async () => {
-    const { playerId, world, manuallyExcluded } = await everyStatusDatabase();
+  it('[CA-IHM-11] [IHM-24] [IHM-48] lists the two excluded cases of a profile under "Excluded cases", each with its criteria, and the summary beside it counts them', async () => {
+    const { db, playerId, world, manuallyExcluded } = await everyStatusDatabase();
+    const summary = await summaryExcluded(db, playerId);
+    expect(summary.fact).toMatch(/^2 /u);
+    expect(summary.reasons).toStrictEqual(['Unusual stakes 1', 'Excluded by you 1']);
 
     render(await blockOf(playerId, MEDIA_STORM));
 
@@ -150,7 +192,7 @@ describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(countsIn(awaiting, ['Precedence to verify'])).toStrictEqual([1]);
   });
 
-  it('[SEN-37] [VUE-05] lists the change of the verdict of the profile, from a possible increase to inconclusive, with its cause', async () => {
+  it('[SEN-37] lists the change of the verdict of the profile, from a possible increase to inconclusive, with its cause', async () => {
     const { playerId } = await everyStatusDatabase();
 
     render(await blockOf(playerId, MEDIA_STORM));
@@ -188,14 +230,41 @@ describe('ProfileCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByRole('heading', { level: 3, name: 'No change recorded yet' })).toBeVisible();
   });
 
-  it('[IHM-46] [IHM-56] says why a filter that leaves no case empties the list, against the total of every origin', async () => {
+  it('[IHM-46] [IHM-56] [IHM-48] says why a filter that leaves no case empties the list, against the total of every origin, above the four groups counted and said empty', async () => {
     const { playerId } = await everyStatusDatabase();
 
     render(await blockOf(playerId, MEDIA_STORM, { origin: 'tracked' }));
 
     expect(screen.getByText('0 "Tracked" cases of 11')).toBeVisible();
     expect(screen.getByRole('heading', { level: 3, name: 'No case of this origin' })).toBeVisible();
-    expect(screen.queryByRole('region', { name: /^Valid cases/u })).not.toBeInTheDocument();
+    const groups = [
+      'Valid cases',
+      'Excluded cases',
+      'Cases not measurable',
+      'Cases awaiting their game',
+    ].map((name) => groupNamed(name));
+    expect(groups.map((group) => group.textContent)).toStrictEqual([
+      expect.stringMatching(/^Valid cases.*0No case in this group\.$/u),
+      'Excluded cases0No case in this group.',
+      'Cases not measurable0No case in this group.',
+      'Cases awaiting their game0No case in this group.',
+    ]);
+  });
+
+  it("[CL-TRV-02] [CL-IHM-07] writes the dates of the list and of the history in the owner's zone", async () => {
+    const { db, playerId, tipOff } = await everyStatusDatabase();
+    await setOwnerParam(db, 'display.timeZone', TOKYO);
+
+    render(await blockOf(playerId, MEDIA_STORM));
+
+    const history = screen.getByRole('list', { name: 'Verdict history' });
+    expect(within(history).getByText('Tue 1 Jul 2025, 13:00')).toBeVisible();
+    const gameTime = formatGameTime(
+      { scheduledStartAt: toEpochMs(tipOff.getTime()), isStartTimeTbd: false },
+      TOKYO,
+      'short',
+    );
+    expect(within(groupNamed('Excluded cases')).getByText(gameTime)).toBeVisible();
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of each term from its first label in the block only', async () => {

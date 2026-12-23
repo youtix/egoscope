@@ -13,8 +13,6 @@ import type { VerdictHistoryProps } from './verdict-history';
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 
 const LABELS: VerdictHistoryProps['labels'] = {
-  verdict: { text: 'Verdict', term: 'verdict', plain: false },
-  confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: false },
   before: 'Before',
   after: 'After',
   cause: 'Cause',
@@ -34,6 +32,12 @@ const EMPTY: VerdictHistoryProps['empty'] = {
   reason: 'Neither the verdict nor the profile confidence has changed since the first calculation.',
 };
 
+/** The labels of the verdict and the profile confidence of a change, each `plain` or not. */
+const termsOf = (isPlain: boolean): VerdictHistoryProps['entries'][number]['terms'] => ({
+  verdict: { text: 'Verdict', term: 'verdict', plain: isPlain },
+  confidence: { text: 'Profile confidence', term: 'profileConfidence', plain: isPlain },
+});
+
 /** The history of `entries`. */
 const historyOf = (entries: VerdictHistoryProps['entries']): VerdictHistoryProps => ({
   heading: 'Verdict history',
@@ -46,6 +50,7 @@ const TWO_CHANGES = historyOf([
   {
     key: '0',
     changedAt: '01/07/2025, 09:00',
+    terms: termsOf(false),
     before: { verdict: 'possible, increase', confidence: 'Medium' },
     after: { verdict: 'inconclusive', confidence: 'Low' },
     cause: 'Parameter change',
@@ -53,6 +58,7 @@ const TWO_CHANGES = historyOf([
   {
     key: '1',
     changedAt: '02/07/2025, 10:15',
+    terms: termsOf(true),
     before: { verdict: 'inconclusive', confidence: 'Low' },
     after: { verdict: 'probable, decrease', confidence: 'High' },
     cause: 'New cases',
@@ -80,7 +86,25 @@ describe('VerdictHistory', () => {
     ]);
   });
 
-  it('[IHM-15] [CL-IHM-26] opens the definitions of the verdict and the profile confidence from the first change alone', async () => {
+  it('[IHM-15] [CL-IHM-26] opens the definitions of the verdict and the profile confidence from each label that is not plain, whichever change holds it', () => {
+    render(
+      <VerdictHistory
+        {...historyOf(
+          TWO_CHANGES.entries.map((entry, index) => ({ ...entry, terms: termsOf(index === 0) })),
+        )}
+      />,
+    );
+
+    expect(
+      screen.getAllByRole('listitem').map((item) =>
+        within(item)
+          .queryAllByRole('button')
+          .map((button) => button.textContent),
+      ),
+    ).toStrictEqual([[], ['Verdict', 'Profile confidence']]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] opens the definitions of the verdict and the profile confidence from the first change alone when its later ones are plain', async () => {
     const user = userEvent.setup();
     render(<VerdictHistory {...TWO_CHANGES} />);
 

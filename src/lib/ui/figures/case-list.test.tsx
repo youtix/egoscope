@@ -136,6 +136,14 @@ const FILLED: readonly CaseListGroup<CasePath>[] = [
   groupOf('awaitingGame', 'Cases awaiting their game', []),
 ];
 
+// The four groups once a filter leaves no case, each said empty.
+const EMPTIED: readonly CaseListGroup<CasePath>[] = FILLED.map((group) => ({
+  ...group,
+  heading: { text: group.heading.text },
+  count: '0',
+  cases: [],
+}));
+
 const NO_MATCH: NonNullable<CaseListProps<Path, CasePath>['noMatch']> = {
   title: 'No case of this origin',
   reason: 'No case has the origin you chose. Clear the filters to see every case.',
@@ -226,17 +234,25 @@ describe('CaseList', () => {
     expect(screen.getByText('1 "Tracked" case of 2')).toBeVisible();
   });
 
-  it('[IHM-56] [IHM-46] says why a filter that leaves no case empties the list, and offers the way back in place of the groups', () => {
+  it('[IHM-56] [IHM-46] [IHM-48] says why a filter that leaves no case empties the list, and offers the way back, above the four groups, each said empty', () => {
     render(
       <CaseList
-        {...listOf(FILLED, { filterStatus: '0 "Tracked" cases of 2', noMatch: NO_MATCH })}
+        {...listOf(EMPTIED, { filterStatus: '0 "Tracked" cases of 2', noMatch: NO_MATCH })}
       />,
     );
 
-    expect(screen.getByRole('heading', { level: 3, name: 'No case of this origin' })).toBeVisible();
+    expect(
+      screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
+    ).toStrictEqual([
+      'No case of this origin',
+      'Valid cases0',
+      'Excluded cases0',
+      'Cases not measurable0',
+      'Cases awaiting their game0',
+    ]);
     expect(screen.getByText(NO_MATCH.reason)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Clear the filters' })).toHaveAttribute('href', PATH);
-    expect(screen.queryByRole('heading', { name: /Valid cases/u })).not.toBeInTheDocument();
+    expect(screen.getAllByText('No case in this group.')).toHaveLength(4);
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of a term from each label that is not plain, and writes a plain one as text', async () => {
@@ -260,9 +276,13 @@ describe('CaseList', () => {
     rerender(<CaseList {...listOf(FILLED, { headingLevel: 'h3' })} />);
     expect(screen.getByRole('heading', { level: 3, name: /^Cases/u })).toBeVisible();
     expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(4);
+  });
 
-    rerender(<CaseList {...listOf(FILLED, { headingLevel: 'h3', noMatch: NO_MATCH })} />);
+  it('fits the outline of its screen: the reason of a filter that leaves no case at the level of its groups', () => {
+    render(<CaseList {...listOf(EMPTIED, { headingLevel: 'h3', noMatch: NO_MATCH })} />);
+
     expect(screen.getByRole('heading', { level: 4, name: 'No case of this origin' })).toBeVisible();
+    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(5);
   });
 
   it.each([
@@ -273,7 +293,7 @@ describe('CaseList', () => {
     ],
     [
       'filtered to no case',
-      listOf(FILLED, { filterStatus: '0 "Tracked" cases of 2', noMatch: NO_MATCH }),
+      listOf(EMPTIED, { filterStatus: '0 "Tracked" cases of 2', noMatch: NO_MATCH }),
     ],
   ])(
     '[IHM-61] passes the WCAG 2.2 AA rules and writes no betting word, %s',

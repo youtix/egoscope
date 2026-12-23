@@ -1,7 +1,6 @@
 import { paths } from '@/lib/navigation';
 import { formatDate, formatGameTime, formatInstant } from '@/lib/time';
 import {
-  definition,
   formatCount,
   formatDecimal,
   formatIndex,
@@ -10,42 +9,18 @@ import {
   valueLabel,
 } from '@/lib/wording';
 
+import { termLabel } from './first-labels';
 import { keepOrigin, originField } from './origin-filter';
 
+import type { IsPlain } from './first-labels';
 import type { CaseOrigin } from './origin-filter';
 import type { CaseEvent, CaseGroups, CaseLine } from '@/lib/sensitivity';
-import type {
-  CaseListFact,
-  CaseListGroup,
-  CaseListItem,
-  CaseListLabel,
-  CaseListProps,
-} from '@/lib/ui';
+import type { CaseListFact, CaseListGroup, CaseListItem, CaseListProps } from '@/lib/ui';
 import type { DefinedTerm } from '@/lib/wording';
 import type { Route } from 'next';
 
 /** The address of a case's page, which every case of the list opens (IHM-24). */
 type CasePath = `/cases/${string}`;
-
-/** Whether a term's label is plain: false at its first label in the block, true after (IHM-15, CL-IHM-26). */
-type IsPlain = (term: DefinedTerm) => boolean;
-
-/** A tracker of the terms labeled so far in one render of the block. */
-function firstLabels(): IsPlain {
-  const shown = new Set<DefinedTerm>();
-  return (term) => {
-    const isPlain = shown.has(term);
-    shown.add(term);
-    return isPlain;
-  };
-}
-
-/** The label of a term, in the glossary's words unless `text` gives another form, plain after its first one. */
-const termLabel = (
-  term: DefinedTerm,
-  isPlain: IsPlain,
-  text = definition(term).label,
-): CaseListLabel => ({ text, term, plain: isPlain(term) });
 
 /** The labels of the facts of a case that name no term. */
 type FactWords =
@@ -218,16 +193,23 @@ const caseCount = (groups: CaseGroups): number =>
  * IHM-56, VUE-05, CL-STA-06, CL-IHM-26): its cases of the origin chosen, in the four
  * groups of IHM-24, each with its count, in the order of the read; the filter by origin
  * on the screen at `path`, with the cases it leaves of the total of every origin, the
- * way back while it applies and why the list is empty when it leaves none; every date
- * in the owner's `zone`; and the first label of each term opening its definition.
+ * way back while it applies and, above the four groups, why the list is empty when it
+ * leaves none; every date
+ * in the owner's `zone`; and the first label of each term in the block opening its
+ * definition, by the block's tracker `isPlain`, which its other parts share.
  */
 export function caseListProps<F extends string>(
-  input: Readonly<{ groups: CaseGroups; origin: CaseOrigin | null; path: Route<F>; zone: string }>,
+  input: Readonly<{
+    groups: CaseGroups;
+    origin: CaseOrigin | null;
+    path: Route<F>;
+    zone: string;
+    isPlain: IsPlain;
+  }>,
 ): CaseListProps<F, CasePath> {
-  const { origin, path, zone } = input;
+  const { origin, path, zone, isPlain } = input;
   const groups = keepOrigin(input.groups, origin);
   const shown = caseCount(groups);
-  const isPlain = firstLabels();
   const heading = termLabel('case', isPlain, sentence('sensitivity.tallyCases'));
   const groupProps = GROUPS.map(({ key, heading: words, term }): CaseListGroup<CasePath> => ({
     key,

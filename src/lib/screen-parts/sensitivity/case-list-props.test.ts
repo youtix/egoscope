@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
 import { caseListProps } from './case-list-props';
+import { firstLabels } from './first-labels';
 
 import type { CaseGroups, CaseLine } from '@/lib/sensitivity';
 
@@ -155,9 +156,9 @@ const ALL: CaseGroups = {
 
 const NONE: CaseGroups = { measured: [], excluded: [], notMeasurable: [], awaitingGame: [] };
 
-/** The props of the list of `groups` of `origin`, in Paris. */
+/** The props of the list of `groups` of `origin`, in Paris, the first part of its block. */
 const propsOf = (groups: CaseGroups, origin: CaseLine['origin'] | null = null) =>
-  caseListProps({ groups, origin, path: PATH, zone: PARIS });
+  caseListProps({ groups, origin, path: PATH, zone: PARIS, isPlain: firstLabels() });
 
 /** The props of the group `key`. */
 const groupOf = (props: ReturnType<typeof propsOf>, key: keyof CaseGroups) =>
@@ -344,6 +345,29 @@ describe('caseListProps', () => {
     expect(propsOf(NONE).heading).toStrictEqual({ text: 'Cases', term: 'case', plain: false });
   });
 
+  it("[IHM-15] [CL-IHM-26] writes plain the terms that another part of its block labeled first, by the block's one tracker", () => {
+    const isPlain = firstLabels();
+    isPlain('case');
+    isPlain('measuredGame');
+
+    const props = caseListProps({ groups: ALL, origin: null, path: PATH, zone: PARIS, isPlain });
+
+    expect(props.heading.plain).toBe(true);
+    expect(
+      groupOf(props, 'measured')?.cases[0]?.facts.map(
+        ({ key, label }) => `${key}:${String(label.plain)}`,
+      ),
+    ).toStrictEqual([
+      'origin:undefined',
+      'referenceInstant:false',
+      'measuredGame:true',
+      'minutes:undefined',
+      'index:false',
+      'baseline:false',
+    ]);
+    expect(isPlain('normalizedGap')).toBe(true);
+  });
+
   it('[IHM-46] [CL-STA-06] offers the filter by origin without a way back, states once that minutes are rounded, and shows every case while no origin is chosen', () => {
     const props = propsOf(ALL);
 
@@ -383,6 +407,7 @@ describe('caseListProps', () => {
       ['16'],
       [],
     ]);
+    expect(props.groups.map(({ count }) => count)).toStrictEqual(['0', '1', '1', '0']);
     expect(props).toMatchObject({
       filterStatus: '2 "Tracked" cases of 5',
       filter: { fields: [{ value: 'tracked' }], resetLabel: 'Clear the filters' },
@@ -395,10 +420,16 @@ describe('caseListProps', () => {
     ).toStrictEqual(['3 "Historical" cases of 5', '1 "Historical" case of 1']);
   });
 
-  it('[IHM-56] [IHM-46] says why a filter that leaves no case empties the list, and offers the way back', () => {
+  it('[IHM-56] [IHM-46] [IHM-48] says why a filter that leaves no case empties the list, and offers the way back, above the four groups, each counted empty', () => {
     const props = propsOf({ ...ALL, excluded: [], notMeasurable: [] }, 'tracked');
 
     expect(props.filterStatus).toBe('0 "Tracked" cases of 2');
+    expect(props.groups.map(({ key, count, cases }) => [key, count, cases.length])).toStrictEqual([
+      ['measured', '0', 0],
+      ['excluded', '0', 0],
+      ['notMeasurable', '0', 0],
+      ['awaitingGame', '0', 0],
+    ]);
     expect(props.noMatch).toStrictEqual({
       title: 'No case of this origin',
       reason: 'No case has the origin you chose. Clear the filters to see every case.',

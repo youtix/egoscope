@@ -197,7 +197,7 @@ export const sensitivitySentences = {
   // detail: the headings of the other three groups; the sentence of an empty group; the
   // origin filter, its option of every origin, its button and the cases it leaves of the
   // total, "2 "Historical" cases of 10"; the list that a filter empties, and why; the
-  // labels of a change of the verdict; and why a history is empty
+  // heading of the verdict history; and why a history is empty
   excludedCases: 'Excluded cases',
   notMeasurableCases: 'Cases not measurable',
   awaitingGameCases: 'Cases awaiting their game',

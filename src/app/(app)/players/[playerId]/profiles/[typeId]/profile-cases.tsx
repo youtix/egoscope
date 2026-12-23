@@ -1,5 +1,5 @@
 import { paths } from '@/lib/navigation';
-import { caseListProps, caseOriginOf, verdictHistoryProps } from '@/lib/screen-parts';
+import { caseListProps, caseOriginOf, firstLabels, verdictHistoryProps } from '@/lib/screen-parts';
 import { listCases, verdictHistory } from '@/lib/sensitivity';
 import { CaseList, VerdictHistory } from '@/lib/ui';
 
@@ -35,16 +35,20 @@ export async function ProfileCases({
     verdictHistory(db, { profileId: profile.id }),
     searchParams,
   ]);
+  // One tracker for the whole block: a term opens its definition at its first label in
+  // the block alone, in the list or in the history (CL-IHM-26).
+  const isPlain = firstLabels();
   const cases = caseListProps({
     groups,
     origin: caseOriginOf(params),
     path: paths.profile(playerId, typeId),
     zone,
+    isPlain,
   });
   return (
     <div className="flex flex-col gap-6">
       <CaseList {...cases} />
-      <VerdictHistory {...verdictHistoryProps(history, zone)} />
+      <VerdictHistory {...verdictHistoryProps(history, zone, isPlain)} />
     </div>
   );
 }

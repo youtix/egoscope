@@ -85,6 +85,9 @@ test.describe('the cases of a profile', () => {
       main.getByRole('heading', { level: 3, name: 'No case of this origin' }),
     ).toBeVisible();
     await expect(shown('0 "Tracked" cases of 10')).toBeVisible();
+    // The four groups stay, each counted empty, below the reason (IHM-48).
+    await expect(group('Valid cases', 0)).toBeVisible();
+    await expect(group('Cases awaiting their game', 0)).toBeVisible();
     await expect(main.getByRole('link', { name: 'Open the case' })).toHaveCount(0);
 
     await filter.getByRole('link', { name: 'Clear the filters' }).click();

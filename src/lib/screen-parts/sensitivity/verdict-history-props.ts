@@ -1,6 +1,9 @@
 import { formatInstant } from '@/lib/time';
-import { definition, sentence, valueLabel } from '@/lib/wording';
+import { sentence, valueLabel } from '@/lib/wording';
 
+import { termLabel } from './first-labels';
+
+import type { IsPlain } from './first-labels';
 import type { VerdictAndConfidence, VerdictChangeEntry } from '@/lib/sensitivity';
 import type { VerdictHistoryProps, VerdictHistoryState } from '@/lib/ui';
 import type { SentenceKey } from '@/lib/wording';
@@ -43,22 +46,19 @@ function stateOf({ verdict, profileConfidence }: VerdictAndConfidence): VerdictH
  * The props of the verdict history of a profile or a trend (SEN-37, IHM-56): each
  * change in the order of `entries`, dated in the owner's `zone`, with the old and the
  * new verdict and profile confidence in words and its cause, and why the history is
- * empty before any change. The verdict and the profile confidence label their facts
- * as their glossary terms, whose definitions open from the first change (CL-IHM-26).
+ * empty before any change. The verdict and the profile confidence of each change label
+ * their facts as their glossary terms, which open their definitions at their first label
+ * in the block alone, by the block's tracker `isPlain`, which its other parts share
+ * (IHM-15, CL-IHM-26).
  */
 export function verdictHistoryProps(
   entries: readonly VerdictChangeEntry[],
   zone: string,
+  isPlain: IsPlain,
 ): VerdictHistoryProps {
   return {
     heading: sentence('sensitivity.verdictHistory'),
     labels: {
-      verdict: { text: definition('verdict').label, term: 'verdict', plain: false },
-      confidence: {
-        text: definition('profileConfidence').label,
-        term: 'profileConfidence',
-        plain: false,
-      },
       before: sentence('taxonomy.contentBefore'),
       after: sentence('taxonomy.contentAfter'),
       cause: sentence('sensitivity.changeCause'),
@@ -66,6 +66,10 @@ export function verdictHistoryProps(
     entries: entries.map((entry, index) => ({
       key: String(index),
       changedAt: formatInstant(entry.changedAt, zone, 'short'),
+      terms: {
+        verdict: termLabel('verdict', isPlain),
+        confidence: termLabel('profileConfidence', isPlain),
+      },
       before: stateOf(entry.from),
       after: stateOf(entry.to),
       cause: valueLabel('VerdictChangeCause', entry.cause),
