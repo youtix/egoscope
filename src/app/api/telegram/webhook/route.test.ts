@@ -63,15 +63,26 @@ const FAKE_SERVER: Env = {
 // A Lot 2 server with the real Bot API adapter, which no test calls over the network.
 const BOT_API_SERVER: Env = {
   EGOSCOPE_LOT: '2',
-  EGOSCOPE_FAKES: 'runtime-cache',
   TELEGRAM_BOT_TOKEN: BOT_TOKEN,
   TELEGRAM_WEBHOOK_SECRET: SECRET,
 };
+
+const CONFIGURED = [
+  'EGOSCOPE_LOT',
+  'EGOSCOPE_FAKES',
+  'TELEGRAM_BOT_TOKEN',
+  'TELEGRAM_WEBHOOK_SECRET',
+  'APP_BASE_URL',
+];
 
 /** The route as a fresh server instance with `env` loads it, over fresh process fakes. */
 async function load(env: Env = FAKE_SERVER) {
   vi.resetModules();
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
+  // A server that an earlier load of the test configured leaves nothing behind.
+  for (const name of CONFIGURED) {
+    vi.stubEnv(name, '');
+  }
   for (const [name, value] of Object.entries(env)) {
     vi.stubEnv(name, value);
   }
@@ -185,7 +196,7 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
         { [HEADER]: 'not-the-secret' },
         { [HEADER]: SECRET.slice(0, -1) },
         { [HEADER]: `${SECRET}x` },
-        { [HEADER]: ` ${SECRET}` },
+        { [HEADER]: SECRET.toUpperCase() },
         { authorization: `Bearer ${SECRET}` },
       ];
       for (const headers of nearMisses) {
@@ -223,7 +234,6 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     });
     const withoutSecret = await load({
       EGOSCOPE_LOT: '2',
-      EGOSCOPE_FAKES: 'runtime-cache',
       TELEGRAM_BOT_TOKEN: BOT_TOKEN,
       TELEGRAM_WEBHOOK_SECRET: '',
     });
@@ -325,14 +335,30 @@ describe('POST /api/telegram/webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     const strangers = [wrongCode, fake.deliver(GROUP_STRANGER, 'hello')];
     for (const body of strangers) {
       await route.POST(signed(body));
+      await runAfterAnswers();
+      // The counter writes to the cache at most once a minute under a stream.
+      clock.advance(2 * MINUTE);
     }
-    await runAfterAnswers();
 
     expect({
       db: getDb.mock.calls.length,
       queries: stub.attempts(),
       counted: await wakePlan.drainCounters(),
-    }).toStrictEqual({ db: 0, queries: [], counted: attemptsOf(['private', 'group']) });
+    }).toStrictEqual({
+      db: 0,
+      queries: [],
+      counted: {
+        ok: true,
+        counters: {
+          attempts: [
+            { kind: 'private', at: AT },
+            { kind: 'group', at: AT + 2 * MINUTE },
+          ],
+          beyond: [],
+          probeCalls: [],
+        },
+      },
+    });
 
     // The pending code from a private chat needs the database, which opens after the answer.
     getDb.mockResolvedValue({ ok: true, db: database.db });
