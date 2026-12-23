@@ -289,12 +289,18 @@ describe(
     });
 
     it.each([
-      ['the absorbed event', 'from'],
-      ['the kept event', 'into'],
-    ] as const)('[SUI-17] [DET-47] writes nothing when %s is gone', async (_name, gone) => {
+      ['the absorbed event is gone', 'from'],
+      ['the kept event is gone', 'into'],
+      ['both events are one', 'same'],
+    ] as const)('[SUI-17] [DET-47] writes nothing when %s', async (_name, pair) => {
       const world = await merging();
       const before = { exits: await exits(), decisions: await decisions() };
-      const [from, into] = gone === 'from' ? [MISSING, world.into] : [world.from, MISSING];
+      const pairs = {
+        from: [MISSING, world.into],
+        into: [world.from, MISSING],
+        same: [world.from, world.from],
+      } as const;
+      const [from, into] = pairs[pair];
 
       await expect(mergeAt(AFTER, from, into)).resolves.toStrictEqual(ok(undefined));
 

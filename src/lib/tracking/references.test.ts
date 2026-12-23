@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ne } from 'drizzle-orm';
+import { asc, eq, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -69,6 +69,9 @@ const DAY_MS = 86_400_000;
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 11, 0, 30));
 const CREATED = toEpochMs(TIP_OFF - 2 * DAY_MS);
 const AFTER = toEpochMs(TIP_OFF + 2 * HOUR_MS);
+// The season of the run test, and 1 July 2025 at noon UTC, after it: the clock of that test.
+const PAST_SEASON = '2024-25';
+const SEASON_OVER = toEpochMs(Date.UTC(2025, 6, 1, 12));
 // The case threshold of the pair's calculations (SEN-31).
 const THRESHOLD = 6;
 // The values of his historical-only profile, as a recalculation writes them.
@@ -219,17 +222,8 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     emptiedEventIds: readonly number[],
     survivingCaseId: number,
   ) => regroupAt(AFTER, { emptiedCaseId, emptiedEventIds, survivingCaseId });
-  const exits = async () =>
-    db
-      .select({
-        playerEventId: regroupingExits.playerEventId,
-        playerId: regroupingExits.playerId,
-        eventTypeId: regroupingExits.eventTypeId,
-        overallSubrow: regroupingExits.overallSubrow,
-        gapInForecastDirection: regroupingExits.gapInForecastDirection,
-      })
-      .from(regroupingExits)
-      .orderBy(asc(regroupingExits.id));
+  /** The exits, each matched on every column but its identifier. */
+  const exits = async () => db.select().from(regroupingExits).orderBy(asc(regroupingExits.id));
   const decisions = async () =>
     db
       .select({
@@ -288,7 +282,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await expect(regroupAt(AFTER, regrouping)).resolves.toStrictEqual(ok(undefined));
 
-    await expect(exits()).resolves.toStrictEqual([exitOf(moved, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'probable_profile', -0.5)]);
     await expect(decisions()).resolves.toStrictEqual([
       own,
       { ...change, trackedCaseId: into },
@@ -310,29 +304,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
       survivingCaseId: surviving.caseId,
     });
 
-    await expect(exits()).resolves.toStrictEqual([exitOf(earlier, 'probable_profile', -0.5)]);
-  });
-
-  it('[SUI-17] [CL-SUI-16] ties the exit to a calendar-derived event, and writes no gap for a case measured without one', async () => {
-    const { case: birthday, event } = await insertCalendarCase(db, {
-      playerId: P01,
-      derivedGameId: gameId,
-      createdAt: CREATED,
-    });
-    await db
-      .update(cases)
-      .set({ measuredGameId: gameId, ...PENDING })
-      .where(eq(cases.id, birthday.id));
-    await insertTrackedCase(db, { caseId: birthday.id, overrides: LATE_TREND });
-    const overrides = { eventTypeId: BIRTHDAY };
-    const surviving = await insertAwaitingCase(db, { playerId: P01, overrides });
-    await db.update(events).set({ caseId: surviving.id }).where(eq(events.id, event.id));
-
-    await regroup(birthday.id, [event.id], surviving.id);
-
-    await expect(exits()).resolves.toStrictEqual([
-      { ...exitOf(event.id, 'general_trend', null), eventTypeId: BIRTHDAY },
-    ]);
+    await expect(exits()).resolves.toMatchObject([exitOf(earlier, 'probable_profile', -0.5)]);
   });
 
   it('[SUI-17] [CL-SUI-16] records no exit for a case left with imported events only, the stated limit, and still moves its decisions', async () => {
@@ -343,7 +315,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await regroup(emptied.caseId, [imported], surviving.caseId);
 
-    await expect(exits()).resolves.toStrictEqual([]);
+    await expect(exits()).resolves.toMatchObject([]);
     await expect(decisions()).resolves.toStrictEqual([
       { ...exclusion, trackedCaseId: surviving.trackedCaseId },
     ]);
@@ -368,7 +340,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
       exits: [],
       decisions: [{ ...exclusion, trackedCaseId: surviving.trackedCaseId }],
     });
-    await expect(exits()).resolves.toStrictEqual([exitOf(moved, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'probable_profile', -0.5)]);
   });
 
   it('[SUI-17] [CL-SUI-16] records no exit for a case without a measured game, even after its game’s start, and moves its decisions', async () => {
@@ -379,7 +351,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await regroup(emptied.caseId, [moved], surviving.caseId);
 
-    await expect(exits()).resolves.toStrictEqual([]);
+    await expect(exits()).resolves.toMatchObject([]);
     await expect(decisions()).resolves.toStrictEqual([
       { ...exclusion, trackedCaseId: surviving.trackedCaseId },
     ]);
@@ -415,7 +387,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
       await regroup(emptied.caseId, [moved], surviving.caseId);
 
-      await expect(exits()).resolves.toStrictEqual([exitOf(moved, overallSubrow, gap)]);
+      await expect(exits()).resolves.toMatchObject([exitOf(moved, overallSubrow, gap)]);
       expect(runReads).not.toHaveBeenCalled();
     },
   );
@@ -449,7 +421,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
       .from(trackedCases)
       .where(eq(trackedCases.id, twin.trackedCaseId));
 
-    await expect(exits()).resolves.toStrictEqual([exitOf(moved, 'possible_profile', 0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'possible_profile', 0.5)]);
     expect(versions).toStrictEqual([{ effectiveAt: new Date(CREATED) }]);
     expect(frozen).toMatchObject({
       forecastState: 'frozen',
@@ -467,7 +439,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await regroup(emptied.caseId, [moved], surviving.caseId);
 
-    await expect(exits()).resolves.toStrictEqual([exitOf(moved, null, null)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved, null, null)]);
   });
 
   it('[SUI-17] [CL-SUI-16] records nothing for an emptied case that is not tracked', async () => {
@@ -478,7 +450,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await regroup(emptied.id, [moved], surviving.caseId);
 
-    await expect(exits()).resolves.toStrictEqual([]);
+    await expect(exits()).resolves.toMatchObject([]);
   });
 
   it('[SUI-17] [CL-SUI-16] records the exit into a historical surviving case, whose decisions cascade with the emptied case', async () => {
@@ -492,7 +464,7 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
     await db.delete(cases).where(eq(cases.id, emptied.caseId));
 
     expect(kept).toStrictEqual([exclusion]);
-    await expect(exits()).resolves.toStrictEqual([exitOf(moved, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(moved, 'probable_profile', -0.5)]);
     await expect(decisions()).resolves.toStrictEqual([]);
   });
 
@@ -506,61 +478,90 @@ describe('the regrouping reaction of tracking', { timeout: DATABASE_TEST_TIMEOUT
 
     await regroup(emptied.caseId, [imported, detected], surviving.caseId);
 
-    await expect(exits()).resolves.toStrictEqual([exitOf(detected, 'probable_profile', -0.5)]);
+    await expect(exits()).resolves.toMatchObject([exitOf(detected, 'probable_profile', -0.5)]);
     await expect(decisions()).resolves.toStrictEqual([
       { ...exclusion, trackedCaseId: surviving.trackedCaseId },
     ]);
   });
-
-  it('[SUI-17] [CL-SUI-16] records the exit and moves the decisions in a real recalculation run that regroups a calendar-derived birthday', async () => {
-    const { case: birthday, event } = await insertCalendarCase(db, {
-      playerId: P01,
-      derivedGameId: gameId,
-      createdAt: CREATED,
-    });
-    await db
-      .update(cases)
-      .set({ measuredGameId: gameId, ...PENDING })
-      .where(eq(cases.id, birthday.id));
-    const emptied = await insertTrackedCase(db, { caseId: birthday.id, overrides: LATE_TREND });
-    const exclusion = await decided(emptied.id);
-    const afterTipOff = gt(games.scheduledStartAt, new Date(TIP_OFF));
-    const [next] = await db
-      .select({ id: games.id, day: games.gameDayOn })
-      .from(boxScores)
-      .innerJoin(games, eq(games.id, boxScores.gameId))
-      .where(and(eq(boxScores.playerId, P01), afterTipOff))
-      .orderBy(asc(games.scheduledStartAt))
-      .limit(1);
-    const nextGame = required(next);
-    const kept = await insertAwaitingCase(db, {
-      playerId: P01,
-      overrides: { ...PENDING, eventTypeId: BIRTHDAY, measuredGameId: nextGame.id },
-    });
-    const into = await insertTrackedCase(db, { caseId: kept.id });
-    await db
-      .update(events)
-      .set({ derivedGameId: nextGame.id, referenceDateOn: nextGame.day })
-      .where(eq(events.id, event.id));
-    clock.advance(AFTER - clock.now());
-    const scope = { kind: 'event_or_case_change', playerIds: [P01] } as const;
-    await db.transaction(async (tx) =>
-      requestRecalculation(tx, scope, 'event_corrected_or_removed'),
-    );
-    const ctx = { db, budget: { endsAt: toEpochMs(AFTER + HOUR_MS) } };
-
-    let progress = await processRecalculationJobs(ctx, [moveCaseReferences]);
-    while (progress.ok && progress.value.kind === 'more') {
-      progress = await processRecalculationJobs(ctx, [moveCaseReferences]);
-    }
-
-    expect(progress).toStrictEqual(ok({ kind: 'done' }));
-    await expect(
-      db.select({ id: cases.id }).from(cases).where(eq(cases.id, birthday.id)),
-    ).resolves.toStrictEqual([]);
-    await expect(exits()).resolves.toStrictEqual([
-      { ...exitOf(event.id, 'general_trend', null), eventTypeId: BIRTHDAY },
-    ]);
-    await expect(decisions()).resolves.toStrictEqual([{ ...exclusion, trackedCaseId: into.id }]);
-  });
 });
+
+describe(
+  'the regrouping reaction in a recalculation run',
+  { timeout: DATABASE_TEST_TIMEOUT_MS },
+  () => {
+    it('[SUI-17] [CL-SUI-16] ties the exit to a calendar-derived event measured without a gap and moves the decisions when a real run regroups a birthday', async () => {
+      onTestFinished(installFakeClock(fixedClock(SEASON_OVER)));
+      const database = await createTestDatabase();
+      onTestFinished(database.close);
+      const { db } = database;
+      await insertLeagueSeason(db, PAST_SEASON);
+      const { id: playerId } = await insertPlayer(db, { source: 'p01' });
+      await insertBoxScores(db, { playerId, source: 'p01', season: PAST_SEASON });
+      const played = await db
+        .select({ id: games.id, day: games.gameDayOn, start: games.scheduledStartAt })
+        .from(boxScores)
+        .innerJoin(games, eq(games.id, boxScores.gameId))
+        .where(eq(boxScores.playerId, playerId))
+        .orderBy(asc(games.scheduledStartAt))
+        .limit(2);
+      const measured = required(played[0]);
+      const next = required(played[1]);
+      const { case: birthday, event } = await insertCalendarCase(db, {
+        playerId,
+        derivedGameId: measured.id,
+        createdAt: toEpochMs(measured.start.getTime() - DAY_MS),
+      });
+      await db
+        .update(cases)
+        .set({ measuredGameId: measured.id, ...PENDING })
+        .where(eq(cases.id, birthday.id));
+      const emptied = await insertTrackedCase(db, {
+        caseId: birthday.id,
+        overrides: FROZEN_DECREASE,
+      });
+      const decision = await insertTrackedDecision(db, { trackedCaseId: emptied.id });
+      const kept = await insertAwaitingCase(db, {
+        playerId,
+        overrides: { ...PENDING, eventTypeId: BIRTHDAY, measuredGameId: next.id },
+      });
+      const into = await insertTrackedCase(db, { caseId: kept.id });
+      // The birthday's derivation moves it to his next game, whose case the core keeps.
+      await db
+        .update(events)
+        .set({ derivedGameId: next.id, referenceDateOn: next.day })
+        .where(eq(events.id, event.id));
+      const scope = { kind: 'event_or_case_change', playerIds: [playerId] } as const;
+      await db.transaction(async (tx) =>
+        requestRecalculation(tx, scope, 'event_corrected_or_removed'),
+      );
+      const ctx = { db, budget: { endsAt: toEpochMs(SEASON_OVER + HOUR_MS) } };
+
+      let progress = await processRecalculationJobs(ctx, [moveCaseReferences]);
+      while (progress.ok && progress.value.kind === 'more') {
+        progress = await processRecalculationJobs(ctx, [moveCaseReferences]);
+      }
+
+      expect(progress).toStrictEqual(ok({ kind: 'done' }));
+      await expect(
+        db.select({ id: cases.id }).from(cases).where(eq(cases.id, birthday.id)),
+      ).resolves.toStrictEqual([]);
+      await expect(db.select().from(regroupingExits)).resolves.toMatchObject([
+        {
+          playerEventId: event.id,
+          playerId,
+          eventTypeId: BIRTHDAY,
+          overallSubrow: 'probable_profile',
+          gapInForecastDirection: null,
+        },
+      ]);
+      await expect(
+        db
+          .select({
+            id: trackedCaseDecisions.id,
+            trackedCaseId: trackedCaseDecisions.trackedCaseId,
+          })
+          .from(trackedCaseDecisions),
+      ).resolves.toStrictEqual([{ id: decision.id, trackedCaseId: into.id }]);
+    });
+  },
+);
