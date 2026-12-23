@@ -1,7 +1,7 @@
 // The validation screen of a proposal, on the shared server: the refusal of an incomplete
 // sheet and the checklist of a complete one. The journey validates nothing, since a
 // validation proposes supplements to every profiled player of the server, which other
-// journeys read: the validation itself runs in e2e/account/type-validation.spec.ts.
+// journeys read: the validation itself runs in e2e/account/journey-040-type-validation.spec.ts.
 import { expect, test } from './fixtures/test';
 
 const CHECKLIST = 'Clean and datable checklist';
