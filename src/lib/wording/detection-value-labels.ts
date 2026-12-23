@@ -57,4 +57,12 @@ export const DETECTION_VALUE_LABELS = {
     ['not_relevant', 'Not relevant'],
     ['superseded', 'Superseded'],
   ],
+  // --- The marks of a detected event, on the player page and wherever the marks show
+  // (DET-21, DET-32, DET-33, DET-58) ----------------------------------------------------
+  EventMark: [
+    ['dating_to_verify', 'Dating to verify'],
+    ['detected_after_tip_off', 'Detected after tip-off'],
+    ['possible_historical_duplicate', 'Possible duplicate of a historical event'],
+    ['description_to_review', 'Description to review'],
+  ],
 } as const;

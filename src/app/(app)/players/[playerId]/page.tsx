@@ -4,6 +4,7 @@ import { sentence } from '@/lib/wording';
 
 import { AlertsBlock } from './alerts-block';
 import { BacktestBlock } from './backtest-block';
+import { DetectedBlock } from './detected-block';
 import { EventsBlock } from './events-block';
 import { GamesBlock } from './games-block';
 import { IdentityBlock } from './identity-block';
@@ -35,7 +36,7 @@ export default async function PlayerPage({
 
       <EventsBlock playerId={playerId} />
 
-      {/* --- Slot: detected-block.tsx (Lot 2), which the collection-detection area adds --- */}
+      <DetectedBlock playerId={playerId} />
 
       <AlertsBlock playerId={playerId} />
 

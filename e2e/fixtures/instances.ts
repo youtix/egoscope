@@ -122,6 +122,14 @@ const INSTANCE_SCHEMAS = {
     oldMessage: z.strictObject({ id: z.int(), telegramMessageId: z.int() }),
     recentMessage: z.strictObject({ id: z.int(), telegramMessageId: z.int() }),
   }),
+  'own-player-detected-block': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    exposure: z.strictObject({ articleCount: z.int(), windowDays: z.int() }),
+    modelEvent: z.strictObject({ id: z.int(), confidence: z.int() }),
+    dismissedEvent: z.strictObject({ id: z.int(), confidence: z.int() }),
+    ownEvent: z.strictObject({ id: z.int() }),
+  }),
   'own-player-to-delete': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
