@@ -413,7 +413,7 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(deletion(event.id, event.rowVersion, form('duplicate'))).rejects.toStrictEqual(
       new harness.Redirected(login),
     );
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(getEvent(db, event.id)).resolves.not.toBeNull();
   });
 
@@ -515,7 +515,7 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(
       deletion(event.id, event.rowVersion + 1, form('duplicate')),
     ).resolves.toStrictEqual(gone);
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
   });
 
   it('[IMP-33] refuses a calendar-derived event, which only a withdrawal removes, at any version', async () => {
@@ -558,7 +558,7 @@ describe('deleteHistoricalEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ],
       },
     });
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(getEvent(db, event.id)).resolves.not.toBeNull();
   });
 
