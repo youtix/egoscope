@@ -8,6 +8,8 @@ import { recordProbeCalls } from '@/lib/quotas';
 import { toEpochMs } from '@/lib/time';
 import { drainCounters } from '@/lib/wake-plan';
 
+import { countProbeCalls } from './probe-count';
+
 import type { Database } from '@/lib/db';
 import type { JournalMessageKey } from '@/lib/journal';
 import type { EpochMs } from '@/lib/time';
@@ -86,7 +88,9 @@ async function journaledAt(db: Database, instants: readonly EpochMs[]): Promise<
 
 /**
  * Journals the attempts, and hands the probe calls, that the cache counted without the
- * database (TRV-03, TRV-65, CL-TRV-25). A drain that raced a write of the counters gives
+ * database (TRV-03, TRV-65, CL-TRV-25): the calls of the stats source are added to the
+ * runs of the statistics update that they belong to, and to its quota usage, in one
+ * transaction (CL-TRV-23). A drain that raced a write of the counters gives
  * back attempts already journaled: an attempt is skipped only when the journal holds its
  * very entry, the same message at the same instant for the same kind of conversation, and
  * a count beyond 1,000 when it holds the same count entry, so that an attempt that another
@@ -110,6 +114,7 @@ export async function flushCounters(db: Database): Promise<void> {
       attempts: attempts.filter((attempt) => !journaled.has(attemptKey(attempt))),
       beyond: groups.flatMap(({ key, counts }) => (journaled.has(key) ? [] : counts)),
     });
+    await countProbeCalls(tx, probeCalls);
     await recordProbeCalls(tx, probeCalls);
   });
 }
