@@ -128,7 +128,10 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 
 - **Affects:** COL-39, TRV-41
 - **Problem:** COL-39 records each purge run "in the journal" without naming which.
-- **Ruling:** in the activity journal, as a run of the purge task (TRV-41), with three article figures: articles deleted, excerpts erased, deduplication traces expired. The collection journal holds collection runs only.
+- **Ruling:**
+  - In the activity journal, as a run of the purge task (TRV-41), with three article figures: articles deleted, excerpts erased, deduplication traces expired. The collection journal holds collection runs only.
+  - The purge's `press_articles_purged` entry is written at every Lot 2 pass of the purge, its three figures zeros included.
+  - Not in the code on `main`: F-task-purge-lot2 (issue #902) writes it.
 - **Why:** the purge is a task of file 14, whose runs the activity journal already lists.
 - **Owner review:** no
 
@@ -169,8 +172,7 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
   - If the article has no other role — no other attachment, no pending proposal, no other pending part — it is erased at once like an article of a withdrawn event (COL-37, DSN-34); otherwise it keeps its other roles.
   - An erased article still offered by a feed within the admitted age is collected again as new at a later run and classified again; the app accepts that quota cost.
   - Once the fingerprint has expired (at the end of its horizon, eight weeks by default, CL-DSN-07), the edge case applies as written: the event can come back and must be withdrawn again.
-  - A result that matches a withdrawal fingerprint is dropped whole, inside the caller's transaction.
-  - Not in the code on `main`: CD-detection-grouping (issue #197) builds it.
+  - A result that matches a withdrawal fingerprint is dropped whole, inside the caller's transaction. As built: `groupFacts` of `src/lib/detection/grouping.ts` asks `withdrawnMatch` of `grouping-plan.ts` whether a model's fact that would create an event matches a live fingerprint at its would-be reference instant (`matchesFingerprint` of `grouping-checks.ts`: `matchesWithdrawalFingerprint` answers other than `none`; the owner's facts are never checked); when one does, `eraseMatchedResults` deletes the result with all its facts, and the earlier results of a coverage group that matched but for their facts that keep a role (`attached`, `linked_to_proposal`), then the parts that hold no result and are not `pending`, then the articles left with no role through `eraseArticlesWithoutRole`, before the transaction commits, and `groupFacts` stores nothing of the result.
 - **Why:** keeping the article or its link would designate the withdrawn event beyond the keyed fingerprint, the only exception DSN-29 now allows; this is the handling ADR 0017 recommends.
 - **Owner review:** yes
 
@@ -273,11 +275,35 @@ The decision records (`docs/adr/`, listed in `docs/engineering/spec-deviations.m
 - **Problem:** a collection run reads every active source and the health check judges each source from its reads; nothing says whether a source in error fails the run, which of the two writes the reads of a source, nor when a proposed feed address counts as a change of the source.
 - **Ruling:** as decided (coordinator rulings of 19 December on the collection tasks):
   1. A collection run that read every active source ends `succeeded`, whatever the outcome of each read (a source in error is the health check's matter, COL-40 to COL-43, not the run's), and ends `failed` when the press feeds are not configured.
-  2. The health check of the sources never writes `collection_source_reads`, which only the collection run writes.
+  2. The health check of the sources never writes `collection_source_reads`, which only the collection run writes. As built: the health of the sources (`recordReadSuccess`, `finishRun` and `raiseFeedTooShort` of `src/lib/collection/health.ts`) writes the columns of `press_sources`, the incidents of the sources (`incidents`, `press_source_incidents`) and their journal entries, and the feed check of the installation check (`checkFeeds` of `feed-check.ts`) reads each active source once through `checkSource`, which calls `readFeed` of the press feeds inside `withQuota`, and stores nothing else; no file of `src/lib/collection` inserts a row of `collection_source_reads`.
   3. A proposed feed address moves the source's `row_version` only when it changes.
-  - Not in the code on `main`: CD-collection-run (issue #279) builds (1), CD-collection-health (issue #259) builds (2) and (3).
+  - Not in the code on `main`: CD-collection-run (issue #279) builds (1) and (3).
 - **Why:** a run that read every source did its work, and the incidents of the sources say what failed; one writer per table keeps a read from being counted twice, and an unchanged proposal is no save of the source, so it refuses no edit of the owner as changed elsewhere (CL-IHM-18).
 - **Owner review:** no
+
+## CL-COL-28 — A source's first successful read and the runs that resume
+
+- **Affects:** COL-24, COL-45, COL-46, CA-COL-13; CL-COL-13, CL-COL-27
+- **Problem:** CL-COL-04 and CL-COL-13 measure a catch-up and a gap from a source's reference instant, and a collection run may be cut and resumed; nothing says what a source that was never read successfully gets at its first successful read after reactivations, from which start a run measures its catch-up, which sources a resumed run reads, when a moved feed is journaled, nor which earlier read the silent-source warning needs.
+- **Ruling:** as decided (coordinator settlement of the launch check of CD-collection-run, 22 December):
+  1. A source that has never been read successfully gets no catch-up and no gap test at its first successful read, whatever its reactivations before it: there is no earlier read for a gap to follow.
+  2. A run's catch-up is measured from that run's own start, `task_runs.started_at`.
+  3. A run that resumes reads only the sources that the same pass (`pass_id`) has not read yet.
+  4. `press_feed_moved` is journaled only when the address of the feed changes.
+  5. The silent-source warning needs a successful read of the source in the previous pass, and no `task_run_missed` between the two.
+  - Not in the code on `main`: CD-collection-run (issue #279) builds it.
+- **Why:** a gap is only known after a read that came before it, and a resumed run must neither read a source twice nor count a pass it did not make.
+- **Owner review:** yes — should a source never read successfully start without a catch-up or a gap test at its first successful read, even after reactivations?
+
+## CL-COL-29 — Withdrawn press sources
+
+- **Affects:** COL-10, IHM-36
+- **Problem:** COL-10 keeps a withdrawn source for the record and IHM-36 lists the sources; nothing says where the screen of the press sources shows the withdrawn ones, nor what the owner can do with them.
+- **Ruling:** as decided (coordinator decision of 23 December on the entry of CD-screen-sources):
+  - The screen of the press sources lists the withdrawn sources in a separate section after the list of the others, closed at first, with no action on them, as variant B step 3 of document 03 shows them (COL-10, IHM-36).
+  - Not in the code on `main`: CD-screen-sources (issue #290) builds it.
+- **Why:** a withdrawn source stays visible for the record, but no longer competes with the sources that the owner manages.
+- **Owner review:** yes — should withdrawn sources show in a separate closed section rather than in the list with a mark?
 
 ## Passed to the glossary
 
