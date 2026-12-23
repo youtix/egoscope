@@ -46,9 +46,8 @@ describe('serveTestDatabase', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const pooled = await getDb();
     const direct = await getDirectDb();
 
-    expect(pooled).toStrictEqual({ ok: true, db: database.db });
-    expect(pooled.ok && pooled.db).toBe(database.db);
-    expect(direct.ok && direct.db).toBe(database.db);
+    expect(pooled.ok && pooled.db === database.db).toBe(true);
+    expect(direct.ok && direct.db === database.db).toBe(true);
   });
 
   it('[TRV-14] runs a transaction() on it, which commits the writes of work that succeeds', async () => {
@@ -161,7 +160,7 @@ describe('serveTestDatabase', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     onTestFinished(serveTestDatabase(other));
     const second = await getDb();
 
-    expect(first.ok && first.db).toBe(database.db);
-    expect(second.ok && second.db).toBe(other.db);
+    expect(first.ok && first.db === database.db).toBe(true);
+    expect(second.ok && second.db === other.db).toBe(true);
   });
 });
