@@ -44,6 +44,8 @@ const MEASURED: CaseDetail = {
   reviewFlags: [],
   decisions: [],
   history: [],
+  rowVersion: 1,
+  possibleDecision: 'exclude',
 };
 
 // A playoff game that eliminates one of the two teams, and one of unknown outcome.

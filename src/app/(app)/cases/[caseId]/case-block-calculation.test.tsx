@@ -42,6 +42,8 @@ const MEASURED: CaseDetail = {
   reviewFlags: [],
   decisions: [],
   history: [],
+  rowVersion: 1,
+  possibleDecision: 'exclude',
 };
 
 // The baseline of a case whose baseline is still building, or too short.
