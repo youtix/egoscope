@@ -11,6 +11,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
+import { PRODUCTION_HANDLERS } from './registry';
 import { runStatisticsUpdate } from './statistics-update';
 import {
   competitionDayOfRun,
@@ -79,9 +80,9 @@ async function load() {
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
   vi.stubGlobal(PROCESS_FAKE, undefined);
   const { decide, execute, requestRun } = await import('@/lib/scheduler');
-  const { PRODUCTION_HANDLERS, registry } = await import('./registry');
+  const { PRODUCTION_HANDLERS: handlers, registry } = await import('./registry');
   const updateAlone = registry(1).filter(({ key }) => key === 'statistics-update');
-  return { decide, execute, requestRun, PRODUCTION_HANDLERS, registry, updateAlone };
+  return { decide, execute, requestRun, handlers, registry, updateAlone };
 }
 
 describe('the ready guard of the statistics update', () => {
@@ -130,6 +131,10 @@ describe('the ready guard of the statistics update', () => {
       ready: true,
     });
     expect(databaseUse()).toStrictEqual(NO_DATABASE);
+  });
+
+  it('[CL-TRV-23] is the guard that the application registers for the update', () => {
+    expect(PRODUCTION_HANDLERS['statistics-update'].readyGuard).toBe(statisticsUpdateGuard);
   });
 
   it("[CL-TRV-23] [TRV-13] keeps the ticks of the application's update off the database until its probe finds the refresh, one call an interval", async () => {
@@ -435,10 +440,10 @@ describe('the runs of the statistics update', { timeout: DATABASE_TEST_TIMEOUT_M
     await insertDayBefore();
     at = nov(8, 13);
     serve();
-    const { requestRun, PRODUCTION_HANDLERS, registry } = await load();
+    const { requestRun, handlers, registry } = await load();
     const { notYetImplemented } = await import('./not-yet-implemented');
     const placeholder = registry(1, {
-      ...PRODUCTION_HANDLERS,
+      ...handlers,
       'statistics-update': { run: notYetImplemented },
     });
     expect(await requestRun(db, placeholder, 'statistics-update')).toStrictEqual({
