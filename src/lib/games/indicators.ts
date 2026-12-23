@@ -50,8 +50,8 @@ export const linesGameOf = (row: GameRow): LinesGame => ({
  * The established mappings of the source in use, in ascending player id, read `FOR SHARE`
  * in the caller's transaction: the read of `establishedMappings`, with a lock that
  * conflicts with the row locks of the writes that change a mapping (STA-46, STA-47,
- * CL-JOU-11, CL-STA-12). `FOR KEY SHARE` would not conflict with the update of
- * `changeMapping`, which leaves the key columns alone.
+ * CL-JOU-11, CL-STA-12). `FOR SHARE` also conflicts with an update that touches no key
+ * column, which `FOR KEY SHARE` would let through.
  */
 async function lockedMappings(tx: Transaction): Promise<ReadonlyMap<PlayerId, SourcePlayerId>> {
   const rows = await tx
@@ -87,7 +87,12 @@ async function lockedMappings(tx: Transaction): Promise<ReadonlyMap<PlayerId, So
  * one the next derivation reads. A derivation that comes after a change committed reads the
  * mapping as to establish and writes nothing for that player. Lock order: the mapping row
  * first, then the indicators row, as `changeMapping` takes them (its update of the mapping,
- * then its delete of the row).
+ * then its delete of the row). `players.deleteRows` takes them the other way round, since its
+ * cascades delete the indicators row before the mapping row: a deletion that comes between
+ * this read and the upsert of a withdrawn player's row ends one of the two transactions with
+ * a deadlock (40P01). The players' rows are not ordered against the mapping rows either: a
+ * unit that holds a player's row, his team updated, and one that applies the player file,
+ * which locks his mapping first, can deadlock when two runs read the queue at once.
  */
 export async function mappedPlayers(tx: Transaction): Promise<readonly MappedPlayer[]> {
   const mappings = await lockedMappings(tx);
@@ -180,13 +185,9 @@ const EXCLUDED = {
  * earliest listed season is `firstCoveredSeason`, the stats-source port's constant (STA-47,
  * CL-STA-12); from stored data only (STA-43). A player whose season the stored spans cannot
  * tell keeps his row as it is (CL-STA-28). The mappings it reads are locked for share until
- * the caller's transaction ends (see `mappedPlayers`): the table holds a row only for a player
- * whose mapping is established, computed from the identity that the mapping names, so that no
- * reader takes the former identity's values (STA-46, STA-47, CL-JOU-11, CL-STA-12). The share
- * locks come before the upsert of the rows and after the ingestion's writes, in ascending
- * player id; a `changeMapping` waits for the commit and then deletes the row written, a
- * `confirmMapping` waits and its new mapping is read by the next derivation. Both sides take
- * the mapping row before the indicators row.
+ * the caller's transaction ends, so that no reader takes the values of a former identity
+ * (STA-46, STA-47, CL-JOU-11, CL-STA-12): `mappedPlayers` states the rule, the waits and the
+ * lock order.
  */
 export async function refreshIndicators(
   tx: Transaction,
