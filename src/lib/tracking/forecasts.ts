@@ -88,14 +88,21 @@ async function storedVersionsOf(
   return new Map([...grouped].map(([id, ofCase]) => [id, ofCase.map((row) => versionOf(row))]));
 }
 
+/** What the refresh reads of an unfrozen case to follow it: its pair, its creation and its status. */
+export type FollowedSubject = Pick<
+  UnfrozenCase,
+  'playerId' | 'eventTypeId' | 'createdAt' | 'status' | 'statusReason'
+>;
+
 /**
  * Whether the refresh follows an unfrozen case (SUI-09, CL-SUI-03): while it awaits its measured
  * game, and once file 08 has established that game, until its freeze. A case that left
  * `awaiting_game` without an established game gets no version and keeps those it has, which the
  * daily purge no longer keeps the history of, until it awaits a game again or file 08
- * establishes one; nothing is chosen for it before (CL-SUI-21).
+ * establishes one; nothing is chosen for it before (CL-SUI-21). The regrouping exit asks the
+ * same of the case it records (CL-SUI-16).
  */
-function isFollowed(one: UnfrozenCase): boolean {
+export function isFollowed(one: Pick<FollowedSubject, 'status' | 'statusReason'>): boolean {
   return one.status === 'awaiting_game' || isMeasuredGameEstablished(one);
 }
 
@@ -137,16 +144,38 @@ type FollowedCase = Readonly<{
 /** What a run brings the cases up to: its reads and its instant. */
 type FollowRun = Readonly<{ reads: RunReads; at: EpochMs }>;
 
+/**
+ * The `stored` versions of a followed case brought up to the history in force at the run, against
+ * the start of its game, null while none is known (SUI-09, CL-SEN-18, CL-SUI-16): the change
+ * that the refresh writes, and the versions that it leaves. The refresh writes the change; the
+ * regrouping exit reads the versions in memory, so that its forecast never depends on when game
+ * tracking last ran.
+ */
+export async function followVersions(
+  one: FollowedSubject,
+  {
+    stored,
+    startAt,
+  }: Readonly<{ stored: readonly StoredForecastVersion[]; startAt: EpochMs | null }>,
+  { reads, at }: FollowRun,
+): Promise<Readonly<{ change: VersionChange; versions: readonly ForecastVersion[] }>> {
+  const history = await reads.historyOf(one);
+  const change = versionChange(stored, history, {
+    createdAt: instantOf(one.createdAt),
+    startAt,
+    at,
+  });
+  return { change, versions: versionsAfter(stored, change) };
+}
+
 /** One unfrozen case, its `stored` versions brought up to the history in force at the run (SUI-09, CL-SEN-18). */
 async function followOne(
   one: UnfrozenCase,
   { stored, games }: Readonly<{ stored: readonly StoredForecastVersion[]; games: CaseGames }>,
-  { reads, at }: FollowRun,
+  run: FollowRun,
 ): Promise<FollowedCase> {
-  const history = await reads.historyOf(one);
-  const timing = { createdAt: instantOf(one.createdAt), startAt: startOf(games), at };
-  const change = versionChange(stored, history, timing);
-  return { one, games, change, versions: versionsAfter(stored, change) };
+  const followed = await followVersions(one, { stored, startAt: startOf(games) }, run);
+  return { one, games, ...followed };
 }
 
 /** Brings the versions of every followed case up to the history in force at `at`, and writes their changes. */
