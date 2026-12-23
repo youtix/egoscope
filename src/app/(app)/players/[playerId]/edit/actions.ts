@@ -1,5 +1,6 @@
 'use server';
 
+import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
@@ -166,11 +167,14 @@ async function saveIn(
 }
 
 /**
- * Asks the calendar derivation to run once a save that recorded a derivation request has
- * committed (CL-TAX-19). Its answer, a task not active included, changes nothing of what the
- * form shows: the request stays recorded for the next run.
+ * What follows the commit of a save. The device drops the screens that it keeps with what
+ * they showed before the save, this one included, so that a return to one of them by Back
+ * reads it again (JOU-12). The calendar derivation is asked to run when the save recorded a
+ * derivation request (CL-TAX-19); its answer, a task not active included, changes nothing of
+ * what the form shows: the request stays recorded for the next run.
  */
-async function runDerivationIfRequested(db: Database, saved: Saved): Promise<void> {
+async function followCommit(db: Database, saved: Saved): Promise<void> {
+  refresh();
   if (saved.derivationRequested) {
     await requestRun(db, registry(), 'calendar-derivation');
   }
@@ -253,8 +257,9 @@ function refused(previous: IdentityFormState, error: SaveRefusal): IdentityFormS
  * committed with a derivation request, the calendar derivation is asked to run, whose
  * answer changes nothing of what the form shows. A save that shares none of his names with
  * another followed player opens his page; one that does stays here and names those players
- * (JOU-09). A refusal keeps the owner's input, with the errors of its fields, the player as
- * he now stands (CL-IHM-18), or that he no longer exists (CL-IHM-19).
+ * (JOU-09). After either, the device reads again every screen that it kept. A refusal keeps
+ * the owner's input, with the errors of its fields, the player as he now stands (CL-IHM-18),
+ * or that he no longer exists (CL-IHM-19).
  */
 export async function saveIdentity(
   previous: IdentityFormState,
@@ -274,7 +279,7 @@ export async function saveIdentity(
   if (!saved.ok) {
     return refused(previous, saved.error);
   }
-  await runDerivationIfRequested(database.db, saved.value);
+  await followCommit(database.db, saved.value);
   if (saved.value.sharedVariants.length === 0) {
     redirect(paths.player(target.playerId));
   }

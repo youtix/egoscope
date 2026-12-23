@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { useRouter } from 'next/navigation';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, getDb } from '@/lib/db';
@@ -19,6 +20,10 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   guardScreen: vi.fn(),
 }));
+vi.mock(import('next/navigation'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRouter: vi.fn(),
+}));
 vi.mock(import('./actions'), () => ({ saveIdentity: vi.fn() }));
 
 // What `notFound()` throws, which Next.js answers with "This item no longer exists" (CL-IHM-19).
@@ -38,6 +43,15 @@ async function signedIn() {
     device: 'Phone',
     openedAt: toEpochMs(Date.UTC(2026, 10, 18, 9, 30)),
     passwordStatus: 'chosen',
+  });
+  vi.mocked(useRouter).mockReturnValue({
+    back: vi.fn(),
+    forward: vi.fn(),
+    prefetch: vi.fn(),
+    push: vi.fn(),
+    refresh: vi.fn(),
+    replace: vi.fn(),
+    bfcacheId: 'first visit',
   });
   const database = await createTestDatabase();
   onTestFinished(database.close);
