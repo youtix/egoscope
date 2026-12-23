@@ -54,7 +54,7 @@ const EXCERPT = 'The guard scored 41 points in a road win.';
 const NOT_RELEVANT = {
   processingStatus: 'not_relevant',
   notRelevantReasons: ['below_threshold'],
-} as const;
+} satisfies Partial<typeof articles.$inferInsert>;
 const NOTHING = {
   articleCount: 0,
   excerptCount: 0,
