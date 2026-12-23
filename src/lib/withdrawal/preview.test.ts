@@ -16,7 +16,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { previewWith, previewWithdrawal } from './preview';
+import { previewWithdrawal } from './preview';
 
 import type { PreviewEntry, PreviewLine } from './preview';
 import type { Database } from '@/lib/db';
@@ -90,6 +90,13 @@ async function draftOf(db: Database, requestId: number): Promise<void> {
     originDevice: 'phone',
   });
   expect(saved).toMatchObject({ ok: true });
+}
+
+/** The module as it loads on a server at the lot `lot`. */
+async function atLot(lot: '1' | '2') {
+  vi.stubEnv('EGOSCOPE_LOT', lot);
+  vi.resetModules();
+  return import('./preview');
 }
 
 describe('the preview of a withdrawal', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -188,7 +195,7 @@ describe('the preview of a withdrawal', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await expect(previewWithdrawal(db, UNKNOWN_EVENT)).resolves.toBeNull();
   });
 
-  it('[DSN-28] [CL-DSN-19] [CL-DSN-23] asks each entry of the list about the event, and gives their numbers in its order', async () => {
+  it('[DSN-28] [CL-DSN-19] [CL-DSN-23] asks each entry of the list about the event once Lot 2 is active, gives their numbers in its order, and asks none while the lot is 1', async () => {
     const db = await database();
     await insertEventType(db);
     const { event } = await importedEvent(db, 'p01');
@@ -204,24 +211,17 @@ describe('the preview of a withdrawal', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       return line;
     });
 
-    const preview = await previewWith(db, event.id, entries);
+    const first = await atLot('1');
+    await expect(first.previewWith(db, event.id, entries)).resolves.toMatchObject({
+      lines: [],
+    });
+    expect(targets).toStrictEqual([]);
 
-    expect(preview?.lines).toStrictEqual(given);
+    const second = await atLot('2');
+    await expect(second.previewWith(db, event.id, entries)).resolves.toMatchObject({
+      lines: given,
+    });
     const target = { kind: 'event', eventId: event.id };
     expect(targets).toStrictEqual([target, target, target]);
   });
-
-  it.each(['1', '2'])(
-    '[DSN-28] [CL-DSN-23] shows no Lot 2 line with the lot at %s, whose list no area has filled yet',
-    async (lot) => {
-      vi.stubEnv('EGOSCOPE_LOT', lot);
-      vi.resetModules();
-      const fresh = await import('./preview');
-      const db = await database();
-      await insertEventType(db);
-      const { event } = await importedEvent(db, 'p01');
-
-      await expect(fresh.previewWithdrawal(db, event.id)).resolves.toMatchObject({ lines: [] });
-    },
-  );
 });
