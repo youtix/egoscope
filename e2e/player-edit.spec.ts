@@ -8,6 +8,9 @@ import type { Page } from '@playwright/test';
 // a name of his that the edited player takes is shared with him (JOU-09).
 const SHARED_NAME = 'Ansel Varga';
 const SAVE = 'Save the identity';
+const BLANK_NAME = 'Enter his name as the press most often writes it.';
+// A name variant that the owner types and that no save of the journey stores.
+const UNSAVED_VARIANT = 'The Fairlow Kite';
 const NO_CHANGE =
   'This birthday change adds 0 birthday events and 0 cases, and drops 0 events and 0 cases. Save the identity to apply it.';
 
@@ -34,6 +37,22 @@ const variantGroup = (page: Page, position: number) =>
 /** The field "Text" of the name variant at `position`, counted from 1. */
 const variantText = (page: Page, position: number) =>
   variantGroup(page, position).getByRole('textbox', { name: 'Text' });
+
+/** Adds the ambiguous nickname `UNSAVED_VARIANT` to the form, as its first name variant. */
+async function typeUnsavedVariant(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Add a name variant' }).click();
+  await variantGroup(page, 1).getByRole('combobox', { name: 'Kind' }).selectOption('Nickname');
+  await variantText(page, 1).fill(UNSAVED_VARIANT);
+  await variantGroup(page, 1).getByRole('checkbox', { name: 'Ambiguous' }).check();
+}
+
+/** Says that the form still holds what `typeUnsavedVariant` typed. */
+async function expectUnsavedVariant(page: Page): Promise<void> {
+  const variant = variantGroup(page, 1);
+  await expect(variant.getByRole('combobox', { name: 'Kind' })).toHaveValue('nickname');
+  await expect(variantText(page, 1)).toHaveValue(UNSAVED_VARIANT);
+  await expect(variant.getByRole('checkbox', { name: 'Ambiguous' })).toBeChecked();
+}
 
 /** Says that the text of the screen holds no betting word (VUE-07). */
 async function expectNoBettingWords(page: Page): Promise<void> {
@@ -129,5 +148,52 @@ test.describe('the edit-identity screen', () => {
     await expect(page).toHaveURL(editAddress(player.id));
     await expect(variantText(page, 2)).toHaveValue(SHARED_NAME);
     await expect(name).toHaveValue(renamed);
+  });
+
+  test('[JOU-08] [CL-IHM-18] refuses a blank name, then a save made after another page changed the player, keeps the input each time and stores none of it', async ({
+    page,
+    instance,
+    accessibility,
+  }) => {
+    const { player } = await instance.seed('own-profiled-player');
+    const renamed = `${player.name} Jr`;
+    const stale = `${player.name} Sr`;
+    const name = page.getByRole('textbox', { name: 'Name' });
+    const summary = page.getByRole('alert', { name: 'The identity was not saved' });
+    await openEdit(page, player.id);
+    await name.fill('');
+    await typeUnsavedVariant(page);
+    await page.getByRole('button', { name: SAVE }).click();
+
+    await expect(summary.getByRole('link', { name: BLANK_NAME })).toBeVisible();
+    await expect(name).toHaveAccessibleDescription(BLANK_NAME);
+    await expect(name).toHaveValue('');
+    await expectUnsavedVariant(page);
+
+    const other = await page.context().newPage();
+    await accessibility.watch(other);
+    await openEdit(other, player.id);
+    await expect(other.getByRole('textbox', { name: 'Name' })).toHaveValue(player.name);
+    await other.getByRole('textbox', { name: 'Name' }).fill(renamed);
+    await other.getByRole('button', { name: SAVE }).click();
+    await expect(other).toHaveURL(`/players/${player.id}`);
+
+    await name.fill(stale);
+    await page.getByRole('button', { name: SAVE }).click();
+
+    const notice = page.getByRole('alert').filter({ hasText: 'Changed elsewhere' });
+    await expect(notice.getByRole('heading', { name: 'Current version' })).toBeVisible();
+    await expect(notice.getByText(renamed, { exact: true })).toBeVisible();
+    await expect(
+      notice.getByText(`${player.name} (Spelling variant, not ambiguous)`, { exact: true }),
+    ).toBeVisible();
+    await expect(summary).toBeHidden();
+    await expect(name).toHaveValue(stale);
+    await expectUnsavedVariant(page);
+
+    await page.goto(`/players/${player.id}`);
+    await expect(page.getByRole('heading', { level: 2, name: renamed })).toBeVisible();
+    await expect(page.getByText(stale)).toHaveCount(0);
+    await expect(page.getByText(UNSAVED_VARIANT)).toHaveCount(0);
   });
 });
