@@ -160,16 +160,16 @@ const measuredOn = (
   isMeasuredGameEstablished: true,
 });
 
-/** The answer for a counted media storm awaiting its game for `statusReason`. */
-const awaiting = (
-  fields: Pick<RecalculatedCase, 'caseId' | 'eventIds' | 'referenceInstantAt' | 'statusReason'>,
-  game: Game | null,
+/** The answer for a kept media storm whose stored case awaits a game not played yet. */
+const keptAwaiting = (
+  fields: Pick<RecalculatedCase, 'caseId' | 'eventIds' | 'referenceInstantAt'>,
 ): RecalculatedCase => ({
   ...fields,
   origin: 'tracked',
-  counting: 'counted',
+  counting: 'kept',
   status: 'awaiting_game',
-  measuredGame: game === null ? null : { gameId: game.id, scheduledStartAt: game.tipOff },
+  statusReason: 'game_not_played_yet',
+  measuredGame: null,
   isMeasuredGameEstablished: false,
 });
 
@@ -233,18 +233,7 @@ describe(
       });
       const atStart = await read(db, { eventIds: [eventId], assumedDismissals: at(game.tipOff) });
 
-      const kept: RecalculatedCase = {
-        ...awaiting(
-          {
-            caseId,
-            eventIds: [eventId],
-            referenceInstantAt: reference,
-            statusReason: 'game_not_played_yet',
-          },
-          null,
-        ),
-        counting: 'kept',
-      };
+      const kept = keptAwaiting({ caseId, eventIds: [eventId], referenceInstantAt: reference });
       const apart = measuredOn(game, {
         caseId,
         eventIds: [eventId],
@@ -253,6 +242,41 @@ describe(
       const measuredApart = { ...apart, counting: 'measured_apart' } as const;
       expect(justBefore).toStrictEqual(answered([[eventId, kept]]));
       expect(atStart).toStrictEqual(answered([[eventId, measuredApart]]));
+    });
+
+    it('[CL-DET-15] gives no case for a kept case whose earliest-recorded event has none, since the write gives it none', async () => {
+      const db = await database();
+      const [game] = await twoGames(db);
+      const event = await detected(db, game.tipOff - 2 * HOUR_MS);
+      const dismissal = new Map([[event.id, toEpochMs(game.tipOff - HOUR_MS)]]);
+
+      const answers = await read(db, { eventIds: [event.id], assumedDismissals: dismissal });
+
+      expect(answers).toStrictEqual(answered([[event.id, null]]));
+    });
+
+    it('[CL-VUE-03] [CL-DET-15] gives a kept case of two events the stored case of its earliest-recorded event, by creation instant before id', async () => {
+      const db = await database();
+      const [game] = await twoGames(db);
+      const stored = toEpochMs(game.tipOff - 2 * HOUR_MS);
+      // Stored first, recorded last.
+      const later = await routed(db, game.tipOff - HOUR_MS, { createdAt: new Date(stored) });
+      const earlier = await routed(db, stored, { createdAt: new Date(stored - 1) });
+      const dismissedAt = toEpochMs(game.tipOff - 1);
+      const dismissals = new Map([
+        [later.eventId, dismissedAt],
+        [earlier.eventId, dismissedAt],
+      ]);
+
+      const answers = await read(db, { eventIds: [later.eventId], assumedDismissals: dismissals });
+
+      const fields = {
+        caseId: earlier.caseId,
+        eventIds: [earlier.eventId, later.eventId],
+        referenceInstantAt: stored,
+      };
+      const kept = keptAwaiting(fields);
+      expect(answers).toStrictEqual(answered([[later.eventId, kept]]));
     });
 
     it('[CL-DET-15] [CL-VUE-03] gives a kept case its stored row, a reference instant of a type known in advance included, and counts it again once assumed reinstated', async () => {
