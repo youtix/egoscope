@@ -1,5 +1,5 @@
 import { and, asc, eq } from 'drizzle-orm';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { assert, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { boxScores, createTestDatabase, games, parameterChanges } from '@/lib/db';
 import { listRegistry, setParam } from '@/lib/params';
@@ -15,6 +15,7 @@ import {
   insertPlayer,
   insertProfile,
   insertRequest,
+  insertUnmappedPlayer,
   leaguePlayerId,
   MEDIA_STORM,
 } from '@/lib/testing';
@@ -36,7 +37,14 @@ vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
   return { ...original, statsSource: vi.fn(access) };
 });
 
-const NO_FILTER: ProfilesQuery = { verdict: null, playerId: null, eventTypeId: null };
+const NO_FILTER: ProfilesQuery = { verdict: null, playerId: null, eventTypeId: null, page: 1 };
+// The smallest page size that display.listPageSize accepts.
+const SMALLEST_PAGE_SIZE = 10;
+// Invented players, one more than a page holds, in the order of the list.
+const QUILLS = Array.from(
+  { length: SMALLEST_PAGE_SIZE + 1 },
+  (_, index) => `Quill ${String(index + 1).padStart(2, '0')}`,
+);
 const ROOKIE_TYPE = { id: 'rookie-wall', name: 'A rookie wall' };
 // 1 July 2025 at noon UTC, after the season of the cases: the clock of the recalculations.
 const T = toEpochMs(Date.UTC(2025, 6, 1, 12));
@@ -87,9 +95,45 @@ const twoPlayersTwoTypes = async (db: Database): Promise<void> =>
 const shown = (list: Awaited<ReturnType<typeof readProfilesScreen>>) => ({
   players: list.players.map(({ name }) => name),
   types: list.types.map(({ name }) => name),
-  lines: list.listing.profiles.map(({ playerName, typeName }) => `${playerName}, ${typeName}`),
+  lines: list.lines.map(({ playerName, typeName }) => `${playerName}, ${typeName}`),
   total: list.listing.total,
 });
+
+/** Sets display.listPageSize to its smallest value. */
+async function useSmallestPages(db: Database): Promise<void> {
+  await db.transaction(async (tx) => {
+    const saved = await setParam(tx, {
+      key: 'display.listPageSize',
+      value: SMALLEST_PAGE_SIZE,
+      expectedVersion: NO_VERSION,
+    });
+    expect(saved.ok).toBe(true);
+  });
+}
+
+/** A followed player named `name` with a media storm profile. */
+async function stormProfileOf(db: Database, name: string): Promise<PlayerRow> {
+  const player = await insertUnmappedPlayer(db, { displayName: name });
+  await insertProfile(db, { playerId: player.id, eventTypeId: MEDIA_STORM });
+  return player;
+}
+
+/** The media storm, then each of `names` with a profile of it, written in the reverse of their order. */
+async function stormProfilesOf(
+  db: Database,
+  names: readonly string[],
+): Promise<readonly PlayerRow[]> {
+  await insertEventType(db);
+  const players: PlayerRow[] = [];
+  for (const name of names.toReversed()) {
+    players.unshift(await stormProfileOf(db, name));
+  }
+  return players;
+}
+
+/** The names of the players of the lines of a screen. */
+const namesOf = (list: Awaited<ReturnType<typeof readProfilesScreen>>) =>
+  list.lines.map(({ playerName }) => playerName);
 
 /**
  * Follows the invented player `source`, named `name`, with his lines of the season, and
@@ -195,6 +239,7 @@ describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       verdict: 'inconclusive',
       playerId: leaguePlayerId('p04'),
       eventTypeId: MEDIA_STORM,
+      page: 1,
     };
 
     const list = await readProfilesScreen(db, query);
@@ -234,10 +279,72 @@ describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       verdict: null,
       playerId: leaguePlayerId('p09'),
       eventTypeId: 'not-a-type',
+      page: 1,
     });
 
     expect(list.query).toStrictEqual(NO_FILTER);
     expect([list.listing.filter, shown(list).lines.length]).toStrictEqual([{}, 4]);
+  });
+
+  it('[IHM-18] cuts the list in slices of display.listPageSize, in the order of the list', async () => {
+    const db = await openDatabase();
+    await useSmallestPages(db);
+    await stormProfilesOf(db, QUILLS.slice(0, SMALLEST_PAGE_SIZE));
+
+    const full = await readProfilesScreen(db, NO_FILTER);
+
+    expect([namesOf(full), full.hasNextPage]).toStrictEqual([
+      QUILLS.slice(0, SMALLEST_PAGE_SIZE),
+      false,
+    ]);
+
+    await stormProfileOf(db, 'Quill 11');
+
+    const first = await readProfilesScreen(db, NO_FILTER);
+    const second = await readProfilesScreen(db, { ...NO_FILTER, page: 2 });
+
+    expect([first.query.page, namesOf(first), first.hasNextPage]).toStrictEqual([
+      1,
+      QUILLS.slice(0, SMALLEST_PAGE_SIZE),
+      true,
+    ]);
+    expect([second.query.page, namesOf(second), second.hasNextPage]).toStrictEqual([
+      2,
+      ['Quill 11'],
+      false,
+    ]);
+    expect(second.listing.profiles).toHaveLength(QUILLS.length);
+  });
+
+  it('[IHM-18] serves the last page for a page past it, and the first page of an empty list', async () => {
+    const db = await openDatabase();
+    await useSmallestPages(db);
+    await stormProfilesOf(db, QUILLS);
+    const empty = await openDatabase();
+
+    const past = await readProfilesScreen(db, { ...NO_FILTER, page: 5 });
+    const none = await readProfilesScreen(empty, { ...NO_FILTER, page: 3 });
+
+    expect([past.query.page, namesOf(past), past.hasNextPage]).toStrictEqual([
+      2,
+      ['Quill 11'],
+      false,
+    ]);
+    expect([none.query.page, namesOf(none), none.hasNextPage]).toStrictEqual([1, [], false]);
+  });
+
+  it('[IHM-18] [IHM-49] slices the profiles that the filter keeps, and keeps the count and the total of the whole list', async () => {
+    const db = await openDatabase();
+    await useSmallestPages(db);
+    const [first] = await stormProfilesOf(db, QUILLS);
+    assert.ok(first);
+    await insertEventType(db, ROOKIE_TYPE);
+    await insertProfile(db, { playerId: first.id, eventTypeId: ROOKIE_TYPE.id });
+
+    const list = await readProfilesScreen(db, { ...NO_FILTER, eventTypeId: MEDIA_STORM, page: 2 });
+
+    expect([namesOf(list), list.hasNextPage]).toStrictEqual([['Quill 11'], false]);
+    expect([list.listing.profiles.length, list.listing.total]).toStrictEqual([11, 12]);
   });
 
   it('[CA-SEN-18] [SEN-34] [SEN-37] [TRV-35] recalculates every profile after a change of the "possible" threshold, writes each changed verdict with the cause parameter_change, and gives the date of that change', async () => {

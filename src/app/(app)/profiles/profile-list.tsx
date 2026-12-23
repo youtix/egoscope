@@ -8,18 +8,21 @@ import {
   LinkButton,
   PagedList,
   PageHeader,
+  Pagination,
   StatusPill,
   Verdict,
 } from '@/lib/ui';
 import { definition, formatChanceShare, formatCount, sentence, valueLabel } from '@/lib/wording';
 
-import { PARAMS, VERDICT_LEVELS } from './schema';
+import { FIRST_PAGE, PARAMS, VERDICT_LEVELS } from './schema';
 
 import type { FilterOption, ProfilesScreen } from './queries';
+import type { ProfilesQuery } from './schema';
 import type { ProfileLine } from '@/lib/sensitivity';
 import type { VerdictLevel } from '@/lib/stats-engine';
 import type { FilterField, ListItem } from '@/lib/ui';
 import type { SentenceKey } from '@/lib/wording';
+import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 type ScreenProps = Readonly<{ screen: ProfilesScreen }>;
@@ -209,15 +212,51 @@ function listItems(lines: readonly ProfileLine[]): readonly ListItem[] {
   }));
 }
 
+/** The address of the page `page` of the list, with the filters that apply. */
+function pageHref({ verdict, playerId, eventTypeId }: ProfilesQuery, page: number): Route {
+  const params = new URLSearchParams();
+  for (const [name, value] of [
+    [PARAMS.verdict, verdict],
+    [PARAMS.player, playerId],
+    [PARAMS.type, eventTypeId],
+  ] as const) {
+    if (value !== null) {
+      params.set(name, value);
+    }
+  }
+  params.set(PARAMS.page, String(page));
+  return `/profiles?${params.toString()}`;
+}
+
+/** The move to the page before and the page after, where there are any (IHM-18). */
+function ProfilePages({ screen }: ScreenProps): ReactNode {
+  const { query, hasNextPage } = screen;
+  return (
+    <Pagination
+      label={sentence('sensitivity.profilePages')}
+      status={sentence('interface.pageNumber', { n: formatCount(query.page) })}
+      {...(query.page > FIRST_PAGE && {
+        previous: {
+          href: pageHref(query, query.page - 1),
+          label: sentence('interface.previousPage'),
+        },
+      })}
+      {...(hasNextPage && {
+        next: { href: pageHref(query, query.page + 1), label: sentence('interface.nextPage') },
+      })}
+    />
+  );
+}
+
 /**
  * /profiles, the profile list (IHM-49, SEN-37, SEN-41, CA-IHM-12, CL-IHM-25): the evaluated
  * pairs and the verdicts chance alone would produce, the last parameter change, the active
- * filter with the total, then every profile that the filter keeps, by player then type,
- * whatever its verdict, each linked to its detail. An empty list says why and how to fill
- * it (IHM-56).
+ * filter with the total, then the profiles that the filter keeps, a page at a time
+ * (IHM-18), by player then type, whatever their verdict, each linked to its detail. An
+ * empty list says why and how to fill it (IHM-56).
  */
 export function ProfileList({ screen }: ScreenProps): ReactNode {
-  const { query, listing } = screen;
+  const { query } = screen;
   const isFiltered =
     query.verdict !== null || query.playerId !== null || query.eventTypeId !== null;
   return (
@@ -235,7 +274,7 @@ export function ProfileList({ screen }: ScreenProps): ReactNode {
           applyLabel: sentence('sensitivity.showProfiles'),
           ...(isFiltered && { resetLabel: sentence('interface.clearFilters') }),
         }}
-        items={listItems(listing.profiles)}
+        items={listItems(screen.lines)}
         emptyState={
           <EmptyState
             title={sentence('sensitivity.noProfileToShow')}
@@ -243,6 +282,9 @@ export function ProfileList({ screen }: ScreenProps): ReactNode {
               isFiltered ? 'sensitivity.noProfileMatches' : 'sensitivity.noProfileYet',
             )}
           />
+        }
+        pagination={
+          (query.page > FIRST_PAGE || screen.hasNextPage) && <ProfilePages screen={screen} />
         }
       />
     </>

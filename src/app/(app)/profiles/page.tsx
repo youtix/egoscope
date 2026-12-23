@@ -9,9 +9,9 @@ import type { ReactNode } from 'react';
 
 /**
  * /profiles, the profile list of the More menu (module map section 3.3; IHM-49, SEN-37,
- * SEN-41, CL-IHM-25): every profile that the address's filter keeps, with the total, the
- * evaluated pairs, the verdicts chance alone would produce and the last parameter change,
- * read once the session is checked. It only reads. A server without a database is a
+ * SEN-41, CL-IHM-25): the page asked for of the profiles that the address's filter keeps
+ * (IHM-18), with the total, the evaluated pairs, the verdicts chance alone would produce
+ * and the last parameter change, read once the session is checked. It only reads. A server without a database is a
  * deployment fault, which the error screen shows.
  */
 export default async function ProfilesPage({

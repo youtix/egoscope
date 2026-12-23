@@ -34,7 +34,8 @@ export const overviewSentences = {
     'Many profiles. With many players and several types, some profiles look sensitive by chance alone. Only tracked cases, observed after a profile was established, can tell an effect from a coincidence.',
   // The number of evaluated pairs and the verdicts chance alone would produce (SEN-41, CL-SEN-20).
   evaluatedPairs: 'Evaluated pairs',
-  chanceVerdicts: 'Verdicts chance alone would produce: {n} at least possible, {m} probable.',
+  chanceVerdicts:
+    'Verdicts chance alone would produce: about {n} at least possible, about {m} probable.',
   // The notes on the data that the rulings send to this page (CL-STA-06; CL-SEN-11 is
   // `sensitivity.noEjectionReported`).
   dataNotesHeading: 'Notes on the data',
