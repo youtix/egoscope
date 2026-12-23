@@ -444,6 +444,15 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     expect(composed.ok && composed.value.text).toBe(renderMessage(expected, zone));
   });
 
+  it('[TEL-06] [CL-TEL-31] refuses as a bug a request and a changed deadline that leave alone without the row of their event', async () => {
+    const toDo = await requestMessage('backtest_request_to_do', null);
+    const moved = await requestMessage('deadline_changed', null, deadlineGame.id);
+
+    for (const { id } of [toDo, moved]) {
+      await expect(composeAt(id)).rejects.toThrow('The event of a message fact is missing.');
+    }
+  });
+
   it('[TEL-10] writes the reminder before the deadline game with its lead time', async () => {
     const message = await requestMessage('deadline_reminder', null, deadlineGame.id);
 

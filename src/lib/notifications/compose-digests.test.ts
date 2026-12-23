@@ -1,13 +1,20 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, eventTypes, notificationMessages, teamSourceRefs } from '@/lib/db';
+import {
+  createTestDatabase,
+  eventTypes,
+  notificationMessages,
+  taskRuns,
+  teamSourceRefs,
+} from '@/lib/db';
 import { open } from '@/lib/incidents';
 import { getParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
   insertBoxScores,
+  insertCollectionRun,
   insertDetectedTrackedCase,
   insertEventType,
   insertLeagueSeason,
@@ -17,6 +24,7 @@ import {
   insertSheetSection,
   insertTrackedGameResult,
   leaguePlayerId,
+  readInStorageOrder,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -26,6 +34,7 @@ import { renderMessage } from './templates';
 import type { DigestData } from './templates/data';
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
+import type { TaskKey } from '@/lib/wake-plan';
 
 // The digests composed at send time from the facts of the messages they group (TEL-19,
 // TEL-20, TEL-23, CL-TEL-11, CL-TEL-12): one line and one link per message whose fact
@@ -38,6 +47,9 @@ const READ_ONLY = { accessMode: 'read only' } as const;
 const AN_ID: unknown = expect.any(Number);
 const P01 = leaguePlayerId('p01');
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
+const PASS = '9b1c7e42-3d5a-4f8e-a6c1-000000000001';
+const OTHER_PASS = '9b1c7e42-3d5a-4f8e-a6c1-000000000002';
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 7));
 const FIRST_FAILURE = toEpochMs(NOW - 5 * HOUR_MS);
 const SECOND_FAILURE = toEpochMs(NOW - 2 * HOUR_MS);
@@ -387,13 +399,79 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     );
   });
 
-  it('[CL-TEL-11] refuses a pass digest of other facts, whose task the wording does not name yet', async () => {
+  it('[TEL-19] [CL-TEL-11] composes a pass digest of other facts, titled by the task that writes it while it has no pass', async () => {
     const pass = await digest('pass_digest');
-    await proposal(pass.id);
+    const { typeId } = await proposal(pass.id);
 
     await expect(composeAt(pass.id)).resolves.toStrictEqual({
-      ok: false,
-      error: 'task_name_unavailable',
+      ok: true,
+      value: {
+        text: [
+          '<b>Egoscope · Digest — Notification sending, Sunday 8 November 2026, 08:00 Paris time</b>',
+          `<a href="${BASE}/types/${typeId}">New type proposed</a>`,
+        ].join('\n'),
+        facts: [{ factId: AN_ID, holds: true, hasGameStarted: false }],
+      },
     });
+  });
+
+  /** A run of the task `taskKey` of the pass `passId`, started `minutesBefore` NOW. */
+  const run = async (taskKey: TaskKey, minutesBefore: number, passId = PASS) => {
+    const at = new Date(NOW - minutesBefore * MINUTE_MS);
+    return insertCollectionRun(db, {
+      overrides: { taskKey, passId, dueAt: at, startedAt: at, finishedAt: at },
+    });
+  };
+
+  /** A pass digest of the pass PASS, of one proposal, written `createdAt`. */
+  const passDigest = async (createdAt: EpochMs = NOW) => {
+    const message = await insertNotificationMessage(db, {
+      overrides: { kind: 'pass_digest', passId: PASS, createdAt: new Date(createdAt) },
+    });
+    await proposal(message.id);
+    return message.id;
+  };
+
+  /** The title of the digest `messageId`, the rows read in the order the table stores them. */
+  const titleLine = async (messageId: number) => {
+    const { composeMessage } = await load();
+    const composed = await readInStorageOrder(db, async (tx) => composeMessage(tx, messageId, NOW));
+    return composed.ok && composed.value.text.split('\n', 1)[0];
+  };
+
+  it('[CL-TEL-11] titles a pass digest by the task and the start of the first run of its pass, not by a run chained to it nor by one of another pass', async () => {
+    await run('statistics-update', 120, OTHER_PASS);
+    const chained = await run('detection', 20);
+    const first = await run('news-collection', 30);
+    await db
+      .update(taskRuns)
+      .set({ trigger: 'chained', parentRunId: first.id })
+      .where(eq(taskRuns.id, chained.id));
+
+    await expect(titleLine(await passDigest())).resolves.toBe(
+      '<b>Egoscope · Digest — News collection, Sunday 8 November 2026, 07:30 Paris time</b>',
+    );
+  });
+
+  it('[CL-TEL-11] takes the run of the lower identifier among those of a pass that start at one instant', async () => {
+    const lower = await run('news-collection', 30);
+    await run('detection', 30);
+    // Written again, the run of the lower identifier is stored last.
+    await db.update(taskRuns).set({ summary: {} }).where(eq(taskRuns.id, lower.id));
+
+    await expect(titleLine(await passDigest())).resolves.toBe(
+      '<b>Egoscope · Digest — News collection, Sunday 8 November 2026, 07:30 Paris time</b>',
+    );
+  });
+
+  it('[CL-TEL-11] titles a pass digest whose pass has no run left by the task that writes it and the instant it was written', async () => {
+    await run('news-collection', 30, OTHER_PASS);
+
+    const writtenAt = toEpochMs(NOW - 3 * HOUR_MS);
+    const messageId = await passDigest(writtenAt);
+
+    await expect(titleLine(messageId)).resolves.toBe(
+      '<b>Egoscope · Digest — Notification sending, Sunday 8 November 2026, 05:00 Paris time</b>',
+    );
   });
 });
