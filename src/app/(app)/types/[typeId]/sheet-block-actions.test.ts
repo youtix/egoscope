@@ -6,7 +6,6 @@ import {
   eventTypes,
   eventTypeStatusChanges,
   journalEntries,
-  transaction,
   typeIllustrationSources,
 } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
@@ -14,16 +13,30 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { rejectType, reopenType } from './sheet-block-actions';
 
-import type { Database } from '@/lib/db';
+import type { Database, DatabaseError, Transaction } from '@/lib/db';
+import type { Result } from '@/lib/result';
 
-const { requireSession, refresh } = vi.hoisted(() => ({
+const { requireSession, refresh, noDatabase } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
+  // Whether the next transaction finds no database configured.
+  noDatabase: { next: false },
 }));
 // The transaction of a decision runs on the served database; one test finds none.
 vi.mock(import('@/lib/db'), async (importOriginal) => {
   const original = await importOriginal();
-  return { ...original, transaction: vi.fn(original.transaction) };
+  return {
+    ...original,
+    async transaction<T, E>(
+      work: (tx: Transaction) => Promise<Result<T, E>>,
+    ): Promise<Result<T, DatabaseError | E>> {
+      if (!noDatabase.next) {
+        return original.transaction(work);
+      }
+      noDatabase.next = false;
+      return { ok: false, error: { kind: 'database-not-configured' } };
+    },
+  };
 });
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -373,10 +386,7 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       const db = await servedDatabase();
       const type = await proposal(db);
       const before = await traces(db);
-      vi.mocked(transaction).mockResolvedValueOnce({
-        ok: false,
-        error: { kind: 'database-not-configured' },
-      });
+      noDatabase.next = true;
 
       await expect(
         rejectType({ typeId: TYPE_ID, expectedVersion: type.rowVersion }, rejectionForm('other')),
