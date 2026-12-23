@@ -1,7 +1,22 @@
-// The sets of glossary section 4.1 that the screens of news collection and event detection show, in the shape of
-// `VALUE_LABELS`, which takes this table whole: each set by the glossary's type name, with
-// the UI label of each value in the order of its table. Each set joins it in the pull
-// request of the screen that first shows it.
+// The sets of glossary section 4.1 that the screens of news collection and event detection
+// show (03 News collection, 04 Event detection), in the shape of `VALUE_LABELS`, which takes
+// them whole: each set by the glossary's type name, with the UI label of each value in the
+// order of its table. They sit in a file of their own so that value-labels.ts stays within
+// its size, and each set joins it in the pull request of the screen that first shows it.
 
 /** The sets of glossary section 4.1 of news collection and event detection, by type name: code value, UI label. */
-export const DETECTION_VALUE_LABELS = {} as const;
+export const DETECTION_VALUE_LABELS = {
+  // --- The detection journal (DET-43, DET-56, CL-DET-07, CL-DET-24) ---------------------
+  DismissalReason: [
+    ['not_an_event', 'Not an event'],
+    ['no_validated_type_fits', 'Fits no validated type'],
+    ['old_fact', 'Old fact'],
+    ['non_public_or_unverifiable', 'Non-public or unverifiable information'],
+    ['duplicate_of_historical_event', 'Duplicate of a historical event'],
+    ['other', 'Other'],
+  ],
+  ClassificationOrigin: [
+    ['model', 'Model'],
+    ['user', 'You'],
+  ],
+} as const;
