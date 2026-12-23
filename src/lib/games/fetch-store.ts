@@ -2,7 +2,7 @@
 // games; TRV-30): its rows, the derivations they call for, the hooks of their changes and
 // the unit's deletion, all or nothing, so that no interruption loses a request
 // (CL-SEN-16, CL-TAX-19). Internal to games, used by fetch-queue.ts.
-import { and, eq, lte, TransactionRollbackError } from 'drizzle-orm';
+import { and, eq, is, lte, TransactionRollbackError } from 'drizzle-orm';
 
 import { fetchQueueItems } from '@/lib/db';
 import { err, ok } from '@/lib/result';
@@ -54,7 +54,8 @@ async function allOrNothing<T, F>(
     });
   } catch (error) {
     // The driver signals the rollback asked above with this error, and the failure is the answer.
-    if (failure !== undefined && error instanceof TransactionRollbackError) {
+    // The error can come from another copy of drizzle-orm, so `is` knows it by its kind.
+    if (failure !== undefined && is(error, TransactionRollbackError)) {
       return failure;
     }
     throw error;

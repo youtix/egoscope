@@ -3,7 +3,7 @@
 // cursor that a resumed run starts after, and the request deleted once all are done.
 import 'server-only';
 
-import { asc, eq, inArray, isNull, lte, or, TransactionRollbackError } from 'drizzle-orm';
+import { asc, eq, inArray, is, isNull, lte, or, TransactionRollbackError } from 'drizzle-orm';
 
 import { calendarDerivationRequests, followedPlayers } from '@/lib/db';
 import { calendarInputs, establishedMappings, nextGame } from '@/lib/games';
@@ -267,7 +267,8 @@ async function inTransaction<T, E>(
     });
   } catch (error) {
     // The driver signals the rollback asked above with this error, and the failure is the answer.
-    if (failure !== undefined && error instanceof TransactionRollbackError) {
+    // The error can come from another copy of drizzle-orm, so `is` knows it by its kind.
+    if (failure !== undefined && is(error, TransactionRollbackError)) {
       return failure;
     }
     throw error;
