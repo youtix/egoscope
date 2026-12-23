@@ -1,7 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { boxScores, createTestDatabase, games } from '@/lib/db';
+import { boxScores, createTestDatabase, games, parameterChanges } from '@/lib/db';
 import { listRegistry, setParam } from '@/lib/params';
 import { processRecalculationJobs, requestRecalculation, verdictHistory } from '@/lib/sensitivity';
 import {
@@ -262,10 +262,13 @@ describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
           .map(({ changedAt, to }) => [changedAt, to.verdict.level]),
       ),
     ).toStrictEqual([[[T, 'possible']], []]);
+    const [change] = await db
+      .select({ journalEntryId: parameterChanges.journalEntryId })
+      .from(parameterChanges)
+      .where(eq(parameterChanges.parameterKey, POSSIBLE_KEY));
     expect([
       after.listing.profiles[0]?.playerId,
-      before.listing.lastCalculationChange,
-      after.listing.lastCalculationChange?.changedAt,
-    ]).toStrictEqual([changed.id, null, T]);
+      after.listing.lastCalculationChange,
+    ]).toStrictEqual([changed.id, { changedAt: T, journalEntryId: change?.journalEntryId }]);
   });
 });
