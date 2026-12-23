@@ -198,7 +198,7 @@ describe('save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ['a deferred run', { ok: true, deferred: true }],
     ['a task that is not active', { ok: false, error: { kind: 'inactive_task' } }],
   ] as const)(
-    '[CL-SEN-16] opens the event page whatever the run request answers: %s',
+    'opens the event page whatever the run request answers: %s',
     async (_answer, answer) => {
       requestRun.mockResolvedValue(answer);
 

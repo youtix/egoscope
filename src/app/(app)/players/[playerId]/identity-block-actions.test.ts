@@ -8,6 +8,7 @@ import {
   createTestDatabase,
   followedPlayers,
   playerStatusChanges,
+  serveTestDatabase,
 } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -69,9 +70,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
   },
 }));
 
-// The key under which `@/lib/db` keeps the process database, which `transaction()` opens:
-// each test puts its own database there, and Vitest takes it away before the next test.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // Wednesday 25 November 2026, 10:30 Paris time.
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
 const SESSION = {
@@ -83,16 +81,15 @@ const NO_REASON = '';
 const STATUS_CHANGED = 'Status changed';
 
 /**
- * A database of the test's own at a fixed instant, which `transaction()` of `@/lib/db`
- * opens as the process database, so that the actions run in a real transaction.
+ * A database of the test's own at a fixed instant, served by `serveTestDatabase` as the
+ * process database, which `transaction()` of `@/lib/db` opens, so that the actions run in a
+ * real transaction.
  */
 async function servedDatabase(): Promise<Database> {
   onTestFinished(installFakeClock(fixedClock(AT)));
   const database = await createTestDatabase();
   onTestFinished(database.close);
-  // `getDb()` and `transaction()` read the database alone from an opened entry.
-  const open = { db: database.db };
-  vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve(open)]]));
+  onTestFinished(serveTestDatabase(database));
   return database.db;
 }
 

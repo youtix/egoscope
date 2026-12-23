@@ -24,7 +24,8 @@ type ReachableTarget = Exclude<DatabaseTarget, Readonly<{ kind: 'not-configured'
 
 type OpenedKey = Connection | 'pglite';
 
-type OpenedDatabases = Map<OpenedKey, Promise<OpenDatabase>>;
+/** The opened databases, by the connection that reads each, PGlite's one entry under its name. */
+export type OpenedDatabases = Map<OpenedKey, Promise<OpenDatabase>>;
 
 // Where `next dev` keeps its database, under the project root (git-ignored).
 const LOCAL_DATA_DIR = '.pglite';
@@ -35,8 +36,10 @@ const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } }
 // on globalThis under a registered symbol, so that every copy of this module
 // shares them: `next dev` evaluates a module again when it reloads it, and a
 // second PGlite opened on .pglite/ by the new copy would diverge from the first
-// one and lose writes.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
+// one and lose writes. The registry that `serveTestDatabase` serves to a test is
+// written under the same key.
+/** The key, on globalThis, of the registry of the opened databases. */
+export const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 
 const isOpenedDatabases = (value: unknown): value is OpenedDatabases => value instanceof Map;
 
