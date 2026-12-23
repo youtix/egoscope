@@ -59,7 +59,8 @@ export type Confirmation = 'canceled_request' | 'replacement' | 'partial_import'
  * The preview of a research result (IMP-22): the request with its cancellation; the offer
  * to attach the result; the format version; the mode and the modes offered; the retained
  * coverage and its gaps; what a replacement deletes; the whole-result warnings; each
- * event with its outcome; the tally, "no new event" for an addition that adds none, and
+ * event with its outcome; the tally, "no new event" for an addition that adds none and
+ * has no event awaiting its split choice, which may be new (IMP-11, IMP-28, TAX-30), and
  * the distribution by type and season; the spot check; the leads and the limitations;
  * what a recovered cut says; the confirmations that the save asks for; and the digests.
  */
@@ -114,8 +115,9 @@ export type Settled = Readonly<{
 /**
  * The preview of a settled result (IMP-07, IMP-08, IMP-22 to IMP-24, IMP-29, CL-IMP-26):
  * the spot check of the sources drawn among the events to add, the leads and the
- * limitations, the confirmations that the save asks for on their own, and the digest of
- * the whole, which changes with anything the preview says.
+ * limitations, the confirmations that the save asks for on their own, "no new event" once
+ * an addition adds none and no event awaits its split choice (IMP-11, IMP-28, TAX-30), and
+ * the digest of the whole, which changes with anything the preview says.
  */
 export function previewOf(settled: Settled): Preview {
   const { pasted, tied, coverage, modes, replacement, previewed } = settled;
@@ -158,7 +160,7 @@ export function previewOf(settled: Settled): Preview {
       ...leadsAndLimitations.warnings,
     ],
     ...previewed,
-    noNewEvent: mode === 'addition' && tally.added === 0,
+    noNewEvent: mode === 'addition' && tally.added === 0 && tally.awaitingSplitChoice === 0,
     spotCheck: spotCheckOf(sample, settled.verdicts),
     leadsAndLimitations,
     recovery: tied.recovery,

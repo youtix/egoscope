@@ -95,12 +95,12 @@ function sourceDate(source: ResearchSource | undefined): string {
   return source === undefined ? NO_DATE : dateAsRead(source.publicationDate);
 }
 
-/** A type as read, trimmed, when it has the shape of an identifier; otherwise the placeholder (CL-IMP-02). */
-function typeAsRead(eventType: string | undefined): string {
+/** A type as read, trimmed, when it has the shape of an identifier; otherwise `placeholder` (CL-IMP-02). */
+export function typeAsRead(eventType: string | undefined, placeholder = NO_TYPE): string {
   const trimmed = eventType?.trim();
   const isIdentifier =
     trimmed !== undefined && trimmed.length <= MAX_TYPE_LENGTH && TYPE_SHAPE.test(trimmed);
-  return isIdentifier ? trimmed : NO_TYPE;
+  return isIdentifier ? trimmed : placeholder;
 }
 
 /** The refusals of an event that name no source (IMP-11 to IMP-14). */
