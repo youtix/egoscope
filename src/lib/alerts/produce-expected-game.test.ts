@@ -1,7 +1,14 @@
 import { and, eq, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase, followedPlayers, games, incidents, teamSourceRefs } from '@/lib/db';
+import {
+  createTestDatabase,
+  followedPlayers,
+  games,
+  incidents,
+  playerTeamChanges,
+  teamSourceRefs,
+} from '@/lib/db';
 import { teamRecords } from '@/lib/games';
 import { err, ok } from '@/lib/result';
 import {
@@ -167,6 +174,13 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
       .update(followedPlayers)
       .set({ currentTeamId: null })
       .where(eq(followedPlayers.id, P01));
+    await db.insert(playerTeamChanges).values({
+      playerId: P01,
+      changedAt: new Date(NOW - MINUTE_MS),
+      previousTeamId: team1,
+      newTeamId: null,
+      origin: 'entered',
+    });
     const subject = { origin: 'detected', playerId: P01, referenceAt: NOW } as const;
     const withoutTeam = await read(subject);
     await db.insert(incidents).values({ kind: 'stats_source_unavailable' });

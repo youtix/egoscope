@@ -13,6 +13,7 @@ import {
   followedPlayers,
   generalTrends,
   outboxFacts,
+  playerTeamChanges,
   sensitivityProfiles,
   teamSourceRefs,
 } from '@/lib/db';
@@ -303,6 +304,13 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
   it('[ALE-04] [CL-ALE-13] gives no sheet to a detected event of an unprofiled player, but one to his upcoming calendar-derived event', async () => {
     await insertPlayer(db, { source: 'p02', overrides: { currentTeamId: team1 } });
     const unprofiled = leaguePlayerId('p02');
+    await db.insert(playerTeamChanges).values({
+      playerId: unprofiled,
+      changedAt: COMPUTED_AT,
+      previousTeamId: null,
+      newTeamId: team1,
+      origin: 'entered',
+    });
     const { id: eventId } = await insertDetectedEvent(db, { playerId: unprofiled });
     expect(await place(eventId)).toStrictEqual({
       kind: 'not_placed',
