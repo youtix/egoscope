@@ -23,6 +23,7 @@ const IDENTITY: IdentityToEdit = {
     { kind: 'spelling', text: 'Varga', isAmbiguous: false },
   ],
   shown: { version: 3, birthday: { month: 10, day: 26 }, teamId: 7 },
+  playerPage: `/players/${PLAYER}`,
   teams: [
     { value: '', label: 'Without team' },
     { value: '7', label: 'Harbor City Gulls' },
@@ -32,8 +33,8 @@ const IDENTITY: IdentityToEdit = {
 const OPENED: IdentityFormState = { playerId: PLAYER, shown: IDENTITY.shown };
 
 /** The form for `IDENTITY`, sending its submissions to `action`. */
-function renderForm(action: IdentityAction) {
-  return render(<IdentityForm action={action} identity={IDENTITY} />);
+function renderForm(action: IdentityAction, identity: IdentityToEdit = IDENTITY) {
+  return render(<IdentityForm action={action} identity={identity} />);
 }
 
 /** The group of the variant at `position`, counted from 1. */
@@ -216,14 +217,34 @@ describe('IdentityForm', () => {
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
+  it('[CL-IHM-18] [CL-JOU-20] writes a current version without team, with his birthday, for a player shown without team', async () => {
+    const user = userEvent.setup();
+    const current = {
+      displayName: 'Ansel Varga',
+      variants: [],
+      birthday: { month: 3, day: 14 },
+      teamId: null,
+    };
+    const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, current });
+    renderForm(action, { ...IDENTITY, shown: { ...IDENTITY.shown, teamId: null } });
+
+    expect(screen.getByRole('combobox', { name: 'Current team' })).toHaveValue('');
+    await submitted(user, action);
+
+    const notice = await screen.findByRole('alert');
+    expect(
+      within(notice)
+        .getAllByRole('definition')
+        .map((item) => item.textContent),
+    ).toStrictEqual(['Ansel Varga', '', '14 March', 'Without team']);
+  });
+
   it('[JOU-09] [CA-JOU-06] says that a save sharing his names was made, and names the other players', async () => {
     const user = userEvent.setup();
-    const sharedVariants = [
-      { text: 'Dario Castell', playerId: OTHER, displayName: 'Dario Castell' },
+    const sharedNames = [
+      { text: 'Dario Castell', displayName: 'Dario Castell', page: `/players/${OTHER}` },
     ];
-    const action = vi
-      .fn<IdentityAction>()
-      .mockResolvedValue({ ...OPENED, saved: { sharedVariants } });
+    const action = vi.fn<IdentityAction>().mockResolvedValue({ ...OPENED, saved: { sharedNames } });
     const { container } = renderForm(action);
 
     await submitted(user, action);

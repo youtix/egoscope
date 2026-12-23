@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { parseIsoDate } from '@/lib/time';
 
 import type { BirthdayChangePreview } from '@/lib/calendar-events';
-import type { Birthday, NameVariantKind, NewNameVariant, SharedVariant } from '@/lib/players';
+import type { Birthday, NameVariantKind, NewNameVariant } from '@/lib/players';
 import type { FieldErrors, SelectOption } from '@/lib/ui';
 
 // The names of the fields that the identity form sends and that its Server Action reads:
@@ -61,7 +61,7 @@ export function isSameBirthday(left: Birthday | null, right: Birthday | null): b
  * version (CL-IHM-18), the birthday, which the preview compares, and the current team, to
  * which the chosen team is compared (CL-JOU-03).
  */
-export type ShownIdentity = Readonly<{
+type ShownIdentity = Readonly<{
   version: number;
   birthday: Birthday | null;
   teamId: number | null;
@@ -73,9 +73,14 @@ export type IdentityToEdit = Readonly<{
   displayName: string;
   variants: readonly NewNameVariant[];
   shown: ShownIdentity;
+  /** The address of his player page. */
+  playerPage: string;
   /** "Without team", then the current teams. */
   teams: readonly SelectOption[];
 }>;
+
+/** A name of his that another followed player also has, and that player's name and page (JOU-09). */
+export type SharedName = Readonly<{ text: string; displayName: string; page: string }>;
 
 /** The identity as it now stands, changed elsewhere since the form showed it (CL-IHM-18). */
 export type CurrentIdentity = Readonly<{
@@ -105,7 +110,7 @@ export type IdentityFormState = Readonly<{
   errors?: FieldErrors;
   message?: string;
   current?: CurrentIdentity;
-  saved?: Readonly<{ sharedVariants: readonly SharedVariant[] }>;
+  saved?: Readonly<{ sharedNames: readonly SharedName[] }>;
 }>;
 
 /** The identity that the form sends: his name, his variants in entry order, his birthday and team. */
@@ -120,7 +125,7 @@ export type IdentityInput = Readonly<{
 export type StateInput = Readonly<{
   playerId: string;
   shown: ShownIdentity;
-  preview?: Readonly<{ birthday: Birthday | null }>;
+  preview?: Readonly<{ birthday: Birthday | null }> | undefined;
 }>;
 
 /** The kinds of a name variant, in the order of glossary section 4.1 (JOU-08). */

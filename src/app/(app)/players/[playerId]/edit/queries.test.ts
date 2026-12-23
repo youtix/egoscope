@@ -61,6 +61,7 @@ describe('identityToEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { kind: 'spelling', text: 'Varga', isAmbiguous: false },
       ],
       shown: { version: 4, birthday: { month: 10, day: 26 }, teamId: team?.teamId },
+      playerPage: `/players/${player.id}`,
       teams: [
         { value: '', label: 'Without team' },
         ...currentTeams.map(({ teamId, location, name }) => ({
