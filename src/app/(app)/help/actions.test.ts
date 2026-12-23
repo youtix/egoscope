@@ -74,8 +74,15 @@ describe('reopenGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       value: false,
       version: 2,
     });
-    expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/help');
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('[IHM-10] checks the session of the Help screen before it reads or stores anything', async () => {
+    await servedDatabaseWithHiddenGuide();
+
+    await reopenGuideAction(1);
+
+    expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/help');
   });
 
   it('[CL-IHM-18] refuses a save sent with a stale version, keeps the guide hidden and gives the setting as it now stands', async () => {
