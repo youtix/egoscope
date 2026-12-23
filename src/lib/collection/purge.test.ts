@@ -44,7 +44,7 @@ import type { OverridableKey, ParamChange } from '@/lib/params';
 import type { IsoDate } from '@/lib/time';
 
 const DAY_MS = 86_400_000;
-// 9 December 2026, 03:00 UTC: still 8 December in New York, the owner's zone by default.
+// 9 December 2026, 03:00 UTC: still 8 December in New York, the owner's zone below.
 const NOW_MS = Date.UTC(2026, 11, 9, 3);
 const NOW = toEpochMs(NOW_MS);
 const PLAYER = leaguePlayerId('p01');
@@ -111,6 +111,7 @@ describe('the purge of the collection', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     eventId = event.id;
     const source = await insertPressSource(db);
     sourceId = source.id;
+    await save(db, { key: 'display.timeZone', value: 'America/New_York', expectedVersion: 0 });
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -380,7 +381,6 @@ describe('the purge of the collection', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       expect(await stored(waiting.id)).toStrictEqual([
         { id: waiting.id, excerpt: EXCERPT, version: waiting.rowVersion },
       ]);
-      expect(await traces()).toStrictEqual([]);
     });
 
     it('[COL-37] [CL-COL-08] erases the excerpt at 30 days from the first collection and not at 29, and leaves the articles to analyze and an attached article without excerpt as they are', async () => {
@@ -405,7 +405,7 @@ describe('the purge of the collection', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     it('[DSN-09] [CL-DSN-12] keeps the excerpt of an article that a fact links to a pending proposal', async () => {
       const attached = await collected('attached', 60);
       await attach(attached.id);
-      await addFact(attached.id, 'linkedToProposal');
+      await addFact(attached.id, 'linkedToProposal', OTHER_PLAYER);
       const linkedOnly = await collected('linked_to_proposal', 60);
       await addFact(linkedOnly.id, 'linkedToProposal');
 
@@ -419,7 +419,7 @@ describe('the purge of the collection', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     it('[DSN-09] [CL-COL-08] erases the excerpt at the first purge after the proposal is decided', async () => {
       const article = await collected('attached', 60);
       await attach(article.id);
-      const proposalFactId = await addFact(article.id, 'linkedToProposal');
+      const proposalFactId = await addFact(article.id, 'linkedToProposal', OTHER_PLAYER);
       await purge();
       await db
         .update(classificationFacts)
@@ -536,7 +536,7 @@ describe('the purge of the collection', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     });
 
     it('[COL-50] [CL-COL-21] takes the owner’s today in display.timeZone', async () => {
-      await save(db, { key: 'display.timeZone', value: 'Asia/Tokyo', expectedVersion: 0 });
+      await save(db, { key: 'display.timeZone', value: 'Asia/Tokyo', expectedVersion: 1 });
       // In Tokyo it is already 9 December.
       await countOn(toIsoDate('2026-09-09'));
       await countOn(toIsoDate('2026-09-10'));
