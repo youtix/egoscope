@@ -11,12 +11,12 @@ import {
   insertEventType,
   insertHistoricalEvent,
   insertImport,
+  insertLeagueSeason,
   insertPlayer,
   insertProfile,
   insertRequest,
   leaguePlayerId,
   MEDIA_STORM,
-  profiledPlayer,
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -26,6 +26,7 @@ import type { ProfilesQuery } from './schema';
 import type { Database } from '@/lib/db';
 import type { RecalculationCause } from '@/lib/sensitivity';
 import type { StatsSourceAccess } from '@/lib/stats-source';
+import type { LeaguePlayer, PlayerRow } from '@/lib/testing';
 
 // Every call to the statistics source goes to the shared fake: a recalculation checks that the
 // source is configured, and reads nothing from it.
@@ -48,7 +49,7 @@ const PERIOD = [{ eventTypeId: MEDIA_STORM, startOn: '2023-10-24', endOn: '2025-
 const LOT = 1;
 const NO_VERSION = 0;
 const POSSIBLE_KEY = 'sensitivity.possibleSignalToNoise';
-// The "possible" threshold that the change sets, under the profiled player's signal-to-noise.
+// The "possible" threshold that the change sets, below the first player's signal-to-noise.
 const LOWERED_POSSIBLE = 0.5;
 // The most calls that a recalculation of two players may take before it is done.
 const MOST_CALLS = 20;
@@ -81,16 +82,16 @@ const shown = (list: Awaited<ReturnType<typeof readProfilesScreen>>) => ({
 });
 
 /**
- * Follows the invented player p02, named Brennan Oakes, with his lines of the season, and
- * records two media storms of an import, one the day before each of his first two games,
- * each public that day: too few cases for a verdict at any threshold.
+ * Follows the invented player `source`, named `name`, with his lines of the season, and
+ * records the media storms of an import, one the day before each of his first `count`
+ * games, each with its press source of that day, so that it precedes the game (IMP-18).
  */
-async function followWithTwoStorms(db: Database): Promise<void> {
-  const player = await insertPlayer(db, {
-    source: 'p02',
-    overrides: { displayName: 'Brennan Oakes' },
-  });
-  await insertBoxScores(db, { playerId: player.id, source: 'p02', season: SEASON });
+async function followWithStorms(
+  db: Database,
+  { source, name, count }: Readonly<{ source: LeaguePlayer; name: string; count: number }>,
+): Promise<PlayerRow> {
+  const player = await insertPlayer(db, { source, overrides: { displayName: name } });
+  await insertBoxScores(db, { playerId: player.id, source, season: SEASON });
   const request = await insertRequest(db, { playerId: player.id, types: PERIOD });
   const imported = await insertImport(db, { request, covered: PERIOD });
   const played = await db
@@ -99,7 +100,7 @@ async function followWithTwoStorms(db: Database): Promise<void> {
     .innerJoin(games, eq(games.id, boxScores.gameId))
     .where(and(eq(boxScores.playerId, player.id), eq(games.season, SEASON)))
     .orderBy(asc(games.scheduledStartAt))
-    .limit(2);
+    .limit(count);
   for (const game of played) {
     const referenceDateOn = gameDay(toEpochMs(game.tipOff.getTime() - DAY_MS));
     const event = await insertHistoricalEvent(db, {
@@ -112,6 +113,7 @@ async function followWithTwoStorms(db: Database): Promise<void> {
       overrides: { publicationDateOn: referenceDateOn },
     });
   }
+  return player;
 }
 
 /** Runs the recalculation jobs until none is left, as the scheduled task does, and fails past `MOST_CALLS`. */
@@ -227,8 +229,12 @@ describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[CA-SEN-18] [SEN-34] [SEN-37] [TRV-35] recalculates every profile after a change of the "possible" threshold, writes each changed verdict with the cause parameter_change, and gives the date of that change', async () => {
     onTestFinished(installFakeClock(fixedClock(T)));
     const db = await openDatabase();
-    const profiled = await profiledPlayer(db);
-    await followWithTwoStorms(db);
+    await insertEventType(db);
+    await insertLeagueSeason(db, SEASON);
+    // Seven cases of a signal-to-noise ratio of about 0.55, between the lowered threshold
+    // and the default, and two cases, too few for a verdict at any threshold.
+    const changed = await followWithStorms(db, { source: 'p01', name: 'Ansel Varga', count: 7 });
+    await followWithStorms(db, { source: 'p02', name: 'Brennan Oakes', count: 2 });
     await recalculateAll(db, 'recalculation');
     const before = await readProfilesScreen(db, NO_FILTER);
 
@@ -260,6 +266,6 @@ describe('readProfilesScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       after.listing.profiles[0]?.playerId,
       before.listing.lastCalculationChange,
       after.listing.lastCalculationChange?.changedAt,
-    ]).toStrictEqual([profiled.player.id, null, T]);
+    ]).toStrictEqual([changed.id, null, T]);
   });
 });
