@@ -31,33 +31,50 @@ export type OriginalType = ShownOriginal &
     isCalendarDerived: boolean;
   }>;
 
+/** The fields of a sheet that the form offers, and the prefix of their names, which names the sheet. */
+export type OfferedSheet = Readonly<{ prefix: string; fields: ReactNode }>;
+
+/** The sheets that the form shows, in their order, and what adds, removes and submits them. */
+type ShownSheets = Readonly<{
+  shown: readonly OfferedSheet[];
+  /** The prefix of every sheet removed since the last attempt. */
+  removed: readonly string[];
+  /** Shows one more sheet; undefined once every sheet offered is shown. */
+  add: (() => void) | undefined;
+  remove: (prefix: string) => void;
+  /** Forgets the sheets removed so far, as an attempt sends the others. */
+  startAttempt: () => void;
+}>;
+
 export type SplitScreenProps = Readonly<{
   /** The Server Action that splits the type, given the type and the version to split. */
   action: (target: SplitTarget, previous: SplitState, formData: FormData) => Promise<SplitState>;
   original: OriginalType;
   /**
-   * The fields of every sheet that the form offers, by index: its sheet fields and its
-   * checklist, named under the index's prefix, which the server renders (TAX-01, TAX-12).
+   * Every sheet that the form offers: its sheet fields and its checklist, named under its
+   * prefix, which the server renders (TAX-01, TAX-12).
    */
-  sheets: readonly ReactNode[];
+  sheets: readonly OfferedSheet[];
   /** The one question on the broadening, for the whole act (CL-TAX-09, CL-BKT-06). */
   coversMore: ReactNode;
 }>;
 
 // The sheets that the form starts with, the fewest that a split takes (TAX-29).
 const FIRST_SHEET_COUNT = 2;
-const FIRST_SHEETS: readonly number[] = Array.from(
-  { length: FIRST_SHEET_COUNT },
-  (_, index) => index,
-);
 const IDLE: SplitState = { status: 'idle' };
 const NO_ERRORS: FieldErrors = {};
 
-/** Why the type offers no split: it is derived from the calendar, or not validated (CL-TAX-20, TAX-29). */
-function noSplitReason(original: OriginalType): string {
-  return original.isCalendarDerived
-    ? sentence('taxonomy.splitCalendarDerived')
-    : sentence('taxonomy.splitNotValidated', { state: label('EventTypeStatus', original.status) });
+/**
+ * Why the type offers no split, derived from the calendar or not validated; undefined for a
+ * validated research type, which offers one (CL-TAX-20, TAX-29).
+ */
+function noSplitReason({ isCalendarDerived, status }: OriginalType): string | undefined {
+  if (isCalendarDerived) {
+    return sentence('taxonomy.splitCalendarDerived');
+  }
+  return status === 'validated'
+    ? undefined
+    : sentence('taxonomy.splitNotValidated', { state: label('EventTypeStatus', status) });
 }
 
 /**
@@ -144,43 +161,65 @@ function SheetBlock({
 }
 
 /**
- * The sheets of the form, two at first, one more for each "Add a sheet" while the form
- * offers more, never fewer than two (TAX-29). Each shows the fields of an index of its own,
- * which it keeps when another sheet goes, so that what was typed in it stays; a new sheet
- * takes the first index that no sheet shows, its fields empty again.
+ * The sheets that the form shows, two at first, never fewer (TAX-29). Each is one of the
+ * sheets offered, which it stays when another goes, so that what was typed in it stays; a
+ * new sheet takes the first one that is not shown, its fields empty again. `removed` names
+ * every sheet removed since the last attempt, whose refusal no longer concerns what the
+ * form shows, not even once a new sheet has taken its fields.
  */
-function Sheets({ fields }: Readonly<{ fields: readonly ReactNode[] }>): ReactNode {
-  const [shown, setShown] = useState(FIRST_SHEETS);
+function useShownSheets(offered: readonly OfferedSheet[]): ShownSheets {
+  const [prefixes, setPrefixes] = useState<readonly string[]>(() =>
+    offered.slice(0, FIRST_SHEET_COUNT).map(({ prefix }) => prefix),
+  );
+  const [removed, setRemoved] = useState<readonly string[]>([]);
+  const free = offered.find(({ prefix }) => !prefixes.includes(prefix));
+  return {
+    shown: prefixes.flatMap((prefix) => offered.filter((sheet) => sheet.prefix === prefix)),
+    removed,
+    add:
+      free === undefined
+        ? undefined
+        : () => {
+            setPrefixes((current) => [...current, free.prefix]);
+          },
+    remove: (gone) => {
+      setPrefixes((current) => current.filter((prefix) => prefix !== gone));
+      setRemoved((current) => [...current, gone]);
+    },
+    startAttempt: () => {
+      setRemoved([]);
+    },
+  };
+}
+
+/**
+ * The sheets shown, one more for each "Add a sheet" while the form offers more, and
+ * "Remove this sheet" on each while more than two remain (TAX-29).
+ */
+function Sheets({ sheets: { shown, add, remove } }: Readonly<{ sheets: ShownSheets }>): ReactNode {
   const isRemovable = shown.length > FIRST_SHEET_COUNT;
-  const free = fields.findIndex((_, index) => !shown.includes(index));
-  const add = (): void => {
-    setShown((indices) => [...indices, free]);
-  };
-  const remove = (removed: number): void => {
-    setShown((indices) => indices.filter((index) => index !== removed));
-  };
   return (
     <>
-      {shown.map((index, position) => (
+      {shown.map(({ prefix, fields }, position) => (
         <SheetBlock
-          key={index}
+          key={prefix}
           position={position}
-          fields={fields[index]}
+          fields={fields}
           onRemove={
             isRemovable
               ? () => {
-                  remove(index);
+                  remove(prefix);
                 }
               : undefined
           }
         />
       ))}
       <div>
-        {free === -1 ? (
+        {add === undefined ? (
           <Button
             label={sentence('taxonomy.splitAddSheet')}
             disabledReason={sentence('taxonomy.splitSheetLimit', {
-              max: formatCount(fields.length),
+              max: formatCount(shown.length),
             })}
           />
         ) : (
@@ -189,6 +228,28 @@ function Sheets({ fields }: Readonly<{ fields: readonly ReactNode[] }>): ReactNo
       </div>
     </>
   );
+}
+
+/**
+ * What the summary of the form says of the last attempt, and the errors of its fields: a
+ * refused sheet is named by the position it has now, and says nothing more once removed
+ * (TAX-29).
+ */
+function shownRefusal(
+  state: SplitState,
+  { shown, removed }: ShownSheets,
+): Readonly<{ message: string | undefined; errors: FieldErrors }> {
+  if (state.status === 'failed') {
+    return { message: state.message, errors: NO_ERRORS };
+  }
+  if (state.status !== 'sheet_refused' || removed.includes(state.prefix)) {
+    return { message: undefined, errors: NO_ERRORS };
+  }
+  const position = shown.findIndex(({ prefix }) => prefix === state.prefix);
+  return {
+    message: sentence('taxonomy.splitSheetRefused', { n: formatCount(position + 1) }),
+    errors: state.errors,
+  };
 }
 
 /** The original as it now stands, after an attempt refused because it changed meanwhile (CL-IHM-18). */
@@ -232,12 +293,21 @@ function SplitResult({ done }: Readonly<{ done: SplitDone }>): ReactNode {
 /**
  * The form of the split, and its result in its place once made (TAX-29). A refusal keeps
  * every sheet as typed, with what to put right; a type changed meanwhile shows as it now
- * stands, and every later attempt splits that version (CL-IHM-18).
+ * stands, and every later attempt splits that version (CL-IHM-18). A type that the page
+ * reads again as one that offers no split keeps its sheets, the submit saying why.
  */
-function SplitForm({ action, original, sheets, coversMore }: SplitScreenProps): ReactNode {
+function SplitForm({
+  action,
+  original,
+  sheets: offered,
+  coversMore,
+  disabledReason,
+}: SplitScreenProps & Readonly<{ disabledReason: string | undefined }>): ReactNode {
+  const sheets = useShownSheets(offered);
   // The version that the last "changed elsewhere" notice showed, kept for every later attempt.
   const shownVersionRef = useRef<number | null>(null);
   const [state, dispatch] = useActionState(async (previous: SplitState, formData: FormData) => {
+    sheets.startAttempt();
     if (previous.status === 'changed_elsewhere') {
       shownVersionRef.current = previous.current.version;
     }
@@ -257,15 +327,17 @@ function SplitForm({ action, original, sheets, coversMore }: SplitScreenProps): 
       ) : (
         <Form
           action={dispatch}
-          errors={state.status === 'failed' ? state.errors : NO_ERRORS}
-          message={state.status === 'failed' ? state.message : undefined}
+          {...shownRefusal(state, sheets)}
           errorSummaryTitle={sentence('taxonomy.splitNotDone')}
         >
           <ChangedElsewhere state={state} sheetHref={original.sheetHref} />
           <Introduction />
-          <Sheets fields={sheets} />
+          <Sheets sheets={sheets} />
           {coversMore}
-          <OnlineOnlySubmit label={sentence('taxonomy.splitSubmit')} />
+          <OnlineOnlySubmit
+            label={sentence('taxonomy.splitSubmit')}
+            {...(disabledReason !== undefined && { disabledReason })}
+          />
         </Form>
       )}
     </>
@@ -276,15 +348,21 @@ function SplitForm({ action, original, sheets, coversMore }: SplitScreenProps): 
  * The split screen (TAX-29, IHM-31): the type to split, then, for a validated research type,
  * the form of two or more sheets that the act validates together; any other type, derived
  * from the calendar or not validated, a split one included, shows why it offers no split
- * (CL-TAX-20).
+ * (CL-TAX-20). The page is read again whenever the owner returns to the app (IHM-04): once
+ * offered, the form stays through every later read, with the sheets as typed or the result
+ * of the split, which itself withdraws the type.
  */
 export function SplitScreen(props: SplitScreenProps): ReactNode {
   const { original } = props;
-  const isOffered = original.status === 'validated' && !original.isCalendarDerived;
+  const reason = noSplitReason(original);
+  const [wasOffered, setWasOffered] = useState(false);
+  if (reason === undefined && !wasOffered) {
+    setWasOffered(true);
+  }
   return (
     <div className="flex flex-col gap-6">
       <OriginalFacts sheetHref={original.sheetHref} shown={original} plain={false} />
-      {isOffered ? <SplitForm {...props} /> : <p>{noSplitReason(original)}</p>}
+      {wasOffered ? <SplitForm {...props} disabledReason={reason} /> : <p>{reason}</p>}
     </div>
   );
 }

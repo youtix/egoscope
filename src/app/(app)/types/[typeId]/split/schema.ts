@@ -14,12 +14,11 @@ import type { Split, SplitSheet } from '@/lib/taxonomy';
 export type SplitTarget = Readonly<{ typeId: string; expectedVersion: number }>;
 
 /**
- * A sheet whose choice is none of its list, which only a forged request sends: its position
- * on the screen, 0-based, and the prefix of its fields.
+ * A sheet whose choice is none of its list, which only a forged request sends, by the prefix
+ * of its fields.
  */
 export type SplitParseRefusal = Readonly<{
   kind: 'invalid_sheet';
-  sheetIndex: number;
   prefix: string;
   refusal: SheetParseRefusal;
 }>;
@@ -51,10 +50,10 @@ export function parseSplit(
 ): Result<SentSplit, SplitParseRefusal> {
   const prefixes = sentSheetPrefixes(formData);
   const sheets: SplitSheet[] = [];
-  for (const [sheetIndex, prefix] of prefixes.entries()) {
+  for (const prefix of prefixes) {
     const sheet = parseProposalSheet(formData, prefix);
     if (!sheet.ok) {
-      return err({ kind: 'invalid_sheet', sheetIndex, prefix, refusal: sheet.error });
+      return err({ kind: 'invalid_sheet', prefix, refusal: sheet.error });
     }
     sheets.push({
       sheet: sheet.value,

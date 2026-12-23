@@ -10,17 +10,18 @@ import { sentence } from '@/lib/wording';
 
 import { COVERS_MORE_FIELD, SHEET_INDICES } from './split-fields';
 
-import type { OriginalType } from './split-form';
+import type { OfferedSheet, OriginalType } from './split-form';
 import type { ReactNode } from 'react';
 
 /**
- * What the split screen shows: the type to split, the fields of every sheet that the form
- * offers, by index, and the one question on the broadening, all rendered here, since the
- * client form cannot import the shared parts, whose module also holds server code.
+ * What the split screen shows: the type to split, every sheet that the form offers, with its
+ * fields, and the one question on the broadening, all rendered here, since the client form
+ * cannot import the shared parts, whose module also holds server code. A type that offers no
+ * split gets them too: the form that the owner is writing outlives such a read.
  */
 type SplitScreenRead = Readonly<{
   original: OriginalType;
-  sheets: readonly ReactNode[];
+  sheets: readonly OfferedSheet[];
   coversMore: ReactNode;
 }>;
 
@@ -28,7 +29,7 @@ type SplitScreenRead = Readonly<{
 const RESEARCH_POINTS = checklistFor({ calendarDerivation: null });
 
 /**
- * The fields of every sheet that the split form offers, by index: the complete sheet of a
+ * Every sheet that the split form offers, by its prefix: the complete sheet of a
  * research type, whose criterion field offers co-occurring cases when `isCoOccurringOffered`
  * (TAX-01, CL-TAX-14, CL-TAX-17), and its checklist (TAX-12); then the one question on the
  * broadening (CL-TAX-09, CL-BKT-06).
@@ -37,17 +38,20 @@ export function splitFields(
   isCoOccurringOffered: boolean,
 ): Pick<SplitScreenRead, 'sheets' | 'coversMore'> {
   return {
-    sheets: SHEET_INDICES.map((index) => (
-      <div key={index} className="flex flex-col gap-6">
-        <SheetFields
-          prefix={sheetPrefix(index)}
-          bounds={coverageThresholdBounds}
-          isComplete
-          criterion={{ offersCoOccurring: isCoOccurringOffered }}
-        />
-        <ChecklistFields prefix={sheetPrefix(index)} points={RESEARCH_POINTS} />
-      </div>
-    )),
+    sheets: SHEET_INDICES.map((index) => sheetPrefix(index)).map((prefix) => ({
+      prefix,
+      fields: (
+        <div className="flex flex-col gap-6">
+          <SheetFields
+            prefix={prefix}
+            bounds={coverageThresholdBounds}
+            isComplete
+            criterion={{ offersCoOccurring: isCoOccurringOffered }}
+          />
+          <ChecklistFields prefix={prefix} points={RESEARCH_POINTS} />
+        </div>
+      ),
+    })),
     coversMore: (
       <Checkbox
         name={COVERS_MORE_FIELD}

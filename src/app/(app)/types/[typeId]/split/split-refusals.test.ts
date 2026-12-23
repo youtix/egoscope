@@ -36,8 +36,6 @@ const ROW: EventTypeRow = {
   noFitReason: null,
   rowVersion: 4,
 };
-const sheetRefused = (n: number) =>
-  `Sheet ${String(n)} cannot be validated yet: put right what is listed below.`;
 const UNAVAILABLE = 'The app cannot split this type right now: try again in a few minutes.';
 
 describe('the refusals of a split, as its form shows them', () => {
@@ -59,29 +57,27 @@ describe('the refusals of a split, as its form shows them', () => {
     });
   });
 
-  it('[TAX-29] [TAX-01] names a refused sheet by its position, with the errors on its own fields', () => {
+  it('[TAX-29] [TAX-01] gives a refused sheet by the prefix of its fields, with the errors on them', () => {
     expect(
       refusedState({
         kind: 'invalid_sheet',
-        sheetIndex: 1,
         prefix: 'sheet-4-',
         refusal: { kind: 'invalid_fields', fields: { name: 'required' } },
       }),
     ).toStrictEqual({
-      status: 'failed',
-      message: sheetRefused(2),
+      status: 'sheet_refused',
+      prefix: 'sheet-4-',
       errors: { 'sheet-4-name': 'Enter a name for the type.' },
     });
     expect(
       refusedState({
         kind: 'invalid_sheet',
-        sheetIndex: 2,
         prefix: 'sheet-2-',
         refusal: { kind: 'incomplete_sheet', missing: ['datingRule'] },
       }),
     ).toStrictEqual({
-      status: 'failed',
-      message: sheetRefused(3),
+      status: 'sheet_refused',
+      prefix: 'sheet-2-',
       errors: { 'sheet-2-datingRule': 'Dating rule is needed for a validated type: fill it in.' },
     });
   });
@@ -91,10 +87,10 @@ describe('the refusals of a split, as its form shows them', () => {
 
     expect(
       locatedRefusal({ kind: 'invalid_sheet', sheetIndex: 1, refusal }, ['sheet-0-', 'sheet-3-']),
-    ).toStrictEqual({ kind: 'invalid_sheet', sheetIndex: 1, prefix: 'sheet-3-', refusal });
+    ).toStrictEqual({ kind: 'invalid_sheet', prefix: 'sheet-3-', refusal });
     expect(
       locatedRefusal({ kind: 'invalid_sheet', sheetIndex: 2, refusal }, ['sheet-0-', 'sheet-3-']),
-    ).toStrictEqual({ kind: 'invalid_sheet', sheetIndex: 2, prefix: 'sheet-2-', refusal });
+    ).toStrictEqual({ kind: 'invalid_sheet', prefix: 'sheet-2-', refusal });
     expect(locatedRefusal({ kind: 'too_few_sheets' }, ['sheet-0-'])).toStrictEqual({
       kind: 'too_few_sheets',
     });
@@ -104,13 +100,12 @@ describe('the refusals of a split, as its form shows them', () => {
     expect(
       refusedState({
         kind: 'invalid_sheet',
-        sheetIndex: 0,
         prefix: 'sheet-0-',
         refusal: { kind: 'unconfirmed_points', unconfirmed: ['no_real_person'] },
       }),
     ).toStrictEqual({
-      status: 'failed',
-      message: sheetRefused(1),
+      status: 'sheet_refused',
+      prefix: 'sheet-0-',
       errors: {
         'sheet-0-confirmed-no_real_person':
           'Confirm this point before you go on: The example names no real person.',
@@ -122,13 +117,12 @@ describe('the refusals of a split, as its form shows them', () => {
     expect(
       refusedState({
         kind: 'invalid_sheet',
-        sheetIndex: 1,
         prefix: 'sheet-1-',
         refusal: { kind: 'invalid_fields', fields: { coverageThreshold: 'out_of_range' } },
       }),
     ).toStrictEqual({
-      status: 'failed',
-      message: sheetRefused(2),
+      status: 'sheet_refused',
+      prefix: 'sheet-1-',
       errors: {
         'sheet-1-coverageThresholdOutlets':
           'Give the coverage threshold in whole numbers, 2 to 10 outlets within 1 to 7 days, or leave both empty.',
@@ -137,13 +131,12 @@ describe('the refusals of a split, as its form shows them', () => {
     expect(
       refusedState({
         kind: 'invalid_sheet',
-        sheetIndex: 0,
         prefix: 'sheet-0-',
         refusal: { kind: 'unknown_choice', fields: ['documentationDifficulty'] },
       }),
     ).toStrictEqual({
-      status: 'failed',
-      message: sheetRefused(1),
+      status: 'sheet_refused',
+      prefix: 'sheet-0-',
       errors: { 'sheet-0-documentationDifficulty': 'Choose one of the values in the list.' },
     });
   });
@@ -171,7 +164,7 @@ describe('the refusals of a split, as its form shows them', () => {
   ] as const)(
     '[TAX-29] [CL-TAX-20] [CL-IHM-19] says what is wrong with the act, %o, on the whole form',
     (refusal, message) => {
-      expect(refusedState(refusal)).toStrictEqual({ status: 'failed', message, errors: {} });
+      expect(refusedState(refusal)).toStrictEqual({ status: 'failed', message });
     },
   );
 });
