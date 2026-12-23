@@ -94,7 +94,7 @@ describe('WithdrawBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-55] says that the event could not be read without a database, and offers no confirmation', async () => {
-    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'not_configured' } });
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
     await show(1);
 
