@@ -289,14 +289,14 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       [
         ...DAILY,
         RECORDS,
-        unit('season_box_scores', '2024-25', 5),
         unit('season_box_scores', '2025-26', 4),
+        unit('season_box_scores', '2024-25', 5),
       ],
       [
         ...DAILY,
         RECORDS,
-        unit('season_box_scores', '2024-25', 5),
         unit('season_box_scores', '2025-26', 5),
+        unit('season_box_scores', '2024-25', 5),
       ],
     ]);
   });
