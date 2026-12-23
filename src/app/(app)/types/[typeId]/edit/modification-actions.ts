@@ -3,7 +3,7 @@
 import { refresh } from 'next/cache';
 
 import { proposedSupplements } from '@/lib/backtests';
-import { getDb, transaction } from '@/lib/db';
+import { transaction } from '@/lib/db';
 import { ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import { parseModifiedSheet } from '@/lib/screen-parts';
@@ -18,6 +18,7 @@ import {
   saveTarget,
   sheetParseErrors,
   unknownTarget,
+  withDatabase,
 } from './save-answers';
 import { parseQualification, REASON_FIELD } from './schema';
 
@@ -54,12 +55,12 @@ function scopeOf(modification: SheetModification): SubstantiveChangeScope | null
  * compared trimmed (TAX-22, H-TAX-08); the form then asks for the qualification, the scope
  * and the reason. It judges nothing else: the version and the content are the second step's.
  */
-async function presetStep(target: SaveTarget, sheet: ModifiedSheet): Promise<EditState> {
-  const database = await getDb();
-  if (!database.ok) {
-    return { ...target.carried, message: sentence('taxonomy.editUnavailable') };
-  }
-  const type = await getType(database.db, target.typeId);
+async function presetStep(
+  db: Database,
+  target: SaveTarget,
+  sheet: ModifiedSheet,
+): Promise<EditState> {
+  const type = await getType(db, target.typeId);
   return type === null
     ? { ...target.carried, message: sentence('taxonomy.typeGone') }
     : { ...target.carried, preset: defaultQualification({ before: type.sheet, after: sheet }) };
@@ -158,16 +159,14 @@ async function qualifiedStep(
   if (!qualification.ok) {
     return { ...target.carried, errors: qualificationErrors(qualification.error) };
   }
-  const database = await getDb();
-  if (!database.ok) {
-    return { ...target.carried, message: sentence('taxonomy.editUnavailable') };
-  }
-  return saveStep(database.db, target, {
-    sheet,
-    qualification: qualification.value,
-    reason: reasonOf(formData),
-    expectedVersion: target.expectedVersion,
-  });
+  return withDatabase(target, async (db) =>
+    saveStep(db, target, {
+      sheet,
+      qualification: qualification.value,
+      reason: reasonOf(formData),
+      expectedVersion: target.expectedVersion,
+    }),
+  );
 }
 
 /**
@@ -196,6 +195,6 @@ export async function modifyType(
     return { ...target.carried, errors: sheetParseErrors(sheet.error) };
   }
   return target.carried.preset === undefined
-    ? presetStep(target, sheet.value)
+    ? withDatabase(target, async (db) => presetStep(db, target, sheet.value))
     : qualifiedStep(target, sheet.value, formData);
 }

@@ -426,23 +426,25 @@ describe('the modification of a validated sheet', { timeout: DATABASE_TEST_TIMEO
     const db = await servedDatabase();
     await insertEventType(db, { id: TYPE_ID, name: IN_FORCE.name, ...WITHDRAWN });
 
-    await expect(
-      modifyType({ typeId: 'no-such-type', renderedVersion: RENDERED }, {}, sheetForm()),
-    ).resolves.toStrictEqual({
-      message: GONE,
-    });
-    await expect(
-      modifyType(
-        { typeId: 'no-such-type', renderedVersion: RENDERED },
-        presetTo('formal'),
-        qualified(FORMAL),
-      ),
-    ).resolves.toStrictEqual({ preset: 'formal', message: GONE });
-    await expect(modifyType(BOUND, presetTo('formal'), qualified(FORMAL))).resolves.toStrictEqual({
-      preset: 'formal',
-      message:
-        'This type is now Withdrawn, so nothing was saved: reload the screen to see it as it stands.',
-    });
+    const unknown = { typeId: 'no-such-type', renderedVersion: RENDERED };
+
+    const answers = [
+      await modifyType(unknown, {}, sheetForm()),
+      await modifyType({ ...BOUND, renderedVersion: -1 }, {}, sheetForm()),
+      await modifyType(unknown, presetTo('formal'), qualified(FORMAL)),
+      await modifyType(BOUND, presetTo('formal'), qualified(FORMAL)),
+    ];
+
+    expect(answers).toStrictEqual([
+      { message: GONE },
+      { message: GONE },
+      { preset: 'formal', message: GONE },
+      {
+        preset: 'formal',
+        message:
+          'This type is now Withdrawn, so nothing was saved: reload the screen to see it as it stands.',
+      },
+    ]);
   });
 
   it('[TRV-58] sends a device without an open session back to the edit screen, and writes nothing', async () => {

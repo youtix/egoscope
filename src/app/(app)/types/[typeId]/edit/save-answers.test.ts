@@ -1,8 +1,25 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { qualificationErrors, refusedState, saveTarget, sheetParseErrors } from './save-answers';
+import { createTestDatabase } from '@/lib/db';
+import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
 
-import type { CurrentSheet } from './schema';
+import {
+  currentSheetOf,
+  qualificationErrors,
+  refusedState,
+  saveTarget,
+  sheetParseErrors,
+  withDatabase,
+} from './save-answers';
+
+import type { CurrentSheet, EditState } from './schema';
+import type { Database, getDb } from '@/lib/db';
+
+const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
+vi.mock(import('@/lib/db'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getDb: harness.getDb,
+}));
 
 const TYPE_ID = 'bench-dispute';
 const CURRENT: CurrentSheet = { rowVersion: 7, facts: [['Name', 'Bench dispute']] };
@@ -160,5 +177,70 @@ describe('the errors of a form that no screen sends', () => {
     expect(
       qualificationErrors({ field: 'qualification', problem: 'unknown_choice' }),
     ).toStrictEqual({ qualification: CHOOSE_LISTED });
+  });
+});
+
+describe('the database of a save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  const target = { typeId: TYPE_ID, expectedVersion: 3, carried: { preset: 'formal' } } as const;
+  const SAVED: EditState = { result: { kind: 'formal_change', typeId: TYPE_ID } };
+
+  it('[TRV-14] runs the step on the database that the server holds', async () => {
+    const { db, close } = await createTestDatabase();
+    onTestFinished(close);
+    harness.getDb.mockResolvedValue({ ok: true, db });
+    const step = vi.fn<(db: Database) => Promise<EditState>>().mockResolvedValue(SAVED);
+
+    await expect(withDatabase(target, step)).resolves.toStrictEqual(SAVED);
+    expect(step).toHaveBeenCalledExactlyOnceWith(db);
+  });
+
+  it('[TRV-14] says that nothing was saved on a server without a database, and runs no step', async () => {
+    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+    const step = vi.fn<(db: Database) => Promise<EditState>>().mockResolvedValue(SAVED);
+
+    await expect(withDatabase(target, step)).resolves.toStrictEqual({
+      preset: 'formal',
+      message: 'Nothing was saved because the server cannot be reached: try again later.',
+    });
+    expect(step).not.toHaveBeenCalled();
+  });
+});
+
+describe('the sheet as it now stands', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[CL-IHM-18] [CL-TAX-14] [CL-TAX-17] writes out every fact in the order of the form, an empty one as none', async () => {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const row = await insertEventType(database.db, {
+      id: TYPE_ID,
+      name: 'Bench dispute',
+      status: 'proposed',
+      definition: null,
+      cautionNotes: '  ',
+      knownInAdvance: true,
+      isIntimateSubject: true,
+      documentationDifficulty: null,
+      coverageThresholdOutlets: 10,
+      coverageThresholdDays: 2,
+      switchedOffCriterion: 'co_occurring',
+    });
+
+    expect(currentSheetOf(row)).toStrictEqual({
+      rowVersion: 1,
+      facts: [
+        ['Name', 'Bench dispute'],
+        ['Definition', 'None'],
+        ['Inclusion criteria', 'Three outlets or more write about the player within two days.'],
+        ['Exclusion criteria', 'The routine coverage of a game.'],
+        ['Dating rule', 'The day of the first article.'],
+        ['Known in advance', 'Yes'],
+        ['Example', 'A player leads every sports page for two days.'],
+        ['Documentation difficulty', 'None'],
+        ['Caution notes', 'None'],
+        ['Intimate subject', 'Yes'],
+        ['Coverage threshold, outlets', '10'],
+        ['Coverage threshold, days', '2'],
+        ['Criterion switched off', 'Co-occurring'],
+      ],
+    });
   });
 });
