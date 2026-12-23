@@ -170,7 +170,7 @@ describe(
       ]);
     });
 
-    it('[TRV-52] [TRV-37] adds no column in Lot 1, and reads the lot that the build serves unless given one', async () => {
+    it('[TRV-52] adds no column in Lot 1, and reads the lot that the build serves unless given one', async () => {
       expect(headersOf(trackedCaseColumns(1))).toStrictEqual([]);
       expect(headersOf(trackedCaseColumns(2))).toStrictEqual(HEADERS);
       await expect(servedBy('1')).resolves.toStrictEqual([]);
