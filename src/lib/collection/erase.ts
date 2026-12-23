@@ -35,7 +35,7 @@ function attachedToAnEvent(tx: Transaction): SQL {
  * A fact of the article is linked to a pending type proposal: only a pending proposal
  * holds a fact with that outcome (DET-36, CL-COL-16; detection.md section 2.1).
  */
-function linkedToAProposal(tx: Transaction): SQL {
+export function linkedToAProposal(tx: Transaction): SQL {
   const ofResult = eq(classificationResults.id, classificationFacts.classificationResultId);
   const ofPart = eq(articleParts.id, classificationResults.articlePartId);
   const ofArticle = eq(articleParts.articleId, articles.id);
