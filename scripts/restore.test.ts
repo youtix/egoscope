@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { backupStorage, createFakeBackupStorage } from '@/lib/backup-storage';
-import { exportAll, restore, restoreSummary } from '@/lib/backups';
+import { exportAll, restoreSummary, runBackup } from '@/lib/backups';
 import {
   accounts,
   cases,
@@ -16,7 +17,6 @@ import {
   followedPlayers,
   imports,
   restoreReports,
-  teams,
   withdrawalFingerprints,
   withdrawnEventCounter,
 } from '@/lib/db';
@@ -36,7 +36,7 @@ import { main, restoreFrom, sourceOf, stepsOf } from './restore';
 
 import type { Source } from './restore';
 import type { RestoreSteps } from '@/lib/backups';
-import type { Database, DatabaseResult } from '@/lib/db';
+import type { Database, DatabaseResult, MigrationResult } from '@/lib/db';
 import type { StatsSourceAccess } from '@/lib/stats-source';
 
 // The databases behind `getDb()` and `getDirectDb()`, which the export and the command read,
@@ -45,7 +45,7 @@ const harness = vi.hoisted(() => ({
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   getDirectDb: vi.fn<() => Promise<DatabaseResult>>(),
   getPreviousDirectDb: vi.fn<() => Promise<DatabaseResult>>(),
-  migrateDatabase: vi.fn<() => Promise<Readonly<{ ok: true }>>>(),
+  migrateDatabase: vi.fn<() => Promise<MigrationResult>>(),
 }));
 
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
@@ -69,6 +69,9 @@ vi.mock(import('@/lib/backup-storage'), async (importOriginal) => {
   return { ...original, backupStorage: vi.fn(original.backupStorage) };
 });
 
+// The file that the command reads, which a test makes fail without a code.
+vi.mock(import('node:fs/promises'), { spy: true });
+
 // The recalculation reads the shared fake of the statistics source.
 vi.mock(import('@/lib/stats-source'), async (importOriginal) => {
   const original = await importOriginal();
@@ -85,11 +88,15 @@ const LATER = toEpochMs(T + 3_600_000);
 const INITIAL = 'violet-ridge-lantern';
 // A direct connection string to a port where nothing listens, with a password of its own.
 const REFUSED_URL = 'postgresql://app:hunter2-value@127.0.0.1:2/egoscope?sslmode=verify-full';
-const NOTHING = { playersDeletedAgain: 0, eventsWithdrawnAgain: 0, eventsToCheck: [] };
+const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } } as const;
 // A backup of the storage, its size limit, and the bounds of the calls to it.
 const NAME = 'egoscope-backup-20261201T090000Z-manual.bin';
 const MAX_FILE_BYTES = 1_000_000;
 const CONTEXT = { deadline: LATER, signal: new AbortController().signal };
+// The end of the ten minutes that the command gives the download of a backup.
+const DOWNLOAD_DEADLINE = toEpochMs(T + 600_000);
+// A backup key of 32 bytes in base64, as the deployment configuration holds it.
+const KEYED = { BACKUP_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString('base64') };
 // The lines that every restore of an empty full export of T prints first.
 const RESTORED_EMPTY = [
   'Restored the full export of 2026-12-01T09:00:00.000Z: 0 players, 0 events, 0 cases, 0 research results.',
@@ -98,6 +105,8 @@ const RESTORED_EMPTY = [
 ];
 const NEXT_STEP =
   'Next step: run the installation check of the status screen, which rewrites the wake plan.';
+const USAGE =
+  'Usage: bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file> | --backup <name>';
 
 type Outcome = Readonly<{ status: number | null; lines: readonly string[] }>;
 
@@ -191,6 +200,30 @@ const ledgerOf = async (db: Database) => ({
   counter: await db.select({ value: withdrawnEventCounter.value }).from(withdrawnEventCounter),
 });
 
+/**
+ * Gives `main` the target `target`, migrated, and an environment of these variables beside
+ * both connection strings, with no previous database.
+ */
+function commandInto(target: Database, variables: Readonly<Record<string, string>> = {}): void {
+  vi.mocked(readServerEnv).mockReturnValue(
+    parseServerEnv({
+      ...process.env,
+      DATABASE_URL: REFUSED_URL,
+      DATABASE_URL_UNPOOLED: REFUSED_URL,
+      ...variables,
+    }),
+  );
+  harness.migrateDatabase.mockResolvedValue({ ok: true });
+  harness.getDirectDb.mockResolvedValue({ ok: true, db: target });
+  harness.getPreviousDirectDb.mockResolvedValue(NOT_CONFIGURED);
+}
+
+/** A connection refused, as the driver reports it, with the host and the password in its message. */
+const refused = () =>
+  Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:2 hunter2-value'), {
+    code: 'ECONNREFUSED',
+  });
+
 /** A new database of the test's own. */
 async function freshDatabase(): Promise<Database> {
   const created = await createTestDatabase();
@@ -200,6 +233,8 @@ async function freshDatabase(): Promise<Database> {
 
 describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
+    // Every double starts afresh, its own implementation or none, so that each test sets what it reads.
+    vi.resetAllMocks();
     onTestFinished(installFakeClock(fixedClock(T)));
   });
 
@@ -207,14 +242,21 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { status, lines } = run([]);
 
     expect(status).toBe(1);
-    expect(lines).toContain(
-      'Usage: bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file> | --backup <name>',
-    );
+    expect(lines).toContain(USAGE);
+  });
+
+  it('[TRV-53] [TRV-64] names the variables of an invalid environment, and restores nothing', () => {
+    const { status, lines } = run([fileOf('')], { LOG_LEVEL: 'INFO' });
+
+    expect(status).toBe(1);
+    expect(lines).toContain('✖ restore: the server environment is invalid: LOG_LEVEL.');
+    expect(lines).not.toContain(USAGE);
   });
 
   it.each([
     ['without any connection string', {}],
     ['with the direct one alone', { DATABASE_URL_UNPOOLED: REFUSED_URL }],
+    ['with the pooled one alone', { DATABASE_URL: REFUSED_URL }],
   ])(
     '[TRV-53] [TRV-64] refuses to run %s, where the application would take a database in memory, and restores nothing',
     async (_what, variables) => {
@@ -246,55 +288,84 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(lines.join('\n')).not.toMatch(/127\.0\.0\.1|hunter2-value/u);
   });
 
-  it('[TRV-53] [CL-TRV-04] asks for the key of a backup, and restores nothing', async () => {
-    const target = await withAccount(await freshDatabase());
+  it('[TRV-53] [CA-TRV-16] [CL-TRV-04] restores a backup into an empty database under the key of its environment, and nothing without it: the same counts and, recalculated, the same profile', async () => {
+    const storage = createFakeBackupStorage({ maxFileBytes: MAX_FILE_BYTES });
+    vi.mocked(backupStorage).mockReturnValue(storage);
+    const source = await freshDatabase();
+    const profiled = await profiledPlayer(source);
+    await recalculate(source);
+    commandInto(source, KEYED);
+    const made = await runBackup(source, { kind: 'manual', storage, context: CONTEXT });
+    const target = await freshDatabase();
     const output = printed();
 
-    const status = await restoreFrom(
-      target,
-      restoring({ kind: 'file', path: fileOf('EGOSCOPE-BACKUP1 sealed bytes') }),
-    );
+    commandInto(target, { INITIAL_PASSWORD: INITIAL });
+    const withoutKey = await main(['--backup', NAME]);
+    const reports = await target.select().from(restoreReports);
+    commandInto(target, { ...KEYED, INITIAL_PASSWORD: INITIAL });
+    const withKey = await main(['--backup', NAME]);
+    await recalculate(target);
+
+    const counts = await countsOf(source);
+    expect(counts.events).toBe(profiled.events.length);
+    expect([made.ok, withoutKey, reports, withKey, output()]).toStrictEqual([
+      true,
+      1,
+      [],
+      0,
+      {
+        info: [
+          `Restored the backup of 2026-12-01T09:00:00.000Z: ${String(counts.players)} players, ${String(counts.events)} events, ${String(counts.cases)} cases, ${String(counts.researchResults)} research results.`,
+          ...RESTORED_EMPTY.slice(1),
+          'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
+          'The consistency check passed.',
+          'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
+          NEXT_STEP,
+        ],
+        error: [
+          '✖ restore: This file is a backup, which needs BACKUP_ENCRYPTION_KEY: set it to the key the backup was made with.',
+        ],
+      },
+    ]);
+    const key = { playerId: profiled.player.id, eventTypeId: MEDIA_STORM };
+    await expect(getProfile(target, key)).resolves.toStrictEqual(await getProfile(source, key));
+  });
+
+  it('[TRV-53] [CL-TRV-05] refuses a target without an account that no INITIAL_PASSWORD can create, and restores nothing', async () => {
+    const file = fileOf(await exported(await freshDatabase()));
+    const target = await freshDatabase();
+    commandInto(target);
+    const output = printed();
+
+    const status = await main([file]);
 
     expect([status, output()]).toStrictEqual([
       1,
       {
         info: [],
         error: [
-          '✖ restore: This file is a backup, which needs BACKUP_ENCRYPTION_KEY: set it to the key the backup was made with.',
+          '✖ restore: The target database has no account: set INITIAL_PASSWORD, from which the restore creates it. Nothing was restored.',
         ],
       },
     ]);
     await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
+    await expect(target.select().from(accounts)).resolves.toStrictEqual([]);
   });
 
-  it('[TRV-53] [CL-TRV-05] [CL-TRV-06] restores a full export into a new empty database, creates its account and names the next step', async () => {
-    const configured = parseServerEnv({ ...process.env, INITIAL_PASSWORD: INITIAL });
-    vi.mocked(readServerEnv).mockReturnValue(configured);
-    const source = await freshDatabase();
-    await source.insert(teams).values({ abbreviation: 'ZZQ', name: 'Quietvale Herons' });
-    const file = fileOf(await exported(source));
-    const target = await freshDatabase();
-    const output = printed();
+  it.each([
+    ['its migration', () => harness.migrateDatabase.mockResolvedValue(NOT_CONFIGURED)],
+    ['its connection', () => harness.getDirectDb.mockResolvedValue(NOT_CONFIGURED)],
+  ])(
+    '[TRV-53] throws as a bug when %s answers "not configured" beside both connection strings',
+    async (_what, refuse) => {
+      commandInto(await freshDatabase());
+      refuse();
 
-    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
-
-    expect([status, output()]).toStrictEqual([
-      0,
-      {
-        info: [
-          ...RESTORED_EMPTY,
-          'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
-          'The consistency check passed.',
-          'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
-          NEXT_STEP,
-        ],
-        error: [],
-      },
-    ]);
-    await expect(
-      target.select({ abbreviation: teams.abbreviation }).from(teams),
-    ).resolves.toStrictEqual([{ abbreviation: 'ZZQ' }]);
-  });
+      await expect(main([fileOf('')])).rejects.toThrow(
+        'The target database is not configured, though both its connection strings are set.',
+      );
+    },
+  );
 
   it('[TRV-53] [CL-TRV-06] keeps a restore whose consistency check fails, prints each failed check and exits with 1', async () => {
     const source = await freshDatabase();
@@ -321,6 +392,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const storage = createFakeBackupStorage({ maxFileBytes: MAX_FILE_BYTES });
     vi.mocked(backupStorage).mockReturnValue(storage);
     await storage.ensureContainer(CONTEXT);
+    const download = vi.spyOn(storage, 'download');
     const target = await withAccount(await freshDatabase());
     const output = printed();
 
@@ -329,6 +401,9 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const found = await restoreFrom(target, restoring({ kind: 'backup', name: NAME }));
 
     expect([missing, found]).toStrictEqual([1, 0]);
+    expect(download.mock.calls.map(([, context]) => context.deadline)).toStrictEqual([
+      DOWNLOAD_DEADLINE,
+    ]);
     expect(output()).toStrictEqual({
       info: [...RESTORED_EMPTY, 'The consistency check passed.', NEXT_STEP],
       error: [
@@ -337,33 +412,35 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[TRV-53] [TRV-64] stops on a previous database that fails, keeps nothing and never names its host nor its password', async () => {
-    const target = await withAccount(await freshDatabase());
-    const file = fileOf(await exported(await freshDatabase()));
-    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:2 hunter2-value'), {
-      code: 'ECONNREFUSED',
-    });
-    const copyLedger = vi
-      .fn<RestoreSteps['copyLedger']>()
-      .mockRejectedValue(
-        new Error('Failed query: select from withdrawal_fingerprints', { cause: refused }),
-      );
-    const output = printed();
+  it.each([
+    [
+      'ECONNREFUSED',
+      new Error('Failed query: select from withdrawal_fingerprints', { cause: refused() }),
+    ],
+    ['unexpected', new Error('Lost the previous database at 127.0.0.1:2 with hunter2-value')],
+  ])(
+    '[TRV-53] [TRV-64] stops (%s) on a previous database that fails, keeps nothing and never names its host nor its password',
+    async (code, failure) => {
+      const target = await withAccount(await freshDatabase());
+      const file = fileOf(await exported(await freshDatabase()));
+      const copyLedger = vi.fn<RestoreSteps['copyLedger']>().mockRejectedValue(failure);
+      const output = printed();
 
-    const steps = { ...stepsOf(await freshDatabase()), copyLedger };
-    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
+      const steps = { ...stepsOf(await freshDatabase()), copyLedger };
+      const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
 
-    expect([status, output()]).toStrictEqual([
-      1,
-      {
-        info: [],
-        error: [
-          '✖ restore: the restore stopped (ECONNREFUSED); its transaction keeps all of it or none of it: run the command again.',
-        ],
-      },
-    ]);
-    await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
-  });
+      expect([status, output()]).toStrictEqual([
+        1,
+        {
+          info: [],
+          error: [
+            `✖ restore: the restore stopped (${code}); its transaction keeps all of it or none of it: run the command again.`,
+          ],
+        },
+      ]);
+      await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
+    },
+  );
 
   it.each([
     ['given, from which it carries the ledger over first', true],
@@ -382,20 +459,9 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await insertWithdrawnEventCount(previous, 3);
       const target = await freshDatabase();
       const untouched = await ledgerOf(target);
-      vi.mocked(readServerEnv).mockReturnValue(
-        parseServerEnv({
-          ...process.env,
-          INITIAL_PASSWORD: INITIAL,
-          DATABASE_URL: REFUSED_URL,
-          DATABASE_URL_UNPOOLED: REFUSED_URL,
-        }),
-      );
-      harness.migrateDatabase.mockResolvedValue({ ok: true });
-      harness.getDirectDb.mockResolvedValue({ ok: true, db: target });
+      commandInto(target, { INITIAL_PASSWORD: INITIAL });
       harness.getPreviousDirectDb.mockResolvedValue(
-        given
-          ? { ok: true, db: previous }
-          : { ok: false, error: { kind: 'database-not-configured' } },
+        given ? { ok: true, db: previous } : NOT_CONFIGURED,
       );
       const output = printed();
 
@@ -429,9 +495,13 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
-  it('[TRV-53] names a file that it cannot read, and restores nothing', async () => {
+  it.each([
+    ['ENOENT', () => undefined],
+    ['unreadable', () => vi.mocked(readFile).mockRejectedValueOnce(new Error('No such file'))],
+  ])('[TRV-53] names a file that it cannot read (%s), and restores nothing', async (code, fail) => {
     const target = await withAccount(await freshDatabase());
     const missing = path.join(path.dirname(fileOf('')), 'missing.zip');
+    fail();
     const output = printed();
 
     const status = await restoreFrom(target, restoring({ kind: 'file', path: missing }));
@@ -441,64 +511,40 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       {
         info: [],
         error: [
-          `✖ restore: The file ${missing} cannot be read (ENOENT): give the path of an export or a backup.`,
+          `✖ restore: The file ${missing} cannot be read (${code}): give the path of an export or a backup.`,
         ],
       },
     ]);
     await expect(target.select().from(restoreReports)).resolves.toStrictEqual([]);
   });
 
-  it('[TRV-53] [TRV-64] says that a restore whose summary cannot be read after its commit is kept, and not to run it again', async () => {
-    const target = await withAccount(await freshDatabase());
-    const file = fileOf(await exported(await freshDatabase()));
-    vi.mocked(restoreSummary).mockRejectedValueOnce(
-      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:2 hunter2-value'), {
-        code: 'ECONNREFUSED',
-      }),
-    );
-    const output = printed();
+  it.each([
+    ['ECONNREFUSED', () => vi.mocked(restoreSummary).mockRejectedValueOnce(refused())],
+    ['unexpected', () => vi.mocked(restoreSummary).mockResolvedValueOnce(null)],
+  ])(
+    '[TRV-53] [TRV-64] says that a restore whose summary cannot be read (%s) after its commit is kept, and not to run it again',
+    async (code, fail) => {
+      const target = await withAccount(await freshDatabase());
+      const file = fileOf(await exported(await freshDatabase()));
+      fail();
+      const output = printed();
 
-    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
+      const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
 
-    expect([status, output()]).toStrictEqual([
-      1,
-      {
-        info: [],
-        error: [
-          '✖ restore: the restore is kept, but its summary could not be read (ECONNREFUSED): do not run the command again; run the installation check of the status screen.',
-        ],
-      },
-    ]);
-    await expect(
-      target.select({ passed: restoreReports.consistencyCheckPassed }).from(restoreReports),
-    ).resolves.toStrictEqual([{ passed: true }]);
-  });
-
-  it('[TRV-53] [CA-TRV-16] gives, from the export restored into an empty database and recalculated, the same counts and the same profile', async () => {
-    const source = await freshDatabase();
-    const profiled = await profiledPlayer(source);
-    await recalculate(source);
-    const bytes = await exported(source);
-    const target = await withAccount(await freshDatabase());
-    const steps: RestoreSteps = {
-      previous: null,
-      copyLedger: vi.fn<RestoreSteps['copyLedger']>(),
-      reapplyLedger: () => NOTHING,
-    };
-
-    const restored = await restore(target, bytes, steps);
-    await recalculate(target);
-
-    expect(restored).toStrictEqual({
-      ok: true,
-      value: { accountCreated: false, failedChecks: [] },
-    });
-    const summary = await restoreSummary(target);
-    expect(summary?.counts).toStrictEqual(await countsOf(source));
-    expect(summary?.counts.events).toBe(profiled.events.length);
-    const key = { playerId: profiled.player.id, eventTypeId: MEDIA_STORM };
-    await expect(getProfile(target, key)).resolves.toStrictEqual(await getProfile(source, key));
-  });
+      expect([status, output()]).toStrictEqual([
+        1,
+        {
+          info: [],
+          error: [
+            `✖ restore: the restore is kept, but its summary could not be read (${code}): do not run the command again; run the installation check of the status screen.`,
+          ],
+        },
+      ]);
+      await expect(
+        target.select({ passed: restoreReports.consistencyCheckPassed }).from(restoreReports),
+      ).resolves.toStrictEqual([{ passed: true }]);
+    },
+  );
 });
 
 describe('the arguments of the restore command', () => {

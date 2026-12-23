@@ -148,8 +148,11 @@ export function stepsOf(previous: Database | null): RestoreSteps {
 /** Prints what the restore did, its summary first; its exit status. */
 async function reported(db: Database, restored: Restored): Promise<number> {
   const summary = await restoreSummary(db);
-  const lines = summary === null ? [] : summaryLines(summary);
-  for (const line of lines) {
+  if (summary === null) {
+    // The restore commits its report with the data, so a committed restore always has one.
+    throw new Error('A restore was committed without its report.');
+  }
+  for (const line of summaryLines(summary)) {
     console.info(line);
   }
   if (restored.accountCreated) {
@@ -231,15 +234,19 @@ async function migratedTarget(env: ServerEnv): Promise<Result<Database, string>>
     return err(NO_TARGET);
   }
   const migrated = await migrateDatabase();
-  if (!migrated.ok) {
-    const reason =
-      migrated.error.kind === 'migration-failed' ? migrated.error.reason : 'not configured';
+  if (!migrated.ok && migrated.error.kind === 'migration-failed') {
     return err(
-      `✖ restore: the target database could not be migrated (${reason}): nothing was restored.`,
+      `✖ restore: the target database could not be migrated (${migrated.error.reason}): nothing was restored.`,
     );
   }
   const target = await getDirectDb();
-  return target.ok ? ok(target.db) : err(NO_TARGET);
+  if (!migrated.ok || !target.ok) {
+    // Both connection strings of a valid environment are set, so neither connection is "not configured".
+    throw new Error(
+      'The target database is not configured, though both its connection strings are set.',
+    );
+  }
+  return ok(target.db);
 }
 
 /** What the command restores and into which database, migrated, or what it says instead. */
