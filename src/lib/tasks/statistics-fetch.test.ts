@@ -178,7 +178,7 @@ const fetchRun = async (db: Database) =>
   runStatisticsFetch(await contextOf(db, 'statistics-fetch'));
 
 const seasonFile = (
-  kind: 'season_games' | 'season_players',
+  kind: 'season_games' | 'season_box_scores' | 'season_players',
   season: string,
   priority: FetchNeed['priority'],
 ): FetchNeed => ({ kind, season, isManualRefetch: false, priority });
@@ -246,20 +246,22 @@ describe('the statistics fetch handler', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
   it('[TRV-30] [CL-SEN-16] ends the run as failed when a hook refused, which the queue answers', async () => {
     const { db } = await database();
     serve(recorded(createFakeStatsSource(), []));
-    // His first season stored and his team history changed: each records a derivation request.
+    // His first lines of the season: his team history and his history stored each ask for a
+    // derivation, the box scores read once the schedule is stored.
     await insertPlayer(db, { source: 'p05' });
     await enqueue(db, seasonFile('season_games', SEASON, 3));
+    await enqueue(db, seasonFile('season_box_scores', SEASON, 3));
     vi.mocked(requestDerivation).mockClear();
     vi.mocked(requestDerivation).mockResolvedValueOnce(err('not_calendar_derived'));
 
     await expect(fetchRun(db)).resolves.toStrictEqual({ kind: 'done', result: 'failed' });
 
-    // The unit rolled back stays queued, and nothing asked for a derivation after the refusal.
+    // The box scores rolled back stay queued, and no derivation was asked after the refusal.
     const units = await unitsOf(db);
     expect({
       units: units.map(({ kind, season }) => ({ kind, season })),
       requests: vi.mocked(requestDerivation).mock.calls.length,
-    }).toStrictEqual({ units: [{ kind: 'season_games', season: SEASON }], requests: 1 });
+    }).toStrictEqual({ units: [{ kind: 'season_box_scores', season: SEASON }], requests: 1 });
   });
 
   it('[TRV-30] [STA-40] answers more when the deadline cuts the run, the unit left due for the next chunk, which drains it', async () => {
