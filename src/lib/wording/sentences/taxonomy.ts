@@ -152,7 +152,6 @@ export const taxonomySentences = {
   exploreIncompleteNote:
     'A proposal with missing elements can be created, but validated only once its sheet is complete.',
   explorePossibleOverlaps: 'Possible overlaps',
-  exploreIllustrationSources: 'Illustration sources',
   exploreNoSource: 'No illustration source.',
   exploreDuplicatesTitle: 'Possible duplicates',
   exploreNoDuplicate: 'No possible duplicate.',

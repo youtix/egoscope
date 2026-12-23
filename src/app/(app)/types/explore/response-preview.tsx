@@ -241,7 +241,7 @@ function ProposedTypeCard({
         )}
         <h4 className="font-semibold">{sentence('taxonomy.exploreDuplicatesTitle')}</h4>
         <Duplicates type={type} />
-        <h4 className="font-semibold">{sentence('taxonomy.exploreIllustrationSources')}</h4>
+        <h4 className="font-semibold">{sentence('taxonomy.illustrationSources')}</h4>
         <Sources sources={type.illustrationSources} />
         {isTargeted && <Picks position={position} proposedType={proposedType} chosen={chosen} />}
       </Card>

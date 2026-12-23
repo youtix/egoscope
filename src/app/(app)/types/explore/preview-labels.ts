@@ -43,7 +43,7 @@ const ELEMENT_LABELS = [
   ['generic_example', 'taxonomy.fieldExample'],
   ['documentation_difficulty', 'taxonomy.fieldDocumentationDifficulty'],
   ['possible_overlaps', 'taxonomy.explorePossibleOverlaps'],
-  ['illustration_sources', 'taxonomy.exploreIllustrationSources'],
+  ['illustration_sources', 'taxonomy.illustrationSources'],
 ] as const satisfies readonly (readonly [ProposedTypeElement, SentenceKey])[];
 
 /** The labels of the missing elements of a proposed type, in the order of the format (TAX-17, CL-TAX-04). */
@@ -63,7 +63,7 @@ const COPIED_LABEL = {
   knownInAdvance: 'taxonomy.fieldKnownInAdvance',
   genericExample: 'taxonomy.fieldExample',
   documentationDifficulty: 'taxonomy.fieldDocumentationDifficulty',
-  illustrationSources: 'taxonomy.exploreIllustrationSources',
+  illustrationSources: 'taxonomy.illustrationSources',
 } as const satisfies Record<CopiedElement, SentenceKey>;
 
 /** The label of an element that the targeted proposal may take over (TAX-17). */
