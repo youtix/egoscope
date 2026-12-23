@@ -43,3 +43,11 @@ export {
   sheetFieldLabel,
   switchedOffCriterionOptions,
 } from './taxonomy/sheet-labels';
+
+// --- sensitivity: the case list and the verdict history of a profile or a trend, the
+// filter by origin of the case list, and the tracker of first labels that both share ---
+export { caseListProps } from './sensitivity/case-list-props';
+export { firstLabels } from './sensitivity/first-labels';
+export { caseOriginOf } from './sensitivity/origin-filter';
+export type { AddressParams } from './sensitivity/origin-filter';
+export { verdictHistoryProps } from './sensitivity/verdict-history-props';

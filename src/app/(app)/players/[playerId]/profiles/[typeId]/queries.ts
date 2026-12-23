@@ -48,41 +48,40 @@ export async function profileZoneStatement(): Promise<string> {
  * SEN-46, CL-IHM-19, CL-SEN-22): a player identifier that is no uuid, which would make
  * Postgres throw, a player or a type that does not exist, or a pair without a profile.
  * The coverage warnings come from the backtests and the refusals from the imports, read
- * here and never stored, since the sensitivity module cannot read them (SS-3).
+ * here and never stored, since the sensitivity module cannot read them (SS-3). Cached
+ * for the request, so that the summary and the cases block share one read.
  */
-export async function profileScreen(
-  db: Database,
-  playerId: string,
-  typeId: string,
-): Promise<ProfileScreen | null> {
-  if (!isUuid(playerId)) {
-    return null;
-  }
-  const player = await getPlayer(db, playerId);
-  if (player === null) {
-    return null;
-  }
-  const type = await getType(db, typeId);
-  if (type === null) {
-    return null;
-  }
-  const profile = await getProfile(db, { playerId: player.id, eventTypeId: type.id });
-  if (profile === null) {
-    return null;
-  }
-  const [covered, planned, remainingRefusals, countsBelowCases] = await Promise.all([
-    coverage(db, player.id),
-    plannedEnds(db, player.id),
-    remainingRefusalSum(db, player.id),
-    getParam(db, 'sensitivity.countsBelowCases'),
-  ]);
-  const entry = covered.find(({ eventTypeId }) => eventTypeId === type.id);
-  return {
-    profile,
-    playerName: player.displayName,
-    typeName: type.sheet.name,
-    coverageWarning: coverageWarning(entry, planned.get(type.id)),
-    remainingRefusals,
-    countsBelowCases,
-  };
-}
+export const profileScreen = cache(
+  async (db: Database, playerId: string, typeId: string): Promise<ProfileScreen | null> => {
+    if (!isUuid(playerId)) {
+      return null;
+    }
+    const player = await getPlayer(db, playerId);
+    if (player === null) {
+      return null;
+    }
+    const type = await getType(db, typeId);
+    if (type === null) {
+      return null;
+    }
+    const profile = await getProfile(db, { playerId: player.id, eventTypeId: type.id });
+    if (profile === null) {
+      return null;
+    }
+    const [covered, planned, remainingRefusals, countsBelowCases] = await Promise.all([
+      coverage(db, player.id),
+      plannedEnds(db, player.id),
+      remainingRefusalSum(db, player.id),
+      getParam(db, 'sensitivity.countsBelowCases'),
+    ]);
+    const entry = covered.find(({ eventTypeId }) => eventTypeId === type.id);
+    return {
+      profile,
+      playerName: player.displayName,
+      typeName: type.sheet.name,
+      coverageWarning: coverageWarning(entry, planned.get(type.id)),
+      remainingRefusals,
+      countsBelowCases,
+    };
+  },
+);

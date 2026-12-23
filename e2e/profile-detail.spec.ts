@@ -15,6 +15,8 @@ async function openAnsel(page: Page): Promise<void> {
   await page.getByRole('combobox', { name: 'Status' }).selectOption({ label: 'Active' });
   await page.getByRole('searchbox', { name: 'Search by name' }).fill(ANSEL);
   await page.getByRole('button', { name: 'Show the players' }).click();
+  // The filtered list is a new address: its link, not the one of the list before it.
+  await expect(page).toHaveURL(/[?&]q=Ansel\+Varga(?:&|$)/u);
   await page.getByRole('link', { name: ANSEL, exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Player page' })).toBeVisible();
 }
