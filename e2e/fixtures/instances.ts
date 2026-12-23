@@ -56,6 +56,10 @@ const COPIED_REQUEST = z.strictObject({
   request: z.strictObject({ id: z.int(), reference: z.string() }),
 });
 
+// A type of an instance, and its events, as the events to review give them.
+const OWN_TYPE = z.strictObject({ id: z.string(), name: z.string() });
+const OWN_EVENTS = z.array(z.strictObject({ id: z.int(), description: z.string() }));
+
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
@@ -122,6 +126,17 @@ const INSTANCE_SCHEMAS = {
       season: z.string(),
     }),
     team: z.strictObject({ id: z.int(), name: z.string() }),
+  }),
+  'own-events-to-review': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    narrowed: z.strictObject({ id: z.string(), name: z.string(), events: OWN_EVENTS }),
+    split: z.strictObject({
+      id: z.string(),
+      name: z.string(),
+      events: OWN_EVENTS,
+      into: z.array(OWN_TYPE),
+    }),
+    target: OWN_TYPE,
   }),
   'own-journal-entries': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string() }),

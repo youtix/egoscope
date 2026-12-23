@@ -65,6 +65,9 @@ export {
   switchedOffCriterionOptions,
 } from './taxonomy/sheet-labels';
 
+// --- taxonomy: the sheet version of an event's qualification ---
+export { sheetVersionLabel } from './taxonomy/sheet-version';
+
 // --- sensitivity: the case list and the verdict history of a profile or a trend, the
 // filter by origin of the case list, and the tracker of first labels that both share ---
 export { caseListProps } from './sensitivity/case-list-props';

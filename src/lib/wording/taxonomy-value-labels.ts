@@ -10,6 +10,11 @@ export const TAXONOMY_VALUE_LABELS = {
     ['medium', 'Medium'],
     ['hard', 'Hard'],
   ],
+  RequalificationChoice: [
+    ['conforms', 'Conforms to the new version'],
+    ['reassigned', 'Reassigned to another validated type'],
+    ['non_conforming', 'Does not conform'],
+  ],
   EventTypeLinkMark: [
     ['to_requalify', 'To requalify'],
     ['to_distribute', 'To distribute'],
