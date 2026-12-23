@@ -1,10 +1,14 @@
 'use server';
 
 import { requireSession } from '@/lib/auth';
-import { getDb } from '@/lib/db';
+import { transaction } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getUiSetting, setUiSetting } from '@/lib/params';
+import { ok } from '@/lib/result';
 import { now } from '@/lib/time';
+
+import type { UiSetting } from '@/lib/params';
+import type { ChangedElsewhere, Result } from '@/lib/result';
 
 /**
  * What the record of the first profile viewed did: recorded now; already recorded, by an
@@ -18,8 +22,8 @@ export type FirstViewOutcome = 'recorded' | 'already_recorded' | 'no_session' | 
  * getting-started guide reads (IHM-53, CL-IHM-13), once a profile detail is shown: it
  * checks the session first, as every Server Action does (module map section 1.5), and
  * writes only while no instant is recorded, with the version it read, so that a later
- * visit never moves it; a save that another device's record outran is done all the same
- * (CL-IHM-18). Without a session nothing is written, and the screen itself sends the
+ * visit never moves it; a save that another device's record outran is refused, which rolls
+ * the transaction back, and is done all the same (CL-IHM-18). Without a session nothing is written, and the screen itself sends the
  * device to the login page, so the path given to the check is never followed.
  */
 export async function recordFirstProfileView(): Promise<FirstViewOutcome> {
@@ -27,20 +31,23 @@ export async function recordFirstProfileView(): Promise<FirstViewOutcome> {
   if (!session.ok) {
     return 'no_session';
   }
-  const database = await getDb();
-  if (!database.ok) {
-    return 'unavailable';
-  }
-  return database.db.transaction(async (tx) => {
+  // A success commits; a save that another device's record outran is a refusal.
+  type Committed = Extract<FirstViewOutcome, 'recorded' | 'already_recorded'>;
+  type Outrun = ChangedElsewhere<UiSetting<'firstProfileViewedAt'>>;
+  const result = await transaction(async (tx): Promise<Result<Committed, Outrun>> => {
     const { value, version } = await getUiSetting(tx, 'firstProfileViewedAt');
     if (value !== null) {
-      return 'already_recorded';
+      return ok('already_recorded');
     }
     const saved = await setUiSetting(tx, {
       key: 'firstProfileViewedAt',
       value: now(),
       expectedVersion: version,
     });
-    return saved.ok ? 'recorded' : 'already_recorded';
+    return saved.ok ? ok('recorded') : saved;
   });
+  if (result.ok) {
+    return result.value;
+  }
+  return result.error.kind === 'database-not-configured' ? 'unavailable' : 'already_recorded';
 }

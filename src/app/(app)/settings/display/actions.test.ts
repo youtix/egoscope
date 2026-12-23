@@ -1,19 +1,27 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import {
+  createTestDatabase,
+  journalEntries,
+  parameterChanges,
+  parameterOverrides,
+  serveTestDatabase,
+} from '@/lib/db';
 import { getParam, setParam } from '@/lib/params';
+import { changedElsewhere, err } from '@/lib/result';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import type { SaveState } from './form-fields';
 import type { Database } from '@/lib/db';
+import type { SaveRefusal, setParam as SetParam } from '@/lib/params';
 
-// The session check, the database behind `getDb()` and the refresh of the screen, the same
-// functions in every copy of the modules that a test loads afresh.
+// The session check and the refresh of the screen, the same functions in every copy of the
+// modules that a test loads afresh, and the real save of a parameter in the latest copy.
 const harness = vi.hoisted(() => ({
   requireSession: vi.fn(),
-  getDb: vi.fn(),
   refresh: vi.fn(),
+  realSave: { run: undefined as typeof SetParam | undefined },
 }));
 
 /** What `redirect()` throws in these tests: the address it sends the device to. */
@@ -27,10 +35,13 @@ class Redirected extends Error {
 }
 
 vi.mock(import('@/lib/auth'), () => ({ requireSession: harness.requireSession }));
-vi.mock(import('@/lib/db'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getDb: harness.getDb,
-}));
+// The save of a parameter runs as it is, unless a test makes it refuse after its writes.
+// @ts-expect-error -- a mock of the generic save of a parameter loses its type parameter.
+vi.mock(import('@/lib/params'), async (importOriginal) => {
+  const actual = await importOriginal();
+  harness.realSave.run = actual.setParam;
+  return { ...actual, setParam: vi.fn(actual.setParam) };
+});
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
   refresh: harness.refresh,
@@ -70,6 +81,7 @@ async function load() {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   const actions = await import('./actions');
+  const params = await import('@/lib/params');
   const { processFakeRuntimeCache } = await import('@/lib/runtime-cache');
   const cache = processFakeRuntimeCache();
   await cache.set(PLAN_KEY, { planned: true }, A_DAY_IN_SECONDS);
@@ -77,7 +89,20 @@ async function load() {
     const read = await cache.get(PLAN_KEY);
     return read.ok && read.value !== null;
   };
-  return { ...actions, isPlanKept };
+  return { ...actions, isPlanKept, watchedSave: vi.mocked(params.setParam) };
+}
+
+/** The session check finds the owner's session. */
+function openSession(): void {
+  harness.requireSession.mockResolvedValue({
+    ok: true,
+    value: {
+      id: 4,
+      device: 'Phone',
+      openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
+      passwordStatus: 'chosen',
+    },
+  });
 }
 
 /** Saves `value` as the value of `key` from elsewhere, as another device would, over version 0. */
@@ -92,23 +117,41 @@ async function savedElsewhere(
   expect(saved.ok).toBe(true);
 }
 
+/**
+ * Saves New York time through a save of the parameter that writes it, then answers
+ * `refusal`, and gives the state of the form once it is checked that nothing was stored.
+ */
+async function refusedAfterItsWrites(db: Database, refusal: SaveRefusal<'display.timeZone'>) {
+  const { saveTimeZone, watchedSave } = await load();
+  watchedSave.mockImplementationOnce(async (tx, change) => {
+    await harness.realSave.run?.(tx, change);
+    return err(refusal);
+  });
+
+  const state = await saveTimeZone(NOTHING_SENT, form({ zone: 'America/New_York', version: '0' }));
+
+  expect(watchedSave).toHaveBeenCalledOnce();
+  await expect(
+    Promise.all([
+      db.select().from(parameterOverrides),
+      db.select().from(parameterChanges),
+      db.select().from(journalEntries),
+      getParam(db, 'display.timeZone'),
+    ]),
+  ).resolves.toStrictEqual([[], [], [], 'Europe/Paris']);
+  expect(harness.refresh).not.toHaveBeenCalled();
+  return state;
+}
+
 describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
 
   beforeEach(async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
-    harness.getDb.mockResolvedValue({ ok: true, db });
-    harness.requireSession.mockResolvedValue({
-      ok: true,
-      value: {
-        id: 4,
-        device: 'Phone',
-        openedAt: toEpochMs(Date.UTC(2026, 10, 23, 9)),
-        passwordStatus: 'chosen',
-      },
-    });
+    openSession();
   }, DATABASE_TEST_TIMEOUT_MS);
 
   describe('saveTimeZone', () => {
@@ -151,6 +194,7 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
 
     it('[IHM-14] refuses a name that is not a zone in its field, and reads nothing', async () => {
       const { saveTimeZone, isPlanKept } = await load();
+      const opened = vi.spyOn(db, 'transaction');
 
       const state = await saveTimeZone(
         NOTHING_SENT,
@@ -158,7 +202,7 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
       );
 
       expect(state).toStrictEqual({ errors: { zone: 'Choose a time zone from the list.' } });
-      expect(harness.getDb).not.toHaveBeenCalled();
+      expect(opened).not.toHaveBeenCalled();
       expect(await isPlanKept()).toBe(true);
     });
 
@@ -174,11 +218,12 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
       'refuses a form with %s, which no screen sends, before reading anything',
       async (_, fields) => {
         const { saveTimeZone } = await load();
+        const opened = vi.spyOn(db, 'transaction');
 
         const state = await saveTimeZone(NOTHING_SENT, form(fields));
 
         expect(state).toStrictEqual({ message: NOT_SAVED });
-        expect(harness.getDb).not.toHaveBeenCalled();
+        expect(opened).not.toHaveBeenCalled();
       },
     );
 
@@ -194,14 +239,26 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
         current: { value: 'Europe/Paris', version: 0, written: 'Paris time' },
       });
     });
+  });
 
-    it('[IHM-14] says that the setting cannot be saved while the database does not answer', async () => {
-      const { saveTimeZone } = await load();
-      harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'not-configured' } });
+  describe('a save refused after its writes', () => {
+    it('[CL-TRV-16] [TRV-14] stores nothing of a save that the parameters refuse as out of bounds after writing it', async () => {
+      const explanation = 'Refused after its writes.';
 
-      const state = await saveTimeZone(NOTHING_SENT, form({ zone: 'Asia/Tokyo', version: '0' }));
+      const state = await refusedAfterItsWrites(db, { kind: 'out_of_bounds', explanation });
 
-      expect(state).toStrictEqual({ message: NOT_SAVED });
+      expect(state).toStrictEqual({ errors: { zone: explanation } });
+    });
+
+    it('[CL-IHM-18] [TRV-14] stores nothing of a save refused as changed elsewhere after writing it, and reads the zone as it stands in the same transaction', async () => {
+      const state = await refusedAfterItsWrites(
+        db,
+        changedElsewhere({ value: 'Europe/Paris', version: 0 }),
+      );
+
+      expect(state).toStrictEqual({
+        current: { value: 'America/New_York', version: 1, written: 'New York time' },
+      });
     });
   });
 
@@ -295,11 +352,12 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
       'refuses a form with %s, which no screen sends, before reading anything',
       async (_, fields) => {
         const { saveResearchToolAddress } = await load();
+        const opened = vi.spyOn(db, 'transaction');
 
         const state = await saveResearchToolAddress(NOTHING_SENT, form(fields));
 
         expect(state).toStrictEqual({ message: NOT_SAVED });
-        expect(harness.getDb).not.toHaveBeenCalled();
+        expect(opened).not.toHaveBeenCalled();
       },
     );
   });
@@ -317,6 +375,7 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
     '[TRV-58] [IHM-10] %s sends a device without an open session back to the screen, which sends it to log in, before reading anything, given %s',
     async (name, _, fields) => {
       const actions = await load();
+      const opened = vi.spyOn(db, 'transaction');
       harness.requireSession.mockResolvedValue({
         ok: false,
         error: { kind: 'log-in', redirect: '/log-in?next=%2Fsettings%2Fdisplay', ended: null },
@@ -326,7 +385,26 @@ describe('the actions of the display settings', { timeout: DATABASE_TEST_TIMEOUT
         new Redirected('/settings/display'),
       );
       expect(harness.requireSession).toHaveBeenCalledExactlyOnceWith('/settings/display');
-      expect(harness.getDb).not.toHaveBeenCalled();
+      expect(opened).not.toHaveBeenCalled();
     },
   );
 });
+
+describe(
+  'the actions of the display settings without a database',
+  { timeout: DATABASE_TEST_TIMEOUT_MS },
+  () => {
+    it('[IHM-14] says that the setting cannot be saved while the database does not answer', async () => {
+      openSession();
+      // A preview with the fakes switch: the one valid Vercel configuration without a database URL.
+      vi.resetModules();
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      vi.stubEnv('EGOSCOPE_FAKES', 'all');
+      const { saveTimeZone } = await import('./actions');
+
+      const state = await saveTimeZone(NOTHING_SENT, form({ zone: 'Asia/Tokyo', version: '0' }));
+
+      expect(state).toStrictEqual({ message: NOT_SAVED });
+    });
+  },
+);
