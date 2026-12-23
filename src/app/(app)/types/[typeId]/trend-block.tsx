@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
+import { noTrendState } from '@/lib/screen-parts';
 import { getTrend } from '@/lib/sensitivity';
 import { getType } from '@/lib/taxonomy';
 import { formatInstant } from '@/lib/time';
@@ -29,42 +30,6 @@ function TrendHeading(): ReactNode {
       <GlossaryTerm term="generalTrend" />
     </h2>
   );
-}
-
-type NoTrendState = Readonly<{ title: string; reason: string; canRequestBacktest: boolean }>;
-
-/**
- * Why a type has no trend, and whether a backtest can give it one: only a validated research
- * type, since a proposed, rejected or withdrawn type serves no calculation and a
- * calendar-derived type takes its events from the calendar (SEN-19, BKT-02, CL-BKT-03).
- */
-function noTrendState(type: TypeDetail): NoTrendState {
-  const noTrend = (reason: string): NoTrendState => ({
-    title: sentence('sensitivity.noTrendForType'),
-    reason,
-    canRequestBacktest: false,
-  });
-  switch (type.status) {
-    case 'proposed': {
-      return noTrend(sentence('sensitivity.noTrendProposed'));
-    }
-    case 'rejected': {
-      return noTrend(sentence('sensitivity.noTrendRejected'));
-    }
-    case 'withdrawn': {
-      return noTrend(sentence('sensitivity.noTrendWithdrawn'));
-    }
-    case 'validated': {
-      const isResearchType = type.calendarDerivation === null;
-      return {
-        title: sentence('sensitivity.noCaseForType'),
-        reason: isResearchType
-          ? sentence('sensitivity.noCaseForTypeReason')
-          : sentence('sensitivity.noCaseForCalendarTypeReason'),
-        canRequestBacktest: isResearchType,
-      };
-    }
-  }
 }
 
 /** The empty state of a type with no trend, which says why and offers the backtest only where one fills it (IHM-56). */

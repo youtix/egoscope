@@ -212,5 +212,12 @@ export const sensitivitySentences = {
   noVerdictChange:
     'Neither the verdict nor the profile confidence has changed since the first calculation.',
 
+  // The general trend screen (SEN-28, SEN-46, CL-SEN-30), beside the facts of a profile and
+  // the reminder of every trend: the label of the valid cases of the player who brings the
+  // most, written as a share of the trend's, as glossary section 3.7 names it; and the label
+  // of the count of the players whose profile is incomplete
+  topContributorShare: 'Largest share from one player',
+  incompleteProfiles: 'Players with an incomplete profile',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

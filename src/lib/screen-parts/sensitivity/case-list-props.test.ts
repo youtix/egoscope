@@ -9,6 +9,7 @@ import type { CaseGroups, CaseLine } from '@/lib/sensitivity';
 
 const PARIS = 'Europe/Paris';
 const PLAYER_ID = '5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f';
+const OTHER_PLAYER_ID = '0b6f3c1e-2d4a-4e5f-9a8b-7c6d5e4f3a2b';
 const PATH = `/players/${PLAYER_ID}/profiles/media-storm` as const;
 /** An address of a case's sheet of the test's own, so that each link proves which one it took. */
 const sampleCasePath = (caseId: number) => `/cases/sample-${String(caseId)}` as const;
@@ -179,6 +180,14 @@ const labelsOf = (item: ReturnType<typeof propsOf>['groups'][number]['cases'][nu
   ...(item.gap === null ? [] : [item.gap.label]),
 ];
 
+/** The fact of a case's player on a trend's list, its label plain after the first. */
+const playerFactOf = (name: string, isPlain: boolean) => ({
+  key: 'player',
+  label: { text: 'Player', term: 'followedPlayer', plain: isPlain },
+  values: [name],
+  marks: [],
+});
+
 describe('caseListProps', () => {
   it('[SEN-40] [IHM-24] [IHM-46] [VUE-05] writes a valid case: its events, its origin in full, its reference instant, its game with the US day and the opponent, its minutes, index and baseline, and its gap, which opens its page', () => {
     expect(groupOf(propsOf(ALL), 'measured')?.cases).toStrictEqual([
@@ -282,6 +291,34 @@ describe('caseListProps', () => {
     expect(awaiting?.facts.find(({ key }) => key === 'reason')?.label).toStrictEqual({
       text: 'Reason',
     });
+  });
+
+  it("[SEN-28] [SEN-40] names the player of each case first on a trend's list, the first label alone opening the definition, and leaves a case without a name as a profile lists it", () => {
+    const list = (playerNames?: ReadonlyMap<string, string>) =>
+      caseListProps({
+        groups: { ...ALL, excluded: [{ ...EXCLUDED, playerId: OTHER_PLAYER_ID }] },
+        origin: null,
+        path: PATH,
+        casePath: sampleCasePath,
+        zone: PARIS,
+        isPlain: firstLabels(),
+        ...(playerNames !== undefined && { playerNames }),
+      }).groups.flatMap(({ cases }) => cases.map(({ facts }) => facts));
+    const names = new Map([
+      [PLAYER_ID, 'Ansel Varga'],
+      [OTHER_PLAYER_ID, 'Ilias Brenner'],
+    ]);
+
+    expect(list(names).map(([first]) => first)).toStrictEqual([
+      playerFactOf('Ansel Varga', false),
+      playerFactOf('Ilias Brenner', true),
+      ...Array.from({ length: 3 }, () => playerFactOf('Ansel Varga', true)),
+    ]);
+    expect(list(names).map((facts) => facts.slice(1))).toStrictEqual(list());
+    expect(list(new Map())).toStrictEqual(list());
+    expect(list().map(([first]) => first?.key)).toStrictEqual(
+      Array.from({ length: 5 }, () => 'origin'),
+    );
   });
 
   it('[SEN-40] writes the decimal minutes of a source in seconds to one decimal, as the case sheet does', () => {
