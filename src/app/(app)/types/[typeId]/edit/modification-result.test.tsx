@@ -4,14 +4,14 @@ import { describe, expect, it } from 'vitest';
 
 import { ModificationResult } from './modification-result';
 
-import type { SaveResult } from './schema';
+import type { ResultLinks, SaveResult } from './schema';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const TYPE_ID = 'practice-walkout';
 const SHEET_LINK = 'Open the type sheet';
 const REVIEW_LINK = 'Review the events to requalify';
-const LINKS = {
+const LINKS: ResultLinks = {
   typeSheet: '/types/practice-walkout',
   eventsToReview: '/types/practice-walkout/review-events',
 };
