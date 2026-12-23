@@ -89,6 +89,21 @@ export type { FigureProfileConfidence, FigureVerdictLevel } from './figures/verd
 // --- backtest-import ----------------------------------------------------------------
 
 // --- statistics-sensitivity ---------------------------------------------------------
+export { CaseList } from './figures/case-list';
+export type {
+  CaseListEvent,
+  CaseListFact,
+  CaseListGroup,
+  CaseListItem,
+  CaseListLabel,
+  CaseListProps,
+} from './figures/case-list';
+export { VerdictHistory } from './figures/verdict-history';
+export type {
+  VerdictHistoryEntry,
+  VerdictHistoryProps,
+  VerdictHistoryState,
+} from './figures/verdict-history';
 
 // --- collection-detection -----------------------------------------------------------
 

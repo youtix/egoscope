@@ -3,6 +3,7 @@ import { useId } from 'react';
 import { GlossaryTerm, LinkButton, PageHeader } from '@/lib/ui';
 
 import { ButtonSamples, NoticeSamples, TextSamples } from './action-samples';
+import { CaseSamples } from './case-samples';
 import { BlockSamples, ListSamples } from './content-samples';
 import { DialogSamples, PasteSample } from './dialog-samples';
 import { FigureSamples } from './figure-samples';
@@ -77,6 +78,9 @@ export function Gallery(): ReactNode {
       </Section>
       <Section title="Figures">
         <FigureSamples />
+      </Section>
+      <Section title="Case list and verdict history">
+        <CaseSamples />
       </Section>
     </main>
   );

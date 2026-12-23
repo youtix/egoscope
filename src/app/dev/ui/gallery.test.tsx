@@ -43,6 +43,7 @@ describe('Gallery', () => {
       'Lists',
       'Filters',
       'Figures',
+      'Case list and verdict history',
     ]);
   });
 
@@ -170,6 +171,16 @@ describe('Gallery', () => {
       'action',
       '/dev/ui',
     );
+  });
+
+  it('[IHM-24] [SEN-37] shows the case lists and the verdict histories under their own heading', () => {
+    render(<Gallery />);
+
+    const cases = screen.getByRole('region', { name: 'Case list and verdict history' });
+    expect(within(cases).getAllByRole('heading', { level: 3, name: /^Cases/u })).toHaveLength(4);
+    expect(
+      within(cases).getAllByRole('heading', { level: 3, name: 'Verdict history' }),
+    ).toHaveLength(2);
   });
 
   it(

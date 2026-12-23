@@ -192,5 +192,25 @@ export const sensitivitySentences = {
   noProfileYet:
     'A profile appears once a followed player has an event of a validated type: request a backtest from his page.',
 
+  // The case list and the verdict history of a profile or a trend (IHM-24, IHM-46, IHM-48,
+  // IHM-56, SEN-37, SEN-40, CA-IHM-11), beside "Valid cases" and the labels of the case
+  // detail: the headings of the other three groups; the sentence of an empty group; the
+  // origin filter, its option of every origin, its button and the cases it leaves of the
+  // total, "2 "Historical" cases of 10"; the list that a filter empties, and why; the
+  // labels of a change of the verdict; and why a history is empty
+  excludedCases: 'Excluded cases',
+  notMeasurableCases: 'Cases not measurable',
+  awaitingGameCases: 'Cases awaiting their game',
+  emptyCaseGroup: 'No case in this group.',
+  caseOriginFilter: 'Cases by origin',
+  everyOrigin: 'Every origin',
+  showTheCases: 'Show the cases',
+  casesOfOrigin: '{k} "{origin}" {k|case|cases} of {total}',
+  noCaseOfOrigin: 'No case of this origin',
+  noCaseOfOriginReason: 'No case has the origin you chose. Clear the filters to see every case.',
+  verdictHistory: 'Verdict history',
+  noVerdictChange:
+    'Neither the verdict nor the profile confidence has changed since the first calculation.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
