@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, events, eventSources } from '@/lib/db';
+import { createTestDatabase, events, eventSources, parameterOverrides } from '@/lib/db';
 import { registry } from '@/lib/tasks';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -28,6 +28,13 @@ vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
 const NO_LONGER_EXISTS = 'This item no longer exists';
 const STORED_LINK = 'https://news.example.com/2024/11/20/storm';
+const PARIS = 'Europe/Paris';
+const NEW_YORK = 'America/New_York';
+// 14:30 in New York on 20 November 2024, at its offset then, -05:00, and 15 seconds later,
+// an instant that no form field holds, which only a date left out of the save keeps.
+const NEW_YORK_AFTERNOON = Date.UTC(2024, 10, 20, 19, 30);
+const NEW_YORK_SECONDS = Date.UTC(2024, 10, 20, 19, 30, 15);
+const NEW_YORK_OFFSET = -300;
 
 /** The form that corrects the context of an event alone, its return from injury set to yes. */
 function contextForm(): FormData {
@@ -66,7 +73,76 @@ describe('save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   /** Saves the context form on `event`, with the version `version`. */
   async function saveContext(event: Pick<EventRow, 'id'>, version: number) {
-    return save({ db, eventId: event.id, version }, contextForm());
+    return save({ db, eventId: event.id, version, zone: PARIS }, contextForm());
+  }
+
+  /** The form that the historical event shows, its public date and its source at `time`, with `changes`. */
+  function shownForm(time: string, changes: Readonly<Record<string, string>> = {}): FormData {
+    const formData = new FormData();
+    const fields = {
+      eventType: historical.eventTypeId,
+      publicDate: '2024-11-20',
+      publicTime: time,
+      publicZone: '',
+      description: historical.description,
+      'sources.0.url': STORED_LINK,
+      'sources.0.outlet': 'News',
+      'sources.0.title': 'Storm',
+      'sources.0.date': '2024-11-20',
+      'sources.0.time': time,
+      'sources.0.zone': '',
+      injuryReturn: historical.injuryReturn,
+      gameStakes: historical.gameStakes,
+      researchConfidence: 'high',
+      unverifiedNote: '',
+      ...changes,
+    };
+    for (const [name, value] of Object.entries(fields)) {
+      formData.append(name, value);
+    }
+    return formData;
+  }
+
+  /** The public date of the historical event as the database holds it now. */
+  async function publicDateOf() {
+    const [row] = await db
+      .select({ at: events.referenceAt, offset: events.referenceOffsetMinutes })
+      .from(events)
+      .where(eq(events.id, historical.id));
+    return row;
+  }
+
+  /**
+   * The historical event of an owner in New York, its public date and its source both at
+   * `at`, in the minute of 14:30 there, whose form shows them at 14:30 with no zone; then the
+   * owner adopts Paris.
+   */
+  async function shownInNewYorkThenParis(at = NEW_YORK_AFTERNOON) {
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: NEW_YORK });
+    const afternoon = new Date(at);
+    await db
+      .update(events)
+      .set({
+        referenceAt: afternoon,
+        referenceOffsetMinutes: NEW_YORK_OFFSET,
+        referenceDatePrecision: 'exact',
+      })
+      .where(eq(events.id, historical.id));
+    await db
+      .update(eventSources)
+      .set({ publicationAt: afternoon, publicationOffsetMinutes: NEW_YORK_OFFSET })
+      .where(eq(eventSources.playerEventId, historical.id));
+    const sources = await db
+      .select()
+      .from(eventSources)
+      .where(eq(eventSources.playerEventId, historical.id));
+    await db
+      .update(parameterOverrides)
+      .set({ value: PARIS })
+      .where(eq(parameterOverrides.parameterKey, 'display.timeZone'));
+    return sources;
   }
 
   beforeEach(async () => {
@@ -139,7 +215,7 @@ describe('save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     unchanged.append('gameStakes', historical.gameStakes);
 
     await expect(
-      save({ db, eventId: historical.id, version: historical.rowVersion }, unchanged),
+      save({ db, eventId: historical.id, version: historical.rowVersion, zone: PARIS }, unchanged),
     ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
     expect(requestedTasks()).toStrictEqual([]);
     const [row] = await db.select().from(events).where(eq(events.id, historical.id));
@@ -178,5 +254,65 @@ describe('save', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     expect(requestedTasks()).toStrictEqual([]);
     await expect(injuryReturnOf(detected.id)).resolves.toBe('unknown');
+  });
+
+  it.each([
+    ['at a whole minute', NEW_YORK_AFTERNOON],
+    ['with seconds', NEW_YORK_SECONDS],
+  ])(
+    '[IMP-32] [CL-IMP-31] [CL-IHM-04] [CL-IHM-05] keeps the dates written %s that the owner left as shown when he adopted another zone since the form opened',
+    async (_case, at) => {
+      const sources = await shownInNewYorkThenParis(at);
+      const changed = shownForm('14:30', {
+        description: 'A media storm after a heated interview.',
+      });
+
+      await expect(
+        save(
+          { db, eventId: historical.id, version: historical.rowVersion, zone: NEW_YORK },
+          changed,
+        ),
+      ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+      await expect(publicDateOf()).resolves.toStrictEqual({
+        at: new Date(at),
+        offset: NEW_YORK_OFFSET,
+      });
+      await expect(
+        db.select().from(eventSources).where(eq(eventSources.playerEventId, historical.id)),
+      ).resolves.toStrictEqual(sources);
+      const [row] = await db
+        .select({ description: events.description })
+        .from(events)
+        .where(eq(events.id, historical.id));
+      expect(row?.description).toBe('A media storm after a heated interview.');
+    },
+  );
+
+  it('[CL-IMP-31] [CL-IHM-04] [CL-IHM-05] reads a time typed with no zone in the zone the form was shown in, not in the one adopted since', async () => {
+    await shownInNewYorkThenParis();
+
+    await expect(
+      save(
+        { db, eventId: historical.id, version: historical.rowVersion, zone: NEW_YORK },
+        shownForm('14:30', { publicTime: '15:00' }),
+      ),
+    ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+    await expect(publicDateOf()).resolves.toStrictEqual({
+      at: new Date(Date.UTC(2024, 10, 20, 20)),
+      offset: NEW_YORK_OFFSET,
+    });
+  });
+
+  it('[CL-IMP-31] [CL-IHM-04] reads a time typed with no zone in the zone in force when the posted zone names none', async () => {
+    await expect(
+      save(
+        { db, eventId: historical.id, version: historical.rowVersion, zone: 'Mars/Olympus' },
+        shownForm('', { publicTime: '15:00' }),
+      ),
+    ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
+    await expect(publicDateOf()).resolves.toStrictEqual({
+      at: new Date(Date.UTC(2024, 10, 20, 14)),
+      offset: 60,
+    });
   });
 });

@@ -7,6 +7,7 @@ import { getParam } from '@/lib/params';
 import { toActionState } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
+import { canonicalTimeZone } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
 import {
@@ -23,7 +24,7 @@ import { leftAsShown } from './historical-edit-shown';
 
 import type { EditState } from './historical-edit-fields';
 import type { Refusal } from './historical-edit-messages';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { Corrected, EventRow } from '@/lib/events';
 import type {
   HistoricalCorrection,
@@ -79,7 +80,8 @@ function trimmedOrNull(text: string): string | null {
 
 /**
  * A date as the owner typed it (CL-IMP-31): a time, 00:00 included, only when one is
- * typed, read in the zone typed, or in the owner's zone when the zone is left empty.
+ * typed, read in the zone typed, or with no zone when the zone is left empty, which
+ * `inShownZone` reads in the zone that the form was shown in.
  */
 function typedDate(on: string, time: string, zone: string): TypedDate {
   return { on, time: trimmedOrNull(time), timeZone: trimmedOrNull(zone) };
@@ -134,13 +136,42 @@ function postedCorrection(
   };
 }
 
+/**
+ * The correction with every typed date that names no zone read in `zone`, the owner's zone
+ * that the form was shown in and told him times are read in (CL-IMP-31, CL-IHM-04), never
+ * a zone that the owner adopted meanwhile (CL-IHM-05).
+ */
+function inShownZone(correction: HistoricalCorrection, zone: string): HistoricalCorrection {
+  const inZone = (date: TypedDate): TypedDate => ({ ...date, timeZone: date.timeZone ?? zone });
+  const { publicDate, sources, ...rest } = correction;
+  return {
+    ...rest,
+    ...(publicDate !== undefined && { publicDate: inZone(publicDate) }),
+    ...(sources !== undefined && {
+      sources: sources.map((source) => ({ ...source, publication: inZone(source.publication) })),
+    }),
+  };
+}
+
+/**
+ * The zone that the form was shown in, which its page bound to the action; one that names no
+ * zone of the database, which only a forged request posts, is the owner's zone in force.
+ */
+async function shownZone(tx: Transaction, zone: string): Promise<string> {
+  const checked = canonicalTimeZone(zone);
+  return checked.ok ? checked.zone : getParam(tx, 'display.timeZone');
+}
+
 /** A correction that the form cannot send now, with the version it showed. */
 export function failed(message: string, version: number): EditState {
   return { status: 'failed', message, fieldErrors: {}, version };
 }
 
-/** The event that a save concerns, and the version that the screen showed of it. */
-export type Target = Readonly<{ db: Database; eventId: number; version: number }>;
+/**
+ * The event that a save concerns, the version that the screen showed of it, and the owner's
+ * zone that the screen showed its dates in (CL-IHM-04).
+ */
+export type Target = Readonly<{ db: Database; eventId: number; version: number; zone: string }>;
 
 /** The correction as posted, and the keys of its source rows in the order of the form. */
 type Posted = ReturnType<typeof postedCorrection>;
@@ -176,16 +207,19 @@ async function refusedState(
 }
 
 /**
- * Saves the posted correction in one transaction (IMP-32, CL-IMP-31, CL-IMP-37), then,
- * once it is committed, starts the recalculation that it recorded (CL-SEN-16) and opens the
- * event page; a save that changed nothing recorded none and requests no run, nor does a
- * refused one, which answers what the form shows.
+ * Saves the posted correction in one transaction (IMP-32, CL-IMP-31, CL-IMP-37), its dates
+ * read in the zone that the form was shown in (CL-IHM-04), then, once it is committed,
+ * starts the recalculation that it recorded (CL-SEN-16) and opens the event page; a save
+ * that changed nothing recorded none and requests no run, nor does a refused one, which
+ * answers what the form shows.
  */
 export async function save(target: Target, formData: FormData): Promise<EditState> {
   const posted = postedCorrection(formData, target.version);
   const result = await target.db.transaction(async (tx) => {
-    const shown = await shownDates(tx, target.eventId);
-    return correctHistorical(tx, target.eventId, leftAsShown(posted.correction, shown));
+    const zone = await shownZone(tx, target.zone);
+    const shown = await shownDates(tx, target.eventId, zone);
+    const correction = inShownZone(leftAsShown(posted.correction, shown), zone);
+    return correctHistorical(tx, target.eventId, correction);
   });
   if (result.ok) {
     if (result.value.changed.length > 0) {

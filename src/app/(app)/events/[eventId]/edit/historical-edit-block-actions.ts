@@ -28,17 +28,21 @@ function refusedSession(refusal: ReadyError | SessionRefusal): never {
   throw new Error(`The server cannot check sessions: ${refusal.kind}.`);
 }
 
+/** The event that a correction form shows, and the owner's zone that its page states (CL-IHM-04). */
+type ShownEvent = Readonly<{ eventId: number; zone: string }>;
+
 /**
  * Saves the correction that the form of event `eventId` posts (IMP-32, CL-IMP-31,
  * CL-IMP-37, ADR 0015, CL-IHM-18), once the session is checked, through
  * `imports.correctHistorical` in one transaction, with the version that the screen
- * showed: once a saved correction is committed, it starts the recalculation that it
+ * showed and its dates read in `zone`, the owner's zone that it showed them in
+ * (CL-IHM-04), whichever zone he has adopted since (CL-IHM-05): once a saved correction is committed, it starts the recalculation that it
  * recorded (CL-SEN-16) and opens the event page; a refused one answers its messages, or
  * the current version of an event changed elsewhere, while the form keeps the owner's
  * input.
  */
 export async function correctEventAction(
-  eventId: number,
+  { eventId, zone }: ShownEvent,
   previous: EditState,
   formData: FormData,
 ): Promise<EditState> {
@@ -55,5 +59,5 @@ export async function correctEventAction(
     logger.error('An event correction could not be saved.', { cause: database.error.kind });
     return failed(sentence('imports.correctionUnavailable'), previous.version);
   }
-  return save({ db: database.db, eventId: id, version: previous.version }, formData);
+  return save({ db: database.db, eventId: id, version: previous.version, zone }, formData);
 }

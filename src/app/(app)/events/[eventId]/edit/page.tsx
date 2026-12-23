@@ -32,7 +32,7 @@ export default async function CorrectEventPage({
         title={sentence('interface.correctEvent')}
         description={formatZoneStatement(zone)}
       />
-      <HistoricalEditBlock edit={edit} action={correctEventAction.bind(null, eventId)} />
+      <HistoricalEditBlock edit={edit} action={correctEventAction.bind(null, { eventId, zone })} />
 
       {/* --- Slot: detected-edit-block.tsx (Lot 2), which the collection-detection area adds --- */}
     </div>

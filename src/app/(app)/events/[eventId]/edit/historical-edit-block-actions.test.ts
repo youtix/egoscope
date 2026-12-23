@@ -9,6 +9,7 @@ import {
   eventSources,
   parameterOverrides,
 } from '@/lib/db';
+import { getParam } from '@/lib/params';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarCase,
@@ -153,16 +154,20 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return row;
   }
 
-  /** Saves `formData` on `event`, with the state `previous`. */
-  async function save(event: Pick<EventRow, 'id'>, previous: EditState, formData: FormData) {
-    return loaded.actions.correctEventAction(event.id, previous, formData);
+  /** An event whose form shows in `zone`, by default the zone in force. */
+  type ShownIn = Pick<EventRow, 'id'> & Readonly<{ zone?: string | undefined }>;
+
+  /** Saves `formData` on `event`, with the state `previous`, from a form shown in its zone, by default the one in force. */
+  async function save(event: ShownIn, previous: EditState, formData: FormData) {
+    const zone = event.zone ?? (await getParam(db, 'display.timeZone'));
+    return loaded.actions.correctEventAction({ eventId: event.id, zone }, previous, formData);
   }
 
-  /** Saves `formData` on the historical event as it opened, which then opens its page. */
-  async function savesAndOpens(formData: FormData): Promise<void> {
-    await expect(save(historical, opened(historical), formData)).rejects.toMatchObject(
-      redirectTo(`/events/${String(historical.id)}`),
-    );
+  /** Saves `formData` on the historical event as it opened in `zone`, which then opens its page. */
+  async function savesAndOpens(formData: FormData, zone?: string): Promise<void> {
+    await expect(
+      save({ id: historical.id, zone }, opened(historical), formData),
+    ).rejects.toMatchObject(redirectTo(`/events/${String(historical.id)}`));
   }
 
   /** The form exactly as it opens on the historical event `eventId`, as a whole. */
@@ -330,12 +335,8 @@ describe('correctEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
     });
 
-    it('[CL-IMP-31] [CL-IHM-04] reads a time typed without a zone in the owner’s own zone', async () => {
-      await db
-        .insert(parameterOverrides)
-        .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
-
-      await savesAndOpens(historicalForm(historical, { publicTime: '14:30' }));
+    it('[CL-IMP-31] [CL-IHM-04] [CL-IHM-05] reads a time typed without a zone in the owner’s zone that the form was shown in', async () => {
+      await savesAndOpens(historicalForm(historical, { publicTime: '14:30' }), 'America/New_York');
 
       await expect(stored(historical.id)).resolves.toMatchObject({
         referenceDateOn: '2024-11-20',

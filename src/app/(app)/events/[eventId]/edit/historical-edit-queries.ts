@@ -185,18 +185,21 @@ export async function readEventEdit(eventId: number): Promise<EditRead | null> {
 }
 
 /**
- * The public date and the sources of event `eventId` as its form shows them now, in the
- * owner's zone, or null for an event that has no such fields (IMP-32, CL-IMP-31): a save
- * that posts them as shown leaves them out, since the form cannot name every stored
- * instant, such as one written with seconds, and would otherwise type another.
+ * The public date and the sources of event `eventId` as its form shows them in `zone`, the
+ * owner's zone that the form was shown in (CL-IHM-04), or null for an event that has no
+ * such fields (IMP-32, CL-IMP-31): a save that posts them as shown leaves them out, since
+ * the form cannot name every stored instant, such as one written with seconds, and would
+ * otherwise type another, even once the owner's zone has changed since the form opened.
  */
-export async function shownDates(tx: Transaction, eventId: number): Promise<ShownDates | null> {
+export async function shownDates(
+  tx: Transaction,
+  eventId: number,
+  zone: string,
+): Promise<ShownDates | null> {
   const event = await getEvent(tx, eventId);
-  if (event?.origin !== 'historical') {
-    return null;
-  }
-  const zone = await getParam(tx, 'display.timeZone');
-  return { publicDate: dateFields(event.referenceDate, zone), sources: sourceFields(event, zone) };
+  return event?.origin === 'historical'
+    ? { publicDate: dateFields(event.referenceDate, zone), sources: sourceFields(event, zone) }
+    : null;
 }
 
 /** A stored date, written in full, an instant in the owner's zone (IHM-13, CL-IHM-04). */
