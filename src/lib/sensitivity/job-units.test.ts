@@ -296,10 +296,13 @@ async function waitingBirthday(
 }
 
 /** The owners and their instants in code-unit order of the owners, which no locale changes. */
-const inOwnerOrder = (owned: readonly (readonly [string, number])[]) =>
+const inOwnerOrder = (owned: readonly (readonly [string, number, number | undefined])[]) =>
   owned.toSorted(([left], [right]) => Number(left > right) - Number(left < right));
 
-/** The instant from which the historical-only values of each owner took effect, by owner. */
+/**
+ * The instant from which the historical-only values of each owner took effect, and the
+ * instant of the job that wrote them, by owner.
+ */
 async function versionInstants(db: Database) {
   const rows = await db
     .select({
@@ -307,6 +310,7 @@ async function versionInstants(db: Database) {
       pairTypeId: sensitivityProfiles.eventTypeId,
       trendTypeId: generalTrends.eventTypeId,
       effectiveAt: profileValueVersions.effectiveAt,
+      recordedAt: profileValueVersions.recordedAt,
     })
     .from(profileValueVersions)
     .leftJoin(
@@ -315,10 +319,14 @@ async function versionInstants(db: Database) {
     )
     .leftJoin(generalTrends, eq(generalTrends.id, profileValueVersions.generalTrendId));
   return inOwnerOrder(
-    rows.map(({ playerId, pairTypeId, trendTypeId, effectiveAt }): readonly [string, number] => [
-      playerId === null ? `trend ${trendTypeId ?? ''}` : `${playerId} ${pairTypeId ?? ''}`,
-      effectiveAt.getTime(),
-    ]),
+    rows.map(
+      ({ playerId, pairTypeId, trendTypeId, effectiveAt, recordedAt }) =>
+        [
+          playerId === null ? `trend ${trendTypeId ?? ''}` : `${playerId} ${pairTypeId ?? ''}`,
+          effectiveAt.getTime(),
+          recordedAt?.getTime(),
+        ] as const,
+    ),
   );
 }
 
@@ -439,11 +447,11 @@ describe('the units of a recalculation job', { timeout: DATABASE_TEST_TIMEOUT_MS
 
     await expect(versionInstants(db)).resolves.toStrictEqual(
       inOwnerOrder([
-        [`${lower.id} ${BIRTHDAY}`, created],
-        [`${lower.id} ${MEDIA_STORM}`, job],
-        [`${higher.id} ${MEDIA_STORM}`, job],
-        [`trend ${BIRTHDAY}`, created],
-        [`trend ${MEDIA_STORM}`, job],
+        [`${lower.id} ${BIRTHDAY}`, created, job],
+        [`${lower.id} ${MEDIA_STORM}`, job, job],
+        [`${higher.id} ${MEDIA_STORM}`, job, job],
+        [`trend ${BIRTHDAY}`, created, job],
+        [`trend ${MEDIA_STORM}`, job, job],
       ]),
     );
   });

@@ -10,6 +10,7 @@ import {
   insertLeagueSeason,
   insertPlayer,
   insertProfile,
+  insertTrackedCase,
   insertTrend,
   insertValueVersion,
   MEDIA_STORM,
@@ -27,6 +28,7 @@ const AT = toEpochMs(Date.UTC(2025, 6, 1, 12));
 // 1 May 2025 at noon UTC: the creation of the first player's waiting tracked case.
 const CREATED = toEpochMs(Date.UTC(2025, 4, 1, 12));
 const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
 const SEASON = '2024-25';
 
 /** The instant `minutes` after the creation of the waiting case, before it when negative. */
@@ -34,6 +36,41 @@ const minutesFrom = (minutes: number): EpochMs => toEpochMs(CREATED + minutes * 
 
 /** The creation `minutes` from that of the first waiting case, as a column holds it. */
 const createdAt = (minutes: number) => new Date(minutesFrom(minutes));
+
+// The forecast of a tracked case settled at the start of his game: frozen or late from his
+// profile, or none, awaiting a late one (SUI-09, SUI-10, CL-SUI-05).
+const CHOSEN = {
+  forecastSource: 'player_profile',
+  forecastLevel: 'possible',
+  forecastDirection: 'increase',
+  announcedMeanGap: 0.85,
+  forecastCaseCount: 6,
+  forecastProfileConfidence: 'medium',
+  forecastFrozenAt: createdAt(60),
+} as const;
+// No forecast chosen yet.
+const UNSET = {} as const;
+const FROZEN = { ...CHOSEN, forecastState: 'frozen' } as const;
+const LATE = { ...CHOSEN, forecastState: 'late' } as const;
+const NONE = {
+  forecastState: 'none',
+  forecastSource: 'none',
+  forecastFrozenAt: createdAt(60),
+  awaitingLateForecast: true,
+} as const;
+// A case whose statistics are pending after its game, and one held at an incomplete box score.
+const PENDING = { status: 'awaiting_game', statusReason: 'statistics_pending' } as const;
+const INCOMPLETE = { status: 'not_measurable', statusReason: 'box_score_incomplete' } as const;
+// Cases that left `awaiting_game` without an established game: at a game of unknown
+// participation whose box score is unavailable, at a derived game he missed, and with no game
+// within the window (CL-SEN-05).
+const UNAVAILABLE = { status: 'not_measurable', statusReason: 'box_score_unavailable' } as const;
+const MISSED = { status: 'not_measurable', statusReason: 'derived_game_missed' } as const;
+const NO_GAME = {
+  status: 'not_measurable',
+  statusReason: 'no_game_within_window',
+  measuredGameId: null,
+} as const;
 
 /**
  * A database of the test's own with two followed players and the historical-only profile of
@@ -66,19 +103,42 @@ async function versions(db: Database, subject: CalculationSubject, minutes: read
   return ids;
 }
 
-/** Writes a tracked case of the player waiting for its game, of the media storm unless `columns` names another. */
+/**
+ * Writes a tracked case of the player waiting for its game, of the media storm unless `columns`
+ * names another, and gives its identifier.
+ */
 async function waiting(
   db: Database,
   columns: Partial<typeof cases.$inferInsert> & Readonly<{ playerId: string; createdAt: Date }>,
 ) {
-  await db.insert(cases).values({
-    eventTypeId: MEDIA_STORM,
-    origin: 'tracked',
-    status: 'awaiting_game',
-    statusReason: 'game_not_played_yet',
-    referenceInstantOrigin: 'known_in_advance',
-    ...columns,
-  });
+  const [row] = await db
+    .insert(cases)
+    .values({
+      eventTypeId: MEDIA_STORM,
+      origin: 'tracked',
+      status: 'awaiting_game',
+      statusReason: 'game_not_played_yet',
+      referenceInstantOrigin: 'known_in_advance',
+      ...columns,
+    })
+    .returning({ id: cases.id });
+  return row?.id ?? 0;
+}
+
+/** The season's first game, which started before the purge, moved to start at `startAt` when given. */
+async function gameOf(db: Database, startAt?: EpochMs) {
+  const [first] = await db
+    .select({ id: games.id })
+    .from(games)
+    .orderBy(asc(games.scheduledStartAt));
+  const id = first?.id ?? 0;
+  if (startAt !== undefined) {
+    await db
+      .update(games)
+      .set({ scheduledStartAt: new Date(startAt) })
+      .where(eq(games.id, id));
+  }
+  return id;
 }
 
 const purge = async (db: Database) => db.transaction(async (tx) => purgeValueVersions(tx, AT));
@@ -135,16 +195,66 @@ describe('the purge of the value versions', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(left(db)).resolves.toStrictEqual(ids);
   });
 
-  it('[CL-SEN-18] [CL-SUI-03] keeps only the latest version once the game of the tracked case has started, or of a case that does not wait', async () => {
+  it.each([
+    [
+      'awaiting its statistics, its forecast not settled',
+      { state: PENDING, forecast: UNSET, deleted: 2 },
+    ],
+    [
+      'held at an incomplete box score, its forecast not settled',
+      { state: INCOMPLETE, forecast: UNSET, deleted: 2 },
+    ],
+    ['whose forecast is frozen', { state: INCOMPLETE, forecast: FROZEN, deleted: 3 }],
+    ['whose forecast is late', { state: INCOMPLETE, forecast: LATE, deleted: 3 }],
+    ['without forecast, awaiting a late one', { state: INCOMPLETE, forecast: NONE, deleted: 3 }],
+    [
+      'without box score, its forecast not settled',
+      { state: UNAVAILABLE, forecast: UNSET, deleted: 3 },
+    ],
+    [
+      'having missed its derived game, its forecast not settled',
+      { state: MISSED, forecast: UNSET, deleted: 3 },
+    ],
+    [
+      'with no game within the window, its forecast not settled',
+      { state: NO_GAME, forecast: UNSET, deleted: 3 },
+    ],
+  ] as const)(
+    '[CL-SEN-18] [SUI-09] [CL-SUI-03] keeps, once the game of a tracked case has started or when it has none, the versions it needs only while it awaits its game or has it established, until its forecast is settled: a case %s',
+    async (_case, { state, forecast, deleted }) => {
+      const { db, first, ofFirst, trend } = await world();
+      const ofPair = await versions(db, { profileId: ofFirst.id }, [-2, -1, 0, 1]);
+      const ofTrend = await versions(db, { trendId: trend.id }, [-2, -1, 0, 1]);
+      const measuredGameId = await gameOf(db);
+      const caseId = await waiting(db, {
+        playerId: first.id,
+        createdAt: createdAt(0),
+        measuredGameId,
+        ...state,
+      });
+      await insertTrackedCase(db, { caseId, overrides: forecast });
+      // A historical case of the pair, created before, needs nothing.
+      await waiting(db, { playerId: first.id, createdAt: createdAt(-5), origin: 'historical' });
+
+      // As many of the pair's versions go as of the type's trend's.
+      await expect(purge(db)).resolves.toBe(2 * deleted);
+
+      const kept = [...ofPair.slice(deleted), ...ofTrend.slice(deleted)];
+      await expect(left(db)).resolves.toStrictEqual(kept);
+    },
+  );
+
+  it('[CL-SEN-18] [CL-SUI-03] keeps the versions of a tracked case whose game has not started, whatever its forecast', async () => {
     const { db, first, ofFirst } = await world();
-    const ids = await versions(db, { profileId: ofFirst.id }, [-1, 0, 1]);
-    const [started] = await db
-      .select({ id: games.id })
-      .from(games)
-      .orderBy(asc(games.scheduledStartAt));
-    const before = { playerId: first.id, createdAt: createdAt(-5) };
-    await waiting(db, { ...before, measuredGameId: started?.id ?? 0 });
-    await waiting(db, { ...before, origin: 'historical' });
+    const ids = await versions(db, { profileId: ofFirst.id }, [-2, -1, 0, 1]);
+    // A decision moved the measured game of a frozen case to a game the day after the purge.
+    const measuredGameId = await gameOf(db, toEpochMs(AT + DAY_MS));
+    const caseId = await waiting(db, {
+      playerId: first.id,
+      createdAt: createdAt(0),
+      measuredGameId,
+    });
+    await insertTrackedCase(db, { caseId, overrides: FROZEN });
 
     await expect(purge(db)).resolves.toBe(2);
 

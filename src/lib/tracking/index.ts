@@ -24,6 +24,9 @@ export type { ExpectedGameStart, TrackedCaseCreated, TrackedCaseRefusal } from '
 export { recordDecision } from './decisions';
 export type { DecisionInput, DecisionRecordRefusal, PostTipOffDecisionKind } from './decisions';
 // forecasts.ts: refreshForecasts, nextDueAt
+export { refreshForecasts } from './forecasts';
+export type { ForecastRefresh } from './forecasts';
+export { nextDueAt } from './due-instant';
 // results.ts
 export { runAfterStatsUpdate } from './results';
 export type { ResultsProgress, ResultsRun } from './results';

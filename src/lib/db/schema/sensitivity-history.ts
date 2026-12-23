@@ -111,7 +111,11 @@ export const verdictHistoryEntries = pgTable(
  * the daily purge prunes, so nothing keeps them from being deleted (SUI-08, SUI-09,
  * CL-SEN-18, CL-SEN-19, CL-SUI-03). A profile's version also keeps the case threshold of
  * its calculation, which decides whether the pair's verdict or the type's trend gives the
- * forecast (SUI-08, SEN-31); a trend's keeps none.
+ * forecast (SUI-08, SEN-31); a trend's keeps none. Each version keeps the instant of the job
+ * that wrote it, later than its effective instant for the one version of a replacement, so
+ * that tracking dates a change of a case whose game had started at the job's instant
+ * (CL-SEN-18); a version written before that column existed has none, and was written at
+ * its effective instant.
  */
 export const profileValueVersions = pgTable(
   'profile_value_versions',
@@ -128,6 +132,7 @@ export const profileValueVersions = pgTable(
     verdictDirection: text('verdict_direction', { enum: VERDICT_DIRECTIONS }),
     profileConfidence: text('profile_confidence', { enum: PROFILE_CONFIDENCES }).notNull(),
     validCaseThreshold: smallint('valid_case_threshold'),
+    recordedAt: timestamptz('recorded_at'),
   },
   (table) => [
     check('profile_value_versions_verdict_level_check', oneOf(table.verdictLevel, VERDICT_LEVELS)),

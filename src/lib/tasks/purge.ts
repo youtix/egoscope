@@ -53,7 +53,7 @@ const STEPS: readonly PurgeStep[] = [
   purgeRuns,
   // Quota-usage periods and size samples past the retention, older activity minutes.
   purgeQuotas,
-  // Profile value versions that no waiting tracked case needs (CL-SEN-18).
+  // Profile value versions that no tracked case needs any more (CL-SEN-18).
   purgeVersions,
   sampleDatabaseSize,
 ];

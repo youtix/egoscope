@@ -173,11 +173,18 @@ export async function verdictHistory(
 }
 
 /**
+ * The instant of the job that wrote a value version: its effective instant for a version
+ * appended, later for the one version of a replacement dated back (CL-SEN-18).
+ */
+export type Recorded = Readonly<{ recordedAt: EpochMs }>;
+
+/**
  * The values of a historical-only profile or trend from an instant on (SUI-08, SUI-09,
  * CL-SUI-03), as the engine's forecast reads them: a pair's version with the case threshold
- * of its calculation, a trend's without one.
+ * of its calculation, a trend's without one, each with the instant of the job that wrote it
+ * (CL-SEN-18).
  */
-export type ProfileValueVersion = PairValueVersion | TrendValueVersion;
+export type ProfileValueVersion = (PairValueVersion | TrendValueVersion) & Recorded;
 
 /** A player's profile of a type, whose versions carry their case threshold. */
 type PairSubject = Readonly<{ playerId: string; eventTypeId: string }>;
@@ -202,11 +209,15 @@ function verdictValues(version: ProfileValueVersionRow) {
   };
 }
 
-/** A stored version as the engine reads it, with its case threshold when it has one. */
+/**
+ * A stored version as the engine reads it, with its case threshold when it has one, and the
+ * instant of its job, its effective instant for a version written before that was kept.
+ */
 function valueVersionOf(version: ProfileValueVersionRow): ProfileValueVersion {
   const values = {
     id: version.id,
     effectiveAt: toEpochMs(version.effectiveAt.getTime()),
+    recordedAt: toEpochMs((version.recordedAt ?? version.effectiveAt).getTime()),
     validCount: version.validCount,
     profileConfidence: version.profileConfidence,
     ...verdictValues(version),
@@ -221,18 +232,19 @@ function valueVersionOf(version: ProfileValueVersionRow): ProfileValueVersion {
  * type's trend when no player is named, effective at `instant` or before, oldest first:
  * the last is the one in force at that instant, none before the first (SUI-08, SUI-09,
  * CL-SEN-19, CL-SUI-03), which Lot 2 tracking reads to build its forecasts. Each carries
- * its identifier, and a profile's its case threshold (CL-SEN-16).
+ * its identifier, a profile's its case threshold (CL-SEN-16), and the instant of the job
+ * that wrote it, later than its effective instant after a replacement (CL-SEN-18).
  */
 export async function profileValueVersionsUntil(
   db: Reader,
   subject: PairSubject,
   instant: EpochMs,
-): Promise<readonly PairValueVersion[]>;
+): Promise<readonly (PairValueVersion & Recorded)[]>;
 export async function profileValueVersionsUntil(
   db: Reader,
   subject: TrendSubject,
   instant: EpochMs,
-): Promise<readonly TrendValueVersion[]>;
+): Promise<readonly (TrendValueVersion & Recorded)[]>;
 export async function profileValueVersionsUntil(
   db: Reader,
   subject: PairSubject | TrendSubject,

@@ -128,7 +128,9 @@ const storedView = (written: Written, view: ProfileView): StoredRow | undefined 
  * so that a change of the threshold alone shows in the pair's versions. The full job
  * after a withdrawal, a player-data deletion or a restore's re-application replaces every
  * version by one when it changes any value of the row, a tally count alone included, so
- * that no count or mean gap from before the withdrawal stays beside the new one.
+ * that no count or mean gap from before the withdrawal stays beside the new one. Every
+ * version keeps the job's instant, which tracking reads to tell the job of a replacement
+ * from the instant its version is dated at.
  */
 async function recordVersion(tx: Transaction, written: Written, write: JobWrite): Promise<void> {
   const row = viewOf(written.rows, HISTORICAL_VIEW);
@@ -143,9 +145,10 @@ async function recordVersion(tx: Transaction, written: Written, write: JobWrite)
     await tx.delete(profileValueVersions).where(eq(written.owner.versionColumn, id));
   }
   const effectiveAt = new Date(versionInstant(written.scope, write));
+  const recordedAt = new Date(write.computedAt);
   await tx
     .insert(profileValueVersions)
-    .values({ ...written.owner.key(id), ...values, effectiveAt });
+    .values({ ...written.owner.key(id), ...values, effectiveAt, recordedAt });
 }
 
 /**

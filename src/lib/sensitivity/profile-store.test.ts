@@ -193,8 +193,7 @@ describe('the profile store', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   /** Each value version of a profile: its profile's type and view, instant, mean gap and case threshold. */
   async function profileVersions() {
-    const rows = await profileRows();
-    const versions = await versionRows();
+    const [rows, versions] = await Promise.all([profileRows(), versionRows()]);
     return versions.map(({ sensitivityProfileId, effectiveAt, meanGap, validCaseThreshold }) => {
       const row = rows.find(({ id }) => id === sensitivityProfileId);
       return [row?.eventTypeId, row?.view, effectiveAt.getTime(), meanGap, validCaseThreshold];
@@ -331,6 +330,7 @@ describe('the profile store', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       sensitivityProfileId: historicalId,
       generalTrendId: null,
       effectiveAt: new Date(T3),
+      recordedAt: new Date(T3),
       validCount: 3,
       meanGap: 0.75,
       verdictLevel: 'inconclusive',

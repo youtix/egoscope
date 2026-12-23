@@ -1,0 +1,1 @@
+ALTER TABLE "profile_value_versions" ADD COLUMN "recorded_at" timestamp with time zone;
