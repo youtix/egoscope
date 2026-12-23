@@ -13,7 +13,7 @@ import { now, toEpochMs } from '@/lib/time';
 import { bumpCounter } from '@/lib/wake-plan';
 
 import { processUpdate, REDELIVERY_WINDOW_MS } from './inbound';
-import { callBot, linkStatus } from './queries';
+import { callBot, callBotForOwner, linkStatus } from './queries';
 
 import type { InboundOutcome } from './inbound';
 import type { BotCall, BotUnavailable, LinkStatus } from './queries';
@@ -37,6 +37,9 @@ export type PollReport =
  */
 export type PollingProbeOutcome =
   Readonly<{ found: true }> | Readonly<{ found: false; next: WakeProbe }>;
+
+/** The bot to poll, and the call that makes its requests: the one that journals a failure, or not. */
+type Poller = Readonly<{ bot: BotCall; call: typeof callBot }>;
 
 /** What one read of the updates handled, and the offset to read on from, if any is left. */
 type PolledPage = Readonly<{ outcomes: readonly InboundOutcome[]; next: number | null }>;
@@ -76,10 +79,10 @@ async function pollingLink(db: Database): Promise<TelegramLinkRow | null> {
  */
 async function pollPage(
   db: Database,
-  bot: BotCall,
+  { bot, call }: Poller,
   offset: number | null,
 ): Promise<Result<PolledPage, BotUnavailable>> {
-  const read = await callBot(db, 0, async () => bot.bot.getUpdates(bot.ctx, { offset }));
+  const read = await call(db, 0, async () => bot.bot.getUpdates(bot.ctx, { offset }));
   if (!read.ok) {
     return read;
   }
@@ -92,18 +95,11 @@ async function pollPage(
 }
 
 /**
- * Polls the Telegram updates at a database pass (TEL-31, TRV-03; module map §1.9): in polling
- * mode, reads them with `getUpdates` within the quota of Telegram from the offset that the last
- * update handled gives, by the 24-hour rule, and hands each one in order to `processUpdate`,
- * which claims it, so that no update is handled twice; then reads on from the update after the
- * last one read, which confirms those to Telegram, until none is left or after ten calls. In
- * webhook mode, where `getUpdates` would conflict, calls nothing. A failed or deferred call
- * stops the pass with its cause; the updates already handled stay handled.
+ * The poll of `pollUpdates` (TEL-31), whose poller says what its calls record: a failed call is
+ * journaled by `callBot` (TRV-41), and not by `callBotForOwner`, for the poll that answers the
+ * owner at once (TRV-42).
  */
-export async function pollUpdates(
-  db: Database,
-  bot: BotCall,
-): Promise<Result<PollReport, BotUnavailable>> {
+async function pollWith(db: Database, poller: Poller): Promise<Result<PollReport, BotUnavailable>> {
   const link = await pollingLink(db);
   if (link === null) {
     return ok({ mode: 'webhook' });
@@ -111,7 +107,7 @@ export async function pollUpdates(
   const outcomes: InboundOutcome[] = [];
   let offset = offsetAt(link, now());
   for (let call = 0; call < MAX_CALLS_PER_PASS; call += 1) {
-    const page = await pollPage(db, bot, offset);
+    const page = await pollPage(db, poller, offset);
     if (!page.ok) {
       return page;
     }
@@ -125,13 +121,32 @@ export async function pollUpdates(
 }
 
 /**
+ * Polls the Telegram updates at a database pass (TEL-31, TRV-03; module map §1.9): in polling
+ * mode, reads them with `getUpdates` within the quota of Telegram from the offset that the last
+ * update handled gives, by the 24-hour rule, and hands each one in order to `processUpdate`,
+ * which claims it, so that no update is handled twice; then reads on from the update after the
+ * last one read, which confirms those to Telegram, until none is left or after ten calls. In
+ * webhook mode, where `getUpdates` would conflict, calls nothing. A failed or deferred call
+ * stops the pass with its cause; the updates already handled stay handled. A call that fails is
+ * journaled (TRV-41, CL-TRV-31): the pass belongs to the dispatch, whose work is kept and tried
+ * again.
+ */
+export async function pollUpdates(
+  db: Database,
+  bot: BotCall,
+): Promise<Result<PollReport, BotUnavailable>> {
+  return pollWith(db, { bot, call: callBot });
+}
+
+/**
  * The owner's "I tapped Start" (TEL-29; ADR 0025): in polling mode, polls at once, so that a code
  * is confirmed within its validity whatever the cadence of the ticks, then gives the link status
  * as it now stands; in webhook mode, gives it without calling Telegram. A failed poll leaves the
- * status as it was.
+ * status as it was and is not journaled, since the call answers the owner at once (TRV-42,
+ * CL-TRV-31).
  */
 export async function checkLinkNow(db: Database, bot: BotCall): Promise<LinkStatus> {
-  await pollUpdates(db, bot);
+  await pollWith(db, { bot, call: callBotForOwner });
   return linkStatus(db);
 }
 

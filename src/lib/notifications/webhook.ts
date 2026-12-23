@@ -8,7 +8,7 @@ import { absoluteUrl } from '@/lib/navigation';
 import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
-import { callBot } from './queries';
+import { callBotForOwner } from './queries';
 
 import type { BotCall, BotUnavailable } from './queries';
 import type { TelegramLinkRow } from './types';
@@ -101,7 +101,7 @@ async function storeMode(db: Database, mode: InboundMode): Promise<void> {
 
 /** Deletes the webhook, keeping its pending updates for polling, then stores `polling`. */
 async function poll(db: Database, { bot, ctx }: BotCall, cause: PollingCause): Registered {
-  const deleted = await callBot(db, 0, async () => bot.deleteWebhook(ctx));
+  const deleted = await callBotForOwner(db, 0, async () => bot.deleteWebhook(ctx));
   if (!deleted.ok) {
     return deleted;
   }
@@ -125,7 +125,12 @@ async function register(db: Database, call: BotCall, info: WebhookInfo): Registe
   // The secret is revealed only to pass it on to Telegram, which returns it with every update.
   const registration = { url: target.value.url, secretToken: target.value.secret.reveal() };
   const { bot, ctx } = call;
-  const answer = await callBot(db, 0, async () => bot.setWebhook(ctx, registration));
+  const answer = await callBotForOwner(
+    db,
+    0,
+    async () => bot.setWebhook(ctx, registration),
+    'counted_only',
+  );
   if (!answer.ok) {
     return answer;
   }
@@ -143,7 +148,8 @@ async function register(db: Database, call: BotCall, info: WebhookInfo): Registe
  * APP_BASE_URL or TELEGRAM_WEBHOOK_SECRET, when Telegram fails to deliver to this installation's
  * webhook (a last error and at least one pending update) or when it refuses the webhook,
  * deleting the webhook then; registers it otherwise, at APP_BASE_URL followed by
- * `/api/telegram/webhook` with the secret token. Every call goes through the quota of Telegram.
+ * `/api/telegram/webhook` with the secret token. Every call goes through the quota of Telegram, and
+ * none is journaled when it fails, since the check answers the owner at once (TRV-42, CL-TRV-31).
  * Stores only the mode that Telegram confirmed, on the link row, created as not linked when
  * missing, without moving `row_version`; a call that gives no answer, or no bot, changes nothing
  * and is answered as such.
@@ -157,7 +163,7 @@ export async function registerWebhook(
     return err(access.error);
   }
   const call = { bot: access.bot, ctx };
-  const info = await callBot(db, 0, async () => access.bot.getWebhookInfo(ctx));
+  const info = await callBotForOwner(db, 0, async () => access.bot.getWebhookInfo(ctx));
   return info.ok ? register(db, call, info.value) : info;
 }
 
@@ -176,7 +182,7 @@ async function lastDeliveryError(
   if (!access.ok) {
     return err(access.error);
   }
-  const info = await callBot(db, 0, async () => access.bot.getWebhookInfo(ctx));
+  const info = await callBotForOwner(db, 0, async () => access.bot.getWebhookInfo(ctx));
   if (!info.ok) {
     return info;
   }

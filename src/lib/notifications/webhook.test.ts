@@ -364,14 +364,23 @@ describe('the Telegram webhook', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
     );
 
-    it('writes no journal entry for a call that fails, the installation check answering the owner itself', async () => {
+    it('[CL-TRV-31] writes no journal entry for any of the four calls of the installation check when it fails, the check answering the owner itself', async () => {
+      // Each of the four calls fails once: both reads, the deletion and the registration.
       fake.failNext('getWebhookInfo', [{ kind: 'unreachable' }, { kind: 'unreachable' }]);
       fake.failNext('deleteWebhook', [{ kind: 'unreachable' }]);
-      await register();
-      await status();
+      fake.failNext('setWebhook', [{ kind: 'unreachable' }]);
+      const answers = [await register(), await status()];
       loaded = await load({ base: '' });
-      await register();
+      answers.push(await register());
+      loaded = await load();
+      answers.push(await register());
 
+      expect(answers).toStrictEqual([
+        failed('unreachable'),
+        { mode: 'webhook', lastError: failed('unreachable') },
+        failed('unreachable'),
+        failed('unreachable'),
+      ]);
       expect(await db.select().from(journalEntries)).toStrictEqual([]);
     });
 

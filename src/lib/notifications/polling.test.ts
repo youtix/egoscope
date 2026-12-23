@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, journalEntries, telegramLinks } from '@/lib/db';
+import {
+  createTestDatabase,
+  journalEntries,
+  journalTechnicalDetails,
+  telegramLinks,
+} from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, insertLinkCode, insertTelegramLink } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -102,6 +107,20 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .select({ occurredAt: journalEntries.occurredAt, params: journalEntries.messageParams })
       .from(journalEntries)
       .where(eq(journalEntries.messageKey, 'telegram_update_ignored'))
+      .orderBy(asc(journalEntries.id));
+  /** The `service_call_failed` entries, with their technical details, oldest first. */
+  const failedCalls = async () =>
+    db
+      .select({
+        messageParams: journalEntries.messageParams,
+        details: journalTechnicalDetails.details,
+      })
+      .from(journalEntries)
+      .innerJoin(
+        journalTechnicalDetails,
+        eq(journalTechnicalDetails.journalEntryId, journalEntries.id),
+      )
+      .where(eq(journalEntries.messageKey, 'service_call_failed'))
       .orderBy(asc(journalEntries.id));
   const linkIn = async (
     inboundMode: 'webhook' | 'polling',
@@ -254,6 +273,24 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
     );
 
+    it('[TRV-41] journals the failed getUpdates of a pass, which the dispatch tries again', async () => {
+      await linkIn('polling');
+      fake.failNext('getUpdates', [{ kind: 'unreachable' }]);
+
+      const polled = await loaded.notifications.pollUpdates(db, bot);
+
+      expect(polled).toStrictEqual({
+        ok: false,
+        error: { kind: 'failed', error: { kind: 'unreachable' } },
+      });
+      expect(await failedCalls()).toStrictEqual([
+        {
+          messageParams: { service: 'notifications' },
+          details: { service: 'notifications', errorCode: 'unreachable' },
+        },
+      ]);
+    });
+
     it('makes ten calls to getUpdates in one pass at most, the rest waiting for the next pass', async () => {
       await linkIn('polling');
       const read = fake.getUpdates;
@@ -316,6 +353,15 @@ describe('the Telegram polling', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       expect(status).toMatchObject({ status: 'awaiting_confirmation' });
       expect(await waiting()).toStrictEqual([startId]);
+    });
+
+    it('[CL-TRV-31] writes no entry for a poll that fails, which answers the owner at once', async () => {
+      await linkIn('polling');
+      fake.failNext('getUpdates', [{ kind: 'unreachable' }]);
+
+      await loaded.notifications.checkLinkNow(db, bot);
+
+      expect(await failedCalls()).toStrictEqual([]);
     });
   });
 

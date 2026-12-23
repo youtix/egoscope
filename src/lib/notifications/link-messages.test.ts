@@ -1,10 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto';
 
-import { asc, like } from 'drizzle-orm';
+import { asc, eq, like } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   createTestDatabase,
+  journalEntries,
+  journalTechnicalDetails,
   notificationDailyCounts,
   notificationMessages,
   parameterOverrides,
@@ -125,6 +127,23 @@ describe('the messages of the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_M
     const rows = await messageRows();
     return rows.filter((row) => row.kind === 'chat_unlinked_notice');
   };
+  /** The entries of the failed calls of the bot, with their technical details. */
+  const failedCalls = async () =>
+    db
+      .select({
+        messageKey: journalEntries.messageKey,
+        category: journalEntries.category,
+        level: journalEntries.level,
+        messageParams: journalEntries.messageParams,
+        details: journalTechnicalDetails.details,
+      })
+      .from(journalEntries)
+      .innerJoin(
+        journalTechnicalDetails,
+        eq(journalTechnicalDetails.journalEntryId, journalEntries.id),
+      )
+      .where(eq(journalEntries.messageKey, 'service_call_failed'))
+      .orderBy(asc(journalEntries.id));
   const filter = async () => loaded.wakePlan.readInboundFilter();
   const confirm = async (chat: Chat, code: string) =>
     loaded.notifications.confirmChatLink(db, bot, { chat, code });
@@ -173,6 +192,25 @@ describe('the messages of the Telegram link', { timeout: DATABASE_TEST_TIMEOUT_M
       expect(await messageRows()).toMatchObject([
         { kind: 'link_confirmation', status: 'to_send', sentAt: null, text: null, chatId: null },
       ]);
+    });
+
+    it('[TRV-41] [TEL-29] journals the call of a confirmation that fails to send, which the delivery will try again', async () => {
+      fake.deliver(OWNER, '/start');
+      const { code } = await start();
+      fake.failNext('sendMessage', [{ kind: 'unreachable' }]);
+
+      await confirm(OWNER, code);
+
+      expect(await failedCalls()).toStrictEqual([
+        {
+          messageKey: 'service_call_failed',
+          category: 'service_failure',
+          level: 'warning',
+          messageParams: { service: 'notifications' },
+          details: { service: 'notifications', errorCode: 'unreachable' },
+        },
+      ]);
+      expect(await messageRows()).toMatchObject([{ kind: 'link_confirmation', status: 'to_send' }]);
     });
 
     it('[TEL-29] leaves the confirmation for the delivery while the app has no address to link to', async () => {
