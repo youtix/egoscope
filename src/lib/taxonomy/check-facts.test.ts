@@ -10,7 +10,10 @@ import {
 import { DATABASE_TEST_TIMEOUT_MS, insertCalendarType, insertEventType } from '@/lib/testing';
 
 import { checkFacts } from './check-facts';
+import { merge } from './merge';
 
+import type { ModifiedSheet } from './modify';
+import type { ChecklistPoint } from './validate';
 import type { TaxonomyType } from '@/lib/ai-exchange';
 import type { Database } from '@/lib/db';
 
@@ -30,6 +33,27 @@ const SECOND_MERGE = FIRST_MERGE + DAY_MS;
 const THIRD_MERGE = SECOND_MERGE + DAY_MS;
 // The statements of one read: the types, the merge versions and the withdrawals.
 const STATEMENTS = 3;
+// A complete merged sheet, with every point of the checklist confirmed (TAX-12).
+const MERGED_SHEET = {
+  name: 'Locker room tension',
+  definition: 'A dispute inside the team that the press reports.',
+  inclusionCriteria: 'Two outlets or more report the dispute within two days.',
+  exclusionCriteria: 'A dispute with a referee during a game.',
+  datingRule: 'The day of the first article.',
+  genericExample: 'Two teammates argue in public after a practice.',
+  documentationDifficulty: 'hard',
+  coverageThreshold: { outlets: 2, days: 2 },
+} as const satisfies ModifiedSheet;
+const CHECKLIST: readonly ChecklistPoint[] = [
+  'public_fact',
+  'yes_or_no_criteria',
+  'single_type',
+  'player_by_name',
+  'independent_of_measured_game',
+  'dating_press',
+  'difficulty_given',
+  'no_real_person',
+];
 
 /** Notes in `statements` every statement that `db` sends from now on. */
 function recordStatements(db: Database, statements: string[]): void {
@@ -258,6 +282,29 @@ describe('the taxonomy facts of the checks', { timeout: DATABASE_TEST_TIMEOUT_MS
 
     expect(await factsOf(T2)).toStrictEqual([
       { id: T2, standing: 'merged', survivorId: T1, mergeVersion: 2, mergeCoversUnion: true },
+    ]);
+  });
+
+  it('[CA-TAX-15] [CL-IMP-21] reads the version that a merge made by the taxonomy created, at the instant of its absorption', async () => {
+    const versions = await db
+      .select({ id: eventTypes.id, rowVersion: eventTypes.rowVersion })
+      .from(eventTypes);
+    const expectedVersion = (typeId: string): number =>
+      versions.find(({ id }) => id === typeId)?.rowVersion ?? 0;
+
+    const merged = await db.transaction(async (tx) =>
+      merge(tx, {
+        survivor: { typeId: T1, expectedVersion: expectedVersion(T1) },
+        absorbed: [{ typeId: T2, expectedVersion: expectedVersion(T2) }],
+        sheet: MERGED_SHEET,
+        confirmed: CHECKLIST,
+        coverage: { coversUnion: false, coversMore: false },
+      }),
+    );
+
+    expect(merged).toMatchObject({ ok: true, value: { version: { versionNumber: 2 } } });
+    expect(await factsOf(T2)).toStrictEqual([
+      { id: T2, standing: 'merged', survivorId: T1, mergeVersion: 2, mergeCoversUnion: false },
     ]);
   });
 

@@ -1,9 +1,17 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { drawSample, previewDigest, spotCheckOf, textDigest } from './preview-sample';
+import {
+  drawSample,
+  previewDigest,
+  sourcesToCheck,
+  spotCheckOf,
+  textDigest,
+} from './preview-sample';
 
+import type { PreviewEvent } from './preview-events';
 import type { SampledSource } from './preview-sample';
+import type { AcceptedEvent } from '@/lib/ai-exchange';
 
 // The SHA-256 of "abc", from FIPS 180-2.
 const ABC_DIGEST = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
@@ -25,6 +33,43 @@ const byPositions = (left: SampledSource, right: SampledSource): number =>
     : left.position - right.position;
 const keyOf = (source: SampledSource): string => JSON.stringify(source);
 const KEYS = new Set(CANDIDATES.map((source) => keyOf(source)));
+
+/** An accepted media storm with `sourceCount` sources. */
+const acceptedWith = (sourceCount: number): AcceptedEvent => ({
+  type: { kind: 'type', typeId: 'media-storm', sheetVersion: 1, toRequalify: false },
+  publicDate: { kind: 'date', on: '2021-01-15' },
+  description: 'The press covered the player for two days.',
+  sources: Array.from({ length: sourceCount }, (_, at) => ({
+    position: at + 1,
+    url: `https://news.example.com/${String(at)}`,
+    cleanedUrl: `https://news.example.com/${String(at)}`,
+    outlet: undefined,
+    title: undefined,
+    publicationDate: { kind: 'date', on: '2021-01-14' },
+    dateWarning: undefined,
+  })),
+  context: { injuryReturn: 'unknown', gameStakes: 'unknown', detail: undefined },
+  researchConfidence: 'high',
+  unverifiedNote: undefined,
+});
+
+/** An event to add at `position`, with `sourceCount` sources. */
+const toAdd = (
+  position: number,
+  outcome: 'added' | 'added_with_warning',
+  sourceCount: number,
+): PreviewEvent => ({
+  position,
+  outcome,
+  eventTypeId: 'media-storm',
+  event: acceptedWith(sourceCount),
+  warnings: [],
+  keptDistinctFrom: null,
+  possibleDuplicates: [],
+  flagged: false,
+  precedence: 'to_verify',
+  season: { kind: 'season', season: '2020-21' },
+});
 
 describe('the spot check of a preview', () => {
   it('[IMP-23] gives a pasted text the SHA-256 of its UTF-8 bytes, the same at each call', () => {
@@ -62,6 +107,30 @@ describe('the spot check of a preview', () => {
     );
 
     expect(drawn.size).toBe(CANDIDATES.length);
+  });
+
+  it('[IMP-23] draws from the sources of the events to add only, never those of a duplicate, a declined event or one that awaits its split choice', () => {
+    const events: readonly PreviewEvent[] = [
+      toAdd(1, 'added', 2),
+      {
+        position: 2,
+        outcome: 'duplicate_not_added',
+        of: { position: 1 },
+        event: acceptedWith(2),
+        warnings: [],
+      },
+      { position: 3, outcome: 'not_recorded_sensitive_data', event: acceptedWith(1) },
+      { position: 4, outcome: 'awaiting_split_choice', event: acceptedWith(1), warnings: [] },
+      { position: 5, outcome: 'refused', refusals: [{ reason: 'no_valid_source' }], warnings: [] },
+      { position: 6, outcome: 'ignored', reason: 'type_not_requested' },
+      toAdd(7, 'added_with_warning', 1),
+    ];
+
+    expect(sourcesToCheck(events)).toStrictEqual([
+      { position: 1, sourcePosition: 1 },
+      { position: 1, sourcePosition: 2 },
+      { position: 7, sourcePosition: 1 },
+    ]);
   });
 
   it('[IMP-23] counts the verdicts on drawn sources only, an inconsistent one marking its event once and recommending to correct', () => {

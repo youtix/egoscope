@@ -2,16 +2,18 @@
 // event once its checks, its correspondences, its withdrawal flag and the owner's answers
 // are known; the precedence of each event to add when already computable (IMP-18,
 // CL-IMP-17); the tally; and the distribution of the events to add by type and season
-// (CL-STA-28, CL-IMP-36).
+// (CL-STA-28, CL-IMP-36), which `preview-distribution.ts` builds.
 import 'server-only';
 
 import { gameLog, seasonSpans } from '@/lib/games';
-import { classifyPrecedence, seasonOfDate } from '@/lib/stats-engine';
-import { endOfDayPacific, gameDay, toEpochMs, toIsoDate } from '@/lib/time';
+import { classifyPrecedence } from '@/lib/stats-engine';
+import { endOfDayPacific, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { findDuplicates } from './duplicates';
+import { distributionOf, seasonOf } from './preview-distribution';
 
 import type { ReplacementScope, ResultEvent, ResultMatch } from './duplicates';
+import type { EventSeason, TypeDistribution } from './preview-distribution';
 import type { ImportPossibleDuplicateRow } from './types';
 import type {
   AcceptedEvent,
@@ -22,7 +24,7 @@ import type {
   ImportWarning,
 } from '@/lib/ai-exchange';
 import type { Database } from '@/lib/db';
-import type { Precedence, PrecedenceGame, SeasonSpan } from '@/lib/stats-engine';
+import type { Precedence, PrecedenceGame, RetainedPeriod } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** The owner's answer on a possible duplicate, or a duplicate kept as distinct (IMP-25, IMP-26). */
@@ -34,11 +36,6 @@ export type EventAnswer = Readonly<{
   playerEventId: number;
   answer: PossibleDuplicateAnswer;
 }>;
-
-/** The season of an event to add (CL-STA-28): known, or one of two while no stored span files it (CL-IMP-36). */
-export type EventSeason =
-  | Readonly<{ kind: 'season'; season: string }>
-  | Readonly<{ kind: 'season_to_confirm'; candidates: readonly [string, string] }>;
 
 /** A possible duplicate of an event to add, with the owner's answer, null while it awaits one (IMP-25). */
 export type PossibleDuplicate = Readonly<{
@@ -108,20 +105,14 @@ export type PreviewTally = Readonly<{
 }>;
 
 /**
- * The events to add of one type by season (IMP-22, BKT-28, CL-IMP-36): each known season
- * from the first to the last that holds one, those without any included, in their order,
- * then one row per pair of candidate seasons of the events whose season is to confirm.
+ * What the events of a preview are judged with: the player, the checks, the retained
+ * coverage that the distribution lists, the owner's answers and declines, and a
+ * replacement's scope.
  */
-export type TypeDistribution = Readonly<{
-  eventTypeId: string;
-  seasons: readonly Readonly<{ season: string; count: number }>[];
-  toConfirm: readonly Readonly<{ candidates: readonly [string, string]; count: number }>[];
-}>;
-
-/** What the events of a preview are judged with: the player, the owner's answers and declines, and a replacement's scope. */
 export type EventsInput = Readonly<{
   playerId: string;
   checks: readonly EventCheck[];
+  retainedPeriods: readonly RetainedPeriod[];
   answers: readonly EventAnswer[];
   /** The positions of the events to add that the owner does not record, as sensitive data (IMP-37). */
   declined: readonly number[];
@@ -140,18 +131,6 @@ type Accepted = Extract<EventCheck, Readonly<{ event: AcceptedEvent }>>;
 /** The first instant that tells whether a source precedes the event's game: its reference instant (CL-SEN-02). */
 function referenceInstantOf(date: ExchangeDate): EpochMs {
   return date.kind === 'instant' ? toEpochMs(date.at) : endOfDayPacific(toIsoDate(date.on));
-}
-
-/** The day that files an event by season (CL-STA-28): its calendar date as written, or the US date of its instant. */
-function seasonDayOf(date: ExchangeDate): string {
-  return date.kind === 'instant' ? gameDay(toEpochMs(date.at)) : date.on;
-}
-
-function seasonOf(date: ExchangeDate, spans: readonly SeasonSpan[]): EventSeason {
-  const season = seasonOfDate(toIsoDate(seasonDayOf(date)), spans);
-  return season.ok
-    ? { kind: 'season', season: season.season }
-    : { kind: 'season_to_confirm', candidates: season.error.candidates };
 }
 
 /**
@@ -285,49 +264,6 @@ function tallyOf(events: readonly PreviewEvent[], toAdd: readonly EventToAdd[]):
   };
 }
 
-// The digits of the year a season such as 2024-25 starts in.
-const YEAR_DIGITS = 4;
-
-/** The year that a season starts in. */
-function startYearOf(season: string): number {
-  return Number(season.slice(0, YEAR_DIGITS));
-}
-
-/**
- * The distribution of the events of one type (IMP-22, CL-IMP-36): the seasons, stored or
- * holding one of them, from the first to the last that holds one, with their counts, zero
- * included, then one row per pair of candidates, in the order first met.
- */
-function distributionOf(
-  eventTypeId: string,
-  toAdd: readonly EventToAdd[],
-  spans: readonly SeasonSpan[],
-): TypeDistribution {
-  const held = toAdd
-    .map(({ season }) => season)
-    .filter(
-      (season): season is Extract<EventSeason, Readonly<{ kind: 'season' }>> =>
-        season.kind === 'season',
-    )
-    .map(({ season }) => season);
-  const seasons = [...new Set([...spans.map(({ season }) => season), ...held])]
-    .toSorted((left, right) => startYearOf(left) - startYearOf(right))
-    .filter(
-      (season) => held.some((first) => first <= season) && held.some((last) => last >= season),
-    )
-    .map((season) => ({ season, count: held.filter((one) => one === season).length }));
-  const toConfirm = new Map<string, TypeDistribution['toConfirm'][number]>();
-  for (const { season } of toAdd) {
-    if (season.kind !== 'season_to_confirm') {
-      continue;
-    }
-    const key = season.candidates.join(' ');
-    const row = toConfirm.get(key);
-    toConfirm.set(key, { candidates: season.candidates, count: (row?.count ?? 0) + 1 });
-  }
-  return { eventTypeId, seasons, toConfirm: [...toConfirm.values()] };
-}
-
 /**
  * The events of a preview (IMP-18, IMP-19, IMP-22, IMP-25 to IMP-28, IMP-37, CL-IMP-13,
  * CL-IMP-17, CL-IMP-28, CL-IMP-36, CA-IMP-11): each accepted event, in the order of the
@@ -338,8 +274,8 @@ function distributionOf(
  * not recorded. Each event to add gets its withdrawal flag, its precedence against the
  * first game of his teams after its reference instant, and its season, known or to
  * confirm; the tally counts each outcome, and the distribution gives, per type of the
- * events to add in the order of the result, their count by season, the seasons between
- * the first and the last that hold one included. Nothing is written.
+ * retained coverage and per other type of the events to add, their count by season, every
+ * stored season of the type's retained period included. Nothing is written.
  */
 export async function previewEvents(db: Database, input: EventsInput): Promise<PreviewEvents> {
   const accepted = input.checks.filter((check): check is Accepted => 'event' in check);
@@ -382,16 +318,9 @@ export async function previewEvents(db: Database, input: EventsInput): Promise<P
     };
   });
   const toAdd = events.filter((event): event is EventToAdd => 'eventTypeId' in event);
-  const typeIds = [...new Set(toAdd.map(({ eventTypeId }) => eventTypeId))];
   return {
     events,
     tally: tallyOf(events, toAdd),
-    distribution: typeIds.map((typeId) =>
-      distributionOf(
-        typeId,
-        toAdd.filter(({ eventTypeId }) => eventTypeId === typeId),
-        spans,
-      ),
-    ),
+    distribution: distributionOf(toAdd, input.retainedPeriods, spans),
   };
 }

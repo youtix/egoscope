@@ -53,28 +53,25 @@ function mergeVersionOf(
 
 /**
  * The merges that a chain starting at `type` went through, from the first absorption to
- * the last, and the type at its end. A link that leads back to a type of the chain is a bug.
+ * the last, and the type at its end; `seen` holds the types of the chain met so far. A
+ * link that leads back to a type of the chain is a bug. The walk recurses, so that a
+ * chain that nothing stopped would end on the call stack's limit, never run on.
  */
 function chainOf(
   type: EventTypeRow,
   facts: Facts,
+  seen = new Set<string>([type.id]),
 ): Readonly<{ links: readonly MergeVersion[]; survivor: EventTypeRow }> {
-  const seen = new Set([type.id]);
-  const links: MergeVersion[] = [];
-  let absorbed = type;
-  for (
-    let next = facts.byId.get(absorbed.mergedIntoTypeId ?? '');
-    next !== undefined;
-    next = facts.byId.get(next.mergedIntoTypeId ?? '')
-  ) {
-    if (seen.has(next.id)) {
-      throw cycleThrough(next.id);
-    }
-    seen.add(next.id);
-    links.push(mergeVersionOf(absorbed, next, facts));
-    absorbed = next;
+  const next = facts.byId.get(type.mergedIntoTypeId ?? '');
+  if (next === undefined) {
+    return { links: [], survivor: type };
   }
-  return { links, survivor: absorbed };
+  if (seen.has(next.id)) {
+    throw cycleThrough(next.id);
+  }
+  seen.add(next.id);
+  const rest = chainOf(next, facts, seen);
+  return { links: [mergeVersionOf(type, next, facts), ...rest.links], survivor: rest.survivor };
 }
 
 /**
@@ -181,6 +178,7 @@ export async function checkFacts(db: Reader): Promise<readonly TaxonomyType[]> {
       at: eventTypeStatusChanges.changedAt,
     })
     .from(eventTypeStatusChanges)
+    // Only a withdrawal dates a merge: a type that a merge absorbed changes status no more.
     .where(eq(eventTypeStatusChanges.toStatus, 'withdrawn'));
   const withdrawnAt = new Map<string, number>();
   for (const { eventTypeId, at } of withdrawals) {

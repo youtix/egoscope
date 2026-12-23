@@ -54,11 +54,14 @@ export type Tie =
   | Readonly<{ ok: true; warnings: readonly ResultWarning[]; attachment: AttachmentOffer | null }>
   | Readonly<{ ok: false; error: BlockingError; offer: TieOffer | null }>;
 
-/** A stored player with every name he is known by: his display name, then his variants. */
+/** A stored player with the names a result may give him: his display name, then his spelling variants. */
 type NamedPlayer = Readonly<{ id: string; displayName: string; names: readonly string[] }>;
 
-/** The player a search finds (CL-IMP-32): one, or none, a name of several players finding none. */
-type Found = NamedPlayer | undefined;
+/**
+ * The player a search finds (CL-IMP-32), and whether by his identifier: one, or none, a
+ * name of several players finding none.
+ */
+type Found = Readonly<{ player: NamedPlayer; isById: boolean }> | undefined;
 
 /** A request that a result's reference designates, with its player. */
 type DesignatedRequest = Readonly<{
@@ -95,7 +98,10 @@ async function requestByReference(
   return requests.find((request) => request.reference === designated);
 }
 
-/** Every stored player, whatever his status, with his names (JOU-08, CL-IMP-32). Two statements. */
+/**
+ * Every stored player, whatever his status, with his name and its spelling variants, his
+ * nicknames left out (JOU-08, CL-IMP-32). Two statements.
+ */
 async function namedPlayers(db: Database): Promise<readonly NamedPlayer[]> {
   const players = await db
     .select({ id: followedPlayers.id, displayName: followedPlayers.displayName })
@@ -103,7 +109,8 @@ async function namedPlayers(db: Database): Promise<readonly NamedPlayer[]> {
   const variants = Map.groupBy(
     await db
       .select({ playerId: playerNameVariants.playerId, text: playerNameVariants.text })
-      .from(playerNameVariants),
+      .from(playerNameVariants)
+      .where(eq(playerNameVariants.kind, 'spelling')),
     ({ playerId }) => playerId,
   );
   return players.map((player) => ({
@@ -128,10 +135,12 @@ function findPlayer(players: readonly NamedPlayer[], player: ResearchResult['pla
   );
   const byId = players.find((candidate) => candidate.id === id);
   if (byId !== undefined) {
-    return byId;
+    return { player: byId, isById: true };
   }
-  const bearers = players.filter((candidate) => isNameOf(player.name, candidate));
-  return bearers.length === 1 ? bearers[0] : undefined;
+  const [bearer, ...others] = players.filter((candidate) => isNameOf(player.name, candidate));
+  return bearer !== undefined && others.length === 0
+    ? { player: bearer, isById: false }
+    : undefined;
 }
 
 /**
@@ -175,18 +184,47 @@ function otherRequestOf(request: RequestDetail, designated: DesignatedRequest): 
   return { ok: false, error, offer };
 }
 
+/** The refusal of a result whose player `player` is not the request's, with his requests to open (CL-IMP-32). */
+function otherPlayerOf(
+  request: RequestDetail,
+  player: NamedPlayer,
+  requests: readonly PlayerRequest[],
+): Tie {
+  return {
+    ok: false,
+    error: {
+      kind: 'other_request',
+      resultPlayer: player.displayName,
+      requestPlayer: request.player.displayName,
+    },
+    offer: { kind: 'open_player_requests', playerId: player.id, requests },
+  };
+}
+
+/** The offer to attach a result of `player` here or to another of his requests `otherRequests` (CL-IMP-32, CA-JOU-17). */
+async function attachmentOf(
+  db: Database,
+  player: ResearchResult['player'],
+  otherRequests: readonly PlayerRequest[],
+): Promise<AttachmentOffer> {
+  const isFormerIdentifier = player.id !== undefined && (await isDeletedPlayer(db, player.id));
+  return { otherRequests, isFormerIdentifier };
+}
+
 /**
  * Ties a research result to the request `request` it is pasted from (IMP-07, IMP-08,
  * CL-IMP-22, CL-IMP-32, CL-BKT-20, CA-IMP-03, CA-JOU-17). A reference that designates
  * another request refuses the result, `other_request`, with that request to open, named
  * by its players when they differ and by its reference otherwise. The player is sought by
  * his identifier among every stored player, whatever his status, then by his name and its
- * variants: the request's player ties the result, with the offer to attach it here or to
- * another of his requests when the reference is missing or of no request; another player refuses it, `other_request`, with his requests
- * to open; no player, or a name that several players bear, refuses it, `player_not_found`.
- * The identifier of a player whose data were deleted matches nobody, his name alone
- * offering the attachment. A tied result warns of a name that is none of the player's and
- * of each other request of his still to do, which stays open.
+ * spelling variants: the request's player ties the result, with the offer to attach it
+ * here or to another of his requests when the reference is missing or of no request, or
+ * when the result gives an identifier that is not his; another player refuses it,
+ * `other_request`, with his requests to open; no player, or a name that several players
+ * bear, refuses it, `player_not_found`. The identifier of a player whose data were
+ * deleted matches nobody, his name alone offering the attachment. A tied result warns of a
+ * name that is none of the player's and of each other request of his still to do, which
+ * stays open.
  */
 export async function tieResult(
   db: Database,
@@ -201,26 +239,16 @@ export async function tieResult(
   if (found === undefined) {
     return { ok: false, error: { kind: 'player_not_found' }, offer: null };
   }
-  const requests = await requestsOfPlayer(db, found.id);
-  if (found.id !== request.player.id) {
-    return {
-      ok: false,
-      error: {
-        kind: 'other_request',
-        resultPlayer: found.displayName,
-        requestPlayer: request.player.displayName,
-      },
-      offer: { kind: 'open_player_requests', playerId: found.id, requests },
-    };
+  const { player } = found;
+  const requests = await requestsOfPlayer(db, player.id);
+  if (player.id !== request.player.id) {
+    return otherPlayerOf(request, player, requests);
   }
   const otherRequests = requests.filter(({ id }) => id !== request.id);
-  const warnings = warningsOf(found, result.player.name, otherRequests);
-  if (designated !== undefined) {
-    return { ok: true, warnings, attachment: null };
-  }
-  const isFormerIdentifier =
-    result.player.id !== undefined && (await isDeletedPlayer(db, result.player.id));
-  return { ok: true, warnings, attachment: { otherRequests, isFormerIdentifier } };
+  const warnings = warningsOf(player, result.player.name, otherRequests);
+  const isTied = designated !== undefined && (found.isById || result.player.id === undefined);
+  const attachment = isTied ? null : await attachmentOf(db, result.player, otherRequests);
+  return { ok: true, warnings, attachment };
 }
 
 /**

@@ -1,15 +1,12 @@
 // The check of a pasted research result and its preview (IMP-02 to IMP-29, IMP-37).
 import 'server-only';
 
-import { checkEvents, checkLeadsAndLimitations } from '@/lib/ai-exchange';
+import { checkLeadsAndLimitations } from '@/lib/ai-exchange';
 import { get } from '@/lib/backtests';
-import { firstNbaGame } from '@/lib/games';
 import { record } from '@/lib/journal';
 import { getParams } from '@/lib/params';
 import { err, ok } from '@/lib/result';
-import { cleanLink, retainedCoverage } from '@/lib/stats-engine';
-import { checkFacts } from '@/lib/taxonomy';
-import { now, toIsoDate } from '@/lib/time';
+import { now } from '@/lib/time';
 
 import { replacementScope } from './duplicates';
 import { previewEvents } from './preview-events';
@@ -20,38 +17,27 @@ import {
   spotCheckOf,
   textDigest,
 } from './preview-sample';
+import { scopedChecks } from './preview-scope';
 import { readAndTie } from './preview-tie';
 
 import type { ReplacementScope } from './duplicates';
-import type {
-  EventAnswer,
-  PreviewEvent,
-  PreviewEvents,
-  PreviewTally,
-  TypeDistribution,
-} from './preview-events';
+import type { TypeDistribution } from './preview-distribution';
+import type { EventAnswer, PreviewEvent, PreviewEvents, PreviewTally } from './preview-events';
 import type { SourceVerdict, SpotCheck } from './preview-sample';
 import type { AttachmentOffer, Tied, TieRefusal } from './preview-tie';
 import type { ImportRow } from './types';
 import type {
-  EventCheck,
   ResearchResult,
   ResultTextChecks,
   ResultWarning,
   SplitChoice,
-  TaxonomyType,
   TruncationRecovery,
 } from '@/lib/ai-exchange';
 import type { RequestCancellation, RequestDetail } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
 import type { ParamReader } from '@/lib/params';
 import type { Result } from '@/lib/result';
-import type {
-  CoverageGap,
-  PlannedType,
-  RetainedCoverage,
-  RetainedPeriod,
-} from '@/lib/stats-engine';
+import type { CoverageGap, RetainedCoverage, RetainedPeriod } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 /** The mode of an import, the glossary's `ImportMode` (IMP-22, IMP-28, IMP-29). */
@@ -151,88 +137,6 @@ async function refuse({ db, request, text }: Pasted, refusal: TieRefusal): Promi
     });
   });
   return err({ kind: 'result_refused', ...refusal });
-}
-
-/** Whether the taxonomy withdrew a type outside any merge or split since the request (TAX-31, CA-TAX-16). */
-function isWithdrawn(typeId: string, taxonomy: readonly TaxonomyType[]): boolean {
-  const fact = taxonomy.find(({ id }) => id === typeId);
-  return fact?.standing === 'research' && fact.status !== 'validated';
-}
-
-/** What the scope of a result depends on: the whole taxonomy and his first NBA game, if known. */
-type ScopeFacts = Readonly<{
-  taxonomy: readonly TaxonomyType[];
-  firstNbaGameOn: string | undefined;
-}>;
-
-/**
- * The coverage that the result retains (IMP-10, CL-IMP-35, CA-TAX-16): of the request's
- * planned types, a type withdrawn since the request left out, as from the declared types,
- * so that a replacement leaves its saved events as they are.
- */
-function retainedCoverageOf(
-  request: RequestDetail,
-  result: ResearchResult,
-  { taxonomy, firstNbaGameOn }: ScopeFacts,
-): RetainedCoverage {
-  const planned = request.types
-    .filter(({ eventTypeId }) => !isWithdrawn(eventTypeId, taxonomy))
-    .map((type): PlannedType => ({
-      eventTypeId: type.eventTypeId,
-      periodStartOn: type.periodStartOn === null ? undefined : toIsoDate(type.periodStartOn),
-      periodEndOn: toIsoDate(type.periodEndOn),
-      isRequested: type.isRequested,
-    }));
-  const declared = {
-    coveredTypes: result.coveredTypes.filter((typeId) => !isWithdrawn(typeId, taxonomy)),
-    startOn: toIsoDate(result.coveredPeriod.startOn),
-    endOn: toIsoDate(result.coveredPeriod.endOn),
-  };
-  const firstOn = firstNbaGameOn === undefined ? undefined : toIsoDate(firstNbaGameOn);
-  return retainedCoverage(planned, declared, firstOn);
-}
-
-/**
- * The checks of the events of a tied result (IMP-10 to IMP-17, IMP-30, CL-IMP-21): each
- * requested type judged over its period, a period from his first NBA game starting on
- * that game's date once known and on the declared start until then, under the sheet
- * version of the request's prompt, against the whole taxonomy; with the retained coverage.
- */
-async function eventChecksOf(
-  { db, request, at, params }: Pasted,
-  { result }: Tied,
-  splitChoices: CheckDecisions['splitChoices'],
-): Promise<Readonly<{ coverage: RetainedCoverage; checks: readonly EventCheck[] }>> {
-  const taxonomy = await checkFacts(db);
-  const first = await firstNbaGame(db, request.player.id);
-  const firstNbaGameOn = first?.firstNbaGameOn;
-  const requestedTypes = request.types
-    .filter(({ isRequested }) => isRequested)
-    .map((type) => ({
-      id: type.eventTypeId,
-      period: {
-        startOn: type.periodStartOn ?? firstNbaGameOn ?? result.coveredPeriod.startOn,
-        endOn: type.periodEndOn,
-      },
-      sheetVersion: type.sheetVersionNumber,
-    }));
-  const checks = checkEvents(result.events, {
-    taxonomy,
-    requestedTypes,
-    coveredTypes: result.coveredTypes,
-    declaredPeriod: result.coveredPeriod,
-    firstNbaGameOn,
-    splitChoices,
-    maxDescriptionLength: params.get('events.maxDescriptionLength'),
-    maxSourcesPerEvent: params.get('backtests.maxSourcesPerEvent'),
-    maxSourceLeadDays: params.get('imports.maxSourceLeadDays'),
-    sourceRules: {
-      cleanLink,
-      disallowedDomains: params.get('imports.disallowedSourceDomains'),
-      checkedAt: at,
-    },
-  });
-  return { coverage: retainedCoverageOf(request, result, { taxonomy, firstNbaGameOn }), checks };
 }
 
 /**
@@ -344,13 +248,18 @@ export async function check(
   if (!tied.ok) {
     return refuse(pasted, tied.error);
   }
-  const { coverage, checks } = await eventChecksOf(pasted, tied.value, decisions.splitChoices);
+  const { coverage, checks } = await scopedChecks(
+    pasted,
+    tied.value.result,
+    decisions.splitChoices,
+  );
   const scope = await replacementScope(db, request.player.id, coverage.retainedPeriods);
   const modes = modesOf(scope, decisions.mode);
   const replacement = modes.mode === 'replacement' ? scope : null;
   const previewed = await previewEvents(db, {
     playerId: request.player.id,
     checks,
+    retainedPeriods: coverage.retainedPeriods,
     answers: decisions.answers,
     declined: decisions.declined,
     replacement,

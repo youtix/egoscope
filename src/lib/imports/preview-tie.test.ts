@@ -1,9 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { get, requestsOfPlayer } from '@/lib/backtests';
 import {
   backtestRequests,
+  backtestRequestTypes,
   createTestDatabase,
   followedPlayers,
   playerNameVariants,
@@ -15,10 +16,11 @@ import {
   insertPlayer,
   insertRequest,
   leaguePlayerId,
+  MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { tieResult } from './preview-tie';
+import { readAndTie, tieResult } from './preview-tie';
 
 import type { RequestDetail } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
@@ -33,6 +35,15 @@ const NAMESAKE_C = leaguePlayerId('p02');
 const NAMESAKE_D = leaguePlayerId('p03');
 // The identifier that a deleted player had, which no stored player has any more (CA-JOU-17).
 const FORMER_ID = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9fff';
+const DISPUTE = 'public-dispute';
+// The default of `imports.maxPastedTextMegabytes`.
+const MAX_MEGABYTES = 2;
+// The keys of format 1.0 that object literals cannot spell.
+const FORMAT_VERSION = 'format_version';
+const REQUEST_REFERENCE = 'request_reference';
+const COVERED_TYPES = 'covered_types';
+const COVERED_PERIOD = 'covered_period';
+const UNVERIFIED_LEADS = 'unverified_leads';
 
 describe(
   'the tie of a result to its request and its player',
@@ -106,10 +117,11 @@ describe(
       });
     });
 
-    it('[IMP-07] ties a result of the request and its player, a name that is none of his only warning', async () => {
-      await db
-        .insert(playerNameVariants)
-        .values({ playerId: B, kind: 'nickname', text: 'The Wall', normalizedText: 'the wall' });
+    it('[CL-IMP-32] [IMP-07] ties a result of the request and its player, a name that is none of his or of his spelling variants, a nickname included, only warning', async () => {
+      await db.insert(playerNameVariants).values([
+        { playerId: B, kind: 'spelling', text: 'Brann Okafor', normalizedText: 'brann okafor' },
+        { playerId: B, kind: 'nickname', text: 'The Wall', normalizedText: 'the wall' },
+      ]);
       const tie = async (name: string | undefined): ReturnType<typeof tieResult> =>
         tieResult(db, requestOfB, {
           reference: requestOfB.reference,
@@ -121,7 +133,12 @@ describe(
         warnings: [],
         attachment: null,
       });
-      expect(await tie('the wall')).toStrictEqual({ ok: true, warnings: [], attachment: null });
+      expect(await tie('BRANN OKAFOR')).toStrictEqual({ ok: true, warnings: [], attachment: null });
+      expect(await tie('the wall')).toStrictEqual({
+        ok: true,
+        warnings: [{ kind: 'player_name_differs' }],
+        attachment: null,
+      });
       expect(await tie(undefined)).toStrictEqual({ ok: true, warnings: [], attachment: null });
       expect(await tie(nameOfA)).toStrictEqual({
         ok: true,
@@ -152,6 +169,66 @@ describe(
           player: { id: undefined, name: nameOfB.toLowerCase() },
         }),
       ).toStrictEqual({ ok: true, warnings: [], attachment });
+    });
+
+    it('[CL-IMP-32] [IMP-07] finds a player by his name or a spelling variant without case or diacritics, never by a nickname', async () => {
+      await db
+        .update(followedPlayers)
+        .set({ displayName: 'Zoé Marchetti-Lund', displayNameNormalized: 'zoé marchetti-lund' })
+        .where(eq(followedPlayers.id, B));
+      await db.insert(playerNameVariants).values([
+        {
+          playerId: B,
+          kind: 'spelling',
+          text: 'Zoé Marchetti Lünd',
+          normalizedText: 'zoé marchetti lünd',
+        },
+        { playerId: B, kind: 'nickname', text: 'The Wall', normalizedText: 'the wall' },
+      ]);
+      const requests = await requestsOfPlayer(db, B);
+      const otherRequests = requests.filter(({ id }) => id !== requestOfB.id);
+      const byName = async (name: string): ReturnType<typeof tieResult> =>
+        tieResult(db, requestOfB, { reference: undefined, player: { id: undefined, name } });
+      const tied = {
+        ok: true,
+        warnings: [],
+        attachment: { otherRequests, isFormerIdentifier: false },
+      };
+
+      expect(await byName('zoe marchetti-lund')).toStrictEqual(tied);
+      expect(await byName(' ZOE MARCHETTI LUND ')).toStrictEqual(tied);
+      expect(await byName('The Wall')).toStrictEqual({
+        ok: false,
+        error: { kind: 'player_not_found' },
+        offer: null,
+      });
+    });
+
+    it('[CA-JOU-17] [CL-IMP-32] [IMP-07] offers the attachment of a result of the request whose identifier is not his player, found by his name', async () => {
+      await insertDeletedPlayerEntry(db, FORMER_ID);
+      const requests = await requestsOfPlayer(db, B);
+      const otherRequests = requests.filter(({ id }) => id !== requestOfB.id);
+      const ofRequest = async (id: string | undefined): ReturnType<typeof tieResult> =>
+        tieResult(db, requestOfB, {
+          reference: requestOfB.reference,
+          player: { id, name: nameOfB },
+        });
+
+      expect(await ofRequest(FORMER_ID)).toStrictEqual({
+        ok: true,
+        warnings: [],
+        attachment: { otherRequests, isFormerIdentifier: true },
+      });
+      expect(await ofRequest('unknown-player')).toStrictEqual({
+        ok: true,
+        warnings: [],
+        attachment: { otherRequests, isFormerIdentifier: false },
+      });
+      expect(await ofRequest(undefined)).toStrictEqual({
+        ok: true,
+        warnings: [],
+        attachment: null,
+      });
     });
 
     it('[CL-IMP-32] [IMP-07] refuses a result of another stored player, whatever his status, and offers to open his requests', async () => {
@@ -231,6 +308,52 @@ describe(
         ok: false,
         error: { kind: 'player_not_found' },
         offer: null,
+      });
+    });
+
+    it('[IMP-09] [IMP-10] reads a result against the types that the request still asks, a reduction having taken one out', async () => {
+      await insertEventType(db, { id: DISPUTE, name: 'Public dispute' });
+      // The namesake has no request yet: a player has one request to do at most.
+      const reduced = await insertRequest(db, {
+        playerId: NAMESAKE_C,
+        types: [
+          { eventTypeId: MEDIA_STORM, startOn: '2020-10-01', endOn: '2021-06-30' },
+          { eventTypeId: DISPUTE, startOn: '2020-10-01', endOn: '2021-06-30' },
+        ],
+      });
+      await db
+        .update(backtestRequestTypes)
+        .set({ isRequested: false })
+        .where(
+          and(
+            eq(backtestRequestTypes.backtestRequestId, reduced.id),
+            eq(backtestRequestTypes.eventTypeId, MEDIA_STORM),
+          ),
+        );
+      const request = await detail(reduced.id);
+      const read = async (coveredTypes: readonly string[]): ReturnType<typeof readAndTie> =>
+        readAndTie(db, request, {
+          text: JSON.stringify({
+            format: 'egoscope-backtest',
+            [FORMAT_VERSION]: '1.0',
+            [REQUEST_REFERENCE]: request.reference,
+            player: { id: NAMESAKE_C },
+            [COVERED_TYPES]: coveredTypes,
+            [COVERED_PERIOD]: { start: '2020-10-01', end: '2021-06-30' },
+            events: [],
+            [UNVERIFIED_LEADS]: [],
+            limitations: [],
+          }),
+          maxMegabytes: MAX_MEGABYTES,
+        });
+
+      expect(await read([MEDIA_STORM])).toMatchObject({
+        ok: false,
+        error: { errors: [{ kind: 'covered_types_invalid' }] },
+      });
+      expect(await read([DISPUTE])).toMatchObject({
+        ok: true,
+        value: { requestedIds: [DISPUTE], result: { coveredTypes: [DISPUTE] } },
       });
     });
 

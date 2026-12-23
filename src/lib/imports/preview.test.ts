@@ -1,31 +1,27 @@
-import { count, eq } from 'drizzle-orm';
+import { count, eq, getTableName, is } from 'drizzle-orm';
+import { PgTable } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   backtestRequests,
-  backtestRequestTypes,
   createTestDatabase,
   eventCorrections,
-  events,
-  eventTypes,
-  eventTypeStatusChanges,
   imports,
   journalEntries,
-  playerIndicators,
-  typeSheetVersions,
 } from '@/lib/db';
+import * as schema from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
-  insertLeagueSeason,
   insertPlayer,
   insertRequest,
+  insertWithdrawalFingerprint,
   leaguePlayerId,
   MEDIA_STORM,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { check } from './preview';
 
@@ -35,7 +31,8 @@ import type { Result } from '@/lib/result';
 
 const START = toEpochMs(Date.UTC(2026, 11, 1, 9));
 const CANCELED_AT = Date.UTC(2026, 10, 25, 10);
-const MERGED_AT = Date.UTC(2026, 10, 10, 9);
+// A check of the same text a year later, as a save may come long after its preview.
+const A_YEAR_LATER = toEpochMs(Date.UTC(2027, 11, 1, 9));
 const A = leaguePlayerId('p01');
 const B = leaguePlayerId('p04');
 const DISPUTE = 'public-dispute';
@@ -44,9 +41,6 @@ const PERIOD_START = '2020-10-01';
 const PERIOD_END = '2021-06-30';
 // A day inside it, of the events saved by an earlier import.
 const SAVED_DAY = '2020-12-01';
-// His first NBA game, after the days of the result's events, and a day after it.
-const FIRST_NBA_GAME_ON = '2020-12-15';
-const AFTER_FIRST_GAME = '2021-01-05';
 // The days of the result's events, a week apart, beyond any correspondence window.
 const DAYS = ['2020-11-02', '2020-11-09', '2020-11-16', '2020-11-23', '2020-11-30'];
 // The default of `imports.maxPastedTextMegabytes`, in bytes, and the default draw.
@@ -69,6 +63,9 @@ const PUBLICATION_DATE = 'publication_date';
 const INJURY_RETURN = 'injury_return';
 const GAME_STAKES = 'game_stakes';
 const UNVERIFIED_LEADS = 'unverified_leads';
+const APPROXIMATE_PERIOD = 'approximate_period';
+// Every table of the database, whichever module owns it.
+const TABLES = Object.values(schema).filter((value): value is PgTable => is(value, PgTable));
 
 const NO_DECISION: CheckDecisions = {
   mode: undefined,
@@ -85,7 +82,6 @@ type ResultHeader = Readonly<{
   reference: string | undefined;
   playerId: string | undefined;
   playerName: string | undefined;
-  coveredTypes?: readonly string[] | undefined;
 }>;
 
 /** A research result of format 1.0 with one event of each fact, its one source published that day. */
@@ -95,7 +91,7 @@ function resultText(header: ResultHeader, facts: readonly Fact[]): string {
     [FORMAT_VERSION]: '1.0',
     [REQUEST_REFERENCE]: header.reference,
     player: { id: header.playerId, name: header.playerName },
-    [COVERED_TYPES]: header.coveredTypes ?? [MEDIA_STORM],
+    [COVERED_TYPES]: [MEDIA_STORM],
     [COVERED_PERIOD]: { start: PERIOD_START, end: PERIOD_END },
     events: facts.map(({ on, typeId = MEDIA_STORM }) => ({
       [EVENT_TYPE]: typeId,
@@ -172,8 +168,8 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
   }, DATABASE_TEST_TIMEOUT_MS);
 
   /** The result of B's request with one event of each fact. */
-  const ofB = (facts: readonly Fact[], coveredTypes?: readonly string[]): string =>
-    resultText({ reference, playerId: B, playerName: nameOfB, coveredTypes }, facts);
+  const ofB = (facts: readonly Fact[]): string =>
+    resultText({ reference, playerId: B, playerName: nameOfB }, facts);
 
   const checked = async (
     text: string,
@@ -205,34 +201,19 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     return { refused, total: row?.total ?? 0 };
   }
 
-  /** Withdraws the dispute type at MERGED_AT with its dated status change, merged into `survivor` when given. */
-  async function withdrawDispute(survivor?: string): Promise<void> {
-    await db
-      .update(eventTypes)
-      .set(
-        survivor === undefined
-          ? {
-              status: 'withdrawn',
-              withdrawalReasonKind: 'entered',
-              withdrawalReason: 'No longer followed.',
-            }
-          : {
-              status: 'withdrawn',
-              withdrawalReasonKind: 'merged_into',
-              mergedIntoTypeId: survivor,
-            },
-      )
-      .where(eq(eventTypes.id, DISPUTE));
-    await db.insert(eventTypeStatusChanges).values({
-      eventTypeId: DISPUTE,
-      changedAt: new Date(MERGED_AT),
-      fromStatus: 'validated',
-      toStatus: 'withdrawn',
-    });
+  /** How many rows each table holds. */
+  async function rowCounts(): Promise<Readonly<Record<string, number>>> {
+    const counted = [];
+    for (const table of TABLES) {
+      const [row] = await db.select({ total: count() }).from(table);
+      counted.push([getTableName(table), row?.total ?? 0] as const);
+    }
+    return Object.fromEntries(counted);
   }
 
   it('[CL-IMP-33] [CL-IMP-27] [IMP-02] [IMP-03] refuses a text just over the bound and journals its category and size, storing nothing else', async () => {
     const before = await journal();
+    const tables = await rowCounts();
     const text = 'x'.repeat(MAX_PASTED_BYTES + 1);
 
     const refused = await checked(text);
@@ -248,7 +229,22 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       ],
       total: before.total + 1,
     });
+    expect(await rowCounts()).toStrictEqual({
+      ...tables,
+      [getTableName(journalEntries)]: before.total + 1,
+    });
     expect(await db.select({ total: count() }).from(imports)).toStrictEqual([{ total: 1 }]);
+  });
+
+  it('[CL-IMP-33] [IMP-03] stores nothing for a result that is not refused, whatever it holds and the owner decides', async () => {
+    await saved(DAYS[0] ?? '');
+    const before = await rowCounts();
+    const text = ofB([...EVERY_DAY, { on: DAYS[1] ?? '', typeId: 'unknown-type' }]);
+
+    const preview = previewOf(await checked(text, { mode: 'replacement', declined: [2] }));
+
+    expect(preview.tally).toMatchObject({ added: 4, refused: 1, notRecorded: 1 });
+    expect(await rowCounts()).toStrictEqual(before);
   });
 
   it('[CL-IMP-33] [IMP-04] journals an unreadable text by its first blocking error and its size in UTF-8 bytes', async () => {
@@ -350,6 +346,13 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       tally: { added: 0, duplicates: 5 },
       confirmations: [],
     });
+    const replacing = await checked(ofB([]), { mode: 'replacement' });
+
+    expect(previewOf(replacing)).toMatchObject({
+      mode: 'replacement',
+      noNewEvent: false,
+      tally: { added: 0 },
+    });
   });
 
   it('[CA-IMP-16] [IMP-29] announces with a replacement the 20 deletions, 2 of them corrected, and asks its own confirmation', async () => {
@@ -375,101 +378,15 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     });
   });
 
-  it('[CA-TAX-15] [CL-IMP-21] attaches an event of a type merged since the request to the surviving type, and flags it', async () => {
-    await withdrawDispute(MEDIA_STORM);
-    await db.insert(typeSheetVersions).values({
-      eventTypeId: MEDIA_STORM,
-      versionNumber: 2,
-      createdAt: new Date(MERGED_AT),
-      kind: 'merge',
-      mergeCoversUnion: true,
-      content: {},
-    });
-    await db
-      .update(eventTypes)
-      .set({ currentVersionNumber: 2 })
-      .where(eq(eventTypes.id, MEDIA_STORM));
-
-    const preview = previewOf(
-      await checked(ofB([{ on: DAYS[0] ?? '', typeId: DISPUTE }], [MEDIA_STORM, DISPUTE])),
-    );
-
-    expect(preview.events).toMatchObject([
-      {
-        position: 1,
-        outcome: 'added_with_warning',
-        eventTypeId: MEDIA_STORM,
-        warnings: [{ kind: 'attached_to_surviving_type', typeId: MEDIA_STORM }],
-        event: { type: { kind: 'type', typeId: MEDIA_STORM, sheetVersion: 2, toRequalify: false } },
-      },
-    ]);
-    expect(preview.tally).toMatchObject({ added: 1, addedWithWarning: 1 });
-  });
-
-  it('[CA-TAX-16] [IMP-11] ignores an event of a type withdrawn outside any merge, and leaves its saved events out of a replacement', async () => {
-    await saved(SAVED_DAY);
-    await saved(SAVED_DAY, DISPUTE);
-    await withdrawDispute();
-
-    const preview = previewOf(
-      await checked(
-        ofB(
-          [{ on: DAYS[0] ?? '' }, { on: DAYS[1] ?? '', typeId: DISPUTE }],
-          [MEDIA_STORM, DISPUTE],
-        ),
-        {
-          mode: 'replacement',
-        },
-      ),
-    );
-
-    expect(preview.events[1]).toStrictEqual({
-      position: 2,
-      outcome: 'ignored',
-      reason: 'type_not_validated',
-    });
-    expect(preview.coverage.retainedPeriods.map(({ eventTypeId }) => eventTypeId)).toStrictEqual([
-      MEDIA_STORM,
-    ]);
-    expect(preview.replacement).toStrictEqual({ deletedCount: 1, correctedCount: 0 });
-    expect(
-      await db.select({ total: count() }).from(events).where(eq(events.eventTypeId, DISPUTE)),
-    ).toStrictEqual([{ total: 1 }]);
-  });
-
-  it("[CL-IMP-09] [IMP-12] [IMP-10] starts a period asked from his first NBA game on that game's date", async () => {
-    const leagueGames = await insertLeagueSeason(db, '2024-25');
-    const [gameId] = leagueGames.values();
-    await db.insert(playerIndicators).values({
-      playerId: B,
-      indicatorSeason: '2024-25',
-      gamesPlayedThisSeason: 0,
-      firstNbaGameId: gameId,
-      firstNbaGameOn: FIRST_NBA_GAME_ON,
-      computedAt: new Date(START),
-    });
-    await db
-      .update(backtestRequestTypes)
-      .set({ periodStartOn: null })
-      .where(eq(backtestRequestTypes.backtestRequestId, requestId));
-
-    const preview = previewOf(await checked(ofB([...EVERY_DAY, { on: AFTER_FIRST_GAME }])));
-
-    expect(
-      preview.events.map((event) => ('reason' in event ? event.reason : event.outcome)),
-    ).toStrictEqual([...DAYS.map(() => 'outside_requested_period'), 'added']);
-    expect(preview.coverage.retainedPeriods).toStrictEqual([
-      { eventTypeId: MEDIA_STORM, startOn: FIRST_NBA_GAME_ON, endOn: PERIOD_END },
-    ]);
-  });
-
   it('[IMP-23] draws the configured number of sources among the events to add, the same at each check of the text, an inconsistent verdict recommending to correct', async () => {
     const text = ofB(EVERY_DAY);
     const first = previewOf(await checked(text));
     const drawn = firstOf(first.spotCheck.sample);
     const verdicts = [{ ...drawn, verdict: 'inconsistent' as const }];
 
+    const restoreClock = installFakeClock(fixedClock(A_YEAR_LATER));
     const second = previewOf(await checked(text, { verdicts }));
+    restoreClock();
 
     expect(first.spotCheck).toMatchObject({
       verdicts: [],
@@ -477,6 +394,11 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
       recommendsCorrection: false,
     });
     expect(first.spotCheck.sample).toHaveLength(DRAWN);
+    expect(first.spotCheck.sample).toStrictEqual([
+      { position: 2, sourcePosition: 1 },
+      { position: 3, sourcePosition: 1 },
+      { position: 5, sourcePosition: 1 },
+    ]);
     expect(second.spotCheck).toStrictEqual({
       sample: first.spotCheck.sample,
       verdicts,
@@ -529,6 +451,84 @@ describe('the check of a pasted research result', { timeout: DATABASE_TEST_TIMEO
     expect(unanswered.confirmations).toStrictEqual(['partial_import']);
     expect(answered.tally).toMatchObject({ refused: 1, duplicates: 1, awaitingAnswers: 0 });
     expect(answered.digest).not.toBe(unanswered.digest);
+  });
+
+  it('[IMP-03] [CL-IMP-28] changes the digest when an event to add comes to match a withdrawal fingerprint', async () => {
+    const text = ofB([{ on: DAYS[0] ?? '' }]);
+    const unflagged = previewOf(await checked(text));
+    await insertWithdrawalFingerprint(db, {
+      playerId: B,
+      eventTypeId: MEDIA_STORM,
+      reference: toIsoDate(DAYS[0] ?? ''),
+    });
+
+    const flagged = previewOf(await checked(text));
+
+    expect(unflagged.tally.flagged).toBe(0);
+    expect(flagged.tally.flagged).toBe(1);
+    expect(flagged.events).toMatchObject([{ outcome: 'added', flagged: true }]);
+    expect(flagged.textDigest).toBe(unflagged.textDigest);
+    expect(flagged.digest).not.toBe(unflagged.digest);
+  });
+
+  it('[IMP-22] [IMP-15] [CL-IMP-18] gathers the warnings of the reading, the coverage, the tie and the leads, with the gaps, the leads and limitations and what a recovered cut says', async () => {
+    const event = (on: string): unknown => ({
+      [EVENT_TYPE]: MEDIA_STORM,
+      [PUBLIC_DATE]: on,
+      description: 'The press covers the player for two days.',
+      sources: [{ url: `https://news.example.com/${on}`, [PUBLICATION_DATE]: on }],
+      context: { [INJURY_RETURN]: 'no', [GAME_STAKES]: 'normal' },
+      confidence: 'high',
+    });
+    const whole = JSON.stringify({
+      format: 'egoscope-backtest',
+      [FORMAT_VERSION]: '1.0',
+      [REQUEST_REFERENCE]: reference,
+      player: { id: B, name: 'Someone Else' },
+      [COVERED_TYPES]: [MEDIA_STORM, 'trade-rumor'],
+      [COVERED_PERIOD]: { start: '2020-09-01', end: PERIOD_END },
+      notes: 'Not a key of the format.',
+      [UNVERIFIED_LEADS]: [
+        {
+          [EVENT_TYPE]: MEDIA_STORM,
+          [APPROXIMATE_PERIOD]: 'Early 2021',
+          description: 'A dispute with a coach is rumored.',
+          reason: 'No dated article found.',
+        },
+        { [EVENT_TYPE]: MEDIA_STORM, description: 'A lead without its reason.' },
+      ],
+      limitations: ['One archive was closed.'],
+      events: [event(DAYS[0] ?? ''), event(DAYS[1] ?? '')],
+    });
+    const text = whole.slice(0, whole.lastIndexOf('"confidence"'));
+
+    const preview = previewOf(await checked(text));
+
+    expect(preview.resultWarnings).toStrictEqual([
+      { kind: 'unknown_fields', detail: 1 },
+      { kind: 'declared_type_not_requested', detail: ['trade-rumor'] },
+      { kind: 'covered_period_clamped' },
+      { kind: 'player_name_differs' },
+      { kind: 'lead_ignored', detail: 2 },
+    ]);
+    // The recovered cut retains no day after its last complete event (CL-IMP-18).
+    expect(preview.coverage.coverageGaps).toStrictEqual([
+      { eventTypeId: MEDIA_STORM, startOn: DAYS[0], endOn: PERIOD_END },
+      { eventTypeId: DISPUTE, startOn: PERIOD_START, endOn: PERIOD_END },
+    ]);
+    expect(preview.leadsAndLimitations).toStrictEqual({
+      leadCounts: { [MEDIA_STORM]: 1 },
+      limitations: ['One archive was closed.'],
+      warnings: [{ kind: 'lead_ignored', detail: 2 }],
+    });
+    expect(preview.recovery).toStrictEqual({
+      truncationRecovered: true,
+      recoveredEventCount: 1,
+      retainedCoverageEmpty: false,
+      eventsListComplete: false,
+      lostLists: [],
+    });
+    expect(preview.tally).toMatchObject({ added: 1 });
   });
 
   it('[IMP-07] refuses an unknown request without journaling anything', async () => {

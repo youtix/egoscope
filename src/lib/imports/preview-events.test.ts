@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase, followedPlayers, teamSourceRefs } from '@/lib/db';
+import { boxScores, createTestDatabase, followedPlayers, teamSourceRefs } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertBoxScores,
@@ -24,6 +24,7 @@ import type { ReplacementScope } from './duplicates';
 import type { EventAnswer, EventsInput, PreviewEvent } from './preview-events';
 import type { AcceptedEvent, EventCheck, ExchangeDate, ImportWarning } from '@/lib/ai-exchange';
 import type { Database } from '@/lib/db';
+import type { RetainedPeriod } from '@/lib/stats-engine';
 
 // 1 December 2026, after every date of the tests.
 const START = toEpochMs(Date.UTC(2026, 11, 1, 9));
@@ -41,6 +42,12 @@ const CANDIDATES_2021 = ['2020-21', '2021-22'] as const;
 // 03:00 UTC on 1 January 2021, still 31 December 2020 in New York.
 const NEW_YEAR_NIGHT = Date.UTC(2021, 0, 1, 3);
 const WARNING: ImportWarning = { kind: 'confidence_defaulted' };
+// Team 1 of the league plays at 19:30 US Eastern every third day from 20 October 2026: the
+// game of 23 October starts at 23:30 UTC, that of 4 November at 00:30 UTC on the 5th.
+const TEAM_GAME_OF_23_OCTOBER = '2026-27:r02:h2';
+const MORNING_OF_23_OCTOBER = Date.UTC(2026, 9, 23, 15);
+const BEFORE_TIP_OFF_23_OCTOBER = Date.UTC(2026, 9, 23, 20);
+const AFTER_TIP_OFF_23_OCTOBER = Date.UTC(2026, 9, 24, 1);
 
 /** An accepted event of `typeId` dated `date`, its one source published the day before. */
 function accepted(date: ExchangeDate, typeId: string | null = MEDIA_STORM): AcceptedEvent {
@@ -87,6 +94,29 @@ const refusedCheck = (position: number): EventCheck => ({
   outcome: 'refused',
   refusals: [{ reason: 'description_missing' }],
   warnings: [],
+});
+
+/** The check of an event of `typeId` added at `position` on `date`, its one source published at `publicationDate`. */
+function sourcedCheck(
+  position: number,
+  {
+    date,
+    typeId,
+    publicationDate,
+  }: Readonly<{ date: ExchangeDate; typeId: string; publicationDate: ExchangeDate }>,
+): EventCheck {
+  const event = accepted(date, typeId);
+  const sources = event.sources.map((source) => ({ ...source, publicationDate }));
+  return { position, outcome: 'added', event: { ...event, sources }, warnings: [] };
+}
+
+/** A timed date of the instant `at`, written in UTC on the day `on`. */
+const dateOnly = (on: string): ExchangeDate => ({ kind: 'date', on: toIsoDate(on) });
+const instant = (on: string, at: number): ExchangeDate => ({
+  kind: 'instant',
+  on: toIsoDate(on),
+  at,
+  offsetMinutes: 0,
 });
 
 const ignoredCheck = (position: number): EventCheck => ({
@@ -163,10 +193,38 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       answers = [],
       declined = [],
       replacement = null,
-    }: { answers?: EventAnswer[]; declined?: number[]; replacement?: ReplacementScope | null } = {},
+      retainedPeriods = [],
+    }: {
+      answers?: EventAnswer[];
+      declined?: number[];
+      replacement?: ReplacementScope | null;
+      retainedPeriods?: RetainedPeriod[];
+    } = {},
   ): ReturnType<typeof previewEvents> {
-    const input: EventsInput = { playerId: PLAYER, checks, answers, declined, replacement };
+    const input: EventsInput = {
+      playerId: PLAYER,
+      checks,
+      retainedPeriods,
+      answers,
+      declined,
+      replacement,
+    };
     return previewEvents(db, input);
+  }
+
+  /** Writes the league's 2026-27 season with his box scores, on team 1 since, and gives its games. */
+  async function onTeamOneIn2026(): Promise<Awaited<ReturnType<typeof insertLeagueSeason>>> {
+    const games = await insertLeagueSeason(db, '2026-27');
+    await insertBoxScores(db, { playerId: PLAYER, source: 'p01', season: '2026-27' });
+    const [team] = await db
+      .select({ id: teamSourceRefs.teamId })
+      .from(teamSourceRefs)
+      .where(eq(teamSourceRefs.sourceTeamRef, '1'));
+    await db
+      .update(followedPlayers)
+      .set({ currentTeamId: team?.id })
+      .where(eq(followedPlayers.id, PLAYER));
+    return games;
   }
 
   it('[CA-IMP-11] [BKT-28] [IMP-22] [IMP-18] counts 12 added with 2 warned, 3 duplicates and 1 refusal, and distributes them by type and season, the season without any included', async () => {
@@ -196,7 +254,13 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       refusedCheck(16),
     ];
 
-    const { events, tally, distribution } = await preview(checks);
+    const covered = { startOn: toIsoDate('2024-10-01'), endOn: toIsoDate('2027-06-30') };
+    const retainedPeriods = [
+      { eventTypeId: MEDIA_STORM, ...covered },
+      { eventTypeId: DISPUTE, ...covered },
+    ];
+
+    const { events, tally, distribution } = await preview(checks, { retainedPeriods });
 
     expect(tally).toStrictEqual({
       added: 12,
@@ -219,7 +283,15 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         ],
         toConfirm: [],
       },
-      { eventTypeId: DISPUTE, seasons: [{ season: '2026-27', count: 2 }], toConfirm: [] },
+      {
+        eventTypeId: DISPUTE,
+        seasons: [
+          { season: '2024-25', count: 0 },
+          { season: '2025-26', count: 0 },
+          { season: '2026-27', count: 2 },
+        ],
+        toConfirm: [],
+      },
     ]);
     expect(
       events.slice(12, 16).map((event) => ('of' in event ? event.of : event.outcome)),
@@ -227,16 +299,7 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
   });
 
   it('[CL-IMP-17] [IMP-18] establishes the precedence of an event published before the first game of his team after it', async () => {
-    await insertLeagueSeason(db, '2026-27');
-    await insertBoxScores(db, { playerId: PLAYER, source: 'p01', season: '2026-27' });
-    const [team] = await db
-      .select({ id: teamSourceRefs.teamId })
-      .from(teamSourceRefs)
-      .where(eq(teamSourceRefs.sourceTeamRef, '1'));
-    await db
-      .update(followedPlayers)
-      .set({ currentTeamId: team?.id })
-      .where(eq(followedPlayers.id, PLAYER));
+    await onTeamOneIn2026();
     const inSeason = addedCheck(1, SEASON_DAY);
 
     const { events } = await preview([inSeason]);
@@ -246,6 +309,46 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         precedence: 'established',
         season: { kind: 'season', season: '2026-27' },
       }),
+    ]);
+  });
+
+  it('[CL-IMP-17] [CL-SEN-02] [IMP-18] judges each event against the first game of his team after its own reference instant, played or not, a date-only event ending with its day in Pacific time', async () => {
+    const games = await onTeamOneIn2026();
+    const satOut = games.get(TEAM_GAME_OF_23_OCTOBER) ?? 0;
+    await db
+      .delete(boxScores)
+      .where(and(eq(boxScores.playerId, PLAYER), eq(boxScores.gameId, satOut)));
+    const morning = instant('2026-10-23', MORNING_OF_23_OCTOBER);
+    const checks = [
+      sourcedCheck(1, {
+        date: dateOnly('2026-10-22'),
+        typeId: MEDIA_STORM,
+        publicationDate: dateOnly('2026-10-24'),
+      }),
+      sourcedCheck(2, {
+        date: dateOnly('2026-11-04'),
+        typeId: MEDIA_STORM,
+        publicationDate: dateOnly('2026-11-05'),
+      }),
+      sourcedCheck(3, {
+        date: morning,
+        typeId: DISPUTE,
+        publicationDate: instant('2026-10-23', BEFORE_TIP_OFF_23_OCTOBER),
+      }),
+      sourcedCheck(4, {
+        date: morning,
+        typeId: RUMOR,
+        publicationDate: instant('2026-10-24', AFTER_TIP_OFF_23_OCTOBER),
+      }),
+    ];
+
+    const { events } = await preview(checks);
+
+    expect(events.map((event) => ('precedence' in event ? event.precedence : null))).toStrictEqual([
+      'to_verify',
+      'established',
+      'established',
+      'to_verify',
     ]);
   });
 
@@ -297,6 +400,21 @@ describe('the events of a preview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       toAdd(kept, { keptDistinctFrom: original }),
     ]);
     expect(tally.awaitingSplitChoice).toBe(1);
+  });
+
+  it('[IMP-26] reads the position of an event kept as distinct after refused and ignored events', async () => {
+    const original = await saved(SAVED_DAY);
+    const kept = addedCheck(3, RESULT_DAY);
+
+    const { events } = await preview([refusedCheck(1), ignoredCheck(2), kept], {
+      answers: [{ position: 3, playerEventId: original, answer: 'keep_as_distinct' }],
+    });
+
+    expect(events).toStrictEqual([
+      refusedCheck(1),
+      ignoredCheck(2),
+      toAdd(kept, { keptDistinctFrom: original }),
+    ]);
   });
 
   it('[IMP-29] [CL-IMP-20] leaves out of the candidates the saved events of every type of the scope', async () => {
