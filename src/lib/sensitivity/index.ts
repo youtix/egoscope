@@ -130,3 +130,4 @@ export type { ErasureCause } from './erase';
 export { withValidCaseTotal } from './valid-case-totals';
 
 // detected-case.ts: createCaseOfDetectedEvent (Lot 2)
+export { createCaseOfDetectedEvent } from './detected-case';
