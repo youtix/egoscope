@@ -119,6 +119,9 @@ async function twoGames(db: Database): Promise<readonly [Game, Game]> {
   return [first, second];
 }
 
+/** The instant two hours before the scheduled start of `game`. */
+const twoHoursBefore = (game: Game): number => game.tipOff - 2 * HOUR_MS;
+
 /** Takes the lines of the started `game` away, so that his participation in it is unknown. */
 async function unpublish(db: Database, game: Game) {
   await db.delete(boxScores).where(eq(boxScores.gameId, game.id));
@@ -291,11 +294,7 @@ describe(
       });
 
       const { eventId, caseId } = answers;
-      const fields = {
-        caseId,
-        eventIds: [eventId],
-        referenceInstantAt: tipOff - 2 * HOUR_MS,
-      } as const;
+      const fields = { caseId, eventIds: [eventId], referenceInstantAt: tipOff - 2 * HOUR_MS };
       const notPlayed = awaiting({ ...fields, statusReason: 'game_not_played_yet' }, game);
       expect(answers.read).toStrictEqual(answered([[eventId, notPlayed]]));
     });
@@ -352,11 +351,8 @@ describe(
       await change(db, eventId, REINSTATE);
       const storedReinstatement = await read(db, { eventIds });
 
-      const counted = measuredOn(game, {
-        caseId,
-        eventIds,
-        referenceInstantAt: toEpochMs(game.tipOff - 2 * HOUR_MS),
-      });
+      const fields = { caseId, eventIds, referenceInstantAt: game.tipOff - 2 * HOUR_MS };
+      const counted = measuredOn(game, fields);
       const apart = { ...counted, counting: 'measured_apart' } as const;
       expect(assumedDismissal).toStrictEqual(answered([[eventId, apart]]));
       expect(storedDismissal).toStrictEqual(assumedDismissal);
@@ -507,6 +503,35 @@ describe(
       expect(answers).toStrictEqual(answered([[leaving, kept]]));
     });
 
+    it('[CL-DET-15] [CL-VUE-03] gives two kept cases each its own stored row, and the case counted on a third game its own values, when the three are read together', async () => {
+      const db = await database();
+      const [first, second] = await twoGames(db);
+      const played = await gamesOf(db);
+      const third = played[2] ?? second;
+      const ofFirst = await routed(db, twoHoursBefore(first));
+      const ofSecond = await routed(db, twoHoursBefore(second));
+      const ofThird = await routed(db, twoHoursBefore(third));
+      await recalculate(db);
+
+      const answers = await read(db, {
+        eventIds: [ofFirst.eventId, ofSecond.eventId, ofThird.eventId],
+        assumedDismissals: new Map([
+          [ofFirst.eventId, toEpochMs(first.tipOff - 1)],
+          [ofSecond.eventId, toEpochMs(second.tipOff - 1)],
+        ]),
+      });
+
+      const own = (game: Game, { eventId, caseId }: typeof ofFirst) =>
+        measuredOn(game, { caseId, eventIds: [eventId], referenceInstantAt: twoHoursBefore(game) });
+      expect(answers).toStrictEqual(
+        answered([
+          [ofFirst.eventId, { ...own(first, ofFirst), counting: 'kept' }],
+          [ofSecond.eventId, { ...own(second, ofSecond), counting: 'kept' }],
+          [ofThird.eventId, own(third, ofThird)],
+        ]),
+      );
+    });
+
     it('[CL-SEN-12] gives the case that the owner excluded its exclusion, on its established game', async () => {
       const db = await database();
       const [game] = await twoGames(db);
@@ -522,11 +547,7 @@ describe(
 
       const answers = await read(db, { eventIds: [eventId] });
 
-      const fields = {
-        caseId,
-        eventIds: [eventId],
-        referenceInstantAt: toEpochMs(game.tipOff - 2 * HOUR_MS),
-      };
+      const fields = { caseId, eventIds: [eventId], referenceInstantAt: game.tipOff - 2 * HOUR_MS };
       expect(excluded).toStrictEqual(ok(undefined));
       const exclusion = { ...measuredOn(game, fields), status: 'excluded' } as const;
       expect(answers).toStrictEqual(answered([[eventId, exclusion]]));
@@ -562,6 +583,7 @@ describe(
 
     it('gives an empty answer for no event without a statement, and throws on an assumption about an event that is not one of his detected events', async () => {
       const db = await database();
+      const { id: ofHis } = await detected(db, T);
       const { id: imported } = await historical(db, T);
       const statements: string[] = [];
 
@@ -573,9 +595,11 @@ describe(
       expect(empty).toStrictEqual(ok(new Map()));
       expect(statements).toStrictEqual([]);
       for (const assumed of [imported, NO_EVENT]) {
-        await expect(
-          read(db, { eventIds: [imported], assumedDismissals: new Map([[assumed, T]]) }),
-        ).rejects.toThrow(`Event ${String(assumed)} is not one of the player's detected events`);
+        // Beside an assumption that holds, so that every entry is checked, each against its own event.
+        const assumedDismissals = new Map([ofHis, assumed].map((eventId) => [eventId, T] as const));
+        await expect(read(db, { eventIds: [ofHis], assumedDismissals })).rejects.toThrow(
+          `Event ${String(assumed)} is not one of the player's detected events`,
+        );
       }
     });
   },

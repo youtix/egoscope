@@ -234,7 +234,6 @@ describe(
       const db = await database();
       const [game] = await twoGames(db);
       const { eventId, caseId } = await routed(db, game.tipOff - 2 * HOUR_MS);
-      const reference = toEpochMs(game.tipOff - 2 * HOUR_MS);
       const at = (dismissedAt: number) => new Map([[eventId, toEpochMs(dismissedAt)]]);
 
       const justBefore = await read(db, {
@@ -243,14 +242,9 @@ describe(
       });
       const atStart = await read(db, { eventIds: [eventId], assumedDismissals: at(game.tipOff) });
 
-      const kept = keptAwaiting({ caseId, eventIds: [eventId], referenceInstantAt: reference });
-      const apart = measuredOn(game, {
-        caseId,
-        eventIds: [eventId],
-        referenceInstantAt: reference,
-      });
-      const measuredApart = { ...apart, counting: 'measured_apart' } as const;
-      expect(justBefore).toStrictEqual(answered([[eventId, kept]]));
+      const fields = { caseId, eventIds: [eventId], referenceInstantAt: game.tipOff - 2 * HOUR_MS };
+      const measuredApart = { ...measuredOn(game, fields), counting: 'measured_apart' } as const;
+      expect(justBefore).toStrictEqual(answered([[eventId, keptAwaiting(fields)]]));
       expect(atStart).toStrictEqual(answered([[eventId, measuredApart]]));
     });
 
@@ -287,7 +281,7 @@ describe(
       expect(answers).toStrictEqual(answered([[last.eventId, kept]]));
     });
 
-    it('[CL-DET-15] reads the stored rows of kept cases in one statement, and sends none when the dismissed case is measured apart', async () => {
+    it('[CL-DET-15] reads the stored rows of the events of kept cases alone, in one statement, and sends none when the dismissed case is measured apart', async () => {
       const db = await database();
       const [game] = await twoGames(db);
       const { eventId } = await routed(db, game.tipOff - 2 * HOUR_MS);
@@ -298,13 +292,15 @@ describe(
           recordStatements(tx, statements);
           await recalculatedCasesOf(tx, { playerId: P01, eventIds: [eventId], assumedDismissals });
         });
-        return statements.filter((statement) => statement.includes('left join "cases"')).length;
+        return statements
+          .filter((statement) => statement.includes('left join "cases"'))
+          .map((statement) => statement.slice(statement.lastIndexOf(' ') + 1));
       };
 
       const ofKept = await statementsAt(game.tipOff - 1);
       const ofApart = await statementsAt(game.tipOff);
 
-      expect({ ofKept, ofApart }).toStrictEqual({ ofKept: 1, ofApart: 0 });
+      expect([ofKept, ofApart]).toStrictEqual([[JSON.stringify([eventId])], []]);
     });
 
     it('[CL-DET-15] [CL-VUE-03] gives a kept case its stored row, a reference instant of a type known in advance included, and counts it again once assumed reinstated', async () => {
