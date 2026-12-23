@@ -12,6 +12,7 @@ import { supplementExtent } from '@/lib/stats-engine';
 import { versionCounters } from '@/lib/taxonomy';
 import { now } from '@/lib/time';
 
+import { lockPlayers } from './request-player';
 import { insertRequest } from './request-write';
 import { readStates } from './supplement-states';
 import { covered, ownerDay, proposalsOf } from './supplements';
@@ -200,11 +201,15 @@ async function acceptEach(
   return accepted.length === 0 ? err('career_not_started') : ok(accepted);
 }
 
-/** Whether a request can be made for the player: he is known and not withdrawn (C-8). */
+/**
+ * Whether a request can be made for the player: he is known and not withdrawn (C-8),
+ * judged once his row is locked (JOU-19, CL-JOU-05).
+ */
 async function playerGate(
   tx: Transaction,
   playerId: string,
 ): Promise<Result<undefined, 'player_not_found' | 'player_withdrawn'>> {
+  await lockPlayers(tx, [playerId]);
   const player = await getPlayer(tx, playerId);
   if (player === null) {
     return err('player_not_found');
@@ -212,6 +217,25 @@ async function playerGate(
   return statusGates(player.status).manualBacktestRequests
     ? ok(undefined)
     : err('player_withdrawn');
+}
+
+/**
+ * The chosen proposals of an acceptance for all whose players their locked rows still
+ * show requestable, in their order (JOU-19, CL-JOU-05): a player withdrawn since the
+ * proposals were read, or gone, is left out.
+ */
+async function stillRequestable(
+  tx: Transaction,
+  chosen: readonly Chosen[],
+): Promise<readonly Chosen[]> {
+  const locked = await lockPlayers(
+    tx,
+    chosen.map(({ state }) => state.player.id),
+  );
+  return chosen.filter(({ state }) => {
+    const status = locked.get(state.player.id);
+    return status !== undefined && statusGates(status).manualBacktestRequests;
+  });
 }
 
 /**
@@ -226,7 +250,10 @@ async function playerGate(
  * gap offered both under a type and after an import leads to one request. Refuses an
  * unknown or withdrawn player (C-8), a proposal that is not, or no longer, derived, and
  * a supplement whose player's career starts after the acceptance day, a player whose
- * career has not started being left out of an acceptance for all.
+ * career has not started being left out of an acceptance for all. Each player is judged
+ * under the share lock of his row, so that a withdrawal never leaves him a request to do
+ * (JOU-19, BKT-14): an acceptance for all leaves out a player withdrawn since the
+ * proposals were read.
  */
 export async function acceptSupplement(
   tx: Transaction,
@@ -242,11 +269,13 @@ export async function acceptSupplement(
   const createdAt = now();
   const createdOn = await ownerDay(tx, createdAt);
   const { context, states } = await readStates(tx, playerId);
-  const chosen = states.flatMap((state) =>
+  const proposed = states.flatMap((state) =>
     proposalsOf(state, context, createdOn)
       .filter((proposal) => isAccepted(proposal, acceptance))
       .map((proposal) => ({ state, proposal })),
   );
+  // One player's row is already locked by his gate.
+  const chosen = playerId === undefined ? await stillRequestable(tx, proposed) : proposed;
   const [first] = chosen;
   if (first === undefined) {
     return err('not_proposed');

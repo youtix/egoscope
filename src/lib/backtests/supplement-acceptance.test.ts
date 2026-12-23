@@ -33,7 +33,7 @@ import type {
   SupplementRefusal,
 } from './supplement-acceptance';
 import type { SupplementProposal } from './supplements';
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { EventTypeRow, LeaguePlayer, PlayerRow, RequestRow, TypePeriod } from '@/lib/testing';
 
@@ -60,6 +60,28 @@ function covers(eventTypeId: string, startOn: string, endOn: string): TypePeriod
 }
 const ref = ({ id, name }: EventTypeRow) => ({ id, name });
 const open = ({ id, reference }: RequestRow) => ({ id, reference, created: false });
+
+/** Orders uuids as Postgres does. */
+const byCodeUnits = (left: string, right: string): number => (left < right ? -1 : 1);
+
+/** The lock of `playerCount` players' rows, as the database receives it. */
+function lockOf(playerCount: number): string {
+  const params = Array.from({ length: playerCount }, (_, index) => `$${String(index + 1)}`);
+  return `select "id", "status" from "followed_players" where "followed_players"."id" in (${params.join(', ')}) order by "followed_players"."id" asc for share`;
+}
+
+type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
+
+/** Notes every statement that `session` sends from now on, as its query logger receives it. */
+function recordStatements(session: Transaction, statements: Statement[]): void {
+  Object.assign(session._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push({ query, params });
+      },
+    },
+  });
+}
 
 /** The request that an acceptance created first, by its id; 0 when it created none. */
 function firstId(accepted: Result<readonly AcceptedSupplement[], SupplementRefusal>): number {
@@ -448,6 +470,91 @@ describe('the acceptance of a proposed supplement', { timeout: DATABASE_TEST_TIM
     const outcomes = all.ok ? all.value.map((one) => [one.playerId, one.action]) : all.error;
     expect(outcomes).toStrictEqual([[b.id, 'created']]);
   });
+
+  /** The statements that an acceptance sends inside its transaction. */
+  async function statementsOf(acceptance: SupplementAcceptance) {
+    const statements: Statement[] = [];
+    await db.transaction(async (tx) => {
+      recordStatements(tx, statements);
+      await acceptSupplement(tx, acceptance);
+    });
+    return statements;
+  }
+
+  it('[JOU-19] [CL-JOU-05] locks the player’s row first when it accepts his supplement, and takes no second lock', async () => {
+    const { player: a } = await profile('p01', 'Zeke Marlow');
+    await addType(FEUD);
+
+    const statements = await statementsOf({ proposal: 'type', eventTypeId: FEUD, playerId: a.id });
+
+    const lock = { query: lockOf(1), params: [a.id] };
+    const locks = statements.filter(({ query }) => query.endsWith(' for share'));
+    expect([statements[0], locks]).toStrictEqual([lock, [lock]]);
+  });
+
+  it('[JOU-19] locks the rows of every chosen player, in ascending id, before it creates the first supplement for all', async () => {
+    const { player: a } = await profile('p01', 'Zeke Marlow');
+    const { player: b } = await profile('p02', 'Abel Quinto');
+    await addType(FEUD);
+
+    const statements = await statementsOf({ proposal: 'type_for_all', eventTypeId: FEUD });
+
+    const lockAt = statements.findIndex(({ query }) => query.endsWith(' for share'));
+    const insertAt = statements.findIndex(({ query }) =>
+      query.startsWith('insert into "backtest_requests"'),
+    );
+    const lock = {
+      query: lockOf(2),
+      params: [a.id, b.id].toSorted(byCodeUnits),
+    };
+    expect([statements[lockAt], lockAt < insertAt]).toStrictEqual([lock, true]);
+  });
+
+  it.each([
+    ['withdrawn', false],
+    ['withdrawn, then deleted,', true],
+  ])(
+    '[JOU-19] [CL-JOU-05] leaves out of an acceptance for all a listed player %s since the proposals were read',
+    async (_, deleted) => {
+      const { player: a } = await profile('p01', 'Zeke Marlow');
+      const { player: b } = await profile('p02', 'Abel Quinto');
+      await addType(FEUD);
+      await validateFeud(OCT_1, 'proposed');
+      // His withdrawal, and his deletion, commit after the proposals read him active: a policy
+      // plays them at the last read of the proposals, that of the types' validations. A player
+      // whom the lock no longer finds is left out too, or his insert would break a foreign key.
+      await db.execute(sql`create role lock_watcher`);
+      await db.execute(sql`grant usage on schema public to lock_watcher`);
+      await db.execute(sql`grant all on all tables in schema public to lock_watcher`);
+      await db.execute(sql`grant all on all sequences in schema public to lock_watcher`);
+      await db.execute(
+        sql.raw(`create function withdraw_elsewhere() returns boolean language plpgsql as $$
+        begin
+          update followed_players set status = 'withdrawn', row_version = row_version + 1
+            where id = '${b.id}' and status <> 'withdrawn';
+          ${deleted ? `delete from followed_players where id = '${b.id}';` : ''}
+          return true;
+        end $$`),
+      );
+      await db.execute(sql`alter table event_type_status_changes enable row level security`);
+      await db.execute(
+        sql`create policy withdrawn_elsewhere on event_type_status_changes using (withdraw_elsewhere())`,
+      );
+
+      const accepted = await db.transaction(async (tx) => {
+        await tx.execute(sql`set local role lock_watcher`);
+        return acceptSupplement(tx, { proposal: 'type_for_all', eventTypeId: FEUD });
+      });
+
+      const outcomes = accepted.ok ? accepted.value.map((one) => [one.playerId, one.action]) : [];
+      expect(outcomes).toStrictEqual([[a.id, 'created']]);
+      const toDo = await db
+        .select({ playerId: backtestRequests.playerId, kind: backtestRequests.kind })
+        .from(backtestRequests)
+        .where(eq(backtestRequests.status, 'to_do'));
+      expect(toDo).toStrictEqual([{ playerId: a.id, kind: 'supplement' }]);
+    },
+  );
 
   it.each([
     ['Europe/Paris', '2026-11-12'],
