@@ -1,5 +1,3 @@
-import type { SentenceKey } from '@/lib/wording';
-
 /** The browsers whose installation steps Help gives (IHM-02), in the order Help lists them. */
 export const INSTALL_BROWSERS = [
   'ios-safari',
@@ -13,8 +11,33 @@ export const INSTALL_BROWSERS = [
 /** A browser whose installation steps Help gives (IHM-02). */
 export type InstallBrowser = (typeof INSTALL_BROWSERS)[number];
 
+/** The sentences that name a browser, none of which has a placeholder. */
+type BrowserNameKey =
+  | 'interface.helpBrowserAndroidChrome'
+  | 'interface.helpBrowserDesktopChrome'
+  | 'interface.helpBrowserDesktopEdge'
+  | 'interface.helpBrowserIosOther'
+  | 'interface.helpBrowserIosSafari'
+  | 'interface.helpBrowserSamsungInternet';
+
+/** The sentences of the installation steps, none of which has a placeholder. */
+type StepKey =
+  | 'interface.helpStepAndroidInstall'
+  | 'interface.helpStepAndroidMenu'
+  | 'interface.helpStepChromeInstall'
+  | 'interface.helpStepConfirmInstall'
+  | 'interface.helpStepEdgeInstall'
+  | 'interface.helpStepIosOtherAdd'
+  | 'interface.helpStepIosOtherShare'
+  | 'interface.helpStepIosSafariAdd'
+  | 'interface.helpStepIosSafariConfirm'
+  | 'interface.helpStepIosSafariShare'
+  | 'interface.helpStepSamsungAdd'
+  | 'interface.helpStepSamsungConfirm'
+  | 'interface.helpStepSamsungMenu';
+
 /** The name of a browser, and the sentences of its installation steps, in order (IHM-02). */
-export type InstallGuide = Readonly<{ name: SentenceKey; steps: readonly SentenceKey[] }>;
+export type InstallGuide = Readonly<{ name: BrowserNameKey; steps: readonly StepKey[] }>;
 
 /** The installation guide of each browser; the confirmation is shared by Android and computers. */
 export const INSTALL_GUIDES: Readonly<Record<InstallBrowser, InstallGuide>> = {
