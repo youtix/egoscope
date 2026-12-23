@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { err, ok } from '@/lib/result';
 
 import { getDb } from './database';
+import { signalRollbacksAsAnotherCopy } from './other-copy-rollbacks';
 import { sequenceCounters } from './schema';
 import { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
 import { transaction } from './transaction';
@@ -59,6 +60,31 @@ describe('transaction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     expect(result).toStrictEqual({ ok: false, error: REFUSAL });
+    await expect(committedCounters(db)).resolves.toStrictEqual([]);
+  });
+
+  it('returns the failure of work that fails when the driver signals its rollback from another copy of drizzle-orm', async () => {
+    signalRollbacksAsAnotherCopy(db);
+
+    const result = await transaction(async (tx) => {
+      await writeCounter(tx, 'import_sequence');
+      return err(REFUSAL);
+    });
+
+    expect(result).toStrictEqual({ ok: false, error: REFUSAL });
+    await expect(committedCounters(db)).resolves.toStrictEqual([]);
+  });
+
+  it('throws the driver’s error, not the failure, when the rollback of refused work ends in another error', async () => {
+    const outcome = transaction(async (tx) => {
+      await writeCounter(tx, 'import_sequence');
+      vi.spyOn(tx, 'rollback').mockImplementation(() => {
+        throw new Error('Connection lost');
+      });
+      return err(REFUSAL);
+    });
+
+    await expect(outcome).rejects.toThrow('Connection lost');
     await expect(committedCounters(db)).resolves.toStrictEqual([]);
   });
 

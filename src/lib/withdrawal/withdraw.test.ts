@@ -7,6 +7,7 @@ import {
   events,
   journalEntries,
   recalculationJobs,
+  signalRollbacksAsAnotherCopy,
   withdrawalFingerprints,
 } from '@/lib/db';
 import { withdrawnEventCount } from '@/lib/events';
@@ -222,6 +223,7 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       return later(round === 1 ? err(UNREAD) : ok(undefined));
     };
 
+    signalRollbacksAsAnotherCopy(db);
     const withdrawn = await withdrawWith(db, event.id, {
       eventErasers: [comparing],
       telegramDeletions: [notifications],

@@ -10,6 +10,7 @@ import {
   createTestDatabase,
   events,
   games,
+  signalRollbacksAsAnotherCopy,
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import {
@@ -506,6 +507,7 @@ describe('the writer of a player’s evaluated cases', { timeout: DATABASE_TEST_
       recording(calls, 'never'),
     ];
 
+    signalRollbacksAsAnotherCopy(db);
     const written = await write([measured(kept.gameId, [kept.event.id, emptied.event.id])], {
       reactions,
     });

@@ -121,6 +121,7 @@ export {
   withdrawnEventCounter,
 } from './schema';
 export { isOutsideArchive } from './schema/archive';
+export { signalRollbacksAsAnotherCopy } from './other-copy-rollbacks';
 export { nextValue } from './sequence';
 export type { SequenceName } from './sequence';
 export { createTestDatabase, DATABASE_TEST_TIMEOUT_MS } from './test-database';
