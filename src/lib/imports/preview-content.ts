@@ -1,6 +1,6 @@
 // The content of a preview (IMP-07, IMP-08, IMP-22 to IMP-24, IMP-28, IMP-29): what the owner
-// decides on it, its mode, and its composition from the settled events of a result, with
-// the spot check, the confirmations that the save asks for and the digests.
+// decides on it, and its composition from the settled events of a result, with the spot
+// check, the confirmations that the save asks for and the digests.
 import 'server-only';
 
 import { checkLeadsAndLimitations } from '@/lib/ai-exchange';
@@ -97,26 +97,15 @@ export type Pasted = Readonly<{
   params: ParamReader;
 }>;
 
-/**
- * The mode of the import (IMP-22, IMP-28, IMP-29): a first import unless the player has
- * historical events in the retained coverage, when the owner's choice holds, addition by
- * default.
- */
-export function modesOf(
-  scope: ReplacementScope,
-  chosen: NonNullable<CheckDecisions['mode']> = 'addition',
-): Readonly<{ mode: ImportMode; offeredModes: readonly ImportMode[] }> {
-  return scope.deletedCount > 0
-    ? { mode: chosen, offeredModes: ['addition', 'replacement'] }
-    : { mode: 'first_import', offeredModes: ['first_import'] };
-}
+/** The mode of an import with the modes offered to the owner (IMP-22, IMP-28, IMP-29). */
+export type Modes = Readonly<{ mode: ImportMode; offeredModes: readonly ImportMode[] }>;
 
 /** What a preview is built from, once its events are settled. */
 export type Settled = Readonly<{
   pasted: Pasted;
   tied: Tied;
   coverage: RetainedCoverage;
-  modes: ReturnType<typeof modesOf>;
+  modes: Modes;
   replacement: ReplacementScope | null;
   previewed: PreviewEvents;
   verdicts: CheckDecisions['verdicts'];

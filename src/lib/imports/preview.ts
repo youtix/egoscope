@@ -8,12 +8,13 @@ import { err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
 import { replacementScope } from './duplicates';
-import { modesOf, previewOf } from './preview-content';
+import { previewOf } from './preview-content';
 import { previewEvents } from './preview-events';
 import { scopedChecks } from './preview-scope';
 import { readAndTie } from './preview-tie';
 
-import type { CheckDecisions, Pasted, Preview } from './preview-content';
+import type { ReplacementScope } from './duplicates';
+import type { CheckDecisions, Modes, Pasted, Preview } from './preview-content';
 import type { TieRefusal } from './preview-tie';
 import type { Database } from '@/lib/db';
 import type { Result } from '@/lib/result';
@@ -50,6 +51,20 @@ async function refuse({ db, request, text }: Pasted, refusal: TieRefusal): Promi
     });
   });
   return err({ kind: 'result_refused', ...refusal });
+}
+
+/**
+ * The mode of the import (IMP-22, IMP-28, IMP-29): a first import unless the player has
+ * historical events in the retained coverage, when the owner's choice holds, addition by
+ * default.
+ */
+function modesOf(
+  scope: ReplacementScope,
+  chosen: NonNullable<CheckDecisions['mode']> = 'addition',
+): Modes {
+  return scope.deletedCount > 0
+    ? { mode: chosen, offeredModes: ['addition', 'replacement'] }
+    : { mode: 'first_import', offeredModes: ['first_import'] };
 }
 
 /**
