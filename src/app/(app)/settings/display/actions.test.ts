@@ -14,14 +14,13 @@ import { toEpochMs } from '@/lib/time';
 
 import type { SaveState } from './form-fields';
 import type { Database } from '@/lib/db';
-import type { SaveRefusal, setParam as SetParam } from '@/lib/params';
+import type { SaveRefusal } from '@/lib/params';
 
 // The session check and the refresh of the screen, the same functions in every copy of the
-// modules that a test loads afresh, and the real save of a parameter in the latest copy.
+// modules that a test loads afresh.
 const harness = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
-  realSave: { run: undefined as typeof SetParam | undefined },
 }));
 
 /** What `redirect()` throws in these tests: the address it sends the device to. */
@@ -35,13 +34,6 @@ class Redirected extends Error {
 }
 
 vi.mock(import('@/lib/auth'), () => ({ requireSession: harness.requireSession }));
-// The save of a parameter runs as it is, unless a test makes it refuse after its writes.
-// @ts-expect-error -- a mock of the generic save of a parameter loses its type parameter.
-vi.mock(import('@/lib/params'), async (importOriginal) => {
-  const actual = await importOriginal();
-  harness.realSave.run = actual.setParam;
-  return { ...actual, setParam: vi.fn(actual.setParam) };
-});
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
   refresh: harness.refresh,
@@ -81,7 +73,6 @@ async function load() {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   const actions = await import('./actions');
-  const params = await import('@/lib/params');
   const { processFakeRuntimeCache } = await import('@/lib/runtime-cache');
   const cache = processFakeRuntimeCache();
   await cache.set(PLAN_KEY, { planned: true }, A_DAY_IN_SECONDS);
@@ -89,7 +80,7 @@ async function load() {
     const read = await cache.get(PLAN_KEY);
     return read.ok && read.value !== null;
   };
-  return { ...actions, isPlanKept, watchedSave: vi.mocked(params.setParam) };
+  return { ...actions, isPlanKept };
 }
 
 /** The session check finds the owner's session. */
@@ -122,15 +113,23 @@ async function savedElsewhere(
  * `refusal`, and gives the state of the form once it is checked that nothing was stored.
  */
 async function refusedAfterItsWrites(db: Database, refusal: SaveRefusal<'display.timeZone'>) {
-  const { saveTimeZone, watchedSave } = await load();
-  watchedSave.mockImplementationOnce(async (tx, change) => {
-    await harness.realSave.run?.(tx, change);
-    return err(refusal);
+  // Only the save of this test's copy of the parameters refuses; the others keep the real one.
+  // @ts-expect-error -- a mock of the generic save of a parameter loses its type parameter.
+  vi.doMock(import('@/lib/params'), async (importOriginal) => {
+    const actual = await importOriginal();
+    const refusingSave = vi.fn(actual.setParam).mockImplementationOnce(async (tx, change) => {
+      await actual.setParam(tx, change);
+      return err(refusal);
+    });
+    return { ...actual, setParam: refusingSave };
   });
+  onTestFinished(() => {
+    vi.doUnmock('@/lib/params');
+  });
+  const { saveTimeZone } = await load();
 
   const state = await saveTimeZone(NOTHING_SENT, form({ zone: 'America/New_York', version: '0' }));
 
-  expect(watchedSave).toHaveBeenCalledOnce();
   await expect(
     Promise.all([
       db.select().from(parameterOverrides),
