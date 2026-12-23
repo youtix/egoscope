@@ -1,8 +1,7 @@
 // The names of the fields that are the split's own, beside those of each sheet that the
 // shared parts give (`sheetFieldNames(sheetPrefix(index))`), and their reading from the form
-// that schema.ts parses. The server renders every sheet's fields (split-read.tsx), since the
-// client form cannot import the shared parts, whose module also holds server code; the form
-// shows and hides them.
+// that schema.ts parses. The server renders the fields of every sheet ahead (split-read.tsx),
+// and the client form shows, orders and hides them.
 
 import { sheetFieldNames, sheetPrefix } from '@/lib/screen-parts';
 

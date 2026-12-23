@@ -15,9 +15,9 @@ import type { ReactNode } from 'react';
 
 /**
  * What the split screen shows: the type to split, every sheet that the form offers, with its
- * fields, and the one question on the broadening, all rendered here, since the client form
- * cannot import the shared parts, whose module also holds server code. A type that offers no
- * split gets them too: the form that the owner is writing outlives such a read.
+ * fields, and the one question on the broadening, all rendered here ahead: the client form
+ * only shows, orders and hides them. A type that offers no split gets them too: the form that
+ * the owner is writing outlives such a read.
  */
 type SplitScreenRead = Readonly<{
   original: OriginalType;
