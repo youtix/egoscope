@@ -15,7 +15,7 @@ import type { DefinedTerm, SentenceKey } from '@/lib/wording';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
-export type ParameterListProps = Readonly<{ screen: ParametersScreen }>;
+type ParameterListProps = Readonly<{ screen: ParametersScreen }>;
 
 /** A row of the registry that this screen edits: it holds a value, set here (CL-IHM-23). */
 type EditableRow = Extract<RegistryRow, Readonly<{ setting: Setting }>>;

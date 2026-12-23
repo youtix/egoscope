@@ -16,7 +16,7 @@ export const VERSION_FIELD = 'version';
  * which the next save sends, and its value written as the registry writes it, with its
  * unit, as the journal entry of that change does (CL-IHM-18, TRV-35).
  */
-export type StandingSetting = Readonly<{ version: number; written: string }>;
+type StandingSetting = Readonly<{ version: number; written: string }>;
 
 /**
  * What a form of the parameters screen shows after a save or a restore: the error of its
