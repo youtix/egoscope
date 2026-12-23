@@ -21,7 +21,7 @@ import type {
   CaseListLabel,
   CaseListProps,
 } from '@/lib/ui';
-import type { DefinedTerm, SentenceKey } from '@/lib/wording';
+import type { DefinedTerm } from '@/lib/wording';
 import type { Route } from 'next';
 
 /** The address of a case's page, which every case of the list opens (IHM-24). */
@@ -47,8 +47,15 @@ const termLabel = (
   text = definition(term).label,
 ): CaseListLabel => ({ text, term, plain: isPlain(term) });
 
+/** The labels of the facts of a case that name no term. */
+type FactWords =
+  | 'sensitivity.caseOrigin'
+  | 'sensitivity.statusReason'
+  | 'sensitivity.criteriaMet'
+  | 'sensitivity.minutesPlayed';
+
 /** A fact of a case under a label that names no term. */
-const fact = (key: string, words: SentenceKey, values: readonly string[]): CaseListFact => ({
+const fact = (key: string, words: FactWords, values: readonly string[]): CaseListFact => ({
   key,
   label: { text: sentence(words) },
   values,
@@ -58,7 +65,11 @@ const fact = (key: string, words: SentenceKey, values: readonly string[]): CaseL
 // The groups of IHM-24, in its order, each with its heading and the term it names.
 const GROUPS: readonly Readonly<{
   key: keyof CaseGroups;
-  heading: SentenceKey;
+  heading:
+    | 'sensitivity.validCases'
+    | 'sensitivity.excludedCases'
+    | 'sensitivity.notMeasurableCases'
+    | 'sensitivity.awaitingGameCases';
   term?: DefinedTerm;
 }>[] = [
   { key: 'measured', heading: 'sensitivity.validCases', term: 'validCase' },

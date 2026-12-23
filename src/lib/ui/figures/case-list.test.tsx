@@ -136,7 +136,7 @@ const FILLED: readonly CaseListGroup<CasePath>[] = [
   groupOf('awaitingGame', 'Cases awaiting their game', []),
 ];
 
-const NO_MATCH = {
+const NO_MATCH: NonNullable<CaseListProps<Path, CasePath>['noMatch']> = {
   title: 'No case of this origin',
   reason: 'No case has the origin you chose. Clear the filters to see every case.',
   clearLabel: 'Clear the filters',

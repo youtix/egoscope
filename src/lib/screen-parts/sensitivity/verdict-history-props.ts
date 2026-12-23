@@ -9,20 +9,20 @@ type Verdict = VerdictAndConfidence['verdict'];
 
 // The words of each verdict level, direction and profile confidence, those the Verdict
 // figure and the summary write (SEN-23 to SEN-25).
-const LEVEL_WORDS: Readonly<Record<Verdict['level'], SentenceKey>> = {
+const LEVEL_WORDS = {
   inconclusive: 'sensitivity.inconclusive',
   possible: 'sensitivity.possible',
   probable: 'sensitivity.probable',
-};
-const DIRECTION_WORDS: Readonly<Record<NonNullable<Verdict['direction']>, SentenceKey>> = {
+} as const satisfies Record<Verdict['level'], SentenceKey>;
+const DIRECTION_WORDS = {
   increase: 'sensitivity.increase',
   decrease: 'sensitivity.decrease',
-};
-const CONFIDENCE_WORDS: Readonly<Record<VerdictAndConfidence['profileConfidence'], SentenceKey>> = {
+} as const satisfies Record<NonNullable<Verdict['direction']>, SentenceKey>;
+const CONFIDENCE_WORDS = {
   low: 'sensitivity.lowConfidence',
   medium: 'sensitivity.mediumConfidence',
   high: 'sensitivity.highConfidence',
-};
+} as const satisfies Record<VerdictAndConfidence['profileConfidence'], SentenceKey>;
 
 /** A verdict and a confidence in words: "possible, increase" and "Medium" (SEN-23, SEN-24, SEN-25). */
 function stateOf({ verdict, profileConfidence }: VerdictAndConfidence): VerdictHistoryState {
