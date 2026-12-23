@@ -8,11 +8,24 @@ import {
   getDb,
   getDirectDb,
   incidents,
+  outboxFacts,
   statsSourceVersions,
 } from '@/lib/db';
+import { withQuota } from '@/lib/quotas';
 import { createFakeStatsSource } from '@/lib/stats-source';
-import { DATABASE_TEST_TIMEOUT_MS, insertLeagueSeason, noQueryDatabase } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertLeagueSeason,
+  noQueryDatabase,
+  setOwnerParam,
+} from '@/lib/testing';
+import {
+  fixedClock,
+  installFakeClock,
+  localOccurrenceInstant,
+  toEpochMs,
+  toIsoDate,
+} from '@/lib/time';
 
 import { competitionDayOf, lateDays, nextProbeAt, refreshThreshold } from './daily-timing';
 
@@ -29,10 +42,21 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const INSTANCE_COUNTERS = Symbol.for('egoscope.wake-plan.instance-counters');
-const MINUTE = 60_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const utc = (day: number, hour: number, minute = 0) =>
   toEpochMs(Date.UTC(2026, 10, day, hour, minute));
+// 15 March 2025: New York on summer time since the 9th, Paris on winter time until the 30th.
+const fifteenthOfMarch = (hour: number, minute = 0) =>
+  toEpochMs(Date.UTC(2025, 2, 15, hour, minute));
+const inParis = (on: string, time: string) =>
+  localOccurrenceInstant(toIsoDate(on), time, 'Europe/Paris');
+// The pass that settles the series in the tests that name it.
+const PASS_ID = '9c4f1a2e-6b3d-4e58-8a07-2d5e9b1c7f30';
+// Of the 25 requests a day: levels 3 to 5 may use 22.5 (STA-39), so 22 leave only the reserve.
+const REQUESTS_PER_DAY = 25;
+const USED_BEFORE_THE_RESERVE = 22;
 // The update due on 8 November 2026 at 15:00 in Paris, whose competition day is the 7th.
 const AT = utc(8, 14);
 // The last tip-off of the 7th, 19:30 in New York, and its threshold three hours later.
@@ -97,6 +121,30 @@ describe('the timing of the daily update', () => {
       expect(refreshThreshold(LAST_TIP_OFF, 12)).toBe(utc(8, 12, 30));
     });
 
+    it('[CL-TRV-03] [STA-32] [CL-TRV-23] gives the worked day and threshold of 17 November 2026', () => {
+      // Due on 18 November 2026 at 15:00 in Paris; the last game of the 17th at 22:30 in New York.
+      expect(competitionDayOf(utc(18, 14))).toBe('2026-11-17');
+      expect(refreshThreshold(utc(18, 3, 30), 3)).toBe(utc(18, 6, 30));
+      expect(inParis('2026-11-18', '07:30')).toBe(utc(18, 6, 30));
+    });
+
+    it('[CL-TRV-03] [STA-32] [CL-TRV-23] gives the worked day and threshold of 14 March 2025, New York on summer time and Paris not yet', () => {
+      // 00:00 in New York on the 15th, on summer time, and the millisecond before it.
+      const midnight = fifteenthOfMarch(4);
+      const justBefore = toEpochMs(midnight - 1);
+      // Due at 15:00 in Paris, and at 15:00 in Los Angeles.
+      const dueAt = [fifteenthOfMarch(14), fifteenthOfMarch(22)];
+      expect([...dueAt, midnight, justBefore].map((at) => competitionDayOf(at))).toStrictEqual([
+        '2025-03-14',
+        '2025-03-14',
+        '2025-03-14',
+        '2025-03-13',
+      ]);
+      // The last game of the 14th at 22:30 in New York: the threshold at 06:30 in Paris.
+      expect(refreshThreshold(fifteenthOfMarch(2, 30), 3)).toBe(fifteenthOfMarch(5, 30));
+      expect(inParis('2025-03-15', '06:30')).toBe(fifteenthOfMarch(5, 30));
+    });
+
     it('[CL-TRV-23] puts the next probe one interval later, strictly after the instant', () => {
       expect(nextProbeAt(AT, AT, HOUR)).toBe(AT + HOUR);
       expect(nextProbeAt(AT, toEpochMs(AT + HOUR - 1), HOUR)).toBe(AT + HOUR);
@@ -122,6 +170,10 @@ describe('the timing of the daily update', () => {
       expect(lateDays(day('2026-11-07'), [late('2026-11-04')], played)).toBe(1);
       expect(lateDays(day('2026-11-07'), [late('2026-11-05'), late('2026-11-04')], played)).toBe(3);
       expect(lateDays(day('2026-11-07'), [], played)).toBe(1);
+      // A run without a competition day, older than any, sets no bound.
+      const dayless = { competitionDayOn: null, trigger: 'on_demand', result: 'failed' } as const;
+      const runs = [late('2026-11-05'), late('2026-11-04'), dayless];
+      expect(lateDays(day('2026-11-07'), runs, played)).toBe(3);
     });
   });
 
@@ -145,9 +197,10 @@ describe('the timing of the daily update', () => {
         found: true,
       });
 
-      expect(reads.mock.calls.map(([, request]) => request)).toStrictEqual([
-        { knownVersion: null },
-        { knownVersion: null },
+      // Each call has ten seconds.
+      expect(reads.mock.calls.map(([call, request]) => [call.deadline, request])).toStrictEqual([
+        [AT + MINUTE + 10 * SECOND, { knownVersion: null }],
+        [AT + 3 * MINUTE + 10 * SECOND, { knownVersion: null }],
       ]);
       await expect(wakePlan.drainCounters()).resolves.toStrictEqual({
         ok: true,
@@ -174,14 +227,19 @@ describe('the timing of the daily update', () => {
       const unchanged = await probe({ ...atThreshold, state: known }, toEpochMs(AT + HOUR));
       source.inject({ kind: 'outage', times: 1 });
       const failed = await probe({ ...atThreshold, state: known }, AT);
+      // The shortest interval the plan may hold, a minute.
+      const everyMinute = { ...known, intervalMinutes: 1 };
+      const shortest = await probe({ ...atThreshold, state: everyMinute }, AT);
 
-      expect([read, unchanged, failed]).toStrictEqual([
+      expect([read, unchanged, failed, shortest]).toStrictEqual([
         { found: false, next: { ...atThreshold, dueAt: AT + HOUR, state: known } },
         { found: false, next: { ...atThreshold, dueAt: AT + 2 * HOUR, state: known } },
         { found: false, next: { ...atThreshold, dueAt: AT + HOUR, state: known } },
+        { found: false, next: { ...atThreshold, dueAt: AT + MINUTE, state: everyMinute } },
       ]);
       expect(reads.mock.calls.map(([, request]) => request.knownVersion)).toStrictEqual([
         null,
+        VERSION,
         VERSION,
         VERSION,
       ]);
@@ -193,11 +251,22 @@ describe('the timing of the daily update', () => {
       const { source, reads } = spiedSource();
       const probe = timing.publicationProbe(source);
 
-      await expect(probe({ ...PROBE, state: {} }, AT)).resolves.toStrictEqual({ found: true });
       const stopped = { ...PROBE, state: { threshold: THRESHOLD, intervalMinutes: 0 } };
-      await expect(probe(stopped, AT)).resolves.toStrictEqual({ found: true });
       const named = { ...PROBE, state: { threshold: 'soon', intervalMinutes: 60 } };
-      await expect(probe(named, AT)).resolves.toStrictEqual({ found: true });
+      const hourly = { ...PROBE, state: { threshold: THRESHOLD, intervalMinutes: 'hourly' } };
+      const answers = [
+        await probe({ ...PROBE, state: {} }, AT),
+        await probe(stopped, AT),
+        await probe(named, AT),
+        await probe(hourly, AT),
+      ];
+
+      expect(answers).toStrictEqual([
+        { found: true },
+        { found: true },
+        { found: true },
+        { found: true },
+      ]);
 
       expect(reads).not.toHaveBeenCalled();
       await expect(wakePlan.drainCounters()).resolves.toStrictEqual({
@@ -253,12 +322,13 @@ describe('the timing of the daily update', () => {
         db.transaction(async (tx) => loaded.timing.settleLateDays(tx, input));
       const SERIES = {
         found: 'no_refresh',
+        hasLanded: false,
         trigger: 'scheduled',
         competitionDay: day('2026-11-07'),
         lastRefreshAt: utc(6, 12, 30),
       } as const;
 
-      it('[CL-TRV-23] lets the run go at once after a day without games, without a read', async () => {
+      it('[CL-TRV-23] [CL-TRV-03] lets the run go at once after a day without games, its day taken from its due instant, without a read', async () => {
         const { source, reads } = spiedSource();
         const check = loaded.timing.refreshReadiness(source);
 
@@ -267,7 +337,76 @@ describe('the timing of the daily update', () => {
         await expect(check(db, { ...WAITING, dueAt }, dueAt)).resolves.toStrictEqual({
           ready: true,
         });
+        // Due on the 10th at 15:00 in Honolulu, checked at 20:00 there, past midnight in New
+        // York: still the games of the 9th, none, and not those of the 10th.
+        const honolulu = { ...WAITING, dueAt: utc(11, 1), startedAt: utc(11, 1) };
+        await expect(check(db, honolulu, utc(11, 6))).resolves.toStrictEqual({ ready: true });
         expect(reads).not.toHaveBeenCalled();
+      });
+
+      it('[STA-32] [CL-TRV-23] reads the delay and the probe interval from their parameters', async () => {
+        await setOwnerParam(db, 'games.dailyUpdateDelayHours', 5);
+        await setOwnerParam(db, 'scheduler.statsProbeIntervalMinutes', 30);
+        const { source } = spiedSource();
+        // At 05:00 UTC: past 03:30, but not past the last tip-off plus five hours.
+        source.refresh(utc(8, 5));
+
+        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+
+        const state = { threshold: utc(8, 5, 30), intervalMinutes: 30, version: 'publication r2' };
+        expect(answer).toStrictEqual({
+          ready: false,
+          probe: { kind: 'stats-source-refresh', dueAt: AT + 30 * MINUTE, state },
+        });
+      });
+
+      /** Uses `count` requests of the source's quota of the day, set to 25. */
+      const useQuota = async (count: number, isPriority: boolean) => {
+        await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
+        const other = createFakeStatsSource();
+        const call = { deadline: toEpochMs(AT + HOUR), signal: new AbortController().signal };
+        for (let used = 0; used < count; used += 1) {
+          const request = {
+            service: 'statsSource',
+            estimate: { requests: 1 },
+            priority: isPriority,
+          } as const;
+          await withQuota(db, request, async () =>
+            other.getPublication(call, { knownVersion: null }),
+          );
+        }
+      };
+
+      it('[STA-39] [STA-40] [CL-TRV-23] reads the publication as priority work, through the reserve of the quota', async () => {
+        await useQuota(USED_BEFORE_THE_RESERVE, false);
+        const { source, reads } = spiedSource();
+
+        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+
+        expect(answer).toStrictEqual({ ready: true });
+        expect(reads).toHaveBeenCalledOnce();
+      });
+
+      it('[STA-39] [CL-TRV-23] stores nothing and keeps the last read when the quota defers the read', async () => {
+        await store('publication r0', utc(7, 12, 30), AT - 2 * HOUR);
+        await useQuota(REQUESTS_PER_DAY, true);
+        const { source, reads } = spiedSource();
+
+        const answer = await loaded.timing.refreshReadiness(source)(db, WAITING, AT);
+
+        const state = { threshold: THRESHOLD, intervalMinutes: 60, version: 'publication r0' };
+        expect(answer).toStrictEqual({
+          ready: false,
+          probe: { kind: 'stats-source-refresh', dueAt: AT + HOUR, state },
+        });
+        expect(reads).not.toHaveBeenCalled();
+        await expect(publication()).resolves.toStrictEqual([
+          {
+            version: 'publication r0',
+            refreshedAt: new Date(utc(7, 12, 30)),
+            fetchedAt: new Date(AT - 2 * HOUR),
+          },
+        ]);
       });
 
       it('[STA-32] [CL-TRV-23] waits for the last played tip-off plus the delay, reads and stores the publication, and probes an hour later', async () => {
@@ -379,15 +518,56 @@ describe('the timing of the daily update', () => {
         await expect(sourceLate()).resolves.toStrictEqual([]);
       });
 
-      it('[CL-TRV-23] [STA-37] closes the incident when a refresh lands, whatever the trigger, and keeps it after a day without games', async () => {
-        await settle({ ...SERIES, lastRefreshAt: null, recentRuns: [late('2026-11-05')] });
+      it('[CL-TRV-23] [STA-37] takes a day whose games are all postponed or canceled for a day without games', async () => {
+        // The one game of the 5th postponed: late on the 4th and on the 7th.
+        await db
+          .update(games)
+          .set({ status: 'postponed' })
+          .where(eq(games.gameDayOn, '2026-11-05'));
+
+        await settle({ ...SERIES, recentRuns: [succeeded('2026-11-05'), late('2026-11-04')] });
+
+        await expect(sourceLate()).resolves.toStrictEqual([
+          { openedAt: new Date(utc(6, 12, 30)), status: 'open' },
+        ]);
+      });
+
+      it('[CL-TRV-23] [STA-37] opens the incident after the late days of its parameter, the day of the earliest run counted', async () => {
+        await setOwnerParam(db, 'scheduler.statsLateDaysBeforeIncident', 3);
+
+        await settle({ ...SERIES, recentRuns: [late('2026-11-05')] });
+        const twoDays = await sourceLate();
+        await settle({ ...SERIES, recentRuns: [late('2026-11-05'), late('2026-11-04')] });
+
+        expect(twoDays).toStrictEqual([]);
+        await expect(sourceLate()).resolves.toStrictEqual([
+          { openedAt: new Date(utc(6, 12, 30)), status: 'open' },
+        ]);
+      });
+
+      it('[CL-TRV-23] [STA-37] [TEL-15] closes the incident when a refresh lands, whatever the trigger and after a day without games, in the pass given', async () => {
+        const first = { ...SERIES, lastRefreshAt: null, passId: PASS_ID };
+        await settle({ ...first, recentRuns: [late('2026-11-05')] });
         await settle({ ...SERIES, found: 'no_competition_day', recentRuns: [] });
         const open = await sourceLate();
-        await settle({ ...SERIES, found: 'refresh', trigger: 'on_demand', recentRuns: [] });
+        const landed = {
+          found: 'no_competition_day',
+          hasLanded: true,
+          trigger: 'on_demand',
+        } as const;
+        await settle({ ...SERIES, ...landed, recentRuns: [], passId: PASS_ID });
 
         expect(open).toStrictEqual([{ openedAt: new Date(AT), status: 'open' }]);
         await expect(sourceLate()).resolves.toStrictEqual([
           { openedAt: new Date(AT), status: 'closed' },
+        ]);
+        const facts = await db
+          .select({ kind: outboxFacts.kind, passId: outboxFacts.passId })
+          .from(outboxFacts)
+          .orderBy(outboxFacts.id);
+        expect(facts).toStrictEqual([
+          { kind: 'incident_opened', passId: PASS_ID },
+          { kind: 'incident_closed', passId: PASS_ID },
         ]);
       });
     },

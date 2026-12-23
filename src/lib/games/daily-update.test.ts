@@ -10,6 +10,7 @@ import {
   statsSourceVersions,
   taskRuns,
 } from '@/lib/db';
+import { open } from '@/lib/incidents';
 import { ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
@@ -25,9 +26,7 @@ import type { FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
-const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-const HOUR = 60 * MINUTE;
+const HOUR = 3_600_000;
 const utc = (month: number, day: number, hours: number) =>
   toEpochMs(Date.UTC(2026, month - 1, day) + hours * HOUR);
 // The update due on 8 November 2026 at 15:00 in Paris, for the games of the 7th, whose
@@ -37,6 +36,9 @@ const REFRESHED_AT = utc(11, 8, 12.5);
 // Between the 2025-26 Finals and the first game of 2026-27, at 15:00 in Paris.
 const SUMMER = utc(7, 1, 13);
 const SOURCE = 'sportsdataverse_espn' as const;
+// The last refresh before an incident "not refreshed since" of the tests that open one.
+const SINCE = utc(11, 6, 12.5);
+const OPENED = new Date(SINCE);
 // The pass that started the runs written here.
 const PASS_ID = '5b0e2c4d-8a17-4f36-9c21-3d7e6a9f0b58';
 const RUN: DailyUpdateRun = {
@@ -133,6 +135,11 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       .where(
         and(eq(incidents.kind, 'stats_source_unavailable'), eq(incidents.causeKey, 'source_late')),
       );
+  /** "Stats source unavailable" of the cause "not refreshed since", open since the 6th. */
+  const openSourceLate = async () =>
+    db.transaction(async (tx) =>
+      open(tx, { kind: 'stats_source_unavailable', cause: 'source_late', since: SINCE }),
+    );
 
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
@@ -201,23 +208,32 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const missing = { consolidatedAt: new Date(SUMMER), homeLinesPublished: false };
     const awaited = await set({ ...missing, gameDayOn: awaitedFrom });
     const unavailable = await set({ ...missing, gameDayOn: addDays(awaitedFrom, -1) });
+    const away = { homeLinesPublished: true, awayLinesPublished: false, gameDayOn: awaitedFrom };
+    const awayAwaited = await set(away);
+    // A postponed game is never consolidated: it keeps no season read.
+    const postponed = await set({ status: 'postponed', consolidatedAt: null });
 
     await expect(plan(summer)).resolves.toStrictEqual(
       ok({ found: 'no_competition_day', lastRefreshAt: REFRESHED_AT }),
     );
     const finished = unit('season_box_scores', '2025-26', 3);
-    expect([consolidated, pending, awaited, unavailable]).toStrictEqual([
+    expect([consolidated, pending, awaited, unavailable, awayAwaited, postponed]).toStrictEqual([
       [...DAILY, RECORDS],
       [...DAILY, finished, RECORDS],
+      [...DAILY, finished, RECORDS],
+      [...DAILY, RECORDS],
       [...DAILY, finished, RECORDS],
       [...DAILY, RECORDS],
     ]);
   });
 
-  it('[CL-STA-28] [CL-STA-30] queues both candidate seasons while the stored spans cannot tell the season', async () => {
+  it('[CL-STA-28] [CL-STA-30] queues both candidate seasons while the stored spans cannot tell the season, no game to judge a refresh by', async () => {
     await world(SUMMER, []);
+    await openSourceLate();
 
-    await plan({ at: SUMMER, competitionDay: toIsoDate('2026-06-30') });
+    await expect(
+      plan({ at: SUMMER, competitionDay: toIsoDate('2026-06-30') }),
+    ).resolves.toStrictEqual(ok({ found: 'no_competition_day', lastRefreshAt: REFRESHED_AT }));
 
     await expect(units()).resolves.toStrictEqual([
       unit('season_games', '2025-26', 2),
@@ -226,6 +242,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       unit('season_box_scores', '2026-27', 3),
       RECORDS,
     ]);
+    await expect(sourceLate()).resolves.toStrictEqual([{ openedAt: OPENED, status: 'open' }]);
   });
 
   it('[CL-STA-29] [STA-42] [IMP-34] asks for the installation read until it is finished, then for each history, a pending case first', async () => {
@@ -233,21 +250,29 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await insertLeagueSeason(db, '2026-27');
     await insertLeagueSeason(db, '2025-26');
     await insertPlayer(db, { source: 'p01' });
-    // His directory already names a season of his: his history still waits for the read.
-    await db.insert(playerDirectoryEntries).values({
-      statsSource: SOURCE,
-      season: '2025-26',
-      sourcePlayerRef: 'p01',
-      displayName: 'Ansel Varga',
-      searchNames: ['ansel varga'],
-      fetchedAt: new Date(AT),
-    });
+    // His directory already names two seasons of his: his history still waits for the read.
+    await db.insert(playerDirectoryEntries).values(
+      ['2024-25', '2025-26'].map((season) => ({
+        statsSource: SOURCE,
+        season,
+        sourcePlayerRef: 'p01',
+        displayName: 'Ansel Varga',
+        searchNames: ['ansel varga'],
+        fetchedAt: new Date(AT),
+      })),
+    );
+    const pendingCaseDays = new Map([[leaguePlayerId('p01'), [toIsoDate('2025-11-01')]]]);
+    const replan = async (days: DailyUpdateRun['pendingCaseDays']) => {
+      await db.delete(fetchQueueItems).where(eq(fetchQueueItems.isManualRefetch, false));
+      await plan({ pendingCaseDays: days });
+      return units();
+    };
 
-    await plan({ pendingCaseDays: new Map([[leaguePlayerId('p01'), [toIsoDate('2025-11-01')]]]) });
+    await plan({ pendingCaseDays });
     const reading = await units();
-    await db.delete(fetchQueueItems).where(eq(fetchQueueItems.isManualRefetch, false));
     await world(AT, []);
-    await plan({ pendingCaseDays: new Map([[leaguePlayerId('p01'), [toIsoDate('2025-11-01')]]]) });
+    const withCase = await replan(pendingCaseDays);
+    const withoutCase = await replan(new Map());
 
     const installation = ['2025-26', '2024-25'].flatMap((season) => [
       unit('season_games', season, 5),
@@ -259,10 +284,19 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       unit('season_players', '2026-27', 5),
       ...installation,
     ]);
-    await expect(units()).resolves.toStrictEqual([
-      ...DAILY,
-      RECORDS,
-      unit('season_box_scores', '2025-26', 4),
+    expect([withCase, withoutCase]).toStrictEqual([
+      [
+        ...DAILY,
+        RECORDS,
+        unit('season_box_scores', '2024-25', 5),
+        unit('season_box_scores', '2025-26', 4),
+      ],
+      [
+        ...DAILY,
+        RECORDS,
+        unit('season_box_scores', '2024-25', 5),
+        unit('season_box_scores', '2025-26', 5),
+      ],
     ]);
   });
 
@@ -343,6 +377,33 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(reads).toHaveBeenCalledTimes(3);
   });
 
+  it('[CL-TRV-23] [STA-37] closes the incident after a day without games once a refresh passed the threshold of the last day with games', async () => {
+    // Due on the 10th: no game on the 9th; the last games are those of the 7th, threshold 03:30
+    // UTC on the 8th.
+    const tenth = { at: utc(11, 10, 14), competitionDay: toIsoDate('2026-11-09') };
+    await world(tenth.at, ['2026-27']);
+    await openSourceLate();
+    const source = createFakeStatsSource();
+    const reads = vi.spyOn(source, 'getPublication');
+    source.refresh(utc(11, 8, 2));
+
+    const before = await plan(tenth, source);
+    const kept = await sourceLate();
+    source.refresh(utc(11, 10, 12.5));
+    const landed = await plan(tenth, source);
+    const again = await plan(tenth, source);
+
+    expect([before, landed, again]).toStrictEqual([
+      ok({ found: 'no_competition_day', lastRefreshAt: utc(11, 8, 2) }),
+      ok({ found: 'no_competition_day', lastRefreshAt: utc(11, 10, 12.5) }),
+      ok({ found: 'no_competition_day', lastRefreshAt: utc(11, 10, 12.5) }),
+    ]);
+    expect(kept).toStrictEqual([{ openedAt: OPENED, status: 'open' }]);
+    await expect(sourceLate()).resolves.toStrictEqual([{ openedAt: OPENED, status: 'closed' }]);
+    // Once a refresh past that threshold is stored, a day without games reads nothing.
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
   it('[STA-32] [CL-STA-29] answers that the source is not configured, and settles no late day', async () => {
     await world(AT, ['2026-27']);
     // A refused value makes the whole configuration invalid, the source's included.
@@ -360,125 +421,5 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(answer).toStrictEqual({ ok: false, error: { kind: 'not_configured' } });
     await expect(sourceLate()).resolves.toStrictEqual([]);
-  });
-
-  it('[CL-TRV-23] gives the values of the status lines: waiting, then late, in the zone passed in', async () => {
-    onTestFinished(installFakeClock(fixedClock(AT)));
-    const state = async (at: number, timeZone = 'Europe/Paris') =>
-      loaded.update.dailyUpdateState(db, { at: toEpochMs(at), timeZone });
-    const none = await state(AT);
-    const [run] = await db
-      .insert(taskRuns)
-      .values({
-        taskKey: 'statistics-update',
-        passId: PASS_ID,
-        trigger: 'scheduled',
-        dueAt: new Date(AT),
-        startedAt: new Date(AT),
-      })
-      .returning({ id: taskRuns.id });
-    const id = run?.id ?? 0;
-    // Before any probe and any read of the publication, then after three probes.
-    const unread = await state(AT + 30 * MINUTE);
-    const seen = { probeCount: 3, lastRefreshSeenAt: new Date(utc(11, 7, 12.5)) };
-    await db.update(taskRuns).set(seen).where(eq(taskRuns.id, id));
-    await db.insert(statsSourceVersions).values({
-      statsSource: SOURCE,
-      resource: 'publication',
-      version: 'publication r1',
-      sourceRefreshedAt: new Date(utc(11, 8, 11)),
-      fetchedAt: new Date(AT + 20 * MINUTE),
-    });
-    const waiting = await state(AT + 80 * MINUTE);
-    const inNewYork = await state(AT + 80 * MINUTE, 'America/New_York');
-    // 03:00 on the 9th in Auckland: the day of the run, and of its cut-off, is the 9th there.
-    const inAuckland = await state(AT + 80 * MINUTE, 'Pacific/Auckland');
-    const progress = { progressAt: new Date(AT + 90 * MINUTE) };
-    await db.update(taskRuns).set(progress).where(eq(taskRuns.id, id));
-    const working = await state(AT + 90 * MINUTE);
-    const ended = { finishedAt: new Date(utc(11, 8, 19)), result: 'source_late' } as const;
-    await db.update(taskRuns).set(ended).where(eq(taskRuns.id, id));
-    const late = await state(utc(11, 8, 19));
-    await db.update(taskRuns).set({ result: 'succeeded' }).where(eq(taskRuns.id, id));
-    const succeeded = await state(utc(11, 8, 19));
-    // A manual run that has started never waits for the source.
-    const manualAt = new Date(utc(11, 8, 20));
-    await db.insert(taskRuns).values({
-      taskKey: 'statistics-update',
-      passId: PASS_ID,
-      trigger: 'on_demand',
-      dueAt: manualAt,
-      startedAt: manualAt,
-    });
-    const manual = await state(utc(11, 8, 20));
-
-    const ends = [working, succeeded, manual];
-    expect([none, unread, waiting, inNewYork, inAuckland, late, ...ends]).toStrictEqual([
-      null,
-      {
-        kind: 'waiting',
-        lastRefreshAt: null,
-        probes: 0,
-        nextProbeAt: AT + HOUR,
-        cutoffAt: utc(11, 8, 19),
-      },
-      {
-        kind: 'waiting',
-        lastRefreshAt: utc(11, 8, 11),
-        probes: 3,
-        nextProbeAt: AT + 140 * MINUTE,
-        cutoffAt: utc(11, 8, 19),
-      },
-      {
-        kind: 'waiting',
-        lastRefreshAt: utc(11, 8, 11),
-        probes: 3,
-        nextProbeAt: AT + 140 * MINUTE,
-        cutoffAt: utc(11, 9, 1),
-      },
-      {
-        kind: 'waiting',
-        lastRefreshAt: utc(11, 8, 11),
-        probes: 3,
-        nextProbeAt: AT + 140 * MINUTE,
-        cutoffAt: utc(11, 9, 7),
-      },
-      { kind: 'late', lastRefreshAt: utc(11, 8, 11), nextAttemptAt: utc(11, 9, 14) },
-      null,
-      null,
-      null,
-    ]);
-  });
-
-  it('[IHM-19] [CL-TRV-23] gives the last refresh whose data a run fetched for the home screen', async () => {
-    onTestFinished(installFakeClock(fixedClock(AT)));
-    const ended = (
-      day: number,
-      result: 'succeeded' | 'source_late' | 'failed',
-      seen: number | null,
-    ) =>
-      ({
-        taskKey: 'statistics-update',
-        passId: PASS_ID,
-        trigger: 'scheduled',
-        dueAt: new Date(utc(11, day, 14)),
-        startedAt: new Date(utc(11, day, 14)),
-        finishedAt: new Date(utc(11, day, 16)),
-        result,
-        lastRefreshSeenAt: seen === null ? null : new Date(seen),
-      }) as const;
-
-    const before = await loaded.update.lastUpdateAt(db);
-    await db
-      .insert(taskRuns)
-      .values([
-        ended(5, 'succeeded', utc(11, 5, 12)),
-        ended(6, 'source_late', utc(11, 6, 12)),
-        ended(7, 'failed', utc(11, 7, 12)),
-        ended(8, 'succeeded', null),
-      ]);
-
-    expect(before).toBeNull();
-    await expect(loaded.update.lastUpdateAt(db)).resolves.toBe(utc(11, 6, 12));
   });
 });

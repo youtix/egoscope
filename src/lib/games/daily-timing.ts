@@ -51,9 +51,14 @@ type SeenPublication = Readonly<{
   readAt: EpochMs | null;
 }>;
 
-/** What the series of late days takes: the run's finding, trigger, day and the runs before it. */
+/**
+ * What the series of late days takes: the run's finding, whether a refresh landed past the
+ * threshold of the latest day with games up to its day, its trigger, its day and the runs
+ * before it.
+ */
 type LateDayInput = Readonly<{
   found: RefreshFinding;
+  hasLanded: boolean;
   trigger: RecentRun['trigger'];
   competitionDay: IsoDate;
   recentRuns: readonly RecentRun[];
@@ -193,6 +198,25 @@ export async function dayTiming(
     threshold: tipOff === null ? null : refreshThreshold(tipOff, delayHours),
     intervalMs: params.get('scheduler.statsProbeIntervalMinutes') * MINUTE_MS,
   };
+}
+
+/**
+ * The refresh threshold of the latest day with games before `day`, which a refresh must pass
+ * to hold its games; null before any (STA-32, CL-TRV-23).
+ */
+export async function thresholdBefore(
+  db: Database | Transaction,
+  day: IsoDate,
+): Promise<EpochMs | null> {
+  const [row] = await db
+    .select({ on: max(games.gameDayOn) })
+    .from(games)
+    .where(and(lt(games.gameDayOn, day), PLAYED));
+  if (row === undefined || row.on === null) {
+    return null;
+  }
+  const { threshold } = await dayTiming(db, toIsoDate(row.on));
+  return threshold;
 }
 
 /** The publication as the `publication` row stores it, or nothing read yet. */
@@ -336,14 +360,15 @@ async function playedDaysOf(
 
 /**
  * Settles the series of late competition days in the caller's transaction `tx` (CL-TRV-23,
- * STA-37): a refresh past the threshold, whatever the trigger, closes "Stats source
- * unavailable" of the cause "not refreshed since"; a scheduled run that found none opens it
- * once `scheduler.statsLateDaysBeforeIncident` days in a row were late, open since the last
- * refresh seen. A day without games and a manual run leave the series as it is.
+ * STA-37): a refresh that landed past the threshold of the latest day with games, whatever
+ * the trigger and after a day without games too, closes "Stats source unavailable" of the
+ * cause "not refreshed since"; a scheduled run that found none opens it once
+ * `scheduler.statsLateDaysBeforeIncident` days in a row were late, open since the last
+ * refresh seen. Otherwise a day without games and a manual run leave the series as it is.
  */
 export async function settleLateDays(tx: Transaction, input: LateDayInput): Promise<void> {
   const { found, competitionDay: day, recentRuns, lastRefreshAt } = input;
-  if (found === 'refresh') {
+  if (input.hasLanded) {
     await close(tx, SOURCE_LATE, input.passId);
     return;
   }
