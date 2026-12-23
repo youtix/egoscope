@@ -6,6 +6,7 @@ import {
   eventTypes,
   eventTypeStatusChanges,
   journalEntries,
+  transaction,
   typeIllustrationSources,
 } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
@@ -19,6 +20,11 @@ const { requireSession, refresh } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
 }));
+// The transaction of a decision runs on the served database; one test finds none.
+vi.mock(import('@/lib/db'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, transaction: vi.fn(original.transaction) };
+});
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   ...(await importOriginal()),
   requireSession,
@@ -360,6 +366,26 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
         message: 'The decision could not be saved right now: try again in a few minutes.',
         fieldErrors: {},
       });
+      await expect(traces(db)).resolves.toStrictEqual(before);
+    });
+
+    it('says that the decision could not be saved when no database is configured, and changes nothing', async () => {
+      const db = await servedDatabase();
+      const type = await proposal(db);
+      const before = await traces(db);
+      vi.mocked(transaction).mockResolvedValueOnce({
+        ok: false,
+        error: { kind: 'database-not-configured' },
+      });
+
+      await expect(
+        rejectType({ typeId: TYPE_ID, expectedVersion: type.rowVersion }, rejectionForm('other')),
+      ).resolves.toStrictEqual({
+        status: 'failed',
+        message: 'The decision could not be saved right now: try again in a few minutes.',
+        fieldErrors: {},
+      });
+      expect(refresh).not.toHaveBeenCalled();
       await expect(traces(db)).resolves.toStrictEqual(before);
     });
   });

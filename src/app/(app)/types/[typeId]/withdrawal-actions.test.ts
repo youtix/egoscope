@@ -5,6 +5,7 @@ import {
   createTestDatabase,
   eventTypes,
   eventTypeStatusChanges,
+  getDb,
   journalEntries,
   recalculationJobs,
 } from '@/lib/db';
@@ -24,6 +25,11 @@ const { requireSession, refresh, steps } = vi.hoisted(() => ({
   // The order of the commit of the withdrawal and of the request of its run.
   steps: [] as string[],
 }));
+// The database that the run request reads is the served one; one test finds none.
+vi.mock(import('@/lib/db'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, getDb: vi.fn(original.getDb) };
+});
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   ...(await importOriginal()),
   requireSession,
@@ -308,6 +314,26 @@ describe('withdrawTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       fieldErrors: {},
     });
     expect(requestRun).toHaveBeenCalledTimes(0);
+  });
+
+  it('[CL-SEN-16] keeps the committed withdrawal and asks for no run when the database cannot be read again', async () => {
+    const db = await servedDatabase();
+    const type = await validated(db);
+    vi.mocked(getDb).mockResolvedValueOnce({
+      ok: false,
+      error: { kind: 'database-not-configured' },
+    });
+
+    await expect(
+      withdrawTypeAction(
+        { typeId: TYPE_ID, expectedVersion: type.rowVersion },
+        withdrawalForm(REASON),
+      ),
+    ).resolves.toStrictEqual(WITHDRAWN);
+    expect(requestRun).toHaveBeenCalledTimes(0);
+    await expect(
+      db.select({ status: eventTypes.status }).from(eventTypes).where(eq(eventTypes.id, TYPE_ID)),
+    ).resolves.toStrictEqual([{ status: 'withdrawn' }]);
   });
 
   it('[CL-SEN-16] [TRV-58] sends a device without a session to the login page, changes nothing and asks for no run', async () => {

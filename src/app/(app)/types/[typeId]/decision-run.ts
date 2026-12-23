@@ -36,7 +36,7 @@ export type DecisionTarget = Readonly<{ typeId: string; expectedVersion: number 
  * The type as it now stands, which the "changed elsewhere" notice shows in plain values,
  * and its version, which the next attempt sends (CL-IHM-18).
  */
-export type CurrentSheet = Readonly<{
+type CurrentSheet = Readonly<{
   version: number;
   facts: readonly (readonly [term: string, details: string])[];
 }>;
