@@ -56,7 +56,17 @@ const NO_ERRORS: FieldErrors = {};
 
 /** The version of the event that the last attempt leaves on screen: the notice's, once one shows it. */
 function versionShown({ state, version }: Attempt): number {
-  return state.status === 'changed_elsewhere' ? Math.max(version, state.current.version) : version;
+  return state.status === 'changed_elsewhere' ? state.current.version : version;
+}
+
+/**
+ * The event as the last answer shows it, when the choice was refused because it changed
+ * elsewhere (CL-IHM-18); null otherwise, or once the list, read again, holds that version.
+ */
+function changedEvent(state: ReviewState, event: ShownEvent): CurrentEvent | null {
+  return state.status === 'changed_elsewhere' && state.current.version > event.version
+    ? state.current
+    : null;
 }
 
 /** The error of each field that the last attempt refused, as the form shows it. */
@@ -88,24 +98,49 @@ function factsOf(event: CurrentEvent, isFirst: boolean): readonly DefinitionItem
   ];
 }
 
-/** The event as it now stands, after a choice refused because it changed meanwhile (CL-IHM-18). */
-function ChangedElsewhere({ state }: Readonly<{ state: ReviewState }>): ReactNode {
-  if (state.status !== 'changed_elsewhere') {
-    return null;
-  }
-  const { current } = state;
+/**
+ * Why the row offers no choice for `current`, the event as it now stands (IHM-61): it is
+ * settled, or it waits for another choice, on the list that its link opens.
+ */
+function NoChoiceLeft({ current }: Readonly<{ current: CurrentEvent }>): ReactNode {
+  return current.mark === null ? (
+    <p className="font-semibold">{sentence('taxonomy.reviewSettledElsewhere')}</p>
+  ) : (
+    <>
+      <p className="font-semibold">{sentence('taxonomy.reviewMovedElsewhere')}</p>
+      <TextLink href={current.listHref} label={sentence('taxonomy.reviewOpenList')} />
+    </>
+  );
+}
+
+/**
+ * The event as it now stands, after a choice refused because it changed meanwhile
+ * (CL-IHM-18), with the type it now has, and why it has no choice left here, if so.
+ */
+function ChangedElsewhere({
+  current,
+  hasChoice,
+}: Readonly<{ current: CurrentEvent; hasChoice: boolean }>): ReactNode {
   return (
     <ChangedElsewhereNotice
       title={sentence('interface.changedElsewhereTitle')}
-      message={state.message}
+      message={sentence('interface.changedElsewhereMessage')}
       currentVersionTitle={sentence('interface.currentVersionTitle')}
     >
-      <DefinitionList
-        items={[
-          ...factsOf(current, false),
-          { term: sentence('interface.description'), details: current.description },
-        ]}
-      />
+      <div className="flex flex-col gap-3">
+        {!hasChoice && <NoChoiceLeft current={current} />}
+        <DefinitionList
+          items={[
+            {
+              term: <GlossaryTerm term="eventType" plain />,
+              key: 'type',
+              details: current.typeName,
+            },
+            ...factsOf(current, false),
+            { term: sentence('interface.description'), details: current.description },
+          ]}
+        />
+      </div>
     </ChangedElsewhereNotice>
   );
 }
@@ -222,7 +257,8 @@ function RequalifyChoices({ targets, ...props }: ChoicesProps): ReactNode {
 
 /**
  * The choices of an event of a split type (TAX-29, CL-TAX-22): one of the types of the split,
- * in one form, or none, when it is erased, in another.
+ * in one form, or none, when it is erased, in another. Once none of those types is validated
+ * any more, the distribution is unavailable and says how to get one back.
  */
 function DistributeChoices({ targets, ...props }: ChoicesProps): ReactNode {
   return (
@@ -232,8 +268,15 @@ function DistributeChoices({ targets, ...props }: ChoicesProps): ReactNode {
         {...props.shown.keep}
         errorSummaryTitle={sentence('taxonomy.reviewNotSaved')}
       >
-        <TargetField label={sentence('taxonomy.reviewNewType')} targets={targets} />
-        <OnlineOnlySubmit label={sentence('taxonomy.reviewDistribute')} />
+        {targets.length > 0 && (
+          <TargetField label={sentence('taxonomy.reviewNewType')} targets={targets} />
+        )}
+        <OnlineOnlySubmit
+          label={sentence('taxonomy.reviewDistribute')}
+          {...(targets.length > 0
+            ? {}
+            : { disabledReason: sentence('taxonomy.reviewNoSplitType') })}
+        />
       </Form>
       <EraseForm
         {...props}
@@ -244,12 +287,22 @@ function DistributeChoices({ targets, ...props }: ChoicesProps): ReactNode {
   );
 }
 
+/** The choices of `mark`: those of a requalification or those of a distribution (TAX-25, TAX-29). */
+function Choices({ mark, ...props }: ChoicesProps & Readonly<{ mark: ShownEvent['mark'] }>) {
+  return mark === 'to_requalify' ? (
+    <RequalifyChoices {...props} />
+  ) : (
+    <DistributeChoices {...props} />
+  );
+}
+
 /**
  * One event to review (TAX-25, TAX-29): its player, its mark, its reference date, its sheet
  * version and its description, a link to its page, where the owner reads it before judging
  * it, and the choices of its mark. A refusal keeps the owner's input with what to put
  * right; an event changed meanwhile shows as it now stands, and the next choice settles that
- * version, or none once the event is settled (CL-IHM-18).
+ * version, or none once the event is settled or waits for a choice of another list, which
+ * the notice says (CL-IHM-18).
  */
 export function ReviewRow({ action, typeId, event, targets, isFirst }: ReviewRowProps): ReactNode {
   /** What the row sends: the form it came from and the form's data. */
@@ -275,22 +328,22 @@ export function ReviewRow({ action, typeId, event, targets, isFirst }: ReviewRow
     },
     [dispatch],
   );
-  // The mark that the choices settle: none once the event, as it now stands, lost it.
-  const mark =
-    state.status === 'changed_elsewhere' && state.current.mark !== event.mark ? null : event.mark;
+  const changed = changedEvent(state, event);
+  // The mark that the event now has: none once it was settled on another device.
+  const { mark } = changed ?? event;
+  // The choices and their targets are those of the mark and the type that the list read.
+  const hasChoice = changed === null || (mark === event.mark && changed.typeId === typeId);
   // One errors object per answer, so that the summary takes the focus once per answer.
   const shown = useMemo(() => shownOf(attempt), [attempt]);
-  const choices = { shown, submit, targets };
   return (
     <Card title={event.playerName}>
       <div className="flex flex-col gap-3">
-        <StatusPill label={valueLabel('EventTypeLinkMark', event.mark)} />
+        {mark !== null && <StatusPill label={valueLabel('EventTypeLinkMark', mark)} />}
         <DefinitionList items={factsOf(event, isFirst)} />
         <LongText label={sentence('interface.description')} text={event.description} />
         <TextLink href={event.href} label={sentence('taxonomy.reviewOpenEvent')} />
-        <ChangedElsewhere state={state} />
-        {mark === 'to_requalify' && <RequalifyChoices {...choices} />}
-        {mark === 'to_distribute' && <DistributeChoices {...choices} />}
+        {changed !== null && <ChangedElsewhere current={changed} hasChoice={hasChoice} />}
+        {hasChoice && <Choices mark={event.mark} shown={shown} submit={submit} targets={targets} />}
       </div>
     </Card>
   );

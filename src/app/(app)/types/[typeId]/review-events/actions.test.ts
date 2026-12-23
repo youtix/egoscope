@@ -22,6 +22,7 @@ import {
   insertPlayer,
   insertRequest,
   MEDIA_STORM,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -98,6 +99,10 @@ const LOCAL = 'local-trade-saga';
 const TATTOO = 'tattoo-reveal';
 const NEW_VERSION = 2;
 const MISSING_EVENT_ID = 999_999;
+// Wednesday 18 November 2026, 00:30 UTC: the evening of Tuesday 17 in New York.
+const INSTANT = new Date(Date.UTC(2026, 10, 18, 0, 30));
+// A version of a sheet that no choice was counted on (TAX-26).
+const NO_COUNT = { conforming: 0, reassigned: 0, erased: 0 };
 const IDLE: ReviewState = { status: 'idle' };
 const SAVED: ReviewState = { status: 'succeeded', message: 'The choice is saved.' };
 const CHANGED_ELSEWHERE =
@@ -105,6 +110,9 @@ const CHANGED_ELSEWHERE =
 const UNAVAILABLE = 'The choice cannot be saved right now: try again in a few minutes.';
 const EVENT_GONE = 'This event no longer exists: it was erased meanwhile, so it needs no choice.';
 const ALREADY_SETTLED = 'This event is already settled: read it to see the type it now has.';
+
+// An event of the media storm to requalify, for a choice that is refused.
+const OF_A_STORM = { mark: 'to_requalify', typeId: MEDIA_STORM } as const;
 
 /** A form of a choice: the choice and its target type, when given. */
 function choiceOf(choice: string, target?: string): FormData {
@@ -138,6 +146,10 @@ function runsAsked(db: Database): readonly Readonly<{ ofTheDatabase: boolean; ta
   return requestRun.mock.calls.map((call) => ({ ofTheDatabase: call[0] === db, task: call[2] }));
 }
 
+/** The erasures asked, without their transaction, which a failed assertion would print whole. */
+const erasuresAsked = () =>
+  eraseEventWithScope.mock.calls.map(([, eventId, variant]) => ({ eventId, variant }));
+
 /** Expects nothing asked after a refusal: no run, no new read of the list. */
 function expectNothingAsked(): void {
   expect(requestRun.mock.calls.map((call) => call[2])).toStrictEqual([]);
@@ -156,6 +168,7 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     db = database.db;
     // `getDb()` and `transaction()` read the database alone from an opened entry.
     vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve({ db })]]));
+    eraseEventWithScope.mockClear();
     requireSession.mockReset();
     requireSession.mockResolvedValue(SESSION);
     refresh.mockReset();
@@ -229,6 +242,10 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     expectedVersion: event.rowVersion,
   });
 
+  /** The answer to `form`, sent for `event` from the list of `typeId`. */
+  const send = async (event: EventRow, form: FormData, typeId?: string): Promise<ReviewState> =>
+    reviewEvent(targetOf(event, typeId), IDLE, form);
+
   /** The event `id` as the database holds it, or undefined once erased. */
   async function storedEvent(id: number) {
     const [found] = await db
@@ -275,18 +292,26 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     expect(refresh).toHaveBeenCalledOnce();
   }
 
+  /** Expects the event of a media storm still to requalify, no choice counted and nothing asked. */
+  async function expectUntouched(event: EventRow): Promise<void> {
+    await expect(storedEvent(event.id)).resolves.toStrictEqual({
+      type: MEDIA_STORM,
+      mark: 'to_requalify',
+    });
+    await expect(countsOf(MEDIA_STORM)).resolves.toStrictEqual([NO_COUNT, NO_COUNT]);
+    expectNothingAsked();
+  }
+
   it('[TAX-25] [TAX-26] [TRV-58] keeps an event that conforms, counts it on the version in force and asks the recalculation', async () => {
     const event = await markedEvent('to_requalify');
 
-    await expect(reviewEvent(targetOf(event), IDLE, choiceOf('conforms'))).resolves.toStrictEqual(
-      SAVED,
-    );
+    await expect(send(event, choiceOf('conforms'))).resolves.toStrictEqual(SAVED);
 
     expect(requireSession).toHaveBeenCalledWith('/types/media-storm/review-events');
     await expect(storedEvent(event.id)).resolves.toStrictEqual({ type: MEDIA_STORM, mark: null });
     await expect(countsOf(MEDIA_STORM)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 0 },
-      { conforming: 1, reassigned: 0, erased: 0 },
+      NO_COUNT,
+      { ...NO_COUNT, conforming: 1 },
     ]);
     expectRecalculationAsked();
   });
@@ -294,14 +319,12 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
   it('[TAX-25] [TAX-26] gives an event another validated type, counted on the version in force', async () => {
     const event = await markedEvent('to_requalify');
 
-    await expect(
-      reviewEvent(targetOf(event), IDLE, choiceOf('reassigned', FEUD)),
-    ).resolves.toStrictEqual(SAVED);
+    await expect(send(event, choiceOf('reassigned', FEUD))).resolves.toStrictEqual(SAVED);
 
     await expect(storedEvent(event.id)).resolves.toStrictEqual({ type: FEUD, mark: null });
     await expect(countsOf(MEDIA_STORM)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 0 },
-      { conforming: 0, reassigned: 1, erased: 0 },
+      NO_COUNT,
+      { ...NO_COUNT, reassigned: 1 },
     ]);
     expectRecalculationAsked();
   });
@@ -309,24 +332,19 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
   it('[TAX-25] [TAX-26] [CL-TAX-09] [DSN-27] erases an event that does not conform, with its tally exit and the job of its cases, counted on the version and never as a withdrawal', async () => {
     const event = await markedEvent('to_requalify');
 
-    await expect(
-      reviewEvent(targetOf(event), IDLE, choiceOf('non_conforming')),
-    ).resolves.toStrictEqual(SAVED);
+    await expect(send(event, choiceOf('non_conforming'))).resolves.toStrictEqual(SAVED);
 
     await expect(storedEvent(event.id)).resolves.toBeUndefined();
     await expect(countsOf(MEDIA_STORM)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 0 },
-      { conforming: 0, reassigned: 0, erased: 1 },
+      NO_COUNT,
+      { ...NO_COUNT, erased: 1 },
     ]);
     await expect(erasureTrace()).resolves.toStrictEqual({
       exits: [{ playerId, type: MEDIA_STORM, reason: 'erased' }],
       jobs: [{ scope: 'event_or_case_change', playerIds: [playerId], eventTypeIds: [MEDIA_STORM] }],
       counter: 0,
     });
-    // The calls without their transaction, which a failed assertion would print whole.
-    expect(
-      eraseEventWithScope.mock.calls.map(([, eventId, variant]) => ({ eventId, variant })),
-    ).toStrictEqual([
+    expect(erasuresAsked()).toStrictEqual([
       { eventId: event.id, variant: { kind: 'requalification_erasure', sentMessageIds: [] } },
     ]);
     expectRecalculationAsked();
@@ -336,15 +354,11 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     await splitType();
     const event = await markedEvent('to_distribute', SPLIT);
 
-    await expect(
-      reviewEvent(targetOf(event, SPLIT), IDLE, choiceOf('distributed', LOCAL)),
-    ).resolves.toStrictEqual(SAVED);
+    await expect(send(event, choiceOf('distributed', LOCAL), SPLIT)).resolves.toStrictEqual(SAVED);
 
     expect(requireSession).toHaveBeenCalledWith('/types/trade-saga/review-events');
     await expect(storedEvent(event.id)).resolves.toStrictEqual({ type: LOCAL, mark: null });
-    await expect(countsOf(SPLIT)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 0 },
-    ]);
+    await expect(countsOf(SPLIT)).resolves.toStrictEqual([NO_COUNT]);
     expectRecalculationAsked();
   });
 
@@ -352,41 +366,37 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     await splitType();
     const event = await markedEvent('to_distribute', SPLIT);
 
-    await expect(
-      reviewEvent(targetOf(event, SPLIT), IDLE, choiceOf('fits_none')),
-    ).resolves.toStrictEqual(SAVED);
+    await expect(send(event, choiceOf('fits_none'), SPLIT)).resolves.toStrictEqual(SAVED);
 
     await expect(storedEvent(event.id)).resolves.toBeUndefined();
-    await expect(countsOf(SPLIT)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 1 },
-    ]);
+    await expect(countsOf(SPLIT)).resolves.toStrictEqual([{ ...NO_COUNT, erased: 1 }]);
     await expect(erasureTrace()).resolves.toStrictEqual({
       exits: [{ playerId, type: SPLIT, reason: 'erased' }],
       jobs: [{ scope: 'event_or_case_change', playerIds: [playerId], eventTypeIds: [SPLIT] }],
       counter: 0,
     });
+    expect(erasuresAsked()).toStrictEqual([
+      { eventId: event.id, variant: { kind: 'split_erasure', sentMessageIds: [] } },
+    ]);
     expectRecalculationAsked();
   });
 
   it.each([
     {
       kind: 'own_type',
-      mark: 'to_requalify',
-      typeId: MEDIA_STORM,
+      ...OF_A_STORM,
       form: choiceOf('reassigned', MEDIA_STORM),
       message: 'Choose a validated type other than the type of the event.',
     },
     {
       kind: 'calendar_derived_type',
-      mark: 'to_requalify',
-      typeId: MEDIA_STORM,
+      ...OF_A_STORM,
       form: choiceOf('reassigned', BIRTHDAY),
       message: 'A calendar-derived type takes no event by hand: choose a research type.',
     },
     {
       kind: 'type_not_validated',
-      mark: 'to_requalify',
-      typeId: MEDIA_STORM,
+      ...OF_A_STORM,
       form: choiceOf('reassigned', TATTOO),
       message: 'This type is no longer validated: choose another one.',
     },
@@ -405,7 +415,7 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       await insertEventType(db, { id: TATTOO, name: 'Tattoo reveal', status: 'proposed' });
       const event = await markedEvent(mark, typeId);
 
-      await expect(reviewEvent(targetOf(event, typeId), IDLE, form)).resolves.toStrictEqual(
+      await expect(send(event, form, typeId)).resolves.toStrictEqual(
         fieldRefused('target', message),
       );
 
@@ -421,38 +431,66 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
       .set({ rowVersion: event.rowVersion + 1 })
       .where(eq(events.id, event.id));
 
-    await expect(
-      reviewEvent(targetOf(event), IDLE, choiceOf('non_conforming')),
-    ).resolves.toStrictEqual({
+    await expect(send(event, choiceOf('non_conforming'))).resolves.toStrictEqual({
       status: 'changed_elsewhere',
       message: CHANGED_ELSEWHERE,
       current: {
         version: event.rowVersion + 1,
         mark: 'to_requalify',
+        typeId: MEDIA_STORM,
+        typeName: 'Media storm',
+        listHref: '/types/media-storm/review-events',
         referenceDate: 'Wed 20 Nov 2024',
         sheetVersion: '1',
         description: 'Every outlet writes about his trade request.',
       },
     });
-    await expect(storedEvent(event.id)).resolves.toStrictEqual({
-      type: MEDIA_STORM,
-      mark: 'to_requalify',
+    await expectUntouched(event);
+  });
+
+  it('[CL-IHM-18] answers a choice made on another device meanwhile with the event settled under its new type, and changes nothing', async () => {
+    const event = await markedEvent('to_requalify');
+    await send(event, choiceOf('reassigned', FEUD));
+
+    await expect(send(event, choiceOf('non_conforming'))).resolves.toMatchObject({
+      status: 'changed_elsewhere',
+      current: { mark: null, typeId: FEUD, typeName: 'Locker room feud' },
     });
-    expectNothingAsked();
+    await expect(storedEvent(event.id)).resolves.toStrictEqual({ type: FEUD, mark: null });
+    expect(erasuresAsked()).toStrictEqual([]);
+  });
+
+  it('[CL-IHM-18] [CL-IHM-04] [CL-TAX-08] writes the event as it now stands in the zone of the display, with the type of its sheet', async () => {
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    const event = await markedEvent('to_requalify');
+    await db
+      .update(events)
+      .set({
+        rowVersion: event.rowVersion + 1,
+        referenceAt: INSTANT,
+        referenceOffsetMinutes: 60,
+        referenceDatePrecision: 'exact',
+        sheetEventTypeId: FEUD,
+      })
+      .where(eq(events.id, event.id));
+
+    await expect(send(event, choiceOf('conforms'))).resolves.toMatchObject({
+      status: 'changed_elsewhere',
+      current: {
+        referenceDate: 'Tue 17 Nov 2026, 19:30',
+        sheetVersion: '1, sheet of Locker room feud',
+      },
+    });
   });
 
   it('[TAX-25] says that an event already settled or gone needs no choice', async () => {
     const settled = await markedEvent(null);
 
-    await expect(reviewEvent(targetOf(settled), IDLE, choiceOf('conforms'))).resolves.toStrictEqual(
+    await expect(send(settled, choiceOf('conforms'))).resolves.toStrictEqual(
       refusedWith(ALREADY_SETTLED),
     );
     await expect(
-      reviewEvent(
-        { typeId: MEDIA_STORM, eventId: MISSING_EVENT_ID, expectedVersion: 1 },
-        IDLE,
-        choiceOf('conforms'),
-      ),
+      send({ ...settled, id: MISSING_EVENT_ID }, choiceOf('conforms')),
     ).resolves.toStrictEqual(refusedWith(EVENT_GONE));
     expectNothingAsked();
   });
@@ -460,16 +498,16 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
   it('[TAX-25] refuses a form without a choice or without its target beside the field, before any read', async () => {
     const event = await markedEvent('to_requalify');
 
-    await expect(reviewEvent(targetOf(event), IDLE, new FormData())).resolves.toStrictEqual(
+    await expect(send(event, new FormData())).resolves.toStrictEqual(
       fieldRefused(
         'choice',
         'Choose whether the event conforms or goes to another validated type.',
       ),
     );
-    await expect(reviewEvent(targetOf(event), IDLE, choiceOf('reassigned'))).resolves.toStrictEqual(
+    await expect(send(event, choiceOf('reassigned'))).resolves.toStrictEqual(
       fieldRefused('target', 'Choose the type that the event goes to.'),
     );
-    await expect(reviewEvent(targetOf(event), IDLE, choiceOf('kept'))).resolves.toStrictEqual(
+    await expect(send(event, choiceOf('kept'))).resolves.toStrictEqual(
       fieldRefused('choice', 'Choose one of the values in the list.'),
     );
     expect(getDb).not.toHaveBeenCalled();
@@ -480,65 +518,49 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     const event = await markedEvent('to_requalify');
     eraseEventWithScope.mockResolvedValueOnce(err({ kind: 'unread_sent_message' }));
 
-    await expect(
-      reviewEvent(targetOf(event), IDLE, choiceOf('non_conforming')),
-    ).resolves.toStrictEqual(refusedWith(UNAVAILABLE));
+    await expect(send(event, choiceOf('non_conforming'))).resolves.toStrictEqual(
+      refusedWith(UNAVAILABLE),
+    );
 
-    await expect(storedEvent(event.id)).resolves.toStrictEqual({
-      type: MEDIA_STORM,
-      mark: 'to_requalify',
-    });
-    await expect(countsOf(MEDIA_STORM)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 0 },
-      { conforming: 0, reassigned: 0, erased: 0 },
-    ]);
-    expectNothingAsked();
+    await expectUntouched(event);
   });
 
   it('[CL-TAX-09] rolls the choice back when the erasure throws, and lets the bug through', async () => {
     const event = await markedEvent('to_requalify');
     eraseEventWithScope.mockRejectedValueOnce(new Error('An eraser failed.'));
 
-    await expect(reviewEvent(targetOf(event), IDLE, choiceOf('non_conforming'))).rejects.toThrow(
-      'An eraser failed.',
-    );
+    await expect(send(event, choiceOf('non_conforming'))).rejects.toThrow('An eraser failed.');
 
-    await expect(storedEvent(event.id)).resolves.toStrictEqual({
-      type: MEDIA_STORM,
-      mark: 'to_requalify',
-    });
-    await expect(countsOf(MEDIA_STORM)).resolves.toStrictEqual([
-      { conforming: 0, reassigned: 0, erased: 0 },
-      { conforming: 0, reassigned: 0, erased: 0 },
-    ]);
-    expectNothingAsked();
+    await expectUntouched(event);
   });
 
-  it('[IHM-16] says that the choice cannot be saved when the database is not configured', async () => {
+  it('says that the choice cannot be saved when the database is not configured', async () => {
     const event = await markedEvent('to_requalify');
     getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
 
-    await expect(reviewEvent(targetOf(event), IDLE, choiceOf('conforms'))).resolves.toStrictEqual(
+    await expect(send(event, choiceOf('conforms'))).resolves.toStrictEqual(
       refusedWith(UNAVAILABLE),
     );
-    await expect(storedEvent(event.id)).resolves.toMatchObject({ mark: 'to_requalify' });
-    expectNothingAsked();
+    await expectUntouched(event);
   });
 
   it.each([
     ['log-in', '/log-in?next=%2Ftypes%2Fmedia-storm%2Freview-events'],
     ['choose-password', '/choose-password'],
   ] as const)(
-    '[TRV-58] sends a device without an open session to %s, and changes nothing',
+    '[TRV-58] sends a device without an open session to %s before it reads the form, and changes nothing',
     async (kind, redirectTo) => {
       const event = await markedEvent('to_requalify');
       requireSession.mockResolvedValue({ ok: false, error: { kind, redirect: redirectTo } });
+      const sentAway = { to: redirectTo };
 
-      await expect(reviewEvent(targetOf(event), IDLE, choiceOf('conforms'))).rejects.toMatchObject({
-        to: redirectTo,
-      });
-      await expect(storedEvent(event.id)).resolves.toMatchObject({ mark: 'to_requalify' });
-      expectNothingAsked();
+      await expect(send(event, choiceOf('conforms'))).rejects.toMatchObject(sentAway);
+      // A form with nothing to read, and a target that no list sent, answer the same.
+      await expect(send(event, new FormData())).rejects.toMatchObject(sentAway);
+      await expect(
+        reviewEvent({ ...targetOf(event), typeId: '' }, IDLE, choiceOf('conforms')),
+      ).rejects.toMatchObject(sentAway);
+      await expectUntouched(event);
     },
   );
 
@@ -546,18 +568,28 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     const event = await markedEvent('to_requalify');
     requireSession.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
-    await expect(reviewEvent(targetOf(event), IDLE, choiceOf('conforms'))).resolves.toStrictEqual(
+    await expect(send(event, choiceOf('conforms'))).resolves.toStrictEqual(
       refusedWith(UNAVAILABLE),
     );
-    await expect(storedEvent(event.id)).resolves.toMatchObject({ mark: 'to_requalify' });
+    await expectUntouched(event);
   });
 
-  it('checks the session against the list of types for a target that no list sent, and finds no event', async () => {
-    await expect(
-      reviewEvent({ typeId: '', eventId: 0, expectedVersion: 1 }, IDLE, choiceOf('conforms')),
-    ).resolves.toStrictEqual(refusedWith(EVENT_GONE));
+  it.each([
+    ['no type', { typeId: '' }],
+    ['an event of no identifier', { eventId: 0 }],
+    ['an event of a broken identifier', { eventId: 1.5 }],
+    ['a broken version', { expectedVersion: 1.5 }],
+  ] as const)(
+    'checks the session against the list of types for a target that no list sent, with %s, and finds no event',
+    async (_case, broken) => {
+      const event = await markedEvent('to_requalify');
 
-    expect(requireSession).toHaveBeenCalledWith('/types');
-    expectNothingAsked();
-  });
+      await expect(
+        reviewEvent({ ...targetOf(event), ...broken }, IDLE, choiceOf('conforms')),
+      ).resolves.toStrictEqual(refusedWith(EVENT_GONE));
+
+      expect(requireSession).toHaveBeenCalledWith('/types');
+      await expectUntouched(event);
+    },
+  );
 });
