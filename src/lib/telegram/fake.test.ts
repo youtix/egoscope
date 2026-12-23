@@ -235,6 +235,52 @@ describe('createFakeTelegram', () => {
     });
   });
 
+  it('keeps pending an update that it failed to deliver to the webhook, counts it, keeps it for polling once the webhook is deleted and drops it at a registration', async () => {
+    restores.push(installFakeClock(fixedClock(AT)));
+    const fake = createFakeTelegram();
+    await fake.setWebhook(open(), WEBHOOK);
+    const undelivered = fake.deliver(OWNER, 'Undelivered');
+    fake.failWebhookDelivery('Connection refused', undelivered);
+    const whileRegistered = await fake.getWebhookInfo(open());
+    await fake.deleteWebhook(open());
+    const afterDeletion = await fake.getWebhookInfo(open());
+    const polled = await fake.getUpdates(open(), { offset: null });
+    await fake.setWebhook(open(), WEBHOOK);
+
+    expect(whileRegistered).toMatchObject({
+      ok: true,
+      value: {
+        url: WEBHOOK.url,
+        pendingUpdates: 1,
+        lastError: { at: AT, message: 'Connection refused' },
+      },
+    });
+    expect(afterDeletion).toMatchObject({ ok: true, value: { url: null, pendingUpdates: 1 } });
+    expect(polled).toMatchObject({
+      ok: true,
+      value: [{ kind: 'other', chat: OWNER }],
+    });
+    expect(await fake.getWebhookInfo(open())).toMatchObject({
+      ok: true,
+      value: { pendingUpdates: 0, lastError: { at: AT, message: 'Connection refused' } },
+    });
+  });
+
+  it('keeps an update once when a delivery fails while no webhook is registered, since polling already holds it', async () => {
+    const fake = createFakeTelegram();
+    const update = fake.deliver(OWNER, 'Waiting for polling');
+    fake.failWebhookDelivery('Connection refused', update);
+
+    expect(await fake.getWebhookInfo(open())).toMatchObject({
+      ok: true,
+      value: { url: null, pendingUpdates: 1 },
+    });
+    expect(await fake.getUpdates(open(), { offset: null })).toMatchObject({
+      ok: true,
+      value: [{ kind: 'other', chat: OWNER }],
+    });
+  });
+
   it('answers timeout without a request after the deadline of its call', async () => {
     const outcome = await createFakeTelegram().getMe({
       deadline: now(),
