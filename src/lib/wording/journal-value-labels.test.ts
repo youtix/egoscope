@@ -12,7 +12,6 @@ describe('the value labels of the journal', () => {
       'JournalLevel',
       'JournalEntryCategory',
       'TaskRunResult',
-      'ServiceRole',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -89,21 +88,6 @@ describe('the value labels of the journal', () => {
       'Logins refused',
       'Telegram link broken',
       'Export reminder',
-    ]);
-  });
-
-  it('[IHM-20] labels every service role as glossary section 4.1 does, the end of the name of a quota incident', () => {
-    expect(
-      JOURNAL_VALUE_LABELS.ServiceRole.map(([role]) => valueLabel('ServiceRole', role)),
-    ).toStrictEqual([
-      'Hosting',
-      'Database',
-      'Stats source',
-      'Language model',
-      'News feeds',
-      'Notifications',
-      'Task trigger',
-      'Backup storage',
     ]);
   });
 });
