@@ -40,6 +40,7 @@ import { DOCUMENT_TITLE_SYNTAX } from './scripts/eslint-document-title';
 import { LIBRARY_GAPS } from './scripts/eslint-library-gaps';
 import { E2E_SYNTAX, E2E_TEST_IMPORT } from './scripts/eslint-playwright';
 import { egoscopePlugin } from './scripts/eslint-plugin';
+import { SCREEN_PARTS_SYNTAX } from './scripts/eslint-screen-parts';
 import { testSupportZone } from './scripts/eslint-test-support';
 import { GENERATED_FOLDERS } from './scripts/generated-files';
 import { IGNORED_FOLDERS } from './scripts/ignored-folders';
@@ -391,6 +392,8 @@ export function layerZones(basePath: string): Linter.RuleEntry {
 type Area = Readonly<{
   name: string;
   files: readonly string[];
+  /** The files of `files` that the area leaves to an earlier or a later one. */
+  ignores?: readonly string[];
   imports: readonly ImportPattern[];
   syntax?: readonly SyntaxRestriction[];
 }>;
@@ -401,6 +404,7 @@ function moduleArea(area: Area): Linter.Config {
   return {
     name: `egoscope/module-rules/${area.name}`,
     files: [...area.files],
+    ...(area.ignores && { ignores: [...area.ignores] }),
     rules: {
       'no-restricted-imports': ['error', { patterns: imports }],
       'no-restricted-syntax': [
@@ -427,8 +431,12 @@ const LIB_SUBFOLDER_IMPORTS = [
   NO_RELATIVE_EXIT_FROM_SUBFOLDER,
 ];
 
+const SCREEN_PARTS_BARREL = `src/lib/screen-parts/index.${TS}`;
+
 // Later areas override earlier ones on the files they share. Every file of src/app keeps
-// one title in each document (scripts/eslint-document-title.ts), route shells included.
+// one title in each document (scripts/eslint-document-title.ts), route shells included. The
+// non-test files of screen-parts, which client components import, take no value from a module
+// that reaches server code (scripts/eslint-screen-parts.ts).
 const MODULE_AREAS: readonly Area[] = [
   {
     name: 'app',
@@ -449,6 +457,26 @@ const MODULE_AREAS: readonly Area[] = [
     files: [`src/lib/*/index.${TS}`],
     imports: LIB_ROOT_IMPORTS,
     syntax: BARREL_SYNTAX,
+  },
+  {
+    name: 'screen-parts',
+    files: [`src/lib/screen-parts/*.${TS}`],
+    ignores: [...TEST_FILES, SCREEN_PARTS_BARREL],
+    imports: LIB_ROOT_IMPORTS,
+    syntax: SCREEN_PARTS_SYNTAX,
+  },
+  {
+    name: 'screen-parts-subfolder',
+    files: [`src/lib/screen-parts/*/*.${TS}`],
+    ignores: TEST_FILES,
+    imports: LIB_SUBFOLDER_IMPORTS,
+    syntax: SCREEN_PARTS_SYNTAX,
+  },
+  {
+    name: 'screen-parts-index',
+    files: [SCREEN_PARTS_BARREL],
+    imports: LIB_ROOT_IMPORTS,
+    syntax: [...BARREL_SYNTAX, ...SCREEN_PARTS_SYNTAX],
   },
   {
     name: 'ai-exchange',

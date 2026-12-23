@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
+import { paths } from '@/lib/navigation';
 import { toEpochMs } from '@/lib/time';
 
 import { ParameterChange } from './parameter-change';
@@ -17,6 +18,7 @@ describe('ParameterChange', () => {
       <ParameterChange
         change={{ changedAt: CHANGED_AT, journalEntryId: 12 }}
         zone="Europe/Paris"
+        journalPath={paths.journal}
       />,
     );
 
@@ -32,6 +34,7 @@ describe('ParameterChange', () => {
       <ParameterChange
         change={{ changedAt: CHANGED_AT, journalEntryId: null }}
         zone="America/New_York"
+        journalPath={paths.journal}
       />,
     );
 

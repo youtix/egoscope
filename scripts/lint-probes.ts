@@ -12,6 +12,7 @@
  * - scripts/eslint-library-gaps.test.ts: the unicorn rules that ask for a method that the
  *   project's ECMAScript library does not declare;
  * - scripts/eslint-document-title.test.ts: the one title of every document;
+ * - scripts/eslint-screen-parts.test.ts: the values that the parts of screen-parts import;
  * - scripts/eslint-plugin.test.ts: the comments and directives that switch a check off,
  *   and the rules of the `egoscope` plugin that have no file of their own;
  * - scripts/vitest-names.test.ts, vitest-holders.test.ts, eslint-time-rules.test.ts,

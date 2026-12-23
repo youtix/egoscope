@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
+import { paths } from '@/lib/navigation';
 import { toEpochMs } from '@/lib/time';
 
 import { AlertLine } from './alert-line';
@@ -92,9 +93,14 @@ function factsOf(view: HTMLElement): readonly (readonly [string | null, string |
     .map((term, index) => [term.textContent, values[index]?.textContent ?? null] as const);
 }
 
+/** Another address than the sheet's own, which only the prop can have given. */
+const elsewhere: typeof paths.alertSheet = (sheetNumber) => paths.alertSheet(sheetNumber + 100);
+
 describe('AlertLine', () => {
   it('[IHM-22] [IHM-33] shows the number linking to its sheet, its status, its types, its game in the owner zone and the verdict with its valid cases at issue', () => {
-    const { container } = render(<AlertLine line={sheetLine()} zone={ZONE} plain={PLAIN} />);
+    const { container } = render(
+      <AlertLine line={sheetLine()} zone={ZONE} sheetPath={paths.alertSheet} plain={PLAIN} />,
+    );
 
     expect(screen.getByRole('link', { name: 'Sheet no. 12' })).toHaveAttribute(
       'href',
@@ -109,12 +115,23 @@ describe('AlertLine', () => {
     );
   });
 
+  it('[IHM-22] links the number to the address that the route gives for the sheet', () => {
+    render(<AlertLine line={sheetLine()} zone={ZONE} sheetPath={elsewhere} plain={PLAIN} />);
+
+    expect(screen.getByRole('link', { name: 'Sheet no. 12' })).toHaveAttribute(
+      'href',
+      '/alerts/112',
+    );
+  });
+
   it('[ALE-24] [ALE-26] marks a late sheet whatever its status, and writes each status', () => {
     const heads = (['open', 'closed', 'canceled'] as const).flatMap((status) =>
       [true, false].map((isLate) => {
         const cancellationReason = status === 'canceled' ? 'all_events_dismissed' : null;
         const line = sheetLine({ status, cancellationReason, isLate });
-        const { container, unmount } = render(<AlertLine line={line} zone={ZONE} plain={PLAIN} />);
+        const { container, unmount } = render(
+          <AlertLine line={line} zone={ZONE} sheetPath={paths.alertSheet} plain={PLAIN} />,
+        );
         const head = within(container).getAllByRole('paragraph')[0]?.textContent;
         unmount();
         return head;
@@ -134,7 +151,12 @@ describe('AlertLine', () => {
   it('[ALE-15] [CL-STA-14] writes a game whose time is to be determined as its US day, and an unknown game with its reason', () => {
     const tbd = { ...CURRENT_GAME, isStartTimeTbd: true };
     const { container, rerender } = render(
-      <AlertLine line={sheetLine({ expectedGame: tbd })} zone={ZONE} plain={PLAIN} />,
+      <AlertLine
+        line={sheetLine({ expectedGame: tbd })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
     );
 
     expect(factsOf(container)[1]).toStrictEqual([
@@ -143,18 +165,37 @@ describe('AlertLine', () => {
     ]);
 
     rerender(
-      <AlertLine line={sheetLine({ expectedGame: UNKNOWN_GAME })} zone={ZONE} plain={PLAIN} />,
+      <AlertLine
+        line={sheetLine({ expectedGame: UNKNOWN_GAME })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
     );
 
     expect(factsOf(container)[1]).toStrictEqual(['Expected game unknown', 'Offseason']);
 
-    rerender(<AlertLine line={sheetLine({ expectedGame: null })} zone={ZONE} plain={PLAIN} />);
+    rerender(
+      <AlertLine
+        line={sheetLine({ expectedGame: null })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
+    );
 
     expect(factsOf(container)).toStrictEqual([['Type', 'Media storm, Trade request']]);
   });
 
   it('[ALE-05] says that the profile is being computed while the sheet has no values at issue', () => {
-    render(<AlertLine line={sheetLine({ issuedProfile: null })} zone={ZONE} plain={PLAIN} />);
+    render(
+      <AlertLine
+        line={sheetLine({ issuedProfile: null })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
+    );
 
     expect(screen.getByText('Profile being computed')).toBeVisible();
     expect(screen.queryByText('Verdict')).not.toBeInTheDocument();
@@ -168,27 +209,49 @@ describe('AlertLine', () => {
       verdictDirection: null,
     } as const;
     const { rerender } = render(
-      <AlertLine line={sheetLine({ issuedProfile: inconclusive })} zone={ZONE} plain={PLAIN} />,
+      <AlertLine
+        line={sheetLine({ issuedProfile: inconclusive })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
     );
 
     expect(screen.getByText('inconclusive')).toBeVisible();
 
     const probable = { ...ISSUED, verdictLevel: 'probable', verdictDirection: 'decrease' } as const;
-    rerender(<AlertLine line={sheetLine({ issuedProfile: probable })} zone={ZONE} plain={PLAIN} />);
+    rerender(
+      <AlertLine
+        line={sheetLine({ issuedProfile: probable })}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={PLAIN}
+      />,
+    );
 
     expect(screen.getByText('probable, decrease')).toBeVisible();
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definitions of its terms unless it writes them plain', () => {
     const { rerender } = render(
-      <AlertLine line={sheetLine()} zone={ZONE} plain={{ eventType: false, verdict: true }} />,
+      <AlertLine
+        line={sheetLine()}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={{ eventType: false, verdict: true }}
+      />,
     );
 
     expect(screen.getByRole('button', { name: 'Type' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument();
 
     rerender(
-      <AlertLine line={sheetLine()} zone={ZONE} plain={{ eventType: true, verdict: false }} />,
+      <AlertLine
+        line={sheetLine()}
+        zone={ZONE}
+        sheetPath={paths.alertSheet}
+        plain={{ eventType: true, verdict: false }}
+      />,
     );
 
     expect(screen.queryByRole('button', { name: 'Type' })).not.toBeInTheDocument();
@@ -201,11 +264,23 @@ describe('AlertLine', () => {
 
     expect(() =>
       render(
-        <AlertLine line={sheetLine({ issuedProfile: noDirection })} zone={ZONE} plain={PLAIN} />,
+        <AlertLine
+          line={sheetLine({ issuedProfile: noDirection })}
+          zone={ZONE}
+          sheetPath={paths.alertSheet}
+          plain={PLAIN}
+        />,
       ),
     ).toThrow('A possible verdict holds no direction, which its row check refuses.');
     expect(() =>
-      render(<AlertLine line={sheetLine({ expectedGame: noReason })} zone={ZONE} plain={PLAIN} />),
+      render(
+        <AlertLine
+          line={sheetLine({ expectedGame: noReason })}
+          zone={ZONE}
+          sheetPath={paths.alertSheet}
+          plain={PLAIN}
+        />,
+      ),
     ).toThrow('The expected-game entry 3 holds neither a game nor a reason.');
   });
 
@@ -216,6 +291,7 @@ describe('AlertLine', () => {
           <AlertLine
             line={sheetLine({ isLate: true })}
             zone={ZONE}
+            sheetPath={paths.alertSheet}
             plain={{ eventType: false, verdict: false }}
           />
         </li>
@@ -223,6 +299,7 @@ describe('AlertLine', () => {
           <AlertLine
             line={sheetLine({ number: 13, issuedProfile: null, expectedGame: UNKNOWN_GAME })}
             zone={ZONE}
+            sheetPath={paths.alertSheet}
             plain={PLAIN}
           />
         </li>

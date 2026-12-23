@@ -48,7 +48,12 @@ never in `src/`; `data/` holds no code. ESLint and `bun run lint:structure` enfo
    other import is allowed, so that no package can bring Node or DOM types into the pure core.
 3. A route never imports from another route. Inside `src/app`, relative imports are `./name` only;
    code that two routes need moves to `src/lib/<module>`, and shared display code that reads a
-   domain module's values to `screen-parts`, since `ui` comes before the domain modules.
+   domain module's values to `screen-parts`, since `ui` comes before the domain modules. Client
+   components import the barrel of `screen-parts`, so its non-test files import values only from
+   `ui`, `wording`, `time` and `result`, and other modules for their types alone: an address or a
+   server value comes in as a prop, a function such as `journalPath` while only Server Components
+   render the part, or the built address once a client component does, since no function passes from
+   a Server Component to a Client Component.
 4. Other code imports a module only as `@/lib/<module>`. Its `index.ts` only re-exports, by name
    (`export { x } from './x'`). No deep imports, no import cycles. A feature with a server half
    and a device half is two modules, `<feature>` and `device-<feature>`; the device module runs in
