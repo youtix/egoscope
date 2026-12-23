@@ -309,43 +309,50 @@ const [D8, D9, D10, K9] = [dayOn(8), dayOn(9), dayOn(10), startOf(9)];
 /** Each end of the walk, with the precedence, measured game and origin it gives. */
 const WALK_ENDS = [
   {
-    title: 'established at a game he played: a date-only source the day before',
+    // A date-only source the day before the game he played.
+    title: 'established by a date-only source',
     event: historical(1, D8, [dated(D8)]),
     rows: ROWS,
     expected: ['established', 9, 'date_only'],
   },
   {
-    title: 'established at a game he played: a timed source an hour before its tip-off',
+    // A source timed an hour before its tip-off.
+    title: 'established by a timed source',
     event: historical(1, D8, [timed(K9 - HOUR, D9)]),
     rows: ROWS,
     expected: ['established', 9, 'date_only'],
   },
   {
-    title: 'not established at a game he played: every source after its tip-off, no game',
+    // Every source after the tip-off of the game he played: no measured game.
+    title: 'not established, every source after it',
     event: historical(1, D8, [timed(K9 + HOUR, D9), dated(D10)]),
     rows: ROWS,
     expected: ['not_established', null, 'date_only'],
   },
   {
-    title: 'uncertain after its one shift, the second walk reaching the next game he played',
+    // After its one shift, the second walk reaches the next game he played.
+    title: 'uncertain, then on the next game played',
     event: historical(1, D8, [dated(D9)]),
     rows: ROWS,
     expected: ['uncertain', 10, 'uncertain_precedence_shift'],
   },
   {
-    title: 'uncertain after its one shift, the second walk reaching a game not final yet',
+    // After its one shift, the second walk stops at a game not final yet.
+    title: 'uncertain, then on a game not final',
     event: historical(1, D8, [dated(D9)]),
     rows: withPending(10),
     expected: ['uncertain', 10, 'uncertain_precedence_shift'],
   },
   {
-    title: 'established by the shortcut, the walk stopped at a game not final yet',
+    // The walk stops at a game not final yet, which a source precedes.
+    title: 'established by the shortcut',
     event: historical(1, D8, [dated(D8)]),
     rows: withPending(9),
     expected: ['established', 9, 'date_only'],
   },
   {
-    title: 'to verify, the walk at a game not final and no source before it',
+    // The walk stops at a game not final yet, and no source precedes it.
+    title: 'to verify, no source before the game',
     event: historical(1, D8, [dated(D9)]),
     rows: withPending(9),
     expected: ['to_verify', 9, 'date_only'],
