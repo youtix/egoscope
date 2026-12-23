@@ -37,12 +37,13 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
+import { dismissedAt, freezeOf, measuredColumns, PROFILE } from './validation-support';
 import { validationTable } from './validation-table';
 
+import type { Game } from './validation-support';
 import type { ValidationTable } from './validation-table';
-import type { Database, events } from '@/lib/db';
-import type { Forecast, ValidationRow } from '@/lib/stats-engine';
-import type { EpochMs } from '@/lib/time';
+import type { cases, Database, events } from '@/lib/db';
+import type { ValidationRow } from '@/lib/stats-engine';
 
 // Sunday 8 November 2026, noon in New York: team 1 played on the 1st, the 4th and the 7th, at
 // 19:30 US Eastern (the league's README), the 4th at 00:30 UTC on the 5th.
@@ -55,9 +56,7 @@ const DAY = 24 * HOUR;
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
 const ARENA = 'arena-change';
-// A final gap over a final baseline of nine games of mean 12.4 and deviation 3.1 (SEN-09): 0.5
-// confirms a forecast of an increase at the threshold of 0.25 (SUI-22), -3 refutes it.
-const BASELINE = { mean: 12.4, deviation: 3.1, games: 9 } as const;
+// A gap of 0.5 confirms a forecast of an increase at the threshold of 0.25 (SUI-22), -3 refutes it.
 const CONFIRMING = 0.5;
 const REFUTING = -3;
 // The summary of one gap of 0.5: its mean, the noise of a single case, and twice it around it.
@@ -72,14 +71,6 @@ const WITHDRAWN_EVENTS = 3;
 // A stored value or an identifier, never a sentence (SUI-29).
 const IDENTIFIER = /^[a-z\d_-]+$/u;
 
-const PROFILE: Forecast = {
-  source: 'player_profile',
-  level: 'probable',
-  direction: 'increase',
-  announcedMeanGap: 0.8,
-  caseCount: 6,
-  profileConfidence: 'medium',
-};
 const NO_CASE = { withForecast: 0, confirmed: 0, refuted: 0, neutral: 0, noForecast: 0 };
 const ONE_CONFIRMED = { ...NO_CASE, withForecast: 1, confirmed: 1 };
 const UNTOUCHED = { count: 0, meanGapInForecastDirection: null };
@@ -93,30 +84,6 @@ const NOTHING_APART = {
   measuredGameChange: UNTOUCHED,
 };
 
-/** The columns of a tracked case that hold its frozen or late forecast. */
-function freezeOf(state: 'frozen' | 'late', forecast: Forecast, at: EpochMs) {
-  return {
-    forecastState: state,
-    forecastSource: forecast.source,
-    forecastLevel: forecast.level,
-    forecastDirection: forecast.direction,
-    announcedMeanGap: forecast.announcedMeanGap,
-    forecastCaseCount: forecast.caseCount,
-    forecastProfileConfidence: forecast.profileConfidence,
-    forecastFrozenAt: new Date(at),
-  };
-}
-
-/** The columns of a detected event dismissed at `at`. */
-const dismissedAt = (at: number) =>
-  ({
-    detectedStatus: 'dismissed',
-    dismissalReason: 'not_an_event',
-    dismissedAt: new Date(at),
-  }) as const;
-
-type Game = Readonly<{ gameId: number; scheduledStartAt: EpochMs }>;
-
 type Plan = Readonly<{
   game: Game;
   createdAt?: number;
@@ -124,6 +91,7 @@ type Plan = Readonly<{
   gap?: number;
   playerId?: string;
   eventTypeId?: string;
+  ruled?: Partial<typeof cases.$inferInsert>;
   event?: Partial<typeof events.$inferInsert>;
   freeze?: Partial<typeof trackedCases.$inferInsert>;
 }>;
@@ -131,8 +99,8 @@ type Plan = Readonly<{
 /**
  * A detected media storm, or a case of `eventTypeId`, of the first player or `playerId`,
  * public at `publishedAt` and created at `createdAt`, a day before `game` unless given, measured
- * there with `gap`, 0.5 unless given, with its tracked case, the player's profile frozen at
- * tip-off unless `freeze` stores another.
+ * there with `gap`, 0.5 unless given, final unless `ruled` replaces its columns, with its tracked
+ * case, the player's profile frozen at tip-off unless `freeze` stores another.
  */
 async function measuredCase(db: Database, plan: Plan) {
   const { game, gap = CONFIRMING, playerId = P01, eventTypeId = MEDIA_STORM } = plan;
@@ -144,19 +112,8 @@ async function measuredCase(db: Database, plan: Plan) {
       eventTypeId,
       createdAt: created,
       referenceInstantAt: published,
-      status: 'measured',
-      statusReason: null,
-      measuredGameId: game.gameId,
-      performanceIndex: BASELINE.mean + gap * BASELINE.deviation,
-      baselineSeason: '2026-27',
-      baselinePhase: 'regular_season',
-      baselineGameCount: BASELINE.games,
-      baselineMean: BASELINE.mean,
-      baselineStandardDeviation: BASELINE.deviation,
-      baselineStatus: 'final',
-      baselineIsPartial: false,
-      normalizedGap: gap,
-      gapStatus: 'final',
+      ...measuredColumns(game, gap),
+      ...plan.ruled,
     },
   });
   const event = await insertDetectedEvent(db, {
@@ -329,6 +286,21 @@ describe('the validation table', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         confirmed: 3,
       });
     }
+  });
+
+  it('[SUI-25] counts the cases of each row whose stored gap is provisional', async () => {
+    await insertEventType(db, { id: ARENA, name: 'Arena change' });
+    await measuredCase(db, { game: games.first, ruled: { gapStatus: 'provisional' } });
+    await measuredCase(db, { game: games.fourth });
+    await measuredCase(db, { game: games.seventh, eventTypeId: ARENA });
+
+    const table = await validationTable(db);
+
+    expect(
+      [['overall'], ['player', P01], ['type', MEDIA_STORM], ['type', ARENA]].map(
+        (place) => rowAt(table, ...place)?.provisionalGapCount,
+      ),
+    ).toStrictEqual([1, 1, 1, 0]);
   });
 
   it('[CA-SUI-02] [SUI-06] counts a case created at 02:00 Eastern the day after its 19:30 game only as recorded after tip-off, beside the case created at 17:00', async () => {

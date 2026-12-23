@@ -10,6 +10,7 @@ import {
   insertDetectedEvent,
   insertDetectedTrackedCase,
   insertEventType,
+  insertForecastVersion,
   insertLeagueSeason,
   insertPlayer,
   insertRegroupingExit,
@@ -26,10 +27,12 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { trackedCase } from './queries';
 import { required } from './stored-values';
 import { validationInput } from './validation-input';
+import { dismissedAt, freezeOf, measuredColumns, PROFILE } from './validation-support';
 
 import type { TrackedCase } from './queries';
+import type { Game } from './validation-support';
 import type { cases, Database, DatabaseResult, events, trackedCases, Transaction } from '@/lib/db';
-import type { Forecast } from '@/lib/stats-engine';
+import type { Forecast, GapStatus } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
 // Sunday 8 November 2026, noon in New York: team 1 played on the 1st, the 4th and the 7th, at
@@ -41,22 +44,12 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const P01 = leaguePlayerId('p01');
 const ARENA = 'arena-change';
-// A final gap over a final baseline of nine games of mean 12.4 and deviation 3.1 (SEN-09).
-const BASELINE = { mean: 12.4, deviation: 3.1, games: 9 } as const;
 const GAP = 0.5;
 const OTHER_GAP = -0.2;
 // The case count above which the statements are counted again, ten times the first.
 const FEW_CASES = 3;
 const MANY_CASES = 30;
 
-const PROFILE: Forecast = {
-  source: 'player_profile',
-  level: 'probable',
-  direction: 'increase',
-  announcedMeanGap: 0.8,
-  caseCount: 6,
-  profileConfidence: 'medium',
-};
 const TREND: Forecast = {
   source: 'general_trend',
   level: 'possible',
@@ -89,22 +82,6 @@ const TRACKED_COLUMNS = [
   'category',
 ] as const;
 
-/** The columns of a tracked case that hold its frozen or late forecast. */
-function freezeOf(state: 'frozen' | 'late', forecast: Forecast, at: EpochMs) {
-  return {
-    forecastState: state,
-    forecastSource: forecast.source,
-    forecastLevel: forecast.level,
-    forecastDirection: forecast.direction,
-    announcedMeanGap: forecast.announcedMeanGap,
-    forecastCaseCount: forecast.caseCount,
-    forecastProfileConfidence: forecast.profileConfidence,
-    forecastFrozenAt: new Date(at),
-  };
-}
-
-type Game = Readonly<{ gameId: number; scheduledStartAt: EpochMs }>;
-
 type Plan = Readonly<{
   game: Game;
   gap?: number;
@@ -127,19 +104,7 @@ async function measuredCase(db: Database, plan: Plan) {
       eventTypeId,
       createdAt: created,
       referenceInstantAt: created,
-      status: 'measured',
-      statusReason: null,
-      measuredGameId: game.gameId,
-      performanceIndex: BASELINE.mean + gap * BASELINE.deviation,
-      baselineSeason: '2026-27',
-      baselinePhase: 'regular_season',
-      baselineGameCount: BASELINE.games,
-      baselineMean: BASELINE.mean,
-      baselineStandardDeviation: BASELINE.deviation,
-      baselineStatus: 'final',
-      baselineIsPartial: false,
-      normalizedGap: gap,
-      gapStatus: 'final',
+      ...measuredColumns(game, gap),
       ...plan.ruled,
     },
   });
@@ -204,21 +169,13 @@ async function exportedCases(db: Database): Promise<readonly Readonly<Record<str
   });
 }
 
-/** The outcome of a case measured at `game` with the final `gap`. */
-const measuredAt = (game: Game, gap: number) =>
+/** The outcome of a case measured at `game` with `gap`, final unless `gapStatus` says otherwise. */
+const measuredAt = (game: Game, gap: number, gapStatus: GapStatus = 'final') =>
   ({
     status: 'measured',
     measuredGameStartAt: game.scheduledStartAt,
     normalizedGap: gap,
-    gapStatus: 'final',
-  }) as const;
-
-/** The columns of a detected event dismissed at `at`. */
-const dismissedAt = (at: number) =>
-  ({
-    detectedStatus: 'dismissed',
-    dismissalReason: 'not_an_event',
-    dismissedAt: new Date(at),
+    gapStatus,
   }) as const;
 
 /**
@@ -289,7 +246,7 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
     };
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[SUI-24] [ALE-29] [CL-SUI-20] passes each tracked case with its stored gap and its stored freeze, a forecast only when frozen or late', async () => {
+  it('[SUI-24] [ALE-29] [CL-SUI-20] passes each tracked case with its stored gap, gap status and freeze, a forecast only when frozen or late, none before the freeze', async () => {
     const frozen = await measuredCase(db, {
       game: games.first,
       freeze: freezeOf('frozen', PROFILE, games.first.scheduledStartAt),
@@ -298,7 +255,7 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
     const excluded = await measuredCase(db, {
       game: games.fourth,
       gap: OTHER_GAP,
-      ruled: { status: 'excluded', statusWithoutDecision: 'measured' },
+      ruled: { status: 'excluded', statusWithoutDecision: 'measured', gapStatus: 'provisional' },
       freeze: { ...freezeOf('late', TREND, late), category: 'neutral' },
     });
     const none = await measuredCase(db, {
@@ -309,7 +266,21 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
         forecastFrozenAt: new Date(games.seventh.scheduledStartAt),
       },
     });
+    // Measured before any pass froze it, and waiting for its game: neither is frozen yet, though
+    // each has a version of its forecast from before its game, which the read model shows.
+    await insertEventType(db, { id: ARENA, name: 'Arena change', status: 'proposed' });
+    const unfrozen = await measuredCase(db, { game: games.seventh, eventTypeId: ARENA });
     const waiting = await insertDetectedTrackedCase(db, { playerId: P01 });
+    const versionAt = new Date(games.seventh.scheduledStartAt - DAY);
+    for (const trackedCaseId of [unfrozen.trackedCaseId, waiting.id]) {
+      await insertForecastVersion(db, {
+        trackedCaseId,
+        overrides: { ...PROFILE, effectiveAt: versionAt },
+      });
+    }
+    const atTipOff = await Promise.all(
+      [unfrozen, waiting].map(async ({ caseId }) => trackedCase(db, caseId)),
+    );
     const base = (caseId: number, game: Game) => ({
       caseId,
       playerId: P01,
@@ -322,6 +293,10 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
 
     const input = await validationInput(db);
 
+    expect(atTipOff.map((tracked) => tracked?.forecastAtTipOff?.forecast)).toStrictEqual([
+      PROFILE,
+      PROFILE,
+    ]);
     expect(input.trackedCases).toStrictEqual([
       {
         ...base(frozen.caseId, games.first),
@@ -332,12 +307,20 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
       {
         ...base(excluded.caseId, games.fourth),
         expectedGameStartAt: await expectedStartOf(db, excluded.caseId),
-        outcome: { ...measuredAt(games.fourth, OTHER_GAP), status: 'excluded' },
+        outcome: { ...measuredAt(games.fourth, OTHER_GAP, 'provisional'), status: 'excluded' },
         frozenForecast: { state: 'late', forecast: TREND },
       },
       {
         ...base(none.caseId, games.seventh),
         expectedGameStartAt: await expectedStartOf(db, none.caseId),
+        outcome: measuredAt(games.seventh, GAP),
+        frozenForecast: null,
+      },
+      {
+        ...base(unfrozen.caseId, games.seventh),
+        eventTypeId: ARENA,
+        isCoOccurring: true,
+        expectedGameStartAt: await expectedStartOf(db, unfrozen.caseId),
         outcome: measuredAt(games.seventh, GAP),
         frozenForecast: null,
       },
@@ -348,6 +331,25 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
         outcome: { status: 'awaiting_game', measuredGameStartAt: null },
         frozenForecast: null,
       },
+    ]);
+  });
+
+  it('[SUI-24] [CL-SUI-20] passes a case without a gap in its own status, with the start of the measured game it already has', async () => {
+    const gapless = { normalizedGap: null, gapStatus: null } as const;
+    await measuredCase(db, {
+      game: games.first,
+      ruled: { status: 'awaiting_game', statusReason: 'baseline_building', ...gapless },
+    });
+    await measuredCase(db, {
+      game: games.fourth,
+      ruled: { status: 'not_measurable', statusReason: 'box_score_incomplete', ...gapless },
+    });
+
+    const input = await validationInput(db);
+
+    expect(input.trackedCases.map(({ outcome }) => outcome)).toStrictEqual([
+      { status: 'awaiting_game', measuredGameStartAt: games.first.scheduledStartAt },
+      { status: 'not_measurable', measuredGameStartAt: games.fourth.scheduledStartAt },
     ]);
   });
 
@@ -382,11 +384,13 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
     ]);
   });
 
-  it('[CL-DET-09] gives the latest dismissal only when every event of the case is dismissed', async () => {
+  it('[CL-DET-09] gives the latest dismissal only when every event of the case is dismissed, and none for a case without an event', async () => {
     const start = games.fourth.scheduledStartAt;
     const one = await measuredCase(db, { game: games.first });
     const both = await measuredCase(db, { game: games.fourth, event: dismissedAt(start - HOUR) });
     await measuredCase(db, { game: games.seventh, event: dismissedAt(start - 2 * HOUR) });
+    const eventless = await insertAwaitingCase(db, { playerId: P01 });
+    await insertTrackedCase(db, { caseId: eventless.id });
     for (const { caseId, at } of [
       { caseId: one.caseId, at: start },
       { caseId: both.caseId, at: start + HOUR },
@@ -398,7 +402,7 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
 
     expect(
       input.trackedCases.map(({ allEventsDismissedAt }) => allEventsDismissedAt),
-    ).toStrictEqual([null, toEpochMs(start + HOUR), toEpochMs(start - 2 * HOUR)]);
+    ).toStrictEqual([null, toEpochMs(start + HOUR), toEpochMs(start - 2 * HOUR), null]);
   });
 
   it('[CL-SUI-06] marks a case co-occurring when the player has a case of another validated type on its measured game', async () => {

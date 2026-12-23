@@ -19,7 +19,7 @@ function ofTrackedCase(value: SQL): SQL {
 }
 
 // The columns of a tracked case, after the core's: `games` is the measured game that the page of
-// the cases joins, so that the recording timing is empty while no measured game is established
+// the cases joins, so that the recording timing is empty while the case names no measured game
 // (SUI-06), and the forecast columns are empty while the case's forecast is not chosen (SUI-10).
 const TRACKED_CASE_COLUMNS: CsvColumns = [
   ['recorded_in_time', ofTrackedCase(sql`${cases.createdAt} < ${games.scheduledStartAt}`)],
