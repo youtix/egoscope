@@ -9,6 +9,8 @@ import { getEvent } from '@/lib/events';
 import { deleteHistorical } from '@/lib/imports';
 import { paths } from '@/lib/navigation';
 import { changedElsewhere, err, toActionState } from '@/lib/result';
+import { requestRun } from '@/lib/scheduler';
+import { registry } from '@/lib/tasks';
 import { definition, formatCount, sentence, valueLabel } from '@/lib/wording';
 
 import { DETAIL_FIELD, REASON_FIELD } from './historical-block-fields';
@@ -139,7 +141,8 @@ async function shownRefusal(
 /**
  * Deletes the target with the reason and the precision of the form, in one transaction
  * (IMP-33): the deletion, the erasure of the case it empties, its journal entry and the
- * recalculation it asks for are committed together or not at all.
+ * recalculation it records are committed together or not at all, and that recalculation
+ * starts only once the transaction has committed (CL-SEN-16).
  */
 async function deleted(
   db: Database,
@@ -160,9 +163,10 @@ async function deleted(
  * (IMP-33, CA-IMP-20): for an open session only (TRV-58), with a reason of the closed list
  * and, for `other`, a short precision, if the event is still at the version that the page
  * showed (CL-IHM-18). The deletion, the erasure of the case it empties, its journal entry
- * and the recalculation it asks for are one transaction (`imports.deleteHistorical`); once
- * it is committed, the owner goes to the player's page. A refusal keeps the form and its
- * input, with what to put right, or the event as it now stands.
+ * and the recalculation it records are one transaction (`imports.deleteHistorical`); once
+ * it is committed, the recalculation starts in the same request whatever the run request
+ * answers (CL-SEN-16), and the owner goes to the player's page. A refusal keeps the form and
+ * its input, with what to put right, or the event as it now stands, and starts nothing.
  */
 export async function deleteHistoricalEvent(
   target: DeletionTarget,
@@ -187,6 +191,7 @@ export async function deleteHistoricalEvent(
   const { db } = database;
   const result = await deleted(db, parsed.data, formData);
   if (result.ok) {
+    await requestRun(db, registry(), 'recalculation');
     redirect(paths.player(result.value.playerId));
   }
   return toActionState(await shownRefusal(db, result.error), MESSAGES);
