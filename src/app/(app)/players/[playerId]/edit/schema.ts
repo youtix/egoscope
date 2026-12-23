@@ -68,6 +68,9 @@ type ShownIdentity = Readonly<{
   teamId: number | null;
 }>;
 
+/** The address of a player page, as `paths.player` writes it. */
+export type PlayerPage = Route<`/players/${string}`>;
+
 /** The identity that the edit screen opens with, and the teams it offers. */
 export type IdentityToEdit = Readonly<{
   playerId: string;
@@ -75,13 +78,13 @@ export type IdentityToEdit = Readonly<{
   variants: readonly NewNameVariant[];
   shown: ShownIdentity;
   /** The address of his player page. */
-  playerPage: Route;
+  playerPage: PlayerPage;
   /** "Without team", then the current teams. */
   teams: readonly SelectOption[];
 }>;
 
 /** A name of his that another followed player also has, and that player's name and page (JOU-09). */
-export type SharedName = Readonly<{ text: string; displayName: string; page: Route }>;
+export type SharedName = Readonly<{ text: string; displayName: string; page: PlayerPage }>;
 
 /** The identity as it now stands, changed elsewhere since the form showed it (CL-IHM-18). */
 export type CurrentIdentity = Readonly<{

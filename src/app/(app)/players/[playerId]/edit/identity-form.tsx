@@ -36,11 +36,11 @@ import type {
   CurrentIdentity,
   IdentityFormState,
   IdentityToEdit,
+  PlayerPage,
   SharedName,
 } from './schema';
 import type { Birthday, NewNameVariant } from '@/lib/players';
 import type { SelectOption } from '@/lib/ui';
-import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 /** The Server Action that saves the identity, or previews its birthday change first. */
@@ -192,7 +192,7 @@ function VariantList({ variants }: Readonly<{ variants: readonly NewNameVariant[
 function SavedWithSharedNames({
   playerPage,
   sharedNames,
-}: Readonly<{ playerPage: Route; sharedNames: readonly SharedName[] }>): ReactNode {
+}: Readonly<{ playerPage: PlayerPage; sharedNames: readonly SharedName[] }>): ReactNode {
   return (
     <div className="flex flex-col gap-4">
       <Notice tone="success" message={sentence('players.identitySaved')} />
