@@ -241,6 +241,20 @@ describe('AlertList', () => {
     await expectSoundScreen();
   });
 
+  it('[IHM-33] [CL-IHM-22] [CL-IHM-27] lists the sheets of each section in the order that the read gives', () => {
+    renderList(
+      screenOf({
+        open: [12, 9, 15].map((number) => lineOf(number)),
+        closed: [7, 8, 3].map((number) => closedLine(number)),
+        canceled: [5, 6, 4].map((number) => canceledLine(number)),
+      }),
+    );
+
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toStrictEqual(
+      [12, 9, 15, 7, 8, 3, 5, 6, 4].map((number) => `Sheet no. ${String(number)}`),
+    );
+  });
+
   it('[IHM-33] [SEN-38] writes on each line its status and its verdict at issue with its confidence and valid cases', () => {
     renderList(
       screenOf({ open: [lineOf(12)], closed: [closedLine(7)], canceled: [canceledLine(5)] }),

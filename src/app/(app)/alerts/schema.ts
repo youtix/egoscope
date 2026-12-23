@@ -54,7 +54,7 @@ export type AddressParams = Readonly<Record<string, string | string[] | undefine
 
 // One value written once in the address; an empty, repeated or missing one names nothing.
 const named = z.string().min(1).optional().catch(undefined);
-// A day as the address writes it, for its field to show; a repeated one shows nothing.
+// A day or a mark as the address writes it; a missing or a repeated one is empty.
 const written = z.string().catch('');
 
 const ADDRESS = z.object({
@@ -63,7 +63,7 @@ const ADDRESS = z.object({
   [PARAMS.verdict]: z.enum(VERDICT_LEVELS).optional().catch(undefined),
   [PARAMS.from]: written,
   [PARAMS.to]: written,
-  [PARAMS.late]: z.literal(TICKED).optional().catch(undefined),
+  [PARAMS.late]: written,
 });
 
 /** The sentence of each refused day of a period, under the name of its field (IHM-49). */
