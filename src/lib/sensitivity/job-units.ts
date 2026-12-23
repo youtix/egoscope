@@ -94,8 +94,8 @@ async function profileUnit(unit: Unit, playerId: string, player: Evaluated): Pro
 
 /**
  * Evaluates one player and writes his cases and his historical events' precedences with
- * the `reactions`, then his profiles (SEN-34, SEN-36, IMP-18, CL-SEN-16, CL-IMP-17). Gives the number of profiles written or erased; a player no
- * longer followed gives none.
+ * the `reactions`, then his profiles (SEN-34, SEN-36, IMP-18, CL-SEN-16, CL-IMP-17). Gives
+ * the number of profiles written or erased; a player no longer followed gives none.
  */
 async function playerUnit<E>(
   unit: Unit,
