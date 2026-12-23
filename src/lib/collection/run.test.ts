@@ -60,7 +60,7 @@ const posts = (from: number, count: number, everyMs: number) =>
   Array.from({ length: count }, (_, rank) => story('ridgeway', from + (rank + 1) * everyMs));
 
 /** A schedule's next occurrence, due at AT in every pass, so that a pass starts a scheduled run. */
-async function dueAtAt() {
+async function dueInEveryPass() {
   await Promise.resolve();
   return AT;
 }
@@ -279,7 +279,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[COL-15] [COL-41] resumed after a stop that followed the pass’s last read, reads nothing again and counts no failure twice', async () => {
+  it('[COL-15] [COL-41] resumed after a stop that followed the run’s last read, reads nothing again and counts no failure twice', async () => {
     const failing = await source('bayside');
     await source('lakeshore');
     feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
@@ -301,7 +301,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     }).toStrictEqual({ reached: 4, reads: 2, streak: [{ runs: 1, since: new Date(AT + 3) }] });
   });
 
-  it('[COL-41] [COL-09] applies the pass’s failures in a later chunk when the sources left to read were deactivated meanwhile', async () => {
+  it('[COL-41] [COL-09] applies the run’s failures in a later chunk when the sources left to read were deactivated meanwhile', async () => {
     const failing = await source('bayside');
     const second = await source('lakeshore');
     feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
@@ -316,7 +316,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await streakOf(failing.id)).toStrictEqual([{ runs: 1, since: new Date(AT + 3) }]);
   });
 
-  it('[COL-15] [COL-41] resumed after the pass’s last read, leaves a source added since to the next pass and counts no failure twice', async () => {
+  it('[COL-15] [COL-41] resumed after the run’s last read, leaves a source added since to the next run and counts no failure twice', async () => {
     const failing = await source('bayside');
     feeds.failNext(feedAt('bayside'), EVERY_READ_FAILS);
     const stopped = await startRun();
@@ -340,7 +340,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(reached.slice(-2)).toStrictEqual([feedAt('bayside'), feedAt('lakeshore')]);
   });
 
-  it('[COL-09] [COL-15] reads in a pass the sources active at its start, one reactivated at that instant included, never one added or reactivated after it', async () => {
+  it('[COL-09] [COL-15] reads in a run the sources active at its start, one reactivated at that instant included, never one added or reactivated after it', async () => {
     const period = { deactivatedAt: new Date(AT - DAY_MS), reactivatedAt: new Date(AT) };
     const atStart = await source('bayside');
     await insertDeactivation(db, { pressSourceId: atStart.id, overrides: period });
@@ -388,7 +388,7 @@ describe('a collection run', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const taps: RunRequest[] = [];
     const collection: ScheduledTask = {
       key: 'news-collection',
-      schedules: [{ kind: 'computed', nextDueAt: dueAtAt }],
+      schedules: [{ kind: 'computed', nextDueAt: dueInEveryPass }],
       run: async ({ runId, passId, cursor, budget }) => {
         if (taps.length === 0) {
           taps.push(await requestOnDemand(db, [collection]));

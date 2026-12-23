@@ -450,7 +450,7 @@ describe('the read of a source, recorded', { timeout: DATABASE_TEST_TIMEOUT_MS }
     expect(await db.select().from(collectionGaps)).toStrictEqual([]);
   });
 
-  it('[COL-15] [COL-41] writes the finish of the pass’s last read in the read’s transaction, after its row, and nothing of the read when the finish fails', async () => {
+  it('[COL-15] [COL-41] writes the finish of the run’s last read in the read’s transaction, after its row, and nothing of the read when the finish fails', async () => {
     const source = await sourceOf({ items: [ITEM] });
     const seen: unknown[] = [];
     const failingFinish: RunFinish = async (tx, outcome) => {

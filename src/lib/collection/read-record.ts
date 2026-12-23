@@ -53,13 +53,13 @@ export type SourceRun = Readonly<{
 }>;
 
 /**
- * What the pass's last read also writes in its transaction, given the source's outcome: the
- * health of the pass's failures (`health.finishRun`), so that the read and that health
+ * What the run's last read also writes in its transaction, given the source's outcome: the
+ * health of the run's failures (`health.finishRun`), so that the read and that health
  * commit together (COL-15, COL-41).
  */
 export type RunFinish = (tx: Transaction, outcome: SourceOutcome) => Promise<void>;
 
-/** A source to read in a run, and what its read also writes when it is the pass's last. */
+/** A source to read in a run, and what its read also writes when it is the run's last. */
 export type SourceToCollect = Readonly<{
   source: RunSource;
   run: SourceRun;
@@ -255,7 +255,7 @@ async function recordFailure(
  * uncollected period of the first read after a reactivation, and the interruption it ends
  * (COL-48); then the proposal of the redirect's address (CL-COL-19). For a failure: the
  * read's row, with its reason, its reads and the uncollected period, and one
- * `service_call_failed` entry with the kind of the last error. Last, for the pass's last
+ * `service_call_failed` entry with the kind of the last error. Last, for the run's last
  * read, its `finish`, after which the incidents of the run's end open. Gives the source's
  * outcome, for `health.finishRun`.
  */
