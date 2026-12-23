@@ -1,7 +1,7 @@
 // The messages of a backtest request (TEL-09, TEL-10, CL-TEL-18): to do, deadline changed and
 // the reminder before the deadline.
 
-import { formatDuration } from '@/lib/time';
+import { formatDuration, formatTimeRemaining } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
 import {
@@ -21,26 +21,27 @@ import type {
   DeadlineReminderData,
   MessageGame,
 } from './data';
+import type { EpochMs } from '@/lib/time';
 
 const HOUR_MS = 3_600_000;
 
 const requestLink = (url: string): string => link(url, sentence('notifications.openRequest'));
 
-/** The deadline: the expected game and the time left, or that it is unknown (BKT-18). */
-function deadlineLine(
-  deadline: MessageGame | null,
-  remainingMs: number | null,
-  zone: string,
-): string {
+/**
+ * The deadline: the expected game and the time left before it, counted from the composition,
+ * or the game alone once it has started, or that it is unknown (BKT-18, CL-BKT-24, CL-STA-14).
+ */
+function deadlineLine(deadline: MessageGame | null, composedAt: EpochMs, zone: string): string {
   if (deadline === null) {
     return plain(sentence('notifications.deadlineUnknown'));
   }
   const game = gameText(deadline, zone);
-  if (remainingMs === null) {
-    return plain(sentence('notifications.deadlineGame', { game }));
-  }
-  const remaining = formatDuration(remainingMs);
-  return plain(sentence('notifications.deadline', { game, remaining }));
+  const remaining = formatTimeRemaining(deadline, composedAt, zone);
+  return plain(
+    remaining === null
+      ? sentence('notifications.deadlineGame', { game })
+      : sentence('notifications.deadline', { game, remaining }),
+  );
 }
 
 /** The end of a request message: the prompt, tip-off if passed, the link (TEL-09). */
@@ -67,7 +68,7 @@ export function backtestRequest(data: BacktestRequestToDoData, zone: string): st
     urgentLine(data.isUrgent),
     plain(sentence('notifications.playerWithoutBacktest', { player, team })),
     eventLine(data.event, zone),
-    deadlineLine(data.deadline, data.timeRemainingMs, zone),
+    deadlineLine(data.deadline, data.composedAt, zone),
     ...requestEnd(data.tipOffPassed, data.requestUrl),
   ]);
 }
@@ -78,7 +79,7 @@ export function backtestRequest(data: BacktestRequestToDoData, zone: string): st
  */
 export function deadlineChanged(data: DeadlineChangedData, zone: string): string {
   const player = data.playerName;
-  const previous = data.previousDeadlineStartAt;
+  const previous = data.previousDeadline;
   const title = data.isUrgent
     ? sentence('notifications.urgentDeadlineChangedTitle', { player })
     : sentence('notifications.deadlineChangedTitle', { player });
@@ -91,7 +92,7 @@ export function deadlineChanged(data: DeadlineChangedData, zone: string): string
     urgentLine(data.isUrgent),
     plain(sentence('notifications.noBacktestYetFor', { player })),
     eventLine(data.event, zone),
-    deadlineLine(data.deadline, data.timeRemainingMs, zone),
+    deadlineLine(data.deadline, data.composedAt, zone),
     plain(previousLine),
     data.typeNotInRequest ? plain(sentence('notifications.typeNotInRequest')) : null,
     ...requestEnd(data.tipOffPassed, data.requestUrl),
