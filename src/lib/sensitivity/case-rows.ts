@@ -20,7 +20,7 @@ import { now } from '@/lib/time';
 import type { RecalculationCause } from './recalculate';
 import type { CaseReviewFlagRow, CaseRow, CaseTriggeredCriterionRow, NewCaseRow } from './types';
 import type { Transaction } from '@/lib/db';
-import type { CaseId, EvaluatedCase, PlayerEventId } from '@/lib/stats-engine';
+import type { CaseId, CaseOrigin, EvaluatedCase, PlayerEventId } from '@/lib/stats-engine';
 
 /** The columns of a case that its recalculation computes (CL-SEN-05). */
 type CaseValues = Omit<
@@ -131,6 +131,14 @@ function isHeldBy(
 }
 
 /**
+ * The origin of the case written at `target` (CL-VUE-03, CL-VUE-13, SUI-04): that of the
+ * stored case it keeps, which never changes, else that of its earliest-recorded event.
+ */
+export function originOf({ kept, earliest }: Omit<CaseTarget, 'evaluated'>): CaseOrigin {
+  return kept?.origin ?? (earliest.isTracked ? 'tracked' : 'historical');
+}
+
+/**
  * Writes the row of `target` and gives its id: a new case takes the origin and the
  * creation instant of its earliest-recorded event (CL-VUE-03, CL-VUE-13, SUI-04); a kept
  * case keeps both and is written only when one of its values changes.
@@ -145,7 +153,7 @@ async function writeRow(tx: Transaction, target: CaseTarget, values: CaseValues)
         ...values,
         playerId: earliest.playerId,
         eventTypeId: evaluated.eventTypeId,
-        origin: earliest.isTracked ? 'tracked' : 'historical',
+        origin: originOf(target),
         createdAt: sql`(select ${events.createdAt} from ${events} where ${events.id} = ${earliest.id})`,
         computedAt,
       })
