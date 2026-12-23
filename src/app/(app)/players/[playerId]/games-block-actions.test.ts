@@ -12,7 +12,7 @@ import {
   seasonsOf,
   seasonSpans,
 } from '@/lib/games';
-import { ok } from '@/lib/result';
+import { err, ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer } from '@/lib/testing';
@@ -338,6 +338,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[STA-44] says the history cannot be refetched while the stats source is not configured, and asks for no run', async () => {
     const { playerId } = await servedPlayer();
+    vi.mocked(requestRefetch).mockResolvedValueOnce(err({ kind: 'not_configured' }));
 
     await expect(refetched(playerId, { scope: 'history' })).resolves.toStrictEqual(
       failed(
