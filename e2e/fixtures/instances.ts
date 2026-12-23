@@ -158,6 +158,14 @@ const INSTANCE_SCHEMAS = {
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({ id: z.int(), reference: z.string() }),
   }),
+  'own-type-to-edit': z.strictObject({
+    eventType: z.strictObject({ id: z.string(), name: z.string(), definition: z.string() }),
+  }),
+  'own-type-to-modify': z.strictObject({
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    event: z.strictObject({ id: z.int(), description: z.string() }),
+  }),
   'own-types-to-merge': z.strictObject({
     types: z.array(OWN_TYPE_TO_MERGE),
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),

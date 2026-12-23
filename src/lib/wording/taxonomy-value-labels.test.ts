@@ -13,6 +13,8 @@ describe('the value labels of the event types', () => {
       'EventTypeLinkMark',
       'TypeRejectionReason',
       'TypeWithdrawalReasonKind',
+      'SubstantiveChangeScope',
+      'TypeSheetChangeKind',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -53,5 +55,21 @@ describe('the value labels of the event types', () => {
         types: 'Public feud, Locker-room feud',
       }),
     ]).toStrictEqual(['Merged into Media storm', 'Split into Public feud, Locker-room feud']);
+  });
+
+  it('[TAX-22] [TAX-24] [TAX-25] labels each scope of a substantive change', () => {
+    expect(
+      (['broadens', 'narrows', 'both'] as const).map((value) =>
+        valueLabel('SubstantiveChangeScope', value),
+      ),
+    ).toStrictEqual(['Broadens the type', 'Narrows the type', 'Both']);
+  });
+
+  it('[TAX-21] [TAX-22] labels each kind of an entry of the change history', () => {
+    expect(
+      (['formal', 'substantive', 'criterion_switch'] as const).map((value) =>
+        valueLabel('TypeSheetChangeKind', value),
+      ),
+    ).toStrictEqual(['Formal change', 'Substantive change', 'Criterion switch changed']);
   });
 });
