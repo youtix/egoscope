@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -6,6 +8,7 @@ import {
   backtestRequestTypes,
   createTestDatabase,
   games,
+  notificationMessageFacts,
   notificationMessages,
   teams,
   teamSourceRefs,
@@ -31,6 +34,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
+import { composeDeadlineChanged, composeRequest } from './compose-requests';
 import { renderMessage } from './templates';
 
 import type {
@@ -67,6 +71,9 @@ const EVENT: EventDesignation = {
   typeName: 'Media storm',
   source: { outletName: OUTLET, publishedAt: REFERENCE, precision: 'exact' },
 };
+
+/** The absolute address of a screen of the app (TEL-07). */
+const onBase = (path: string) => `${BASE}${path}`;
 
 /** The composer, loaded afresh with the deployment's address (TEL-07). */
 async function load() {
@@ -451,6 +458,29 @@ describe('the composition of a request message', { timeout: DATABASE_TEST_TIMEOU
     for (const { id } of [toDo, moved]) {
       await expect(composeAt(id)).rejects.toThrow('The event of a message fact is missing.');
     }
+  });
+
+  it('[CL-TEL-31] reads no event for a line of a digest, and then says nothing of the type that the request lacks', async () => {
+    const toDo = await requestMessage('backtest_request_to_do', null);
+    const moved = await requestMessage('deadline_changed', null, deadlineGame.id);
+    const [toDoFact, movedFact] = await db
+      .select()
+      .from(notificationMessageFacts)
+      .orderBy(notificationMessageFacts.id);
+    assert.ok(toDoFact !== undefined && movedFact !== undefined);
+
+    const composed = await db.transaction(async (tx) => {
+      const lineOf = { db: tx, now: NOW, zone, eventIds: [], isDigestLine: true, url: onBase };
+      return [
+        await composeRequest({ ...lineOf, message: toDo, facts: [toDoFact] }, toDoFact),
+        await composeDeadlineChanged({ ...lineOf, message: moved, facts: [movedFact] }, movedFact),
+      ];
+    }, READ_ONLY);
+
+    expect(composed.map((outcome) => outcome.ok && outcome.value.data)).toMatchObject([
+      { kind: 'backtest_request_to_do', event: null },
+      { kind: 'deadline_changed', event: null, typeNotInRequest: false },
+    ]);
   });
 
   it('[TEL-10] writes the reminder before the deadline game with its lead time', async () => {

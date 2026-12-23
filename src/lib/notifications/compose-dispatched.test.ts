@@ -61,8 +61,10 @@ const COLLECTION_START = toEpochMs(Date.UTC(2026, 10, 20, 11, 45));
 // Saturday 21 November 2026, 06:30 in Paris, inside the quiet hours, and their end.
 const NIGHT_RUN = toEpochMs(Date.UTC(2026, 10, 21, 5, 30));
 const QUIET_END = toEpochMs(Date.UTC(2026, 10, 21, 7));
-// The expected games of the sheets and of the moved deadline, far from any quiet hours at issue.
-const LATER_GAMES = new Date(Date.UTC(2026, 11, 1));
+// Games of the league's fixture that are still to play, moved to where a scenario needs them.
+const STILL_TO_PLAY = new Date(Date.UTC(2026, 10, 9));
+// The tip-offs of the expected games of the sheets and of the moved deadline, weeks later.
+const LATER_TIP_OFFS = [1, 2, 3].map((day) => toEpochMs(Date.UTC(2026, 11, day, 19)));
 const PROPOSED = 'proposed-type';
 // The chat of insertTelegramLink.
 const CHAT = 700_000_001;
@@ -108,6 +110,12 @@ const DISPATCHED_KINDS = [
   'pass_digest',
   'quiet_hours_digest',
 ];
+
+/** `value`, which a scenario has written: its absence fails the test. */
+function present<T>(value: T | undefined): T {
+  assert.ok(value !== undefined);
+  return value;
+}
 
 /** The identifier of the n-th pass of a test. */
 const passOf = (n: number) => `3a9d5c81-7e2f-4b6a-9d14-${String(n).padStart(12, '0')}`;
@@ -285,21 +293,27 @@ describe(
       return { playerId, sheetId: sheet.id };
     };
 
-    /** A request born of a detection whose deadline game tips off at `tipOff`, for its reminder. */
-    const remindedRequest = async (tipOff: EpochMs) => {
-      const after = new Date(clock.now());
-      const [next] = await db
+    /** The league's games, the first ones still to play moved to tip off at `tipOffs`. */
+    const gamesAt = async (tipOffs: readonly EpochMs[]) => {
+      await insertLeagueSeason(db, '2025-26');
+      await insertLeagueSeason(db, '2026-27');
+      const rows = await db
         .select({ id: games.id, team: games.homeTeamId })
         .from(games)
-        .where(gt(games.scheduledStartAt, after))
+        .where(gt(games.scheduledStartAt, STILL_TO_PLAY))
         .orderBy(asc(games.scheduledStartAt), asc(games.id))
-        .limit(1);
-      assert.ok(next !== undefined);
-      await db
-        .update(games)
-        .set({ scheduledStartAt: new Date(tipOff) })
-        .where(eq(games.id, next.id));
-      const team = { currentTeamId: next.team };
+        .limit(tipOffs.length);
+      for (const [index, tipOff] of tipOffs.entries()) {
+        const scheduledStartAt = new Date(tipOff);
+        const gameId = present(rows[index]).id;
+        await db.update(games).set({ scheduledStartAt }).where(eq(games.id, gameId));
+      }
+      return rows;
+    };
+
+    /** A request born of a detection, whose deadline is the next game of the team `teamId`. */
+    const remindedRequest = async (teamId: number | null) => {
+      const team = { currentTeamId: teamId };
       const { id: playerId } = await insertPlayer(db, { source: 'p04', overrides: team });
       const overrides = { trigger: 'detection', createdAt: new Date(clock.now()) } as const;
       const { id } = await insertRequest(db, { playerId, overrides });
@@ -331,8 +345,8 @@ describe(
     }: Readonly<{ at: EpochMs; closedAt: EpochMs; tipOff: EpochMs }>) => {
       await setOwnerParam(db, 'notifications.alertGroupingThreshold', 1);
       await setOwnerParam(db, 'notifications.maxDetailedFacts', 20);
-      await insertLeagueSeason(db, '2025-26');
-      await insertLeagueSeason(db, '2026-27');
+      const [next, ...later] = await gamesAt([tipOff, ...LATER_TIP_OFFS]);
+      const [first, second, third] = later.map(({ id }) => id);
       const source = await insertPressSource(db);
       setClock(at - 73 * HOUR);
       await db.transaction(async (tx) =>
@@ -346,15 +360,8 @@ describe(
       await db.transaction(async (tx) => close(tx, impossible, passOf(3)));
 
       setClock(at);
-      const [first, second, third] = await db
-        .select({ id: games.id })
-        .from(games)
-        .where(gt(games.scheduledStartAt, LATER_GAMES))
-        .orderBy(asc(games.scheduledStartAt), asc(games.id))
-        .limit(3);
-      assert.ok(first !== undefined && second !== undefined && third !== undefined);
-      const alert = await sheetOf('p01', first.id);
-      const otherAlert = await sheetOf('p05', second.id);
+      const alert = await sheetOf('p01', present(first));
+      const otherAlert = await sheetOf('p05', present(second));
       const added = await referencedEvent(alert.playerId);
       const update = await insertSheetUpdate(db, {
         alertSheetId: alert.sheetId,
@@ -362,7 +369,7 @@ describe(
       });
       const request = await requestWithEvent('p07');
       const moved = await requestWithEvent('p02');
-      const reminded = await remindedRequest(tipOff);
+      const reminded = await remindedRequest(present(next).team);
       const { id: playerId } = await insertPlayer(db, { source: 'p06' });
       const tracked = await insertDetectedTrackedCase(db, { playerId });
       const result = await insertTrackedGameResult(db, {
@@ -377,7 +384,7 @@ describe(
         {
           kind: 'backtest_request_deadline_changed',
           backtestRequestId: moved.requestId,
-          deadlineGameId: third.id,
+          deadlineGameId: present(third),
           playerEventId: moved.eventId,
         },
         { kind: 'tracked_result_ready', lot2SubjectId: result.id },

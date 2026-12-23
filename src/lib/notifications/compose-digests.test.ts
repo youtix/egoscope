@@ -443,10 +443,7 @@ describe('the composition of a digest', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     await run('statistics-update', 120, OTHER_PASS);
     const chained = await run('detection', 20);
     const first = await run('news-collection', 30);
-    await db
-      .update(taskRuns)
-      .set({ trigger: 'chained', parentRunId: first.id })
-      .where(eq(taskRuns.id, chained.id));
+    await db.update(taskRuns).set({ parentRunId: first.id }).where(eq(taskRuns.id, chained.id));
 
     await expect(titleLine(await passDigest())).resolves.toBe(
       '<b>Egoscope · Digest — News collection, Sunday 8 November 2026, 07:30 Paris time</b>',
