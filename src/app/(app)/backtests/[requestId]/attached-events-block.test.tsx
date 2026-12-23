@@ -44,6 +44,8 @@ vi.mock(import('@/lib/log'), async (importOriginal) => {
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 // Tuesday 10 November 2026, 20:10 in Paris, five hours and twenty minutes before the next game.
 const NOW = toEpochMs(Date.UTC(2026, 10, 10, 19, 10));
+// One minute after the clock: the start of a game that has not started yet.
+const MINUTE_AHEAD = toEpochMs(Date.UTC(2026, 10, 10, 19, 11));
 // Two games of the player's team, at 19:30 in New York on the Tuesdays 3 and 10 November,
 // and a third on Wednesday 11 November whose time is to be determined, at its deemed start.
 const PLAYED_GAME = toEpochMs(Date.UTC(2026, 10, 4, 0, 30));
@@ -108,14 +110,18 @@ function linesOf(view: HTMLElement): readonly Shown[] {
     });
 }
 
-/** The line of the upcoming event `event`, five hours and twenty minutes before its game. */
-const upcomingLine = (event: EventRow, gameText = NOT_PLAYED_YET): Shown => ({
+/** The line of the upcoming event `event`, `remaining` before its game. */
+const upcomingLine = (
+  event: EventRow,
+  gameText = NOT_PLAYED_YET,
+  remaining = 'in 5 h 20',
+): Shown => ({
   link: `/events/${String(event.id)}`,
   text: `Media storm: ${event.description}`,
   isDismissed: false,
   facts: [
     ['Measured game', `Upcoming${gameText}`],
-    ['Time remaining', 'in 5 h 20'],
+    ['Time remaining', remaining],
   ],
   hasMention: false,
 });
@@ -314,7 +320,7 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
   });
 
   it('[CA-BKT-11] [BKT-18] [CL-BKT-23] shows "Played" from the start of the expected game even while the case waits with statistics pending', async () => {
-    await schedule({ startsAt: PLAYED_GAME });
+    await schedule({ startsAt: NOW });
     const request = await detectionRequest();
     const awaiting = await insertAwaitingCase(db, {
       playerId,
@@ -327,7 +333,35 @@ describe('the attached events block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
 
     const view = await open(request);
 
-    expect(linesOf(view)).toStrictEqual([playedLine(event)]);
+    expect(linesOf(view)).toStrictEqual([playedLine(event, 'Tue 10 Nov 2026, 20:10')]);
+    expect(within(view).queryByText('Urgent')).not.toBeInTheDocument();
+  });
+
+  it('[BKT-18] shows "Upcoming" and "Urgent" until the expected game starts, one minute before it', async () => {
+    await schedule({ startsAt: MINUTE_AHEAD });
+    const request = await detectionRequest();
+    const event = await attach(request, BEFORE_NEXT_GAME);
+
+    const view = await open(request);
+
+    expect(linesOf(view)).toStrictEqual([
+      upcomingLine(event, 'Tue 10 Nov 2026, 20:11', 'in 1 min'),
+    ]);
+    expect(within(view).getByText('Urgent')).toBeVisible();
+  });
+
+  it('[BKT-18] shows no "Urgent" for a canceled request, even while the game of its event is upcoming', async () => {
+    await schedule({ startsAt: NEXT_GAME });
+    const request = await insertRequest(db, {
+      playerId,
+      overrides: { trigger: 'detection', status: 'canceled', canceledAt: new Date(NOW) },
+    });
+    const event = await attach(request.id, BEFORE_NEXT_GAME);
+
+    const view = await open(request.id);
+
+    expect(linesOf(view)).toStrictEqual([upcomingLine(event)]);
+    expect(within(view).queryByText('Urgent')).not.toBeInTheDocument();
   });
 
   it('[BKT-18] shows nothing for a request with no attached event, not even a heading', async () => {
