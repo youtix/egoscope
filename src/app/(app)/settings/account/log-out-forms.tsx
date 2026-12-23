@@ -25,9 +25,22 @@ export type LogOutFormsProps = Readonly<{
 /**
  * What the device holds of its drafts for a logout: `reading` until its store answers, on the
  * server and before the page's code has loaded too; then `unsent` while a draft has not
- * reached the server, which the logout would erase, or `none` (CL-IHM-10).
+ * reached the server, which the logout would erase, `none`, or `unchecked` when the store
+ * failed to answer, so that a draft it may still hold is not erased unwarned (CL-IHM-10).
  */
-type DraftCheck = 'reading' | 'unsent' | 'none';
+type DraftCheck = 'reading' | 'unsent' | 'unchecked' | 'none';
+
+/** The warning of a logout, by what the device could tell of its drafts (CL-IHM-10). */
+const WARNING_OF = {
+  unsent: {
+    description: 'interface.unsentDraftWarning',
+    confirmLabel: 'interface.eraseDraftAndLogOut',
+  },
+  unchecked: {
+    description: 'interface.uncheckedDraftsWarning',
+    confirmLabel: 'interface.eraseAnyDraftAndLogOut',
+  },
+} as const;
 
 type LogOutFormProps = Readonly<{
   action: LogOutAction;
@@ -39,8 +52,8 @@ type LogOutFormProps = Readonly<{
 
 /**
  * Reads the drafts of the device for a logout, then again at each change of its drafts, in
- * this tab or another (CL-IHM-10). A store that cannot be opened holds no draft that the
- * logout could erase, and a logout stays possible.
+ * this tab or another (CL-IHM-10). A store that fails to answer, at its opening or later, may
+ * still hold a draft: the logout then warns that it erases any draft the device holds.
  */
 function useDraftCheck(): DraftCheck {
   const [drafts, setDrafts] = useState<DraftCheck>('reading');
@@ -49,7 +62,7 @@ function useDraftCheck(): DraftCheck {
       try {
         setDrafts((await hasUnsentDeviceDrafts()) ? 'unsent' : 'none');
       } catch {
-        setDrafts('none');
+        setDrafts('unchecked');
       }
     };
     const stopWatching = watchDeviceDrafts(() => {
@@ -62,12 +75,12 @@ function useDraftCheck(): DraftCheck {
 }
 
 /**
- * One logout: its button, or, while the device holds a draft not yet sent to the server, a
- * confirmation that warns that the draft would be erased and that a draft already on the
- * server stays retrievable from its request (IHM-08, CL-IHM-10). Until the device has read
- * its drafts, the button is unavailable and says why, so that no logout erases a draft
- * unwarned. Offline, either is unavailable and says why: ending a session is the server's
- * act (IHM-57).
+ * One logout: its button, or, while the device holds a draft not yet sent to the server, or
+ * could not tell whether it holds one, a confirmation that warns that the draft would be
+ * erased and that a draft already on the server stays retrievable from its request (IHM-08,
+ * CL-IHM-10). Until the device has read its drafts, the button is unavailable and says why, so
+ * that no logout erases a draft unwarned. Offline, either is unavailable and says why: ending
+ * a session is the server's act (IHM-57).
  */
 function LogOutForm({ action, label, title, drafts }: LogOutFormProps): ReactNode {
   const [state, dispatch] = useActionState(action, NOTHING_SENT);
@@ -78,13 +91,13 @@ function LogOutForm({ action, label, title, drafts }: LogOutFormProps): ReactNod
       message={state.message}
       errorSummaryTitle={sentence('interface.stillLoggedIn')}
     >
-      {drafts === 'unsent' ? (
+      {drafts === 'unsent' || drafts === 'unchecked' ? (
         <ConfirmDialog
           triggerLabel={label}
           variant="danger"
           title={title}
-          description={sentence('interface.unsentDraftWarning')}
-          confirmLabel={sentence('interface.eraseDraftAndLogOut')}
+          description={sentence(WARNING_OF[drafts].description)}
+          confirmLabel={sentence(WARNING_OF[drafts].confirmLabel)}
           cancelLabel={sentence('interface.stayLoggedIn')}
           {...(isOffline && { disabledReason: sentence('interface.unavailableOffline') })}
         />

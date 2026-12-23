@@ -20,6 +20,8 @@ const LOG_OUT = 'Log out';
 const LOG_OUT_EVERYWHERE = 'Log out of all devices';
 const WARNING =
   'This device holds a draft that has not reached the server yet: logging out erases it. Drafts already on the server stay retrievable from their request.';
+const UNCHECKED_WARNING =
+  'This device could not look for drafts that have not reached the server yet: logging out erases any it holds. Drafts already on the server stay retrievable from their request.';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 const READING_REASON =
   'Unavailable for a moment: the app is looking on this device for drafts that have not reached the server yet.';
@@ -167,7 +169,7 @@ describe('the logouts of the account settings', () => {
     expect(within(page).getAllByText(READING_REASON)).toHaveLength(2);
   });
 
-  it('[IHM-08] [TRV-62] keeps a logout possible on a device whose drafts cannot be read, which holds none to erase', async () => {
+  it('[IHM-08] [CL-IHM-10] on a device whose drafts cannot be read, warns that a logout erases any draft it holds, and logs out once confirmed', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('indexedDB', {
       open: () => {
@@ -175,14 +177,19 @@ describe('the logouts of the account settings', () => {
       },
     });
     const thisDevice = vi.fn<Action>().mockResolvedValue({});
-    renderForms(thisDevice);
+    const allDevices = vi.fn<Action>().mockResolvedValue({});
+    renderForms(thisDevice, allDevices);
 
-    await user.click(await logOutButton(LOG_OUT));
+    await user.click(await confirmationOf(LOG_OUT_EVERYWHERE));
+    const warning = screen.getByRole('alertdialog', { name: 'Log out of all devices?' });
+    expect(warning).toHaveAccessibleDescription(UNCHECKED_WARNING);
+    await expect(axe.run(document.body, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    await user.click(within(warning).getByRole('button', { name: 'Erase any draft and log out' }));
 
     await waitFor(() => {
-      expect(thisDevice).toHaveBeenCalledOnce();
+      expect(allDevices).toHaveBeenCalledOnce();
     });
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(thisDevice).not.toHaveBeenCalled();
   });
 
   it('[IHM-08] [CL-IHM-10] warns about a draft typed in another screen after the settings opened', async () => {

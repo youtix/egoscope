@@ -79,6 +79,9 @@ export const interfaceSettingsSentences = {
   unsentDraftWarning:
     'This device holds a draft that has not reached the server yet: logging out erases it. Drafts already on the server stay retrievable from their request.',
   eraseDraftAndLogOut: 'Erase the draft and log out',
+  uncheckedDraftsWarning:
+    'This device could not look for drafts that have not reached the server yet: logging out erases any it holds. Drafts already on the server stay retrievable from their request.',
+  eraseAnyDraftAndLogOut: 'Erase any draft and log out',
   stayLoggedIn: 'Stay logged in',
   readingDrafts:
     'Unavailable for a moment: the app is looking on this device for drafts that have not reached the server yet.',

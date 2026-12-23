@@ -114,7 +114,7 @@ describe('the actions of the account settings', { timeout: DATABASE_TEST_TIMEOUT
         passwordStatus: 'chosen',
       },
     });
-  });
+  }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[IHM-09] [TRV-58] checks the session before it reads the form, and sends a device without one back to the screen', async () => {
     harness.requireSession.mockResolvedValue({
