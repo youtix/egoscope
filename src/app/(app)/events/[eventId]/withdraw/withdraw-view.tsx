@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, use, useActionState, useMemo } from 'react';
+import { createContext, use, useActionState, useEffect, useMemo, useRef } from 'react';
 
 import { useOnlineStatus } from '@/lib/offline';
 import {
@@ -40,7 +40,8 @@ export type WithdrawViewProps = Readonly<{
  * to the player's page. The state lives here, above the block, so that the result outlives
  * a refresh of the route, on which the block of an event that is gone would show the generic
  * page; it is in memory only, never stored (CL-TEL-09). A withdrawal confirmed twice keeps
- * its first result.
+ * its first result. The result takes the focus, since the button that held it left with the
+ * block: the keyboard goes on from there rather than from the top of the page (CL-IHM-08).
  */
 export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode {
   const [state, withdraw] = useActionState(
@@ -49,12 +50,20 @@ export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode
   );
   const attempts = useMemo(() => ({ state, withdraw }), [state, withdraw]);
   const isWithdrawn = state.status === 'withdrawn';
+  const resultRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isWithdrawn) {
+      resultRef.current?.focus();
+    }
+  }, [isWithdrawn]);
   return (
     <AttemptsContext value={attempts}>
-      <Notice
-        tone="success"
-        message={isWithdrawn ? sentence('sensitiveData.withdrawalDone') : undefined}
-      />
+      <div ref={resultRef} tabIndex={-1}>
+        <Notice
+          tone="success"
+          message={isWithdrawn ? sentence('sensitiveData.withdrawalDone') : undefined}
+        />
+      </div>
       {isWithdrawn ? (
         <div className="flex flex-col items-start gap-6">
           {/* --- Slot: the Telegram outcome (Lot 2), `state.outcome`, which SX-withdrawal-lot2 adds --- */}

@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/auth';
 import { createTestDatabase, events, recalculationJobs } from '@/lib/db';
 import { withdrawnEventCount } from '@/lib/events';
 import { requestRun } from '@/lib/scheduler';
+import { registry } from '@/lib/tasks';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertEventType,
@@ -20,10 +21,11 @@ import { withdrawEventAction } from './actions';
 
 import type { Database, getDb } from '@/lib/db';
 
-// The database that `getDb()` gives the action, and what `redirect()` throws in these
-// tests: the address it sends the device to.
+// The database that `getDb()` gives the action, the server's log, and what `redirect()`
+// throws in these tests: the address it sends the device to.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<typeof getDb>(),
+  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   Redirected: class Redirected extends Error {
     readonly to: string;
 
@@ -38,6 +40,7 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
 }));
+vi.mock(import('@/lib/log'), () => ({ logger: harness.logger }));
 vi.mock(import('next/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   redirect: (to: string) => {
@@ -70,6 +73,8 @@ const UNAVAILABLE = {
   fieldErrors: {},
 };
 const UNKNOWN_EVENT = 999;
+// One past the last identifier that the column of `events` holds, which a query refuses.
+const PAST_LAST_EVENT = 2_147_483_648;
 // What the withdrawal, the run request and the refresh did, in order.
 const steps: string[] = [];
 
@@ -135,7 +140,20 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(steps).toStrictEqual(['recalculation requested with 1 event left', 'refreshed']);
   });
 
-  it.each([UNKNOWN_EVENT, 0, 1.5])(
+  it('[CL-TEL-09] answers what the withdrawal says of the messages already sent', async () => {
+    const db = await servedDatabase();
+    const { event } = await twoEvents(db);
+    const outcome = {
+      deletedCount: 2,
+      refused: [{ sentAt: AT, isDigest: true }],
+      unreachable: [],
+    };
+    vi.mocked(withdrawEvent).mockResolvedValueOnce({ ok: true, value: outcome });
+
+    await expect(withdrawEventAction(event.id)).resolves.toMatchObject({ outcome });
+  });
+
+  it.each([UNKNOWN_EVENT, 0, 1.5, PAST_LAST_EVENT])(
     '[CL-DSN-05] answers that %s, which is no event, no longer exists, and requests nothing',
     async (target) => {
       const db = await servedDatabase();
@@ -145,6 +163,28 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       await expect(eventIds(db)).resolves.toStrictEqual([event.id, other.id]);
       expect(steps).toStrictEqual([]);
+    },
+  );
+
+  it.each([
+    { ok: true, deferred: true },
+    { ok: false, error: { kind: 'inactive_task' } },
+  ] as const)(
+    '[DSN-28] [IHM-68] tells the result whatever the run request answers, since the event is gone: %j',
+    async (run) => {
+      const db = await servedDatabase();
+      const { player, event, other } = await twoEvents(db);
+      vi.mocked(requestRun).mockResolvedValue(run);
+
+      await expect(withdrawEventAction(event.id)).resolves.toStrictEqual({
+        status: 'withdrawn',
+        outcome: { deletedCount: 0, refused: [], unreachable: [] },
+        playerPath: `/players/${player.id}`,
+      });
+
+      await expect(eventIds(db)).resolves.toStrictEqual([other.id]);
+      expect(steps).toStrictEqual(['refreshed']);
+      expect(requestRun).toHaveBeenCalledExactlyOnceWith(db, registry(), 'recalculation');
     },
   );
 
@@ -186,18 +226,22 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(steps).toStrictEqual([]);
   });
 
-  it('[IHM-55] says that the app cannot withdraw right now while it cannot read the session or the database', async () => {
+  it('[IHM-55] says that the app cannot withdraw right now while it cannot read the session or the database, and logs why', async () => {
     const db = await servedDatabase();
     const { event, other } = await twoEvents(db);
     vi.mocked(requireSession).mockResolvedValueOnce({
       ok: false,
-      error: { kind: 'database-not-configured' },
+      error: { kind: 'initial-password-missing' },
     });
     await expect(withdrawEventAction(event.id)).resolves.toStrictEqual(UNAVAILABLE);
 
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
     await expect(withdrawEventAction(event.id)).resolves.toStrictEqual(UNAVAILABLE);
 
+    expect(harness.logger.error.mock.calls).toStrictEqual([
+      ['An event could not be withdrawn.', { cause: 'initial-password-missing' }],
+      ['An event could not be withdrawn.', { cause: 'database-not-configured' }],
+    ]);
     await expect(eventIds(db)).resolves.toStrictEqual([event.id, other.id]);
     expect(steps).toStrictEqual([]);
   });

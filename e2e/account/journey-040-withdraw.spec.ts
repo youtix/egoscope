@@ -9,6 +9,8 @@ import type { Locator, Page } from '@playwright/test';
 // Two withdrawals on pages that the accessibility watch checks: three times Playwright's
 // thirty seconds.
 const TWO_WITHDRAWALS_MS = 90_000;
+// How many times the app reads the screen of the result again.
+const READINGS = 2;
 const SCREEN = 'Withdraw and erase this event';
 const GONE = 'This item no longer exists';
 const WITHDRAWN = 'An event was withdrawn.';
@@ -73,6 +75,26 @@ async function withdraw(page: Page, draft: string | null): Promise<void> {
   await expect(page.getByText(WITHDRAWN)).toBeVisible();
 }
 
+/**
+ * Takes the network away from the device, then gives it back, on which the app reads the
+ * screen at `path` again (IHM-04): done once the server has sent that screen whole.
+ */
+async function reconnect(page: Page, path: string): Promise<void> {
+  const offline = page.getByRole('status').filter({ hasText: /^Offline/u });
+  await page.context().setOffline(true);
+  await expect(offline).toBeVisible();
+  const readAgain = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === path &&
+      response.request().method() === 'GET' &&
+      response.ok(),
+  );
+  await page.context().setOffline(false);
+  const response = await readAgain;
+  await response.finished();
+  await expect(offline).toBeHidden();
+}
+
 /** Expects the generic page at the address of the event and of its withdrawal, never `description`. */
 async function expectGone(page: Page, eventId: number, description: string): Promise<void> {
   for (const address of [`/events/${String(eventId)}`, `/events/${String(eventId)}/withdraw`]) {
@@ -99,14 +121,14 @@ test.describe('the withdrawal of an event', () => {
     await expect(page.getByText(CALENDAR_LIMIT)).toHaveCount(0);
     await withdraw(page, draft);
 
-    // The result names nothing, and stays when the owner leaves the app and comes back to it.
+    // The result names nothing, and stays when the app reads the screen again, whose event is
+    // gone: the second reading finds what the first one left on the screen.
     await expect(shown(page, historicalEvent.description)).toHaveCount(0);
     await expect(shown(page, player.name)).toHaveCount(0);
-    const elsewhere = await page.context().newPage();
-    await elsewhere.bringToFront();
-    await elsewhere.close();
-    await page.bringToFront();
-    await expect(page.getByText(WITHDRAWN)).toBeVisible();
+    for (let reading = 1; reading <= READINGS; reading += 1) {
+      await reconnect(page, `/events/${String(historicalEvent.id)}/withdraw`);
+      await expect(page.getByText(WITHDRAWN)).toBeVisible();
+    }
 
     const eventPage = `/events/${String(historicalEvent.id)}`;
     expect(await wasShownOnTheWayBack(page, eventPage, historicalEvent.description)).toBe(false);
@@ -128,6 +150,7 @@ test.describe('the withdrawal of an event', () => {
     await expect(shown(page, player.name).first()).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(`/events/${String(calendarEvent.id)}/withdraw`);
+    await expect(page.getByText(WITHDRAWN)).toBeVisible();
     await expect(shown(page, calendarEvent.description)).toHaveCount(0);
     await expectGone(page, calendarEvent.id, calendarEvent.description);
   });

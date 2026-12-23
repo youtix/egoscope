@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
@@ -72,6 +72,11 @@ function shown(props: EventWithdrawalProps, ...answers: readonly WithdrawalState
 /** The block of an event that is gone, as a route read again after its withdrawal gives it. */
 function GoneBlock(): never {
   throw new Error('The block of a withdrawn event was rendered.');
+}
+
+/** The element that takes the focus once the event is withdrawn: the one around the result. */
+function resultTarget(): HTMLElement | null {
+  return screen.getByText('An event was withdrawn.').closest('[tabindex="-1"]');
 }
 
 /** The facts of "What disappears": each term with its text. */
@@ -301,6 +306,21 @@ describe('the result of a withdrawal', () => {
       'href',
       PLAYER_PATH,
     );
+  });
+
+  it('[CL-IHM-08] takes the focus, which the button that left with the event held, so that the keyboard goes on to the player’s page (WCAG 2.4.3)', async () => {
+    const user = userEvent.setup();
+    shown(HISTORICAL, WITHDRAWN);
+    expect(document.body).toHaveFocus();
+
+    await withdraw(user);
+
+    await screen.findByText('An event was withdrawn.');
+    await waitFor(() => {
+      expect(resultTarget()).toHaveFocus();
+    });
+    await user.tab();
+    expect(screen.getByRole('link', { name: "Go to the player's page" })).toHaveFocus();
   });
 
   it('[IHM-68] [CL-TEL-09] stays when the route is read again, whose block then finds the event gone', async () => {

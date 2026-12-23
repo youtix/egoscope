@@ -16,13 +16,18 @@ import { WithdrawView } from './withdraw-view';
 
 import type { Database, getDb } from '@/lib/db';
 
-// The database that `getDb()` gives the block: each test serves one of its own.
-const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
+// The database that `getDb()` gives the block, each test serving one of its own, and the
+// server's log.
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<typeof getDb>(),
+  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
 
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
 }));
+vi.mock(import('@/lib/log'), () => ({ logger: harness.logger }));
 
 const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const INSTANCE = '4b7d02e9c1';
@@ -48,6 +53,25 @@ async function seeded(): Promise<
     calendarId: calendar?.id ?? 0,
     trackedCaseId: calendar?.caseId ?? 0,
   };
+}
+
+/** A second historical event of the player of the event `eventId`, in the same case or in none. */
+async function eventBeside(db: Database, eventId: number, place: 'same case' | 'no case') {
+  const [event] = await db.select().from(events).where(eq(events.id, eventId));
+  if (event === undefined) {
+    throw new Error('The instance wrote no historical event.');
+  }
+  return insertHistoricalEvent(db, {
+    playerId: event.playerId,
+    originImportId: event.originImportId ?? 0,
+    overrides: {
+      eventTypeId: event.eventTypeId,
+      sheetEventTypeId: event.sheetEventTypeId,
+      caseId: place === 'same case' ? event.caseId : null,
+      referenceDateOn: '2025-01-14',
+      description: 'The player changes agents.',
+    },
+  });
 }
 
 /** Shows the block of the event `eventId`, inside the view that the page gives it. */
@@ -91,19 +115,18 @@ describe('WithdrawBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(limits()).toContainEqual(expect.stringContaining('Until Sat 16 Jan 2027, detection'));
   });
 
+  it('[DSN-28] [CL-SUI-17] says that a case which holds another event is rebuilt', async () => {
+    const { db, historicalId } = await seeded();
+    const beside = await eventBeside(db, historicalId, 'same case');
+
+    await show(beside.id);
+
+    expect(screen.getByText(/^Rebuilt from its other events/u)).toBeVisible();
+  });
+
   it('[DSN-28] says nothing of a case for an event in none', async () => {
     const { db, historicalId } = await seeded();
-    const [event] = await db.select().from(events).where(eq(events.id, historicalId));
-    const alone = await insertHistoricalEvent(db, {
-      playerId: event?.playerId ?? '',
-      originImportId: event?.originImportId ?? 0,
-      overrides: {
-        eventTypeId: event?.eventTypeId ?? '',
-        sheetEventTypeId: event?.sheetEventTypeId ?? '',
-        referenceDateOn: '2025-01-14',
-        description: 'The player changes agents.',
-      },
-    });
+    const alone = await eventBeside(db, historicalId, 'no case');
 
     await show(alone.id);
 
@@ -119,12 +142,16 @@ describe('WithdrawBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[IHM-55] says that the event could not be read without a database, and offers no confirmation', async () => {
+  it('[IHM-55] says that the event could not be read without a database, offers no confirmation, and logs why', async () => {
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 
     await show(1);
 
     expect(screen.getByRole('alert')).toBeVisible();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(harness.logger.error).toHaveBeenCalledExactlyOnceWith(
+      'The withdrawal of an event could not be previewed.',
+      { cause: 'database-not-configured' },
+    );
   });
 });
