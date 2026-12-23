@@ -156,7 +156,7 @@ function ParameterRow({ row, zone }: Readonly<{ row: RegistryRow; zone: string }
   return (
     <Card
       title={term === undefined ? row.label : <GlossaryTerm term={term} label={row.label} />}
-      headingLevel={3}
+      headingLevel="h3"
     >
       <div className="flex flex-col gap-3">
         <p>{row.sentence}</p>
