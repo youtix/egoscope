@@ -93,4 +93,42 @@ test.describe('the identity block of the player page', () => {
     await expect(page.getByRole('button', { name: 'Withdraw', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Reactivate', exact: true })).toBeVisible();
   });
+
+  test('[CL-IHM-18] shows the player as another page changed him when it refuses a withdrawal, then withdraws him', async ({
+    page,
+    instance,
+    accessibility,
+  }) => {
+    const { player } = await instance.seed(OWN_PROFILED_PLAYER);
+    const other = await page.context().newPage();
+    await accessibility.watch(other);
+    for (const opened of [page, other]) {
+      await opened.goto(`/players/${player.id}`);
+      await expect(opened.getByRole('heading', { level: 2, name: player.name })).toBeVisible();
+    }
+
+    await changeStatus(other, {
+      trigger: 'Reactivate',
+      reason: 'No reason',
+      confirm: 'Confirm the reactivation',
+      line: 'changed from Paused to Active',
+      count: 1,
+    });
+
+    await page.getByRole('button', { name: 'Withdraw', exact: true }).click();
+    const confirm = page.getByRole('dialog').getByRole('button', {
+      name: 'Confirm the withdrawal',
+    });
+    await confirm.click();
+
+    const notice = page.getByRole('alert').filter({ hasText: 'Changed elsewhere' });
+    await expect(notice.getByRole('heading', { name: 'Current version' })).toBeVisible();
+    await expect(notice.getByRole('definition').filter({ hasText: /^Active$/u })).toBeVisible();
+
+    await confirm.click();
+
+    await expect(
+      page.getByRole('listitem').filter({ hasText: 'changed from Active to Withdrawn' }),
+    ).toHaveCount(1);
+  });
 });

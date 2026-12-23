@@ -5,7 +5,7 @@
 // section 1.10). Internal to the module: the recalculation passes it the engine's output.
 import 'server-only';
 
-import { and, asc, eq, inArray, notExists, sql, TransactionRollbackError } from 'drizzle-orm';
+import { and, asc, eq, inArray, is, notExists, sql, TransactionRollbackError } from 'drizzle-orm';
 
 import { caseReviewFlags, cases, caseTriggeredCriteria, events, games } from '@/lib/db';
 import { recordCaseLinks } from '@/lib/events';
@@ -221,7 +221,8 @@ export async function writePlayerCases<E>(
     });
   } catch (error) {
     // The driver signals the rollback asked above with this error, and the failure is the answer.
-    if (failure !== undefined && error instanceof TransactionRollbackError) {
+    // The error can come from another copy of drizzle-orm, so `is` knows it by its kind.
+    if (failure !== undefined && is(error, TransactionRollbackError)) {
       return failure;
     }
     throw error;

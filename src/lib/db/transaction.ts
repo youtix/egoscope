@@ -2,7 +2,7 @@ import 'server-only';
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { TransactionRollbackError } from 'drizzle-orm';
+import { is, TransactionRollbackError } from 'drizzle-orm';
 
 import { getDb } from './database';
 
@@ -86,8 +86,10 @@ async function runOutermost<T, E>(
       return result;
     });
   } catch (error) {
-    // The driver signals the rollback asked above with this error, and the failure is the answer.
-    if (failure !== undefined && error instanceof TransactionRollbackError) {
+    // The driver signals the rollback asked above with this error, and the failure is the
+    // answer. A build may bundle drizzle-orm once per layer while the database stays on
+    // globalThis, so the error can come from another copy: `is` knows it by its kind.
+    if (failure !== undefined && is(error, TransactionRollbackError)) {
       return failure;
     }
     throw error;

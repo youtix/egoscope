@@ -10,6 +10,7 @@ import {
   playerDirectoryEntries,
   playerIndicators,
   seasons,
+  signalRollbacksAsAnotherCopy,
   statCorrections,
   statsSourceVersions,
   taskRuns,
@@ -338,6 +339,7 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
   it('[TRV-30] [CL-SEN-16] rolls the whole unit back when a hook refuses it, which leaves it due at once', async () => {
     await insertPlayer(db, { source: 'p01' });
     await games('2026-27');
+    signalRollbacksAsAnotherCopy(db);
     const refusing: FetchQueueHooks<string> = {
       ...spying(log),
       onCasesChanged: async () => refused(),

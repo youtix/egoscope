@@ -13,6 +13,7 @@ import {
   journalEntries,
   parameterOverrides,
   recalculationJobs,
+  signalRollbacksAsAnotherCopy,
   statsSourceMappings,
   teamSourceRefs,
 } from '@/lib/db';
@@ -493,6 +494,7 @@ describe(
       await derived(FIRST, 'birthday', await gameOn(BIRTHDAY_GAME_DAY, '1'));
       await bornOn(FIRST, 1, 1);
       await request({ cause: 'birthday_changed', playerId: FIRST, followsOwnerChange: true });
+      signalRollbacksAsAnotherCopy(db);
       const reactions = vi.fn<DerivationReactions<'refused'>>().mockResolvedValue(err('refused'));
 
       await expect(processDerivations(ctx, reactions)).resolves.toStrictEqual(err('refused'));

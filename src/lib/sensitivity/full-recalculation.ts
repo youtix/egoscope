@@ -6,7 +6,7 @@
 // job's request and the instant the task is due.
 import 'server-only';
 
-import { asc, desc, eq, sql, TransactionRollbackError } from 'drizzle-orm';
+import { asc, desc, eq, is, sql, TransactionRollbackError } from 'drizzle-orm';
 
 import { parameterSnapshots, recalculationJobs } from '@/lib/db';
 import { snapshotCalculationParams } from '@/lib/params';
@@ -137,7 +137,8 @@ async function runUnit<E>(
     });
   } catch (error) {
     // The driver signals the rollback asked above with this error, and the failure is the answer.
-    if (failure !== undefined && error instanceof TransactionRollbackError) {
+    // The error can come from another copy of drizzle-orm, so `is` knows it by its kind.
+    if (failure !== undefined && is(error, TransactionRollbackError)) {
       return failure;
     }
     throw error;

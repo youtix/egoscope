@@ -6,7 +6,7 @@
 // the tests drive; the public one passes the lists of this build.
 import 'server-only';
 
-import { TransactionRollbackError } from 'drizzle-orm';
+import { is, TransactionRollbackError } from 'drizzle-orm';
 
 import { isLotActive } from '@/lib/navigation';
 import { err, ok } from '@/lib/result';
@@ -169,7 +169,8 @@ async function eraseWithdrawn(
     });
   } catch (error) {
     // The driver signals the rollback asked above with this error, and the refusal is the answer.
-    if (refusal !== undefined && error instanceof TransactionRollbackError) {
+    // The error can come from another copy of drizzle-orm, so `is` knows it by its kind.
+    if (refusal !== undefined && is(error, TransactionRollbackError)) {
       return refusal;
     }
     throw error;

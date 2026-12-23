@@ -17,6 +17,7 @@ import {
   profileValueVersions,
   recalculationJobs,
   sensitivityProfiles,
+  signalRollbacksAsAnotherCopy,
   verdictHistoryEntries,
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
@@ -432,6 +433,7 @@ describe('the regrouping reactions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
       return err('refused');
     };
 
+    signalRollbacksAsAnotherCopy(db);
     await expect(run(db, LATER, [refusal])).resolves.toStrictEqual(err('refused'));
 
     expect({ rows: await written(db), jobs: await jobsOf(db) }).toStrictEqual(before);
