@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import fc from 'fast-check';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -389,18 +389,32 @@ function expectedOf(answer: RecalculatedCase, before: readonly CaseRow[]): Compa
   };
 }
 
+/**
+ * The stored case of `eventId` after the run, or, for a kept case, that of its
+ * earliest-recorded event, by creation instant then id.
+ */
+async function storedCaseIdOf(db: Database, eventId: number, answer: RecalculatedCase) {
+  const ofCase = answer.counting === 'kept' ? answer.eventIds : [eventId];
+  const [earliest] = await db
+    .select({ caseId: events.caseId })
+    .from(events)
+    .where(inArray(events.id, [...ofCase]))
+    .orderBy(asc(events.createdAt), asc(events.id));
+  return earliest?.caseId ?? 0;
+}
+
 /** What the run wrote in the stored case of `eventId`; a case that did not exist before is new. */
 async function actualOf(
   db: Database,
   eventId: number,
   of: Readonly<{ answer: RecalculatedCase; before: readonly CaseRow[] }>,
 ): Promise<Compared> {
+  const caseId = await storedCaseIdOf(db, eventId, of.answer);
   const [stored] = await db
     .select({ row: cases, scheduledStartAt: games.scheduledStartAt })
-    .from(events)
-    .innerJoin(cases, eq(cases.id, events.caseId))
+    .from(cases)
     .leftJoin(games, eq(games.id, cases.measuredGameId))
-    .where(eq(events.id, eventId));
+    .where(eq(cases.id, caseId));
   if (stored === undefined) {
     throw new Error(`Event ${String(eventId)} has no case after the run`);
   }

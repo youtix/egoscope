@@ -308,7 +308,8 @@ describe(
 
     it('[CL-SEN-05] gives a case statistics pending on a started game whose participation is unknown, not established, then measured once his box score is complete', async () => {
       const db = await database();
-      const [game] = await twoGames(db);
+      // His second game, since his team at his first comes from no earlier line.
+      const [, game] = await twoGames(db);
       const { eventId, caseId } = await routed(db, game.tipOff - 2 * HOUR_MS);
       const ofGame = eq(games.id, game.id);
       await db.delete(boxScores).where(eq(boxScores.gameId, game.id));
