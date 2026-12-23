@@ -1,4 +1,3 @@
-import { paths } from '@/lib/navigation';
 import { formatDate, formatGameTime, formatInstant } from '@/lib/time';
 import {
   formatCount,
@@ -21,6 +20,13 @@ import type { Route } from 'next';
 
 /** The address of a case's page, which every case of the list opens (IHM-24). */
 type CasePath = `/cases/${string}`;
+
+/**
+ * The address of a case's sheet, `paths.case` of `@/lib/navigation`, which the route passes
+ * in: the barrel of `@/lib/navigation` carries the server-only screen guard, and client
+ * components import the barrel of the screen parts.
+ */
+type CasePathOf = (caseId: number) => Route<CasePath>;
 
 /** The labels of the facts of a case that name no term. */
 type FactWords =
@@ -161,12 +167,15 @@ function factsOf(line: CaseLine, zone: string, isPlain: IsPlain): CaseListFact[]
 }
 
 /** A case of the list: its events, its facts, and its gap, marked while provisional (SEN-09, IHM-52). */
-function itemOf(line: CaseLine, zone: string, isPlain: IsPlain): CaseListItem<CasePath> {
+function itemOf(
+  line: CaseLine,
+  { zone, isPlain, casePath }: Readonly<{ zone: string; isPlain: IsPlain; casePath: CasePathOf }>,
+): CaseListItem<CasePath> {
   const facts = factsOf(line, zone, isPlain);
   const gap = line.normalizedGap;
   return {
     key: String(line.id),
-    href: paths.case(line.id),
+    href: casePath(line.id),
     events: line.events.map((event) => ({
       key: String(event.id),
       when: whenOf(event, zone),
@@ -194,8 +203,8 @@ const caseCount = (groups: CaseGroups): number =>
  * groups of IHM-24, each with its count, in the order of the read; the filter by origin
  * on the screen at `path`, with the cases it leaves of the total of every origin, the
  * way back while it applies and, above the four groups, why the list is empty when it
- * leaves none; every date
- * in the owner's `zone`; and the first label of each term in the block opening its
+ * leaves none; each case opening its sheet at `casePath`; every date in the owner's
+ * `zone`; and the first label of each term in the block opening its
  * definition, by the block's tracker `isPlain`, which its other parts share.
  */
 export function caseListProps<F extends string>(
@@ -203,11 +212,12 @@ export function caseListProps<F extends string>(
     groups: CaseGroups;
     origin: CaseOrigin | null;
     path: Route<F>;
+    casePath: CasePathOf;
     zone: string;
     isPlain: IsPlain;
   }>,
 ): CaseListProps<F, CasePath> {
-  const { origin, path, zone, isPlain } = input;
+  const { origin, path, casePath, zone, isPlain } = input;
   const groups = keepOrigin(input.groups, origin);
   const shown = caseCount(groups);
   const heading = termLabel('case', isPlain, sentence('sensitivity.tallyCases'));
@@ -217,7 +227,7 @@ export function caseListProps<F extends string>(
       term === undefined ? { text: sentence(words) } : termLabel(term, isPlain, sentence(words)),
     count: formatCount(groups[key].length),
     empty: sentence('sensitivity.emptyCaseGroup'),
-    cases: groups[key].map((line) => itemOf(line, zone, isPlain)),
+    cases: groups[key].map((line) => itemOf(line, { zone, isPlain, casePath })),
   }));
   return {
     heading,

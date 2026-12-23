@@ -42,6 +42,7 @@ export async function ProfileCases({
     groups,
     origin: caseOriginOf(params),
     path: paths.profile(playerId, typeId),
+    casePath: paths.case,
     zone,
     isPlain,
   });

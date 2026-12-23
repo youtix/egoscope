@@ -10,6 +10,8 @@ import type { CaseGroups, CaseLine } from '@/lib/sensitivity';
 const PARIS = 'Europe/Paris';
 const PLAYER_ID = '5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f';
 const PATH = `/players/${PLAYER_ID}/profiles/media-storm` as const;
+/** An address of a case's sheet of the test's own, so that each link proves which one it took. */
+const sampleCasePath = (caseId: number) => `/cases/sample-${String(caseId)}` as const;
 
 // The second event of the valid case, and its reference instant: Tuesday 17 November
 // 2026 at 09:30 in Paris.
@@ -158,7 +160,14 @@ const NONE: CaseGroups = { measured: [], excluded: [], notMeasurable: [], awaiti
 
 /** The props of the list of `groups` of `origin`, in Paris, the first part of its block. */
 const propsOf = (groups: CaseGroups, origin: CaseLine['origin'] | null = null) =>
-  caseListProps({ groups, origin, path: PATH, zone: PARIS, isPlain: firstLabels() });
+  caseListProps({
+    groups,
+    origin,
+    path: PATH,
+    casePath: sampleCasePath,
+    zone: PARIS,
+    isPlain: firstLabels(),
+  });
 
 /** The props of the group `key`. */
 const groupOf = (props: ReturnType<typeof propsOf>, key: keyof CaseGroups) =>
@@ -175,7 +184,7 @@ describe('caseListProps', () => {
     expect(groupOf(propsOf(ALL), 'measured')?.cases).toStrictEqual([
       {
         key: '12',
-        href: '/cases/12',
+        href: '/cases/sample-12',
         events: [
           {
             key: '40',
@@ -350,7 +359,14 @@ describe('caseListProps', () => {
     isPlain('case');
     isPlain('measuredGame');
 
-    const props = caseListProps({ groups: ALL, origin: null, path: PATH, zone: PARIS, isPlain });
+    const props = caseListProps({
+      groups: ALL,
+      origin: null,
+      path: PATH,
+      casePath: sampleCasePath,
+      zone: PARIS,
+      isPlain,
+    });
 
     expect(props.heading.plain).toBe(true);
     expect(
