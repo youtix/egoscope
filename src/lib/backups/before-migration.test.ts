@@ -46,6 +46,8 @@ const MIGRATION_MS = 660_000;
 // 0016_expected_game_start_time_tbd added a column to alert_sheet_expected_games.
 const EARLIER = 16;
 const JOURNAL = readMigrationFiles({ migrationsFolder: path.join(process.cwd(), 'drizzle') });
+// The migrations of a database at the structure of this version.
+const UP_TO_DATE = { applied: JOURNAL.length, pending: 0, later: 0 };
 const SUCCEEDED: MigrationResult = { ok: true };
 const MIGRATION_ERROR = { kind: 'migration-failed', reason: '42P07' } as const;
 const FAILED: MigrationResult = { ok: false, error: MIGRATION_ERROR };
@@ -300,10 +302,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       ok: true,
       value: { backup: 'not_needed', why: 'first_installation' },
     });
-    await expect(migrationCounts(database.db)).resolves.toStrictEqual({
-      applied: JOURNAL.length,
-      pending: 0,
-    });
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual(UP_TO_DATE);
     await expect(heldFiles(fake)).resolves.toStrictEqual([]);
     await expect(registerOf(database.db)).resolves.toStrictEqual([]);
   });
@@ -361,7 +360,7 @@ describe('the step before a migration', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       journal: journal.filter((entry) => entry.messageKey === 'backup_stored'),
       files: await heldFiles(fake),
     }).toStrictEqual({
-      counts: { applied: JOURNAL.length, pending: 0 },
+      counts: UP_TO_DATE,
       register: [
         { kind: 'before_update', status: 'done', startedAt: new Date(AT), objectName: NAME },
       ],

@@ -718,7 +718,9 @@ all three):
 - `<table>.jsonl` for every table the backup holds (sensitive-data section 3): UTF-8, one JSON object
   per row and per line, one key per column named as in this model; instants as ISO 8601 UTC strings
   with milliseconds; dates `YYYY-MM-DD`; jsonb columns embedded as JSON; arrays as JSON arrays;
-  numbers with a plain decimal point; `null` for a null column.
+  numbers with a plain decimal point; `bytea` values, whatever the driver gives, as the text `\x`
+  followed by the lowercase hexadecimal of their bytes, PostgreSQL's own text form, which a restore
+  reads back as the same bytes; `null` for a null column.
 - `manifest.json`, the archive's last entry, so that a cut archive is seen as incomplete (here a
   backup's, whose last key but one, `backup_kind`, a full export does not have):
 

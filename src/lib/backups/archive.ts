@@ -34,6 +34,14 @@ export type ArchiveTable = Readonly<{
   identity: string | undefined;
 }>;
 
+/** What the manifest documents of a column: its name, SQL type, whether it may be empty, the column it references. */
+type ColumnDocumentation = Readonly<{
+  name: string;
+  type: string;
+  nullable: boolean;
+  references: string | null;
+}>;
+
 /** What the manifest says of one exported table, once its file is written. */
 type TableEntry = Readonly<{ table: ArchiveTable; rows: number; sha256: string }>;
 
@@ -79,8 +87,8 @@ Files
 - readme.txt: this text.
 - <table>.jsonl: one file per table, in UTF-8, one JSON object per row and per line, one key per
   column. Instants are ISO 8601 strings in UTC with milliseconds, dates are YYYY-MM-DD, JSON
-  columns are embedded as JSON, arrays are JSON arrays, numbers use a decimal point, and an
-  empty column is null.
+  columns are embedded as JSON, arrays are JSON arrays, numbers use a decimal point, bytes are
+  the text \\x followed by their lowercase hexadecimal digits, and an empty column is null.
 - manifest.json, the last file: the format and its version, the export instant, the number of
   withdrawn events, then every table in loading order with its file, its number of rows, the
   SHA-256 of its file and its columns (name, type, whether it may be empty, the column it
@@ -97,9 +105,10 @@ const encoder = new TextEncoder();
 /**
  * The foreign keys of `table` as the schema declares them, its columns' own references
  * before the table's keys, each column by name: the columns of a key that the table
- * declares are Drizzle's copies, never the table's own.
+ * declares are Drizzle's copies, never the table's own. The archive orders its tables by
+ * them and the restore's consistency check reads them (TRV-51, TRV-53, operations.md §5.1).
  */
-function schemaKeys(table: PgTable): readonly ArchiveKey[] {
+export function schemaKeys(table: PgTable): readonly ArchiveKey[] {
   return getTableConfig(table).foreignKeys.map((key) => {
     const { columns, foreignColumns, foreignTable } = key.reference();
     return {
@@ -123,6 +132,27 @@ function referencesOf(keys: readonly ArchiveKey[]): ReadonlyMap<string, string> 
     }
   }
   return references;
+}
+
+/** The bytes of `value` in the one form that the archive writes on every driver: `\x` then lowercase hexadecimal. */
+function byteText(value: Uint8Array): string {
+  return String.raw`\x${Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('hex')}`;
+}
+
+/**
+ * The JSON line of one row of a table, keyed by column name, newline included (TRV-51,
+ * TRV-52, operations.md §5.1): instants, which drizzle gives as dates, in ISO 8601 UTC, and
+ * every `bytea` value in one form whatever the driver gave, a `Buffer` or a `Uint8Array`:
+ * the text `\x` followed by the lowercase hexadecimal of its bytes, which PostgreSQL reads
+ * back as the same bytes. The archive of the schema and that of the catalog write every row
+ * through it.
+ */
+export function rowLine(row: Readonly<Record<string, unknown>>): string {
+  const values = Object.entries(row).map(([name, value]) => [
+    name,
+    value instanceof Uint8Array ? byteText(value) : value,
+  ]);
+  return `${JSON.stringify(Object.fromEntries(values))}\n`;
 }
 
 /**
@@ -202,7 +232,7 @@ export function schemaTables(): readonly PgTable[] {
  * Every table of the schema that `@/lib/db` exports, except those kept out of the
  * archive, in loading order (TRV-51, TRV-52, CL-TRV-05, CL-DSN-08, operations.md §5.1).
  */
-function archivedTables(): readonly ArchiveTable[] {
+export function archivedTables(): readonly ArchiveTable[] {
   const tables = schemaTables().filter((table) => !database.isOutsideArchive(table));
   return loadOrder(tables.map((table) => archiveTableOf(table, schemaKeys(table))));
 }
@@ -213,8 +243,7 @@ function keyOrder(table: ArchiveTable) {
 }
 
 /**
- * The rows of `table` read a page at a time in `tx`, one JSON line each, keyed by
- * column name; drizzle gives instants as dates, which JSON writes in ISO 8601 UTC.
+ * The rows of `table` read a page at a time in `tx`, one line each as `rowLine` writes it.
  * @yields {Readonly<{ text: string; rows: number }>} The lines of each page, and how many.
  */
 async function* pagesOf(
@@ -231,7 +260,7 @@ async function* pagesOf(
       .limit(PAGE_SIZE)
       .offset(offset);
     if (page.length > 0) {
-      yield { text: page.map((row) => `${JSON.stringify(row)}\n`).join(''), rows: page.length };
+      yield { text: page.map((row) => rowLine(row)).join(''), rows: page.length };
     }
     if (page.length < PAGE_SIZE) {
       return;
@@ -251,7 +280,7 @@ async function withdrawnEventCount(tx: Transaction): Promise<number> {
  * For each table with an identity column, the last value its sequence has issued, rows
  * erased since included, 0 when it has issued none (operations.md §2.5 step 3, CL-TRV-06).
  */
-async function identitySequences(
+export async function identitySequences(
   tx: Transaction,
   tables: readonly ArchiveTable[],
 ): Promise<Readonly<Record<string, number>>> {
@@ -270,21 +299,28 @@ async function identitySequences(
   return Object.fromEntries(rows.map((row) => [row.name, row.last]));
 }
 
-/** What the manifest says of the table of `entry`, with the documentation of its columns. */
-function manifestTable(entry: TableEntry) {
-  const { table } = entry;
-  const columns = table.columns.map((column) => ({
+/**
+ * What the manifest documents of the columns of `table`, in the schema's order: name, SQL
+ * type, whether it may be empty and the column it references (TRV-52, operations.md §5.1).
+ */
+export function columnsOf(table: ArchiveTable): readonly ColumnDocumentation[] {
+  return table.columns.map((column) => ({
     name: column.name,
     type: column.getSQLType(),
     nullable: !column.notNull,
     references: table.references.get(column.name) ?? null,
   }));
+}
+
+/** What the manifest says of the table of `entry`, with the documentation of its columns. */
+function manifestTable(entry: TableEntry) {
+  const { table } = entry;
   const pairs: readonly (readonly [string, unknown])[] = [
     ['name', table.name],
     ['file', `${table.name}.jsonl`],
     ['rows', entry.rows],
     ['sha256', entry.sha256],
-    ['columns', columns],
+    ['columns', columnsOf(table)],
     ['second_pass_columns', table.secondPass],
   ];
   return Object.fromEntries(pairs);

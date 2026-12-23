@@ -4,8 +4,11 @@ import { parseServerEnv } from '@/lib/env';
 
 import { databaseTarget } from './target';
 
+import type { Connection } from './target';
+
 const POOLED = 'postgresql://app@pooled.example.invalid/egoscope?sslmode=verify-full';
 const DIRECT = 'postgresql://app@direct.example.invalid/egoscope?sslmode=verify-full';
+const PREVIOUS = 'postgresql://app@previous.example.invalid/egoscope?sslmode=verify-full';
 const NOT_CONFIGURED = { kind: 'not-configured' };
 // The values that a Lot 1 deployment requires besides its database
 // (accounts-and-keys sheet), all made up.
@@ -17,10 +20,7 @@ const REST_OF_DEPLOYMENT = {
 };
 
 /** The connection string a target reaches, or its kind when it reaches none. */
-function reached(
-  variables: Readonly<Record<string, string>>,
-  connection: 'pooled' | 'direct',
-): string {
+function reached(variables: Readonly<Record<string, string>>, connection: Connection): string {
   const target = databaseTarget(parseServerEnv(variables), connection);
   return target.kind === 'postgres' ? target.url.reveal() : target.kind;
 }
@@ -53,6 +53,28 @@ describe('databaseTarget', () => {
 
   it('reaches Neon from outside Vercel too, whenever a URL is set', () => {
     expect(reached({ DATABASE_URL: POOLED, DATABASE_URL_UNPOOLED: DIRECT }, 'pooled')).toBe(POOLED);
+  });
+
+  it('[TRV-53] [CL-TRV-06] reaches the database that the installation leaves through its own direct URL, beside the current one or alone', () => {
+    expect(
+      reached(
+        {
+          DATABASE_URL: POOLED,
+          DATABASE_URL_UNPOOLED: DIRECT,
+          PREVIOUS_DATABASE_URL_UNPOOLED: PREVIOUS,
+        },
+        'previous',
+      ),
+    ).toBe(PREVIOUS);
+    expect(reached({ PREVIOUS_DATABASE_URL_UNPOOLED: PREVIOUS }, 'previous')).toBe(PREVIOUS);
+    expect(reached({ PREVIOUS_DATABASE_URL_UNPOOLED: PREVIOUS }, 'direct')).toBe('pglite');
+  });
+
+  it('[CL-TRV-06] is "not configured" for the previous database without its URL, and never falls back to PGlite', () => {
+    expect(reached({ DATABASE_URL: POOLED, DATABASE_URL_UNPOOLED: DIRECT }, 'previous')).toBe(
+      'not-configured',
+    );
+    expect(reached({}, 'previous')).toBe('not-configured');
   });
 
   it('gives no direct connection when only the pooled URL is set', () => {

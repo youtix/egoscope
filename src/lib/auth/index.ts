@@ -1,4 +1,4 @@
-export { ensureAccount } from './account';
+export { ensureAccount, lockOrCreateAccount } from './account';
 export type { AccountError, ReadyError } from './account';
 export type { LoginRefusal } from './lockout';
 export { logOut } from './log-out';
