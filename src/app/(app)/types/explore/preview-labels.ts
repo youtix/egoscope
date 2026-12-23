@@ -1,4 +1,4 @@
-import { sentence } from '@/lib/wording';
+import { sentence, valueLabel } from '@/lib/wording';
 
 import type { ProposedTypeElement } from '@/lib/ai-exchange';
 import type { Closeness, CopiedElement } from '@/lib/taxonomy';
@@ -31,12 +31,6 @@ const CLOSENESS = {
 export function closenessLabel(closeness: Closeness): string {
   return sentence(CLOSENESS[closeness]);
 }
-
-const DIFFICULTY = {
-  easy: 'taxonomy.difficultyEasy',
-  medium: 'taxonomy.difficultyMedium',
-  hard: 'taxonomy.difficultyHard',
-} as const satisfies Record<string, SentenceKey>;
 
 // The label of each element of a proposed type, by its key in the format, in its order (CL-TAX-04).
 const ELEMENT_LABELS = [
@@ -86,7 +80,7 @@ function markText(sheet: ComparedSheet): Readonly<{ known: string; difficulty: s
   const yesOrNo = known === true ? sentence('taxonomy.valueYes') : sentence('taxonomy.valueNo');
   return {
     known: known === null ? none : yesOrNo,
-    difficulty: difficulty === null ? none : sentence(DIFFICULTY[difficulty]),
+    difficulty: difficulty === null ? none : valueLabel('DocumentationDifficulty', difficulty),
   };
 }
 
