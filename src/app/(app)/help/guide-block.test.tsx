@@ -1,10 +1,12 @@
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import axe from 'axe-core';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
 import { setUiSetting } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { assertNoBettingWords } from '@/lib/wording';
 
 import { GuideBlock } from './guide-block';
 
@@ -22,7 +24,15 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
 const reopenAction = vi.hoisted(() => ({ reopenGuideAction: vi.fn() }));
 vi.mock(import('./actions'), () => reopenAction);
 
+// The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
+const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const NEVER_SAVED = 0;
+
+/** The identifiers of the accessibility rules that the page breaks. */
+async function accessibilityViolations(): Promise<readonly string[]> {
+  const results = await axe.run(document.body, WCAG_22_AA);
+  return results.violations.map((violation) => violation.id);
+}
 
 /** A database of the test's own that the block reaches through `getDb()`, its guide hidden or not. */
 async function servedDatabase(isGuideHidden: boolean) {
@@ -70,6 +80,24 @@ describe('GuideBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(reopenAction.reopenGuideAction).toHaveBeenCalledExactlyOnceWith(1);
     expect(await screen.findByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word with the guide hidden', async () => {
+    await servedDatabase(true);
+
+    const { container } = render(await GuideBlock());
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(container.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word with the guide shown', async () => {
+    await servedDatabase(false);
+
+    const { container } = render(await GuideBlock());
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(container.textContent);
   });
 
   it('fails the screen, for the error screen to show, on a server without a database', async () => {

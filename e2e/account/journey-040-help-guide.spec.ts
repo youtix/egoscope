@@ -28,6 +28,8 @@ function stepPattern(label: string): RegExp {
 /** Reopens the guide from Help when it is hidden, so that the account keeps it shown. */
 async function putBack(page: Page): Promise<void> {
   await page.goto('/help');
+  // Wait for Help itself, so that a login that failed is reported as such, not as a missing button.
+  await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
   const reopen = page.getByRole('button', { name: REOPEN });
   if (!(await reopen.isEnabled())) {
     return;

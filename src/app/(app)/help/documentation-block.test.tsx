@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
+import { assertNoBettingWords } from '@/lib/wording';
 import repository from '@data/project/repository.json';
 
 import { DocumentationBlock } from './documentation-block';
@@ -33,9 +34,10 @@ describe('DocumentationBlock', () => {
     );
   });
 
-  it('[IHM-61] passes the accessibility rules', async () => {
-    render(<DocumentationBlock />);
+  it('[IHM-61] passes the accessibility rules and says no betting word', async () => {
+    const { container } = render(<DocumentationBlock />);
 
     expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(container.textContent);
   });
 });

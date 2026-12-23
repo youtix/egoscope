@@ -2,6 +2,8 @@ import { act, render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { assertNoBettingWords } from '@/lib/wording';
+
 import { DocumentationLink } from './documentation-link';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
@@ -58,10 +60,19 @@ describe('DocumentationLink', () => {
     expect(screen.getByRole('link', { name: LINK })).toHaveAttribute('href', ADDRESS);
   });
 
-  it('[IHM-61] passes the accessibility rules online and offline', async () => {
+  it('[IHM-61] passes the accessibility rules and says no betting word online', async () => {
+    setUp();
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word offline', async () => {
     setUp();
     goOffline();
 
+    expect(screen.getByText(OFFLINE_SENTENCE)).toBeVisible();
     expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
   });
 });

@@ -58,8 +58,17 @@ describe('AboutBlock', () => {
     expect(STATS_SOURCE_ATTRIBUTION).toBe(detailsOf('Data source'));
   });
 
-  it('[IHM-61] passes the accessibility rules and says no betting word', async () => {
+  it('[IHM-61] passes the accessibility rules and says no betting word with a version', async () => {
     vi.mocked(deploymentId).mockReturnValue(DEPLOYMENT);
+
+    const { container } = render(<AboutBlock />);
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(container.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word with no version', async () => {
+    vi.mocked(deploymentId).mockReturnValue(undefined);
 
     const { container } = render(<AboutBlock />);
 

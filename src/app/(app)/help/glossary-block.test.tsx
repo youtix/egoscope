@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
-import { glossaryListing } from '@/lib/wording';
+import { assertNoBettingWords, glossaryListing } from '@/lib/wording';
 
 import { GlossaryBlock } from './glossary-block';
 
@@ -46,9 +46,10 @@ describe('GlossaryBlock', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('[IHM-61] passes the accessibility rules', async () => {
-    render(<GlossaryBlock />);
+  it('[IHM-61] passes the accessibility rules and says no betting word in any of the 62 names or definitions', async () => {
+    const { container } = render(<GlossaryBlock />);
 
     expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(container.textContent);
   });
 });

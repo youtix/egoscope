@@ -3,6 +3,8 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { assertNoBettingWords } from '@/lib/wording';
+
 import { ReopenGuide } from './reopen-guide';
 
 import type { ReopenGuideProps } from './reopen-guide';
@@ -34,6 +36,14 @@ function setUp(
 async function accessibilityViolations(): Promise<readonly string[]> {
   const results = await axe.run(document.body, WCAG_22_AA);
   return results.violations.map((violation) => violation.id);
+}
+
+/** Cuts the connection of the device, which the browser announces. */
+function goOffline(): void {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  act(() => {
+    globalThis.dispatchEvent(new Event('offline'));
+  });
 }
 
 describe('ReopenGuide', () => {
@@ -92,10 +102,7 @@ describe('ReopenGuide', () => {
     const user = userEvent.setup();
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     const { reopen } = setUp({ isHidden: false });
-    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-    act(() => {
-      globalThis.dispatchEvent(new Event('offline'));
-    });
+    goOffline();
 
     await user.click(screen.getByRole('button', { name: REOPEN }));
 
@@ -125,6 +132,7 @@ describe('ReopenGuide', () => {
     expect(within(notice).getByRole('heading', { name: 'Current version' })).toBeVisible();
     expect(within(notice).getByText('The guide is hidden on every device.')).toBeVisible();
     expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
   });
 
   it('[CL-IHM-18] says that the guide is shown when another device reopened it meanwhile', async () => {
@@ -178,9 +186,85 @@ describe('ReopenGuide', () => {
     ).toBeVisible();
   });
 
-  it('[IHM-61] passes the accessibility rules with the button enabled and disabled', async () => {
+  it('[IHM-53] disables "Reopen the guide" after a refusal that says the guide is shown, and its next press saves nothing', async () => {
+    const user = userEvent.setup();
+    const reopen = vi
+      .fn<ReopenGuideProps['reopen']>()
+      .mockResolvedValueOnce({ changed: { hidden: false, version: NEWER_VERSION } })
+      .mockResolvedValue({ reopened: true });
+    setUp({ reopen });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide is shown on every device.');
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(SHOWING_REASON);
+    await user.click(button);
+
+    expect(reopen).toHaveBeenCalledExactlyOnceWith(SHOWN_VERSION);
+    expect(screen.queryByText('The guide shows again on Home.')).not.toBeInTheDocument();
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word with the button enabled', async () => {
+    setUp({ isHidden: true });
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word with the button disabled and its reason', async () => {
     setUp({ isHidden: false });
 
     expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word offline', async () => {
+    setUp({ isHidden: true });
+    goOffline();
+
+    expect(screen.getByRole('button', { name: REOPEN })).toHaveAccessibleDescription(
+      OFFLINE_REASON,
+    );
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word once the guide is reopened', async () => {
+    const user = userEvent.setup();
+    setUp({ reopen: vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({ reopened: true }) });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide shows again on Home.');
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word after a refusal that says the guide is shown', async () => {
+    const user = userEvent.setup();
+    setUp({
+      reopen: vi
+        .fn<ReopenGuideProps['reopen']>()
+        .mockResolvedValue({ changed: { hidden: false, version: NEWER_VERSION } }),
+    });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide is shown on every device.');
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-61] passes the accessibility rules and says no betting word with the failure summary', async () => {
+    const user = userEvent.setup();
+    setUp({
+      reopen: vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({
+        message: 'The app cannot reopen the guide right now: try again in a few minutes.',
+      }),
+    });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText('The guide was not reopened');
+
+    expect(await accessibilityViolations()).toStrictEqual([]);
+    assertNoBettingWords(document.body.textContent);
   });
 });

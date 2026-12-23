@@ -26,13 +26,16 @@ const NOTHING_YET: ReopenGuideState = {};
 /**
  * "Reopen the guide" (IHM-53): disabled with its reason while the guide shows, so that no save
  * moves the version for nothing. When the settings changed meanwhile, the save is refused with
- * the notice of CL-IHM-18, and the next one carries the version that the refusal gave.
+ * the notice of CL-IHM-18, and the next one carries the version that the refusal gave; the refusal
+ * also says whether the guide is hidden now, which decides whether the button stays available.
  */
 export function ReopenGuide({ isHidden, version, homeHref, reopen }: ReopenGuideProps): ReactNode {
   const [state, dispatch] = useActionState(
     async (previous: ReopenGuideState) => reopen(previous.changed?.version ?? version),
     NOTHING_YET,
   );
+  // A refusal says whether the guide is hidden now, which the screen's own read no longer does.
+  const isHiddenNow = state.changed?.hidden ?? isHidden;
   return (
     <Form
       action={dispatch}
@@ -63,7 +66,7 @@ export function ReopenGuide({ isHidden, version, homeHref, reopen }: ReopenGuide
       <div>
         <OnlineOnlySubmit
           label={sentence('interface.helpReopenGuide')}
-          {...(!isHidden && { disabledReason: sentence('interface.helpGuideAlreadyShown') })}
+          {...(!isHiddenNow && { disabledReason: sentence('interface.helpGuideAlreadyShown') })}
         />
       </div>
     </Form>
