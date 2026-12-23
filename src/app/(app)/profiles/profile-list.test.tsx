@@ -21,7 +21,7 @@ const DARNELL = { id: '5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f', name: 'Darnell Qua
 const OREN = { id: '0b8e2f4c-6d1a-4e3b-9c5f-7a8d9e0f1a2b', name: 'Oren Halloway' };
 const STORM = { id: 'media-storm', name: 'Media storm' };
 const BIRTHDAY = { id: 'birthday', name: "Player's birthday" };
-const NO_FILTER: ProfilesQuery = { verdict: null, playerId: null, eventTypeId: null };
+const NO_FILTER: ProfilesQuery = { verdict: null, playerId: null, eventTypeId: null, page: 1 };
 // Wednesday 18 November 2026 at 01:30 in Paris.
 const CHANGED_AT = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
 const CHANGED_ON = 'Wednesday 18 November 2026, 01:30 Paris time';
@@ -125,6 +125,8 @@ function screenOf(
       expectedFalseSignals: expectedFalseSignals(50, DEFAULT_PARAMS),
       lastCalculationChange: null,
     },
+    lines: profiles,
+    hasNextPage: false,
     players: [DARNELL, OREN],
     types: [STORM, BIRTHDAY],
     zone: PARIS,
@@ -163,6 +165,19 @@ const optionsOf = (name: string): readonly (string | null)[] =>
     .getAllByRole('option')
     .map((option) => option.textContent);
 
+/** The move between the pages of the list, null while it shows none. */
+const pages = (): HTMLElement | null =>
+  screen.queryByRole('navigation', { name: 'Pages of the profiles' });
+
+/** The status of the move between pages and the address of each of its links. */
+function pageMove(): readonly unknown[] {
+  const move = within(screen.getByRole('navigation', { name: 'Pages of the profiles' }));
+  return [
+    move.getByText(/^Page \d+$/u).textContent,
+    ...move.queryAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
+  ];
+}
+
 /** Expects the list to break no WCAG 2.2 A or AA rule and to hold no betting word (IHM-50). */
 async function expectSoundScreen(): Promise<void> {
   const results = await axe.run(document.body, WCAG_22_AA);
@@ -190,6 +205,7 @@ describe('ProfileList', () => {
   it('[IHM-49] joins the active filters in the order verdict, player, type, and writes one profile in the singular', () => {
     const kept = [lineOf({ id: 4, verdict: { level: 'possible', direction: 'decrease' } })];
     const query: ProfilesQuery = {
+      ...NO_FILTER,
       verdict: 'possible',
       playerId: DARNELL.id,
       eventTypeId: STORM.id,
@@ -305,7 +321,9 @@ describe('ProfileList', () => {
     expect(screen.getByRole('term')).toHaveTextContent(/^Evaluated pairs$/u);
     expect(screen.getByRole('definition')).toHaveTextContent(/^50$/u);
     expect(
-      screen.getByText('Verdicts chance alone would produce: 2.3 at least possible, 0.1 probable.'),
+      screen.getByText(
+        'Verdicts chance alone would produce: about 2.3 at least possible, about 0.1 probable.',
+      ),
     ).toBeVisible();
     expect(
       screen.getByText(
@@ -356,5 +374,62 @@ describe('ProfileList', () => {
       screen.getByText('No profile matches these filters: clear them to see every profile.'),
     ).toBeVisible();
     expect(screen.getByText('0 "possible" profiles of 3')).toBeVisible();
+  });
+
+  it('[IHM-18] moves to the page before and after, keeping the filters that apply', async () => {
+    const query: ProfilesQuery = {
+      ...NO_FILTER,
+      verdict: 'probable',
+      playerId: DARNELL.id,
+      page: 2,
+    };
+    renderList(screenOf([lineOf({ id: 1 })], { query, hasNextPage: true }));
+
+    const kept = `/profiles?verdict=probable&player=${DARNELL.id}`;
+    expect(pageMove()).toStrictEqual([
+      'Page 2',
+      ['Previous page', `${kept}&page=1`],
+      ['Next page', `${kept}&page=3`],
+    ]);
+    await expectSoundScreen();
+  });
+
+  it('[IHM-18] gives the last page a link to the page before only, and the first page a link to the next only', () => {
+    const { unmount } = renderList(
+      screenOf([lineOf({ id: 1 })], { query: { ...NO_FILTER, page: 3 } }),
+    );
+    expect(pageMove()).toStrictEqual(['Page 3', ['Previous page', '/profiles?page=2']]);
+    unmount();
+
+    renderList(screenOf([lineOf({ id: 1 })], { hasNextPage: true }));
+
+    expect(pageMove()).toStrictEqual(['Page 1', ['Next page', '/profiles?page=2']]);
+  });
+
+  it('[IHM-18] shows no move between pages when the list holds one page', () => {
+    renderList(screenOf([lineOf({ id: 1 })]));
+
+    expect(pages()).not.toBeInTheDocument();
+  });
+
+  it('[IHM-18] [IHM-49] [CA-IHM-12] shows the slice and counts every profile that the filter keeps', () => {
+    const kept = Array.from({ length: 11 }, (_, index) => lineOf({ id: index + 1 }));
+    const query: ProfilesQuery = { ...NO_FILTER, eventTypeId: STORM.id, page: 2 };
+    renderList(screenOf(kept, { total: 12, query, lines: kept.slice(10) }));
+
+    expect(lines()).toHaveLength(1);
+    expect(screen.getByText('11 "Media storm" profiles of 12')).toBeVisible();
+    expect(pageMove()).toStrictEqual([
+      'Page 2',
+      ['Previous page', '/profiles?type=media-storm&page=1'],
+    ]);
+  });
+
+  it('[IHM-18] sends the filters without the page, so that a new filter shows the first page', () => {
+    renderList(screenOf([lineOf({ id: 1 })], { query: { ...NO_FILTER, page: 2 } }));
+
+    const { elements } = screen.getByRole<HTMLFormElement>('search', { name: 'Profiles' });
+    expect(elements.namedItem('type')).not.toBeNull();
+    expect(elements.namedItem('page')).toBeNull();
   });
 });

@@ -90,7 +90,7 @@ describe('MethodAndLimits', () => {
     expect(within(caution).getByRole('definition')).toHaveTextContent(/^50$/u);
     expect(
       within(caution).getByText(
-        'Verdicts chance alone would produce: 2.3 at least possible, 0.1 probable.',
+        'Verdicts chance alone would produce: about 2.3 at least possible, about 0.1 probable.',
       ),
     ).toBeVisible();
   });

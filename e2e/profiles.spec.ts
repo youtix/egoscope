@@ -10,6 +10,9 @@ import type { Locator, Page } from '@playwright/test';
 const EVERY_STATUS = 'player-with-cases-of-every-status';
 const ANSEL = 'Ansel Varga';
 const ANSEL_ID = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f01';
+// The expected counts of the whole installation, whatever the other journeys add.
+const CHANCE_SENTENCE =
+  /^Verdicts chance alone would produce: about [\d,.]+ at least possible, about [\d,.]+ probable\.$/u;
 
 /** The line of Ansel Varga's profile of `type` on the list. */
 function anselLine(page: Page, type: string): Locator {
@@ -41,7 +44,7 @@ test.describe('the profile list', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Profiles' })).toBeVisible();
     const main = page.getByRole('main');
     await expect(main.getByText(/^\d+ profiles? in all$/u)).toBeVisible();
-    await expect(main.getByText(/^Verdicts chance alone would produce: /u)).toBeVisible();
+    await expect(main.getByText(CHANCE_SENTENCE)).toBeVisible();
 
     await filterBy(page, 'Player', ANSEL);
 
@@ -82,5 +85,30 @@ test.describe('the profile list', () => {
 
     await expect(page).toHaveURL(new RegExp(`/players/${ANSEL_ID}/profiles/media-storm$`, 'u'));
     await expect(page.getByRole('heading', { level: 1, name: 'Profile detail' })).toBeVisible();
+  });
+
+  test('[IHM-18] serves the last page for a page past it, and shows the first page of a new filter', async ({
+    page,
+  }) => {
+    const seeded = await page.request.post('/api/test/seed', {
+      data: { scenarios: [EVERY_STATUS] },
+    });
+    expect(seeded.ok()).toBe(true);
+    const main = page.getByRole('main');
+    const storm = anselLine(page, 'Media storm');
+    const birthday = anselLine(page, "Player's birthday");
+
+    await page.goto(`/profiles?player=${ANSEL_ID}&page=2`);
+
+    await expect(storm).toBeVisible();
+    await expect(birthday).toBeVisible();
+    await expect(main.getByRole('navigation', { name: 'Pages of the profiles' })).toHaveCount(0);
+
+    await filterBy(page, 'Verdict', 'Inconclusive');
+
+    await expect(page).toHaveURL(/[?&]verdict=inconclusive(?:&|$)/u);
+    await expect(page).toHaveURL(new RegExp(`[?&]player=${ANSEL_ID}(?:&|$)`, 'u'));
+    await expect(page).not.toHaveURL(/[?&]page=/u);
+    await expect(storm).toBeVisible();
   });
 });

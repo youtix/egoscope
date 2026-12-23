@@ -17,7 +17,9 @@ describe('ChanceVerdicts', () => {
     expect(screen.getByRole('term')).toHaveTextContent(/^Evaluated pairs$/u);
     expect(screen.getByRole('definition')).toHaveTextContent(/^50$/u);
     expect(
-      screen.getByText('Verdicts chance alone would produce: 2.3 at least possible, 0.1 probable.'),
+      screen.getByText(
+        'Verdicts chance alone would produce: about 2.3 at least possible, about 0.1 probable.',
+      ),
     ).toBeVisible();
     const results = await axe.run(document.body, WCAG_22_AA);
     expect(results.violations).toStrictEqual([]);
@@ -34,7 +36,9 @@ describe('ChanceVerdicts', () => {
 
     expect(screen.getByRole('definition')).toHaveTextContent(/^0$/u);
     expect(
-      screen.getByText('Verdicts chance alone would produce: 0.0 at least possible, 0.0 probable.'),
+      screen.getByText(
+        'Verdicts chance alone would produce: about 0.0 at least possible, about 0.0 probable.',
+      ),
     ).toBeVisible();
   });
 });

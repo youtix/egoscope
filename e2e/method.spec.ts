@@ -7,7 +7,7 @@ import { expect, test } from './fixtures/test';
 // which one (the unit tests prove the values).
 const COUNT = /^[\d,]+$/u;
 const CHANCE_SENTENCE =
-  /^Verdicts chance alone would produce: [\d,.]+ at least possible, [\d,.]+ probable\.$/u;
+  /^Verdicts chance alone would produce: about [\d,.]+ at least possible, about [\d,.]+ probable\.$/u;
 const PITFALL_TITLES = [
   'Small samples',
   'Regression to the mean',

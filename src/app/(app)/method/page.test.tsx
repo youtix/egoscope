@@ -38,7 +38,7 @@ const UNEVALUATED_TYPE = 'type-f';
 const SEVEN_VALID_CASES = { eventCount: 7, caseCount: 7, validCount: 7, historicalValidCount: 7 };
 // 20 pairs × 4.55 % and × 0.27 %, which the screen writes with one decimal.
 const TWENTY_PAIRS_CHANCE =
-  'Verdicts chance alone would produce: 0.9 at least possible, 0.1 probable.';
+  'Verdicts chance alone would produce: about 0.9 at least possible, about 0.1 probable.';
 
 /** A device with an open session. */
 function signedIn(): void {
@@ -158,7 +158,7 @@ describe('MethodAndLimitsPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(within(caution).getByRole('definition')).toHaveTextContent(/^0$/u);
     expect(
       within(caution).getByText(
-        'Verdicts chance alone would produce: 0.0 at least possible, 0.0 probable.',
+        'Verdicts chance alone would produce: about 0.0 at least possible, about 0.0 probable.',
       ),
     ).toBeVisible();
   });

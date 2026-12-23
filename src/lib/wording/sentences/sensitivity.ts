@@ -173,15 +173,17 @@ export const sensitivitySentences = {
   allExcludedForUnusualStakes: 'all cases are excluded for unusual stakes',
 
   // The profile list (IHM-49, SEN-41, IHM-56, CL-IHM-25, CL-SEN-20): the option of each
-  // filter that applies none and the button that applies them; the shares of the evaluated
-  // pairs that chance alone would make at least possible and probable, as
-  // `formatChanceShare` writes them; the active filters, joined two by two inside the
-  // summary '3 "probable" profiles of 41', and the total alone while no filter applies; and
-  // the empty list, which says why it is empty and which action fills it
+  // filter that applies none and the button that applies them; the name of the move between
+  // the pages of the list (IHM-18); the shares of the evaluated pairs that chance alone would
+  // make at least possible and probable, as `formatChanceShare` writes them; the active
+  // filters, joined two by two inside the summary '3 "probable" profiles of 41', and the total
+  // alone while no filter applies; and the empty list, which says why it is empty and which
+  // action fills it
   allVerdicts: 'All verdicts',
   allPlayers: 'All players',
   allTypes: 'All types',
   showProfiles: 'Show the profiles',
+  profilePages: 'Pages of the profiles',
   chanceShares: 'Shares chance alone would produce: {n} at least possible, {m} probable.',
   activeFilters: '{filters} and {filter}',
   profileTotal: '{total} {total|profile|profiles} in all',
