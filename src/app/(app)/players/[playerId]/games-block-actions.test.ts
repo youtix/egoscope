@@ -217,7 +217,9 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { kind: 'season_box_scores', season: CURRENT, priority: 3, isManualRefetch: true },
       ],
     ]);
-    expect(callsOf(requestRun, db)).toStrictEqual([['db', registry(), 'statistics-fetch']]);
+    expect(callsOf(vi.mocked(requestRun), db)).toStrictEqual([
+      ['db', registry(), 'statistics-fetch'],
+    ]);
     expect(refresh).toHaveBeenCalledOnce();
   });
 
@@ -245,7 +247,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { kind: 'season_games', season: CURRENT, priority: 5, isManualRefetch: true },
       { kind: 'season_box_scores', season: CURRENT, priority: 5, isManualRefetch: true },
     ]);
-    expect(callsOf(gameLog, db)).toStrictEqual([]);
+    expect(callsOf(vi.mocked(gameLog), db)).toStrictEqual([]);
   });
 
   it('[STA-44] [STA-40] [CL-STA-33] refetches one final game of his season at level 3', async () => {
@@ -257,12 +259,16 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       message: REQUESTED,
     });
 
-    expect(callsOf(requestRefetch, db)).toContainEqual([
+    expect(callsOf(vi.mocked(requestRefetch), db)).toContainEqual([
       'db',
       { kind: 'game', gameId: 80, priority: 3 },
     ]);
-    expect(callsOf(requestRun, db)).toContainEqual(['db', registry(), 'statistics-fetch']);
-    expect(callsOf(gameLog, db)).toContainEqual([
+    expect(callsOf(vi.mocked(requestRun), db)).toContainEqual([
+      'db',
+      registry(),
+      'statistics-fetch',
+    ]);
+    expect(callsOf(vi.mocked(gameLog), db)).toContainEqual([
       'db',
       playerId,
       gameDayStart(toIsoDate('2026-10-20')) - 1,
@@ -278,7 +284,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       message: REQUESTED,
     });
 
-    expect(callsOf(requestRefetch, db)).toContainEqual([
+    expect(callsOf(vi.mocked(requestRefetch), db)).toContainEqual([
       'db',
       { kind: 'history', playerId, priority: 5 },
     ]);
@@ -301,7 +307,11 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ).resolves.toStrictEqual({ status: 'succeeded', message: REQUESTED });
 
       await expect(queued(db)).resolves.toHaveLength(2);
-      expect(callsOf(requestRun, db)).toContainEqual(['db', registry(), 'statistics-fetch']);
+      expect(callsOf(vi.mocked(requestRun), db)).toContainEqual([
+        'db',
+        registry(),
+        'statistics-fetch',
+      ]);
     },
   );
 
@@ -316,7 +326,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
 
     await expect(queued(db)).resolves.toStrictEqual([]);
-    expect(callsOf(requestRun, db)).toStrictEqual([]);
+    expect(callsOf(vi.mocked(requestRun), db)).toStrictEqual([]);
     expect(refresh).not.toHaveBeenCalled();
   });
 
@@ -406,7 +416,7 @@ describe('refetchStatistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
 
     await expect(queued(db)).resolves.toStrictEqual([]);
-    expect(callsOf(requestRun, db)).toStrictEqual([]);
+    expect(callsOf(vi.mocked(requestRun), db)).toStrictEqual([]);
   });
 
   it('says the refetch cannot be requested when the session cannot be checked or the database fails', async () => {
