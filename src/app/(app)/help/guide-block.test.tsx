@@ -73,7 +73,7 @@ describe('GuideBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[CL-IHM-18] hands the form the version of the interface settings that it read', async () => {
     await servedDatabase(true);
-    reopenAction.reopenGuideAction.mockResolvedValue({ reopened: true });
+    reopenAction.reopenGuideAction.mockResolvedValue({ reopened: { version: 2 } });
 
     render(await GuideBlock());
     await userEvent.setup().click(screen.getByRole('button', { name: 'Reopen the guide' }));

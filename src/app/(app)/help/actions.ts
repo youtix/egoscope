@@ -9,12 +9,12 @@ import { setUiSetting } from '@/lib/params';
 import { sentence } from '@/lib/wording';
 
 /**
- * What the form of "Reopen the guide" shows: that the guide shows again, that the app
- * cannot save now, or, after a refused save, the guide as it now stands for every device
- * with the version that a new save carries (CL-IHM-18).
+ * What the form of "Reopen the guide" shows: that the guide shows again, with the version
+ * that the save gave; that the app cannot save now; or, after a refused save, the guide as
+ * it now stands for every device with the version that a new save carries (CL-IHM-18).
  */
 export type ReopenGuideState = Readonly<{
-  reopened?: true;
+  reopened?: Readonly<{ version: number }>;
   message?: string;
   changed?: Readonly<{ hidden: boolean; version: number }>;
 }>;
@@ -44,5 +44,5 @@ export async function reopenGuideAction(expectedVersion: number): Promise<Reopen
     return { changed: { hidden: value, version } };
   }
   refresh();
-  return { reopened: true };
+  return { reopened: { version: saved.value.version } };
 }

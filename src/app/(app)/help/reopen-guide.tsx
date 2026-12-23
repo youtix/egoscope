@@ -23,26 +23,35 @@ export type ReopenGuideProps = Readonly<{
 
 const NOTHING_YET: ReopenGuideState = {};
 
+/** The version of the interface settings that the last answer of the action wrote or found. */
+function answeredVersion(state: ReopenGuideState): number | undefined {
+  return state.changed?.version ?? state.reopened?.version;
+}
+
 /**
  * "Reopen the guide" (IHM-53): disabled with its reason while the guide shows, so that no save
  * moves the version for nothing. When the settings changed meanwhile, the save is refused with
- * the notice of CL-IHM-18, and the next one carries the version that the refusal gave; the refusal
- * also says whether the guide is hidden now, which decides whether the button stays available.
+ * the notice of CL-IHM-18. The answer of a save, refused or not, says whether the guide is hidden
+ * and at which version, but the screen is read again while the form keeps that answer (IHM-04):
+ * the newer of the two decides what shows and which version the next save carries.
  */
 export function ReopenGuide({ isHidden, version, homeHref, reopen }: ReopenGuideProps): ReactNode {
   const [state, dispatch] = useActionState(
-    async (previous: ReopenGuideState) => reopen(previous.changed?.version ?? version),
+    // A row's version only grows: the higher of the two is the newer read.
+    async (previous: ReopenGuideState) =>
+      reopen(Math.max(version, answeredVersion(previous) ?? version)),
     NOTHING_YET,
   );
-  // A refusal says whether the guide is hidden now, which the screen's own read no longer does.
-  const isHiddenNow = state.changed?.hidden ?? isHidden;
+  // An answer older than what the screen now reads says nothing true any more.
+  const answer = (answeredVersion(state) ?? version) < version ? NOTHING_YET : state;
+  const isHiddenNow = answer.changed?.hidden ?? (answer.reopened === undefined && isHidden);
   return (
     <Form
       action={dispatch}
       message={state.message}
       errorSummaryTitle={sentence('interface.helpGuideNotReopened')}
     >
-      {state.changed !== undefined && (
+      {answer.changed !== undefined && (
         <ChangedElsewhereNotice
           title={sentence('interface.changedElsewhereTitle')}
           message={sentence('interface.changedElsewhereMessage')}
@@ -50,12 +59,12 @@ export function ReopenGuide({ isHidden, version, homeHref, reopen }: ReopenGuide
         >
           <p>
             {sentence(
-              state.changed.hidden ? 'interface.guideNowHidden' : 'interface.guideStillShown',
+              answer.changed.hidden ? 'interface.guideNowHidden' : 'interface.guideStillShown',
             )}
           </p>
         </ChangedElsewhereNotice>
       )}
-      {state.reopened === true && (
+      {answer.reopened !== undefined && (
         <>
           <Notice tone="success" message={sentence('interface.helpGuideReopened')} />
           <div>

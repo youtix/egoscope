@@ -16,6 +16,8 @@ const SHOWING_REASON = 'The guide already shows on Home.';
 const SHOWN_VERSION = 3;
 const NEWER_VERSION = 5;
 const REFRESHED_VERSION = 6;
+const SAVED_VERSION = 4;
+const REOPENED = 'The guide shows again on Home.';
 const REOPEN = 'Reopen the guide';
 
 function setUp(
@@ -31,6 +33,13 @@ function setUp(
     view.rerender(screenOf(isHidden, version));
   };
   return { reopen, refreshed };
+}
+
+/** A save that reopens the guide, at the version that follows the one shown. */
+function reopening() {
+  return vi
+    .fn<ReopenGuideProps['reopen']>()
+    .mockResolvedValue({ reopened: { version: SAVED_VERSION } });
 }
 
 /** A save that is first refused as changed elsewhere, then succeeds. */
@@ -73,12 +82,54 @@ describe('ReopenGuide', () => {
 
   it('[IHM-53] says that the guide shows again on Home, with a link to Home, once it is reopened', async () => {
     const user = userEvent.setup();
-    setUp({ reopen: vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({ reopened: true }) });
+    setUp({ reopen: reopening() });
 
     await user.click(screen.getByRole('button', { name: REOPEN }));
 
-    expect(await screen.findByText('The guide shows again on Home.')).toBeVisible();
+    expect(await screen.findByText(REOPENED)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
+  });
+
+  it('[IHM-53] disables "Reopen the guide" once it is reopened, before the screen is read again', async () => {
+    const user = userEvent.setup();
+    setUp({ reopen: reopening() });
+
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText(REOPENED);
+
+    const button = screen.getByRole('button', { name: REOPEN });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(SHOWING_REASON);
+  });
+
+  it('[IHM-53] keeps saying that the guide shows again when the screen reads the version that the save gave', async () => {
+    const user = userEvent.setup();
+    const { refreshed } = setUp({ reopen: reopening() });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText(REOPENED);
+
+    refreshed(false, SAVED_VERSION);
+
+    expect(screen.getByText(REOPENED)).toBeVisible();
+    expect(screen.getByRole('button', { name: REOPEN })).toBeDisabled();
+  });
+
+  it('[IHM-53] no longer says that the guide shows again once the screen reads that it was hidden since', async () => {
+    const user = userEvent.setup();
+    const reopen = reopening();
+    const { refreshed } = setUp({ reopen });
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await screen.findByText(REOPENED);
+
+    refreshed(true, REFRESHED_VERSION);
+
+    expect(screen.queryByText(REOPENED)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Go to Home' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: REOPEN }));
+    await waitFor(() => {
+      expect(reopen).toHaveBeenCalledTimes(2);
+    });
+    expect(reopen).toHaveBeenNthCalledWith(2, REFRESHED_VERSION);
   });
 
   it('[IHM-53] shows no link to Home before the guide is reopened', () => {
@@ -162,7 +213,7 @@ describe('ReopenGuide', () => {
     const reopen = vi
       .fn<ReopenGuideProps['reopen']>()
       .mockResolvedValueOnce({ changed: { hidden: true, version: NEWER_VERSION } })
-      .mockResolvedValue({ reopened: true });
+      .mockResolvedValue({ reopened: { version: REFRESHED_VERSION } });
     setUp({ reopen });
     await user.click(screen.getByRole('button', { name: REOPEN }));
     await screen.findByRole('alert');
@@ -200,7 +251,7 @@ describe('ReopenGuide', () => {
     const reopen = vi
       .fn<ReopenGuideProps['reopen']>()
       .mockResolvedValueOnce({ changed: { hidden: false, version: NEWER_VERSION } })
-      .mockResolvedValue({ reopened: true });
+      .mockResolvedValue({ reopened: { version: REFRESHED_VERSION } });
     setUp({ reopen });
     await user.click(screen.getByRole('button', { name: REOPEN }));
     await screen.findByText('The guide is shown on every device.');
@@ -211,7 +262,7 @@ describe('ReopenGuide', () => {
     await user.click(button);
 
     expect(reopen).toHaveBeenCalledExactlyOnceWith(SHOWN_VERSION);
-    expect(screen.queryByText('The guide shows again on Home.')).not.toBeInTheDocument();
+    expect(screen.queryByText(REOPENED)).not.toBeInTheDocument();
   });
 
   it('[CL-IHM-18] drops a refusal that says the guide shows once the screen reads that it was hidden again', async () => {
@@ -290,9 +341,9 @@ describe('ReopenGuide', () => {
 
   it('[IHM-61] passes the accessibility rules and says no betting word once the guide is reopened', async () => {
     const user = userEvent.setup();
-    setUp({ reopen: vi.fn<ReopenGuideProps['reopen']>().mockResolvedValue({ reopened: true }) });
+    setUp({ reopen: reopening() });
     await user.click(screen.getByRole('button', { name: REOPEN }));
-    await screen.findByText('The guide shows again on Home.');
+    await screen.findByText(REOPENED);
 
     expect(await accessibilityViolations()).toStrictEqual([]);
     assertNoBettingWords(document.body.textContent);

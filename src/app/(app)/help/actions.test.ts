@@ -76,7 +76,7 @@ describe('reopenGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const state = await reopenGuideAction(1);
 
-    expect(state).toStrictEqual({ reopened: true });
+    expect(state).toStrictEqual({ reopened: { version: 2 } });
     expect(await getUiSetting(db, 'onboardingGuideHidden')).toStrictEqual({
       value: false,
       version: 2,
@@ -121,7 +121,7 @@ describe('reopenGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const state = await reopenGuideAction(refusedVersion);
 
-    expect(state).toStrictEqual({ reopened: true });
+    expect(state).toStrictEqual({ reopened: { version: 2 } });
     expect(await getUiSetting(db, 'onboardingGuideHidden')).toStrictEqual({
       value: false,
       version: 2,
