@@ -43,6 +43,8 @@ export type CheckPlan = Readonly<{
   traced: readonly string[];
   /** Present sources, tests and fixtures, for `vitest related`. */
   related: readonly string[];
+  /** Changed files of the glossary additions, removed ones included, which the wording tests read. */
+  additions: readonly string[];
   /** Why the whole test suite must run instead: changed tooling or migrations, removed sources. */
   wholeSuite: readonly string[];
 }>;
@@ -57,6 +59,8 @@ const PROSE = /^[^/]+\.md$/u;
 const SOURCE_OR_DATA = /^(?:src|data)\//u;
 // Every test database is built from the migrations, so a changed one may break any test.
 const MIGRATIONS = 'drizzle/';
+// Each pull request's rows of the glossary, which the tests of the wording read with it.
+const GLOSSARY_ADDITIONS = 'docs/engineering/glossary-additions/';
 // In `git diff --name-status -z` output: the status, then one or two paths.
 const FIELDS_OF_ONE_PATH = 2;
 const FIELDS_OF_TWO_PATHS = 3;
@@ -182,6 +186,7 @@ export function planCheck(changes: readonly Change[]): CheckPlan {
     frozen: hasManifestChanged ? [] : all.filter((file) => isFrozenSpec(file)),
     traced: all.filter((file) => isTraced(file)),
     related: files.filter((file) => SOURCE_OR_DATA.test(file)),
+    additions: all.filter((file) => file.startsWith(GLOSSARY_ADDITIONS)),
     wholeSuite: [
       ...all.filter((file) => TOOLING.test(file) && !PROSE.test(file)),
       ...all.filter((file) => file.startsWith(MIGRATIONS)),
@@ -196,20 +201,32 @@ export function describeFiles(files: readonly string[]): string {
   return files.slice(0, NAMED_FILES).join(', ') + (others > 0 ? ` and ${String(others)} more` : '');
 }
 
-/** The unit tests to run: all of them, those related to the changed files, or none. */
-export function testStep(plan: CheckPlan): Step | undefined {
+/** The step in a list of its own when it is needed, or an empty list. */
+const when = (isNeeded: boolean, step: Step): Step[] => (isNeeded ? [step] : []);
+
+/**
+ * The unit tests to run: all of them, or those related to the changed files and, when a
+ * glossary addition changed, those of the wording; none when nothing calls for any.
+ */
+export function testSteps(plan: CheckPlan): Step[] {
   if (plan.wholeSuite.length > 0) {
-    return {
-      name: `All unit tests, because of ${describeFiles(plan.wholeSuite)}`,
-      command: ['vitest', 'run'],
-    };
+    return [
+      {
+        name: `All unit tests, because of ${describeFiles(plan.wholeSuite)}`,
+        command: ['vitest', 'run'],
+      },
+    ];
   }
-  return plan.related.length > 0
-    ? {
-        name: 'Related unit tests',
-        command: ['vitest', 'related', '--run', '--passWithNoTests', ...plan.related],
-      }
-    : undefined;
+  return [
+    ...when(plan.related.length > 0, {
+      name: 'Related unit tests',
+      command: ['vitest', 'related', '--run', '--passWithNoTests', ...plan.related],
+    }),
+    ...when(plan.additions.length > 0, {
+      name: 'Wording tests, which read the glossary additions',
+      command: ['vitest', 'run', 'src/lib/wording'],
+    }),
+  ];
 }
 
 /**
@@ -221,8 +238,6 @@ export function testStep(plan: CheckPlan): Step | undefined {
  * both type checks; then the unit tests.
  */
 export function stepsFor(plan: CheckPlan): Step[] {
-  const tests = testStep(plan);
-  const when = (isNeeded: boolean, step: Step): Step[] => (isNeeded ? [step] : []);
   return [
     { name: 'Route types', command: ['next', 'typegen'] },
     ...when(plan.files.length > 0, {
@@ -247,6 +262,6 @@ export function stepsFor(plan: CheckPlan): Step[] {
       name: 'Type check, pure core',
       command: ['tsc', '--noEmit', '-p', 'tsconfig.pure-core.json'],
     },
-    ...(tests === undefined ? [] : [tests]),
+    ...testSteps(plan),
   ];
 }

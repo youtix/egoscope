@@ -7,7 +7,7 @@
  */
 import { spawnSync } from 'node:child_process';
 
-import { describeFiles, listChanges, planCheck, stepsFor, testStep } from './changed-files';
+import { describeFiles, listChanges, planCheck, stepsFor, testSteps } from './changed-files';
 import { FROZEN_HELP } from './content-rules';
 
 import type { CheckPlan, Step } from './changed-files';
@@ -60,8 +60,8 @@ function main(): number {
   const status = runSteps(stepsFor(plan));
   if (status === 0) {
     const tests =
-      testStep(plan) === undefined
-        ? ' No source, test or fixture changed, so no unit tests ran.'
+      testSteps(plan).length === 0
+        ? ' No source, test, fixture or glossary addition changed, so no unit tests ran.'
         : '';
     console.info(`\n✔ check:changed passed.${tests}`);
   }

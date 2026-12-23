@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { listChanges, parseNameStatus, planCheck, stepsFor, testStep } from './changed-files';
+import { listChanges, parseNameStatus, planCheck, stepsFor, testSteps } from './changed-files';
 
 import type { Change } from './changed-files';
 
@@ -84,6 +84,7 @@ describe('planCheck', () => {
       frozen: [],
       traced: [],
       related: [],
+      additions: [],
       wholeSuite: [],
     });
   });
@@ -211,7 +212,7 @@ describe('planCheck', () => {
       'drizzle/meta/_journal.json',
       'drizzle/meta/0001_snapshot.json',
     ]);
-    expect(testStep(plan)?.command).toStrictEqual(['vitest', 'run']);
+    expect(testSteps(plan).map((step) => step.command)).toStrictEqual([['vitest', 'run']]);
   });
 
   it('lists each file once', () => {
@@ -269,15 +270,59 @@ describe('stepsFor', () => {
   it('names the first files that make the whole suite run, and counts the others', () => {
     const plan = planCheck(present('a.json', 'b.json', 'c.json', 'd.json', 'e.json'));
 
-    expect(testStep(plan)?.name).toBe(
+    expect(testSteps(plan).map((step) => step.name)).toStrictEqual([
       'All unit tests, because of a.json, b.json, c.json and 2 more',
-    );
+    ]);
   });
 
   it('runs no unit test when no source, test, fixture or tooling changed', () => {
     const plan = planCheck(present('docs/engineering/glossary.md'));
 
-    expect(testStep(plan)).toBeUndefined();
+    expect(testSteps(plan)).toStrictEqual([]);
+  });
+
+  it.each([
+    ['added', present('docs/engineering/glossary-additions/player-list.md')],
+    ['removed', removed('docs/engineering/glossary-additions/player-list.md')],
+  ])('runs the wording tests when a glossary addition alone is %s', (_change, changes) => {
+    expect(testSteps(planCheck(changes))).toStrictEqual([
+      {
+        name: 'Wording tests, which read the glossary additions',
+        command: ['vitest', 'run', 'src/lib/wording'],
+      },
+    ]);
+  });
+
+  it('checks a glossary addition as it checks the glossary, then runs the wording tests', () => {
+    const [glossary, addition] = [
+      'docs/engineering/glossary.md',
+      'docs/engineering/glossary-additions/player-list.md',
+    ].map((file) => stepsFor(planCheck(present(file))).map((step) => step.name));
+
+    expect(glossary).toStrictEqual(['Route types', 'Prettier', 'markdownlint', ...TYPE_CHECKS]);
+    expect(addition).toStrictEqual([
+      ...(glossary ?? []),
+      'Wording tests, which read the glossary additions',
+    ]);
+  });
+
+  it('runs the related tests, then the wording tests, when a source and an addition changed', () => {
+    const plan = planCheck(
+      present('src/app/page.tsx', 'docs/engineering/glossary-additions/player-list.md'),
+    );
+
+    expect(testSteps(plan).map((step) => step.command)).toStrictEqual([
+      ['vitest', 'related', '--run', '--passWithNoTests', 'src/app/page.tsx'],
+      ['vitest', 'run', 'src/lib/wording'],
+    ]);
+  });
+
+  it('runs the whole suite once, and no wording tests beside it, for tooling and an addition', () => {
+    const plan = planCheck(
+      present('eslint.config.ts', 'docs/engineering/glossary-additions/player-list.md'),
+    );
+
+    expect(testSteps(plan).map((step) => step.command)).toStrictEqual([['vitest', 'run']]);
   });
 
   it.each([
