@@ -419,6 +419,8 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         teamGame(80, '2026-11-02'),
         teamGame(81, '2026-11-05', { status: 'scheduled', finalScore: null }),
         teamGame(82, '2026-11-07', { isStartTimeTbd: true }),
+        teamGame(83, '2026-11-09', { status: 'postponed', finalScore: null }),
+        teamGame(84, '2026-11-11', { status: 'in_progress', finalScore: null }),
       ],
     });
     vi.mocked(firstCoveredSeason).mockReturnValueOnce(ok('1993-94'));
@@ -450,6 +452,18 @@ describe('GamesBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['80', 'Tuesday 3 November 2026, 05:00 Paris time — Monday evening in the US'],
       ['82', 'Saturday 7 November 2026, time TBD'],
     ]);
+  });
+
+  it('[STA-41] offers no season while the stats source is not configured', async () => {
+    const db = await servedDatabase();
+    const player = await followed(db, { games: [teamGame(80, '2026-11-02')] });
+    vi.mocked(firstCoveredSeason).mockReturnValueOnce(err({ kind: 'not_configured' }));
+
+    await block(player.id);
+
+    expect(callsOf(vi.mocked(seasonsOf), db)).toStrictEqual([]);
+    expect(screen.queryByRole('combobox', { name: 'Season' })).not.toBeInTheDocument();
+    expect(optionsOf('Game').map(([value]) => value)).toStrictEqual(['80']);
   });
 
   it('[CL-STA-33] offers no game of another season that his team log reads after the start of his season', async () => {
