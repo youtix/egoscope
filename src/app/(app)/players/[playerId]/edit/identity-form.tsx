@@ -325,7 +325,9 @@ function VisitedForm({
  * Next.js hides a screen that the owner leaves and keeps its state, so the form starts afresh
  * from the stored identity at each new visit, which `bfcacheId` names, and once he has left
  * the notice of a save. A refresh of the screen keeps that name, and so the owner's input,
- * whatever changed elsewhere meanwhile (CL-IHM-18).
+ * whatever changed elsewhere meanwhile (CL-IHM-18). Back and Forward keep an input that he
+ * has not saved too, but it is lost when the app was loaded again on another screen in
+ * between, as it is when he comes back to the app there.
  */
 export function IdentityForm({ action, identity }: IdentityFormProps): ReactNode {
   const { bfcacheId } = useRouter();
