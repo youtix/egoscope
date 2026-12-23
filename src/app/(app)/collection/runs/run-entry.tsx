@@ -1,7 +1,7 @@
 import { paths } from '@/lib/navigation';
 import { formatDuration, formatInstant, toEpochMs } from '@/lib/time';
 import { Card, DefinitionList, Table, TextLink } from '@/lib/ui';
-import { formatCount, sentence, valueLabel } from '@/lib/wording';
+import { formatCount, formatDaysDuration, sentence, valueLabel } from '@/lib/wording';
 
 import type { CollectionCounters, CollectionRun, RunIncident, SourceRead } from '@/lib/collection';
 import type { DefinitionItem, TableColumn, TableRow } from '@/lib/ui';
@@ -115,7 +115,9 @@ function occasionalFacts(entry: CollectionRun, props: EntryProps): DefinitionIte
   const catchUp = entry.catchUp.map((read) =>
     sentence('collection.journalCatchUpSource', {
       outlet: read.outletName,
-      age: formatDuration(read.admittedAgeMs),
+      // In days, hours and minutes: the age adds to the maximum age, in whole days, the time
+      // before the run since the reference instant, which the entry must not drop (CL-COL-07).
+      age: formatDaysDuration(read.admittedAgeMs),
     }),
   );
   return [

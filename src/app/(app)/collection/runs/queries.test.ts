@@ -79,16 +79,20 @@ describe('readJournalScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it("[COL-49] [IHM-14] keeps the runs started on the owner's days of the period, read in display.timeZone, its first instant included and the end of its last day excluded", async () => {
     const db = await journalDatabase();
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
-    // In New York: 7 November, 23:59; 8 November, 00:00 and 23:59; 9 November, 00:00.
-    await runAt(db, Date.UTC(2026, 10, 8, 4, 59));
-    const dayStart = await runAt(db, Date.UTC(2026, 10, 8, 5));
-    const dayEnd = await runAt(db, Date.UTC(2026, 10, 9, 4, 59));
-    await runAt(db, Date.UTC(2026, 10, 9, 5));
+    // Sunday 1 November 2026 in New York lasts 25 hours: it starts at 00:00 summer time,
+    // 04:00 UTC, and ends at 00:00 winter time, 05:00 UTC on 2 November. In New York: 31
+    // October, 23:59:59.999; 1 November, 00:00, then 23:59:59.999 an hour later than a
+    // day of 24 hours would end; 2 November, 00:00.
+    await runAt(db, Date.UTC(2026, 10, 1, 3, 59, 59, 999));
+    const dayStart = await runAt(db, Date.UTC(2026, 10, 1, 4));
+    const dayEnd = await runAt(db, Date.UTC(2026, 10, 2, 4, 59, 59, 999));
+    await runAt(db, Date.UTC(2026, 10, 2, 5));
 
-    expect(await shownRuns(db, { from: '2026-11-08', to: '2026-11-08' })).toStrictEqual([
-      dayEnd,
-      dayStart,
-    ]);
+    const screen = await readJournalScreen(db, { from: '2026-11-01', to: '2026-11-01' });
+
+    expect(screen.entries.map((entry) => entry.taskRunId)).toStrictEqual([dayEnd, dayStart]);
+    // The zone in which the screen writes its instants is the one its period reads.
+    expect(screen.zone).toBe('America/New_York');
   });
 
   it("[COL-49] leaves a period's open bound out of the filter", async () => {
@@ -129,6 +133,26 @@ describe('readJournalScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const older = await runAt(db, NOW - 2 * HOUR_MS);
 
     expect(await shownRuns(db, {})).toStrictEqual([second, first, older]);
+  });
+
+  it('[IHM-18] offers no next slice when the filtered runs fill their slices exactly', async () => {
+    const db = await journalDatabase();
+    await setOwnerParam(db, 'display.listPageSize', PAGE_SIZE);
+    // Ten on-demand runs, one slice of them, and a scheduled run that the filter leaves out.
+    await runAt(db, NOW - HOUR_MS);
+    const onDemand: number[] = [];
+    const ranks = Array.from({ length: PAGE_SIZE }, (_, rank) => rank);
+    for (const index of ranks) {
+      onDemand.push(await runAt(db, NOW - (index + 2) * HOUR_MS, 'on_demand'));
+    }
+
+    const filtered = await readJournalScreen(db, { origin: 'on_demand' });
+    const whole = await readJournalScreen(db, {});
+
+    expect(filtered.entries.map((entry) => entry.taskRunId)).toStrictEqual(onDemand);
+    expect(filtered.hasNextPage).toBe(false);
+    expect(whole.entries).toHaveLength(PAGE_SIZE);
+    expect(whole.hasNextPage).toBe(true);
   });
 
   it('[IHM-18] cuts the filtered runs in slices of display.listPageSize, so that a filter loses no page', async () => {

@@ -62,6 +62,20 @@ describe('readAddress', () => {
     });
   });
 
+  it('[IHM-49] refuses a repeated day of the period, which no field sends, and applies no period', () => {
+    const address = readAddress(
+      { from: ['2026-11-02', '2026-11-03'], to: ['2026-11-08', '2026-11-09'] },
+      SOURCE_IDS,
+    );
+
+    expect(address.values).toMatchObject({ from: '', to: '' });
+    expect(address.period).toStrictEqual({ from: null, to: null });
+    expect(address.errors).toStrictEqual({
+      from: 'This date cannot be read: choose a day in the field.',
+      to: 'This date cannot be read: choose a day in the field.',
+    });
+  });
+
   it('[IHM-18] shows the first page for a page that is not a whole number of at least 1, or repeated', () => {
     expect(
       ['0', '-2', '1.5', 'two', '1234567', '000012'].map(

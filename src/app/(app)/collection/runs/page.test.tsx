@@ -8,6 +8,7 @@ import {
   insertCollectionRun,
   insertPressSource,
   insertSourceRead,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -155,6 +156,23 @@ describe('CollectionJournalPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByText('The feed could not be reached')).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Source' })).toHaveValue(String(granite.id));
     expect(screen.getByRole('link', { name: 'Clear the filters' })).toBeVisible();
+  });
+
+  it("[COL-48] [IHM-14] writes the instants of each entry in the owner's zone, which it states once", async () => {
+    const db = await journalDatabase();
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    // Started and finished at NOW, 03:00 in New York, and four minutes later.
+    await insertCollectionRun(db, {
+      overrides: { startedAt: new Date(NOW), finishedAt: new Date(NOW + 4 * 60_000) },
+    });
+    const page = await journalOfLot('2', db);
+
+    render(await openedWith(page));
+
+    expect(screen.getByText('Times in New York time')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Run of Mon 9 Nov 2026, 03:00' })).toBeVisible();
+    expect(screen.getByText('Mon 9 Nov 2026, 03:04')).toBeVisible();
+    expect(screen.getByText('Days in New York time')).toBeVisible();
   });
 
   it('[IHM-49] [IHM-56] says which filter it refused, and that no run matches the filters it applied', async () => {

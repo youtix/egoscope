@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { redirect } from 'next/navigation';
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase } from '@/lib/db';
@@ -8,6 +9,7 @@ import {
   insertCollectionRun,
   insertPressSource,
   insertSourceRead,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -80,6 +82,21 @@ describe('RunDetailPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(guardScreen).not.toHaveBeenCalled();
   });
 
+  it('[CL-IHM-19] stops at the redirect of the guard, before it reads anything', async () => {
+    const open = await detailOfLot('2');
+    // The real guard is async: its redirect rejects the promise it returns.
+    guardScreen.mockImplementation(async () => {
+      await Promise.resolve();
+      redirect('/log-in?next=%2Fcollection%2Fruns%2F41');
+    });
+
+    await expect(open('41')).rejects.toMatchObject({
+      digest: 'NEXT_REDIRECT;replace;/log-in?next=%2Fcollection%2Fruns%2F41;307;',
+    });
+    expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/collection/runs/41');
+    expect(getDb).not.toHaveBeenCalled();
+  });
+
   it('fails the screen, for the error screen to show, on a server without a database', async () => {
     const open = await detailOfLot('2');
 
@@ -96,6 +113,37 @@ describe('RunDetailPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(open(String(other.id))).rejects.toMatchObject(NOT_FOUND);
     expect(guardScreen).toHaveBeenCalledExactlyOnceWith(`/collection/runs/${String(other.id)}`);
+  });
+
+  it("[COL-48] [IHM-14] writes the instants of the run and of its articles in the owner's zone, which it states once", async () => {
+    const db = await runDatabase();
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    const source = await insertPressSource(db, {
+      overrides: { outletName: 'Tidewater Tribune Sports' },
+    });
+    // Started at NOW, 03:00 in New York; its article first collected a minute earlier.
+    const collected = await insertCollectionRun(db);
+    await insertArticle(db, {
+      pressSourceId: source.id,
+      overrides: {
+        title: 'Harbor City edges the Lakeshore team in overtime',
+        outletName: 'Tidewater Tribune Sports',
+        retainedPublishedAt: new Date(NOW - 2 * MINUTE_MS),
+        firstCollectedAt: new Date(NOW - MINUTE_MS),
+        firstTaskRunId: collected.id,
+      },
+    });
+    const open = await detailOfLot('2', db);
+
+    render(await open(String(collected.id)));
+
+    expect(screen.getByText('Times in New York time')).toBeVisible();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Run of Mon 9 Nov 2026, 03:00' }),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Tidewater Tribune Sports, first collected Mon 9 Nov 2026, 02:59'),
+    ).toBeVisible();
   });
 
   it('[COL-49] [CA-COL-25] lists the articles that the run recorded and that are kept, each opening its screen, and counts the others', async () => {

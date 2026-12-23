@@ -4,6 +4,7 @@ export type { DefinedTerm, GlossaryEntry } from './glossary';
 export {
   formatChanceShare,
   formatCount,
+  formatDaysDuration,
   formatDecimal,
   formatExpectedCount,
   formatGap,

@@ -142,7 +142,7 @@ describe('RunDetail', () => {
     ).toBeVisible();
   });
 
-  it('[COL-49] [CA-COL-27] counts the articles of a run that are all gone, without listing them or saying it recorded none', () => {
+  it('[COL-49] counts the articles of a run that are all gone, without listing them or saying it recorded none', () => {
     render(<RunDetail screen={detail([READ], 1)} />);
 
     expect(screen.getByText('1 article no longer kept, purged or erased')).toBeVisible();

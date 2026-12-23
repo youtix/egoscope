@@ -113,14 +113,19 @@ describe('RunEntry', () => {
     expect(fact('Origin')).toHaveTextContent('Scheduled');
   });
 
-  it('[CL-COL-07] marks a run with catch-up and names each source it caught up with its admitted age', () => {
+  it('[CL-COL-07] marks a run with catch-up and names each source it caught up with its admitted age, to the minute', () => {
     const catchUp = [
+      // The worked example: 3 days in force and a reference instant 30 hours before the start.
       {
         pressSourceId: TIDEWATER,
         outletName: 'Tidewater Tribune Sports',
-        admittedAgeMs: 95 * HOUR_MS,
+        admittedAgeMs: (3 * 24 + 30) * HOUR_MS,
       },
-      { pressSourceId: GRANITE, outletName: 'Granite Ridge Gazette', admittedAgeMs: 150 * HOUR_MS },
+      {
+        pressSourceId: GRANITE,
+        outletName: 'Granite Ridge Gazette',
+        admittedAgeMs: 95 * HOUR_MS + 59 * 60_000 + 59_999,
+      },
     ];
 
     render(<RunEntry entry={entry({ withCatchUp: true, catchUp })} zone={ZONE} names={NAMES} />);
@@ -130,8 +135,8 @@ describe('RunEntry', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toStrictEqual([
-      'Tidewater Tribune Sports: articles up to 3 days old admitted',
-      'Granite Ridge Gazette: articles up to 6 days old admitted',
+      'Tidewater Tribune Sports: articles up to 4 days 6 h old admitted',
+      'Granite Ridge Gazette: articles up to 3 days 23 h 59 old admitted',
     ]);
   });
 
@@ -246,22 +251,46 @@ describe('RunEntry', () => {
     ]);
   });
 
-  it('[COL-48] gives the counters of each source the run read, then its totals', () => {
-    const counters = {
+  it('[COL-48] gives the counters of each source the run read, each in its own column, then the totals of the run', () => {
+    // Seven different counters in each row, and no counter of one row in another, so that a
+    // column or a row taken for another shows.
+    const tidewater = {
       itemsRead: 14,
       newArticles: 3,
       duplicates: 6,
       tooOld: 2,
       incomplete: 1,
-      unsupportedLanguage: 1,
-      dateAnomalies: 1,
+      unsupportedLanguage: 4,
+      dateAnomalies: 5,
+    };
+    const granite = {
+      itemsRead: 1190,
+      newArticles: 20,
+      duplicates: 30,
+      tooOld: 40,
+      incomplete: 50,
+      unsupportedLanguage: 60,
+      dateAnomalies: 70,
+    };
+    const graniteRead: SourceRead = {
+      ...tidewaterRead(granite),
+      pressSourceId: GRANITE,
+      outletName: 'Granite Ridge Gazette',
     };
 
     render(
       <RunEntry
         entry={entry({
-          reads: [tidewaterRead(counters)],
-          totals: { ...counters, itemsRead: 1204 },
+          reads: [tidewaterRead(tidewater), graniteRead],
+          totals: {
+            itemsRead: 1204,
+            newArticles: 23,
+            duplicates: 36,
+            tooOld: 42,
+            incomplete: 51,
+            unsupportedLanguage: 64,
+            dateAnomalies: 75,
+          },
         })}
         zone={ZONE}
         names={NAMES}
@@ -285,26 +314,17 @@ describe('RunEntry', () => {
     ]);
     expect(
       within(table)
-        .getAllByRole('cell')
-        .map((cell) => cell.textContent),
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) =>
+          within(row)
+            .getAllByRole('cell')
+            .map((cell) => cell.textContent),
+        ),
     ).toStrictEqual([
-      // The source's row, then the totals' row.
-      'Tidewater Tribune Sports',
-      '14',
-      '3',
-      '6',
-      '2',
-      '1',
-      '1',
-      '1',
-      'Total',
-      '1,204',
-      '3',
-      '6',
-      '2',
-      '1',
-      '1',
-      '1',
+      ['Tidewater Tribune Sports', '14', '3', '6', '2', '1', '4', '5'],
+      ['Granite Ridge Gazette', '1,190', '20', '30', '40', '50', '60', '70'],
+      ['Total', '1,204', '23', '36', '42', '51', '64', '75'],
     ]);
   });
 

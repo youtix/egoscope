@@ -62,8 +62,8 @@ function periodErrors(error: PeriodError): Record<string, string> {
  * The filter and the page that the address asks for (COL-49, CL-COL-07, IHM-18): a source
  * among `sourceIds`, an origin or the catch-up mark, the owner's days of a period, each bound
  * open when left empty, and the page. A source or an origin that the filter does not offer
- * and an unreadable day are refused with their field's error, and not applied; a page that
- * is not a whole number of at least 1 gives the first one.
+ * and an unreadable or repeated day are refused with their field's error, and not applied; a
+ * page that is not a whole number of at least 1 gives the first one.
  */
 export function readAddress(params: AddressParams, sourceIds: readonly number[]): JournalAddress {
   const values = {
@@ -74,7 +74,8 @@ export function readAddress(params: AddressParams, sourceIds: readonly number[])
   };
   const sourceId = sourceIds.find((id) => String(id) === values.source) ?? null;
   const origin = ORIGIN_CHOICES.find((choice) => choice === values.origin) ?? null;
-  const period = parsePeriod({ from: values.from, to: values.to });
+  // The bounds as the address gives them, so that the shared reader refuses a repeated one.
+  const period = parsePeriod({ from: params[PARAMS.from], to: params[PARAMS.to] });
   const pageText = single(params[PARAMS.page]);
   const errors = {
     ...(sourceId === null &&
