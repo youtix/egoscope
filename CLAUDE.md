@@ -85,6 +85,10 @@ gives no difference.
   binds the operation: what an action refuses before it calls the operation, without reading the
   database (a form it cannot read, a value outside the fixed bounds of its field), pins no order,
   and no screen writes a stale check of its own.
+- An action requests the recorded work of its operation once the operation's transaction has
+  committed: after a successful operation, and before its `redirect()`, it awaits
+  `requestRun(db, registry(), '<task key>')` and ignores the answer. No operation of `src/lib`
+  requests a run itself.
 - No magic numbers: name every constant. Numbers the specs treat as tunable parameters will go to
   the central parameter registry.
 - Configuration and secrets come only from `@/lib/env`, validated once. Each new variable goes in
@@ -156,6 +160,8 @@ gives no difference.
   unavailable action says why (`disabledReason`); an error says what is wrong and how to put it
   right, in one sentence without jargon; an empty state says why it is empty and which action fills
   it (IHM-56); a state is always written, its color and icon only add to it (IHM-61).
+- Two keys of `@/lib/wording` are joined only when they label the same thing; the same text for
+  different things keeps its keys.
 - A new component is one kebab-case file in `src/lib/ui/`, exported by name from its group in
   `index.ts`, with no `className` prop and no text of its own. Its test beside it drives it with
   user-event as a person does and runs axe on each state; the gallery, `src/app/dev/ui/`, shows it
