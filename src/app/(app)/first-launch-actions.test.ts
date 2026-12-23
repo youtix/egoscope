@@ -4,7 +4,7 @@ import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, serveTestDatabase, uiState } from '@/lib/db';
 import { guardScreen } from '@/lib/navigation';
 import { getUiSetting, setUiSetting } from '@/lib/params';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
@@ -12,30 +12,28 @@ import { toEpochMs } from '@/lib/time';
 
 import { hideGuideAction } from './first-launch-actions';
 
-import type { Database, DatabaseResult } from '@/lib/db';
+import type { Database } from '@/lib/db';
 
-// The database behind `getDb()`: each test serves one of its own.
-const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
-
-vi.mock(import('@/lib/db'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getDb: harness.getDb,
-}));
+// The guard and the refresh of the screen, the same functions in every copy of the modules
+// that a test loads afresh.
+const harness = vi.hoisted(() => ({ guardScreen: vi.fn(), refresh: vi.fn() }));
 
 // The guard proves itself on a database of its own (screen-guard.test.ts): the action owns
 // the path it passes, and that a redirect of the guard stops it.
 vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
-  guardScreen: vi.fn(),
+  guardScreen: harness.guardScreen,
 }));
 
 vi.mock(import('next/cache'), async (importOriginal) => ({
   ...(await importOriginal()),
-  refresh: vi.fn(),
+  refresh: harness.refresh,
 }));
 
 const VIEWED_AT = toEpochMs(Date.UTC(2026, 10, 4, 9));
 const NEVER_SAVED = 0;
+// A version that no save of the interface settings has reached.
+const UNREACHED_VERSION = 5;
 
 /** The error that `redirect()` throws to the login page that returns to Home, which the guard's rejection carries. */
 function redirection(): Error {
@@ -47,11 +45,11 @@ function redirection(): Error {
   }
 }
 
-/** A database of the test's own, which the action reaches through `getDb()`. */
+/** A database of the test's own, served as the process database, which `transaction()` opens. */
 async function servedDatabase(): Promise<Database> {
   const database = await createTestDatabase();
   onTestFinished(database.close);
-  harness.getDb.mockResolvedValue({ ok: true, db: database.db });
+  onTestFinished(serveTestDatabase(database));
   return database.db;
 }
 
@@ -92,6 +90,16 @@ describe('hideGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       value: false,
       version: 1,
     });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('[CL-IHM-18] [TRV-14] stores no row of the interface settings for a refused save', async () => {
+    const db = await servedDatabase();
+
+    const state = await hideGuideAction(UNREACHED_VERSION);
+
+    expect(state).toStrictEqual({ changed: { hidden: false, version: NEVER_SAVED } });
+    await expect(db.select().from(uiState)).resolves.toStrictEqual([]);
     expect(refresh).not.toHaveBeenCalled();
   });
 
@@ -148,11 +156,23 @@ describe('hideGuideAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('says that the app cannot hide the guide when no database is configured', async () => {
-    harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
+    // A preview with the fakes switch: the one valid Vercel configuration without a database URL.
+    vi.resetModules();
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('EGOSCOPE_FAKES', 'all');
+    const fresh = await import('./first-launch-actions');
+    const freshLog = await import('@/lib/log');
+    const logged = vi.spyOn(freshLog.logger, 'error');
 
-    expect(await hideGuideAction(NEVER_SAVED)).toStrictEqual({
+    expect(await fresh.hideGuideAction(NEVER_SAVED)).toStrictEqual({
       message: 'The app cannot hide the guide right now: try again in a few minutes.',
     });
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      'The getting-started guide could not be hidden.',
+      {
+        cause: 'database-not-configured',
+      },
+    );
     expect(refresh).not.toHaveBeenCalled();
   });
 });
