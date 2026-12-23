@@ -200,7 +200,12 @@ function fieldErrorsOf(fields: IdentityFieldErrors): FieldErrors {
   };
 }
 
-/** The form after a stale save: the player as he now stands, beside the owner's kept input, and his version for the next save (CL-IHM-18). */
+/**
+ * The form after a stale save: the player as he now stands, beside the owner's kept input,
+ * and his version for the next save (CL-IHM-18). A preview made from a birthday that has
+ * changed elsewhere since is dropped, so that the change saved is always the one whose
+ * counts the owner saw (CL-JOU-16).
+ */
 function changedElsewhere(previous: IdentityFormState, current: PlayerDetail): IdentityFormState {
   const { displayName, birthday, currentTeamId: teamId } = current;
   const variants = current.variants.map(({ kind, text, isAmbiguous }) => ({
@@ -208,8 +213,11 @@ function changedElsewhere(previous: IdentityFormState, current: PlayerDetail): I
     text,
     isAmbiguous,
   }));
+  const { preview, ...rest } = kept(previous);
+  const isPreviewCurrent = isSameBirthday(birthday, previous.shown.birthday);
   return {
-    ...kept(previous),
+    ...rest,
+    ...(preview !== undefined && isPreviewCurrent && { preview }),
     shown: { version: current.rowVersion, birthday, teamId },
     current: { displayName, variants, birthday, teamId },
   };
