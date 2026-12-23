@@ -43,3 +43,6 @@ export {
   sheetFieldLabel,
   switchedOffCriterionOptions,
 } from './taxonomy/sheet-labels';
+
+// --- taxonomy: the sheet version of an event's qualification ---
+export { sheetVersionLabel } from './taxonomy/sheet-version';

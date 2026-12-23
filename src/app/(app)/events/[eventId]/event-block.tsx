@@ -7,11 +7,12 @@ import { getEvent } from '@/lib/events';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { get as getPlayer } from '@/lib/players';
+import { sheetVersionLabel } from '@/lib/screen-parts';
 import { caseOfEvent } from '@/lib/sensitivity';
 import { getType } from '@/lib/taxonomy';
 import { formatDate, formatDayAndMonth } from '@/lib/time';
 import { Card, DefinitionList, GlossaryTerm, LinkButton, Notice, TextLink } from '@/lib/ui';
-import { formatCount, label, sentence } from '@/lib/wording';
+import { label, sentence } from '@/lib/wording';
 
 import { CorrectionHistory } from './correction-history';
 import { contextFacts, derivedGameFacts, referenceFacts, Sources } from './event-facts';
@@ -86,18 +87,6 @@ async function readSheet(db: Database, event: PlayerEvent) {
 
 type Sheet = Awaited<ReturnType<typeof readSheet>>;
 
-/**
- * The version of the sheet that the event was qualified under (TAX-23): its number alone
- * when the sheet is its type's own, and the sheet's type besides when the qualification
- * names another type's sheet, such as an absorbed one (CL-TAX-08).
- */
-function sheetVersionOf(event: PlayerEvent, sheet: Sheet): string {
-  const version = formatCount(event.sheetVersionNumber);
-  return sheet.sheetType === sheet.type
-    ? version
-    : sentence('interface.versionOfSheet', { version, type: sheet.sheetType.sheet.name });
-}
-
 /** The player, linking to his page (VUE-04, CA-VUE-04), the type and its sheet version (TAX-23). */
 function qualificationFacts(event: PlayerEvent, sheet: Sheet): readonly DefinitionItem[] {
   return [
@@ -114,7 +103,10 @@ function qualificationFacts(event: PlayerEvent, sheet: Sheet): readonly Definiti
     {
       term: <GlossaryTerm term="sheetVersion" />,
       key: 'sheet-version',
-      details: sheetVersionOf(event, sheet),
+      details: sheetVersionLabel(
+        event.sheetVersionNumber,
+        sheet.sheetType === sheet.type ? null : sheet.sheetType.sheet.name,
+      ),
     },
     { term: sentence('interface.eventOrigin'), details: ORIGIN_LABELS[event.origin] },
   ];

@@ -4,6 +4,7 @@ import { ownArticleFate } from './instances/own-article-fate';
 import { ownBacktestBlock } from './instances/own-backtest-block';
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
 import { ownDetectionJournal } from './instances/own-detection-journal';
+import { ownEventsToReview } from './instances/own-events-to-review';
 import { ownJournalEntries } from './instances/own-journal-entries';
 import { ownLot2EventEverywhere } from './instances/own-lot2-event-everywhere';
 import { ownPlayerToDelete } from './instances/own-player-to-delete';
@@ -32,6 +33,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-backtest-block', ownBacktestBlock],
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
   ['own-detection-journal', ownDetectionJournal],
+  ['own-events-to-review', ownEventsToReview],
   ['own-journal-entries', ownJournalEntries],
   ['own-lot2-event-everywhere', ownLot2EventEverywhere],
   ['own-player-to-delete', ownPlayerToDelete],
