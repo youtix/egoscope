@@ -116,13 +116,13 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     return { id: next.id, startAt: next.startAt, team: { currentTeamId: next.team } };
   }
 
-  it('[TEL-09] [TEL-14] [TEL-21] [TEL-38] names a request with its player, its deadline game when it has one, and its detected and calendar events, the game of a deadline change and its event, and a proposal with nothing to read', async () => {
+  it('[TEL-09] [TEL-14] [TEL-21] [TEL-38] [CL-TEL-18] names a request with its player, its deadline game when it has one, and its detected and calendar events, a deadline change with its game and the one event that moved it, and a proposal with nothing to read', async () => {
     const request = await insertRequest(db, { playerId });
     const detected = await insertDetectedEvent(db, { playerId });
     const moved = await insertDetectedEvent(db, { playerId });
     const imported = await insertImport(db, { request });
     const historical = await insertHistoricalEvent(db, { playerId, originImportId: imported.id });
-    const attached = [detected, historical].map(({ id }) => ({
+    const attached = [detected, historical, moved].map(({ id }) => ({
       backtestRequestId: request.id,
       playerEventId: id,
     }));
@@ -149,12 +149,12 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       expected(
         'backtest_request_to_do',
         { backtestRequestId },
-        { playerId, eventIds: [detected.id] },
+        { playerId, eventIds: [detected.id, moved.id] },
       ),
       expected(
         'deadline_changed',
         { backtestRequestId, deadlineGameId: 42 },
-        { playerId, gameId: 42, eventIds: [detected.id, moved.id] },
+        { playerId, gameId: 42, eventIds: [moved.id] },
       ),
       expected('new_type_proposal', { eventTypeId: 'media-storm' }, {}),
     ]);

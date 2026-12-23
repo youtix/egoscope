@@ -188,11 +188,8 @@ const READERS = new Map<Exclude<OutboxFactKind, IncidentFactKind>, FactReader>([
     async (tx, fact, at) => {
       const { backtestRequestId, deadlineGameId, playerEventId } = fact;
       const subject = await ofId(backtestRequestId, async (id) => requestSubject(tx, id, at));
-      const named = [
-        ...(subject?.eventIds ?? []),
-        ...(playerEventId === null ? [] : [playerEventId]),
-      ];
-      const eventIds = [...new Set(named)];
+      // The text writes the event of the rows as the new one (CL-TEL-18): no other joins it.
+      const eventIds = [playerEventId].filter((id) => id !== null);
       const row = { backtestRequestId, deadlineGameId };
       return (
         subject && {
