@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures/test';
 
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 
 // The two themes that the app follows (IHM-63). Each project already runs one;
 // every test here runs in both, on the desktop and on the phone.
@@ -9,6 +9,34 @@ const THEMES = ['light', 'dark'] as const;
 // The address of the gallery with every field of the sample filter applied.
 const APPLIED = /\/dev\/ui\?source=north-coast&title=&from=2026-11-18&to=2026-11-20&late=on$/u;
 const END_ERROR = 'Choose an end date on or after the start date.';
+
+// The addresses of the sample filter with one source applied.
+const NORTH_COAST = /[?&]source=north-coast(?:&|$)/u;
+const EVENING_COURIER = /[?&]source=evening-courier(?:&|$)/u;
+
+/** A request that the test holds back: `held` settles once it is sent, `release` lets it go on. */
+type HeldRequest = Readonly<{ held: Promise<void>; release: () => void }>;
+
+/** Holds back the next request of the gallery's address that applies North Coast Wire. */
+async function holdNorthCoast(page: Page): Promise<HeldRequest> {
+  const held = Promise.withResolvers<undefined>();
+  const released = Promise.withResolvers<undefined>();
+  await page.route(
+    (url) => url.pathname === '/dev/ui' && url.searchParams.get('source') === 'north-coast',
+    async (route: Route) => {
+      held.resolve(undefined);
+      await released.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return {
+    held: held.promise,
+    release: () => {
+      released.resolve(undefined);
+    },
+  };
+}
 
 /** The sample filter of the gallery, its search landmark. */
 function sampleRuns(page: Page): Locator {
@@ -92,6 +120,35 @@ for (const colorScheme of THEMES) {
       await expect(filter.getByLabel('Start date')).toHaveValue('2026-11-18');
       await expect(filter.getByLabel('End date')).toHaveValue('2026-11-20');
       await expect(filter.getByRole('checkbox', { name: 'Late runs only' })).toBeChecked();
+    });
+
+    // This journey acts before the address of its first application has loaded,
+    // against the rule of CLAUDE.md, on purpose: the held request fixes the order
+    // (the owner changes the source while the first result is on its way), and
+    // that order is what the test proves.
+    test('keeps a source chosen while the filter loads, and applies it in turn', async ({
+      page,
+    }) => {
+      const filter = sampleRuns(page);
+      const source = filter.getByRole('combobox', { name: 'Source' });
+      const apply = filter.getByRole('button', { name: 'Apply the filters' });
+      const request = await holdNorthCoast(page);
+      try {
+        await source.selectOption('North Coast Wire');
+        await apply.click();
+        await request.held;
+        await source.selectOption('Evening Courier');
+      } finally {
+        request.release();
+      }
+
+      await expect(page).toHaveURL(NORTH_COAST);
+      await expect(source).toHaveValue('evening-courier');
+
+      await apply.click();
+
+      await expect(page).toHaveURL(EVENING_COURIER);
+      await expect(source).toHaveValue('evening-courier');
     });
   });
 }

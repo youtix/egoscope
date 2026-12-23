@@ -104,6 +104,36 @@ function filterForm(): HTMLFormElement {
   return form;
 }
 
+// What applying Evening Courier alone sends, and the address that loads it.
+const COURIER: Applied = { ...UNFILTERED, source: 'courier' };
+
+/** Cancels the browser's own submission, which `next/form` leaves to it outside the router. */
+function cancelSubmission(event: Event): void {
+  event.preventDefault();
+}
+
+/** Lets the test submit the filter without the browser carrying the submission out, until it ends. */
+function holdSubmissions(): void {
+  globalThis.addEventListener('submit', cancelSubmission);
+  onTestFinished(() => {
+    globalThis.removeEventListener('submit', cancelSubmission);
+  });
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Chooses `option` as the source, as the owner does. */
+async function chooseSource(user: User, option: string): Promise<void> {
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Source' }), option);
+}
+
+/** Applies Evening Courier on the bare address, then chooses Harbor Gazette before that application loads. */
+async function applyCourierThenChooseHarbor(user: User): Promise<void> {
+  await chooseSource(user, 'Evening Courier');
+  await user.click(screen.getByRole('button', { name: 'Apply the filters' }));
+  await chooseSource(user, 'Harbor Gazette');
+}
+
 describe('FilterForm', () => {
   beforeEach(() => {
     openBareAddress();
@@ -347,6 +377,75 @@ describe('FilterForm', () => {
     rerender(<RunFilter applied={bogus} />);
 
     expect([...new FormData(filterForm())][0]).toStrictEqual(['source', '']);
+  });
+
+  it('keeps a change made after applying, once the address of that application loads', async () => {
+    const user = userEvent.setup();
+    holdSubmissions();
+    const { container, rerender } = render(<RunFilter />);
+    await applyCourierThenChooseHarbor(user);
+
+    openAddress(COURIER);
+    rerender(<RunFilter applied={COURIER} />);
+
+    expect(filterForm()).toHaveFormValues({ ...COURIER, source: 'harbor' });
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('keeps a change made after applying when its address loads with the same parameters in another order', async () => {
+    const user = userEvent.setup();
+    holdSubmissions();
+    const { rerender } = render(<RunFilter />);
+    await applyCourierThenChooseHarbor(user);
+
+    globalThis.history.replaceState(null, '', `${SCREEN_PATH}?to=&from=&title=&source=courier`);
+    rerender(<RunFilter applied={COURIER} />);
+
+    expect(filterForm()).toHaveFormValues({ ...COURIER, source: 'harbor' });
+  });
+
+  it('shows what the address applies when nothing changed since the application', async () => {
+    const user = userEvent.setup();
+    holdSubmissions();
+    const { rerender } = render(<RunFilter />);
+    await chooseSource(user, 'Evening Courier');
+    await user.click(screen.getByRole('button', { name: 'Apply the filters' }));
+
+    openAddress(COURIER);
+    rerender(<RunFilter />);
+
+    expect(screen.getByRole('combobox', { name: 'Source' })).toHaveValue('');
+  });
+
+  it('shows another address over a change made after applying, as the back button gives', async () => {
+    const user = userEvent.setup();
+    holdSubmissions();
+    const { rerender } = render(<RunFilter />);
+    await applyCourierThenChooseHarbor(user);
+
+    openAddress(FILTERED);
+    rerender(<RunFilter applied={FILTERED} />);
+
+    expect(filterForm()).toHaveFormValues(FILTERED);
+  });
+
+  it('follows the next addresses again once the application has loaded', async () => {
+    const user = userEvent.setup();
+    holdSubmissions();
+    const { rerender } = render(<RunFilter />);
+    await applyCourierThenChooseHarbor(user);
+    openAddress(COURIER);
+    rerender(<RunFilter applied={COURIER} />);
+
+    openBareAddress();
+    rerender(<RunFilter />);
+
+    expect(filterForm()).toHaveFormValues(UNFILTERED);
+
+    openAddress(COURIER);
+    rerender(<RunFilter applied={COURIER} />);
+
+    expect(screen.getByRole('combobox', { name: 'Source' })).toHaveValue('courier');
   });
 
   it.each([

@@ -102,6 +102,43 @@ function showApplied(form: HTMLFormElement, applied: string): void {
   }
 }
 
+/**
+ * A submission of this form whose address has not loaded yet: the query string
+ * that it loads, in the form of `sortedQuery`, and whether the owner has changed
+ * a field since.
+ */
+type Submission = Readonly<{ query: string; changedSince: boolean }>;
+
+/** A query string with its parameters sorted, so that two orders of the same ones compare equal. */
+function sortedQuery(params: URLSearchParams): string {
+  params.sort();
+  return params.toString();
+}
+
+/**
+ * The query string that a submission of `form` loads: the text entries of its
+ * data, in their order, as `next/form` sends them.
+ */
+function submittedQuery(form: HTMLFormElement): string {
+  const entries = [...new FormData(form)].filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string',
+  );
+  return sortedQuery(new URLSearchParams(entries));
+}
+
+/**
+ * Whether the new address, the query string `address`, leaves the fields as the
+ * owner left them: it is the address of the form's last submission, and the
+ * owner changed a field since, before its result loaded.
+ */
+function shouldKeepOwnerChoices(submission: Submission | null, address: string): boolean {
+  return (
+    submission !== null &&
+    submission.changedSince &&
+    submission.query === sortedQuery(new URLSearchParams(address))
+  );
+}
+
 type PeriodFieldsProps = Readonly<{ period: Extract<FilterField, { kind: 'period' }> }>;
 
 /** A period: a group named by its legend and described by its hint, holding its two dates. */
@@ -179,11 +216,13 @@ function FilterControl({ field }: FilterControlProps): ReactNode {
  * time the address changes (Apply, the way back, the back button, a page link),
  * so that the screen beside them shows the active filter (IHM-49); while the
  * address stays the same, and when the page's code loads, they keep what the
- * owner typed. It reads the address from the browser after each of its renders,
- * not from the router, so that it renders outside the router too, as in a test;
- * it must therefore render again at each navigation, as the fresh fields that a
- * server component gives it make it do, whereas a client parent that kept its
- * element would leave the fields on the last address. A refused value heads the
+ * owner typed. What the owner changes after applying, before the result loads,
+ * stays when that result loads, so that the next press applies it. It reads the
+ * address from the browser after each of its renders, not from the router, so
+ * that it renders outside the router too, as in a test; it must therefore render
+ * again at each navigation, as the fresh fields that a server component gives it
+ * make it do, whereas a client parent that kept its element would leave the
+ * fields on the last address. A refused value heads the
  * form in a summary that takes the focus and shows beside its field; the
  * browser's own checks are off, since the server
  * checks in the app's words. The link back to the unfiltered view shows when the
@@ -210,11 +249,20 @@ export function FilterForm<T extends string>({
   // read after each render, outside the router's context, since the router writes
   // a new address into the history before the effects of the render that shows it.
   const shownAddressRef = useRef<string | null>(null);
+  // The submission of this form whose address has not loaded yet, forgotten at
+  // each new address: when that address is its own and the owner changed a field
+  // since, the fields keep the owner's choices.
+  const submissionRef = useRef<Submission | null>(null);
   useEffect(() => {
     const address = new URLSearchParams(globalThis.location.search).toString();
     const shownAddress = shownAddressRef.current;
     shownAddressRef.current = address;
-    if (shownAddress !== null && shownAddress !== address && formRef.current !== null) {
+    if (shownAddress === null || shownAddress === address) {
+      return;
+    }
+    const submission = submissionRef.current;
+    submissionRef.current = null;
+    if (!shouldKeepOwnerChoices(submission, address) && formRef.current !== null) {
       showApplied(formRef.current, applied);
     }
   });
@@ -228,6 +276,18 @@ export function FilterForm<T extends string>({
         aria-label={label}
         noValidate
         className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          submissionRef.current = {
+            query: submittedQuery(event.currentTarget),
+            changedSince: false,
+          };
+        }}
+        onChange={() => {
+          const submission = submissionRef.current;
+          if (submission !== null) {
+            submissionRef.current = { ...submission, changedSince: true };
+          }
+        }}
       >
         {refusal !== undefined && (
           <div className="basis-full">
