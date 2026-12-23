@@ -231,9 +231,9 @@ describe('saveMerge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       eventsToReview: 1,
     });
 
-    await expect(typesOf(db)).resolves.toMatchObject([
-      [RIFT, 'validated', 2],
-      [FEUD, 'withdrawn', 1],
+    await expect(typesOf(db)).resolves.toStrictEqual([
+      [RIFT, 'validated', 2, types.survivor.expectedVersion + 1],
+      [FEUD, 'withdrawn', 1, (types.absorbed[0]?.expectedVersion ?? 0) + 1],
     ]);
     const [version] = await db
       .select({
