@@ -12,15 +12,18 @@ type FactsProps = Readonly<{
   facts: readonly FateFact[];
   /** The names of the facts' types, by identifier. */
   typeNames: ReadonlyMap<string, string>;
-  /** The first fact of the screen that has a detection confidence: the one whose label opens the definition (IHM-15). */
-  firstConfident: FateFact | undefined;
+  /** The facts of the screen whose labels open a definition, the first of each term (IHM-15). */
+  firsts: FirstFacts;
 }>;
+
+/** The first fact of the screen that has a detection confidence, and the first that has a type (IHM-15). */
+type FirstFacts = Readonly<{ confident: FateFact | undefined; typed: FateFact | undefined }>;
 
 /** What a fact says: its type, its detection confidence and justification, its outcome, and the reason or the event that goes with it (DET-54, CL-DET-01). */
 function factItems(
   fact: FateFact,
   typeNames: ReadonlyMap<string, string>,
-  firstConfident: FateFact | undefined,
+  firsts: FirstFacts,
 ): readonly DefinitionItem[] {
   const { eventTypeId, detectionConfidence, justification, notRelevantReason, attachedEventId } =
     fact;
@@ -29,7 +32,14 @@ function factItems(
       ? []
       : [
           {
-            term: sentence('detection.articleEventType'),
+            term: (
+              <GlossaryTerm
+                term="eventType"
+                label={sentence('detection.articleEventType')}
+                plain={fact !== firsts.typed}
+              />
+            ),
+            key: 'type',
             details: typeNames.get(eventTypeId) ?? eventTypeId,
           },
         ]),
@@ -37,7 +47,7 @@ function factItems(
       ? []
       : [
           {
-            term: <GlossaryTerm term="detectionConfidence" plain={fact !== firstConfident} />,
+            term: <GlossaryTerm term="detectionConfidence" plain={fact !== firsts.confident} />,
             key: 'confidence',
             details: formatCount(detectionConfidence),
           },
@@ -90,7 +100,7 @@ function keyedFacts(
 }
 
 /** The facts of a result, each with what became of it; a result with none says so (DET-54). */
-function Facts({ facts, typeNames, firstConfident }: FactsProps): ReactNode {
+function Facts({ facts, typeNames, firsts }: FactsProps): ReactNode {
   if (facts.length === 0) {
     return <p className="text-ink-muted">{sentence('detection.articleNoFact')}</p>;
   }
@@ -100,7 +110,7 @@ function Facts({ facts, typeNames, firstConfident }: FactsProps): ReactNode {
       <ul className="flex flex-col gap-4">
         {keyedFacts(facts).map(({ key, fact }) => (
           <li key={key} className="rounded-lg border border-line p-3">
-            <DefinitionList items={factItems(fact, typeNames, firstConfident)} />
+            <DefinitionList items={factItems(fact, typeNames, firsts)} />
           </li>
         ))}
       </ul>
@@ -162,9 +172,11 @@ export function ClassificationResults({
     );
   }
   const names = new Map(players.map(({ playerId, displayName }) => [playerId, displayName]));
-  const firstConfident = results
-    .flatMap(({ facts }) => facts)
-    .find(({ detectionConfidence }) => detectionConfidence !== null);
+  const allFacts = results.flatMap(({ facts }) => facts);
+  const firsts: FirstFacts = {
+    confident: allFacts.find(({ detectionConfidence }) => detectionConfidence !== null),
+    typed: allFacts.find(({ eventTypeId }) => eventTypeId !== null),
+  };
   return (
     <section className="flex flex-col gap-4">
       <h2 className="text-lg leading-snug font-semibold">{sentence('detection.articleResults')}</h2>
@@ -178,7 +190,7 @@ export function ClassificationResults({
           })}
         >
           <DefinitionList items={provenanceItems(result, zone)} />
-          <Facts facts={result.facts} typeNames={typeNames} firstConfident={firstConfident} />
+          <Facts facts={result.facts} typeNames={typeNames} firsts={firsts} />
         </Card>
       ))}
     </section>

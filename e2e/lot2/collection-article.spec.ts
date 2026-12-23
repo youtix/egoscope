@@ -65,6 +65,8 @@ test.describe('the fate of an article', () => {
     await expect(page.getByText('Below threshold', { exact: true })).toBeVisible();
     await expect(page.getByText('Superseded', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Detection confidence' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Event type' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Attached events' })).toHaveCount(1);
 
     const eventLinks = page.getByRole('link', { name: `Open event ${String(event.id)}` });
     await expect(eventLinks).toHaveCount(2);

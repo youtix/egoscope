@@ -1,6 +1,6 @@
 import { paths } from '@/lib/navigation';
 import { formatInstant, toEpochMs } from '@/lib/time';
-import { Card, DefinitionList, StatusPill, TextLink } from '@/lib/ui';
+import { Card, DefinitionList, GlossaryTerm, StatusPill, TextLink } from '@/lib/ui';
 import { label, sentence, valueLabel } from '@/lib/wording';
 
 import type { ArticleWithSightings } from '@/lib/collection';
@@ -89,7 +89,8 @@ function fateItems(fate: ArticleFate): readonly DefinitionItem[] {
       details: <StatusPill label={label('ArticleProcessingStatus', fate.processingStatus)} />,
     },
     {
-      term: sentence('detection.articleAttachedEvents'),
+      term: <GlossaryTerm term="event" label={sentence('detection.articleAttachedEvents')} />,
+      key: 'events',
       details: <AttachedEvents eventIds={fate.attachedEventIds} />,
     },
     ...(fate.notRelevantReasons.length === 0

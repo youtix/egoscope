@@ -215,6 +215,27 @@ describe('ClassificationResults', () => {
     );
   });
 
+  it('[IHM-15] opens the definition of the event type on its first label of the screen only, and writes the later ones as text', () => {
+    renderResults([FIRST, SECOND, OWNERS]);
+
+    const labels = screen.getAllByText('Event type');
+    expect(labels).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Event type' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Event type' })).toContainElement(labels[0] ?? null);
+    expect(
+      screen.getByText('A category of events, defined by a type sheet you validated.'),
+    ).toBeInTheDocument();
+  });
+
+  it('[IHM-15] keeps the definition on the first event type when the first results hold none', () => {
+    renderResults([OWNERS, SECOND, FIRST]);
+
+    const labels = screen.getAllByText('Event type');
+    expect(labels).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Event type' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Event type' })).toContainElement(labels[0] ?? null);
+  });
+
   it('[DET-54] writes the identifier of a type that the database does not name, and a player that the article does not list', () => {
     renderResults([{ ...FIRST, playerId: 'unknown-player' }], new Map());
 

@@ -125,6 +125,18 @@ describe('ArticleReferences', () => {
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 
+  it('[IHM-15] opens the definition of the event on the label of the attached events', () => {
+    render(<ArticleReferences fate={FATE} stored={STORED} zone={PARIS} />);
+
+    const button = screen.getByRole('button', { name: 'Attached events' });
+    expect(button).toHaveTextContent('Attached events');
+    expect(
+      screen.getByText(
+        'A public, dated fact about a followed player that may touch his ego, filed under one event type and dated by the moment it became public.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('[DET-54] [IHM-56] says that an article attached to no event is attached to none, and lists the reasons of one that is not relevant', async () => {
     const { container } = render(
       <ArticleReferences
