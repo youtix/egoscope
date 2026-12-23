@@ -474,7 +474,17 @@ describe('the input of the validation table', { timeout: DATABASE_TEST_TIMEOUT_M
       ['c-type', 'validated', 2],
       ['d-type', 'proposed', 3],
     ] as const) {
-      await insertEventType(db, { id, name: id, status, createdAt: daysBefore(days) });
+      const withdrawal =
+        status === 'withdrawn'
+          ? ({ withdrawalReasonKind: 'entered', withdrawalReason: 'Too rare to measure.' } as const)
+          : {};
+      await insertEventType(db, {
+        id,
+        name: id,
+        status,
+        createdAt: daysBefore(days),
+        ...withdrawal,
+      });
     }
     const typed = await insertAwaitingCase(db, {
       playerId: P01,
