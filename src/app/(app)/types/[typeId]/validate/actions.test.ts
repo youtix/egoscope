@@ -134,6 +134,8 @@ async function load() {
 
 describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
+  // What the action did, in order, from the first transaction it opened: its commits and its
+  // run requests. The arrangement of a test, whose factories commit too, comes before.
   let steps: string[];
 
   beforeEach(async () => {
@@ -145,7 +147,9 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
     const transaction = db.transaction.bind(db);
     vi.spyOn(db, 'transaction').mockImplementation(async (...args) => {
       const result = await transaction(...args);
-      steps.push('committed');
+      if (harness.requireSession.mock.calls.length > 0) {
+        steps.push('committed');
+      }
       return result;
     });
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
