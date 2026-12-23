@@ -17,9 +17,10 @@ import type { EpochMs } from '@/lib/time';
 
 /**
  * Why an archive is not restored (TRV-53, operations.md §5.1): it is no archive, or one
- * cut short; its manifest is unreadable; another version of the application made it, its
- * tables or columns differing from this build's; or a table's file is missing or is not
- * the one its manifest describes.
+ * cut short; its manifest is unreadable; its tables or columns are not this build's, since
+ * another version of the application made it or it is the backup taken before a migration
+ * that changed them (TRV-55); or a table's file is missing or is not the one its manifest
+ * describes.
  */
 export type ArchiveRefusal =
   | Readonly<{ kind: 'not_an_archive' }>
@@ -223,8 +224,8 @@ type Pair = readonly [definition: ArchiveTable, listed: RawTable];
 /**
  * Each table of this build beside the manifest's table at its place, or null when the
  * manifest has another format version, or another table, file, column (its name, type,
- * nullability or reference) or second-pass column, at any place: another version of the
- * application made the archive.
+ * nullability or reference) or second-pass column, at any place: the archive holds the
+ * structure of another version of the application.
  */
 function pairedWithBuild(manifest: RawManifest): readonly Pair[] | null {
   const built = archivedTables();
@@ -344,8 +345,8 @@ async function checkedManifest(
  * Opens the archive `bytes`, a full export or a decrypted backup, for a restore (TRV-53,
  * operations.md §5.1, §2.5 step 1): reads its central directory and its manifest, which
  * must be complete, readable and of this build's format version, tables and columns, an
- * archive of another version being refused so that it is restored with the version that
- * made it; then checks, before anything is loaded, that the file of each table inflates to
+ * archive of another version's structure being refused so that it is restored with that
+ * version; then checks, before anything is loaded, that the file of each table inflates to
  * the rows and the SHA-256 that the manifest gives it. The archive is read again table by
  * table as it is loaded.
  */

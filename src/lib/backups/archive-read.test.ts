@@ -4,16 +4,19 @@ import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { z } from 'zod';
 
-import { createTestDatabase, teams } from '@/lib/db';
+import { createTestDatabase, createTestDatabaseAt, teams } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
 import { archivedTables, archiveEntries } from './archive';
 import { openArchive } from './archive-read';
+import { catalogEntries, readCatalog } from './catalog-archive';
+import { FORMER_TABLES } from './former-tables';
 import { zip } from './zip';
 
 import type { BackupKind } from './archive';
 import type { OpenedArchive } from './archive-read';
+import type { ZipEntry } from './zip';
 import type { Database } from '@/lib/db';
 
 const EXPORTED_AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30, 12, 345));
@@ -30,6 +33,9 @@ const SIGNATURE_BYTES = 4;
 // One more row than a batch holds, each long enough for the file to inflate in several parts.
 const ROWS = 1001;
 const PADDING = 'x'.repeat(200);
+// An earlier version: the migrations before 0016_expected_game_start_time_tbd, which added a
+// column to alert_sheet_expected_games.
+const EARLIER = 16;
 
 type Files = readonly (readonly [string, string])[];
 
@@ -47,21 +53,33 @@ type ManifestTables = z.infer<typeof tablesShape>;
 // A table whose columns only foreign keys declared on the table reference, one of them a key of two columns.
 const TABLE_KEYED = 'backtest_request_types';
 
-/** The entries of the archive of `db`, a backup's of `kind` when given, each as text. */
-async function filesOf(db: Database, kind?: BackupKind): Promise<Files> {
-  return db.transaction(async (tx) => {
-    const files: (readonly [string, string])[] = [];
-    for await (const entry of archiveEntries(tx, EXPORTED_AT, kind)) {
-      const decoder = new TextDecoder();
-      let text = '';
-      for await (const part of entry.chunks) {
-        text += decoder.decode(part, { stream: true });
-      }
-      files.push([entry.name, text]);
+/** Each of `entries` as text, by name. */
+async function textsOf(entries: AsyncIterable<ZipEntry>): Promise<Files> {
+  const files: (readonly [string, string])[] = [];
+  for await (const entry of entries) {
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const part of entry.chunks) {
+      text += decoder.decode(part, { stream: true });
     }
-    return files;
-  });
+    files.push([entry.name, text]);
+  }
+  return files;
 }
+
+/** The entries of the archive of `db`, a backup's of `kind` when given, each as text. */
+const filesOf = async (db: Database, kind?: BackupKind): Promise<Files> =>
+  db.transaction(async (tx) => textsOf(archiveEntries(tx, EXPORTED_AT, kind)));
+
+/** The entries of the backup of `db` taken before a migration, read from its catalog, each as text. */
+const filesBeforeMigration = async (db: Database): Promise<Files> =>
+  db.transaction(async (tx) => {
+    const catalog = await readCatalog(tx, FORMER_TABLES);
+    if (!catalog.ok) {
+      throw new Error(`The catalog was refused: ${catalog.error.kind}.`);
+    }
+    return textsOf(catalogEntries(tx, catalog.value, EXPORTED_AT));
+  });
 
 /** `files` packed as a ZIP archive, in their order. */
 async function packed(files: Files): Promise<Uint8Array> {
@@ -114,11 +132,11 @@ const withColumn = (files: Files, table: string, change: Readonly<Record<string,
     }),
   );
 
-/** What the manifest of `files` says that the column `column` of `table` references. */
-const referenceIn = (files: Files, table: string, column: string): unknown =>
+/** What the manifest of `files` says that the column `column` of TABLE_KEYED references. */
+const referenceIn = (files: Files, column: string): unknown =>
   tablesShape
     .parse(manifestOf(files)['tables'])
-    .find((entry) => entry.name === table)
+    .find((entry) => entry.name === TABLE_KEYED)
     ?.columns.find((listed) => listed.name === column)?.['references'];
 
 /** The identity sequences of the manifest of `files`. */
@@ -230,8 +248,8 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const opened = await openArchive(await packed(files));
 
     expect([
-      referenceIn(files, TABLE_KEYED, 'backtest_request_id'),
-      referenceIn(files, TABLE_KEYED, 'sheet_version_number'),
+      referenceIn(files, 'backtest_request_id'),
+      referenceIn(files, 'sheet_version_number'),
     ]).toStrictEqual(['backtest_requests.id', 'type_sheet_versions.version_number']);
     expect(opened.ok).toBe(true);
   });
@@ -243,6 +261,15 @@ describe('openArchive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const archive = await open(await packed(await filesOf(database.db, 'before_update')));
 
     expect(archive.manifest.backupKind).toBe('before_update');
+  });
+
+  it("[TRV-53] refuses the backup taken before a migration that changed the columns, whose structure is an earlier version's", async () => {
+    const database = await createTestDatabaseAt(EARLIER);
+    onTestFinished(database.close);
+
+    const opened = await openArchive(await packed(await filesBeforeMigration(database.db)));
+
+    expect(opened).toStrictEqual({ ok: false, error: { kind: 'foreign_schema' } });
   });
 
   it('[TRV-53] gives the lines of a table in batches of a thousand, whole across the parts of its file', async () => {
