@@ -250,8 +250,11 @@ function trackedCaseOf(row: BaseRow, games: CaseGames, children: Children): Trac
   };
 }
 
-/** The tracked cases that `where` selects, in their order of creation, each read whole. */
-async function readTrackedCases(db: Reader, where: SQL): Promise<readonly TrackedCase[]> {
+/**
+ * The tracked cases that `where` selects, in their order of creation, each read whole (SUI-03,
+ * SUI-06, SUI-09, SUI-10, SUI-17 to SUI-25, CL-SUI-03, CL-SUI-10, CL-SUI-20).
+ */
+export async function readTrackedCases(db: Reader, where: SQL): Promise<readonly TrackedCase[]> {
   const base = await baseRows(db, where);
   if (base.length === 0) {
     return [];
