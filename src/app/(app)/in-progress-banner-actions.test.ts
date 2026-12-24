@@ -45,6 +45,8 @@ vi.mock(import('next/cache'), async (importOriginal) => ({
 // Monday 23 November 2026, 10:00 in Paris, and a minute.
 const NOW = toEpochMs(Date.UTC(2026, 10, 23, 9));
 const MINUTE = 60_000;
+// The instant that another save of the interface settings stored, an hour and a half ago.
+const HIDDEN_ELSEWHERE_AT = toEpochMs(NOW - 90 * MINUTE);
 const NOT_HIDDEN_NOW = 'The app cannot hide the banner right now: try again in a few minutes.';
 const SESSION = { id: 4, device: 'Phone', openedAt: NOW, passwordStatus: 'chosen' } as const;
 
@@ -140,7 +142,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
   describe('when the interface settings changed meanwhile', () => {
     it('[CL-IHM-18] [IHM-40] gives the instant at which the banner now stands hidden, in the owner’s zone', async () => {
       vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
-        err(changedElsewhere({ value: NOW - 90 * MINUTE, version: 3 })),
+        err(changedElsewhere({ value: HIDDEN_ELSEWHERE_AT, version: 3 })),
       );
 
       const state = await hideInProgressBannerAction();
@@ -154,7 +156,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
         setParam(tx, { key: 'display.timeZone', value: 'America/New_York', expectedVersion: 0 }),
       );
       vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
-        err(changedElsewhere({ value: NOW - 90 * MINUTE, version: 3 })),
+        err(changedElsewhere({ value: HIDDEN_ELSEWHERE_AT, version: 3 })),
       );
 
       const state = await hideInProgressBannerAction();
@@ -174,7 +176,7 @@ describe('hideInProgressBannerAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
 
     it('[CL-IHM-18] [IHM-40] says the banner could not be hidden when the setting cannot be read again', async () => {
       vi.mocked(hideInProgressBanner).mockResolvedValueOnce(
-        err(changedElsewhere({ value: NOW - 90 * MINUTE, version: 3 })),
+        err(changedElsewhere({ value: HIDDEN_ELSEWHERE_AT, version: 3 })),
       );
       vi.mocked(getDb).mockResolvedValueOnce({
         ok: false,
