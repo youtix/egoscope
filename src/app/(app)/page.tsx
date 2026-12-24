@@ -5,6 +5,7 @@ import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
 import { FirstLaunch } from './first-launch';
+import { InProgressBanner } from './in-progress-banner';
 import { TodoListBlock } from './todo-list';
 
 import type { ReactNode } from 'react';
@@ -22,7 +23,9 @@ export default async function HomePage(): Promise<ReactNode> {
         // --- Slot: the statement of the zone in use, "Times in Paris time" (CL-IHM-04),
         // a description that this page's area writes
       />
-      {/* --- Slot: in-progress-banner.tsx, which the backtest-import area adds --- */}
+      <Suspense fallback={null}>
+        <InProgressBanner />
+      </Suspense>
 
       {/* --- Slot: system-banners.tsx, which the interface area adds --- */}
 

@@ -146,5 +146,37 @@ export const backtestsSentences = {
     'This supplement is no longer proposed. Reload the page to see what is proposed now.',
   actionUnavailable: 'The app could not do this now. Try again, and if it fails again, try later.',
 
+  // The "Backtest requests" screen: its filter and pages, what each request shows, the
+  // reasons a deadline is missing, and the empty state of each status, which says how a
+  // request is born (IHM-26, IHM-18, IHM-56, BKT-16)
+  showRequests: 'Show the requests',
+  requestPages: 'Pages of the requests',
+  gameStarted: 'The game has started',
+  deadlineScheduleNotRead: 'Deadline not known yet: the schedule is not read.',
+  deadlinePlayerNotFound: 'Deadline unknown: the player was not found.',
+  noRequestToDo: 'No request to do',
+  noRequestToDoReason:
+    "A request is born when you ask for a backtest on a player's page, or when a detection, a validated, reactivated or broadened type or an incomplete import calls for one.",
+  noRequestImported: 'No request imported',
+  noRequestImportedReason: 'A request is imported once you paste its result on its screen.',
+  noRequestCanceled: 'No request canceled',
+  noRequestCanceledReason: 'A request is canceled from its screen, when you no longer need it.',
+  openPlayers: 'Open the players',
+  pageWithoutRequest: 'This page has no request',
+  pageWithoutRequestReason: 'The requests of this status end before this page.',
+  goToFirstPage: 'Go to the first page',
+
+  // The "Backtest in progress" banner of Home: its message, its two actions, and what its
+  // "Later" says when it was refused or when the setting changed meanwhile (IHM-40,
+  // CL-IHM-13, CL-IHM-18)
+  inProgress: 'Backtest in progress: {player} — prompt copied {when}',
+  inProgressWithOthers:
+    'Backtest in progress: {player} — prompt copied {when} — {k} other {k|request|requests} in progress',
+  later: 'Later',
+  bannerNotHidden: 'The banner was not hidden',
+  bannerNotHiddenNow: 'The app cannot hide the banner right now: try again in a few minutes.',
+  bannerHiddenSince: 'Hidden since {instant}',
+  bannerShown: 'Not hidden',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

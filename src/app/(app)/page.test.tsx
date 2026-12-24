@@ -35,6 +35,15 @@ const SESSION = {
   passwordStatus: 'chosen',
 } as const;
 
+// The banner reads the database and proves itself in in-progress-banner.test.tsx: here, that
+// the page shows it, first, under its title (IHM-19). Each block of Home has its mock here.
+// The stand-in is a synchronous component: the client render of this test cannot wait for an
+// async one, which the real block is, so its type is not the real one.
+// @ts-expect-error -- the stand-in returns an element, where the async block returns a promise of one
+vi.mock(import('./in-progress-banner'), () => ({
+  InProgressBanner: () => <p>Backtest in progress: a stand-in</p>,
+}));
+
 /** The error that `redirect()` throws to the login page that returns to Home, which the guard's rejection carries. */
 function redirection(): Error {
   try {
@@ -74,6 +83,22 @@ describe('HomePage', () => {
         .getAllByText(/^The (?:to-do list|first-launch) block$/u)
         .map((block) => block.textContent),
     ).toStrictEqual(['The to-do list block', 'The first-launch block']);
+  });
+
+  it('[IHM-19] [IHM-40] shows the banner of a backtest in progress first, right under the title', async () => {
+    vi.mocked(guardScreen).mockResolvedValue(SESSION);
+
+    render(await HomePage());
+
+    const title = screen.getByRole('heading', { level: 1, name: 'Home' });
+    const banner = await screen.findByText('Backtest in progress: a stand-in');
+    const todoList = await screen.findByText('The to-do list block');
+    const firstLaunch = screen.getByText('The first-launch block');
+    // Home's order is fixed (IHM-19): the title, the banner, then the other blocks. "After the
+    // title" alone would hold for a banner moved below the blocks.
+    expect(title.compareDocumentPosition(banner)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(banner.compareDocumentPosition(todoList)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(banner.compareDocumentPosition(firstLaunch)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('[IHM-10] sends a device without a session to the login page, which returns to Home', async () => {

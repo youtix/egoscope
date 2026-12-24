@@ -47,6 +47,12 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
 // An illustration source of a proposal, as `own-type-to-reject` answers it.
 const SOURCE = z.strictObject({ url: z.string(), outlet: z.string(), title: z.string() });
 
+// A player of a per-caller scenario with his request to do, whose prompt was copied.
+const COPIED_REQUEST = z.strictObject({
+  player: NAMED_PLAYER,
+  request: z.strictObject({ id: z.int(), reference: z.string() }),
+});
+
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
@@ -72,6 +78,7 @@ const INSTANCE_SCHEMAS = {
     eventType: z.strictObject({ id: z.string(), name: z.string() }),
     firstUncoveredOn: z.iso.date(),
   }),
+  'own-copied-requests': z.strictObject({ first: COPIED_REQUEST, second: COPIED_REQUEST }),
   'own-bereavement-request-to-do': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({
