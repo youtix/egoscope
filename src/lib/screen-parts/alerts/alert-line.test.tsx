@@ -25,16 +25,17 @@ const SHEET_NUMBER = 12;
 const PLAIN = { eventType: true, verdict: true } as const;
 const GAME_IN_FULL = 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US';
 // The verdict at issue as a plain line writes it, with its confidence and its valid cases.
-const VERDICT_TEXT = 'Verdictpossible, increaseProfile confidenceMedium7 valid cases';
+const VERDICT_TEXT = 'Verdictpossible, increaseProfile confidenceMedium9 valid cases';
 
-// The frozen profile at issue: a possible increase of medium confidence on seven valid cases.
+// The frozen profile at issue: a possible increase of medium confidence on nine valid cases.
+// Each count has its own value, so that the line can show none but that of the valid cases.
 const ISSUED: SheetSnapshot = {
   meanGap: 0.42,
   rangeLow: 0.1,
   rangeHigh: 0.74,
-  validCount: 7,
+  validCount: 9,
   historicalCount: 7,
-  trackedCount: 0,
+  trackedCount: 2,
   excludedCount: 1,
   playerCount: null,
   verdictLevel: 'possible',
@@ -78,8 +79,8 @@ function sheetLine(overrides: Partial<AlertSheetLine> = {}): AlertSheetLine {
     player: { id: '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b', displayName: 'Rowan Quill' },
     producedAt: PRODUCED,
     eventTypes: [
-      { id: 'media-storm', name: 'Media storm' },
       { id: 'trade-request', name: 'Trade request' },
+      { id: 'media-storm', name: 'Media storm' },
     ],
     issuedProfile: ISSUED,
     isProfilePending: false,
@@ -151,20 +152,21 @@ describe('AlertLine', () => {
       '/alerts/12',
     );
     expect(factsOf(container)).toStrictEqual([
-      ['Type', 'Media storm, Trade request'],
+      ['Type', 'Trade request, Media storm'],
       ['Expected game', 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US'],
     ]);
     expect(container).toHaveTextContent(
-      `Sheet no. 12OpenTypeMedia storm, Trade requestExpected game${GAME_IN_FULL}${VERDICT_TEXT}`,
+      `Sheet no. 12OpenTypeTrade request, Media stormExpected game${GAME_IN_FULL}${VERDICT_TEXT}`,
     );
   });
 
   it('[IHM-22] links the number to the address that the route gives for the sheet', () => {
-    render(<AlertLine line={sheetLine()} zone={ZONE} sheetPath={elsewhere} plain={PLAIN} />);
+    const line = sheetLine({ number: 1204 });
+    render(<AlertLine line={line} zone={ZONE} sheetPath={elsewhere} plain={PLAIN} />);
 
-    expect(screen.getByRole('link', { name: 'Sheet no. 12' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Sheet no. 1,204' })).toHaveAttribute(
       'href',
-      '/alerts/112',
+      '/alerts/1304',
     );
   });
 
@@ -228,7 +230,7 @@ describe('AlertLine', () => {
       />,
     );
 
-    expect(factsOf(container)).toStrictEqual([['Type', 'Media storm, Trade request']]);
+    expect(factsOf(container)).toStrictEqual([['Type', 'Trade request, Media storm']]);
   });
 
   it('[ALE-05] says that the profile is being computed while the sheet has no values at issue', () => {
@@ -348,7 +350,7 @@ describe('AlertLine', () => {
       return text;
     });
 
-    const head = 'Sheet no. 12OpenTypeMedia storm, Trade request';
+    const head = 'Sheet no. 12OpenTypeTrade request, Media storm';
     expect(shown).toStrictEqual([
       `${head}Profile being computed`,
       `${head}No measured case for this type yet`,
@@ -362,7 +364,7 @@ describe('AlertLine', () => {
 
     expect(factsOf(container)).toStrictEqual([
       ['Player', 'Rowan Quill'],
-      ['Type', 'Media storm, Trade request'],
+      ['Type', 'Trade request, Media storm'],
       ['Expected game', GAME_IN_FULL],
     ]);
   });
@@ -390,9 +392,9 @@ describe('AlertLine', () => {
       expectedGame: null,
       outcomes: [
         outcome(1, { gap: null, gapStatus: null, category: null }),
-        outcome(2),
+        outcome(4),
         outcome(3, { gap: 0.42, gapStatus: 'provisional', category: 'confirmed' }),
-        outcome(4, { gap: 0.1, category: null }),
+        outcome(2, { gap: 0.1, category: null }),
         outcome(5, { gap: null, gapStatus: null, category: 'no_forecast' }),
       ],
     });
@@ -421,7 +423,7 @@ describe('AlertLine', () => {
     );
 
     expect(factsOf(container)).toStrictEqual([
-      ['Type', 'Media storm, Trade request'],
+      ['Type', 'Trade request, Media storm'],
       ['Expected game', GAME_IN_FULL],
     ]);
   });

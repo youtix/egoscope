@@ -111,6 +111,11 @@ describe('readAddress', () => {
       days: { from: '', to: '2026-11-20' },
       errors: { from: UNREADABLE },
     });
+    expect(readAddress({ from: '2026-11-18', to: ['2026-11-19', '2026-11-20'] })).toStrictEqual({
+      query: NO_FILTER,
+      days: { from: '2026-11-18', to: '' },
+      errors: { to: UNREADABLE },
+    });
     expect(readAddress({ from: '2026-11-20', to: '2026-11-18' })).toStrictEqual({
       query: NO_FILTER,
       days: { from: '2026-11-20', to: '2026-11-18' },

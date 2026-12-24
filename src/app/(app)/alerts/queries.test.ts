@@ -247,6 +247,8 @@ describe('readAlertsScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       from: [firstOfThe20th, lastOfThe20th, firstOfThe21st],
       to: [lastOfThe19th, firstOfThe20th, lastOfThe20th],
     });
+    const { zone } = await readAlertsScreen(db, addressOf({}));
+    expect(zone).toBe('America/New_York');
   });
 
   it('[IHM-33] applies no filter for a player or a type that no sheet names, and keeps the rest of the address', async () => {
@@ -270,28 +272,36 @@ describe('readAlertsScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const rows = await db.select({ id: games.id }).from(games).orderBy(asc(games.scheduledStartAt));
     const [first, last] = [rows.at(0)?.id, rows.at(-1)?.id];
     assert.ok(first !== undefined && last !== undefined);
-    // In each section, a sheet that is neither its first nor its last is late.
+    // In each section, a sheet that is neither its first nor its last is late, and the oldest
+    // sheet has the highest number. The oldest closed or canceled one has the earliest game,
+    // and the sheets of one game were not produced in the order of their numbers.
     const late = { isLate: true };
     const closed = { status: 'closed' } as const;
     const canceled = {
       status: 'canceled',
       cancellationReason: 'attachment_corrected',
     } as const;
+    const old = { producedAt: at(-1) };
     const unknown = [await sheet(ANSEL), await sheet(CORWIN)];
     const later = await sheet(ANSEL, { gameId: last, columns: { ...late, producedAt: at(1) } });
-    const soon = [await sheet(ANSEL, { gameId: first }), await sheet(CORWIN, { gameId: first })];
-    const closedOld = await sheet(ANSEL, { columns: { ...closed, producedAt: at(-1) } });
+    const soon = [
+      await sheet(ANSEL, { gameId: first, columns: old }),
+      await sheet(CORWIN, { gameId: first, columns: { producedAt: at(1) } }),
+      await sheet(ANSEL, { gameId: first }),
+    ];
+    const unknownOld = await sheet(ANSEL, { columns: old });
     const closedNew = [
-      await sheet(ANSEL, { columns: { ...closed, ...late } }),
+      await sheet(ANSEL, { gameId: last, columns: { ...closed, ...late } }),
       await sheet(CORWIN, { columns: closed }),
     ];
+    const closedOld = await sheet(ANSEL, { gameId: first, columns: { ...closed, ...old } });
     const canceledNew = [
-      await sheet(ANSEL, { columns: { ...canceled, ...late } }),
+      await sheet(ANSEL, { gameId: last, columns: { ...canceled, ...late } }),
       await sheet(CORWIN, { columns: canceled }),
     ];
-    const canceledOld = await sheet(ANSEL, { columns: { ...canceled, producedAt: at(-1) } });
+    const canceledOld = await sheet(ANSEL, { gameId: first, columns: { ...canceled, ...old } });
     const expected = {
-      open: [...soon, later, ...unknown.toReversed()],
+      open: [...soon, later, ...unknown.toReversed(), unknownOld],
       closed: [...closedNew.toReversed(), closedOld],
       canceled: [...canceledNew.toReversed(), canceledOld],
     };

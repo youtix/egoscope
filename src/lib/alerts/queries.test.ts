@@ -193,17 +193,20 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[ALE-28] [IHM-33] lists every sheet, canceled and late ones included, each line with its number, player, types, verdict at issue, game and state', async () => {
     const [, gameId = 0, replacedGameId = 0] = gameIds;
     const { id: open } = await insertAlertSheet(db, { playerId: p01, overrides: { isLate: true } });
-    // The later section is written first, so that its identifier comes before the initial one's.
+    // The later section is written first, so that its identifier comes before the initial one's,
+    // and its type comes first by name and by identifier: only the time of adding orders them.
     const later = await insertSheetSection(db, {
       alertSheetId: open,
-      overrides: { kind: 'later_event', eventTypeId: TRADE_REQUEST, addedAt: at(2) },
+      overrides: { kind: 'later_event', addedAt: at(2) },
     });
-    const initial = await insertSheetSection(db, { alertSheetId: open });
+    const trade = { eventTypeId: TRADE_REQUEST };
+    const initial = await insertSheetSection(db, { alertSheetId: open, overrides: trade });
     await insertSheetSnapshot(db, {
       owner: { sectionId: later.id },
       overrides: { verdictLevel: 'probable' },
     });
-    await insertSheetSnapshot(db, { owner: { sectionId: initial.id } });
+    const counts = { validCount: 9, historicalCount: 7, trackedCount: 2 };
+    await insertSheetSnapshot(db, { owner: { sectionId: initial.id }, overrides: counts });
     await insertSheetSnapshot(db, {
       owner: { sectionId: initial.id },
       overrides: { kind: 'trend', validCount: 40, playerCount: 6, historicalCount: null },
@@ -240,16 +243,16 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         player: { id: p01, displayName: p01Name },
         producedAt: AT,
         eventTypes: [
-          { id: 'media-storm', name: 'Media storm' },
           { id: TRADE_REQUEST, name: 'Trade request' },
+          { id: 'media-storm', name: 'Media storm' },
         ],
         issuedProfile: {
           meanGap: 0.42,
           rangeLow: 0.1,
           rangeHigh: 0.74,
-          validCount: 7,
+          validCount: 9,
           historicalCount: 7,
-          trackedCount: 0,
+          trackedCount: 2,
           excludedCount: 1,
           playerCount: null,
           verdictLevel: 'possible',
@@ -350,11 +353,13 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const late = await sheet({ playerId: p01, gameId: second });
     const soon = await sheet({ playerId: p02, gameId: first, producedAt: -5 });
     const soonToo = await sheet({ playerId: p01, gameId: first, producedAt: 3, isLate: true });
-    const unknownOld = await sheet({ playerId: p01, producedAt: -4 });
+    const soonLast = await sheet({ playerId: p02, gameId: first });
     const unknownNew = await sheet({ playerId: p02, producedAt: 1 });
     const unknownNewToo = await sheet({ playerId: p01, producedAt: 1 });
+    // The oldest has the highest number: the number alone gives another order.
+    const unknownOld = await sheet({ playerId: p01, producedAt: -4 });
     const closed = await sheet({ playerId: p01, gameId: first, status: 'closed' });
-    const expected = [soon, soonToo, late, unknownNewToo, unknownNew, unknownOld];
+    const expected = [soon, soonToo, soonLast, late, unknownNewToo, unknownNew, unknownOld];
 
     const history = await list(db);
 
@@ -390,24 +395,26 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[ALE-28] [IHM-33] lists the closed and the canceled sheets the most recently produced first, ties by number, the highest first', async () => {
-    const closedOld = await sheet({ playerId: p01, status: 'closed', producedAt: -3 });
-    const closedNew = await sheet({ playerId: p01, status: 'closed', producedAt: 2, isLate: true });
-    const closedNewToo = await sheet({ playerId: p02, status: 'closed', producedAt: 2 });
-    const canceledOf = async (producedAt: number, isLate: boolean) =>
-      sheet({
-        playerId: p02,
-        status: 'canceled',
-        cancellationReason: 'attachment_corrected',
-        producedAt,
-        isLate,
-      });
-    const canceledOld = await canceledOf(-1, true);
-    const canceledNew = await canceledOf(1, false);
+    const [first = 0, second = 0] = gameIds;
+    // The oldest sheet has the highest number and the earliest game, so that only the
+    // production instant, then the number, gives the order.
+    const sheetsOf = async (state: Pick<SheetShape, 'status' | 'cancellationReason'>) => {
+      const shape = { ...state, playerId: p01, producedAt: 2 };
+      const newest = await sheet({ ...shape, gameId: second, isLate: true });
+      const newestToo = await sheet({ ...shape, playerId: p02 });
+      const oldest = await sheet({ ...shape, gameId: first, producedAt: -3 });
+      return [newestToo, newest, oldest];
+    };
+    const closed = await sheetsOf({ status: 'closed' });
+    const canceled = await sheetsOf({
+      status: 'canceled',
+      cancellationReason: 'attachment_corrected',
+    });
 
     const history = await list(db);
 
-    expect(numbers(history.closed)).toStrictEqual([closedNewToo, closedNew, closedOld]);
-    expect(numbers(history.canceled)).toStrictEqual([canceledNew, canceledOld]);
+    expect(numbers(history.closed)).toStrictEqual(closed);
+    expect(numbers(history.canceled)).toStrictEqual(canceled);
   });
 
   it('[ALE-28] [IHM-33] filters the history by player, type, verdict at issue, period and late mark', async () => {
@@ -530,16 +537,14 @@ describe('the alert history', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[ALE-24] [ALE-28] lists the late sheets whatever their state, the most recently produced first', async () => {
-    const lateOpen = await sheet({ playerId: p01, isLate: true, producedAt: -2 });
-    const lateClosed = await sheet({
-      playerId: p02,
-      isLate: true,
-      status: 'closed',
-      producedAt: 1,
-    });
+    const [first = 0, second = 0] = gameIds;
+    const late = { playerId: p01, isLate: true };
+    const lateOpen = await sheet({ ...late, gameId: second, producedAt: -2 });
+    const lateClosed = await sheet({ ...late, status: 'closed', producedAt: 1 });
+    const lateOldest = await sheet({ ...late, gameId: first, producedAt: -3 });
     await sheet({ playerId: p01, producedAt: 3 });
 
-    expect(numbers(await lateSheets(db))).toStrictEqual([lateClosed, lateOpen]);
+    expect(numbers(await lateSheets(db))).toStrictEqual([lateClosed, lateOpen, lateOldest]);
   });
 
   it('[ALE-03] [IHM-32] gives the sheet an event is on, with its state and late mark, and none for an event on no sheet', async () => {

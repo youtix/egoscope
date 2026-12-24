@@ -23,13 +23,14 @@ const PRODUCED = toEpochMs(Date.UTC(2026, 10, 17, 9));
 // Tuesday 17 November 2026, 19:30 in New York: 01:30 the next day in Paris (CA-IHM-15).
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
 
+// Each count has its own value, so that a line can show none but that of the valid cases.
 const ISSUED: NonNullable<AlertSheetLine['issuedProfile']> = {
   meanGap: 0.42,
   rangeLow: 0.1,
   rangeHigh: 0.74,
-  validCount: 7,
+  validCount: 9,
   historicalCount: 7,
-  trackedCount: 0,
+  trackedCount: 2,
   excludedCount: 1,
   playerCount: null,
   verdictLevel: 'probable',
@@ -86,7 +87,7 @@ const NO_ADDRESS: AlertsAddress = {
   errors: {},
 };
 
-/** Sheet `number`, open, of Darnell Quayle's media storm: a probable increase on seven valid cases, unless `overrides` says otherwise. */
+/** Sheet `number`, open, of Darnell Quayle's media storm: a probable increase on nine valid cases, unless `overrides` says otherwise. */
 function lineOf(number: number, overrides: Partial<AlertSheetLine> = {}): AlertSheetLine {
   return {
     number,
@@ -224,7 +225,7 @@ describe('AlertList', () => {
     renderList(
       screenOf({
         open: [
-          lineOf(12, { eventTypes: [STORM, BIRTHDAY] }),
+          lineOf(12, { eventTypes: [BIRTHDAY, STORM] }),
           lineOf(9, { player: { id: OREN.id, displayName: OREN.name } }),
         ],
         closed: [closedLine(7)],
@@ -236,7 +237,7 @@ describe('AlertList', () => {
     const game = 'Wednesday 18 November 2026, 01:30 Paris time — Tuesday evening in the US';
     expect([sheetsOf('Open'), sheetsOf('Closed'), sheetsOf('Canceled')]).toStrictEqual([
       [
-        ['Sheet no. 12', '/alerts/12', [DARNELL.name, "Media storm, Player's birthday", game]],
+        ['Sheet no. 12', '/alerts/12', [DARNELL.name, "Player's birthday, Media storm", game]],
         ['Sheet no. 9', '/alerts/9', [OREN.name, 'Media storm', game]],
       ],
       [['Sheet no. 7', '/alerts/7', [DARNELL.name, 'Media storm', game, '−0.80', 'Refuted']]],
@@ -253,7 +254,7 @@ describe('AlertList', () => {
       player: { id: OREN.id, displayName: OREN.name },
       producedAt: toEpochMs(PRODUCED + HOUR_MS),
       eventTypes: [BIRTHDAY],
-      issuedProfile: { ...ISSUED, verdictLevel: 'possible', validCount: 9 },
+      issuedProfile: { ...ISSUED, verdictLevel: 'possible', validCount: 11 },
       expectedGame: { ...CURRENT_GAME, scheduledStartAt: toEpochMs(TIP_OFF + HOUR_MS) },
       isLate: true,
     };
@@ -278,7 +279,7 @@ describe('AlertList', () => {
     for (const name of ['Open', 'Closed', 'Canceled']) {
       const [line] = section(name);
       expect(line).toHaveTextContent(new RegExp(String.raw`^Sheet no\. \d+${name}`, 'u'));
-      expect(line).toHaveTextContent(/probable, increaseProfile confidence.*High7 valid cases/u);
+      expect(line).toHaveTextContent(/probable, increaseProfile confidence.*High9 valid cases/u);
     }
   });
 
@@ -375,6 +376,20 @@ describe('AlertList', () => {
     await expectSoundScreen();
   });
 
+  it('[IHM-49] keeps both days of a refused period that ends before it starts in their fields', () => {
+    const address = {
+      ...NO_ADDRESS,
+      days: { from: '2026-11-20', to: '2026-11-18' },
+      errors: { to: 'The last day is before the first day: choose the first day or a later one.' },
+    };
+    renderList(screenOf({ open: [lineOf(12)] }, { address }));
+
+    expectFields({ player: '', type: '', verdict: '' }, ['2026-11-20', '2026-11-18'], false);
+    expect(screen.getByLabelText('Last day')).toHaveAccessibleDescription(
+      /The last day is before the first day/u,
+    );
+  });
+
   it('[IHM-33] [IHM-56] says of each section without a sheet why it is empty, beside the others', async () => {
     const noOpen =
       'No open sheet in this list: a sheet is open while one of its events awaits its game.';
@@ -402,6 +417,12 @@ describe('AlertList', () => {
     ).toBeVisible();
     expect(screen.getByText('0 alert sheets in all')).toBeVisible();
     await expectSoundScreen();
+  });
+
+  it('[IHM-56] says that no sheet was produced yet, and not that none matches, when a filter applies to an empty history', () => {
+    renderList(screenOf({}, { isFiltered: true, address: applied({ verdict: 'possible' }) }));
+
+    expect(titles()).toStrictEqual(['No alert sheet yet']);
   });
 
   it('[IHM-56] [IHM-49] says that the filters keep no sheet, with the total and how to see every sheet', async () => {
@@ -464,7 +485,7 @@ describe('AlertList', () => {
     renderList(screenOf({ canceled: [canceledLine(5), waitingLine] }));
 
     const [valued, waiting] = section('Canceled');
-    expect(valued).toHaveTextContent(/probable, increase.*7 valid cases$/u);
+    expect(valued).toHaveTextContent(/probable, increase.*High9 valid cases$/u);
     expect(waiting).toHaveTextContent(/All events dismissedProfile being computed$/u);
   });
 
