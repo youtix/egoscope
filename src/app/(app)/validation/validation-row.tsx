@@ -19,13 +19,16 @@ type ValidationRowBlockProps = RowDisplayParams &
      * whose definitions the first row gives (IHM-15, CL-IHM-26).
      */
     plain: boolean;
+    /** What the open block shows after its separate parts: the link of the row and its late sheets (IHM-35). */
+    children?: ReactNode;
   }>;
 
 /**
  * A row of the validation table as an expandable block, readable on a phone without
  * scrolling sideways (IHM-35, SUI-23 to SUI-27): closed, its name and its assessment, or "too
  * few tracked cases to conclude (k of 10)"; open, the figures of its testing set, each beside
- * its number of cases, then its separate parts apart from them (SUI-25).
+ * its number of cases, then its separate parts apart from them (SUI-25), then
+ * what the screen adds as `children`.
  */
 export function ValidationRowBlock({
   row,
@@ -33,6 +36,7 @@ export function ValidationRowBlock({
   plain,
   countsBelowCases,
   minTrackedCasesForAssessment,
+  children,
 }: ValidationRowBlockProps): ReactNode {
   const params = { countsBelowCases, minTrackedCasesForAssessment };
   return (
@@ -52,6 +56,7 @@ export function ValidationRowBlock({
           {...params}
         />
         <SeparateParts row={row} plain={plain} {...params} />
+        {children}
       </div>
     </Disclosure>
   );
