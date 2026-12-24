@@ -246,8 +246,9 @@ describe('AlertList', () => {
   });
 
   it('[IHM-33] [CL-IHM-22] [CL-IHM-27] lists the sheets of each section in the order that the read gives', () => {
-    // The second sheet of each section differs from the two others in all that a line shows, so
-    // that a sort by any of it, up or down, moves a sheet.
+    // The second sheet of each section differs from the two others in its player, its type, its
+    // verdict, its game, its production and its late mark, so that a sort by any of them, up or
+    // down, moves a sheet.
     const second: Partial<AlertSheetLine> = {
       player: { id: OREN.id, displayName: OREN.name },
       producedAt: toEpochMs(PRODUCED + HOUR_MS),
