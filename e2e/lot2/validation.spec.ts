@@ -59,9 +59,8 @@ test.describe('the validation table', () => {
     const main = page.getByRole('main');
     await expect(page.getByRole('heading', { level: 1, name: 'Validation table' })).toBeVisible();
     await expect(main.getByText('Withdrawn events', { exact: true })).toBeVisible();
-    await expect(
-      main.getByRole('region', { name: 'How to read this table' }).getByRole('listitem'),
-    ).toHaveCount(3);
+    const rules = main.getByRole('region', { name: 'How to read this table' });
+    await expect(rules.getByRole('listitem')).toHaveCount(3);
     await expect(
       main
         .getByRole('region', { name: 'Archived', exact: true })
@@ -69,6 +68,7 @@ test.describe('the validation table', () => {
     ).toBeVisible();
 
     await filterBy(page, QUILL);
+    await expect(rules.getByRole('listitem')).toHaveCount(3);
 
     const player = await openRow(page, QUILL.name);
     await expect(player.getByRole('link', { name: 'Player page' })).toBeVisible();

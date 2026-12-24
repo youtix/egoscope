@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { getNodeText, render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
@@ -16,12 +16,19 @@ const ZONE = 'Europe/Paris';
 // Wednesday 11 November 2026 at 23:30 UTC, the next day in Paris.
 const CHANGED_AT = toEpochMs(Date.UTC(2026, 10, 11, 23, 30));
 const CHANGE_DATE = 'Thursday 12 November 2026, 00:30 Paris time';
+const NO_CHANGE = 'No change yet';
 const WITHDRAWN_EVENTS = 1234;
 
-function renderHeader(change: CalculationChange | null): RenderResult {
+const LINKED_CHANGE: CalculationChange = { changedAt: CHANGED_AT, journalEntryId: 57 };
+const UNLINKED_CHANGE: CalculationChange = { changedAt: CHANGED_AT, journalEntryId: null };
+
+function renderHeader(
+  change: CalculationChange | null,
+  withdrawnEventCount = WITHDRAWN_EVENTS,
+): RenderResult {
   return render(
     <TableHeader
-      withdrawnEventCount={WITHDRAWN_EVENTS}
+      withdrawnEventCount={withdrawnEventCount}
       lastCalculationChange={change}
       zone={ZONE}
     />,
@@ -39,6 +46,35 @@ function valueOf(term: string): HTMLElement {
 }
 
 describe('TableHeader', () => {
+  // Every state that the read can give the head, with the texts of its two facts.
+  const STATES = [
+    { state: 'with no change', change: null, count: WITHDRAWN_EVENTS, facts: ['1,234', NO_CHANGE] },
+    {
+      state: 'with a change',
+      change: LINKED_CHANGE,
+      count: WITHDRAWN_EVENTS,
+      facts: ['1,234', CHANGE_DATE],
+    },
+    {
+      state: 'with a change without its entry',
+      change: UNLINKED_CHANGE,
+      count: WITHDRAWN_EVENTS,
+      facts: ['1,234', CHANGE_DATE],
+    },
+    {
+      state: 'with no change and no withdrawn event',
+      change: null,
+      count: 0,
+      facts: ['0', NO_CHANGE],
+    },
+    {
+      state: 'with a change and no withdrawn event',
+      change: LINKED_CHANGE,
+      count: 0,
+      facts: ['0', CHANGE_DATE],
+    },
+  ];
+
   it('[DSN-29] [IHM-35] [CL-DSN-04] heads the table with the number of withdrawn events and what it counts, before anything else, and with nothing more of them', () => {
     renderHeader(null);
 
@@ -51,15 +87,28 @@ describe('TableHeader', () => {
     );
   });
 
+  it.each(STATES)(
+    '[DSN-29] [IHM-51] always shows the number of withdrawn events, 0 included, and the last parameter change, $state',
+    ({ change, count, facts }) => {
+      renderHeader(change, count);
+
+      expect(
+        ['Withdrawn events', 'Last parameter change'].map(
+          (term) => valueOf(term).textContent.split('Events withdrawn', 1)[0],
+        ),
+      ).toStrictEqual(facts);
+    },
+  );
+
   it('[IHM-35] [IHM-51] [CL-SUI-04] [CL-IHM-12] writes the date of the last parameter change in the zone of the owner, linked to its journal entry', () => {
-    renderHeader({ changedAt: CHANGED_AT, journalEntryId: 57 });
+    renderHeader(LINKED_CHANGE);
 
     const link = within(valueOf('Last parameter change')).getByRole('link', { name: CHANGE_DATE });
     expect(link).toHaveAttribute('href', '/journal?entry=57');
   });
 
   it('[IHM-51] writes the date alone once its journal entry is gone', () => {
-    renderHeader({ changedAt: CHANGED_AT, journalEntryId: null });
+    renderHeader(UNLINKED_CHANGE);
 
     expect(valueOf('Last parameter change')).toHaveTextContent(new RegExp(`^${CHANGE_DATE}$`, 'u'));
     expect(screen.queryByRole('link', { name: CHANGE_DATE })).not.toBeInTheDocument();
@@ -71,8 +120,8 @@ describe('TableHeader', () => {
     expect(valueOf('Last parameter change')).toHaveTextContent(/^No change yet$/u);
   });
 
-  it('[SUI-28] always shows the three reading rules', () => {
-    renderHeader(null);
+  it.each(STATES)('[SUI-28] always shows the three reading rules, $state', ({ change, count }) => {
+    renderHeader(change, count);
 
     const rules = screen.getByRole('region', { name: 'How to read this table' });
     expect(within(rules).getByRole('heading', { level: 2 })).toBeVisible();
@@ -88,19 +137,22 @@ describe('TableHeader', () => {
     expect(within(rules).queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('[IHM-50] carries the short notice with its link to Method and limits', () => {
-    renderHeader(null);
+  it.each(STATES)(
+    '[IHM-50] carries the short notice with its link to Method and limits, $state',
+    ({ change, count }) => {
+      renderHeader(change, count);
 
-    expect(
-      screen.getByText('A measure of the past, an unproven hypothesis, no betting recommendation', {
-        exact: false,
-      }),
-    ).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Method and limits' })).toHaveAttribute(
-      'href',
-      '/method',
-    );
-  });
+      expect(
+        screen.getByText(
+          /A measure of the past, an unproven hypothesis, no betting recommendation/u,
+        ),
+      ).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Method and limits' })).toHaveAttribute(
+        'href',
+        '/method',
+      );
+    },
+  );
 
   it('[IHM-15] [CL-IHM-26] titles the screen with the term of the validation table, which opens its definition', () => {
     renderHeader(null);
@@ -112,17 +164,17 @@ describe('TableHeader', () => {
     );
   });
 
-  it.each([
-    { state: 'with a change', change: { changedAt: CHANGED_AT, journalEntryId: 57 } },
-    { state: 'without a change', change: null },
-  ])(
+  it.each(STATES)(
     '[IHM-35] [IHM-50] passes the WCAG 2.2 AA rules and holds no betting word, $state',
-    async ({ change }) => {
-      const { container } = renderHeader(change);
+    async ({ change, count }) => {
+      const { container } = renderHeader(change, count);
 
       await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
       expect(() => {
-        assertNoBettingWords(container.textContent);
+        // Each element's own text apart, since two texts run together would hide a word.
+        assertNoBettingWords(
+          Array.from(screen.getAllByText(/\S/u), (element) => getNodeText(element)).join(' '),
+        );
       }).not.toThrow();
     },
   );

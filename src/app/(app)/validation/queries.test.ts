@@ -455,7 +455,7 @@ describe('readValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(next.total).toBe(10);
   });
 
-  it('[IHM-35] sends as many statements for 30 cases and late sheets as for 3, of the same player and type', async () => {
+  it('[IHM-35] sends as many statements for 30 cases and late sheets as for 3, of the same player and type, and for the rows of more types and players without a case', async () => {
     const insertCases = async (count: number): Promise<void> => {
       for (let index = 0; index < count; index += 1) {
         await insertDetectedTrackedCase(db, { playerId: P01 });
@@ -477,10 +477,16 @@ describe('readValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const forFew = await sentBy();
     await insertCases(MANY_CASES - FEW_CASES);
     const forMany = await sentBy();
+    for (const id of ['more-type-1', 'more-type-2', 'more-type-3']) {
+      await insertEventType(db, { id, name: `Invented ${id}` });
+    }
+    await insertPlayer(db, { source: 'p02' });
+    const forMoreRows = await sentBy();
 
     expect(forFew).toBeGreaterThan(0);
-    expect(forMany).toBe(forFew);
+    expect([forMany, forMoreRows]).toStrictEqual([forFew, forFew]);
     expect(statements.some((text) => text.includes('alert_sheets'))).toBe(true);
-    expect(statements.some((text) => text.includes('tracked_cases'))).toBe(true);
+    // Read by the table alone, in its transaction, which the recorder therefore follows.
+    expect(statements.some((text) => text.includes('regrouping_exits'))).toBe(true);
   });
 });

@@ -148,6 +148,13 @@ function rowsOf(
   return rows.map((row) => ({ row, subject: subjectOf(row), lateSheetNumbers: [] }));
 }
 
+// One type and one player: axe reads every element of every block, closed ones included, so
+// that the whole table would take it seconds.
+const ONE_OF_EACH: Partial<ValidationTableInput> = {
+  eventTypes: [{ eventTypeId: STORM.id, status: 'validated' }],
+  players: [{ playerId: VARGA.id, status: 'active' }],
+};
+
 // One case of each of four pairs, two of them archived.
 const ROWS = rowsOf([
   trackedCase(),
@@ -201,6 +208,14 @@ const linksIn = (container: HTMLElement): readonly (readonly [string, string | n
 /** Every text that the screen shows, each element's own text apart, as a person reads them. */
 const shownTexts = (): string =>
   Array.from(screen.getAllByText(/\S/u), (element) => getNodeText(element)).join(' ');
+
+/** Checks the state that `container` shows by the WCAG 2.2 AA rules (IHM-61) and for a betting word (IHM-35). */
+async function expectAccessibleWithoutBettingWord(container: HTMLElement): Promise<void> {
+  await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  expect(() => {
+    assertNoBettingWords(shownTexts());
+  }).not.toThrow();
+}
 
 /** The options of `choice`: value and label. */
 const optionsIn = (choice: HTMLElement) =>
@@ -451,15 +466,9 @@ describe('TableBody', () => {
     },
   );
 
-  it('[IHM-35] [IHM-56] says that a player and a type have no row together, under the overall rows, which stay', () => {
-    render(
-      <TableBody
-        {...bodyOf({
-          query: { playerId: CASTELL.id, eventTypeId: STORM.id },
-          rows: keptRows(() => false),
-        })}
-      />,
-    );
+  it('[IHM-35] [IHM-56] [IHM-61] says that a player and a type have no row together, under the overall rows, which stay, accessibly and without a betting word', async () => {
+    const query = { playerId: CASTELL.id, eventTypeId: STORM.id };
+    const { container } = render(<TableBody {...bodyOf({ query, rows: keptRows(() => false) })} />);
 
     expect(
       screen.getByText(
@@ -472,6 +481,7 @@ describe('TableBody', () => {
       ),
     ).toBeVisible();
     expect(summariesIn(part('Current rows'))).toHaveLength(4);
+    await expectAccessibleWithoutBettingWord(container);
   });
 
   it.each([
@@ -483,9 +493,10 @@ describe('TableBody', () => {
       ),
     },
   ])(
-    '[IHM-56] [IHM-35] says why the table is empty and what fills it with $state, above its rows of zero cases',
-    ({ cases }) => {
-      render(<TableBody {...bodyOf({ rows: rowsOf(cases) })} />);
+    '[IHM-56] [IHM-35] [IHM-61] says why the table is empty and what fills it with $state, above its rows of zero cases, accessibly and without a betting word',
+    async ({ cases }) => {
+      const rows = rowsOf(cases, ONE_OF_EACH);
+      const { container } = render(<TableBody {...bodyOf({ rows })} />);
 
       expect(
         screen.getByRole('heading', { level: 2, name: 'No measured tracked case yet' }),
@@ -496,6 +507,7 @@ describe('TableBody', () => {
         ),
       ).toBeVisible();
       expect(summariesIn(part('Current rows'))[0]).toBe(`Overall, assessment: ${tooFew(0)}`);
+      await expectAccessibleWithoutBettingWord(container);
     },
   );
 
@@ -536,11 +548,7 @@ describe('TableBody', () => {
   });
 
   it('[CA-SUI-19] [IHM-35] with every row refuted, proposes no stop and links to nothing but the pages of the rows', () => {
-    const outcome = measuredAt(-1);
-    const rows = rowsOf(casesOf(10, { outcome }), {
-      eventTypes: [{ eventTypeId: STORM.id, status: 'validated' }],
-      players: [{ playerId: VARGA.id, status: 'active' }],
-    });
+    const rows = rowsOf(casesOf(10, { outcome: measuredAt(-1) }), ONE_OF_EACH);
     const { container } = render(<TableBody {...bodyOf({ rows, total: rows.length })} />);
 
     expect(within(container).getAllByText(/, assessment: refuted$/u)).toHaveLength(5);
@@ -554,31 +562,25 @@ describe('TableBody', () => {
     ]);
   });
 
-  // One archived pair: axe reads every element of every block, closed ones included, so that
-  // the whole table would take it seconds.
-  const archivedPair = (): BodyProps => {
-    const rows = rowsOf([trackedCase({ playerId: HELLER.id })]);
-    const query = { playerId: HELLER.id, eventTypeId: null };
-    return bodyOf({ rows: rows.map((line) => ({ ...line, lateSheetNumbers: [12, 3] })), query });
-  };
-
   it.each([
     { state: 'closed', opened: [] },
     { state: 'open', opened: ['Overall', 'Bram Heller, Media storm'] },
-  ])('[IHM-61] passes the WCAG 2.2 AA rules with its rows $state', async ({ opened }) => {
-    const { container } = render(<TableBody {...archivedPair()} />);
-    for (const name of opened) {
-      await openRow(name);
-    }
+  ])(
+    '[IHM-61] [IHM-35] passes the WCAG 2.2 AA rules and holds no betting word with its rows $state',
+    async ({ opened }) => {
+      // One archived pair, with late sheets, under a filter.
+      const rows = rowsOf([trackedCase({ playerId: HELLER.id })]).map((line) => ({
+        ...line,
+        lateSheetNumbers: [12, 3],
+      }));
+      const query = { playerId: HELLER.id, eventTypeId: null };
+      const { container } = render(<TableBody {...bodyOf({ rows, query })} />);
+      for (const name of opened) {
+        await openRow(name);
+      }
 
-    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
-  });
-
-  it('[IHM-35] holds no betting word', () => {
-    render(<TableBody {...archivedPair()} />);
-
-    expect(() => {
-      assertNoBettingWords(shownTexts());
-    }).not.toThrow();
-  });
+      expect(part('Archived')).toBeVisible();
+      await expectAccessibleWithoutBettingWord(container);
+    },
+  );
 });

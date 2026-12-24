@@ -10,6 +10,7 @@ import {
   insertPlayer,
   insertWithdrawnEventCount,
   leaguePlayerId,
+  MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -121,6 +122,8 @@ describe('ValidationTablePage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       screen.getByText('Filtered by Dario Castell: 6 of 8 rows, the overall rows included'),
     ).toBeVisible();
+    // His only case awaits its game: the filter leaves the empty state in place (IHM-56).
+    expect(screen.getByRole('heading', { name: 'No measured tracked case yet' })).toBeVisible();
     expect(
       within(screen.getByRole('region', { name: 'Current rows' }))
         .getAllByText(/, assessment: /u)
@@ -132,13 +135,35 @@ describe('ValidationTablePage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[DSN-29] [SUI-28] heads the table with the withdrawn-events counter and the reading rules', async () => {
-    const page = await pageOfLot('2', await trackedDatabase());
+  it.each([
+    { address: 'without a filter', params: {}, filters: 0 },
+    { address: 'filtered by a player', params: { player: leaguePlayerId('p02') }, filters: 1 },
+    { address: 'filtered by a type', params: { type: MEDIA_STORM }, filters: 1 },
+    {
+      address: 'filtered by a player and a type without a row together',
+      params: { player: leaguePlayerId('p01'), type: MEDIA_STORM },
+      filters: 1,
+    },
+  ])(
+    '[DSN-29] [IHM-51] [SUI-28] heads the table with the withdrawn-events counter, the last parameter change and the three reading rules, $address',
+    async ({ params, filters }) => {
+      const page = await pageOfLot('2', await trackedDatabase());
 
-    render(await openedWith(page));
+      render(await openedWith(page, params));
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Validation table' })).toBeVisible();
-    expect(screen.getAllByRole('definition')[0]).toHaveTextContent(/^3Events withdrawn/u);
-    expect(screen.getByRole('heading', { level: 2, name: 'How to read this table' })).toBeVisible();
-  });
+      expect(screen.getByRole('heading', { level: 1, name: 'Validation table' })).toBeVisible();
+      expect(screen.getAllByRole('definition')[0]).toHaveTextContent(/^3Events withdrawn/u);
+      expect(screen.getAllByRole('definition')[1]).toHaveTextContent(/^No change yet$/u);
+      expect(
+        within(screen.getByRole('region', { name: 'How to read this table' }))
+          .getAllByRole('listitem')
+          .map((rule) => rule.textContent),
+      ).toStrictEqual([
+        'Even if the effect is real, the gap of tracked cases will usually be smaller than the announced gap, because the profiles kept are partly those chance favored.',
+        'With many rows, some will look confirmed by chance.',
+        'The overall row is the first to gather enough cases to say anything.',
+      ]);
+      expect(screen.queryAllByText(/^Filtered by /u)).toHaveLength(filters);
+    },
+  );
 });
