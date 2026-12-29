@@ -353,6 +353,25 @@ describe('the transaction of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
     ]);
   });
 
+  // allOrNothing, in fetch-store.ts.
+  it('[TRV-30] throws the driver’s error, not the hook’s refusal, when the rollback of a refused unit ends in another error', async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await games('2026-27');
+    const refusing: FetchQueueHooks<string> = {
+      ...spying(log),
+      onCasesChanged: async (tx) => {
+        vi.spyOn(tx, 'rollback').mockImplementation(() => {
+          throw new Error('Connection lost');
+        });
+        return refused();
+      },
+    };
+
+    await expect(run({ hooks: refusing })).rejects.toThrow('Connection lost');
+    await expect(db.select().from(statsSourceVersions)).resolves.toStrictEqual([]);
+    await expect(gameIdsOf('2026-27')).resolves.toStrictEqual([]);
+  });
+
   it('[TRV-30] stops at a later hook that refuses, after the first accepted', async () => {
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);

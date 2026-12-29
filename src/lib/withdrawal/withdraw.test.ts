@@ -274,6 +274,30 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     },
   );
 
+  // eraseWithdrawn, in withdraw.ts.
+  it('[CL-DSN-16] throws the driver’s error, not the refusal, when the rollback of a refused erasure ends in another error', async () => {
+    const db = await database();
+    const event = await historicalEvent(db);
+    let round = 0;
+    // It refuses once: the withdrawal starts again on this refusal, so a second call stops it.
+    const refusing: EventEraser = async (tx) => {
+      round += 1;
+      if (round > 1) {
+        return failingWith(new Error('Erased a second time.'));
+      }
+      vi.spyOn(tx, 'rollback').mockImplementation(() => {
+        throw new Error('Connection lost');
+      });
+      return later(err(UNREAD));
+    };
+
+    await expect(
+      withdrawWith(db, event.id, { ...NO_LISTS, eventErasers: [refusing] }),
+    ).rejects.toThrow('Connection lost');
+
+    expect(await stateOf(db, event)).toStrictEqual(UNTOUCHED);
+  });
+
   it('[CL-TRV-10] [CL-TEL-09] refuses an event that is gone after one Telegram step, with no restart, and writes nothing', async () => {
     const db = await database();
     const event = await historicalEvent(db);

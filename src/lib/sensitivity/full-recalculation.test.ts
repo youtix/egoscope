@@ -438,6 +438,27 @@ describe('the regrouping reactions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
 
     expect({ rows: await written(db), jobs: await jobsOf(db) }).toStrictEqual(before);
   });
+
+  // runUnit, in full-recalculation.ts.
+  it('[CL-SUI-16] throws the driver’s error, not the reaction’s failure, when the rollback of a failed unit ends in another error', async () => {
+    const { db } = await regrouping();
+    const before = { rows: await written(db), jobs: await jobsOf(db) };
+    // The rollback of the unit's own transaction: the reactions receive a savepoint of it.
+    const open = db.transaction.bind(db);
+    const losing: Database['transaction'] = async (work, config) =>
+      open(async (tx) => {
+        vi.spyOn(tx, 'rollback').mockImplementation(() => {
+          throw new Error('Connection lost');
+        });
+        return work(tx);
+      }, config);
+    vi.spyOn(db, 'transaction').mockImplementation(losing);
+    const refusal = vi.fn<RegroupingReactions<'refused'>>().mockResolvedValue(err('refused'));
+
+    await expect(run(db, LATER, [refusal])).rejects.toThrow('Connection lost');
+
+    expect({ rows: await written(db), jobs: await jobsOf(db) }).toStrictEqual(before);
+  });
 });
 
 describe('the operations around the runner', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {

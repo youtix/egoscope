@@ -1,8 +1,8 @@
-import { asc, inArray } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { asc, eq, inArray } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDatabase, events } from '@/lib/db';
-import { ok } from '@/lib/result';
+import { cases, createTestDatabase, events } from '@/lib/db';
+import { err, ok } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertDetectedEvent,
@@ -205,7 +205,10 @@ describe(
     }
 
     /** Writes `evaluated` for the profiled player, in a transaction of its own, with the one reaction `reaction`. */
-    async function write(evaluated: readonly EvaluatedCase[], reaction: RegroupingReactions) {
+    async function write(
+      evaluated: readonly EvaluatedCase[],
+      reaction: RegroupingReactions<string>,
+    ) {
       const results: PlayerCaseResults = {
         playerId: world.player.id,
         cases: evaluated,
@@ -282,6 +285,30 @@ describe(
           survivingCaseId: first.row.id,
         },
       ]);
+    });
+
+    // writePlayerCases, in case-store.ts.
+    it('[CL-SUI-16] throws the driver’s error, not the reaction’s failure, when the rollback of a failed write ends in another error', async () => {
+      const [first, second, emptied] = [profiled(0), profiled(1), profiled(2)];
+
+      const written = write(
+        [
+          measured(first.gameId, [first.event.id, emptied.event.id]),
+          measured(second.gameId, [second.event.id]),
+        ],
+        async (savepoint) => {
+          vi.spyOn(savepoint, 'rollback').mockImplementation(() => {
+            throw new Error('Connection lost');
+          });
+          await Promise.resolve();
+          return err('refused');
+        },
+      );
+
+      await expect(written).rejects.toThrow('Connection lost');
+      await expect(
+        db.select({ id: cases.id }).from(cases).where(eq(cases.id, emptied.row.id)),
+      ).resolves.toStrictEqual([{ id: emptied.row.id }]);
     });
   },
 );
