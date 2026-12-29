@@ -104,7 +104,7 @@ export const importsSentences = {
   choiceInconsistentSource: 'Inconsistent source',
 
   // The historical block of the event page: its title and labels, the words of the {field}
-  // of a text warning, the marks of its sources, and the deletion with its reason, its
+  // of a text warning, the source that a warning concerns, the marks of its sources, and the deletion with its reason, its
   // precision, the reminder about the game that followed, its two questions and its
   // refusals (IMP-17, IMP-19, IMP-23, IMP-31, IMP-33, CA-IMP-20, CL-IMP-02)
   importDetails: 'Import details',
@@ -117,6 +117,9 @@ export const importsSentences = {
   warningFieldDescription: 'description',
   warningFieldUnverifiedNote: 'unverified note',
   warningFieldContextDetail: 'context detail',
+  warningFieldOutlet: 'outlet',
+  warningFieldTitle: 'title',
+  warningOnSource: '{warning} (source {n} as pasted)',
   linkCheck: 'Link check',
   spotCheck: 'Spot check',
   sourceMark: 'Source {n}: {mark}',

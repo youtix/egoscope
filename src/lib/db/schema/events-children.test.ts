@@ -125,6 +125,8 @@ const TIMED_SOURCE = {
 } as const;
 // A warning that an import left on the parent event.
 const WARNING = { playerEventId: PARENTS.eventId, importId: PARENTS.importId } as const;
+// A source dropped, whose position the cases that test its cause give.
+const DROPPED = { kind: 'source_dropped', relatedPosition: 1 } as const;
 // The other event that cites a shared link.
 const OTHER_EVENT_ID = 2;
 // The historical media storm of the first player, when a test writes it: the third event.
@@ -239,7 +241,7 @@ describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_M
       { ...WARNING, kind: 'source_outlet_or_title_missing', relatedPosition: 1 },
       { ...WARNING, kind: 'shared_link', relatedPlayerEventId: OTHER_EVENT_ID },
       ...plain.map((kind) => ({ ...WARNING, kind })),
-      ...texts.map((kind) => ({ ...WARNING, kind, field: 'unverified_note' })),
+      ...texts.map((kind) => ({ ...WARNING, kind, field: 'unverified_note' }) as const),
       { ...WARNING, kind: 'non_standard_date', relatedPosition: 2 },
       { ...WARNING, kind: 'time_ignored', relatedPosition: 2 },
       { ...WARNING, kind: 'possible_citation_marker', field: 'title', relatedPosition: 2 },
@@ -252,14 +254,10 @@ describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_M
     ['of a kind the glossary does not list', { kind: OUTSIDE }, 'kind'],
     [
       'of a source dropped for no listed cause',
-      { kind: 'source_dropped', sourceDropCause: OUTSIDE, relatedPosition: 1 },
+      { ...DROPPED, sourceDropCause: OUTSIDE },
       'source_drop_cause',
     ],
-    [
-      'of a source dropped without its cause',
-      { kind: 'source_dropped', relatedPosition: 1 },
-      'source_dropped',
-    ],
+    ['of a source dropped without its cause', DROPPED, 'source_dropped'],
     [
       'of another kind with a cause',
       { kind: 'time_ignored', sourceDropCause: 'home_page' },
@@ -292,6 +290,7 @@ describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_M
       'shared_link',
     ],
     ['of a text without its field', { kind: 'possible_statistics' }, 'text_field'],
+    ['of an unlisted text', { kind: 'possible_statistics', field: OUTSIDE }, 'field'],
     ['of another kind with a field', { kind: 'time_ignored', field: 'description' }, 'text_field'],
   ] as const)('[IMP-19] [CL-IMP-02] refuses a warning %s', async (_case, warning, check) => {
     const insert = db.insert(eventImportWarnings).values({ ...WARNING, ...warning });

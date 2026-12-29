@@ -210,9 +210,12 @@ describe('what a replacement deletes', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     for (const [index, eventTypeId] of typeIds.entries()) {
       const playerEventId = await saved(addDays(RUN_START, index), { eventTypeId });
       await insertEventSource(db, { playerEventId });
-      await db
-        .insert(eventImportWarnings)
-        .values({ playerEventId, importId: earlierId, kind: 'possible_statistics', field: 'note' });
+      await db.insert(eventImportWarnings).values({
+        playerEventId,
+        importId: earlierId,
+        kind: 'possible_statistics',
+        field: 'description',
+      });
       if (index < CORRECTED) {
         await correct(playerEventId);
       }
