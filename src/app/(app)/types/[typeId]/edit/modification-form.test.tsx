@@ -139,6 +139,50 @@ describe('ModificationForm', () => {
     await noViolations(container);
   });
 
+  it('[TAX-24] [BKT-05] shows the acceptance of a supplement in a form of its own, outside the form of the sheet', async () => {
+    const user = userEvent.setup();
+    const { action } = actionOf([
+      { version: 1, preset: 'substantive' },
+      {
+        version: 2,
+        result: {
+          kind: 'substantive_change',
+          typeId: 'practice-walkout',
+          versionNumber: 2,
+          effects: {
+            kind: 'research',
+            broadening: {
+              supplementsProposed: 1,
+              lines: [
+                {
+                  playerId: 'a',
+                  player: 'Abel Quinto',
+                  offer: { action: 'create' },
+                  warning: 'incomplete_profile',
+                },
+              ],
+            },
+            narrowing: null,
+          },
+        },
+      },
+    ]);
+    const { container } = renderForm(action);
+
+    await widenAndQualify(user);
+    await user.click(await screen.findByRole('button', { name: SAVE }));
+
+    const accept = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Accept the supplement',
+    });
+    const sheet = screen.getByRole<HTMLButtonElement>('button', { name: QUALIFY }).form;
+    expect(accept.form).toBeInstanceOf(HTMLFormElement);
+    expect(accept.form).not.toBe(sheet);
+    expect(sheet).not.toContainElement(accept);
+    expect(accept.form).not.toContainElement(sheet);
+    await noViolations(container);
+  });
+
   it('[TAX-21] [TAX-22] shows the errors of the second step beside their fields, keeping the qualification step', async () => {
     const user = userEvent.setup();
     const error = 'Enter the reason for the change.';

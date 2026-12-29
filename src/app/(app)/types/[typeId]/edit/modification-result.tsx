@@ -3,6 +3,8 @@
 import { LinkButton, Notice } from '@/lib/ui';
 import { formatCount, sentence } from '@/lib/wording';
 
+import { SupplementsList } from './supplements-list';
+
 import type { ResearchEffects, ResultLinks, SaveResult } from './schema';
 import type { ReactNode } from 'react';
 
@@ -25,22 +27,31 @@ function savedSentence(result: SaveResult): string {
 
 /**
  * What a substantive change of a research type did besides its version: the count of the
- * supplementary requests that a broadening proposed (TAX-24, BKT-05), and the events that a
+ * supplementary requests that a broadening proposed, with the line of each player to accept
+ * it from (TAX-24, BKT-05, CA-TAX-13), and the events that a
  * narrowing marked to requalify, with the screen that reviews them (TAX-25).
  */
 function ResearchLines({
+  typeId,
   effects,
   reviewHref,
-}: Readonly<{ effects: ResearchEffects; reviewHref: ResultLinks['eventsToReview'] }>): ReactNode {
+}: Readonly<{
+  typeId: string;
+  effects: ResearchEffects;
+  reviewHref: ResultLinks['eventsToReview'];
+}>): ReactNode {
   const { broadening, narrowing } = effects;
   return (
     <>
       {broadening !== null && (
-        <p>
-          {sentence('taxonomy.supplementsProposed', {
-            count: formatCount(broadening.supplementsProposed),
-          })}
-        </p>
+        <>
+          <p>
+            {sentence('taxonomy.supplementsProposed', {
+              count: formatCount(broadening.supplementsProposed),
+            })}
+          </p>
+          <SupplementsList typeId={typeId} lines={broadening.lines ?? []} />
+        </>
       )}
       {narrowing !== null && (
         <>
@@ -67,7 +78,7 @@ function EffectLines({
     return null;
   }
   return result.effects.kind === 'research' ? (
-    <ResearchLines effects={result.effects} reviewHref={reviewHref} />
+    <ResearchLines typeId={result.typeId} effects={result.effects} reviewHref={reviewHref} />
   ) : (
     <p>{sentence('taxonomy.derivationRunsAgain')}</p>
   );

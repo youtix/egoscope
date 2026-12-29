@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ModificationResult } from './modification-result';
 
-import type { ResultLinks, SaveResult } from './schema';
+import type { ResearchEffects, ResultLinks, SaveResult } from './schema';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -18,7 +18,7 @@ const LINKS: ResultLinks = {
 
 /** A substantive change of a research type to version 3, with its broadening and narrowing. */
 function research(
-  broadening: { supplementsProposed: number } | null,
+  broadening: ResearchEffects['broadening'],
   narrowing: { markedToRequalify: number } | null,
 ): SaveResult {
   return {
@@ -31,10 +31,10 @@ function research(
 
 /** The paragraphs that the result shows below its announcement, in their order. */
 function lines(): string[] {
-  const announcement = screen.getByRole('status');
+  const [announcement] = screen.getAllByRole('status');
   return screen
     .queryAllByRole('paragraph')
-    .filter((line) => !announcement.contains(line))
+    .filter((line) => announcement?.contains(line) === false)
     .map((line) => line.textContent);
 }
 
@@ -72,6 +72,29 @@ describe('ModificationResult', () => {
     );
     expect(screen.queryByRole('link', { name: REVIEW_LINK })).not.toBeInTheDocument();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it('[TAX-24] [CA-TAX-13] lists the players of a broadening below its count, above the events of a narrowing', () => {
+    const line = {
+      playerId: 'a',
+      player: 'Abel Quinto',
+      offer: { action: 'create' },
+      warning: 'incomplete_profile',
+    } as const;
+    render(
+      <ModificationResult
+        links={LINKS}
+        result={research({ supplementsProposed: 1, lines: [line] }, { markedToRequalify: 2 })}
+      />,
+    );
+
+    expect(lines()).toStrictEqual([
+      '1 supplementary request proposed for the players whose backtest does not cover the broadened type.',
+      'The imported backtest of these players does not cover this type as its sheet now defines it: each line says how to research it.',
+      'Abel Quinto',
+      '2 events to requalify under the new version.',
+    ]);
+    expect(screen.getByRole('listitem')).toHaveTextContent(/Incomplete profile$/u);
   });
 
   it('[TAX-24] [TAX-25] gives both effects of a change that broadens and narrows, one request and no event', () => {
