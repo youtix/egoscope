@@ -322,6 +322,23 @@ describe('the save of a checked result', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     expect(written.slice(-3)).toStrictEqual(['drafts', 'journal_entries', 'recalculation_jobs']);
   });
 
+  it('[IMP-30] [IMP-25] keeps the answer that a possible duplicate is the same fact, its event not added, and the warnings of the events added', async () => {
+    const disputeId = await recorded(await earlierImport(), DISPUTE_DAY, DISPUTE);
+    const events = everyOutcome.events.map((event) => ({ ...event, confidence: undefined }));
+    const answers = [{ position: 3, playerEventId: disputeId, answer: 'same_fact' }] as const;
+    const input = await inputOf({ ...everyOutcome, events }, { answers }, { refusedEvents: 1 });
+
+    const { importId } = await saved(input);
+
+    expect(await daysNow()).toStrictEqual([DISPUTE_DAY, NEW_DAY, MATCHING_DAY]);
+    const row = { importId, resultPlayerEventId: null, existingPlayerEventId: disputeId };
+    expect(await db.select().from(schema.importPossibleDuplicates)).toMatchObject([
+      { ...row, answer: 'same_fact' },
+    ]);
+    const warning = { importId, kind: 'confidence_defaulted' };
+    expect(await db.select().from(schema.eventImportWarnings)).toMatchObject([warning, warning]);
+  });
+
   it.each([
     'imports',
     'tally_exits',
