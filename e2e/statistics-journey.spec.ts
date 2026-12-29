@@ -60,7 +60,9 @@ test.describe('the statistics journey', () => {
     await expect(main.getByText(/^Case excluded: your decision is recorded/u)).toBeVisible();
     // The form now offers the opposite decision, and the case keeps the trace of this one.
     await expect(main.getByRole('button', { name: 'Reinstate the case' })).toBeVisible();
-    await expect(main.getByText('A family matter that week.', { exact: true })).toBeVisible();
+    await expect(main.getByRole('region', { name: 'Manual decision', exact: true })).toContainText(
+      'A family matter that week.',
+    );
     assertNoBettingWords(await main.innerText());
 
     // The recalculation runs after the answer: the profile is read again until it is done.
