@@ -114,4 +114,19 @@ test.describe('an instance of its own', () => {
       ),
     });
   });
+
+  test('seeds the identity of the directory that nobody follows, with its one season and its team', async ({
+    instance,
+  }) => {
+    const written = await instance.seed('own-directory-identity');
+
+    expect(written).toStrictEqual({
+      identity: {
+        sourcePlayerRef: `own-directory-identity-${instance.key}`,
+        name: `Merrit Eskdale ${instance.key}`,
+        season: '2023-24',
+      },
+      team: { id: expect.any(Number), name: 'Granite Falls Bison' },
+    });
+  });
 });

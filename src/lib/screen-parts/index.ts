@@ -19,6 +19,9 @@ export type {
   SupplementProposalsProps,
 } from './backtests/supplement-proposals';
 
+// --- games: the line of a mapping candidate (JOU-10, IHM-66) ---
+export { candidateLine } from './games/candidate-line';
+
 // --- players: the fields of the name variants and the names shared with other players (JOU-08, JOU-09) ---
 export { SharedNames } from './players/shared-names';
 export type { PlayerPage, SharedName } from './players/shared-names';

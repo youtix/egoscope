@@ -63,8 +63,8 @@ export type {
 export { pendingMappings } from './pending-mappings';
 export type { PendingMapping, StoredCandidate } from './pending-mappings';
 
-// directory.ts: searchCandidates, refreshPendingCandidates
-export { searchCandidates, storeDirectory } from './directory';
+// directory.ts: namesToSearch, searchCandidates, storeDirectory
+export { namesToSearch, searchCandidates, storeDirectory } from './directory';
 export type { Candidate, FollowedAs, UnknownTeams } from './directory';
 
 // teams.ts: team, teams, teamHistory

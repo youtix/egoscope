@@ -115,6 +115,14 @@ const INSTANCE_SCHEMAS = {
     }),
     modelId: z.string(),
   }),
+  'own-directory-identity': z.strictObject({
+    identity: z.strictObject({
+      sourcePlayerRef: z.string(),
+      name: z.string(),
+      season: z.string(),
+    }),
+    team: z.strictObject({ id: z.int(), name: z.string() }),
+  }),
   'own-journal-entries': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string() }),
     firstDay: z.iso.date(),
