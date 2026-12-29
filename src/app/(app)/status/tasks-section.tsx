@@ -169,7 +169,7 @@ function factsOf(
       term: sentence('crossCutting.statusLastRun'),
       details:
         line.lastRun === null ? (
-          sentence('crossCutting.statusNotRunYet')
+          sentence('crossCutting.statusNoRun')
         ) : (
           <LastRun run={line.lastRun} zone={context.zone} />
         ),
@@ -187,7 +187,7 @@ function factsOf(
       term: sentence('crossCutting.statusLastSuccess'),
       details:
         line.lastSuccessAt === null ? (
-          sentence('crossCutting.statusNoSuccessYet')
+          sentence('crossCutting.statusNoSuccess')
         ) : (
           <PastInstant instant={line.lastSuccessAt} moment={context} />
         ),

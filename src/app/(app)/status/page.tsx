@@ -35,17 +35,17 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       {/* --- Slot: refetch, which SX-status-run-task adds --- */}
 
-      {/* --- Slot: installation check, which SX-installation-check adds --- */}
+      {/* --- Slot: installation check, which SX-status-installation-check adds --- */}
 
       {/* --- Slot: quotas, which SX-status-resources adds --- */}
 
       {/* --- Slot: storage, which SX-status-resources adds --- */}
 
-      {/* --- Slot: backups, which SX-status-resources adds --- */}
+      {/* --- Slot: backups, which SX-status-backups adds --- */}
 
-      {/* --- Slot: exports, which SX-status-resources adds --- */}
+      {/* --- Slot: exports, which SX-status-backups adds --- */}
 
-      {/* --- Slot: restore, which SX-status-resources adds --- */}
+      {/* --- Slot: restore, which SX-status-backups adds --- */}
 
       {/* --- Slot: Lot 2 pending work, which SX-status-lot2 adds --- */}
     </div>

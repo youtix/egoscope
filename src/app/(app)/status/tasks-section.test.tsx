@@ -212,8 +212,8 @@ describe('TasksSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
     // None of the tasks it follows has a line: the chain is left out.
     expect(factsOf('Game tracking')).toStrictEqual([
-      ['Last run', 'Not run yet'],
-      ['Last success', 'No success yet'],
+      ['Last run', 'No run on record'],
+      ['Last success', 'No success on record'],
       ['Next run', 'None planned for now'],
     ]);
   });
@@ -300,8 +300,8 @@ describe('TasksSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(factsOf('Data purge').slice(0, 3)).toStrictEqual([
       ['Schedule', 'Every day at 04:00'],
-      ['Last run', 'Not run yet'],
-      ['Last success', 'No success yet'],
+      ['Last run', 'No run on record'],
+      ['Last success', 'No success on record'],
     ]);
   });
 
