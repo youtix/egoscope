@@ -24,7 +24,8 @@ import type { ReactNode } from 'react';
 /** A Server Action of the type sheet, given the type and the version to change. */
 type DecisionAction = (target: DecisionTarget, formData: FormData) => Promise<DecisionState>;
 
-type DecisionProps = Readonly<{
+/** What every decision of the type sheet is given. */
+export type DecisionProps = Readonly<{
   typeId: string;
   /** The version of the type that the page showed (CL-IHM-18). */
   version: number;
@@ -60,7 +61,7 @@ function fieldErrorsOf(state: DecisionState): FieldErrors {
  * the type as it now stands, every later attempt sends that version, or the page's when the
  * page shows a later one since (CL-IHM-18).
  */
-function useDecision({ typeId, version, action }: DecisionProps): Decision {
+export function useDecision({ typeId, version, action }: DecisionProps): Decision {
   const shownVersionRef = useRef<number | null>(null);
   const [state, dispatch] = useActionState(async (previous: DecisionState, formData: FormData) => {
     if (previous.status === 'changed_elsewhere') {
@@ -77,7 +78,7 @@ function useDecision({ typeId, version, action }: DecisionProps): Decision {
 }
 
 /** What the last attempt answered: the type as it now stands, or the decision taken (CL-IHM-18). */
-function Answer({ state }: Readonly<{ state: DecisionState }>): ReactNode {
+export function Answer({ state }: Readonly<{ state: DecisionState }>): ReactNode {
   if (state.status === 'changed_elsewhere') {
     return (
       <ChangedElsewhereNotice

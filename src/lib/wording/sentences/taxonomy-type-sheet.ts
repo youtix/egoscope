@@ -72,5 +72,20 @@ export const taxonomyTypeSheetSentences = {
     'This type is no longer validated (its status is now {status}): reload the screen to see it.',
   decisionNotSaved: 'The decision could not be saved right now: try again in a few minutes.',
 
+  // The reactivation of a withdrawn type through its checklist (TAX-10, TAX-32, CL-TAX-11,
+  // CL-TAX-20, CL-IHM-18): what it answers, each refusal with what to do instead, and the
+  // derivation that the reactivation of a calendar-derived type starts
+  reactivateType: 'Reactivate this type',
+  typeReactivated: 'Type reactivated',
+  typeNotReactivated: 'The type was not reactivated',
+  typeNoLongerWithdrawn:
+    'This type is no longer withdrawn (its status is now {status}): reload the screen to see it.',
+  mergedTypeNotReactivated:
+    'This type was merged into another one and cannot be reactivated: use the type that replaced it.',
+  splitTypeNotReactivated:
+    'This type was split into new types and cannot be reactivated: use the types that replaced it.',
+  reactivationDerivationStarted:
+    'Its full calendar derivation started when it was reactivated: it adds the events missed while the type was withdrawn.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

@@ -4,7 +4,7 @@ import axe from 'axe-core';
 import { notFound } from 'next/navigation';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, typeIllustrationSources } from '@/lib/db';
+import { createTestDatabase, eventTypeStatusChanges, typeIllustrationSources } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
@@ -46,6 +46,9 @@ vi.mock(import('./sheet-block-actions'), () => ({
   rejectType: actionOf('reject'),
   reopenType: actionOf('reopen'),
 }));
+vi.mock(import('./reactivation-actions'), () => ({
+  reactivateTypeAction: actionOf('reactivate'),
+}));
 vi.mock(import('./withdrawal-actions'), () => ({ withdrawTypeAction: actionOf('withdraw') }));
 // What `notFound()` throws, so that a test sees the block give up on an address.
 const NOT_FOUND = new Error('not found');
@@ -64,6 +67,15 @@ const PROPOSAL = 'sideline-dispute';
 const VERSION = 4;
 // The buttons of the facts of every sheet: the terms that open their definitions (IHM-15).
 const TERMS = ['Type sheet', 'Dating rule'];
+const REACTIVATE = 'Reactivate this type';
+const VALIDATED = [{ fromStatus: 'proposed', toStatus: 'validated' }] as const;
+const REACTIVATED = [
+  ...VALIDATED,
+  { fromStatus: 'validated', toStatus: 'withdrawn' },
+  { fromStatus: 'withdrawn', toStatus: 'validated' },
+] as const;
+const DERIVATION_STARTED =
+  'Its full calendar derivation started when it was reactivated: it adds the events missed while the type was withdrawn.';
 
 /** A database of the test's own, which `getDb()` gives the block, read at a fixed instant. */
 async function served(): Promise<Database> {
@@ -318,7 +330,7 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByText('Known in advance')).toBeVisible();
   });
 
-  it('[TAX-31] [SEN-19] shows a withdrawn type archived with its reason, and no decision at all', async () => {
+  it('[TAX-31] [SEN-19] shows a withdrawn type archived with its reason, and its reactivation as its only decision', async () => {
     const db = await served();
     await insertEventType(db, {
       status: 'withdrawn',
@@ -330,8 +342,124 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(screen.getByText('Archived')).toBeVisible();
     expect(screen.getByText('Covered by another type.')).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'Decisions' })).not.toBeInTheDocument();
-    expect([buttons(), decisionLinks()]).toStrictEqual([TERMS, []]);
+    expect(screen.getByRole('heading', { name: 'Decisions' })).toBeInTheDocument();
+    expect([buttons(), decisionLinks()]).toStrictEqual([[...TERMS, REACTIVATE], []]);
+    await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
+  });
+
+  it.each([
+    [
+      'research',
+      insertEventType,
+      'The dating rule gives a single reference date, established by a dated press source.',
+    ],
+    [
+      'calendar-derived',
+      insertCalendarType,
+      'The dating rule gives a single reference date, established by the schedule.',
+    ],
+  ])(
+    '[TAX-32] [CL-TAX-20] [CL-IHM-18] offers a %s type that the owner withdrew the points of its own checklist, and sends them at the version read',
+    async (_case, insert, datingPoint) => {
+      const user = userEvent.setup();
+      const db = await served();
+      const type = await insert(db, {
+        status: 'withdrawn',
+        withdrawalReasonKind: 'entered',
+        withdrawalReason: 'Covered by another type.',
+        rowVersion: VERSION,
+      });
+
+      await shown(type.id);
+
+      const points = within(screen.getByRole('group', { name: 'Clean and datable checklist' }));
+      expect(points.getAllByRole('checkbox')).toStrictEqual(
+        [
+          'The type is recognized by a public, observable fact.',
+          'The criteria allow a yes-or-no decision.',
+          'No fact belongs both to this type and to another validated type.',
+          'The fact targets a player by name.',
+          'No criterion depends on the measured game.',
+          datingPoint,
+          'The documentation difficulty is given.',
+          'The example names no real person.',
+        ].map((name) => points.getByRole('checkbox', { name })),
+      );
+
+      await user.click(
+        points.getByRole('checkbox', { name: 'The fact targets a player by name.' }),
+      );
+      await user.click(screen.getByRole('button', { name: REACTIVATE }));
+
+      await waitFor(() => {
+        expect(harness.sent).toStrictEqual([
+          [
+            'reactivate',
+            { typeId: type.id, expectedVersion: VERSION },
+            { 'confirmed-player_by_name': 'on' },
+          ],
+        ]);
+      });
+    },
+  );
+
+  it.each([
+    [
+      'absorbed by a merge',
+      'merged_into',
+      'This type was merged into another one and cannot be reactivated: use the type that replaced it.',
+    ],
+    [
+      'withdrawn by a split',
+      'split_into',
+      'This type was split into new types and cannot be reactivated: use the types that replaced it.',
+    ],
+  ] as const)(
+    '[TAX-32] shows the reactivation of a type %s unavailable, with its reason and no checklist',
+    async (_case, withdrawalReasonKind, reason) => {
+      const db = await served();
+      await insertEventType(db, { status: 'withdrawn', withdrawalReasonKind });
+
+      const { container } = await shown(MEDIA_STORM);
+
+      const button = screen.getByRole('button', { name: REACTIVATE });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(reason);
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+      await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
+    },
+  );
+
+  it.each([
+    {
+      shows: 'says that the full derivation started for a reactivated calendar-derived type',
+      insert: insertCalendarType,
+      history: REACTIVATED,
+      notices: 1,
+    },
+    {
+      shows: 'says nothing of a derivation for a calendar-derived type never withdrawn',
+      insert: insertCalendarType,
+      history: VALIDATED,
+      notices: 0,
+    },
+    {
+      shows: 'says nothing of a derivation for a reactivated research type',
+      insert: insertEventType,
+      history: REACTIVATED,
+      notices: 0,
+    },
+  ] as const)('[TAX-32] [CL-TAX-20] $shows', async ({ insert, history, notices }) => {
+    const db = await served();
+    const { id } = await insert(db);
+    await db
+      .insert(eventTypeStatusChanges)
+      .values(history.map((transition) => ({ eventTypeId: id, ...transition })));
+
+    const { container } = await shown(id);
+
+    expect(screen.queryAllByText(DERIVATION_STARTED)).toHaveLength(notices);
+    expect(screen.getByRole('button', { name: 'Withdraw this type' })).toBeEnabled();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
   });
 
