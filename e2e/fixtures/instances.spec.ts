@@ -93,4 +93,25 @@ test.describe('an instance of its own', () => {
     expect(toDelete.calendarEvent.description).toBe('The player plays on his birthday.');
     expect(toDelete.requestToDo.reference).not.toBe(toDelete.request.reference);
   });
+
+  test('seeds the player with five valid cases, answering them in the order of their games', async ({
+    instance,
+  }) => {
+    const written = await instance.seed('own-player-with-cases');
+
+    expect(written).toStrictEqual({
+      player: {
+        id: expect.any(String),
+        name: `Alaric Penhale ${instance.key}`,
+        status: 'paused',
+      },
+      eventType: {
+        id: `own-cases-${instance.key}`,
+        name: `Type of the player with cases ${instance.key}`,
+      },
+      cases: ['2024-10-28', '2024-11-03', '2024-11-09', '2024-11-12', '2024-11-18'].map(
+        (gameDay) => ({ id: expect.any(Number), gameDay }),
+      ),
+    });
+  });
 });

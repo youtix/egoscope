@@ -47,6 +47,9 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
 // An illustration source of a proposal, as `own-type-to-reject` answers it.
 const SOURCE = z.strictObject({ url: z.string(), outlet: z.string(), title: z.string() });
 
+// A case of own-player-with-cases, which it answers in a list.
+const OWN_CASE = z.strictObject({ id: z.int(), gameDay: z.iso.date() });
+
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
@@ -141,6 +144,11 @@ const INSTANCE_SCHEMAS = {
     calendarEvent: z.strictObject({ id: z.int(), description: z.string() }),
     validCase: z.strictObject({ id: z.int() }),
     trackedCase: z.strictObject({ id: z.int() }),
+  }),
+  'own-player-with-cases': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    cases: z.array(OWN_CASE),
   }),
   'own-profiled-player': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),

@@ -296,6 +296,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-lot2-event-everywhere',
       'own-player-detected-block',
       'own-player-to-delete',
+      'own-player-with-cases',
       OWN_PROFILED_PLAYER,
       'own-request-to-do',
       'own-request-to-edit',
