@@ -5,10 +5,10 @@
 // lookup that finds nothing is a bug of the test that asked, which the assertion names.
 import assert from 'node:assert/strict';
 
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { events } from '@/lib/db';
+import { events, journalEntries, sensitivityProfiles } from '@/lib/db';
 import { get } from '@/lib/players';
 
 import type { Database, Transaction } from '@/lib/db';
@@ -44,6 +44,14 @@ const foreignKeys = z.object({ rows: z.array(foreignKey) });
 
 /** A foreign key: its table, the table it refers to, and each column beside the one it names. */
 type ForeignKey = Readonly<z.infer<typeof foreignKey>>;
+
+const endOfJob = z.object({ cause: z.string(), profileCount: z.number() });
+
+/** The players who have profiles, and the cause and the count of each ended recalculation. */
+type Recalculations = Readonly<{
+  profiles: readonly Readonly<{ playerId: string; computedAt: Date }>[];
+  ended: readonly string[];
+}>;
 
 /** Every row of every table of the application. */
 export async function contentOf(db: Database | Transaction): Promise<readonly TableRow[]> {
@@ -179,6 +187,30 @@ export async function changedBy(
 export async function eventsLeft(db: Database | Transaction, playerId: string): Promise<number> {
   const rows = await db.select({ id: events.id }).from(events).where(eq(events.playerId, playerId));
   return rows.length;
+}
+
+/**
+ * What the recalculations left: each player who has profiles, with the instants of these, and
+ * the cause of each ended job with the count of profiles that it journaled, as
+ * `parameter_change: 3`, oldest first.
+ */
+export async function recalculationsIn(db: Database): Promise<Recalculations> {
+  const profiles = await db
+    .selectDistinct({
+      playerId: sensitivityProfiles.playerId,
+      computedAt: sensitivityProfiles.computedAt,
+    })
+    .from(sensitivityProfiles);
+  const entries = await db
+    .select({ params: journalEntries.messageParams })
+    .from(journalEntries)
+    .where(eq(journalEntries.messageKey, 'profiles_recalculated'))
+    .orderBy(asc(journalEntries.id));
+  const ended = entries.map(({ params }) => {
+    const { cause, profileCount } = endOfJob.parse(params);
+    return `${cause}: ${String(profileCount)}`;
+  });
+  return { profiles, ended };
 }
 
 /** Whether the transaction `tx` has ended: PGlite then refuses any statement, which Drizzle wraps. */

@@ -10,7 +10,6 @@ import {
   fetchQueueItems,
   followedPlayers,
   recalculationJobs,
-  sensitivityProfiles,
   signalRollbacksAsAnotherCopy,
   statsSourceMappings,
   taskRuns,
@@ -27,7 +26,15 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { eraseWithScope } from './erase-scope';
 import { deletePlayerData, deletePlayerDataWith } from './player-data';
-import { changedBy, contentOf, eventsLeft, hasEnded, linesOf, shown } from './player-test-support';
+import {
+  changedBy,
+  contentOf,
+  eventsLeft,
+  hasEnded,
+  linesOf,
+  recalculationsIn,
+  shown,
+} from './player-test-support';
 import { eraseEventWithScope } from './withdraw';
 
 import type { EventErasure, PlayerEraser } from './erase-player';
@@ -547,12 +554,13 @@ describe('the jobs in progress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       asked: [['p01']],
     });
     const [player] = await db.select().from(followedPlayers);
-    const profiles = await db
-      .selectDistinct({ playerId: sensitivityProfiles.playerId })
-      .from(sensitivityProfiles);
-    expect({ derivedAt: player?.lastCalendarDerivationAt, profiles }).toStrictEqual({
+    // The other player has a profile of each of their two types. The deletion's own job writes them
+    // too, so only the count of the resumed job, one before it resumed, shows that it did as well.
+    const { profiles, ended } = await recalculationsIn(db);
+    expect({ derivedAt: player?.lastCalendarDerivationAt, profiles, ended }).toStrictEqual({
       derivedAt: new Date(LATER),
-      profiles: [{ playerId: other }],
+      profiles: [{ playerId: other, computedAt: new Date(LATER) }],
+      ended: ['parameter_change: 3', 'recalculation: 2'],
     });
     expect([
       await db.select().from(recalculationJobs),
