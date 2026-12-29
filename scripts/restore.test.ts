@@ -28,6 +28,7 @@ import { getProfile, processRecalculationJobs, requestFullRecalculation } from '
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertDeletedPlayerEntry,
+  insertPlayer,
   insertWithdrawalFingerprint,
   insertWithdrawnEventCount,
   MEDIA_STORM,
@@ -106,6 +107,8 @@ const RESTORED_EMPTY = [
   'Players deleted again: 0. Events withdrawn again: 0.',
   'Changes made after 2026-12-01T09:00:00.000Z — imports, corrections, dismissals, requalifications, settings — are lost.',
 ];
+const LEDGER_LEFT_BEHIND =
+  'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.';
 const NEXT_STEP =
   'Next step: run the installation check of the status screen, which rewrites the wake plan.';
 const USAGE =
@@ -335,7 +338,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         info: [
           `Restored the backup of 2026-12-01T09:00:00.000Z: ${String(counts.players)} players, ${String(counts.events)} events, ${String(counts.cases)} cases, ${String(counts.researchResults)} research results.`,
           ...RESTORED_EMPTY.slice(1),
-          'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
+          LEDGER_LEFT_BEHIND,
           'The consistency check passed.',
           'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
           NEXT_STEP,
@@ -397,7 +400,9 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const target = await withAccount(await freshDatabase());
     const output = printed();
 
-    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
+    const nothing = { playersDeletedAgain: 0, eventsWithdrawnAgain: 0, eventsToCheck: [] };
+    const steps = { ...stepsOf(null), reapplyLedger: () => nothing };
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
 
     expect([status, output()]).toStrictEqual([
       1,
@@ -490,14 +495,16 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   ])(
     '[TRV-53] [CL-TRV-06] [CL-DSN-08] restores into the target of its environment, new and empty, which it migrates first, the previous database %s',
     async (_what, given, restructure) => {
-      const file = fileOf(await exported(await freshDatabase()));
+      const source = await freshDatabase();
+      const deletedSince = await insertPlayer(source);
+      const file = fileOf(await exported(source));
       const previous = await freshDatabase();
       await insertWithdrawalFingerprint(previous, {
         playerId: 'player-a',
         eventTypeId: MEDIA_STORM,
         reference: T,
       });
-      await insertDeletedPlayerEntry(previous, 'player-b');
+      await insertDeletedPlayerEntry(previous, deletedSince.id);
       await insertWithdrawnEventCount(previous, 3);
       await previous.execute(restructure);
       const target = await commandIntoNew({ INITIAL_PASSWORD: INITIAL });
@@ -508,17 +515,14 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       const status = await main([file]);
 
-      const ledgerWarning = given
-        ? []
-        : [
-            'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
-          ];
       expect([status, output()]).toStrictEqual([
         0,
         {
           info: [
-            ...RESTORED_EMPTY,
-            ...ledgerWarning,
+            'Restored the full export of 2026-12-01T09:00:00.000Z: 1 players, 0 events, 0 cases, 0 research results.',
+            `Players deleted again: ${given ? '1' : '0'}. Events withdrawn again: 0.`,
+            ...RESTORED_EMPTY.slice(2),
+            ...(given ? [] : [LEDGER_LEFT_BEHIND]),
             'The consistency check passed.',
             'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
             NEXT_STEP,
@@ -527,10 +531,10 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         },
       ]);
       const ledger = await ledgerOf(target);
-      expect(ledger).toStrictEqual(
-        given ? await ledgerOf(previous) : { fingerprints: [], deletedPlayers: [], counter: [] },
-      );
-      expect(ledger.counter).toStrictEqual(given ? [{ value: 3 }] : []);
+      const counterAlone = { fingerprints: [], deletedPlayers: [], counter: [{ value: 0 }] };
+      expect(ledger).toStrictEqual(given ? await ledgerOf(previous) : counterAlone);
+      expect(ledger.counter).toStrictEqual([{ value: given ? 3 : 0 }]);
+      await expect(target.$count(followedPlayers)).resolves.toBe(given ? 0 : 1);
     },
   );
 

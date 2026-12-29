@@ -52,11 +52,12 @@ import { readServerEnv } from '@/lib/env';
 import { copyLedger } from '@/lib/events';
 import { err, ok } from '@/lib/result';
 import { now, toEpochMs } from '@/lib/time';
+import { reapplyLedger } from '@/lib/withdrawal';
 
 import { targetOf } from './restore-target';
 import { checkText, codeOf, refusalText, stopText, summaryLines } from './restore-texts';
 
-import type { LedgerReapplied, Restored, RestoreSteps } from '@/lib/backups';
+import type { Restored, RestoreSteps } from '@/lib/backups';
 import type { Database } from '@/lib/db';
 import type { Secret } from '@/lib/env';
 import type { Result } from '@/lib/result';
@@ -65,29 +66,6 @@ const USAGE =
   'Usage: bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file> | --backup <name>';
 // How long the download of a backup may take.
 const DOWNLOAD_MS = 600_000;
-
-/** What re-applies nothing: the result of the re-application step until it is filled. */
-const NOTHING_REAPPLIED: LedgerReapplied = {
-  playersDeletedAgain: 0,
-  eventsWithdrawnAgain: 0,
-  eventsToCheck: [],
-};
-
-/**
- * Step 4 of operations.md §2.5, in the restore's transaction: re-apply the withdrawal ledger.
- * The task SX-ledger-reapply fills it with `withdrawal.reapplyLedger(tx, backup)`, which
- * deletes again each restored player that a deleted-player entry matches, withdraws again
- * each restored event that a live fingerprint certainly matches, lists the ambiguous ones,
- * keeps the larger of the counter and the backup's `withdrawnEventCount`, and records the
- * full recalculation, whatever it re-applied (CL-TRV-06, CL-SEN-18). It erases several
- * events in one transaction, so it locks every one of their event rows, in ascending id,
- * before its first case lock, as the comment of `eraseEventData` in
- * `src/lib/sensitivity/erase.ts` requires: erasing them one by one would hold a case row
- * while waiting for an event row that a one-event erasure in the same case holds, a
- * deadlock. Until then it re-applies nothing, and the consistency check reports a counter
- * below the backup's.
- */
-const reapplyLedger: RestoreSteps['reapplyLedger'] = () => NOTHING_REAPPLIED;
 
 /** Where the file comes from: a local path, or the name of a backup in the backup storage. */
 export type Source =
