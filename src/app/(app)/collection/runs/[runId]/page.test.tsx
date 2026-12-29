@@ -48,8 +48,11 @@ async function detailOfLot(lot: '1' | '2', db?: Database) {
     db === undefined ? { ok: false, error: { kind: 'database-not-configured' } } : { ok: true, db },
   );
   const { default: RunDetailPage } = await import('./page');
-  return async (runId: string) =>
-    RunDetailPage({ params: Promise.resolve({ runId }), searchParams: Promise.resolve({}) });
+  return async (address: string | Promise<{ runId: string }>) =>
+    RunDetailPage({
+      params: typeof address === 'string' ? Promise.resolve({ runId: address }) : address,
+      searchParams: Promise.resolve({}),
+    });
 }
 
 /** A database of its own, on a clock fixed at NOW. */
@@ -72,6 +75,16 @@ describe('RunDetailPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(open('41')).rejects.toMatchObject(NOT_FOUND);
     expect(guardScreen).not.toHaveBeenCalled();
+  });
+
+  it('[IHM-16] [IHM-64] answers not found while the lot is 1 without waiting for its address', async () => {
+    const open = await detailOfLot('1');
+    // An address that never comes, as at the prerender of the page, and a later turn of the
+    // event loop, so that a page that waits for it fails the test instead of hanging it.
+    const address = new Promise<never>(() => undefined);
+    const later = new Promise((resolve) => setTimeout(resolve, 0, 'waiting for the address'));
+
+    await expect(Promise.race([open(address), later])).rejects.toMatchObject(NOT_FOUND);
   });
 
   it('[CL-IHM-19] answers not found for a segment that names no run, before any session check', async () => {
