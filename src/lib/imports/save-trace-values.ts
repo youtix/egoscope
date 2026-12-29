@@ -49,6 +49,11 @@ type StoredWarning = Readonly<{
 
 type DetailedWarning = Extract<ResultWarning, Readonly<{ detail: unknown }>>;
 
+type PlainWarning = Exclude<
+  ResultWarning,
+  DetailedWarning | Readonly<{ kind: 'other_request_to_do' }>
+>;
+
 /**
  * A warning with a detail: its count or position, or its declared types as read, and
  * nothing for the events out of order, whose rank could name an event later withdrawn.
@@ -70,16 +75,32 @@ function storedDetail(warning: DetailedWarning): StoredWarning {
   }
 }
 
+/** A warning that names nothing: its kind alone. */
+function storedPlain(warning: PlainWarning): StoredWarning {
+  switch (warning.kind) {
+    case 'player_name_differs':
+    case 'format_or_version_missing':
+    case 'version_normalized':
+    case 'lists_missing':
+    case 'covered_period_clamped':
+    case 'covered_period_time_ignored':
+    case 'covered_type_repeated': {
+      return { kind: warning.kind };
+    }
+  }
+}
+
 /**
  * A whole-result warning as `imports.result_warnings` stores it (IMP-31, CL-IMP-02): its
  * kind, with the count, the position, the reference or the types that it names, and no
- * free text of the result.
+ * free text of the result. Its switches have no default branch, so that a new kind of
+ * warning fails the type check until it is stored.
  */
 export function storedWarning(warning: ResultWarning): StoredWarning {
   if ('detail' in warning) {
     return storedDetail(warning);
   }
-  return 'reference' in warning
+  return warning.kind === 'other_request_to_do'
     ? { kind: warning.kind, detail: warning.reference }
-    : { kind: warning.kind };
+    : storedPlain(warning);
 }
