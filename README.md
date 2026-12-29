@@ -166,7 +166,7 @@ Every pull request runs the CI workflow, whose ordinary checks all feed one fina
 which passes only when each of them succeeded: the `lint` job runs Prettier, markdownlint, the
 structure check, knip and actionlint; `eslint` runs ESLint over the whole project, its parts shared
 by three runners; `typecheck-migrations-build` runs the type check, the migration check and the
-production build; the unit tests run on three runners, and `coverage` judges the thresholds on their
+production build; the unit tests run on six runners, and `coverage` judges the thresholds on their
 merged reports and fails when a test ended skipped or to do. Each check of a job is a step of its
 own, which runs whatever the other checks of the job found and fails the job when it fails. A
 concern with its own triggers, permissions or runtime gets its own workflow instead: end-to-end

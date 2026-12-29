@@ -127,12 +127,14 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run build
 
-  # The unit suite, in three shards on three runners at once: Vitest splits the test
+  # The unit suite, in six shards on six runners at once: Vitest splits the test
   # files by a hash of their path. Each shard writes its results and its coverage
   # into a blob report, and judges no coverage threshold, since it runs only part of
   # the tests of a file (vitest.config.ts): the coverage job does, on the merged
   # reports. A matrix gives ci-ok one result, a success only when every shard
-  # succeeded.
+  # succeeded. The matrix lists every shard of the total that SHARD names, or tests are
+  # left out (scripts/workflow-rules.test.ts). When the slowest leg passes two thirds of
+  # its limit, make slow tests faster or add a shard; never raise the limit.
   test:
     name: test
     runs-on: ubuntu-24.04
@@ -142,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,7 +152,7 @@ jobs:
       - uses: ./.github/actions/setup-project
       - name: Unit tests of one shard, with coverage
         env:
-          SHARD: ${{ matrix.shard }}/3
+          SHARD: ${{ matrix.shard }}/6
         run: bun x --no-install vitest run --shard="$SHARD" --coverage --reporter=default --reporter=blob
       # A re-run of one shard uploads its report again, under the same name. The
       # reports are kept one day: a re-run of the coverage job alone a day later finds
@@ -165,7 +167,7 @@ jobs:
           retention-days: 1
           overwrite: true
 
-  # The coverage thresholds, judged once on the merged coverage of the three shards,
+  # The coverage thresholds, judged once on the merged coverage of the six shards,
   # as `bun run test:coverage` judges them on one run of the whole suite. The merge
   # passes no reporter, so it also runs the guard of vitest.config.ts, which the
   # shards' `--reporter` options replace: it replays every test of every shard, with

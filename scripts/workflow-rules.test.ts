@@ -379,12 +379,15 @@ describe('workflowViolations', () => {
     });
   });
 
-  it('gives the real ci.yml three shards of test, 15 minutes each, and the coverage job, which ci-ok needs', () => {
+  it('gives the real ci.yml six shards of test, 15 minutes each, whose matrix and SHARD name the same total, and the coverage job, which ci-ok needs', () => {
     expect(parse(read(CI))).toMatchObject({
       jobs: {
         test: {
           'timeout-minutes': 15,
-          strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3] } },
+          strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3, 4, 5, 6] } },
+          steps: expect.arrayContaining([
+            expect.objectContaining({ env: { SHARD: `\${{ matrix.shard }}/6` } }),
+          ]) as unknown,
         },
         coverage: { needs: 'test', 'timeout-minutes': 10 },
         'ci-ok': { needs: expect.arrayContaining(['test', 'coverage']) as unknown },
