@@ -7,6 +7,7 @@ import {
   events,
   eventTypes,
   recalculationJobs,
+  serveTestDatabase,
   typeSheetVersions,
 } from '@/lib/db';
 import { checklistFieldName, sheetFieldNames, sheetPrefix } from '@/lib/screen-parts';
@@ -72,8 +73,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 
 // The database of the running test, which the action must ask its runs on.
 const servedDb: { current: Database | null } = { current: null };
-// The key under which `@/lib/db` keeps the databases it opened, which `transaction()` reads.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // Friday 20 November 2026, 09:00 in Paris.
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8));
 // Two weeks before.
@@ -175,9 +174,9 @@ describe('splitTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     const database = await createTestDatabase();
     onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
     servedDb.current = db;
-    vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve({ db })]]));
     harness.getDb.mockResolvedValue({ ok: true, db });
     harness.requireSession.mockResolvedValue(OPEN_SESSION);
     harness.requestRun.mockResolvedValue({ ok: true, deferred: false });
