@@ -172,5 +172,51 @@ export const crossCuttingSentences = {
     'The wake plan is more than an hour old: the next call of the trigger checks the database.',
   statusPlanUnavailable: 'The wake plan cannot be read while the runtime cache fails.',
 
+  // The installation check: what fails in each service, its probable cause and what to do,
+  // and the limits not entered yet, by the sheet that gives their values (TRV-47,
+  // CL-TRV-04, CL-TRV-12)
+  installationCheckDatabaseNotConfigured:
+    'The database address is missing or refused: correct the deployment variables, then deploy again.',
+  installationCheckDatabaseUnreachable:
+    'The database did not answer: run the check again in a minute, then look at the Neon console if it fails again.',
+  installationCheckNeedsDatabase:
+    'This service was not checked, since the database does not answer: correct the database first.',
+  installationCheckTooLong: 'The check of this service took too long: run it again later.',
+  installationCheckStopped:
+    'The check of this service stopped on an error: run it again, then read the server log if it stops again.',
+  installationCheckRuntimeCache:
+    'The runtime cache does not keep what the app writes: run the check again later.',
+  installationCheckHostVariables:
+    'The host does not give {variables}: turn on "Enable access to System Environment Variables" in the Vercel project settings, then deploy again.',
+  installationCheckConfiguration:
+    'These deployment variables are missing or refused: {variables}. Correct them in the Vercel project settings, then deploy again.',
+  installationCheckStatsSourceSilent: 'The stats source did not answer: run the check again later.',
+  installationCheckStatsSourceQuota:
+    'The quota of the stats source is reached: run the check again after its reset.',
+  installationCheckStatsSourceUnreadable:
+    'The stats source could not be read: its address may have changed, so check it in the statistics-source sheet.',
+  installationCheckBackupKey:
+    'The key of the backups is missing: set BACKUP_ENCRYPTION_KEY to the key of your existing backups, or to a new one if you have none, then deploy again.',
+  installationCheckBackupToken:
+    'The token of the backup storage is missing, refused or expired: create a new one in GitHub for the backup repository alone, with read and write access to its contents, set it as BACKUP_GITHUB_TOKEN, check BACKUP_GITHUB_REPOSITORY, then deploy again.',
+  installationCheckStorageUnreachable:
+    'The backup storage did not answer: run the check again later, then check that the backup repository still exists.',
+  installationCheckStorageNotPrivate:
+    'The backup repository is not private, so no backup is written: make it private in GitHub.',
+  installationCheckStorageUpload:
+    'The backup storage did not take the test file, or its quota is reached: run the check again later.',
+  installationCheckStorageNotReadBack:
+    'The test file did not come back as it was written: run the check again, then look at the backup repository if it fails again.',
+  installationCheckStorageNotDeleted:
+    'The test file is still there after its deletion: turn off immutable releases in the backup repository, then delete the file there.',
+  installationCheckTriggerNeverCalled:
+    'The trigger service has never called: check that the Cloudflare Worker runs and holds the same CRON_SECRET as the deployment.',
+  installationCheckTriggerSilent:
+    'The trigger service last called on {date}: check that the Cloudflare Worker runs and holds the same CRON_SECRET as the deployment. Last calls: {calls}.',
+  installationCheckTriggerUnknown:
+    'The calls of the trigger service cannot be read while the runtime cache fails: correct the runtime cache first.',
+  installationCheckLimitsNotEntered:
+    'These limits have no value yet: {parameters}. Enter them in the parameters, with the values that the {sheet} gives.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
