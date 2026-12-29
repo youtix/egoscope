@@ -60,7 +60,7 @@ describe('ownJournalEntries', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const written = await ownJournalEntries.write(db, A);
 
     expect(written).toStrictEqual({
-      player: { id: A_UUID, name: 'Corvin Ashdale 188785e9f1' },
+      player: { id: A_UUID, name: 'Tobiah Wrenfield 188785e9f1' },
       firstDay: '2026-11-16',
       secondDay: '2026-11-17',
       lateEntry: { id: AN_ID, messageKey: 'player_birthday_entered' },

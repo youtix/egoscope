@@ -37,7 +37,7 @@ const MEASURED_DURATION_MS = 1250.5;
 const EARLY_DETAILS = { operation: 'birthday-change', durationMs: MEASURED_DURATION_MS } as const;
 
 /** The name of the player of the instance `key`, an invented one. */
-const playerName = (key: InstanceKey): string => `Corvin Ashdale ${key}`;
+const playerName = (key: InstanceKey): string => `Tobiah Wrenfield ${key}`;
 
 /** Whether a followed player of the instance `key` is in `db`. */
 async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
@@ -49,7 +49,7 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
 }
 
 /**
- * Writes the instance `key`: the paused player `Corvin Ashdale <key>`, and two entries
+ * Writes the instance `key`: the paused player `Tobiah Wrenfield <key>`, and two entries
  * about him in the owner's zone of `display.timeZone`, at the last instant of an owner's
  * day a few days back and at the first instant of the next one. Answers what it wrote.
  */
