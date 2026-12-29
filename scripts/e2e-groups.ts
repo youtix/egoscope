@@ -1,5 +1,5 @@
 /**
- * The groups of the end-to-end tests: CI runs them in the three jobs of the matrix of
+ * The groups of the end-to-end tests: CI runs them in the four jobs of the matrix of
  * .github/workflows/e2e.yml, one group each. A group is a set of whole projects of
  * playwright.config.ts with the servers that their specs ask, since Playwright starts, and
  * builds, every server of its configuration whatever `--project` names. The workflow names the
@@ -8,11 +8,11 @@
  * `bun run e2e`, one command runs everything.
  *
  * A new project or server joins a group here; e2e-groups.test.ts fails until it does. Every
- * group stays at 10 minutes or less on `main`, half of the limit of its job. When `desktop` or
- * `phone` passes that mark, the next split is `--shard` in two inside those two groups, whose
- * files are independent. The group that holds the account journeys is never sharded: they run in
- * order on one account, and a shard could cut between two of them. This file imports nothing, so
- * that both playwright.config.ts and its test can load it.
+ * group stays at 10 minutes or less on `main`, half of the limit of its job. When `desktop`,
+ * `phone` or `whole-app` passes that mark, the next split is `--shard` in two inside those three
+ * groups, whose files are independent. The group that holds the account journeys is never sharded:
+ * they run in order on one account, and a shard could cut between two of them. This file imports
+ * nothing, so that both playwright.config.ts and its test can load it.
  */
 
 /** A group: the names of its projects, and those of the servers that it starts. */
@@ -31,6 +31,12 @@ export const E2E_GROUPS: readonly E2eGroup[] = [
     projects: ['account', 'desktop-first-start', 'phone-first-start', 'desktop-lot2', 'phone-lot2'],
     // The two second starts run the Lot 1 build, and the Lot 2 specs also ask the Lot 1 server.
     servers: ['lot 1', 'account journeys', 'first start', 'lot 2'],
+  },
+  {
+    name: 'whole-app',
+    projects: ['desktop-sweeps', 'phone-sweeps', 'phone-lot1-journey'],
+    // The two second starts run the build that the Lot 1 server makes.
+    servers: ['lot 1', 'sweeps', 'lot 1 journey'],
   },
 ];
 

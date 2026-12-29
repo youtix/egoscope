@@ -1,9 +1,11 @@
 /**
- * The hermetic servers of the end-to-end tests, one per lot, and two more starts of
+ * The hermetic servers of the end-to-end tests, one per lot, and four more starts of
  * the Lot 1 build, each with a database of its own: the one of the journeys that
- * change the account, and the one of the journeys of a first start. Each is the
- * production build, started on a port that the system picks, with every outside
- * service a fake and no real credential. playwright.config.ts declares them.
+ * change the account, the one of the journeys of a first start, the one of the sweeps
+ * of the interface, and the one of the Lot 1 journey, the only one whose scheduler's
+ * tick has a secret. Each is the production build, started on a port that the system
+ * picks, with every outside service a fake and no real credential.
+ * playwright.config.ts declares them.
  */
 import type { PlaywrightTestConfig } from '@playwright/test';
 
@@ -26,12 +28,21 @@ const listening = (variable: string): RegExp =>
  */
 export const TEST_ACCOUNT_INITIAL = 'hermetic-initial-of-the-test-account';
 
-// The key of the withdrawal ledger, which every deployment holds: a dummy of 32 equal
-// bytes in base64url, which no deployment holds, computed so that no key is written as
-// a literal.
+// A dummy of a generated key: 32 equal bytes in base64url, which no deployment holds,
+// computed so that no key is written as a literal.
 const KEY_BYTES = 32;
-const DUMMY_KEY_BYTE = 1;
-const DUMMY_FINGERPRINT_KEY = Buffer.alloc(KEY_BYTES, DUMMY_KEY_BYTE).toString('base64url');
+const dummyKey = (byte: number): string => Buffer.alloc(KEY_BYTES, byte).toString('base64url');
+const FINGERPRINT_KEY_BYTE = 1;
+const CRON_SECRET_BYTE = 2;
+
+// The key of the withdrawal ledger, which every deployment holds.
+const DUMMY_FINGERPRINT_KEY = dummyKey(FINGERPRINT_KEY_BYTE);
+
+/**
+ * The secret of the scheduler's tick on the server of the Lot 1 journey, a dummy that no
+ * deployment holds: the specs of e2e/lot1-journey/ post their ticks with it (TRV-65).
+ */
+export const TEST_CRON_SECRET = dummyKey(CRON_SECRET_BYTE);
 
 // Every variable of the schema of src/lib/env/server-env.ts, in its order, which an e2e
 // helper cannot import: the schema is server-only. playwright.config.test.ts fails when
@@ -67,6 +78,8 @@ const portVariable = (lot: Lot): string => `EGOSCOPE_E2E_LOT${String(lot)}_PORT`
 // captures, which the app never reads.
 const ACCOUNT_PORT = 'EGOSCOPE_E2E_ACCOUNT_PORT';
 const FIRST_START_PORT = 'EGOSCOPE_E2E_FIRST_START_PORT';
+const SWEEPS_PORT = 'EGOSCOPE_E2E_SWEEPS_PORT';
+const LOT_1_JOURNEY_PORT = 'EGOSCOPE_E2E_LOT1_JOURNEY_PORT';
 
 /**
  * The environment of the hermetic server of `lot`, whatever the shell exports
@@ -128,11 +141,16 @@ const secondStartUrl = (variable: string): string =>
 
 // A second `next start` of the Lot 1 build, which Playwright starts once the Lot 1 server
 // listens: no build, a port of its own read into `variable`, and, since no database URL
-// is set, a database of its own, PGlite in memory, fresh at each start.
-const secondStart = (name: string, variable: string): WebServer => ({
+// is set, a database of its own, PGlite in memory, fresh at each start. `held` is what the
+// server holds beside the environment of every hermetic server of Lot 1.
+const secondStart = (
+  name: string,
+  variable: string,
+  held: Readonly<Record<string, string>> = {},
+): WebServer => ({
   name,
   command: 'next start --hostname 127.0.0.1 --port 0',
-  env: { ...hermeticEnvironment(1) },
+  env: { ...hermeticEnvironment(1), ...held },
   wait: { stdout: listening(variable) },
   stdout: 'pipe',
   timeout: START_MS,
@@ -168,4 +186,34 @@ export function firstStartServerUrl(): string {
  */
 export function firstStartServer(): WebServer {
   return secondStart('first start', FIRST_START_PORT);
+}
+
+/** The address of the server of the sweeps, known once it listens. */
+export function sweepsServerUrl(): string {
+  return secondStartUrl(SWEEPS_PORT);
+}
+
+/**
+ * The web server of the sweeps of the interface (e2e/sweeps/): another `next start` of
+ * the Lot 1 build, which Playwright starts once the Lot 1 server listens, with a
+ * database of its own, so that the sweeps open every screen on a state of the whole
+ * installation that they choose.
+ */
+export function sweepsServer(): WebServer {
+  return secondStart('sweeps', SWEEPS_PORT);
+}
+
+/** The address of the server of the Lot 1 journey, known once it listens. */
+export function lot1JourneyServerUrl(): string {
+  return secondStartUrl(LOT_1_JOURNEY_PORT);
+}
+
+/**
+ * The web server of the Lot 1 journey (e2e/lot1-journey/): another `next start` of the
+ * Lot 1 build, which Playwright starts once the Lot 1 server listens, with a database of
+ * its own, empty at its start. It alone holds a secret of the scheduler's tick, a dummy,
+ * so that the journey makes the scheduled work run (TRV-65).
+ */
+export function lot1JourneyServer(): WebServer {
+  return secondStart('lot 1 journey', LOT_1_JOURNEY_PORT, { CRON_SECRET: TEST_CRON_SECRET });
 }

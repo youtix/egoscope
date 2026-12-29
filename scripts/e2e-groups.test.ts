@@ -25,9 +25,11 @@ const PORTS = {
   EGOSCOPE_E2E_ACCOUNT_PORT: '43124',
   EGOSCOPE_E2E_FIRST_START_PORT: '43125',
   EGOSCOPE_E2E_LOT2_PORT: '43126',
+  EGOSCOPE_E2E_SWEEPS_PORT: '43127',
+  EGOSCOPE_E2E_LOT1_JOURNEY_PORT: '43128',
 };
 const PORT_OF = new Map(Object.entries(PORTS));
-const GROUP_NAMES = ['desktop', 'phone', 'other-servers'];
+const GROUP_NAMES = ['desktop', 'phone', 'other-servers', 'whole-app'];
 // The start of Playwright, which compiles and loads every spec file, on a busy machine.
 const LIST_TIMEOUT_MS = 120_000;
 // The list of the tests takes about a third of a megabyte: room for a suite many times larger.
@@ -98,6 +100,7 @@ describe('the groups of the end-to-end tests', () => {
     { group: 'desktop', names: ['lot 1'] },
     { group: 'phone', names: ['lot 1'] },
     { group: 'other-servers', names: ['lot 1', 'account journeys', 'first start', 'lot 2'] },
+    { group: 'whole-app', names: ['lot 1', 'sweeps', 'lot 1 journey'] },
   ])(
     'starts for $group the servers $names alone, as the full configuration declares them',
     async ({ group, names }) => {
@@ -126,7 +129,7 @@ describe('the groups of the end-to-end tests', () => {
   });
 
   it.each([{ group: undefined }, { group: '' }])(
-    'runs the seven projects against the four servers when the group is $group',
+    'runs the ten projects against the six servers when the group is $group',
     async ({ group }) => {
       const config = await loadConfig(group);
 
@@ -138,20 +141,25 @@ describe('the groups of the end-to-end tests', () => {
         'phone-first-start',
         'desktop-lot2',
         'phone-lot2',
+        'desktop-sweeps',
+        'phone-sweeps',
+        'phone-lot1-journey',
       ]);
       expect(serversOf(config).map(({ name }) => name)).toStrictEqual([
         'lot 1',
         'account journeys',
         'first start',
+        'sweeps',
+        'lot 1 journey',
         'lot 2',
       ]);
     },
   );
 
-  it('refuses a name that is no group, and names the three groups', async () => {
+  it('refuses a name that is no group, and names the four groups', async () => {
     await expect(loadConfig('tablet')).rejects.toThrow(
       new Error(
-        'EGOSCOPE_E2E_GROUP is "tablet", which is no group: use one of desktop, phone, other-servers.',
+        'EGOSCOPE_E2E_GROUP is "tablet", which is no group: use one of desktop, phone, other-servers, whole-app.',
       ),
     );
   });

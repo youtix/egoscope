@@ -6,7 +6,11 @@ import {
   firstStartServer,
   firstStartServerUrl,
   hermeticServer,
+  lot1JourneyServer,
+  lot1JourneyServerUrl,
   serverUrl,
+  sweepsServer,
+  sweepsServerUrl,
 } from './e2e/fixtures/hermetic-server';
 import { ACCOUNT_JOURNEYS_MATCH } from './scripts/account-journeys';
 import { entriesOfGroup } from './scripts/e2e-groups';
@@ -30,6 +34,18 @@ const GUARD_SPEC = 'hermetic-guard.spec.ts';
 const ACCOUNT_SPECS = 'account/**';
 // The journeys of a first start, which only read, run on a server of their own.
 const FIRST_START_SPECS = 'first-start/**';
+// The sweeps of the interface, on a state of the whole installation that they choose, and
+// the Lot 1 journey, from an empty installation, run on a server of their own each.
+const SWEEPS_SPECS = 'sweeps/**';
+const LOT_1_JOURNEY_SPECS = 'lot1-journey/**';
+// What the Lot 1 server does not run: the specs of every other server.
+const OWN_SERVER_SPECS = [
+  LOT_2_SPECS,
+  ACCOUNT_SPECS,
+  FIRST_START_SPECS,
+  SWEEPS_SPECS,
+  LOT_1_JOURNEY_SPECS,
+];
 
 // The two themes that the app follows (IHM-63), one per device: every page that a
 // spec visits is checked in both.
@@ -67,10 +83,11 @@ export default defineConfig<SessionOptions>({
   },
   webServer: entriesOfGroup(group, 'servers', [
     hermeticServer(1),
-    // Started once the Lot 1 server listens, on the build that it made.
+    // The next four start once the Lot 1 server listens, on the build that it made.
     accountServer(),
-    // Started once the Lot 1 server listens, on the build that it made.
     firstStartServer(),
+    sweepsServer(),
+    lot1JourneyServer(),
     // --- Slot: the Lot 2 server -------------------------------------------------------
     // A second hermetic server, with EGOSCOPE_LOT=2, on a port of its own, from a build
     // in a folder of its own, which it makes once the servers of the Lot 1 build listen.
@@ -79,12 +96,12 @@ export default defineConfig<SessionOptions>({
   projects: entriesOfGroup(group, 'projects', [
     {
       name: 'desktop',
-      testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, FIRST_START_SPECS],
+      testIgnore: OWN_SERVER_SPECS,
       use: { ...DESKTOP, baseURL: serverUrl(1) },
     },
     {
       name: 'phone',
-      testIgnore: [LOT_2_SPECS, ACCOUNT_SPECS, FIRST_START_SPECS, GUARD_SPEC],
+      testIgnore: [...OWN_SERVER_SPECS, GUARD_SPEC],
       use: { ...PHONE, baseURL: serverUrl(1) },
     },
     // The account journeys, which open their sessions themselves, on the desktop, the phone
@@ -121,6 +138,23 @@ export default defineConfig<SessionOptions>({
       name: 'phone-lot2',
       testMatch: `${LOT_2_SPECS}/*.spec.ts`,
       use: { ...PHONE, baseURL: serverUrl(2) },
+    },
+    // The sweeps of the interface, on the desktop and on the phone, so that each screen is
+    // checked in both themes; then the Lot 1 journey, on the phone alone.
+    {
+      name: 'desktop-sweeps',
+      testMatch: `${SWEEPS_SPECS}/*.spec.ts`,
+      use: { ...DESKTOP, baseURL: sweepsServerUrl() },
+    },
+    {
+      name: 'phone-sweeps',
+      testMatch: `${SWEEPS_SPECS}/*.spec.ts`,
+      use: { ...PHONE, baseURL: sweepsServerUrl() },
+    },
+    {
+      name: 'phone-lot1-journey',
+      testMatch: `${LOT_1_JOURNEY_SPECS}/*.spec.ts`,
+      use: { ...PHONE, baseURL: lot1JourneyServerUrl() },
     },
   ]),
 });

@@ -209,7 +209,7 @@ gives no difference.
   has its own hermetic server, with `EGOSCOPE_LOT` set, on a port that the system picks
   (`playwright.config.ts`). `bun run e2e:ui` opens Playwright's UI, without the lock. Install
   the browser once with `bun x playwright install chromium`. The report and the traces of the
-  failed tests land in `reports/e2e/`. In CI, three runners share the journeys by the groups of
+  failed tests land in `reports/e2e/`. In CI, four runners share the journeys by the groups of
   `scripts/e2e-groups.ts`, each a set of whole projects with the servers they need; a new project
   or server joins a group there. The group that holds the account journeys is never sharded.
 - One journey per screen task, in `e2e/<screen>.spec.ts` (`e2e/lot2/` for Lot 2), its titles
@@ -266,10 +266,10 @@ gives no difference.
   add to: it narrows the list to its own rows, or pages to them. A journey that must change or
   remove rows it cannot create through the app seeds an instance with the `instance` fixture of
   `e2e/fixtures/test.ts`: the rows of a per-caller scenario of `src/lib/testing/instances/`,
-  registered in `src/lib/testing/seed.ts`, which carry the test's own key. A first start is checked
-  in `e2e/first-start/`, on another start of the Lot 1 build with a database of its own, on the
-  desktop and the phone; its specs only read (`scenarios: []`, no instance, nothing changed through
-  the app), so they run in any order and in parallel, as `playwright.config.test.ts` guards.
+  registered in `src/lib/testing/seed.ts`, which carry the test's own key. Three folders each
+  have a start of the Lot 1 build, with its own database: `e2e/first-start/`, on both devices, which
+  only reads (`scenarios: []`, no instance, nothing changed through the app), as
+  `playwright.config.test.ts` guards; `e2e/sweeps/`, on both; `e2e/lot1-journey/`, on the phone.
 - A route handler or a proxy rewrite that redirects answers with a relative `Location`, because
   under `next start --hostname 127.0.0.1` Next.js builds `request.url` in a route handler with
   the host `localhost` and treats a proxy rewrite as a request of its own, so an absolute
