@@ -121,7 +121,8 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
         backtestRequestId: journalEntries.backtestRequestId,
         messageParams: journalEntries.messageParams,
       })
-      .from(journalEntries);
+      .from(journalEntries)
+      .orderBy(asc(journalEntries.id));
   }
 
   async function jobs() {
@@ -147,13 +148,17 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       .orderBy(desc(fetchQueueItems.season));
   }
 
-  /** The draft of the import is gone, the others stay, and the save is journaled and recalculated. */
-  async function expectFollowed() {
+  /**
+   * The draft of the import is gone, the others stay, and the save is journaled, after the
+   * `earlier` entries, and recalculated.
+   */
+  async function expectFollowed(earlier: Awaited<ReturnType<typeof journaled>> = []) {
     await expect(draftTargets()).resolves.toStrictEqual([
       { kind: 'research_result', requestId: otherRequestId },
       { kind: 'exploration_response', requestId: null },
     ]);
     await expect(journaled()).resolves.toStrictEqual([
+      ...earlier,
       { messageKey: 'import_saved', importId, backtestRequestId: null, messageParams: {} },
     ]);
     await expect(jobs()).resolves.toStrictEqual([
@@ -280,10 +285,12 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       await ask();
     }
     await expect(ask()).resolves.toMatchObject({ ok: false });
+    // The parameter's change and the quota's warnings.
+    const earlier = await journaled();
 
     await follow();
 
-    await expectFollowed();
+    await expectFollowed(earlier);
     await expect(units()).resolves.toStrictEqual([
       unit('2026-27', 5),
       unit('2025-26', 4),
