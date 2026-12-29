@@ -64,5 +64,40 @@ export const sensitiveDataSentences = {
   withdrawalUnavailable:
     'The app cannot withdraw this event right now: try again in a few minutes.',
 
+  // The screen that deletes a player's data, /players/[playerId]/delete: what a deletion is, its
+  // refusal for an active or paused player, and the counts of what disappears (JOU-24,
+  // CA-JOU-15, CL-JOU-06)
+  deletionExplained:
+    "Deleting a player's data erases his identity, his backtest requests with their coverage and imports, and every one of his events with its case.",
+  deletionNeedsWithdrawal:
+    "This player's status is {status}. Withdraw him first: only the data of a withdrawn player can be deleted.",
+  deletionEvents: '{k} {k|event|events}',
+  deletionCases: '{k} {k|case|cases}',
+  deletionRequests: '{k} {k|request|requests}',
+
+  // Its limits, in the order of CL-JOU-06 (JOU-24, CL-TRV-06)
+  deletionLimits: 'Limits of the deletion',
+  deletionLimitBackups:
+    'Backups keep his data until they rotate out, at most {horizon}. A restore made before then deletes him again, except a restore into a new database without the old one.',
+  deletionLimitExports: 'Exports you already downloaded keep his data; deleting them is up to you.',
+  deletionLimitFinal:
+    'The deletion cannot be undone. The count of withdrawn events, which names nobody, grows by the number of his events.',
+
+  // Its two questions, the result, which names nobody, and what is told when nothing was
+  // deleted (JOU-24, IHM-55, IHM-62)
+  deletionTitle: "Delete this player's data?",
+  deletionDescription:
+    'Everything listed on this screen as disappearing is erased, and the general trends are calculated again without him.',
+  deletionContinue: 'Continue the deletion',
+  deletionKeep: 'Keep his data',
+  deletionSecondTitle: 'Delete his data for good?',
+  deletionSecondDescription: 'Nothing can bring these data back.',
+  deletionForGood: 'Delete the data for good',
+  deletionDone: "The player's data were deleted.",
+  openPlayerList: 'Go to the player list',
+  dataNotDeleted: 'The data were not deleted',
+  deletionUnavailable:
+    "The app cannot delete this player's data right now: try again in a few minutes.",
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
