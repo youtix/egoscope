@@ -1,6 +1,6 @@
 import { paths } from '@/lib/navigation';
 import { requestDeadlineText } from '@/lib/screen-parts';
-import { formatDate, toIsoDate } from '@/lib/time';
+import { formatDate, formatGameTime, toIsoDate } from '@/lib/time';
 import { Badge, DefinitionList } from '@/lib/ui';
 import { sentence, valueLabel } from '@/lib/wording';
 
@@ -11,9 +11,15 @@ import type { RequestTodoItem, SupplementTodoItem } from '@/lib/todo';
 import type { DefinitionItem } from '@/lib/ui';
 import type { ReactNode } from 'react';
 
-/** The facts of a request to do: its reference, trigger, kind, deadline and time remaining (BKT-16). */
+/**
+ * The facts of a request to do: its reference, trigger, kind, deadline and time remaining
+ * (BKT-16). The game of the deadline is written in the short form, under the zone that Home
+ * states (CL-IHM-04).
+ */
 function requestFacts(item: RequestTodoItem, { at, zone }: ItemContext): DefinitionItem[] {
-  const text = requestDeadlineText(item.deadline, at, zone);
+  const { deadline: fullText, timeRemaining } = requestDeadlineText(item.deadline, at, zone);
+  const deadline =
+    item.deadline.kind === 'game' ? formatGameTime(item.deadline, zone, 'short') : fullText;
   return [
     { term: sentence('backtests.requestReference'), details: item.reference },
     {
@@ -24,17 +30,17 @@ function requestFacts(item: RequestTodoItem, { at, zone }: ItemContext): Definit
       term: sentence('backtests.requestKind'),
       details: valueLabel('BacktestRequestKind', item.requestKind),
     },
-    { term: sentence('backtests.requestDeadline'), details: text.deadline },
-    ...(text.timeRemaining === null
+    { term: sentence('backtests.requestDeadline'), details: deadline },
+    ...(timeRemaining === null
       ? []
-      : [{ term: sentence('backtests.requestTimeRemaining'), details: text.timeRemaining }]),
+      : [{ term: sentence('backtests.requestTimeRemaining'), details: timeRemaining }]),
   ];
 }
 
 /**
  * A request to do (IHM-20, BKT-17): its player, trigger and kind, its deadline in the
- * owner's zone with the time remaining, and the marks "Deadline soon", "Prompt copied" and
- * that of a prompt that used an earlier sheet version (TAX-23).
+ * owner's zone, in the short form, with the time remaining, and the marks "Deadline soon",
+ * "Prompt copied" and that of a prompt that used an earlier sheet version (TAX-23).
  */
 export function RequestItem({ item, context }: ItemProps<RequestTodoItem>): ReactNode {
   return (
@@ -73,7 +79,7 @@ export function SupplementItem({ item }: ItemProps<SupplementTodoItem>): ReactNo
                   ? eventType.name
                   : sentence('interface.uncoveredFrom', {
                       type: eventType.name,
-                      date: formatDate(toIsoDate(firstUncoveredOn), 'full'),
+                      date: formatDate(toIsoDate(firstUncoveredOn), 'short'),
                     })}
               </li>
             ))}

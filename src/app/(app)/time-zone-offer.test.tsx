@@ -23,7 +23,7 @@ const KEEP = 'Keep Paris time';
 /** The device in `zone`, the owner's setting Paris time, and the offer rendered. */
 function renderOffer(zone: string, setting = 'Europe/Paris'): ReturnType<typeof render> {
   harness.deviceTimeZone.mockReturnValue(zone);
-  return render(<TimeZoneOffer setting={setting} />);
+  return render(<TimeZoneOffer setting={setting} displayPath="/settings/display" />);
 }
 
 describe('TimeZoneOffer', () => {
@@ -56,7 +56,9 @@ describe('TimeZoneOffer', () => {
   it('[CL-IHM-05] offers nothing in the server render, which does not know the device', () => {
     harness.deviceTimeZone.mockReturnValue('America/New_York');
 
-    expect(renderToString(<TimeZoneOffer setting="Europe/Paris" />)).toBe('');
+    expect(
+      renderToString(<TimeZoneOffer setting="Europe/Paris" displayPath="/settings/display" />),
+    ).toBe('');
     expect(harness.deviceTimeZone).not.toHaveBeenCalled();
   });
 

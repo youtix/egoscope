@@ -14,6 +14,8 @@ import type { ReactNode } from 'react';
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 // The game of 10 November 2026 in the US, at 01:30 on the 11th in Paris, read 5 h 20 before.
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 11, 0, 30));
+// 00:00 US Eastern time on 11 November, the deemed start of a game whose time is to be determined.
+const DEEMED_START = toEpochMs(Date.UTC(2026, 10, 11, 5));
 const MINUTE = 60_000;
 const BEFORE: ItemContext = {
   at: toEpochMs(TIP_OFF - 320 * MINUTE),
@@ -94,7 +96,7 @@ async function violations(element: Element): Promise<readonly unknown[]> {
 }
 
 describe('a request to do in the to-do list', () => {
-  it('[IHM-20] [BKT-16] shows the player, linked to the request, its trigger and kind, and its deadline in full with the time remaining', async () => {
+  it('[IHM-20] [BKT-16] shows the player, linked to the request, its trigger and kind, and its deadline in the short form with the time remaining', async () => {
     const { container } = shown(<RequestItem item={REQUEST} context={BEFORE} />);
 
     expect(screen.getByRole('link', { name: 'Dario Castell' })).toHaveAttribute(
@@ -105,7 +107,7 @@ describe('a request to do in the to-do list', () => {
       ['Reference', 'BKT-2026-0012'],
       ['Trigger', 'Type validated'],
       ['Kind', 'Supplementary request'],
-      ['Deadline', 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US'],
+      ['Deadline', 'Wed 11 Nov 2026, 01:30 — Tuesday evening in the US'],
       ['Time remaining', 'in 5 h 20'],
     ]);
     await expect(violations(container)).resolves.toStrictEqual([]);
@@ -153,10 +155,31 @@ describe('a request to do in the to-do list', () => {
     ]);
   });
 
+  it('[IHM-20] [CL-BKT-24] [CL-IHM-04] writes a time to be determined as its short date and "time TBD"', () => {
+    const deadline = {
+      kind: 'game',
+      scheduledStartAt: DEEMED_START,
+      isStartTimeTbd: true,
+    } as const;
+    shown(<RequestItem item={{ ...REQUEST, deadline }} context={BEFORE} />);
+
+    expect(facts().slice(3)).toStrictEqual([
+      ['Deadline', 'Wed 11 Nov 2026, time TBD'],
+      ['Time remaining', 'tomorrow'],
+    ]);
+  });
+
+  it('[IHM-20] [STA-26] says why no game is scheduled, with no time remaining', () => {
+    const deadline = { kind: 'no_game_scheduled', reason: 'team_eliminated' } as const;
+    shown(<RequestItem item={{ ...REQUEST, deadline }} context={BEFORE} />);
+
+    expect(facts().slice(3)).toStrictEqual([['Deadline', 'No game scheduled: Team eliminated']]);
+  });
+
   it('[IHM-20] [CL-IHM-04] writes the deadline in the zone of the owner', () => {
     shown(<RequestItem item={REQUEST} context={{ ...BEFORE, zone: 'America/New_York' }} />);
 
-    expect(facts()[3]).toStrictEqual(['Deadline', 'Tuesday 10 November 2026, 19:30 New York time']);
+    expect(facts()[3]).toStrictEqual(['Deadline', 'Tue 10 Nov 2026, 19:30']);
   });
 });
 
@@ -183,7 +206,7 @@ describe('a proposed supplement in the to-do list', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent)
         .slice(1),
-    ).toStrictEqual(['Media storm, uncovered from Tuesday 3 March 2026', 'Public feud']);
+    ).toStrictEqual(['Media storm, uncovered from Tue 3 Mar 2026', 'Public feud']);
     expect(screen.getByText('Accepting it updates the request BKT-2026-0012.')).toBeVisible();
     expect(screen.queryByText(/does not cover/u)).not.toBeInTheDocument();
     await expect(violations(container)).resolves.toStrictEqual([]);
