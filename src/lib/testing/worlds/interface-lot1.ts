@@ -1,12 +1,13 @@
 // The world of the interface area, Lot 1 (module map, testing): one installation that holds at
 // once the states that the sweeps of the interface open, lists of more than one page, every
 // status of a player, a request and a type, and incidents. Its names are invented.
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import { cancelRequestToDo } from '@/lib/backtests';
-import { followedPlayers } from '@/lib/db';
+import { followedPlayers, playerStatusChanges } from '@/lib/db';
 import { hide, listOpen, open } from '@/lib/incidents';
-import { withdraw } from '@/lib/players';
+import { record } from '@/lib/journal';
+import { now } from '@/lib/time';
 
 import { insertImport, insertRequest } from '../factories/backtests';
 import { setOwnerParam } from '../factories/params';
@@ -82,15 +83,28 @@ async function writePausedPlayer(db: Database): Promise<void> {
   await insertImport(db, { request });
 }
 
-/** Writes the withdrawn player, withdrawn as the action of his page does, which cancels his request (BKT-14). */
+/**
+ * Writes the withdrawn player as the action of his page leaves an active player it withdraws
+ * (JOU-15, BKT-14): his status withdrawn by a versioned update, one dated change from active with
+ * no reason, the journal entry `player_withdrawn`, and his request to do canceled. It writes
+ * these rows itself, as the factory does for a paused player, since no module of `src/lib` calls
+ * `withdraw` (JOU-22).
+ */
 async function writeWithdrawnPlayer(db: Database): Promise<void> {
   const player = await insertUnmappedPlayer(db, { displayName: WITHDRAWN_PLAYER });
   await insertRequest(db, { playerId: player.id });
   await db.transaction(async (tx) => {
-    const withdrawn = await withdraw(tx, player.id, { expectedVersion: player.rowVersion });
-    if (!withdrawn.ok) {
-      throw new Error(`The withdrawal of the new player was refused: ${withdrawn.error.kind}.`);
-    }
+    await tx
+      .update(followedPlayers)
+      .set({ status: 'withdrawn', rowVersion: sql`${followedPlayers.rowVersion} + 1` })
+      .where(eq(followedPlayers.id, player.id));
+    await tx.insert(playerStatusChanges).values({
+      playerId: player.id,
+      changedAt: new Date(now()),
+      fromStatus: 'active',
+      toStatus: 'withdrawn',
+    });
+    await record(tx, { messageKey: 'player_withdrawn', playerId: player.id });
     await cancelRequestToDo(tx, player.id, 'player_withdrawn');
   });
 }

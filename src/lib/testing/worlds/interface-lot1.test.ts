@@ -2,7 +2,7 @@ import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { list as listRequests } from '@/lib/backtests';
+import { cancelRequestToDo, list as listRequests } from '@/lib/backtests';
 import {
   backtestRequests,
   calendarDerivationRequests,
@@ -13,15 +13,20 @@ import {
   fetchQueueItems,
   followedPlayers,
   journalEntries,
+  playerStatusChanges,
   recalculationJobs,
   statsSourceMappings,
 } from '@/lib/db';
 import { hiddenCount, listOpen, open } from '@/lib/incidents';
 import { getParams } from '@/lib/params';
-import { list as listPlayers } from '@/lib/players';
+import { list as listPlayers, withdraw } from '@/lib/players';
 import { listByStatus } from '@/lib/taxonomy';
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
 
+import { insertRequest } from '../factories/backtests';
+import { insertUnmappedPlayer } from '../factories/players';
+import { insertEventType } from '../factories/taxonomy';
+import { firstRow } from '../rows';
 import { applyScenarios, scenarios } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import { interfaceLot1 } from './interface-lot1';
@@ -117,6 +122,38 @@ async function worldStatuses(db: Database) {
   return rows.map(({ name, player, request }) => [name, player, request]);
 }
 
+/** What the database holds of the withdrawal of the player `name`, his identifiers left out. */
+async function withdrawalOf(db: Database, name: string) {
+  const players = await db
+    .select()
+    .from(followedPlayers)
+    .where(eq(followedPlayers.displayName, name));
+  const { id: playerId, status, rowVersion } = firstRow(players, `the player ${name}`);
+  const changes = await db
+    .select({
+      from: playerStatusChanges.fromStatus,
+      to: playerStatusChanges.toStatus,
+      reason: playerStatusChanges.reason,
+      changedAt: playerStatusChanges.changedAt,
+    })
+    .from(playerStatusChanges)
+    .where(eq(playerStatusChanges.playerId, playerId));
+  const entries = await db
+    .select({ messageKey: journalEntries.messageKey, level: journalEntries.level })
+    .from(journalEntries)
+    .where(eq(journalEntries.playerId, playerId))
+    .orderBy(asc(journalEntries.id));
+  const requests = await db
+    .select({
+      status: backtestRequests.status,
+      reason: backtestRequests.cancellationReasonCode,
+      canceledAt: backtestRequests.canceledAt,
+    })
+    .from(backtestRequests)
+    .where(eq(backtestRequests.playerId, playerId));
+  return { status, rowVersion, changes, entries, requests };
+}
+
 /** The open incidents, as their kind, cause and the instant they were hidden. */
 async function openIncidents(db: Database) {
   const incidents = await listOpen(db);
@@ -201,6 +238,24 @@ describe('the world of the interface area, Lot 1', { timeout: DATABASE_TEST_TIME
         .from(backtestRequests)
         .where(eq(backtestRequests.status, 'canceled')),
     ).resolves.toStrictEqual([{ reason: 'player_withdrawn' }]);
+  });
+
+  it('[JOU-15] leaves the withdrawn player with the rows that the action of his page writes', async () => {
+    const reference = await insertUnmappedPlayer(db, { displayName: 'Norbert Quillfeather' });
+    await insertEventType(db);
+    await insertRequest(db, { playerId: reference.id });
+    await db.transaction(async (tx) => {
+      await withdraw(tx, reference.id, { expectedVersion: reference.rowVersion });
+      await cancelRequestToDo(tx, reference.id, 'player_withdrawn');
+    });
+
+    await seed();
+
+    const written = await withdrawalOf(db, WITHDRAWN);
+    expect(written).toStrictEqual(await withdrawalOf(db, reference.displayName));
+    expect(written.changes).toStrictEqual([
+      { from: 'active', to: 'withdrawn', reason: null, changedAt: new Date(AT) },
+    ]);
   });
 
   it('gives a rejected type and a withdrawn one, each with its sheet and reason, beside the validated media storm', async () => {
@@ -304,22 +359,4 @@ describe('the world of the interface area, Lot 1', { timeout: DATABASE_TEST_TIME
       expect(params.get('display.listPageSize')).toBe(10);
     },
   );
-
-  it('fails the seed, and leaves no row of it, when the withdrawal is refused', async () => {
-    // A version that moves behind the back of the scenario, as no code of the app does.
-    await db.execute(sql`
-      create function move_version() returns trigger language plpgsql as $$
-      begin
-        update followed_players set row_version = row_version + 1 where id = new.id;
-        return new;
-      end $$`);
-    await db.execute(sql`
-      create trigger move_version after insert on followed_players
-      for each row when (new.display_name = 'Magnus Wexcombe') execute function move_version()`);
-
-    await expect(applyScenarios(db, [NAME])).rejects.toThrow(
-      'The withdrawal of the new player was refused: changed_elsewhere.',
-    );
-    await expect(db.$count(followedPlayers)).resolves.toBe(0);
-  });
 });
