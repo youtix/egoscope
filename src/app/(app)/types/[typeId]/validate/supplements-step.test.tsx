@@ -192,7 +192,7 @@ describe('SupplementsStep', () => {
       expect(screen.queryAllByRole('button', { name: ACCEPT_ALL })).toHaveLength(shown);
     });
 
-    it('[BKT-05] [CL-BKT-10] accepts for the type of the step, says why players are left while two are, and goes once a single one is', async () => {
+    it('[BKT-05] [CL-BKT-10] accepts for the type of the step, and says why players are left while two are', async () => {
       const acceptAll = vi.fn<AcceptAllAction>().mockResolvedValue({ status: 'succeeded' });
       const third = proposalTo(B, 'Abel Quinto', { action: 'create' });
       const { rerender } = render(step([FIRST, SECOND, third], acceptAll));
@@ -204,11 +204,20 @@ describe('SupplementsStep', () => {
       expect(await screen.findByText(LEFT_OUT)).toBeVisible();
       expect(screen.getByRole('button', { name: ACCEPT_ALL })).toBeEnabled();
       expect(acceptAll).toHaveBeenCalledExactlyOnceWith('contract-dispute');
+    });
 
+    it('[BKT-05] goes, with its reason, once an acceptance leaves a single supplement to create', async () => {
+      const acceptAll = vi.fn<AcceptAllAction>().mockResolvedValue({ status: 'succeeded' });
+      const { rerender } = render(step([FIRST, SECOND], acceptAll));
+
+      await userEvent.setup().click(screen.getByRole('button', { name: ACCEPT_ALL }));
+      // The success is shown, so that the reason would be there if the control were.
+      expect(await screen.findByText(LEFT_OUT)).toBeVisible();
       rerender(step([FIRST, requested(D, 'Milo Danvers')], acceptAll));
 
       expect(screen.queryByText(LEFT_OUT)).not.toBeInTheDocument();
-      expect(screen.getByRole('button')).toHaveAccessibleName(ACCEPT);
+      expect(screen.getByRole('button', { name: ACCEPT })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: ACCEPT_ALL })).not.toBeInTheDocument();
     });
   });
 });
