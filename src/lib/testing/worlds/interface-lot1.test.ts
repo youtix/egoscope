@@ -203,7 +203,7 @@ describe('the world of the interface area, Lot 1', { timeout: DATABASE_TEST_TIME
     ).resolves.toStrictEqual([{ reason: 'player_withdrawn' }]);
   });
 
-  it('[TAX-13] [TAX-27] gives a rejected type and a withdrawn one, each with its sheet and reason, beside the validated media storm', async () => {
+  it('gives a rejected type and a withdrawn one, each with its sheet and reason, beside the validated media storm', async () => {
     await seed();
 
     const groups = await listByStatus(db);
