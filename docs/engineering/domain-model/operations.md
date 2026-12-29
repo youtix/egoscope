@@ -215,9 +215,20 @@ the service sheet gives.
 
 Unique: `quota_usage_key (limit_key, period_start_at)`.
 
+#### `quota_holds` — the estimates held while a call runs
+
 `quota_holds` keeps each estimate that a guarded call holds on a `quota_usage` row while it runs
-(TRV-04): `id` (integer identity primary key), `limit_key` (text), `period_start_at`
-(timestamptz), `amount` (bigint) and `held_at` (timestamptz), all not null. A hold names its row
+(TRV-04).
+
+| column            | type        | null | default  | constraint or reference                        | class | spec IDs          |
+| ----------------- | ----------- | ---- | -------- | ---------------------------------------------- | ----- | ----------------- |
+| `id`              | integer     | no   | identity | primary key                                    | —     | —                 |
+| `limit_key`       | text        | no   | —        | the limit's parameter key, as in `quota_usage` | —     | TRV-04            |
+| `period_start_at` | timestamptz | no   | —        | as in `quota_usage`                            | —     | TRV-04            |
+| `amount`          | bigint      | no   | —        | the estimate held, in the limit's unit         | —     | TRV-04            |
+| `held_at`         | timestamptz | no   | —        | —                                              | —     | TRV-04, CL-TRV-07 |
+
+A hold names its row
 by `limit_key` and `period_start_at`, with no foreign key, since the purge may delete that row
 meanwhile. The call's check adds the amount to `used` and inserts the hold; its record, or the
 `finally` of a call that threw, deletes the hold and subtracts the amount only when the delete
@@ -336,10 +347,15 @@ backups for rotation (`backups.kept`), the status screen and the fingerprint pur
 ### 1.8 `installation` — first start
 
 Owned by module `db`, created by the database task (module map section 2.1).
-One row (`id smallint PRIMARY KEY CHECK (id = 1)`) with `first_started_at timestamptz NOT NULL`:
+One row:
 go-live, from which the withdrawn-events counter counts (DSN-29) and the export reminder starts when
 no full export was ever downloaded (CL-TRV-22). Written at the first start, with the seeding of the
 nine types (TAX-15).
+
+| column             | type        | null | default | constraint or reference       | class | spec IDs          |
+| ------------------ | ----------- | ---- | ------- | ----------------------------- | ----- | ----------------- |
+| `id`               | smallint    | no   | —       | primary key; `CHECK (id = 1)` | —     | —                 |
+| `first_started_at` | timestamptz | no   | —       | go-live                       | —     | DSN-29, CL-TRV-22 |
 
 ### 1.9 `accounts` — the single account
 
@@ -395,7 +411,13 @@ operations.md §1.10).
 
 ### 1.11 `login_failures` — `LoginFailure`
 
-`id integer` identity, `occurred_at timestamptz NOT NULL DEFAULT now()`; index on `occurred_at`.
+| column        | type        | null | default  | constraint or reference | class | spec IDs          |
+| ------------- | ----------- | ---- | -------- | ----------------------- | ----- | ----------------- |
+| `id`          | integer     | no   | identity | primary key             | —     | —                 |
+| `occurred_at` | timestamptz | no   | `now()`  | —                       | —     | TRV-61, CL-TRV-29 |
+
+Index: `login_failures_occurred_idx (occurred_at)`.
+
 `auth.loginFailureThreshold` failures (5) within `auth.loginFailureWindowMinutes` lock the login for `auth.lockoutMinutes` (TRV-61). A wrong current password at a password change
 is a failure like a refused login, in the same rows, the two kinds of failure adding up to the same
 threshold, and a change is refused while logins are locked, without examining either password
@@ -541,17 +563,28 @@ type OutboxFactKind =
 
 ### 1.16 `scheduler_lease` — the tick lease
 
-One row (`id smallint PRIMARY KEY CHECK (id = 1)`) with `pass_id uuid` and `expires_at
-timestamptz`, both null while free (`scheduler_lease_holder_check`:
-`(pass_id IS NULL) = (expires_at IS NULL)`, `src/lib/db/schema/scheduler.ts`): the database pass of a tick holds it, so that two trigger calls
+| column       | type        | null | default | constraint or reference                        | class | spec IDs       |
+| ------------ | ----------- | ---- | ------- | ---------------------------------------------- | ----- | -------------- |
+| `id`         | smallint    | no   | —       | primary key; `CHECK (id = 1)`                  | —     | —              |
+| `pass_id`    | uuid        | yes  | —       | the pass that holds the lease; null while free | —     | TRV-28, TRV-29 |
+| `expires_at` | timestamptz | yes  | —       | null while free                                | —     | TRV-30         |
+
+Row check: `(pass_id IS NULL) = (expires_at IS NULL)` (`scheduler_lease_holder_check`,
+`src/lib/db/schema/scheduler.ts`).
+
+One row: the database pass of a tick holds it, so that two trigger calls
 never run passes side by side (TRV-28, TRV-29); an expired lease is free again after a crashed
 invocation (TRV-30). A transaction-scoped advisory lock would not span the several transactions of
 a pass, hence a row: one row for every pass, as the module map adopted.
 
 ### 1.17 `database_activity_minutes` — the compute estimate
 
-`minute_at timestamptz NOT NULL` (truncated to the minute) and `instance_id text NOT NULL` (the
-server instance), primary key `(minute_at, instance_id)`: at most one row a minute per instance,
+| column        | type        | null | default | constraint or reference | class | spec IDs       |
+| ------------- | ----------- | ---- | ------- | ----------------------- | ----- | -------------- |
+| `minute_at`   | timestamptz | no   | —       | truncated to the minute | —     | TRV-03, TRV-04 |
+| `instance_id` | text        | no   | —       | the server instance     | —     | TRV-04         |
+
+Primary key: `(minute_at, instance_id)`. At most one row a minute per instance,
 written by each database pass and at each render of an authenticated page, a client navigation
 included, by the page guard, from which the month's compute-hours are estimated with the database's
 five-minute idle tail (TRV-03, TRV-04, module map `quotas`). Kept for the current and the previous
@@ -559,7 +592,12 @@ month, then deleted by the purge.
 
 ### 1.18 `database_size_samples` — measured volumes
 
-`sampled_on date PRIMARY KEY` (the owner's calendar) and `size_bytes bigint NOT NULL`: the database
+| column       | type   | null | default | constraint or reference                    | class | spec IDs       |
+| ------------ | ------ | ---- | ------- | ------------------------------------------ | ----- | -------------- |
+| `sampled_on` | date   | no   | —       | primary key; a day of the owner's calendar | —     | TRV-07         |
+| `size_bytes` | bigint | no   | —       | —                                          | —     | TRV-07, TRV-08 |
+
+The database
 size read once a day by the purge, so the app measures its real volume (TRV-07, TRV-08); kept
 `journal.retentionDays`. Daily counts of articles, model calls and statistics requests are already
 in Lot 2's daily counts and `quota_usage`.
@@ -582,10 +620,15 @@ as a command, and the app shows its summary afterwards.
 | `older_than_horizon`       | boolean     | no   | —        | the file predates the fingerprint horizon                                                                      | —     | CL-TRV-06 |
 | `consistency_check_passed` | boolean     | no   | —        | —                                                                                                              | —     | TRV-53    |
 
-`restore_report_events`: `restore_report_id integer NOT NULL REFERENCES restore_reports(id) ON
-DELETE CASCADE`, `player_event_id integer NOT NULL REFERENCES events(id) ON DELETE CASCADE`,
-primary key `(restore_report_id, player_event_id)` — the restored events to check, each with its
-link, because several fell on a fingerprint's day or some within its window (CL-TRV-06); class EV.
+#### `restore_report_events` — the restored events to check
+
+| column              | type    | null | default | constraint or reference                            | class | spec IDs  |
+| ------------------- | ------- | ---- | ------- | -------------------------------------------------- | ----- | --------- |
+| `restore_report_id` | integer | no   | —       | `REFERENCES restore_reports(id) ON DELETE CASCADE` | EV    | CL-TRV-06 |
+| `player_event_id`   | integer | no   | —       | `REFERENCES events(id) ON DELETE CASCADE`          | EV    | CL-TRV-06 |
+
+Primary key: `(restore_report_id, player_event_id)`. The restored events to check, each with its
+link, because several fell on a fingerprint's day or some within its window (CL-TRV-06).
 A withdrawal or the owner's check removes the row. Reports older than `journal.retentionDays` are
 deleted by the purge.
 

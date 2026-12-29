@@ -105,17 +105,20 @@ The same calculation for one type and one view over all followed players, each c
 same (SEN-28 to SEN-30). Archived when the type is withdrawn (SEN-19); a withdrawn player's valid
 cases keep counting (H-JOU-07).
 
-Columns: `id`, `event_type_id` (`REFERENCES event_types(id) ON DELETE RESTRICT`), `view`, and every
+Columns: every
 column of `sensitivity_profiles` from `event_count` to `computed_at` with the same types and checks,
 except that `confidence_step_down_reasons` also admits `dominant_player` (SEN-29), the control range
 `control_range_low` and `control_range_high` included, under `general_trends_control_range_check`.
 The reference of its `parameter_snapshot_id` is named `general_trends_parameter_snapshot_id_fk`.
 Plus:
 
-| column                        | type    | null | default | constraint or reference                                                             | class | spec IDs       |
-| ----------------------------- | ------- | ---- | ------- | ----------------------------------------------------------------------------------- | ----- | -------------- |
-| `distinct_player_count`       | integer | no   | —       | players with at least one valid case                                                | —     | SEN-28, SEN-29 |
-| `top_contributor_valid_count` | integer | no   | —       | valid cases of the player who brings the most; the share is this over `valid_count` | —     | SEN-28, SEN-29 |
+| column                        | type    | null | default  | constraint or reference                                                             | class | spec IDs          |
+| ----------------------------- | ------- | ---- | -------- | ----------------------------------------------------------------------------------- | ----- | ----------------- |
+| `id`                          | integer | no   | identity | primary key                                                                         | —     | —                 |
+| `event_type_id`               | text    | no   | —        | `REFERENCES event_types(id) ON DELETE RESTRICT`                                     | —     | SEN-28            |
+| `view`                        | text    | no   | —        | `CHECK (view IN ('all_cases','historical_only','tracked_only'))`                    | —     | SEN-21, CL-SEN-19 |
+| `distinct_player_count`       | integer | no   | —        | players with at least one valid case                                                | —     | SEN-28, SEN-29    |
+| `top_contributor_valid_count` | integer | no   | —        | valid cases of the player who brings the most; the share is this over `valid_count` | —     | SEN-28, SEN-29    |
 
 The trend carries no `player_id`, so its tally is classed `EV` only through its counts; it names no
 player.
