@@ -121,15 +121,10 @@ test.describe('the withdrawal of an event', () => {
     await expect(page.getByText(CALENDAR_LIMIT)).toHaveCount(0);
     await withdraw(page, draft);
 
-    // The result names nothing, and stays when the app reads the screen again, whose event is
-    // gone: the second reading finds what the first one left on the screen.
+    // The result names nothing. Back comes at once: the app reads the screen again when the
+    // network returns, which drops by itself the pages that the withdrawal must drop.
     await expect(shown(page, historicalEvent.description)).toHaveCount(0);
     await expect(shown(page, player.name)).toHaveCount(0);
-    for (let reading = 1; reading <= READINGS; reading += 1) {
-      await reconnect(page, `/events/${String(historicalEvent.id)}/withdraw`);
-      await expect(page.getByText(WITHDRAWN)).toBeVisible();
-    }
-
     const eventPage = `/events/${String(historicalEvent.id)}`;
     expect(await wasShownOnTheWayBack(page, eventPage, historicalEvent.description)).toBe(false);
     await expectGone(page, historicalEvent.id, historicalEvent.description);
@@ -143,6 +138,13 @@ test.describe('the withdrawal of an event', () => {
     );
     await expect(page.getByText(/import draft in progress/u)).toHaveCount(0);
     await withdraw(page, null);
+
+    // The result stays when the app reads the screen again, whose event is gone: the second
+    // reading finds what the first one left on the screen.
+    for (let reading = 1; reading <= READINGS; reading += 1) {
+      await reconnect(page, `/events/${String(calendarEvent.id)}/withdraw`);
+      await expect(page.getByText(WITHDRAWN)).toBeVisible();
+    }
 
     await page.getByRole('link', { name: "Go to the player's page" }).click();
     await expect(page).toHaveURL(`/players/${player.id}`);
