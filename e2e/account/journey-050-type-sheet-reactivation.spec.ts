@@ -7,9 +7,10 @@ import { logInAsOwner } from './account-state';
 
 const WITHDRAW = 'Withdraw this type';
 const REACTIVATE = 'Reactivate this type';
-const UNCONFIRMED_FIRST = 'No fact belongs both to this type and to another validated type.';
+const LEFT_UNCHECKED = 'No fact belongs both to this type and to another validated type.';
+const PUBLIC_FACT = 'The type is recognized by a public, observable fact.';
 const OTHER_POINTS = [
-  'The type is recognized by a public, observable fact.',
+  PUBLIC_FACT,
   'The criteria allow a yes-or-no decision.',
   'The fact targets a player by name.',
   'No criterion depends on the measured game.',
@@ -42,12 +43,12 @@ test.describe('the reactivation of a type from its sheet', () => {
     }
     await page.getByRole('button', { name: REACTIVATE }).click();
 
-    const unconfirmed = page.getByRole('checkbox', { name: UNCONFIRMED_FIRST });
+    const unconfirmed = page.getByRole('checkbox', { name: LEFT_UNCHECKED });
     await expect(unconfirmed).toHaveAccessibleDescription(
-      `Confirm this point before you go on: ${UNCONFIRMED_FIRST}`,
+      `Confirm this point before you go on: ${LEFT_UNCHECKED}`,
     );
     await expect(page.getByText('The type was not reactivated')).toBeVisible();
-    await expect(page.getByRole('checkbox', { name: OTHER_POINTS[0] })).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: PUBLIC_FACT })).toBeChecked();
 
     await unconfirmed.check();
     await page.getByRole('button', { name: REACTIVATE }).click();
