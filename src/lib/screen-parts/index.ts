@@ -51,3 +51,7 @@ export { firstLabels } from './sensitivity/first-labels';
 export { caseOriginOf } from './sensitivity/origin-filter';
 export type { AddressParams } from './sensitivity/origin-filter';
 export { verdictHistoryProps } from './sensitivity/verdict-history-props';
+
+// --- sensitivity: the tally of a profile or a trend, and why a type has no trend ---
+export { noTrendState } from './sensitivity/no-trend-state';
+export { ProfileTally } from './sensitivity/profile-tally';

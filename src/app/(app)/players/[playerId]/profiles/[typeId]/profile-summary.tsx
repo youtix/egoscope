@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 
 import { paths } from '@/lib/navigation';
-import { ParameterChange } from '@/lib/screen-parts';
+import { ParameterChange, ProfileTally } from '@/lib/screen-parts';
 import { formatInstant } from '@/lib/time';
 import {
   Card,
@@ -18,7 +18,6 @@ import { formatCount, formatGap, sentence, valueLabel } from '@/lib/wording';
 
 import { FirstView } from './first-view';
 import { ProfileChecks } from './profile-checks';
-import { ProfileTally } from './profile-tally';
 import { ProfileWarnings } from './profile-warnings';
 import { profileScreen, screenContext } from './queries';
 
