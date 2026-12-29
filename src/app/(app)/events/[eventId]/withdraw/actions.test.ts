@@ -20,6 +20,7 @@ import { withdrawEvent } from '@/lib/withdrawal';
 import { withdrawEventAction } from './actions';
 
 import type { Database, getDb } from '@/lib/db';
+import type { Registry } from '@/lib/scheduler';
 
 // The database that `getDb()` gives the action, the server's log, and what `redirect()`
 // throws in these tests: the address it sends the device to.
@@ -121,6 +122,20 @@ async function eventIds(db: Database): Promise<readonly number[]> {
   return left.map(({ id }) => id);
 }
 
+const taskKeys = (tasks: Registry): readonly string[] => tasks.map(({ key }) => key);
+
+/**
+ * The runs requested, each with whether it asked `db`: a comparison of the databases
+ * themselves would, once it fails, print them whole until the memory runs out.
+ */
+function runsRequested(db: Database) {
+  return vi.mocked(requestRun).mock.calls.map(([asked, tasks, task]) => ({
+    isOnServedDatabase: asked === db,
+    tasks: taskKeys(tasks),
+    task,
+  }));
+}
+
 describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[DSN-26] [DSN-28] [IHM-68] [CL-SEN-16] withdraws the event alone, then requests the recalculation, then drops the pages that show it, and answers the player’s page', async () => {
     const db = await servedDatabase();
@@ -184,7 +199,9 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       await expect(eventIds(db)).resolves.toStrictEqual([other.id]);
       expect(steps).toStrictEqual(['refreshed']);
-      expect(requestRun).toHaveBeenCalledExactlyOnceWith(db, registry(), 'recalculation');
+      expect(runsRequested(db)).toStrictEqual([
+        { isOnServedDatabase: true, tasks: taskKeys(registry()), task: 'recalculation' },
+      ]);
     },
   );
 
