@@ -7,6 +7,9 @@ import type { Page } from '@playwright/test';
 // device drop its unsent drafts (CL-DSN-22). journey-060-import-twice.spec.ts does, on the
 // server of the account journeys.
 const PARTIAL_IMPORT = /^1 refused event will be missing from the backtest/u;
+// The whole import, whose five screens the accessibility watch checks at each step, the long
+// preview twice: twice Playwright's thirty seconds.
+const WHOLE_IMPORT_MS = 60_000;
 const NOT_KEPT = /^The app keeps no copy of the correction message/u;
 
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
@@ -39,6 +42,7 @@ test.describe('the import of a research result', () => {
     page,
     instance,
   }) => {
+    test.setTimeout(WHOLE_IMPORT_MS);
     const seeded = await instance.seed('own-request-to-do');
     const { request, player } = seeded;
     const text = pastedResult(seeded);

@@ -31,7 +31,7 @@ import type { ShownPreview } from './queries';
 import type { ImportActions } from './use-import-flow';
 import type { Database } from '@/lib/db';
 import type { DraftServer } from '@/lib/device-drafts';
-import type { CheckDecisions } from '@/lib/imports';
+import type { CheckDecisions, CheckInput } from '@/lib/imports';
 import type { RequestRow } from '@/lib/testing';
 import type { DefinedTerm } from '@/lib/wording';
 import type { UserEvent } from '@testing-library/user-event';
@@ -68,16 +68,18 @@ const NO_DECISION: CheckDecisions = {
 // the fingerprints that the check looks up.
 const NODE_BYTES: unknown = Object.getPrototypeOf(Buffer);
 
-type Fact = Readonly<{ on: string; typeId?: string }>;
+type Fact = Readonly<{ on: string; typeId?: string; context?: object | undefined }>;
+// The context of an event, whose absence is a warning.
+const CONTEXT = requestToDo.events[0]?.context;
 // One event of each outcome, in this order: ignored, refused, awaiting its type, a duplicate,
-// not recorded, added with the warning of a possible duplicate, and added.
+// not recorded, added with a warning and a possible duplicate, and added.
 const EVERY_OUTCOME: readonly Fact[] = [
   { on: FREE_DAYS[0], typeId: FEUD },
   { on: NONEXISTENT_DAY },
   { on: FREE_DAYS[1], typeId: DISPUTE },
   { on: SAVED_STORM_DAY },
   { on: FREE_DAYS[2] },
-  { on: SAVED_FEUD_DAY },
+  { on: SAVED_FEUD_DAY, context: undefined },
   { on: FREE_DAYS[3] },
 ];
 const DECLINED_POSITION = 5;
@@ -87,7 +89,7 @@ function resultText(reference: string, facts: readonly Fact[]): string {
   return JSON.stringify({
     ...requestToDo,
     [REQUEST_REFERENCE]: reference,
-    events: facts.map(({ on, typeId = MEDIA_STORM }, index) => ({
+    events: facts.map(({ on, typeId = MEDIA_STORM, ...given }, index) => ({
       [EVENT_TYPE]: typeId,
       [PUBLIC_DATE]: on,
       description: 'The press covers the player for two days.',
@@ -99,7 +101,9 @@ function resultText(reference: string, facts: readonly Fact[]): string {
           [PUBLICATION_DATE]: on === NONEXISTENT_DAY ? FREE_DAYS[0] : on,
         },
       ],
+      context: CONTEXT,
       confidence: 'high',
+      ...given,
     })),
   });
 }
@@ -239,18 +243,22 @@ describe('the whole import screen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
   let request: RequestRow;
   let world: World;
 
-  /** What the actions answer of a text: the preview of the real check, or its refusal. */
-  async function shownOf(text: string, given: Partial<CheckDecisions> = {}): Promise<ShownPreview> {
-    const input = { requestId: request.id, text, decisions: { ...NO_DECISION, ...given } };
+  /** What the real check answers of a text, for a request that exists. */
+  async function checkedOf(input: CheckInput): Promise<ShownPreview['checked']> {
     const checked = await check(db, input);
-    if (!checked.ok && checked.error.kind === 'request_not_found') {
+    if (checked.ok) {
+      return checked;
+    }
+    if (checked.error.kind === 'request_not_found') {
       throw new Error('The request of the test is gone.');
     }
-    const shown = await shownPreview(
-      db,
-      { ...input, checked: checked.ok ? checked : err(checked.error) },
-      AT,
-    );
+    return err(checked.error);
+  }
+
+  /** What the actions answer of a text: its preview, or the result refused whole. */
+  async function shownOf(text: string, given: Partial<CheckDecisions> = {}): Promise<ShownPreview> {
+    const input = { requestId: request.id, text, decisions: { ...NO_DECISION, ...given } };
+    const shown = await shownPreview(db, { ...input, checked: await checkedOf(input) }, AT);
     if (!shown.ok) {
       throw new Error(`No preview: ${shown.error}`);
     }

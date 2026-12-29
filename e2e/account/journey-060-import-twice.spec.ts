@@ -18,6 +18,10 @@ const PARTIAL_IMPORT = /^1 refused event will be missing from the backtest/u;
 const REFUSED_DATE = '2025-02-30';
 const OTHER_REFUSED_DATE = '2025-02-31';
 
+// A login and two whole imports, whose long previews the accessibility watch checks at each
+// step: three times Playwright's thirty seconds.
+const TWO_IMPORTS_MS = 90_000;
+
 const pasteArea = (page: Page) => page.getByRole('textbox', { name: 'Pasted text' });
 const preview = (page: Page) => page.getByRole('region', { name: 'Result of the check' });
 const summary = (page: Page) => page.getByRole('region', { name: 'Summary' });
@@ -61,6 +65,7 @@ test.describe('two imports of one request', () => {
     page,
     instance,
   }) => {
+    test.setTimeout(TWO_IMPORTS_MS);
     await logInAsOwner(page);
     const seeded = await instance.seed('own-request-to-do');
     const text = pastedResult(seeded);
