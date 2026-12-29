@@ -219,6 +219,11 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await called({ 'external-trigger': ago(5) });
   }, DATABASE_TEST_TIMEOUT_MS);
 
+  /** The rows that the check gives. */
+  const found = async () => {
+    const { services } = await deployed.checkInstallation();
+    return services;
+  };
   const written = async () =>
     db
       .select({ message: journalEntries.messageKey, params: journalEntries.messageParams })
@@ -284,9 +289,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     it('[TRV-47] fails the trigger alone when it never called', async () => {
       processFakeRuntimeCache().evict(TICKS);
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(
+      expect(await found()).toStrictEqual(
         rows([
           'trigger_service',
           'The trigger service has never called: check that the Cloudflare Worker runs and holds the same CRON_SECRET as the deployment.',
@@ -297,9 +300,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     it('[TRV-47] fails the stats source alone when it does not answer', async () => {
       fakeStatsSource().inject({ kind: 'outage', times: 1 });
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(rows(['stats_source', SOURCE_SILENT]));
+      expect(await found()).toStrictEqual(rows(['stats_source', SOURCE_SILENT]));
     });
 
     it.each<readonly [string, 'get' | 'set' | 'delete', CacheRead]>([
@@ -310,18 +311,14 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ])('[TRV-47] fails the runtime cache alone when %s', async (_name, operation, answer) => {
       onOwnKey(operation, answering(answer));
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(rows(['runtime_cache', CACHE_FAILS]));
+      expect(await found()).toStrictEqual(rows(['runtime_cache', CACHE_FAILS]));
     });
 
     it('[TRV-47] says that the calls of the trigger are unknown while the runtime cache fails', async () => {
       watchLog();
       processFakeRuntimeCache().setAvailable(false);
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(
+      expect(await found()).toStrictEqual(
         rows(
           ['runtime_cache', CACHE_FAILS],
           [
@@ -336,9 +333,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await setOwnerParam(db, 'display.timeZone', 'America/New_York');
       await called({ 'external-trigger': ago(180), [SECRETS.CRON_SECRET]: ago(600) });
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(
+      expect(await found()).toStrictEqual(
         rows([
           'trigger_service',
           'The trigger service last called on Wed 25 Nov 2026, 01:30: check that the Cloudflare Worker runs and holds the same CRON_SECRET as the deployment. Last calls: external-trigger (Wed 25 Nov 2026, 01:30), [secret] (Tue 24 Nov 2026, 18:30).',
@@ -350,25 +345,34 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       const log = watchLog();
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       onTestFinished(() => {
+        // The spies first: restored later, they would put the fake timers back.
+        vi.restoreAllMocks();
         vi.useRealTimers();
       });
-      const late = vi.fn(async () => {
-        await new Promise((resolve) => {
-          setTimeout(resolve, 26_000);
-        });
-        return { ok: true, value: null } as const;
-      });
+      const late = vi.fn(
+        async () =>
+          new Promise<CacheRead>((resolve) => {
+            setTimeout(resolve, 26_000, { ok: true, value: null });
+          }),
+      );
       onOwnKey('delete', late);
+      const timers = vi.spyOn(globalThis, 'setTimeout');
+      const cleared = vi.spyOn(globalThis, 'clearTimeout');
+      // The limits still running: PGlite sets timers too, so only those of 25 s count.
+      const running = () => {
+        const ended = new Set<unknown>(cleared.mock.calls.map(([timer]) => timer));
+        return timers.mock.calls.filter(
+          ([, delay], nth) => delay === 25_000 && !ended.has(timers.mock.results[nth]?.value),
+        );
+      };
+
+      const onlyCacheRuns = () => {
+        expect(late).toHaveBeenCalledOnce();
+        expect(running()).toHaveLength(1);
+      };
 
       const checking = deployed.checkInstallation();
-      // Once every other check has ended, two timers are left: the cache's and its limit.
-      await vi.waitFor(
-        () => {
-          expect(late).toHaveBeenCalledOnce();
-          expect(vi.getTimerCount()).toBe(2);
-        },
-        { timeout: 10_000 },
-      );
+      await vi.waitFor(onlyCacheRuns, { timeout: 10_000 });
       await vi.advanceTimersByTimeAsync(26_000);
       const check = await checking;
 
@@ -443,9 +447,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         sql`ALTER TABLE journal_entries ADD CONSTRAINT refused CHECK (message_key NOT LIKE 'installation_check%')`,
       );
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(rows());
+      expect(await found()).toStrictEqual(rows());
       expect(log()).toStrictEqual([
         expect.stringContaining('could not write the wake plan'),
         expect.stringContaining('"step":"journal"'),
@@ -456,9 +458,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       watchLog();
       await db.execute(sql`ALTER TABLE parameter_overrides RENAME TO parameter_overrides_away`);
 
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(
+      expect(await found()).toStrictEqual(
         rows(
           ['database', STOPPED],
           ['stats_source', STOPPED],
@@ -476,9 +476,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     vi.spyOn(db, 'execute').mockRejectedValue(new Error('connection refused'));
     onOwnKey('get', answering(CACHE_DOWN));
 
-    const check = await deployed.checkInstallation();
-
-    expect(check.services).toStrictEqual(
+    expect(await found()).toStrictEqual(
       withoutDatabase(
         'The database did not answer: run the check again in a minute, then look at the Neon console if it fails again.',
         ['runtime_cache', CACHE_FAILS],
@@ -504,9 +502,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await everyQuotaLimitEntered(db);
     host.check = hostCheck;
 
-    const check = await deployed.checkInstallation();
-
-    expect(check.services).toStrictEqual(
+    expect(await found()).toStrictEqual(
       rows([
         'hosting',
         'The host does not give VERCEL_ENV, VERCEL_DEPLOYMENT_ID: turn on "Enable access to System Environment Variables" in the Vercel project settings, then deploy again.',
@@ -539,9 +535,7 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   describe('the quota limits', () => {
     it('[TRV-47] [CL-TRV-12] fails the row of each service whose limits are not entered, by their labels and the sheet that gives them, and names none of Lot 2', async () => {
-      const check = await deployed.checkInstallation();
-
-      expect(check.services).toStrictEqual(NONE_ENTERED);
+      expect(await found()).toStrictEqual(NONE_ENTERED);
       expect(await written()).toStrictEqual([
         { message: 'installation_check_failed', params: { failedCount: 4 } },
       ]);
