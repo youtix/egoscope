@@ -8,7 +8,8 @@ import { requireSession } from '@/lib/auth';
 import { transaction } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { changedElsewhere, err, toActionState } from '@/lib/result';
-import { sheetFieldLabel } from '@/lib/screen-parts';
+import { sheetFieldLabel, sheetRefusalErrors } from '@/lib/screen-parts';
+import { coverageThresholdBounds } from '@/lib/taxonomy';
 import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 
 import { COMMENT_FIELD, REASON_FIELD } from './sheet-block-fields';
@@ -24,6 +25,7 @@ import type {
 } from '@/lib/result';
 import type {
   EventTypeRow,
+  ReactivationRefusal,
   RejectionRefusal,
   ReopeningRefusal,
   WithdrawalRefusal,
@@ -48,12 +50,24 @@ export type DecisionState = ActionState<CurrentSheet>;
 /** A rejection whose form names no reason of the closed list (TAX-13). */
 export const REASON_MISSING = { kind: 'reason_missing' } as const;
 
+/** What the operation of a decision refuses (TAX-10, CL-IHM-18). */
+type OperationRefusal =
+  RejectionRefusal | ReopeningRefusal | WithdrawalRefusal | ReactivationRefusal;
+
+/** A refusal that only a reactivation gives (TAX-32). */
+type ReactivationOnlyRefusal = Extract<
+  ReactivationRefusal,
+  Readonly<{
+    kind: 'not_withdrawn' | 'absorbed_by_merge' | 'withdrawn_by_split' | 'unconfirmed_points';
+  }>
+>;
+
 /**
  * Why a decision was not taken, other than "changed elsewhere": a refusal of its operation,
  * a rejection without its reason, or a server that cannot answer.
  */
 export type DecisionRefusal =
-  | Exclude<RejectionRefusal | ReopeningRefusal | WithdrawalRefusal, ChangedElsewhere<EventTypeRow>>
+  | Exclude<OperationRefusal, ChangedElsewhere<EventTypeRow>>
   | typeof REASON_MISSING
   | Readonly<{ kind: 'unavailable' }>;
 
@@ -61,7 +75,7 @@ export type DecisionRefusal =
 export type DecisionRun = (
   tx: Transaction,
   target: DecisionTarget,
-) => Promise<Result<EventTypeRow, RejectionRefusal | ReopeningRefusal | WithdrawalRefusal>>;
+) => Promise<Result<EventTypeRow, OperationRefusal>>;
 
 const NO_LONGER_EXISTS = { kind: 'no_longer_exists' } as const;
 const UNAVAILABLE = { kind: 'unavailable' } as const;
@@ -89,8 +103,26 @@ function onField(field: string, messages: readonly string[]): FailureMessage {
   return { message: messages.join(' '), fieldErrors: { [field]: messages } };
 }
 
-/** What the form says of a refusal, on the whole form or on the field it concerns (CL-TAX-11, CL-IHM-19). */
-function refusalMessage(refusal: DecisionRefusal): FailureMessage {
+/** The answer to a checklist with unconfirmed points: the error of each one beside its box (TAX-12, TAX-32). */
+function onUnconfirmedPoints(
+  refusal: Extract<ReactivationOnlyRefusal, Readonly<{ kind: 'unconfirmed_points' }>>,
+): FailureMessage {
+  const errors = Object.entries(
+    sheetRefusalErrors(refusal, { prefix: '', bounds: coverageThresholdBounds }),
+  );
+  return {
+    message: errors.map(([, message]) => message).join(' '),
+    fieldErrors: Object.fromEntries(errors.map(([name, message]) => [name, [message]])),
+  };
+}
+
+/**
+ * What the form says of a refusal other than those of a reactivation alone, on the whole
+ * form or on the field it concerns (CL-TAX-11, CL-IHM-19).
+ */
+function refusalMessage(
+  refusal: Exclude<DecisionRefusal, ReactivationOnlyRefusal>,
+): FailureMessage {
   switch (refusal.kind) {
     case 'no_longer_exists': {
       return { message: sentence('interface.itemNoLongerExists') };
@@ -129,6 +161,35 @@ function refusalMessage(refusal: DecisionRefusal): FailureMessage {
       return { message: sentence('taxonomy.decisionNotSaved') };
     }
   }
+}
+
+/** What the form says of a refusal that only a reactivation gives (TAX-32, CL-IHM-19). */
+function reactivationRefusalMessage(refusal: ReactivationOnlyRefusal): FailureMessage {
+  switch (refusal.kind) {
+    case 'not_withdrawn': {
+      const status = label('EventTypeStatus', refusal.status);
+      return { message: sentence('taxonomy.typeNoLongerWithdrawn', { status }) };
+    }
+    case 'absorbed_by_merge': {
+      return { message: sentence('taxonomy.mergedTypeNotReactivated') };
+    }
+    case 'withdrawn_by_split': {
+      return { message: sentence('taxonomy.splitTypeNotReactivated') };
+    }
+    case 'unconfirmed_points': {
+      return onUnconfirmedPoints(refusal);
+    }
+  }
+}
+
+/** Whether only a reactivation gives `refusal` (TAX-32). */
+function isReactivationOnly(refusal: DecisionRefusal): refusal is ReactivationOnlyRefusal {
+  return (
+    refusal.kind === 'not_withdrawn' ||
+    refusal.kind === 'absorbed_by_merge' ||
+    refusal.kind === 'withdrawn_by_split' ||
+    refusal.kind === 'unconfirmed_points'
+  );
 }
 
 /** The text of an element of a sheet, "None" while it is empty (TAX-01). */
@@ -178,7 +239,7 @@ function currentSheetOf(row: EventTypeRow): CurrentSheet {
 
 /** A refusal as the form shows it: the type as it now stands for a stale version (CL-IHM-18). */
 function shownRefusal(
-  error: RejectionRefusal | ReopeningRefusal | WithdrawalRefusal | DatabaseError,
+  error: OperationRefusal | DatabaseError,
 ): DecisionRefusal | ChangedElsewhere<CurrentSheet> {
   if (error.kind === 'database-not-configured') {
     return UNAVAILABLE;
@@ -193,7 +254,8 @@ function messagesOf(succeeded: string): ActionMessages<DecisionRefusal> {
   return {
     succeeded,
     changedElsewhere: sentence('interface.changedElsewhereMessage'),
-    failed: refusalMessage,
+    failed: (refusal) =>
+      isReactivationOnly(refusal) ? reactivationRefusalMessage(refusal) : refusalMessage(refusal),
   };
 }
 

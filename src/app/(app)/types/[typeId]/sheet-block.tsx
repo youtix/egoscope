@@ -7,12 +7,14 @@ import { cache } from 'react';
 import { eventTypes, getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
-import { getType } from '@/lib/taxonomy';
+import { checklistFor, getType } from '@/lib/taxonomy';
 import { formatZoneStatement } from '@/lib/time';
-import { Card, GlossaryTerm, LinkButton } from '@/lib/ui';
+import { Button, Card, GlossaryTerm, LinkButton, Notice } from '@/lib/ui';
 import { sentence, valueLabel } from '@/lib/wording';
 
 import { RejectDecision, ReopenDecision, WithdrawDecision } from './decision-dialogs';
+import { reactivateTypeAction } from './reactivation-actions';
+import { ReactivateDecision } from './reactivation-form';
 import { rejectType, reopenType } from './sheet-block-actions';
 import { IllustrationSources, SheetFacts } from './sheet-facts';
 import { withdrawTypeAction } from './withdrawal-actions';
@@ -73,6 +75,17 @@ function ValidatedLinks({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
   );
 }
 
+/**
+ * Says that the full derivation of a calendar-derived type started, while its last change of
+ * status is its reactivation, whose form is gone by then with its answer (TAX-32, CL-TAX-20).
+ */
+function DerivationNotice({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
+  const isReactivated = type.transitions.at(-1)?.from === 'withdrawn';
+  return isReactivated && type.calendarDerivation !== null ? (
+    <Notice tone="info" message={sentence('taxonomy.reactivationDerivationStarted')} />
+  ) : null;
+}
+
 /** The card of the decisions of a type. */
 function DecisionsCard({ children }: Readonly<{ children: ReactNode }>): ReactNode {
   return (
@@ -83,8 +96,36 @@ function DecisionsCard({ children }: Readonly<{ children: ReactNode }>): ReactNo
 }
 
 /**
+ * The reactivation of a withdrawn type through its checklist, unavailable with its reason
+ * for a type that a merge absorbed or a split replaced (TAX-32, CL-TAX-11).
+ */
+function Reactivation({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
+  const { id, rowVersion, withdrawalReasonKind } = type;
+  if (withdrawalReasonKind === 'merged_into' || withdrawalReasonKind === 'split_into') {
+    return (
+      <Button
+        label={sentence('taxonomy.reactivateType')}
+        disabledReason={
+          withdrawalReasonKind === 'merged_into'
+            ? sentence('taxonomy.mergedTypeNotReactivated')
+            : sentence('taxonomy.splitTypeNotReactivated')
+        }
+      />
+    );
+  }
+  return (
+    <ReactivateDecision
+      typeId={id}
+      version={rowVersion}
+      action={reactivateTypeAction}
+      points={checklistFor(type)}
+    />
+  );
+}
+
+/**
  * The decision and the links that the status of `type` offers, with the version that the
- * page shows (TAX-10, TAX-13, TAX-14, TAX-31, CL-IHM-18).
+ * page shows (TAX-10, TAX-13, TAX-14, TAX-31, TAX-32, CL-IHM-18).
  */
 function Decisions({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
   const target = { typeId: type.id, version: type.rowVersion };
@@ -112,14 +153,18 @@ function Decisions({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
     case 'validated': {
       return (
         <DecisionsCard>
+          <DerivationNotice type={type} />
           <WithdrawDecision {...target} action={withdrawTypeAction} />
           <ValidatedLinks type={type} />
         </DecisionsCard>
       );
     }
     case 'withdrawn': {
-      // PT-screen-type-reactivation adds here the reactivation of a type that the owner withdrew.
-      return null;
+      return (
+        <DecisionsCard>
+          <Reactivation type={type} />
+        </DecisionsCard>
+      );
     }
   }
 }
@@ -129,8 +174,8 @@ function Decisions({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
  * proposal's illustration sources in their stored order (CL-TAX-16), then the decisions
  * and links that its status allows: reject and the links to validate and edit for a
  * proposal; reopen for a rejected type; withdraw and the links to edit, review the events,
- * the trend and split, never split for a calendar-derived type, for a validated type; none
- * for a withdrawn type (CL-TAX-20). An unknown type is a missing page (CL-IHM-19).
+ * the trend and split, never split for a calendar-derived type, for a validated type;
+ * reactivate for a withdrawn type (TAX-32, CL-TAX-20). An unknown type is a missing page (CL-IHM-19).
  */
 export async function SheetBlock({ typeId }: Readonly<{ typeId: string }>): Promise<ReactNode> {
   // The sheet is read at the time of the request, never in a prerender.
