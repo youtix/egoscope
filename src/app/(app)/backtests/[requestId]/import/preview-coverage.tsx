@@ -1,4 +1,4 @@
-import { formatDate } from '@/lib/time';
+import { formatDate, toIsoDate } from '@/lib/time';
 import { Card, DefinitionList, Disclosure, GlossaryTerm } from '@/lib/ui';
 import { formatCount, sentence } from '@/lib/wording';
 
@@ -44,8 +44,8 @@ function RetainedPeriods({
       items={periods.map(({ eventTypeId, startOn, endOn }) => ({
         term: typeName(typeNames, eventTypeId),
         details: sentence('backtests.requestPeriod', {
-          start: formatDate(startOn),
-          end: formatDate(endOn),
+          start: formatDate(toIsoDate(startOn)),
+          end: formatDate(toIsoDate(endOn)),
         }),
       }))}
     />
@@ -54,10 +54,10 @@ function RetainedPeriods({
 
 /** A gap of one type: from a day, or from his first NBA game while its date is unknown (CL-IMP-09). */
 function gapText({ startOn, endOn }: Coverage['coverageGaps'][number], type: string): string {
-  const end = formatDate(endOn);
+  const end = formatDate(toIsoDate(endOn));
   return startOn === undefined
     ? sentence('backtests.uncoveredFromFirstGame', { type, end })
-    : sentence('backtests.uncoveredSince', { type, start: formatDate(startOn), end });
+    : sentence('backtests.uncoveredSince', { type, start: formatDate(toIsoDate(startOn)), end });
 }
 
 /** The requested days that the import leaves uncovered, or that there are none (IMP-10, IHM-56). */
