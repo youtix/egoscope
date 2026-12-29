@@ -65,6 +65,10 @@ async function rowsOf(db: Database, written: OwnBereavementEvent) {
       .from(journalEntries)
       .where(inArray(journalEntries.id, entryIds))
       .orderBy(asc(journalEntries.id)),
+    playerEntries: await db
+      .select()
+      .from(journalEntries)
+      .where(eq(journalEntries.playerId, playerId)),
     importEntries: await db
       .select()
       .from(journalEntries)
@@ -170,6 +174,7 @@ describe('ownBereavementEvent', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { messageKey: 'historical_event_corrected', playerEventId: first.id },
         { messageKey: 'historical_event_corrected', playerEventId: second.id },
       ],
+      playerEntries: [],
       importEntries: [{ messageKey: 'import_saved', playerEventId: null, playerId: null }],
       details: [
         { details: { operation: 'historical-event-correction' } },

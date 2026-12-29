@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 
-import { cases, followedPlayers, importEventOutcomes } from '@/lib/db';
+import { cases, followedPlayers, importEventOutcomes, journalEntries } from '@/lib/db';
 import { record } from '@/lib/journal';
 import { getParam } from '@/lib/params';
 import { endOfDayPacific, now, toIsoDate, userDay } from '@/lib/time';
@@ -71,6 +71,17 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
     .from(followedPlayers)
     .where(eq(followedPlayers.displayName, playerName(key)));
   return players.length > 0;
+}
+
+/**
+ * The paused player of the instance `key`, without the journal entry of the pause that the
+ * factory writes: it names him, and only the entries about his events may, so that a journey
+ * that reads the journal of the day after their withdrawal finds his name nowhere.
+ */
+async function insertQuietPlayer(db: Database, key: InstanceKey) {
+  const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
+  await db.delete(journalEntries).where(eq(journalEntries.playerId, player.id));
+  return player;
 }
 
 /** What every row of an event of the instance names. */
@@ -154,7 +165,7 @@ async function writeEvent(db: Database, owner: Owner, content: Content): Promise
  */
 async function write(db: Database, key: InstanceKey): Promise<OwnBereavementEvent> {
   const eventType = await validatedBereavementType(db);
-  const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
+  const player = await insertQuietPlayer(db, key);
   const types = [{ eventTypeId: BEREAVEMENT, ...PERIOD }];
   const request = await insertRequest(db, { playerId: player.id, types });
   const imported = await insertImport(db, { request, covered: types });
