@@ -1,0 +1,93 @@
+{
+  "format": "egoscope-backtest",
+  "format_version": "1.0",
+  "request_reference": "REQ-2026-0001",
+  "player": { "id": "0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f04", "name": "Corwin Ashgrove" },
+  "covered_types": ["media-storm"],
+  "covered_period": { "start": "2020-10-01", "end": "2021-06-30" },
+  "events": [
+    {
+      "event_type": "media-storm",
+      "public_date": "2020-11-02",
+      "description": "Every national outlet covers the player after a tense press conference.",
+      "sources": [
+        {
+          "url": "https://www.national-sports.example/news/corwin-ashgrove-press-conference",
+          "outlet": "A national sports outlet (fictitious)",
+          "title": "Corwin Ashgrove and the press, a tense evening",
+          "publication_date": "2020-11-02"
+        },
+        {
+          "url": "https://www.regional-daily.example/sports/the-day-after-corwin-ashgrove",
+          "outlet": "A regional daily (fictitious)",
+          "title": "The day after Corwin Ashgrove spoke",
+          "publication_date": "2020-11-03"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "high"
+    },
+    {
+      "event_type": "media-storm",
+      "public_date": "2021-01-15",
+      "description": "The sports shows spend two days on the player and a missed team flight.",
+      "sources": [
+        {
+          "url": "https://www.sports-channel.example/evening/corwin-ashgrove-missed-flight",
+          "outlet": "A sports channel (fictitious)",
+          "title": "Corwin Ashgrove misses the team flight",
+          "publication_date": "2021-01-15"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "high"
+    },
+    {
+      "event_type": "media-storm",
+      "public_date": "2021-03-02",
+      "description": "Reports of an argument at practice lead the front page of every sports site.",
+      "sources": [
+        {
+          "url": "https://www.national-sports.example/news/corwin-ashgrove-argument-at-practice",
+          "outlet": "A national sports outlet (fictitious)",
+          "title": "An argument at practice puts Corwin Ashgrove on every front page",
+          "publication_date": "2021-03-02"
+        }
+      ],
+      "context": { "injury_return": "unknown", "game_stakes": "high" },
+      "confidence": "medium"
+    },
+    {
+      "event_type": "media-storm",
+      "public_date": "2021-07-12",
+      "description": "The summer shows cover the player and their contract for a whole week.",
+      "sources": [
+        {
+          "url": "https://www.regional-daily.example/sports/corwin-ashgrove-summer-contract",
+          "outlet": "A regional daily (fictitious)",
+          "title": "Corwin Ashgrove, the contract of the summer",
+          "publication_date": "2021-07-12"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "high"
+    },
+    {
+      "event_type": "locker-room-quarrel",
+      "public_date": "2021-04-06",
+      "description": "Two outlets describe a quarrel between the player and a teammate after a loss.",
+      "sources": [
+        {
+          "url": "https://www.sports-channel.example/evening/corwin-ashgrove-quarrel",
+          "outlet": "A sports channel (fictitious)",
+          "title": "A quarrel around Corwin Ashgrove",
+          "publication_date": "2021-04-06"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "high"
+    }
+  ],
+  "unverified_leads": [],
+  "limitations": ["Subscriber-only articles were not consulted."]
+}

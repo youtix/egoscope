@@ -30,6 +30,10 @@ export type { SampledSource, SourceVerdict, SpotCheck, SpotCheckVerdict } from '
 export type { AttachmentOffer, TieOffer } from './preview-tie';
 
 // save.ts: save
+export { save } from './save';
+export type { SaveAnswer } from './save';
+export type { SaveInput } from './save-judgment';
+export type { SaveConfirmations, SaveRefusal } from './save-refusals';
 
 // correction-message.ts: correctionMessage
 export { correctionMessage } from './correction-message';
