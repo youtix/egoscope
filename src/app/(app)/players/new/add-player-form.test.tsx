@@ -2,7 +2,9 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { useRouter } from 'next/navigation';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { paths } from '@/lib/navigation';
 
@@ -19,6 +21,9 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
+
+// The one script of a form that the server renders.
+const INLINE_SCRIPT = /<script[^>]*>(.*?)<\/script>/su;
 
 const OTHER_PAGE = paths.player('0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f02');
 const SEARCH = 'Find the candidates';
@@ -72,10 +77,47 @@ function renderForm({
   return { ...render(form), findCandidates, addPlayer, user: userEvent.setup() };
 }
 
+/**
+ * The form as the server sends it, before the page's code has loaded: its HTML, whose inline
+ * script, React's own, keeps what is sent until then. `load` is that code loading.
+ */
+function serveForm() {
+  const findCandidates = vi.fn<AddPlayerAction>().mockResolvedValue(FOUND);
+  const addPlayer = vi.fn<AddPlayerAction>().mockResolvedValue(FOUND);
+  const form = (
+    <AddPlayerForm
+      findCandidates={findCandidates}
+      addPlayer={addPlayer}
+      teams={TEAMS}
+      isDirectoryRead
+    />
+  );
+  const view = renderToString(form);
+  const container = document.createElement('div');
+  container.innerHTML = view.replace(INLINE_SCRIPT, '');
+  // A script that comes from innerHTML never runs: a new one with its text does.
+  const script = document.createElement('script');
+  script.textContent = INLINE_SCRIPT.exec(view)?.[1] ?? '';
+  document.body.append(container, script);
+  onTestFinished(() => {
+    container.remove();
+    script.remove();
+  });
+  const load = async (): Promise<void> => {
+    const root = await act(() => hydrateRoot(container, form));
+    onTestFinished(() => {
+      act(() => {
+        root.unmount();
+      });
+    });
+  };
+  return { findCandidates, addPlayer, load, user: userEvent.setup() };
+}
+
 const nameField = () => screen.getByRole('textbox', { name: 'Name' });
 const teamField = () => screen.getByRole('combobox', { name: 'Current team' });
-const press = async (user: ReturnType<typeof userEvent.setup>, name: string) =>
-  user.click(screen.getByRole('button', { name }));
+type User = ReturnType<typeof userEvent.setup>;
+const press = async (user: User, name: string) => user.click(screen.getByRole('button', { name }));
 
 /** Says that axe finds nothing in the form as it stands. */
 async function expectAccessible(container: HTMLElement): Promise<void> {
@@ -169,6 +211,51 @@ describe('AddPlayerForm', () => {
     ]);
     expect(findCandidates).toHaveBeenCalledOnce();
   });
+
+  it('[JOU-10] searches with Enter after a refused save, and saves no second time', async () => {
+    const message = 'Nothing is saved yet.';
+    const { user, findCandidates, addPlayer } = renderForm({
+      refused: { ...NOTHING_SHOWN, message },
+    });
+    await press(user, SAVE);
+    await screen.findByText(message);
+
+    await user.type(nameField(), 'Zeno Quarry{Enter}');
+
+    await screen.findByRole('radiogroup', CANDIDATES);
+    expect(findCandidates).toHaveBeenCalledOnce();
+    expect(addPlayer).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { pressed: 'the search button', send: async (user: User) => press(user, SEARCH) },
+    { pressed: 'Enter', send: async (user: User) => user.type(nameField(), '{Enter}') },
+    { pressed: 'the save button', send: async (user: User) => press(user, SAVE) },
+  ])(
+    "[JOU-10] searches and never saves when $pressed is pressed before the page's code has loaded",
+    async ({ send }) => {
+      const { user, load, findCandidates, addPlayer } = serveForm();
+      await user.selectOptions(teamField(), 'Harbor City Gulls');
+      await user.type(nameField(), 'Zeno Quarry');
+      await send(user);
+
+      await load();
+
+      await screen.findByRole('radiogroup', CANDIDATES);
+      expect(addPlayer).not.toHaveBeenCalled();
+      expect(findCandidates).toHaveBeenCalledOnce();
+      expect([...(findCandidates.mock.calls[0]?.[1] ?? [])]).toStrictEqual([
+        ['displayName', 'Zeno Quarry'],
+        ['team', '7'],
+      ]);
+
+      await press(user, SAVE);
+
+      await waitFor(() => {
+        expect(addPlayer).toHaveBeenCalledOnce();
+      });
+    },
+  );
 
   it('[CA-JOU-02] [JOU-05] shows a full list with everything typed and chosen kept', async () => {
     const message = 'The list already has 30 active players, the maximum.';

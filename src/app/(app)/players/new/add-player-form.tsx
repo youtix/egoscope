@@ -77,13 +77,12 @@ function TeamField({ teams }: Readonly<{ teams: readonly TeamName[] }>): ReactNo
 }
 
 /** "Find the candidates", which says why it is unavailable offline (IHM-58). */
-function SearchButton({ onSearch }: Readonly<{ onSearch: () => void }>): ReactNode {
+function SearchButton(): ReactNode {
   const isOffline = useOnlineStatus() === 'offline';
   return (
     <Button
       type="submit"
       label={sentence('players.findCandidates')}
-      onClick={onSearch}
       {...(isOffline && { disabledReason: sentence('interface.unavailableOffline') })}
     />
   );
@@ -100,11 +99,13 @@ function VisitedForm({
   teams,
   isDirectoryRead,
 }: AddPlayerFormProps): ReactNode {
-  // The form data do not say which button sent them: the search button says it here.
-  const isSearchAskedRef = useRef(false);
+  // The form data do not say which button sent them: the save button says it here. A press made
+  // before the page's code has loaded says nothing, since React sends its form data later without
+  // the click: it searches, which writes nothing.
+  const isSaveAskedRef = useRef(false);
   const [state, dispatch] = useActionState<AddPlayerState, FormData>(async (previous, formData) => {
-    const action = isSearchAskedRef.current ? findCandidates : addPlayer;
-    isSearchAskedRef.current = false;
+    const action = isSaveAskedRef.current ? addPlayer : findCandidates;
+    isSaveAskedRef.current = false;
     return action(previous, formData);
   }, NOTHING_SHOWN);
   return (
@@ -129,16 +130,17 @@ function VisitedForm({
       <VariantList />
       <TeamField teams={teams} />
       <div>
-        <SearchButton
-          onSearch={() => {
-            isSearchAskedRef.current = true;
-          }}
-        />
+        <SearchButton />
       </div>
       <CandidateList name={IDENTITY_FIELD} search={shownSearch(state.search, isDirectoryRead)} />
       <SharedNames sharedNames={state.sharedNames} />
       <div>
-        <OnlineOnlySubmit label={sentence('players.saveNewPlayer')} />
+        <OnlineOnlySubmit
+          label={sentence('players.saveNewPlayer')}
+          onClick={() => {
+            isSaveAskedRef.current = true;
+          }}
+        />
       </div>
     </Form>
   );
@@ -148,8 +150,9 @@ function VisitedForm({
  * The form that adds a player (IHM-66, JOU-08 to JOU-10): the name, the name variants, the
  * current team, the candidates of the stats source, searched when the owner asks and never at
  * a keystroke, the names shared with other followed players, then the save. The search comes
- * before the save, so that Enter searches and never saves. Every answer keeps what was typed
- * and chosen. Offline, both buttons say why they are unavailable (IHM-58).
+ * before the save, so that Enter searches and never saves; only a press on the save button of
+ * the loaded page saves. Every answer keeps what was typed and chosen. Offline, both buttons
+ * say why they are unavailable (IHM-58).
  *
  * Next.js keeps a screen that the owner leaves with its state, so the form starts afresh at
  * each new visit, which `bfcacheId` names.

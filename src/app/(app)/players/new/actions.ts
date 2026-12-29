@@ -178,9 +178,9 @@ export async function findCandidates(
  * Adds the player, for an open session only (IHM-66, JOU-07, JOU-10, TRV-58). A name shared
  * with another followed player that this form has not shown yet is shown first, and nothing
  * is written; the next save passes (JOU-09, CL-JOU-04). The addition is one transaction,
- * and the player's page opens once it has committed. A refusal writes nothing, asks for no run and keeps the owner's input, with what to put
- * right: the maximum and its ways out (JOU-05), the fields, or the player who already has
- * this identity (CA-JOU-08).
+ * and the player's page opens once it has committed. A refusal writes nothing, asks for no
+ * run and keeps the owner's input, with what to put right: the maximum and its ways out
+ * (JOU-05), the fields, or the player who already has this identity (CA-JOU-08).
  */
 export async function addPlayer(
   previous: AddPlayerState,
