@@ -15,6 +15,7 @@ import { teams } from '@/lib/games';
 import { enterTeamChange, get, updateIdentity } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
+import { variantField } from '@/lib/screen-parts';
 import {
   birthdayOnNextGameDay,
   DATABASE_TEST_TIMEOUT_MS,
@@ -25,7 +26,6 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { saveIdentity } from './actions';
-import { variantField } from './schema';
 
 import type { IdentityFormState } from './schema';
 import type { Database, Transaction } from '@/lib/db';

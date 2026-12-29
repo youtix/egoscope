@@ -10,6 +10,7 @@ import { paths } from '@/lib/navigation';
 import { enterTeamChange, updateIdentity } from '@/lib/players';
 import { ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
+import { variantErrors } from '@/lib/screen-parts';
 import { registry } from '@/lib/tasks';
 import { sentence } from '@/lib/wording';
 
@@ -20,10 +21,9 @@ import {
   isSameBirthday,
   NAME_FIELD,
   stateInputOf,
-  variantField,
 } from './schema';
 
-import type { IdentityFormState, IdentityInput, SharedName, StateInput } from './schema';
+import type { IdentityFormState, IdentityInput, StateInput } from './schema';
 import type { DerivationRefusal, FullCause } from '@/lib/calendar-events';
 import type { Database, DatabaseError, Transaction } from '@/lib/db';
 import type {
@@ -34,6 +34,7 @@ import type {
   SharedVariant,
 } from '@/lib/players';
 import type { Result } from '@/lib/result';
+import type { SharedName } from '@/lib/screen-parts';
 import type { FieldErrors } from '@/lib/ui';
 
 /** What a committed save tells the action: the names he shares, and whether it recorded a derivation request. */
@@ -191,13 +192,9 @@ function sharedNamesOf(sharedVariants: readonly SharedVariant[]): readonly Share
 
 /** The errors of the refused fields, under the names of their fields, in their order (JOU-08, CL-JOU-13, CL-JOU-17). */
 function fieldErrorsOf(fields: IdentityFieldErrors): FieldErrors {
-  const variants = (fields.variants ?? []).map(({ index, problem }): [string, string] => [
-    variantField(index, 'text'),
-    sentence(problem === 'required' ? 'players.variantRequired' : 'players.variantDuplicate'),
-  ]);
   return {
     ...(fields.displayName !== undefined && { [NAME_FIELD]: sentence('players.nameRequired') }),
-    ...Object.fromEntries(variants),
+    ...variantErrors(fields.variants ?? []),
     ...(fields.birthday !== undefined && {
       [BIRTHDAY_FIELD]: sentence('players.impossibleBirthday'),
     }),
