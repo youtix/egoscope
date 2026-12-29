@@ -176,8 +176,18 @@ const onOwnKey = (operation: 'get' | 'set' | 'delete', answer: () => Promise<Cac
   );
 };
 
-const lot2Check = (check: () => Promise<readonly string[]>) =>
-  [{ service: 'notifications', needsDatabase: true, check }] as const;
+/**
+ * A failing Lot 2 check, which notes its call in `steps`: a spy that fails would print the
+ * whole database that the check is given.
+ */
+const lot2Check = (steps: string[]) => {
+  const check = async () => {
+    steps.push('lot 2');
+    await Promise.resolve();
+    return ['The webhook is missing.'];
+  };
+  return [{ service: 'notifications', needsDatabase: true, check }] as const;
+};
 
 /** A function that answers `value` a turn later, as a service does. */
 const answering =
@@ -555,11 +565,11 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   describe('the checks of Lot 2', () => {
     it('[TRV-47] never calls them while the lot is 1', async () => {
-      const check = vi.fn(answering([]));
+      const steps: string[] = [];
 
-      const { services } = await deployed.checkServices(lot2Check(check));
+      const { services } = await deployed.checkServices(lot2Check(steps));
 
-      expect(check).not.toHaveBeenCalled();
+      expect(steps).toStrictEqual([]);
       expect(services.map(({ service }) => service)).toStrictEqual(LOT_1_SERVICES);
     });
 
@@ -574,13 +584,8 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         steps.push('lot 1');
         return { ok: true, value: null };
       });
-      const check = async () => {
-        steps.push('lot 2');
-        await Promise.resolve();
-        return ['The webhook is missing.'];
-      };
 
-      const given = await checkServices(lot2Check(check));
+      const given = await checkServices(lot2Check(steps));
       const own = await checkInstallation();
 
       expect(steps.slice(0, 2)).toStrictEqual(['lot 1', 'lot 2']);
