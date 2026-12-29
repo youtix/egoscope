@@ -52,7 +52,7 @@ type WarningKind = EventImportWarningRow['kind'];
 export type NewImportWarning =
   | Readonly<{
       kind: Exclude<WarningKind, 'shared_link'>;
-      field?: string;
+      field?: NonNullable<EventImportWarningRow['field']>;
       sourceDropCause?: NonNullable<EventImportWarningRow['sourceDropCause']>;
       relatedPosition?: number;
     }>

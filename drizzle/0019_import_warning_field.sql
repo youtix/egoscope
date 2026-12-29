@@ -1,0 +1,1 @@
+ALTER TABLE "event_import_warnings" ADD CONSTRAINT "event_import_warnings_field_check" CHECK ("event_import_warnings"."field" IN ('description', 'unverified_note', 'detail', 'outlet', 'title'));

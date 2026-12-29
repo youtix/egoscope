@@ -39,6 +39,14 @@ const IMPORT_WARNING_KINDS = [
   'time_ignored',
   'possible_citation_marker',
 ] as const;
+// The format keys of the texts that a text warning names (IMP-17, CL-IMP-02, CL-IMP-07).
+const IMPORT_WARNING_FIELDS = [
+  'description',
+  'unverified_note',
+  'detail',
+  'outlet',
+  'title',
+] as const;
 // SourceDropCause (IMP-14, CL-IMP-10, CL-IMP-15).
 const SOURCE_DROP_CAUSES = [
   'incomplete_address',
@@ -146,7 +154,7 @@ export const eventImportWarnings = pgTable(
     playerEventId: eventOfRow(),
     importId: integer('import_id').references(() => imports.id, { onDelete: 'set null' }),
     kind: text('kind', { enum: IMPORT_WARNING_KINDS }).notNull(),
-    field: text('field'),
+    field: text('field', { enum: IMPORT_WARNING_FIELDS }),
     sourceDropCause: text('source_drop_cause', { enum: SOURCE_DROP_CAUSES }),
     relatedPosition: smallint('related_position'),
     // The warning goes when the other event goes: the link is then no longer shared.
@@ -156,6 +164,7 @@ export const eventImportWarnings = pgTable(
   },
   (table) => [
     check('event_import_warnings_kind_check', oneOf(table.kind, IMPORT_WARNING_KINDS)),
+    check('event_import_warnings_field_check', oneOf(table.field, IMPORT_WARNING_FIELDS)),
     check(
       'event_import_warnings_source_drop_cause_check',
       oneOf(table.sourceDropCause, SOURCE_DROP_CAUSES),

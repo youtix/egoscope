@@ -134,6 +134,13 @@
       "when": 1798542141997,
       "tag": "0018_import_warning_source_position",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798565934016,
+      "tag": "0019_import_warning_field",
+      "breakpoints": true
     }
   ]
 }

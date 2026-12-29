@@ -21,11 +21,8 @@ export type HistoricalFactsInput = Readonly<{
 /** A type, as far as a warning names it: its sheet's name. */
 type NamedType = Readonly<{ sheet: Readonly<{ name: string }> }>;
 
-// The stored keys of the texts that a text warning names (CL-IMP-02).
-const WARNING_TEXT_FIELDS = ['description', 'unverified_note', 'detail'] as const;
-
-/** The stored key of the text that a text warning names. */
-type WarningTextField = (typeof WARNING_TEXT_FIELDS)[number];
+/** The stored key of the text that a text warning names (CL-IMP-02). */
+type WarningTextField = NonNullable<ImportWarning['field']>;
 
 /**
  * The words that write a stored key in a warning's label, those that the import's own
@@ -43,6 +40,12 @@ function writtenField(field: WarningTextField): string {
     case 'detail': {
       return sentence('imports.warningFieldContextDetail');
     }
+    case 'outlet': {
+      return sentence('imports.warningFieldOutlet');
+    }
+    case 'title': {
+      return sentence('imports.warningFieldTitle');
+    }
   }
 }
 
@@ -56,20 +59,6 @@ function stored<T>(value: T | null, what: string): T {
   return value;
 }
 
-/** Whether a stored key is one of the texts that a warning may name. */
-function isWarningTextField(field: string): field is WarningTextField {
-  return WARNING_TEXT_FIELDS.some((known) => known === field);
-}
-
-/** The words of the text that a text warning names; any other stored key is a bug, never shown. */
-function fieldWords(field: string | null): string {
-  const key = stored(field, 'the text it names');
-  if (!isWarningTextField(key)) {
-    throw new Error(`A text warning names the unknown text ${key}.`);
-  }
-  return writtenField(key);
-}
-
 /** A label that a placeholder starts, begun with a capital: "Description too long, ignored". */
 function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -78,6 +67,19 @@ function capitalized(text: string): string {
 /** The position of the source that a warning concerns, written. */
 function positionOf(warning: ImportWarning): string {
   return formatCount(stored(warning.relatedPosition, 'the position of its source'));
+}
+
+/**
+ * The label of a warning that a source may have raised as well as the event itself, naming
+ * the source when one did, by its place in the result as pasted, which is not its number
+ * among the saved sources (IMP-19, CL-IMP-02). Of the kinds written through here, the
+ * database gives a position to `possible_citation_marker`, `non_standard_date` and
+ * `time_ignored` alone.
+ */
+function onSource(text: string, { relatedPosition }: ImportWarning): string {
+  return relatedPosition === null
+    ? text
+    : sentence('imports.warningOnSource', { warning: text, n: formatCount(relatedPosition) });
 }
 
 /**
@@ -144,8 +146,8 @@ function valuedLine(
     case 'text_too_long_ignored':
     case 'text_quotation_mark_ignored':
     case 'possible_citation_marker': {
-      const field = fieldWords(warning.field);
-      return capitalized(valueLabel('ImportWarningKind', kind, { field }));
+      const field = writtenField(stored(warning.field, 'the text it names'));
+      return onSource(capitalized(valueLabel('ImportWarningKind', kind, { field })), warning);
     }
     case 'shared_link': {
       return sharedLink(stored(warning.relatedPlayerEventId, 'the other event'));
@@ -157,7 +159,7 @@ function valuedLine(
 function warningLine(warning: ImportWarning, type: NamedType | null): ReactNode {
   const { kind } = warning;
   return isPlainKind(kind)
-    ? valueLabel('ImportWarningKind', kind)
+    ? onSource(valueLabel('ImportWarningKind', kind), warning)
     : valuedLine(kind, warning, type);
 }
 

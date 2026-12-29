@@ -52,7 +52,7 @@ export type PlayerEventSource = Readonly<{
 export type ImportWarning = Readonly<{
   importId: number | null;
   kind: EventImportWarningRow['kind'];
-  field: string | null;
+  field: EventImportWarningRow['field'];
   sourceDropCause: EventImportWarningRow['sourceDropCause'];
   relatedPosition: number | null;
   relatedPlayerEventId: number | null;
