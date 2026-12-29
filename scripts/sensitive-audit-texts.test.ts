@@ -46,8 +46,9 @@ const importRefusal = (breach: TextRuleBreach) => {
       : { reason: 'description_quotation_mark', character: breach.character };
   return { kind: 'failed_checks', problems: [{ kind: 'refused', refusal }] };
 };
+type Refusal = (breach: TextRuleBreach) => unknown;
 // How each writer refuses a text for one breach of the rules.
-const REFUSALS: ReadonlyMap<string, (breach: TextRuleBreach) => unknown> = new Map([
+const REFUSALS: ReadonlyMap<string, Refusal> = new Map<string, Refusal>([
   [
     'createHistorical, the description',
     (breach) => ({ ...refusedText('description')(breach), eventIndex: 0 }),
