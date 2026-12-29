@@ -143,7 +143,7 @@ export function ImportsSection({
             </span>
             <span className="text-ink-muted">
               {sentence('backtests.importTally', {
-                added: formatCount(tally.added + tally.addedWithWarning),
+                added: formatCount(tally.added),
                 duplicates: formatCount(tally.duplicatesNotAdded),
                 ignored: formatCount(tally.ignored),
                 refused: formatCount(tally.refused),
