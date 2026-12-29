@@ -224,10 +224,11 @@ function isOnlyPlaceholders(template: string): boolean {
 type Reading = 'whole' | 'inside' | 'none';
 
 /**
- * The reading of the fixed sentences against a glossary text and its additions. A
- * sentence is found whole when it is a text of a wording cell, as a pattern (`cellTexts`, `templatePattern`); when
- * it is not, or when it is nothing but placeholders and joining words, which a text of
- * many unrelated cells matches, it must occur inside a cell, between word boundaries.
+ * The reading of the fixed sentences against a glossary text and its additions. A sentence
+ * is found whole when it is a text of a wording cell, as a pattern (`cellTexts`,
+ * `templatePattern`); when it is not, or when it is nothing but placeholders and joining
+ * words, which a text of many unrelated cells matches, it must occur inside a cell, between
+ * word boundaries.
  * Found whole, a sentence has the wording of its row: a changed word in either fails it.
  * Found inside, it only proves that the glossary writes it as part of a longer text, and
  * for a sentence of placeholders, such as "{k} of {m}", that a cell holds its joining
@@ -283,7 +284,7 @@ function madeUpGlossary(english: string, extraRows: readonly string[] = []): str
   ].join('\n');
 }
 
-/** An addition of one table under one heading, each its own by default as the rule of the folder asks. */
+/** An addition of one table under one heading, in the shape that the folder asks by default. */
 function madeUpAddition(
   { title = '# Player list', heading = '7.1 Notices and disclaimers' } = {},
   rows: readonly string[] = ['| — (essai) | Added sentence | JOU-04 |'],
