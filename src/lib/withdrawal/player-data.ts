@@ -188,10 +188,11 @@ export async function deletePlayerDataWith(
  *
  * It owns its transactions, since the Telegram step commits before the erasure begins:
  * never call it inside `transaction()`. The caller requests the recalculation's run after
- * an ok answer. Postgres may end this deletion or a recalculation unit when the two wait
- * for each other, since the unit takes its job's row then the player's rows, and the
- * deletion the reverse: the error is thrown, nothing is half-written, and the owner
- * confirms again.
+ * an ok answer. Postgres may end this deletion or another operation when the two wait for
+ * each other, since the deletion takes the player's row first: a recalculation unit takes
+ * its job's row then the player's rows, and the deletion of a historical event or an
+ * erasure that records a tally exit takes the event's row then a key lock on the player's.
+ * The error is thrown, nothing is half-written, and the owner confirms again.
  */
 export async function deletePlayerData(
   db: Database,

@@ -20,9 +20,7 @@ import {
   outboxFacts,
   playerDirectoryEntries,
   playerDirectoryTeams,
-  playerIndicators,
   playerNameVariants,
-  profileValueVersions,
   recalculationJobs,
   restoreReportEvents,
   restoreReports,
@@ -40,7 +38,6 @@ import { err, ok } from '@/lib/result';
 import {
   applySeed,
   DATABASE_TEST_TIMEOUT_MS,
-  insertEventSource,
   insertProfile,
   insertUnmappedPlayer,
   insertWithdrawalFingerprint,
@@ -104,7 +101,7 @@ async function seeded(db: Database, instance: string): Promise<Own> {
 const variantOf = (instance: string) => `The Tall One ${instance}`;
 const sourceRefOf = (instance: string) => `own-player-${instance}`;
 
-/** Gives the player a variant, a candidate, a corrected line, indicators and a directory entry. */
+/** Gives the player a variant, a candidate, a corrected line and a directory entry. */
 async function enrichIdentity(db: Database, own: Own, instance: string): Promise<void> {
   const playerId = own.player.id;
   const [measured] = await db.select().from(cases).where(eq(cases.id, own.validCase.id));
@@ -127,13 +124,6 @@ async function enrichIdentity(db: Database, own: Own, instance: string): Promise
     newValue: 21,
     origin: 'correction_window',
   });
-  await db.insert(playerIndicators).values({
-    playerId,
-    indicatorSeason: SEASON,
-    gamesPlayedThisSeason: 10,
-    lastGamePlayedId: gameId,
-    computedAt: new Date(AT),
-  });
   const [entry] = await db
     .insert(playerDirectoryEntries)
     .values({
@@ -153,7 +143,7 @@ async function enrichIdentity(db: Database, own: Own, instance: string): Promise
   });
 }
 
-/** Gives the player's valid case each of its children, and a profile with its two histories. */
+/** Gives the player's valid case each of its children, and its profile a change of verdict. */
 async function enrichCase(db: Database, own: Own): Promise<void> {
   const caseId = own.validCase.id;
   const [measured] = await db.select().from(cases).where(eq(cases.id, caseId));
@@ -173,14 +163,6 @@ async function enrichCase(db: Database, own: Own): Promise<void> {
   });
   await db.insert(caseHistoryEntries).values({ caseId, status: 'measured', cause: 'new_cases' });
   const profile = await insertProfile(db, { playerId, eventTypeId, view: 'historical_only' });
-  await db.insert(profileValueVersions).values({
-    sensitivityProfileId: profile.id,
-    effectiveAt: new Date(AT),
-    validCount: 0,
-    verdictLevel: 'inconclusive',
-    profileConfidence: 'low',
-    validCaseThreshold: 5,
-  });
   await db.insert(verdictHistoryEntries).values({
     sensitivityProfileId: profile.id,
     oldVerdictLevel: 'inconclusive',
@@ -203,7 +185,6 @@ async function enrichCase(db: Database, own: Own): Promise<void> {
 async function enrichTraces(db: Database, own: Own): Promise<void> {
   const [playerEventId, otherEventId] = [own.historicalEvent.id, own.calendarEvent.id];
   const importId = own.imported.id;
-  await insertEventSource(db, { playerEventId });
   await db
     .insert(eventImportWarnings)
     .values({ playerEventId, importId, kind: 'confidence_defaulted' });
@@ -259,9 +240,10 @@ async function enrichJournal(db: Database, own: Own): Promise<void> {
 }
 
 /**
- * Two players side by side, each with a row in every table that Lot 1 fills, the event of
- * the second corrected from the first, a pending job of the first alone and one of both,
- * and an earlier withdrawal of the first, with its fingerprint and the counter at 1.
+ * Two players side by side, each with a row in every table that Lot 1 fills, from the
+ * settled instance or from the rows added here, the event of the second corrected from the
+ * first, a pending job of the first alone and one of both, and an earlier withdrawal of the
+ * first, with its fingerprint and the counter at 1.
  */
 async function twoPlayers(db: Database) {
   const erased = await seeded(db, ERASED_KEY);
