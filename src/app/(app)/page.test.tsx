@@ -144,7 +144,7 @@ describe('HomePage', () => {
     ]);
   });
 
-  it('[IHM-10] sends a device without a session to the login page, which returns to Home', async () => {
+  it('[IHM-10] sends a device without a session to the login page, which returns to Home, and reads nothing', async () => {
     // The real guard redirects from an async function, so it rejects and never throws at once.
     vi.mocked(guardScreen).mockRejectedValue(redirection());
 
@@ -152,5 +152,6 @@ describe('HomePage', () => {
       digest: 'NEXT_REDIRECT;replace;/log-in?next=%2F;307;',
     });
     expect(guardScreen).toHaveBeenCalledExactlyOnceWith('/');
+    expect(zoneStatement).not.toHaveBeenCalled();
   });
 });

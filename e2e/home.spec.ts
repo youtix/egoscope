@@ -115,6 +115,8 @@ test.describe('Home', () => {
     const answer = await refreshed;
 
     expect(answer.ok()).toBe(true);
+    // The list that stayed empty for ten minutes does record what Home asks.
+    expect(asked).toContain(answer.request());
   });
 });
 
