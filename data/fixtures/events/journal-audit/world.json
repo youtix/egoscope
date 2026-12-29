@@ -1,0 +1,55 @@
+{
+  "player": "Orvane Tesselby",
+  "corrected": {
+    "referenceDateOn": "2024-11-20",
+    "description": "A quarnlo quarrel over his contract filled the papers for a day.",
+    "unverifiedNote": "The brevisk rumor of a second meeting could not be confirmed.",
+    "source": {
+      "title": "The ostrelle affair, hour by hour",
+      "outlet": "Vindramoor Gazette",
+      "url": "https://news.example.org/kelvaston-affair"
+    }
+  },
+  "correction": {
+    "description": "A pruthenby dispute over his contract filled the papers for a day.",
+    "unverifiedNote": "The zarnquil rumor of a third meeting could not be confirmed.",
+    "source": {
+      "title": "The mosthivel dispute, corrected",
+      "outlet": "Drannock Herald",
+      "url": "https://press.example.org/lurvenash-dispute"
+    }
+  },
+  "deleted": {
+    "referenceDateOn": "2024-12-04",
+    "description": "A fennistor interview was quoted by every outlet.",
+    "unverifiedNote": "Whether the gorvellin tape exists is unknown.",
+    "source": {
+      "title": "The whistrake interview",
+      "outlet": "Tolmarve Post",
+      "url": "https://archive.example.org/obrenique-interview"
+    },
+    "precision": "The skelvorn interview was about someone else."
+  },
+  "pastedResult": "Here is what the research found: a yundreth quarrel, and no JSON at all.",
+  "wrongPassword": "wrong-phorlacue-guess",
+  "markers": {
+    "description": "quarnlo",
+    "unverified note": "brevisk",
+    "source title": "ostrelle",
+    "source outlet": "vindramoor",
+    "source link": "kelvaston",
+    "corrected description": "pruthenby",
+    "corrected unverified note": "zarnquil",
+    "corrected source title": "mosthivel",
+    "corrected source outlet": "drannock",
+    "corrected source link": "lurvenash",
+    "deleted description": "fennistor",
+    "deleted unverified note": "gorvellin",
+    "deleted source title": "whistrake",
+    "deleted source outlet": "tolmarve",
+    "deleted source link": "obrenique",
+    "deletion precision": "skelvorn",
+    "pasted result": "yundreth",
+    "typed password": "phorlacue"
+  }
+}
