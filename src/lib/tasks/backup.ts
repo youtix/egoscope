@@ -11,8 +11,16 @@ const SUCCEEDED: ChunkOutcome = { kind: 'done', result: 'succeeded' };
 const FAILED: ChunkOutcome = { kind: 'done', result: 'failed' };
 
 /** The kind that the register gives the backup of a run: at its weekly time, or asked for by hand. */
-const kindOf = (trigger: TaskRunTrigger): BackupRequest['kind'] =>
-  trigger === 'scheduled' ? 'weekly' : 'manual';
+function kindOf(trigger: TaskRunTrigger): BackupRequest['kind'] {
+  switch (trigger) {
+    case 'scheduled': {
+      return 'weekly';
+    }
+    case 'on_demand': {
+      return 'manual';
+    }
+  }
+}
 
 /**
  * Makes one backup through the direct connection, whole, in one chunk (module map §4 `backup`;

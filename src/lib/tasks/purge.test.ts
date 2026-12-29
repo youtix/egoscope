@@ -52,6 +52,9 @@ const PASS = '00000000-0000-4000-8000-000000000003';
 const SEASON = '2024-25';
 // The one backup in the storage, made 60 days before the purge.
 const LISTED_BACKUP = 'egoscope-backup-20261003T030000Z-weekly.bin';
+// A later one, which the prune keeps in its place when it keeps one alone.
+const LATER_BACKUP = 'egoscope-backup-20261130T040000Z-weekly.bin';
+const CALL = { deadline: toEpochMs(AT + DAY), signal: new AbortController().signal };
 
 /** A pass of the scheduler over the purge of the application, on the process's fake cache and storage. */
 async function load() {
@@ -63,9 +66,10 @@ async function load() {
   const { execute } = await import('@/lib/scheduler');
   const { fakeBackupStorage } = await import('@/lib/backup-storage');
   const { registry } = await import('./registry');
+  const { purge: purgeChunk } = await import('./purge');
   // The pass runs the purge alone: the backup task, due in this world, has tests of its own.
   const tasks = registry(1).filter(({ key }) => key === 'purge');
-  return { execute, tasks, storage: fakeBackupStorage() };
+  return { execute, tasks, purgeChunk, storage: fakeBackupStorage() };
 }
 
 describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -81,6 +85,32 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
+
+  /** The context of the chunk of the run `runId` that resumes at `cursor`. */
+  const chunkContext = (cursor: string | null, runId: number): TaskContext => ({
+    db,
+    now: AT,
+    budget: { endsAt: toEpochMs(AT + DAY) },
+    passId: PASS,
+    cursor,
+    trigger: 'scheduled',
+    runId,
+  });
+
+  /** Counts the transactions of `db` that are open, from now on: the answer gives their number. */
+  function watchTransactions(): () => number {
+    let open = 0;
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, 'transaction').mockImplementation(async (work, config) => {
+      open += 1;
+      try {
+        return await transaction(work, config);
+      } finally {
+        open -= 1;
+      }
+    });
+    return () => open;
+  }
 
   const purgeEntries = async () =>
     db
@@ -168,9 +198,8 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       consistencyCheckPassed: true,
     });
     await db.insert(restoreReports).values([report(31), report(29)]);
-    const call = { deadline: toEpochMs(AT + DAY), signal: new AbortController().signal };
-    await storage.ensureContainer(call);
-    await storage.upload(LISTED_BACKUP, new Uint8Array([1, 2, 3]), call);
+    await storage.ensureContainer(CALL);
+    await storage.upload(LISTED_BACKUP, new Uint8Array([1, 2, 3]), CALL);
     await db.insert(withdrawalFingerprints).values([
       { fingerprint: Buffer.alloc(32, 1), createdAt: daysBefore(61) },
       { fingerprint: Buffer.alloc(32, 2), createdAt: daysBefore(58) },
@@ -329,15 +358,7 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       })
       .returning({ id: taskRuns.id });
     const runId = run?.id ?? 0;
-    const contextOf = (cursor: string | null): TaskContext => ({
-      db,
-      now: AT,
-      budget: { endsAt: toEpochMs(AT + DAY) },
-      passId: PASS,
-      cursor,
-      trigger: 'scheduled',
-      runId,
-    });
+    const contextOf = (cursor: string | null) => chunkContext(cursor, runId);
 
     expect({ chunk: await purge(contextOf(null)), entries: await purgeEntries() }).toStrictEqual({
       chunk: { kind: 'more', cursor: '{"step":1,"deleted":1}' },
@@ -355,5 +376,37 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(purge(contextOf('{"step":13,"deleted":0}'))).rejects.toThrow(
       'The purge has no step 13 to resume from.',
     );
+  });
+
+  it('[TRV-50] [CL-TRV-04] [TRV-30] prunes the backups with no transaction open while it calls the storage, and adds the deleted ones to what the earlier steps deleted', async () => {
+    const { purgeChunk, storage } = await load();
+    await db.insert(parameterOverrides).values({ parameterKey: 'backups.kept', value: 1 });
+    await storage.ensureContainer(CALL);
+    await storage.upload(LISTED_BACKUP, new Uint8Array([1, 2, 3]), CALL);
+    await storage.upload(LATER_BACKUP, new Uint8Array([1, 2, 3]), CALL);
+    const openTransactions = watchTransactions();
+    const calls: (readonly [string, number])[] = [];
+    const list = storage.list.bind(storage);
+    vi.spyOn(storage, 'list').mockImplementation(async (context) => {
+      calls.push(['list', openTransactions()]);
+      return list(context);
+    });
+    const deleteFile = storage.delete.bind(storage);
+    vi.spyOn(storage, 'delete').mockImplementation(async (id, context) => {
+      calls.push(['delete', openTransactions()]);
+      return deleteFile(id, context);
+    });
+
+    const chunk = await purgeChunk(chunkContext('{"step":9,"deleted":1}', 1));
+
+    // The listing, the deletion of the older backup, then the listing that confirms it.
+    expect({ chunk, calls }).toStrictEqual({
+      chunk: { kind: 'more', cursor: '{"step":10,"deleted":2}' },
+      calls: [
+        ['list', 0],
+        ['delete', 0],
+        ['list', 0],
+      ],
+    });
   });
 });
