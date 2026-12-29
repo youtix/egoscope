@@ -275,7 +275,7 @@ describe('importSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       );
     await db
       .update(schema.eventTypes)
-      .set({ status: 'withdrawn' })
+      .set({ status: 'withdrawn', withdrawalReasonKind: 'entered', withdrawalReason: 'Too rare.' })
       .where(eq(schema.eventTypes.id, INJURY));
 
     const { types } = await summaryOf(request.id, saved.id);
