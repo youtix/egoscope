@@ -1,13 +1,23 @@
 import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { createTestDatabase, incidents, journalEntries, journalTechnicalDetails } from '@/lib/db';
+import {
+  createTestDatabase,
+  incidents,
+  journalEntries,
+  journalTechnicalDetails,
+  taskRuns,
+} from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertAwaitingCase,
   insertDetectedEvent,
   insertEventType,
+  insertImport,
   insertPlayer,
+  insertRequest,
   leaguePlayerId,
+  MEDIA_STORM,
 } from '@/lib/testing';
 
 import { eraseDetailsAbout } from './erase';
@@ -29,6 +39,13 @@ const ERASED_EVENT = 1;
 const OTHER_EVENT = 2;
 // An alert sheet that holds both events.
 const SHEET = 5;
+// The references to a player and to what is his, once erased from an entry.
+const NOTHING_OF_HIS = {
+  playerId: null,
+  backtestRequestId: null,
+  importId: null,
+  caseId: null,
+} as const;
 const DETAILS = { service: 'stats_source', httpStatus: 503 } as const;
 
 describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -82,6 +99,52 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       })
       .from(journalEntries)
       .orderBy(asc(journalEntries.id));
+  }
+
+  /** Writes a request, its import and a case of `playerId`, and gives their identifiers. */
+  async function insertObjectsOf(playerId: string) {
+    const request = await insertRequest(db, { playerId });
+    const imported = await insertImport(db, { request });
+    const awaiting = await insertAwaitingCase(db, { playerId });
+    return { backtestRequestId: request.id, importId: imported.id, caseId: awaiting.id };
+  }
+
+  /** Writes an entry with details whose references `record` never writes together. */
+  async function insertEntryNaming(references: Partial<typeof journalEntries.$inferInsert>) {
+    const [entry] = await db
+      .insert(journalEntries)
+      .values({
+        category: 'user_action',
+        level: 'info',
+        messageKey: 'backtest_request_created',
+        ...references,
+      })
+      .returning({ id: journalEntries.id });
+    await db
+      .insert(journalTechnicalDetails)
+      .values({ journalEntryId: entry?.id ?? 0, details: DETAILS });
+  }
+
+  /** What the entries name of a player, oldest first. */
+  async function playerReferences() {
+    return db
+      .select({
+        playerId: journalEntries.playerId,
+        backtestRequestId: journalEntries.backtestRequestId,
+        importId: journalEntries.importId,
+        caseId: journalEntries.caseId,
+      })
+      .from(journalEntries)
+      .orderBy(asc(journalEntries.id));
+  }
+
+  /** The entries that hold technical details, oldest first. */
+  async function entriesWithDetails(): Promise<readonly number[]> {
+    const rows = await db
+      .select({ id: journalTechnicalDetails.journalEntryId })
+      .from(journalTechnicalDetails)
+      .orderBy(asc(journalTechnicalDetails.journalEntryId));
+    return rows.map((row) => row.id);
   }
 
   it('[CL-TRV-10] [DSN-29] keeps the text of an entry whose event is erased, which loses its event reference and reads "an item that no longer exists"', async () => {
@@ -220,6 +283,114 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ],
     ]);
     await expect(db.$count(journalTechnicalDetails)).resolves.toBe(0);
+  });
+
+  it('[CL-TRV-10] removes with a deleted player his requests, imports and cases from every entry, with the technical details, and none of another player’s', async () => {
+    const theirs = await insertObjectsOf(OTHER_PLAYER_ID);
+    const his = await insertObjectsOf(PLAYER_ID);
+    const entriesOf = (
+      playerId: string,
+      { backtestRequestId, importId, caseId }: typeof his,
+    ): readonly JournalEntryInput[] => [
+      { messageKey: 'player_paused', playerId, technicalDetails: DETAILS },
+      { messageKey: 'backtest_request_created', backtestRequestId, technicalDetails: DETAILS },
+      { messageKey: 'import_saved', importId, technicalDetails: DETAILS },
+      { messageKey: 'case_excluded', caseId, technicalDetails: DETAILS },
+    ];
+    await write([...entriesOf(PLAYER_ID, his), ...entriesOf(OTHER_PLAYER_ID, theirs)]);
+
+    await erase({ playerId: PLAYER_ID });
+
+    await expect(playerReferences()).resolves.toStrictEqual([
+      NOTHING_OF_HIS,
+      NOTHING_OF_HIS,
+      NOTHING_OF_HIS,
+      NOTHING_OF_HIS,
+      { ...NOTHING_OF_HIS, playerId: OTHER_PLAYER_ID },
+      { ...NOTHING_OF_HIS, backtestRequestId: theirs.backtestRequestId },
+      { ...NOTHING_OF_HIS, importId: theirs.importId },
+      { ...NOTHING_OF_HIS, caseId: theirs.caseId },
+    ]);
+    await expect(entriesWithDetails()).resolves.toStrictEqual([5, 6, 7, 8]);
+    const shown = await journal();
+    expect(shown.slice(0, 4)).toStrictEqual([
+      [
+        'You paused a deleted player. His profiles stay, and his cases waiting for their game are still measured. What to do: nothing.',
+        null,
+      ],
+      [
+        'You created an item that no longer exists. The request is to do. What to do: copy its prompt into your research tool.',
+        null,
+      ],
+      [
+        'You saved an item that no longer exists. Its events and their cases are recorded, and the profiles are recalculated. What to do: nothing.',
+        null,
+      ],
+      [
+        'You excluded an item that no longer exists from the calculations. Its profile is recalculated without it. What to do: nothing.',
+        null,
+      ],
+    ]);
+  });
+
+  it('[CL-TRV-10] removes a deleted player and what is his together from an entry, which keeps its technical details only when it names a type beside them', async () => {
+    const { backtestRequestId, importId } = await insertObjectsOf(PLAYER_ID);
+    await insertEntryNaming({ playerId: PLAYER_ID, backtestRequestId, importId });
+    await insertEntryNaming({ backtestRequestId, eventTypeId: MEDIA_STORM });
+
+    await erase({ playerId: PLAYER_ID });
+
+    await expect(playerReferences()).resolves.toStrictEqual([NOTHING_OF_HIS, NOTHING_OF_HIS]);
+    await expect(
+      db
+        .select({ eventTypeId: journalEntries.eventTypeId })
+        .from(journalEntries)
+        .orderBy(asc(journalEntries.id)),
+    ).resolves.toStrictEqual([{ eventTypeId: null }, { eventTypeId: MEDIA_STORM }]);
+    await expect(entriesWithDetails()).resolves.toStrictEqual([2]);
+  });
+
+  it('[CL-TRV-10] [TRV-44] keeps the technical details of an entry that names an incident or a task run beside a deleted player', async () => {
+    const [run] = await db
+      .insert(taskRuns)
+      .values({
+        taskKey: 'statistics-update',
+        trigger: 'scheduled',
+        dueAt: new Date(REPORTED_AT),
+        startedAt: new Date(REPORTED_AT),
+      })
+      .returning({ id: taskRuns.id });
+    const aboutHim = {
+      messageKey: 'player_paused',
+      playerId: PLAYER_ID,
+      technicalDetails: DETAILS,
+    } as const;
+    await write([
+      { ...aboutHim, incidentId },
+      { ...aboutHim, taskRunId: run?.id ?? 0 },
+    ]);
+
+    await erase({ playerId: PLAYER_ID });
+
+    await expect(playerReferences()).resolves.toStrictEqual([NOTHING_OF_HIS, NOTHING_OF_HIS]);
+    await expect(entriesWithDetails()).resolves.toStrictEqual([1, 2]);
+  });
+
+  it('[CL-TRV-10] leaves an entry about an event of a deleted player to the erasure of that event', async () => {
+    await write([
+      {
+        messageKey: 'calendar_event_derived',
+        playerEventId: ERASED_EVENT,
+        technicalDetails: DETAILS,
+      },
+    ]);
+
+    await erase({ playerId: PLAYER_ID });
+
+    await expect(storedReferences()).resolves.toStrictEqual([
+      { playerEventId: ERASED_EVENT, lot2ObjectKind: null, lot2ObjectId: null },
+    ]);
+    await expect(entriesWithDetails()).resolves.toStrictEqual([1]);
   });
 
   it('[CL-TRV-10] removes an erased Lot 2 object, and only that one', async () => {

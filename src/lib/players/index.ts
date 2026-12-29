@@ -60,8 +60,8 @@ export type {
   TeamUnchanged,
 } from './teams';
 
-// delete.ts: deleteRows
-export { deleteRows } from './delete';
+// delete.ts: deleteRestoredRows, deleteRows
+export { deleteRestoredRows, deleteRows } from './delete';
 export type { DeleteRowsRefusal, NotWithdrawn } from './delete';
 
 // queries.ts: list, get, activeCount, statusGates, sharedVariants, history, variantsOfActivePlayers

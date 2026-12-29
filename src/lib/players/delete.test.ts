@@ -14,7 +14,7 @@ import {
 import { DATABASE_TEST_TIMEOUT_MS, insertPlayer, profiledPlayer } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { deleteRows } from './delete';
+import { deleteRestoredRows, deleteRows } from './delete';
 import { withdraw } from './status';
 
 import type { PlayerStatus } from './queries';
@@ -23,6 +23,8 @@ import type { Database } from '@/lib/db';
 const START = toEpochMs(Date.UTC(2026, 10, 23, 9, 0));
 const ARDEN = '00000000-0000-4000-8000-000000000101';
 const BRAM = '00000000-0000-4000-8000-000000000102';
+const CASS = '00000000-0000-4000-8000-000000000103';
+const DREW = '00000000-0000-4000-8000-000000000104';
 const NOBODY = '00000000-0000-4000-8000-000000000999';
 
 describe('the deletion of a withdrawn player’s rows', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -48,6 +50,11 @@ describe('the deletion of a withdrawn player’s rows', { timeout: DATABASE_TEST
   /** Deletes the rows of `playerId` in a transaction of its own. */
   async function deleteOf(playerId: string, expectedVersion: number) {
     return db.transaction(async (tx) => deleteRows(tx, playerId, expectedVersion));
+  }
+
+  /** Deletes the rows of `playerId`, whom a restore brought back, in a transaction of its own. */
+  async function deleteRestored(playerId: string) {
+    return db.transaction(async (tx) => deleteRestoredRows(tx, playerId));
   }
 
   /** Whether `playerId` is still followed. */
@@ -187,5 +194,52 @@ describe('the deletion of a withdrawn player’s rows', { timeout: DATABASE_TEST
       error: { kind: 'not_withdrawn', status: 'active', wayOut: 'withdraw_player' },
     });
     expect(await isFollowed(ARDEN)).toBe(true);
+  });
+
+  it('[CL-TRV-06] deletes the row of a restored player, active, paused or withdrawn, at any version, with what hangs on him, and no other player’s', async () => {
+    await follow(ARDEN, 'active', 4);
+    await follow(BRAM, 'paused', 3);
+    await follow(CASS, 'withdrawn', 7);
+    await follow(DREW, 'withdrawn', 7);
+    const before = await cascadedRows();
+
+    const outcomes = [
+      await deleteRestored(ARDEN),
+      await deleteRestored(BRAM),
+      await deleteRestored(CASS),
+    ];
+
+    expect(outcomes).toStrictEqual([
+      { ok: true, value: undefined },
+      { ok: true, value: undefined },
+      { ok: true, value: undefined },
+    ]);
+    const after = await cascadedRows();
+    expect([before.mappings, after.mappings]).toStrictEqual([1, 0]);
+    const left = await db.select({ id: followedPlayers.id }).from(followedPlayers);
+    expect(left).toStrictEqual([{ id: DREW }]);
+  });
+
+  it('[CL-TRV-06] [CL-IHM-19] answers that a restored player no longer exists when he is gone or his identifier is malformed, and deletes nothing', async () => {
+    await follow(ARDEN, 'active');
+
+    const outcomes = [await deleteRestored(NOBODY), await deleteRestored('not-a-player')];
+
+    expect(outcomes).toStrictEqual([
+      { ok: false, error: { kind: 'no_longer_exists' } },
+      { ok: false, error: { kind: 'no_longer_exists' } },
+    ]);
+    expect(await isFollowed(ARDEN)).toBe(true);
+  });
+
+  it('[CL-TRV-06] fails for a restored player while an event of his remains, his row kept', async () => {
+    const { player } = await profiledPlayer(db);
+
+    const outcome = deleteRestored(player.id);
+
+    await expect(outcome).rejects.toMatchObject({
+      cause: { code: '23001', constraint: 'events_player_id_followed_players_id_fk' },
+    });
+    expect(await isFollowed(player.id)).toBe(true);
   });
 });
