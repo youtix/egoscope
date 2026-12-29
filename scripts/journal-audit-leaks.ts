@@ -1,12 +1,20 @@
 // The texts that the journal must never hold (DSN-11, TRV-64), as markers that `leaksOf` of
 // `journal-audit.ts` searches for: those of the fixtures, and a value for each secret of the
-// configuration, with the failures of the real adapters that could write one.
+// configuration, with the failures of the real adapters that could write one, and the search
+// for them after each operation of the audit.
 import { parseServerEnv } from '@/lib/env';
 import fixtures from '@data/fixtures/events/journal-audit/world.json';
 
-import { isBackupFailed, isPassRun, requestSeasonGames } from './journal-audit';
+import {
+  AUDIT_OPERATIONS,
+  isBackupFailed,
+  isPassRun,
+  leaksOf,
+  requestSeasonGames,
+  runOperations,
+} from './journal-audit';
 
-import type { AuditWorld, Marker } from './journal-audit';
+import type { AuditWorld, LeakFinding, Marker } from './journal-audit';
 
 /** The marker of a secret, named after its variable, and the whole value that the variable takes. */
 export type SecretMarker = Marker & Readonly<{ value: string }>;
@@ -15,6 +23,25 @@ export type SecretMarker = Marker & Readonly<{ value: string }>;
 export const FIXTURE_MARKERS: readonly Marker[] = Object.entries(fixtures.markers).map(
   ([name, text]) => ({ name, text }),
 );
+
+/**
+ * Runs `operations` over `world`, in order, and searches the journal for the markers of the
+ * fixtures after each: gives every finding with the operation it follows. An operation that
+ * erases an event also erases what the journal held of it (CL-TRV-10), so a search after the
+ * last one alone would miss what the owner could read until then (DSN-11).
+ */
+export async function leaksAfterEach(
+  world: AuditWorld,
+  operations: typeof AUDIT_OPERATIONS = AUDIT_OPERATIONS,
+): Promise<readonly (LeakFinding & Readonly<{ after: string }>)[]> {
+  const found: (LeakFinding & Readonly<{ after: string }>)[] = [];
+  for (const [name, run] of Object.entries(operations)) {
+    await runOperations(world, { [name]: run });
+    const leaks = await leaksOf(world.db, FIXTURE_MARKERS);
+    found.push(...leaks.map((leak) => ({ after: name, ...leak })));
+  }
+  return found;
+}
 
 const KEY_BYTES = 32;
 const TWO_HOURS_MS = 7_200_000;

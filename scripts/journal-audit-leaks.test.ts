@@ -43,6 +43,18 @@ async function openDatabase() {
   return database;
 }
 
+/** The audit over the fakes of the outside services, and its world in a database of the test's own. */
+async function openAudit() {
+  vi.stubEnv('EGOSCOPE_FAKES', 'all');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_journal_audit');
+  vi.stubEnv('INITIAL_PASSWORD', 'initial-'.repeat(2));
+  vi.stubEnv('BACKUP_ENCRYPTION_KEY', Buffer.alloc(32, 3).toString('base64'));
+  const audit = await loadAudit();
+  const database = await openDatabase();
+  onTestFinished(serveTestDatabase(database));
+  return { ...audit, world: await audit.seedAuditWorld(database.db, audit.clock) };
+}
+
 /** Answers every request with `status()` and a body that repeats `markers` and the request. */
 function stubNetwork(status: () => number, markers: readonly string[]) {
   const received: { host: string; authorization: string | null }[] = [];
@@ -67,19 +79,46 @@ describe('the texts that the journal never holds', () => {
   });
 
   it(
-    '[DSN-11] [CL-DSN-11] finds no text of an event, of a source or of a pasted result in the journal after every operation of the audit',
+    '[DSN-11] [CL-DSN-11] finds no text of an event, of a source or of a pasted result in the journal after each operation of the audit',
     { timeout: DATABASE_TEST_TIMEOUT_MS },
     async () => {
-      vi.stubEnv('EGOSCOPE_FAKES', 'all');
-      vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_journal_audit');
-      vi.stubEnv('INITIAL_PASSWORD', 'initial-'.repeat(2));
-      vi.stubEnv('BACKUP_ENCRYPTION_KEY', Buffer.alloc(32, 3).toString('base64'));
-      const { clock, leaksOf, runOperations, seedAuditWorld } = await loadAudit();
-      const database = await openDatabase();
-      onTestFinished(serveTestDatabase(database));
-      const world = await seedAuditWorld(database.db, clock);
-      await runOperations(world);
+      const { leaksAfterEach, world } = await openAudit();
 
+      expect(await leaksAfterEach(world)).toStrictEqual([]);
+    },
+  );
+
+  it(
+    '[DSN-11] [CL-TRV-10] finds a text about an event that a later withdrawal erases from the journal',
+    { timeout: DATABASE_TEST_TIMEOUT_MS },
+    async () => {
+      const { AUDIT_OPERATIONS, leaksAfterEach, leaksOf, world } = await openAudit();
+      const messageKey = 'historical_event_corrected';
+      const withdrawal = Object.entries(AUDIT_OPERATIONS).filter(
+        ([name]) => name === 'the withdrawal of an event',
+      );
+      const found = await leaksAfterEach(world, {
+        'a leaking correction': async ({ db, correctedId }) => {
+          await db.transaction(async (tx) =>
+            record(tx, {
+              messageKey,
+              playerEventId: correctedId,
+              technicalDetails: { errorMessage: 'A quarnlo quarrel' },
+            }),
+          );
+          return true;
+        },
+        ...Object.fromEntries(withdrawal),
+      });
+      const leak = { after: 'a leaking correction', marker: 'description' };
+
+      expect(found).toStrictEqual([
+        { ...leak, place: 'technical details', messageKey },
+        { ...leak, place: 'journal list', messageKey },
+        { ...leak, place: 'text', messageKey: null },
+        { ...leak, place: 'export', messageKey: null },
+      ]);
+      // The withdrawal ran, and left nothing for a search that would come after it alone.
       expect(await leaksOf(world.db, FIXTURE_MARKERS)).toStrictEqual([]);
     },
   );
@@ -172,7 +211,10 @@ describe('the texts that the journal never holds', () => {
         { service: 'backup_storage' },
       ]);
       const token = secrets.find(({ name }) => name === 'BACKUP_GITHUB_TOKEN')?.value ?? '';
-      expect(received).toContainEqual({ host: 'api.github.com', authorization: `Bearer ${token}` });
+      // Both services failed by the answers of this network, once for each status.
+      const sourceCall = { host: 'github.com', authorization: null };
+      const storageCall = { host: 'api.github.com', authorization: `Bearer ${token}` };
+      expect(received).toStrictEqual([sourceCall, storageCall, sourceCall, storageCall]);
     },
   );
 });
