@@ -4,7 +4,7 @@ import { expect, test } from './fixtures/test';
 
 // The scenario of the statistics and sensitivity world that writes the general trend of the
 // media storm over the cases of Ansel Varga, all historical: seven valid ones, one excluded,
-// one not measurable and one awaiting the check of its precedence.
+// one not measurable and one awaiting the statistics of its game.
 const TREND = 'general-trend-with-history';
 const ANSEL_CASES = 10;
 const SHEET = /\/types\/media-storm$/u;

@@ -23,7 +23,11 @@ export const INSTANCE_KEY = /^[0-9a-f]{10}$/u;
  * A per-caller scenario (TRV-76): rows that one test alone owns and may change or remove,
  * named with its key. `exists` says whether an instance under that key is already in the
  * database; `write` writes one, through the seed's transaction, and answers what it wrote:
- * the identifiers a later step needs and the names a person reads.
+ * the identifiers a later step needs and the names a person reads. When it maps a player to
+ * the statistics source, what `write` writes is a fixed point of every registered task, as
+ * a `Scenario`'s rows are, which the guard `fixed-point.test.ts` proves, for a new name
+ * without a line of its own. An instance that maps none is outside that proof: a full
+ * recalculation may still change what it wrote.
  */
 export type InstanceScenario<Answer extends JsonValue> = Readonly<{
   exists: (db: Database, key: InstanceKey) => Promise<boolean>;

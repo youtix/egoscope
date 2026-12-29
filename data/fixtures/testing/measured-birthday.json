@@ -1,0 +1,13 @@
+{
+  "teamGamesMissedBefore": 0,
+  "playingTimeThresholdMinutes": 15,
+  "measuredMinutes": 28.75,
+  "hasRoundedMinutes": false,
+  "measuredGameScore": 13.799999999999999,
+  "performanceIndex": 0.48,
+  "baselineSeason": "2026-27",
+  "baselineGameCount": 6,
+  "baselineMean": 0.46201742891740755,
+  "baselineStandardDeviation": 0.25785475328789226,
+  "baselineIsPartial": false
+}

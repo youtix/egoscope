@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 
 // The scenario of the statistics and sensitivity world that writes a profiled player with
 // cases of every status: Ansel Varga, seven valid historical media storms, one excluded
-// for unusual stakes, one not measurable, one awaiting the check of its precedence, and
+// for unusual stakes, one not measurable, one awaiting the statistics of its game, and
 // one change of the profile's verdict.
 const EVERY_STATUS = 'player-with-cases-of-every-status';
 const ANSEL = 'Ansel Varga';
@@ -65,7 +65,7 @@ test.describe('the cases of a profile', () => {
       region('Cases not measurable').getByText('Season not covered by the source', { exact: true }),
     ).toBeVisible();
     await expect(
-      region('Cases awaiting their game').getByText('Precedence to verify', { exact: true }),
+      region('Cases awaiting their game').getByText('Statistics pending', { exact: true }),
     ).toBeVisible();
     await expect(main.getByRole('link', { name: 'Open the case' })).toHaveCount(10);
     const history = main.getByRole('list', { name: 'Verdict history' });

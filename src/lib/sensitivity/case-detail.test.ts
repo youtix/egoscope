@@ -60,6 +60,15 @@ function sourceOf(playerEventId: number, path: string) {
   };
 }
 
+/** The one source that the seed cites for a storm of `day`, as the detail gives it. */
+const wideCoverageOf = (day: string) => ({
+  url: `https://news.example.com/media-storm/${day}`,
+  outlet: 'Courtside Daily',
+  title: 'A day of wide coverage',
+  publicationDateOn: day,
+  linkStatus: null,
+});
+
 /** A game as a history entry shows it: its id, its start and its TBD flag. */
 async function gameOf(db: Database, id: number) {
   const [game] = await db.select().from(games).where(eq(games.id, id));
@@ -139,7 +148,7 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         referenceDateOn: ANY_DAY,
         referenceAt: null,
         description: 'Every outlet covered the player on the same day.',
-        sources: [],
+        sources: [wideCoverageOf('2024-11-11')],
         derivedGame: null,
         injuryReturn: 'unknown',
         injuryReturnOrigin: null,
@@ -234,6 +243,7 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const detail = await getCase(db, caseId);
 
     expect(detail?.events[0]?.sources).toStrictEqual([
+      wideCoverageOf('2024-10-21'),
       {
         url: SOURCE_URL,
         outlet: 'The Daily Example',
@@ -394,7 +404,13 @@ describe('the detail of a case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       detail?.events.map(({ id, sources }) => ({ id, urls: sources.map(({ url }) => url) })),
     ).toStrictEqual([
-      { id: first.id, urls: ['https://news.example.com/first-report'] },
+      {
+        id: first.id,
+        urls: [
+          'https://news.example.com/media-storm/2024-10-24',
+          'https://news.example.com/first-report',
+        ],
+      },
       { id: second.id, urls: ['https://news.example.com/second-report'] },
     ]);
   });

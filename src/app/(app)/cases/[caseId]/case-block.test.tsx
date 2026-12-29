@@ -342,7 +342,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ['Reference date', 'Tuesday 14 January 2025'],
       [
         'Sources',
-        `A storm around the guardThe Harbor LedgerPublished Tue 14 Jan 2025Not found${SOURCE_URL}-2Published Mon 13 Jan 2025`,
+        `A day of wide coverageCourtside DailyPublished Mon 21 Oct 2024A storm around the guardThe Harbor LedgerPublished Tue 14 Jan 2025Not found${SOURCE_URL}-2Published Mon 13 Jan 2025`,
       ],
       ['Return from injury', 'NoClassification'],
       ['Game stakes', 'NormalYou'],

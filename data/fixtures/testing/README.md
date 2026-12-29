@@ -17,3 +17,7 @@ request draws when no other request of 2026 was written before it. The tests of
 Beside them, `quota-limits.json` holds the limit that each service sheet gives for every quota
 parameter of the registry, Lot 2 included (CL-TRV-12, module map section 6), which the
 `sensitive-crosscutting-every-quota-limit-entered` scenario enters.
+
+`measured-birthday.json` holds what a recalculation measures at the birthday game of Ansel Varga
+(`p01`), on 26 October 2026, which the `birthday-on-next-game-day` scenario writes. The guard of
+the seeds, `src/lib/testing/fixed-point.test.ts`, fails when a recalculation gives other values.

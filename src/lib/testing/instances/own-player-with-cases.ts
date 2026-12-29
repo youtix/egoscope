@@ -7,10 +7,10 @@ import { insertImport, insertRequest } from '../factories/backtests';
 import { insertEventSource, insertHistoricalEvent } from '../factories/events';
 import { insertBoxScores, insertLeagueSeason } from '../factories/games';
 import { insertUnmappedPlayer } from '../factories/players';
-import { insertProfile, insertTrend, insertValueVersion } from '../factories/profiles';
 import { insertValidCase } from '../factories/sensitivity';
 import { insertEventType } from '../factories/taxonomy';
 import { firstRow } from '../rows';
+import { settleCalculations, settleStatistics } from '../settled-statistics';
 
 import type { ImportRow } from '../factories/backtests';
 import type { InstanceKey, InstanceScenario } from '../instance-scenario';
@@ -37,7 +37,12 @@ const GAME_DAYS = ['2024-10-28', '2024-11-03', '2024-11-09', '2024-11-12', '2024
 // The period that his request asks and its import covers.
 const REQUEST_START_ON = '2023-10-24';
 const REQUEST_END_ON = '2026-11-08';
-const VIEWS = ['all_cases', 'historical_only', 'tracked_only'] as const;
+
+// The birthday that the source gives him, on which no league plays: while the birthday type
+// is validated, a player without a recorded birthday has an empty profile of it (SEN-33),
+// and with one he has none before a game of his birthday.
+const BIRTHDAY_MONTH = 8;
+const BIRTHDAY_DAY = 14;
 
 /** The name of the player of the instance `key`, an invented one. */
 const playerName = (key: InstanceKey): string => `Alaric Penhale ${key}`;
@@ -60,8 +65,16 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
   return players.length > 0;
 }
 
-/** Establishes his mapping under his own reference, and writes the lines of the invented player under it. */
+/** Establishes his mapping under his own reference, with his birthday, and writes the lines of the invented player under it. */
 async function establishMapping(db: Database, playerId: string, key: InstanceKey): Promise<void> {
+  await db
+    .update(followedPlayers)
+    .set({
+      birthdayMonth: BIRTHDAY_MONTH,
+      birthdayDay: BIRTHDAY_DAY,
+      birthdayOrigin: 'stats_source',
+    })
+    .where(eq(followedPlayers.id, playerId));
   await db
     .update(statsSourceMappings)
     .set({ status: 'established', sourcePlayerRef: sourceRef(key), establishedAt: new Date(now()) })
@@ -124,28 +137,12 @@ async function measureCase(db: Database, { imported, key, gameId, gameDay }: Mea
 }
 
 /**
- * His profile of the type and the type's trend, each in its three views with the value
- * version of its historical-only view: all that a first recalculation would add.
- */
-async function calculate(db: Database, playerId: string, eventTypeId: string): Promise<void> {
-  for (const view of VIEWS) {
-    const profile = await insertProfile(db, { playerId, eventTypeId, view });
-    const trend = await insertTrend(db, { eventTypeId, view });
-    if (view !== 'historical_only') {
-      continue;
-    }
-    const effectiveAt = now();
-    await insertValueVersion(db, { subject: { profileId: profile.id }, effectiveAt });
-    await insertValueVersion(db, { subject: { trendId: trend.id }, effectiveAt });
-  }
-}
-
-/**
  * Writes the instance `key`: a validated research type of its own, `own-cases-<key>`, the
  * paused player `Alaric Penhale <key>`, mapped to a source player of his own reference with
  * the lines of an invented player of 2024-25, his request imported, five historical events
- * with their sources and the valid case of each, and the profile and trend of the type as a
- * calculation would leave them, with no recalculation job. Answers what it wrote.
+ * with their sources and the valid case of each, the profile and trend of the type as a
+ * calculation would leave them, with no recalculation job, and his statistics as a finished
+ * update leaves them. Answers what it wrote.
  */
 async function write(db: Database, key: InstanceKey): Promise<OwnPlayerWithCases> {
   const eventType = await insertEventType(db, {
@@ -163,7 +160,8 @@ async function write(db: Database, key: InstanceKey): Promise<OwnPlayerWithCases
     const gameId = await gameOfDay(db, player.id, gameDay);
     written.push(await measureCase(db, { imported, key, gameId, gameDay }));
   }
-  await calculate(db, player.id, eventType.id);
+  await settleCalculations(db, { playerId: player.id, eventTypeId: eventType.id });
+  await settleStatistics(db);
   return {
     player: { id: player.id, name: player.displayName, status: 'paused' },
     eventType: { id: eventType.id, name: eventType.name },

@@ -263,6 +263,117 @@ describe('the league factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 });
 
+/** The stored games of `season`, by their identifier at the source: the phase, the status, the day and the make-up of each. */
+async function storedGames(db: Database, season: string) {
+  const rows = await db
+    .select({
+      ref: games.sourceGameRef,
+      id: games.id,
+      phase: games.phase,
+      status: games.status,
+      gameDay: games.gameDayOn,
+      makeUp: games.makeUpSourceGameRef,
+    })
+    .from(games)
+    .where(eq(games.season, season))
+    .orderBy(asc(games.sourceGameRef));
+  return new Map(rows.map(({ ref, ...row }) => [ref, row]));
+}
+
+/** The make-up that the fake serves in 2026-27, with the identifier of the postponed game it replaces. */
+async function servedMakeUp() {
+  const data = await served('2026-27');
+  const makeUp = firstRow(
+    data.games.filter(({ makeUpOf }) => makeUpOf !== null),
+    'a make-up of 2026-27',
+  );
+  return { makeUp: makeUp.game, original: makeUp.makeUpOf ?? '' };
+}
+
+describe('a league season with every phase', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  let db: Database;
+
+  beforeEach(async () => {
+    const database = await createTestDatabase();
+    db = database.db;
+    const restoreClock = installFakeClock(fixedClock(AT));
+    return async () => {
+      restoreClock();
+      await database.close();
+    };
+  }, DATABASE_TEST_TIMEOUT_MS);
+
+  it.each(['2024-25', '2025-26', '2026-27'])(
+    '[STA-04] writes every game of %s that counts, of each phase, a make-up with its original and an excluded game left out',
+    async (season) => {
+      const data = await served(season);
+      const counted = data.games.filter((game) => game.exclusion === null);
+      const originals = counted.filter(({ makeUpOf }) => makeUpOf === null);
+
+      const ids = await insertLeagueSeason(db, season, { phases: 'every' });
+
+      const stored = await storedGames(db, season);
+      expect(new Set(stored.keys())).toStrictEqual(new Set(originals.map(({ game }) => game)));
+      expect(new Set(ids.keys())).toStrictEqual(new Set(stored.keys()));
+      expect(new Set([...stored.values()].map(({ phase }) => phase))).toStrictEqual(
+        new Set(counted.map(({ phase }) => phase)),
+      );
+      expect(stored.size).toBeGreaterThan(data.games.filter((game) => isRegular(game)).length / 2);
+    },
+  );
+
+  it('[CL-STA-17] gives a postponed game the day, the score and the identifier of its make-up, and writes no game of the make-up', async () => {
+    const { makeUp, original } = await servedMakeUp();
+
+    await insertLeagueSeason(db, '2026-27', { phases: 'every' });
+
+    const stored = await storedGames(db, '2026-27');
+    expect(stored.get(original)).toMatchObject({
+      status: 'final',
+      gameDay: '2026-11-05',
+      makeUp,
+    });
+    expect(stored.has(makeUp)).toBe(false);
+  });
+
+  it('[CL-STA-17] folds the make-up that a regular season alone left a game of its own, with its line, and keeps every other game', async () => {
+    const { makeUp, original } = await servedMakeUp();
+    await insertLeagueSeason(db, '2026-27');
+    const { id: playerId } = await insertPlayer(db, { source: 'p03' });
+    const lines = await insertBoxScores(db, { playerId, source: 'p03', season: '2026-27' });
+    const before = await storedGames(db, '2026-27');
+    expect([before.get(original)?.status, before.get(makeUp)?.status]).toStrictEqual([
+      'postponed',
+      'final',
+    ]);
+
+    await insertLeagueSeason(db, '2026-27', { phases: 'every' });
+
+    const after = await storedGames(db, '2026-27');
+    expect(after.get(original)).toMatchObject({
+      id: before.get(original)?.id,
+      status: 'final',
+      makeUp,
+    });
+    before.delete(makeUp);
+    const kept = [...after].filter(([, { phase }]) => phase === 'regular_season');
+    expect(kept.map(([ref, { id }]) => [ref, id])).toStrictEqual(
+      [...before].map(([ref, { id }]) => [ref, id]),
+    );
+    await expect(db.$count(boxScores)).resolves.toBe(lines - 1);
+  });
+
+  it('writes nothing more when either write of the season comes again', async () => {
+    await insertLeagueSeason(db, '2026-27', { phases: 'every' });
+    const once = await storedGames(db, '2026-27');
+
+    await insertLeagueSeason(db, '2026-27');
+    await insertLeagueSeason(db, '2026-27', { phases: 'every' });
+
+    await expect(storedGames(db, '2026-27')).resolves.toStrictEqual(once);
+  });
+});
+
 // A few days after the last games of 2026-27 that the league has played, before 8 November 2026.
 const LATER = toEpochMs(Date.UTC(2026, 10, 10, 8));
 const WINDOW_MS = 7 * 86_400_000;

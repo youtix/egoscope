@@ -7,6 +7,7 @@ import {
   events as eventRows,
   games,
   imports,
+  sensitivityProfiles,
 } from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { seedCandidateTypes } from '@/lib/taxonomy';
@@ -19,13 +20,14 @@ import { insertPlayer } from './factories/players';
 import { insertValidCase } from './factories/sensitivity';
 import { insertCalendarType, insertEventType, MEDIA_STORM } from './factories/taxonomy';
 import { firstRow, present } from './rows';
+import { citeEvent, settleCalculations, withSettledStatistics } from './settled-statistics';
 import { alertsTrackingTelegramLot2 } from './worlds/alerts-tracking-telegram-lot2';
 import { alertsTrackingTelegramLot2Validation } from './worlds/alerts-tracking-telegram-lot2-validation';
 import { collectionDetectionLot2 } from './worlds/collection-detection-lot2';
 import { interfaceLot1 } from './worlds/interface-lot1';
 import { sensitiveCrosscuttingLot1 } from './worlds/sensitive-crosscutting-lot1';
 import { sensitiveCrosscuttingLot2 } from './worlds/sensitive-crosscutting-lot2';
-import { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1';
+import { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1-settled';
 
 import type { ImportRow, RequestRow } from './factories/backtests';
 import type { EventRow } from './factories/events';
@@ -40,7 +42,12 @@ import type { Result } from '@/lib/result';
  * hold others. It writes only through the database it is given, which is the seed's
  * transaction, opened with `pg_advisory_xact_lock(hashtext('egoscope.testing.seed'))`:
  * production code that opened its own `getDb()` inside a scenario would wait behind that
- * open transaction on the hermetic PGlite.
+ * open transaction on the hermetic PGlite. A scenario that maps a player to the statistics
+ * source writes a fixed point of every registered task: a pass that any journey starts
+ * leaves what the others read as it is. The guard `fixed-point.test.ts` finds out which
+ * names map one and proves each of them, a new name without a line of its own, but for the
+ * Lot 2 names that `LOT_2_WAITING` lists. A scenario that maps none is outside that proof:
+ * a full recalculation may still change what it wrote.
  */
 export type Scenario = (db: Database) => Promise<unknown>;
 
@@ -114,7 +121,8 @@ async function profiledAlready(db: Database, player: PlayerRow): Promise<Profile
 /**
  * Writes the profiled player's seven cases and their events (SEN-01, SEN-07): a media
  * storm known by the day before each of his first seven games of the measured season,
- * which `imported` recorded, and its case, measured at that game.
+ * which `imported` recorded, with its one source, and its case, measured at that game,
+ * no team game missed before, as a recalculation writes it.
  */
 async function measureFirstGames(db: Database, imported: ImportRow): Promise<void> {
   const { playerId } = imported;
@@ -127,12 +135,18 @@ async function measureFirstGames(db: Database, imported: ImportRow): Promise<voi
     .limit(VALID_CASES);
   for (const game of measured) {
     const eventOn = gameDay(toEpochMs(game.tipOff.getTime() - DAY_MS));
-    const measuredCase = await insertValidCase(db, { playerId, measuredGameId: game.id, eventOn });
-    await insertHistoricalEvent(db, {
+    const measuredCase = await insertValidCase(db, {
+      playerId,
+      measuredGameId: game.id,
+      eventOn,
+      overrides: { teamGamesMissedBefore: 0 },
+    });
+    const event = await insertHistoricalEvent(db, {
       playerId,
       originImportId: imported.id,
       overrides: { referenceDateOn: eventOn, caseId: measuredCase.id },
     });
+    await citeEvent(db, event);
   }
 }
 
@@ -201,11 +215,22 @@ export async function validatedTypeWithCalendarSibling(
   return { type, sibling };
 }
 
+/** The profiled player, with his profile and the trend of his type as a recalculation leaves them, unless one of them is there: a world that adds cases of his computes them again. */
+async function profiledWithCalculations(db: Database): Promise<void> {
+  const { player } = await profiledPlayer(db);
+  const scope = { playerId: player.id, eventTypeId: MEDIA_STORM };
+  const { playerId, eventTypeId } = sensitivityProfiles;
+  const pair = and(eq(playerId, scope.playerId), eq(eventTypeId, scope.eventTypeId));
+  if ((await db.$count(sensitivityProfiles, pair)) === 0) {
+    await settleCalculations(db, scope);
+  }
+}
+
 // The scenarios of the testing module itself, which the areas' own build on.
 const COMMON_WORLD: World = {
-  'player-without-backtest': playerWithoutBacktest,
-  'profiled-player': profiledPlayer,
-  'request-to-do': requestToDo,
+  'player-without-backtest': withSettledStatistics(playerWithoutBacktest),
+  'profiled-player': withSettledStatistics(profiledWithCalculations),
+  'request-to-do': withSettledStatistics(requestToDo),
   'validated-type-with-calendar-sibling': validatedTypeWithCalendarSibling,
 };
 

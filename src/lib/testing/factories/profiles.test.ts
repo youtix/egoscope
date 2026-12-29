@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { cases, createTestDatabase, events } from '@/lib/db';
+import { cases, createTestDatabase, events, generalTrends, sensitivityProfiles } from '@/lib/db';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { profiledPlayer } from '../scenarios';
@@ -102,6 +102,28 @@ describe('the profile factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       verdictLevel: 'inconclusive',
       computedAt: new Date(AT),
     });
+  });
+
+  it('[SEN-19] [SEN-28] computes the profile and the trend of a view again in place, under the identifier each had', async () => {
+    const playerId = profiled.player.id;
+    const [firstCase] = profiled.cases;
+    const caseIds = [firstCase?.id ?? 0];
+    const profile = await insertProfile(db, { playerId, caseIds, computedAt: EARLIER });
+    const trend = await insertTrend(db, { caseIds, computedAt: EARLIER });
+    expect([profile.validCount, trend.validCount]).toStrictEqual([1, 1]);
+
+    await expect(insertProfile(db, { playerId })).resolves.toMatchObject({
+      id: profile.id,
+      validCount: 7,
+      computedAt: new Date(AT),
+    });
+    await expect(insertTrend(db)).resolves.toMatchObject({
+      id: trend.id,
+      validCount: 7,
+      computedAt: new Date(AT),
+    });
+    await expect(db.$count(sensitivityProfiles)).resolves.toBe(1);
+    await expect(db.$count(generalTrends)).resolves.toBe(1);
   });
 
   it('[SEN-37] [SUI-08] refuses a verdict change that changes nothing, and writes a version without a valid case', async () => {

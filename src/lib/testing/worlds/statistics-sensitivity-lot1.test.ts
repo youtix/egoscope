@@ -15,30 +15,23 @@ import {
 import { fixedClock, gameDayStart, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { leaguePlayerId } from '../factories/players';
-import { applyScenarios, profiledPlayer } from '../scenarios';
+import { ownPlayerToDelete } from '../instances/own-player-to-delete';
+import { profiledPlayer } from '../scenarios';
 import { DATABASE_TEST_TIMEOUT_MS } from '../timeouts';
 import {
   birthdayOnNextGameDay,
   playerWithEveryStatus,
-  statisticsSensitivityLot1,
   trendWithHistory,
 } from './statistics-sensitivity-lot1';
 
 import type { Database } from '@/lib/db';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 20, 8, 15));
-const NAMES = [
-  'birthday-on-next-game-day',
-  'player-with-cases-of-every-status',
-  'general-trend-with-history',
-];
 const P01 = leaguePlayerId('p01');
 // The start of 24 October 2026, US Eastern, when the birthday case was recorded.
 const RECORDED_AT = gameDayStart(toIsoDate('2026-10-24'));
 const IMPORTED_AT = gameDayStart(toIsoDate('2025-06-03'));
 const COMPLETED_AT = gameDayStart(toIsoDate('2025-07-01'));
-// What a scenario writes after its first application: nothing more.
-const EVERY_ROW = { cases: 11, events: 11, profiles: 4, trends: 3, history: 2, versions: 3 };
 // What the default profile and the default trend record: an inconclusive verdict, of low
 // confidence, seven valid cases from one player reaching no threshold of a verdict; and
 // their change by the parameter change of 1 July 2025.
@@ -123,17 +116,8 @@ describe(
       };
     }, DATABASE_TEST_TIMEOUT_MS);
 
-    it('names its three scenarios', () => {
-      expect(Object.keys(statisticsSensitivityLot1({ profiledPlayer }))).toStrictEqual(NAMES);
-    });
-
-    it('[SEN-05] [SEN-07] [SEN-19] loads into a fresh database: the profiled player with valid, excluded, not measurable and awaiting cases of both origins', async () => {
-      await expect(
-        applyScenarios(db, ['player-with-cases-of-every-status']),
-      ).resolves.toStrictEqual({
-        ok: true,
-        value: ['player-with-cases-of-every-status'],
-      });
+    it('[SEN-05] [SEN-07] [SEN-19] writes the profiled player with valid, excluded, not measurable and awaiting cases of both origins', async () => {
+      await playerWithEveryStatus(db, await profiledPlayer(db));
 
       await expect(caseSummaries(db)).resolves.toStrictEqual(EVERY_STATUS);
       await expect(
@@ -145,7 +129,9 @@ describe(
           .from(caseTriggeredCriteria),
       ).resolves.toStrictEqual([{ criterion: 'unusual_stakes', values: { gameStakes: 'high' } }]);
       await expect(calculationCounts(db)).resolves.toStrictEqual({
-        ...EVERY_ROW,
+        cases: 11,
+        events: 11,
+        profiles: 4,
         trends: 0,
         history: 1,
         versions: 2,
@@ -181,6 +167,29 @@ describe(
         },
       });
       await expect(birthdayOnNextGameDay(db)).resolves.toStrictEqual(birthday);
+    });
+
+    it('[SEN-02] gives the birthday event that a derivation recorded before any recalculation its tracked case, and writes no second event', async () => {
+      const { event, tracked } = await birthdayOnNextGameDay(db);
+      await db.update(events).set({ caseId: null }).where(eq(events.id, event.id));
+      await db.delete(cases).where(eq(cases.id, tracked.id));
+
+      const again = await birthdayOnNextGameDay(db);
+
+      expect(again.event).toMatchObject({ id: event.id, caseId: again.tracked.id });
+      expect(again.tracked).toMatchObject({ status: 'awaiting_game' });
+      await expect(db.$count(events)).resolves.toBe(1);
+      await expect(db.$count(cases)).resolves.toBe(1);
+    });
+
+    it('[SEN-02] gives his own birthday event beside that of another player for the same game', async () => {
+      const other = await ownPlayerToDelete.write(db, 'd97933a0b4');
+
+      const { player, event, tracked } = await birthdayOnNextGameDay(db);
+
+      expect(player.id).toBe(P01);
+      expect(event.id).not.toBe(other.calendarEvent.id);
+      expect([event.playerId, tracked.playerId]).toStrictEqual([P01, P01]);
     });
 
     it('[SEN-21] [SEN-37] [SUI-08] writes the profiles in each view, the change of the default one and the versions of the historical-only one', async () => {
@@ -240,20 +249,5 @@ describe(
         validCount: 7,
       });
     });
-
-    it.each([
-      ['in the order of the world', NAMES],
-      ['in the reverse order', NAMES.toReversed()],
-    ])(
-      '[SEN-05] combines its scenarios, %s, and leaves them as they are when applied again',
-      async (_order, names) => {
-        await applyScenarios(db, ['profiled-player', ...names]);
-        const counts = await calculationCounts(db);
-        await applyScenarios(db, [...names, 'profiled-player']);
-
-        expect(counts).toStrictEqual(EVERY_ROW);
-        await expect(calculationCounts(db)).resolves.toStrictEqual(EVERY_ROW);
-      },
-    );
   },
 );

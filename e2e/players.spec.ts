@@ -37,7 +37,7 @@ test.describe('Players', () => {
 
     await expect(page).toHaveURL(/[?&]q=Soren\+Vail(?:&|$)/u);
     await expect(itemOf(page, SOREN).getByRole('definition')).toContainText([
-      'Without team',
+      'Redstone Comets',
       'Active',
       'Request to do',
     ]);
