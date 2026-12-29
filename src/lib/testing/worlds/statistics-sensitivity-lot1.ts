@@ -219,13 +219,17 @@ export async function insertExcludedCase(db: Database, profiled: ProfiledPlayer)
   return excluded;
 }
 
+/** What `insertGamelessCase` writes: the day of the event, the state of its case, and what the case knows of the game it awaits. */
+type GamelessCase = Readonly<{ day: IsoDate } & Pick<CaseRow, 'status' | 'statusReason'>> &
+  Partial<
+    Pick<CaseRow, 'measuredGameId' | 'playingTimeThresholdMinutes' | 'teamGamesMissedBefore'>
+  >;
+
 /** A historical case of the profiled player that reached no game, for `statusReason`, with its event of `day`, computed on 1 July 2025 (SEN-07, CL-SEN-05). */
 export async function insertGamelessCase(
   db: Database,
   profiled: ProfiledPlayer,
-  of: Readonly<
-    { day: IsoDate; measuredGameId?: number } & Pick<CaseRow, 'status' | 'statusReason'>
-  >,
+  { day, ...state }: GamelessCase,
 ): Promise<CaseRow> {
   const { player, imported } = profiled;
   const rows = await db
@@ -234,20 +238,19 @@ export async function insertGamelessCase(
       playerId: player.id,
       eventTypeId: MEDIA_STORM,
       origin: 'historical',
-      status: of.status,
-      statusReason: of.statusReason,
-      measuredGameId: of.measuredGameId,
       referenceInstantOrigin: 'date_only',
-      referenceInstantAt: new Date(endOfDayPacific(of.day)),
+      referenceInstantAt: new Date(endOfDayPacific(day)),
       computedAt: new Date(COMPLETED_AT),
+      ...state,
     })
     .returning();
   const written = firstRow(rows, 'the case written');
-  const precedence = of.statusReason === 'precedence_to_verify' ? 'to_verify' : 'established';
+  // Before a game that he is known to have, it is established; without one, to verify.
+  const precedence = state.measuredGameId === undefined ? 'to_verify' : 'established';
   const event = await insertHistoricalEvent(db, {
     playerId: player.id,
     originImportId: imported.id,
-    overrides: { referenceDateOn: of.day, caseId: written.id, precedence },
+    overrides: { referenceDateOn: day, caseId: written.id, precedence },
   });
   await citeEvent(db, event);
   return written;

@@ -137,7 +137,15 @@ describe('the taxonomy factories', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       value: ['request-to-do'],
     });
 
-    await expect(db.select().from(journalEntries)).resolves.toStrictEqual([entry]);
+    // The scenario then leaves his statistics settled: the baseline size of the league and
+    // his team, each with its own entry.
+    await expect(
+      db.select().from(journalEntries).orderBy(asc(journalEntries.id)),
+    ).resolves.toStrictEqual([
+      entry,
+      expect.objectContaining({ messageKey: 'calculation_parameter_changed' }),
+      expect.objectContaining({ messageKey: 'player_team_change_observed' }),
+    ]);
     await expect(
       db
         .select({ status: eventTypes.status })

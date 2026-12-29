@@ -52,7 +52,8 @@ const B = 'd97933a0b4';
 const A_TYPE = 'own-type-188785e9f1';
 const AN_ID: unknown = expect.any(Number);
 const A_UUID: unknown = expect.any(String);
-// How many of his games the first invented player's lines of 2024-25 hold.
+// How many of his games the first invented player's lines of 2024-25 hold; one more game of
+// his team, whose box score the source never published, has a line marked unavailable.
 const SEASON_GAMES = 10;
 
 /** Every row of the instance that `written` answers, read as the database holds it. */
@@ -178,7 +179,8 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         {
           id: written.trackedCase.id,
           origin: 'tracked',
-          status: 'awaiting_game',
+          status: 'not_measurable',
+          statusReason: 'derived_game_missed',
           eventTypeId: 'birthday',
         },
       ],
@@ -188,7 +190,8 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ],
       imports: [{ id: written.imported.id, backtestRequestId: written.request.id }],
     });
-    expect(rows.boxScores).toHaveLength(SEASON_GAMES);
+    const unavailable = rows.boxScores.filter(({ status }) => status === 'unavailable');
+    expect([rows.boxScores.length, unavailable.length]).toStrictEqual([SEASON_GAMES + 1, 1]);
     expect(rows.events[1]?.derivedGameId).toBe(rows.cases[1]?.measuredGameId);
     await expect(db.select().from(drafts)).resolves.toMatchObject([
       {
@@ -291,7 +294,7 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const lines = await db
       .select()
       .from(boxScores)
-      .where(eq(boxScores.playerId, written.player.id));
+      .where(and(eq(boxScores.playerId, written.player.id), eq(boxScores.status, 'complete')));
     const [birthdayGame] = await db
       .select()
       .from(games)
@@ -317,7 +320,7 @@ describe('ownPlayerToDelete', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
-  it('[SEN-02] awaits the game that his team plays on his birthday, not the first game of that day', async () => {
+  it('[SEN-02] measures the game that his team plays on his birthday, not the first game of that day', async () => {
     const hisGameId = await putAnotherGameFirst(db);
 
     const written = await ownPlayerToDelete.write(db, A);

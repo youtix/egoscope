@@ -28,6 +28,8 @@ import type { Database } from '@/lib/db';
 // serves scheduled at every clock: his case awaits its statistics whenever a pass runs.
 const AWAITING_DAY = toIsoDate('2026-11-09');
 const AWAITED_GAME_DAY = toIsoDate('2026-11-10');
+// The playing time threshold of that game, the minimum one.
+const PLAYING_TIME_THRESHOLD_MINUTES = 15;
 // What a recalculation measures at his birthday game once its box score is stored: a
 // complete line, and six other games of the season, fewer than the nine of the minimum
 // baseline size, since he played seven when the fake league stops (STA-19, CL-SEN-05).
@@ -85,6 +87,8 @@ async function everyStatus(db: Database, profiled: ProfiledPlayer): Promise<void
     status: 'awaiting_game',
     statusReason: 'statistics_pending',
     measuredGameId: await teamGameId(db, AWAITED_GAME_DAY),
+    playingTimeThresholdMinutes: PLAYING_TIME_THRESHOLD_MINUTES,
+    teamGamesMissedBefore: 0,
   });
   const scope = { playerId, eventTypeId: MEDIA_STORM, effectiveAt: COMPLETED_AT };
   const { profileId } = await settleCalculations(db, scope);

@@ -176,12 +176,13 @@ export async function readsOf(db: Database): Promise<ReadonlyMap<string, unknown
   return reads;
 }
 
-// An identifier depends on the order of the seeds, so two databases that show the same differ by it.
-const IDENTIFIER = /(?:^id|Ids?)$/u;
+// What two databases that show the same differ by: an identifier follows the order of the
+// seeds, and the database itself stamps the writing of a row, by a clock that no test stops.
+const OF_ONE_DATABASE = /(?:^id|Ids?|^createdAt|^updatedAt)$/u;
 
-/** `reads` without the identifiers, at any depth: what two databases that were seeded in another order have in common. */
-export function withoutIdentifiers(reads: ReadonlyMap<string, unknown>): unknown {
-  return pruned(reads, (key) => IDENTIFIER.test(key));
+/** `reads` without the identifiers and the stamps of the rows, at any depth: what two databases that were seeded in another order have in common. */
+export function acrossDatabases(reads: ReadonlyMap<string, unknown>): unknown {
+  return pruned(reads, (key) => OF_ONE_DATABASE.test(key));
 }
 
 /** The most passes that `settle` runs before it fails: a seed that never settles is no fixed point. */

@@ -38,6 +38,12 @@ const GAME_DAYS = ['2024-10-28', '2024-11-03', '2024-11-09', '2024-11-12', '2024
 const REQUEST_START_ON = '2023-10-24';
 const REQUEST_END_ON = '2026-11-08';
 
+// The birthday that the source gives him, on which no league plays: while the birthday type
+// is validated, a player without a recorded birthday has an empty profile of it (SEN-33),
+// and with one he has none before a game of his birthday.
+const BIRTHDAY_MONTH = 8;
+const BIRTHDAY_DAY = 14;
+
 /** The name of the player of the instance `key`, an invented one. */
 const playerName = (key: InstanceKey): string => `Alaric Penhale ${key}`;
 
@@ -59,8 +65,16 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
   return players.length > 0;
 }
 
-/** Establishes his mapping under his own reference, and writes the lines of the invented player under it. */
+/** Establishes his mapping under his own reference, with his birthday, and writes the lines of the invented player under it. */
 async function establishMapping(db: Database, playerId: string, key: InstanceKey): Promise<void> {
+  await db
+    .update(followedPlayers)
+    .set({
+      birthdayMonth: BIRTHDAY_MONTH,
+      birthdayDay: BIRTHDAY_DAY,
+      birthdayOrigin: 'stats_source',
+    })
+    .where(eq(followedPlayers.id, playerId));
   await db
     .update(statsSourceMappings)
     .set({ status: 'established', sourcePlayerRef: sourceRef(key), establishedAt: new Date(now()) })
