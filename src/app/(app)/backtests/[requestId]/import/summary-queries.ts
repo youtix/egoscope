@@ -25,7 +25,7 @@ export type SummaryType = Readonly<{
 /** What the supplement offers: its creation, or the request to do to update or to wait for (CL-BKT-26). */
 export type SummaryOffer =
   | Readonly<{ action: 'create' }>
-  | Readonly<{ action: 'update' | 'wait'; reference: string; path: Route }>;
+  | Readonly<{ action: 'update' | 'wait'; reference: string; path: Route<`/backtests/${string}`> }>;
 
 /** How far the statistics of the player are (IHM-30, STA-41). */
 export type SummaryStatistics =
@@ -46,7 +46,7 @@ export type SummaryStatistics =
 export type ImportSummary = Readonly<{
   importId: number;
   sequenceNumber: number;
-  player: Readonly<{ id: string; displayName: string; path: Route }>;
+  player: Readonly<{ id: string; displayName: string; path: Route<`/players/${string}`> }>;
   /** The tally of this import; `added` counts the events added with a warning too. */
   tally: ImportTally;
   types: readonly SummaryType[];

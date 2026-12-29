@@ -207,8 +207,12 @@ describe('acceptImportSupplement', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
   });
 
   it.each([
-    ['a career that has not started', err('career_not_started'), CAREER_NOT_STARTED],
-    ['an answer that names no request', ok([]), NOT_PROPOSED],
+    [
+      'a career that has not started',
+      { ok: false, error: 'career_not_started' },
+      CAREER_NOT_STARTED,
+    ],
+    ['an answer that names no request', { ok: true, value: [] }, NOT_PROPOSED],
   ] as const)('[BKT-06] says why nothing was created for %s', async (_name, answer, message) => {
     // Neither can come from this proposal, which is not derived without a day to research.
     const { db, target } = await servedImport();

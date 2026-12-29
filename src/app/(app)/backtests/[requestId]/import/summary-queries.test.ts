@@ -319,12 +319,18 @@ describe('importSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[IHM-30] says that a calculation runs as soon as one requested type is touched, and not for another type of another player', async () => {
     const { requestId, importId } = await incompleteImport();
     const other = await insertPlayer(db, { source: 'p02' });
-    const job = { scope: 'import', cause: 'new_cases', playerIds: [other.id] } as const;
+    const recalculate = async (eventTypeId: string) =>
+      db.insert(schema.recalculationJobs).values({
+        scope: 'import',
+        cause: 'new_cases',
+        playerIds: [other.id],
+        eventTypeIds: [eventTypeId],
+      });
 
-    await db.insert(schema.recalculationJobs).values({ ...job, eventTypeIds: [INJURY] });
+    await recalculate(INJURY);
     await expect(summaryOf(requestId, importId)).resolves.toMatchObject({ isRecalculating: false });
 
-    await db.insert(schema.recalculationJobs).values({ ...job, eventTypeIds: [FEUD] });
+    await recalculate(FEUD);
     await expect(summaryOf(requestId, importId)).resolves.toMatchObject({ isRecalculating: true });
   });
 
