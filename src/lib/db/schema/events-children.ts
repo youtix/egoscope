@@ -165,9 +165,11 @@ export const eventImportWarnings = pgTable(
       sql`(${table.kind} = 'source_dropped') = (${table.sourceDropCause} IS NOT NULL)`,
     ),
     check('event_import_warnings_related_position_check', sql`${table.relatedPosition} >= 1`),
+    // A kind raised on a source always names its position; three kinds raised on a source or
+    // on the event itself name it in the first case only (CL-IMP-02).
     check(
       'event_import_warnings_source_position_check',
-      sql`(${table.kind} IN ('source_dropped', 'source_outlet_or_title_missing')) = (${table.relatedPosition} IS NOT NULL)`,
+      sql`CASE WHEN ${table.kind} IN ('source_dropped', 'source_outlet_or_title_missing') THEN ${table.relatedPosition} IS NOT NULL WHEN ${table.kind} IN ('possible_citation_marker', 'non_standard_date', 'time_ignored') THEN true ELSE ${table.relatedPosition} IS NULL END`,
     ),
     check(
       'event_import_warnings_shared_link_check',
