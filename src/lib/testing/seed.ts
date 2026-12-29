@@ -16,6 +16,7 @@ import { ownRequestToEdit } from './instances/own-request-to-edit';
 import { ownTypeToReject } from './instances/own-type-to-reject';
 import { ownTypeToWithdraw } from './instances/own-type-to-withdraw';
 import { ownTypesToMerge } from './instances/own-types-to-merge';
+import { ownTypesToValidate } from './instances/own-types-to-validate';
 import { loadReferenceData, scenarios, underSeedLock } from './scenarios';
 
 import type { InstanceKey, InstanceScenario, JsonValue } from './instance-scenario';
@@ -49,6 +50,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-type-to-reject', ownTypeToReject],
   ['own-type-to-withdraw', ownTypeToWithdraw],
   ['own-types-to-merge', ownTypesToMerge],
+  ['own-types-to-validate', ownTypesToValidate],
 ]);
 
 /** What `/api/test/seed` asks: the scenarios to apply, and the key of the test's instance. */

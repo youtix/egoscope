@@ -304,6 +304,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-type-to-reject',
       'own-type-to-withdraw',
       'own-types-to-merge',
+      'own-types-to-validate',
     ]);
     expect([...scenarios.keys()].filter((name) => name.startsWith('own-'))).toStrictEqual([]);
   });
