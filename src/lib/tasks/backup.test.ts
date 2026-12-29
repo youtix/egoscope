@@ -30,12 +30,6 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDirectDb: harness.getDirectDb,
 }));
 
-// The backup itself runs as it is; the mock only lets a test see its calls.
-vi.mock(import('@/lib/backups'), async (importOriginal) => {
-  const original = await importOriginal();
-  return { ...original, runBackup: vi.fn(original.runBackup) };
-});
-
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const SHARED_STORAGE = Symbol.for('egoscope.backup-storage.fake');
 const KEY_TEXT = Buffer.alloc(32, 3).toString('base64');
@@ -66,6 +60,12 @@ async function load(key: string = KEY_TEXT) {
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
   vi.stubGlobal(PROCESS_FAKE, undefined);
   vi.stubGlobal(SHARED_STORAGE, undefined);
+  // The backup itself runs as it is; the mock only lets a test see its calls. It is registered
+  // at each load, since a mock keeps the module that it wrapped first, and so its backup key.
+  vi.doMock(import('@/lib/backups'), async (importOriginal) => {
+    const original = await importOriginal();
+    return { ...original, runBackup: vi.fn(original.runBackup) };
+  });
   const { fakeBackupStorage } = await import('@/lib/backup-storage');
   const { runBackup } = await import('@/lib/backups');
   const { runBackupTask } = await import('./backup');

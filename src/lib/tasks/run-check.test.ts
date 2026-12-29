@@ -181,7 +181,7 @@ describe('the run check at app opening', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       { task: 'purge', dueAt: nov30(3) - 24 * HOUR },
       { task: 'purge', dueAt: nov30(3) },
     ]);
-    expect(await runsStartedSince(nov30(0))).toStrictEqual([
+    expect(await runsStartedSince(opening)).toStrictEqual([
       {
         taskKey: 'purge',
         trigger: 'scheduled',

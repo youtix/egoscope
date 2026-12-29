@@ -289,9 +289,11 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       drafts: [],
       sessions: ['Laptop'],
       loginFailures: 0,
-      outbox: [2],
+      // The fact kept, and that of the export reminder, which has no Lot 2 subject.
+      outbox: [2, null],
       runs: [daysBefore(29)],
-      usage: [daysBefore(29)],
+      // The usage kept, and that of the listing of the backups.
+      usage: [daysBefore(29), new Date(AT)],
       versions: [daysBefore(1)],
       restoreReports: [daysBefore(29)],
       // The prune put the listed backup in the register, which then holds back the later one.
