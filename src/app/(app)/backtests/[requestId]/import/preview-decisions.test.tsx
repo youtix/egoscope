@@ -91,21 +91,33 @@ describe('the mode of an import', () => {
     await expect(submit()).resolves.toStrictEqual([['m', 'replacement']]);
   });
 
-  it('[IMP-28] keeps the order of the modes offered, and a replacement already chosen', async () => {
+  it('[IMP-28] shows a replacement already chosen, the second mode offered, and sends it untouched', async () => {
+    const { submit } = shown(
+      <ModeChoice name="m" offered={BOTH_MODES} labels={MODE_LABELS} chosen="replacement" />,
+    );
+
+    expect(options(LEGEND)).toStrictEqual([
+      ['Label of addition', false],
+      ['Label of replacement', true],
+    ]);
+    await expect(submit()).resolves.toStrictEqual([['m', 'replacement']]);
+  });
+
+  it('[IMP-28] keeps the order of the modes offered, whichever is chosen', async () => {
     const { submit } = shown(
       <ModeChoice
         name="m"
         offered={['replacement', 'addition']}
         labels={MODE_LABELS}
-        chosen="replacement"
+        chosen="addition"
       />,
     );
 
     expect(options(LEGEND)).toStrictEqual([
-      ['Label of replacement', true],
-      ['Label of addition', false],
+      ['Label of replacement', false],
+      ['Label of addition', true],
     ]);
-    await expect(submit()).resolves.toStrictEqual([['m', 'replacement']]);
+    await expect(submit()).resolves.toStrictEqual([['m', 'addition']]);
   });
 
   it('[IMP-28] shows and sends nothing while a single mode, or none, is offered', async () => {

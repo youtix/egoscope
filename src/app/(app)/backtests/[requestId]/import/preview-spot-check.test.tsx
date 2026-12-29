@@ -217,6 +217,37 @@ describe('the spot check of a preview', () => {
     ]);
   });
 
+  it('[IMP-23] keeps a verdict on the event it was given for, when the same source of another is drawn', async () => {
+    const { submit } = shown(
+      spotCheck(
+        [
+          { position: 1, sourcePosition: 1 },
+          { position: 2, sourcePosition: 1 },
+        ],
+        [{ position: 2, sourcePosition: 1, verdict: 'inconsistent' }],
+      ),
+      [
+        eventToAdd(1, {
+          publicDate: DAY,
+          description: 'Player A changes agents.',
+          sources: [source(1, 'https://press.example/agents')],
+        }),
+        eventToAdd(2, {
+          publicDate: DAY,
+          description: 'Player A announces a personal decision.',
+          sources: [source(1, 'https://press.example/decision')],
+        }),
+      ],
+    );
+
+    expect(
+      within(screen.getByRole('radiogroup', { name: 'Event 2, source 1' })).getByRole('radio', {
+        name: 'Inconsistent',
+      }),
+    ).toBeChecked();
+    await expect(submit()).resolves.toStrictEqual([['v-2-1', 'inconsistent']]);
+  });
+
   it('[IMP-23] recommends correcting the result while a source is inconsistent', async () => {
     const { violations } = shown({ ...spotCheck(SAMPLE), recommendsCorrection: true });
 
