@@ -5,6 +5,19 @@
 
 /** The sets of glossary section 4.1 of the historical imports, by type name: code value, UI label. */
 export const IMPORT_VALUE_LABELS = {
+  ImportMode: [
+    ['first_import', 'First import'],
+    ['addition', 'Add to existing'],
+    ['replacement', 'Replace existing'],
+  ],
+  ImportOutcome: [
+    ['added', 'Added'],
+    ['added_with_warning', 'Added with warning'],
+    ['duplicate_not_added', 'Duplicate, not added'],
+    ['ignored', 'Ignored'],
+    ['refused', 'Refused'],
+    ['not_recorded_sensitive_data', 'Not recorded: sensitive data'],
+  ],
   Precedence: [
     ['established', 'Established'],
     ['uncertain', 'Uncertain'],

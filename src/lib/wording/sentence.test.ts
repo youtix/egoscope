@@ -10,6 +10,7 @@ import { collectionSentences } from './sentences/collection';
 import { crossCuttingSentences } from './sentences/cross-cutting';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
+import { importsPreviewSentences } from './sentences/imports-preview';
 import { interfaceSentences } from './sentences/interface';
 import { interfaceSettingsSentences } from './sentences/interface-settings';
 import { notificationsSentences } from './sentences/notifications';
@@ -26,14 +27,15 @@ import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
 const SENTENCES_FOLDER = path.join(import.meta.dirname, 'sentences');
-// The names of the module map, section 2.1: one file per spec file, 00 to 14, and a second
-// file for 02 and for 12, whose sentences pass the cap of one file.
+// The names of the module map, section 2.1: one file per spec file, 00 to 14, and further
+// files for 02, 06 and 12, whose sentences pass the cap of one file.
 const SPEC_FILES = [
   'alerts.ts',
   'backtests.ts',
   'collection.ts',
   'cross-cutting.ts',
   'detection.ts',
+  'imports-preview.ts',
   'imports.ts',
   'interface-settings.ts',
   'interface.ts',
@@ -66,7 +68,7 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
-  imports: importsSentences,
+  imports: { ...importsSentences, ...importsPreviewSentences },
   statistics: statisticsSentences,
   sensitivity: sensitivitySentences,
   alerts: alertsSentences,
@@ -85,6 +87,7 @@ const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, strin
     taxonomyTypeSheetSentences,
     taxonomyTypeValidateSentences,
   ],
+  imports: [importsSentences, importsPreviewSentences],
   interface: [interfaceSentences, interfaceSettingsSentences],
 };
 // Every fixed sentence, by its key: `sensitivity.possible`.

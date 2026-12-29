@@ -9,6 +9,8 @@ describe('the value labels of the import and its historical events', () => {
     const taken = new Map<string, unknown>(Object.entries(VALUE_LABELS));
 
     expect(sets.map(([set]) => set)).toStrictEqual([
+      'ImportMode',
+      'ImportOutcome',
       'Precedence',
       'ResearchConfidence',
       'HistoricalEventDeletionReason',
@@ -17,6 +19,22 @@ describe('the value labels of the import and its historical events', () => {
       'SpotCheckVerdict',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
+  });
+
+  it('[IMP-19] [IMP-22] labels the three modes of an import and the six outcomes of an event', () => {
+    expect(
+      (['first_import', 'addition', 'replacement'] as const).map((mode) =>
+        valueLabel('ImportMode', mode),
+      ),
+    ).toStrictEqual(['First import', 'Add to existing', 'Replace existing']);
+    expect(IMPORT_VALUE_LABELS.ImportOutcome).toStrictEqual([
+      ['added', 'Added'],
+      ['added_with_warning', 'Added with warning'],
+      ['duplicate_not_added', 'Duplicate, not added'],
+      ['ignored', 'Ignored'],
+      ['refused', 'Refused'],
+      ['not_recorded_sensitive_data', 'Not recorded: sensitive data'],
+    ]);
   });
 
   it('[IMP-18] [IMP-15] labels each precedence and each research confidence', () => {

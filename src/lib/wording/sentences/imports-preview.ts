@@ -1,0 +1,37 @@
+/**
+ * The fixed sentences of 06 Research-result import in English (glossary section 7) that only
+ * the preview of the import screen, /backtests/[requestId]/import, reads, by name, in
+ * commented groups, one per screen or task, each naming the requirements it serves. They are
+ * read under the keys of imports.ts (`imports.<name>`), whose cap of lines they would pass.
+ */
+export const importsPreviewSentences = {
+  // The preview: the advice to correct first, the correction message with its button and its
+  // confirmation, a result refused whole with the requests to open instead, the summary with
+  // its tally, a result without any event, and the warnings on the whole result (IMP-07,
+  // IMP-20 to IMP-22, IMP-24, IMP-29, IHM-29, IHM-43, CL-IMP-32, 06 edge cases)
+  correctFirst:
+    '{k} {k|event is|events are} refused: correct {k|it|them} first. Copy the correction message, send it to the AI, then paste its corrected result.',
+  correctionMessage: 'Correction message',
+  copyCorrectionMessage: 'Copy the correction message',
+  correctionMessageCopied:
+    'Correction message copied: paste it into your conversation with the AI.',
+  resultRefused: 'This result cannot be imported',
+  openRequest: 'Open request {reference}',
+  noRequestToOpen: 'This player has no backtest request to open.',
+  previewTitle: 'Preview',
+  resultPlayer: 'Player named in the result',
+  importMode: 'Mode',
+  formatVersion: 'Format version',
+  eventsToAdd: 'To add',
+  eventsWithWarning: '{k}, of which {m} with a warning',
+  sourcesAttached: 'Sources added to existing events',
+  awaitingTypeChoice: 'Awaiting a choice of type',
+  eventsDeleted: 'Existing events deleted',
+  eventsCorrectedByHand: '{k}, of which {m} corrected by hand',
+  noNewEvent: 'no new event',
+  emptyResult:
+    'This result holds no event. An empty history over several seasons is unusual for a much-covered player: check that the research covered the whole period.',
+  resultWarnings: '{k} {k|warning|warnings} on the whole result',
+
+  // An area adds its groups above this line, one commented group per screen or task.
+} as const;

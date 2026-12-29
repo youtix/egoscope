@@ -32,6 +32,7 @@ export type { AttachmentOffer, TieOffer } from './preview-tie';
 // save.ts: save
 
 // correction-message.ts: correctionMessage
+export { correctionMessage } from './correction-message';
 
 // historical-edit.ts: correctHistorical, with historical-checks.ts beside it for the size limits
 export { correctHistorical } from './historical-edit';
