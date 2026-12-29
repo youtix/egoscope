@@ -155,6 +155,13 @@ describe('the closed list of journal messages', () => {
     ]).toStrictEqual(['warning', 'warning']);
   });
 
+  it('[TRV-42] [CL-JOU-11] says that a changed mapping stops the statistics until an identity is confirmed, and where to confirm one', () => {
+    expect([textOf('mapping_changed', LIVE), textOf('mapping_confirmed', LIVE)]).toStrictEqual([
+      'You changed the stats-source mapping of a followed player. No statistics are fetched for him until you confirm an identity. What to do: choose his identity among the candidates on his edit screen.',
+      'You confirmed the stats-source mapping of a followed player. His game statistics are fetched from the stats source. What to do: nothing.',
+    ]);
+  });
+
   it('[TEL-34] [TRV-42] names each message without a category by its kind in the entry of its sending', () => {
     const rest = 'was sent on Telegram. What it announced stays in the app. What to do: nothing.';
 
