@@ -196,6 +196,20 @@ export const crossCuttingSentences = {
   installationCheckLimitsNotEntered:
     'These limits have no value yet: {parameters}. Enter them in the parameters, with the values that the {sheet} gives.',
 
+  // The status screen, its installation check: what the check does, the button that starts it,
+  // the date of the last results and what they come to, and a check that could not start
+  // (TRV-47, IHM-70)
+  statusInstallationCheck: 'Installation check',
+  statusInstallationCheckPurpose:
+    'Calls each service once and says what to put right. It can take up to a minute.',
+  statusCheckInstallation: 'Check installation',
+  statusCheckedOn: 'Checked on {date}',
+  statusCheckPassed: 'Every service passed the check.',
+  statusCheckFailed: '{n} {n|service|services} failed the check: read what to do under each.',
+  statusInstallationNotChecked: 'The installation was not checked',
+  statusCheckUnavailable:
+    'The app cannot check the installation right now: try again in a few minutes.',
+
   // The status screen, its scheduled tasks: the schedule of each task in clock times, by the
   // tasks it follows or by the work it finds due; its last run with its trigger and its
   // instants; the tasks whose pass its last run shares; its last success, which shows a

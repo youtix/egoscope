@@ -18,6 +18,7 @@ describe('the value labels of the journal', () => {
       'BackupKind',
       'BackupFailureCause',
       'ExportKind',
+      'InstallationCheckResult',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -101,6 +102,13 @@ describe('the value labels of the journal', () => {
     expect(
       JOURNAL_VALUE_LABELS.ExportKind.map(([kind]) => valueLabel('ExportKind', kind)),
     ).toStrictEqual(['Full export', 'Players', 'Events', 'Cases', 'Profiles']);
+  });
+
+  it('[TRV-47] labels each result of the installation check as glossary section 4.1 does', () => {
+    expect(
+      VALUE_LABELS.InstallationCheckResult.map(([value, label]) => `${value}: ${label}`),
+    ).toStrictEqual(['success: OK', 'failure: Failed']);
+    expect(valueLabel('InstallationCheckResult', 'failure')).toBe('Failed');
   });
 
   it('[TRV-26] names every scheduled task as glossary section 9.1 does', () => {
