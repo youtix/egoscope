@@ -212,8 +212,9 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
     });
   });
 
-  it("[TRV-30] [STA-40] drains the queue from its cursor with the run's database, source, deadline and run, a signal that nothing aborts and the hooks of the fetch queue, then ends", async () => {
+  it("[TRV-30] [STA-40] drains the queue from its cursor with the run's database, source, deadline and run, a signal that nothing aborts and the hooks of the fetch queue, then ends without a second plan", async () => {
     const { db } = await world();
+    vi.mocked(planDailyUpdate).mockClear();
     const reads = serve(createFakeStatsSource());
     const context = await contextOf(db);
     await runStatisticsUpdate(context);
@@ -232,6 +233,7 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
       taskRunId: call?.[0].taskRunId,
       isHooks: call?.[1] === fetchQueueHooks,
       units: await unitsOf(db),
+      plans: vi.mocked(planDailyUpdate).mock.calls.length,
       publications: reads.filter((read) => read === 'publication').length,
       requests: await regularRequests(db),
     }).toStrictEqual({
@@ -242,8 +244,37 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
       taskRunId: context.runId,
       isHooks: true,
       units: [],
+      plans: 1,
       publications: 1,
       requests: 1,
+    });
+  });
+
+  it('[STA-32] [CL-TRV-23] judges the day of its due instant when it runs the day after, and its row keeps that day after its first chunk and after its last', async () => {
+    const { db, clock } = await world();
+    serve(createFakeStatsSource());
+    const due = await contextOf(db);
+    // 08:00 in Paris on the 9th, whose own competition day would be the 8th.
+    clock.advance(17 * HOUR);
+    const context = { ...due, now: now(), budget: { endsAt: toEpochMs(now() + DAY_MS) } };
+    vi.mocked(planDailyUpdate).mockClear();
+
+    const first = await runStatisticsUpdate(context);
+    const [planned] = await runsOf(db);
+    const last = await runStatisticsUpdate({ ...context, cursor: CURSOR });
+    const [ended] = await runsOf(db);
+
+    const [call] = vi.mocked(planDailyUpdate).mock.calls;
+    expect({
+      at: call?.[2].at,
+      judged: call?.[2].competitionDay,
+      outcomes: [first, last],
+      days: [planned?.day, ended?.day],
+    }).toStrictEqual({
+      at: nov(9, 7),
+      judged: '2026-11-07',
+      outcomes: [{ kind: 'more', cursor: CURSOR }, SUCCEEDED],
+      days: ['2026-11-07', '2026-11-07'],
     });
   });
 

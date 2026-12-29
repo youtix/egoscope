@@ -486,20 +486,27 @@ describe('the runs of the statistics update', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(files).toHaveBeenCalled();
   });
 
-  it('[TRV-30] [CL-TRV-23] resumes a run cut after its first chunk from its cursor, in a new row with its day, its last refresh and its result, the publication read once in all', async () => {
-    const source = serve();
+  it('[TRV-30] [CL-TRV-23] resumes a run cut after its first chunk from its cursor, in a new row with its day, its last refresh and its result, the publication read once in all although it holds no refresh', async () => {
+    // At the cut-off, the last refresh is still too early: a second plan would read it again.
+    const cutOff = nov(8, 19);
+    const source = serve(BEFORE_THRESHOLD);
     const publications = vi.spyOn(source, 'getPublication');
     const files = vi.spyOn(source, 'getSeasonGames');
-    const startedAt = new Date(DUE);
-    const run = { taskKey: 'statistics-update', trigger: 'scheduled', dueAt: startedAt } as const;
+    const startedAt = new Date(cutOff);
     const [cut] = await db
       .insert(taskRuns)
-      .values({ ...run, startedAt, passId: PASS })
+      .values({
+        taskKey: 'statistics-update',
+        trigger: 'scheduled',
+        dueAt: new Date(DUE),
+        startedAt,
+        passId: PASS,
+      })
       .returning();
     const first = await runStatisticsUpdate({
       db,
-      now: DUE,
-      budget: { endsAt: toEpochMs(DUE + HOUR) },
+      now: cutOff,
+      budget: { endsAt: toEpochMs(cutOff + HOUR) },
       passId: PASS,
       cursor: null,
       trigger: 'scheduled',
@@ -513,14 +520,14 @@ describe('the runs of the statistics update', { timeout: DATABASE_TEST_TIMEOUT_M
     expect(files).not.toHaveBeenCalled();
 
     // Past the ten minutes after which a run without progress is stale.
-    at = nov(8, 14, 20);
+    at = nov(8, 19, 20);
     const { execute, updateAlone } = await load();
     await execute(db, updateAlone);
 
-    const judged = { trigger: 'scheduled', day: '2026-11-07', refresh: new Date(nov(8, 12, 30)) };
+    const judged = { trigger: 'scheduled', day: '2026-11-07', refresh: new Date(BEFORE_THRESHOLD) };
     expect(await runsRead()).toStrictEqual([
       { ...judged, result: 'interrupted' },
-      { ...judged, result: 'succeeded' },
+      { ...judged, result: 'source_late' },
     ]);
     expect(publications).toHaveBeenCalledOnce();
     expect(files).toHaveBeenCalled();
