@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 
 // The scenario of the statistics and sensitivity world that writes a profiled player with
 // cases of every status: Ansel Varga, seven valid historical media storms, one excluded
-// for unusual stakes, one not measurable, one awaiting the check of its precedence, and
+// for unusual stakes, one not measurable, one awaiting the statistics of its game, and
 // one change of the profile's verdict.
 const EVERY_STATUS = 'player-with-cases-of-every-status';
 const ANSEL = 'Ansel Varga';
