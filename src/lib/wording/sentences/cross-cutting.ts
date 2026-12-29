@@ -172,5 +172,16 @@ export const crossCuttingSentences = {
     'The wake plan is more than an hour old: the next call of the trigger checks the database.',
   statusPlanUnavailable: 'The wake plan cannot be read while the runtime cache fails.',
 
+  // The status screen, its services and its open incidents: the headings of the two sections,
+  // the mark of an incident that the owner hid on Home, why the screen closes none, and the
+  // list with no incident (TRV-45, TRV-46, CL-TRV-11, IHM-56)
+  statusServices: 'Services',
+  statusIncidents: 'Open incidents',
+  statusIncidentsClose: 'An incident closes by itself once its cause is gone.',
+  statusIncidentHidden: 'Hidden on Home',
+  statusNoIncident: 'No open incident',
+  statusNoIncidentReason:
+    'The app opens an incident by itself when it meets a problem, such as a failed backup: you have nothing to do.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

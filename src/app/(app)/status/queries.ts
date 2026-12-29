@@ -4,14 +4,20 @@ import { io } from 'next/cache';
 import { cache } from 'react';
 
 import { getDb } from '@/lib/db';
+import { activeLot } from '@/lib/env';
+import { listOpen, LOT_2_INCIDENT_KINDS } from '@/lib/incidents';
 import { getParams } from '@/lib/params';
 import { triggerStatuses } from '@/lib/scheduler';
 import { now } from '@/lib/time';
 
 import type { Database } from '@/lib/db';
+import type { Lot } from '@/lib/env';
+import type { OpenIncident } from '@/lib/incidents';
 import type { ParamReader } from '@/lib/params';
 import type { TriggerStatuses } from '@/lib/scheduler';
 import type { EpochMs } from '@/lib/time';
+
+const LOT_2: Lot = 2;
 
 /** What every section of the status screen reads with. */
 export type StatusContext = Readonly<{
@@ -51,5 +57,13 @@ export const triggerReading = cache(async (): Promise<TriggerStatuses> => {
   return triggerStatuses(at, params.get('scheduler.expectedTickIntervalMinutes'));
 });
 
-// --- Slot: the open incidents, read once for the services and the incidents, which
-// SX-status-sections adds ---
+/**
+ * The open incidents of the active lot, oldest first, the hidden ones included, read once for
+ * the services and the incidents (TRV-45, TRV-46, CL-TRV-11). As on Home, a kind that only
+ * Lot 2 opens is left out while Lot 1 is active.
+ */
+export const openIncidents = cache(async (): Promise<readonly OpenIncident[]> => {
+  const { db } = await statusContext();
+  const open = await listOpen(db);
+  return activeLot() === LOT_2 ? open : open.filter(({ kind }) => !LOT_2_INCIDENT_KINDS.has(kind));
+});

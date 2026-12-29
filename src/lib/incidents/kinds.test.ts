@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { INCIDENT_KINDS, levelOf } from './kinds';
+import { INCIDENT_KINDS, levelOf, LOT_2_INCIDENT_KINDS } from './kinds';
 
 import type { IncidentKind } from './kinds';
 
@@ -32,5 +32,19 @@ describe('levelOf', () => {
 
   it.each(LEVELS)('[TRV-45] gives the kind %s the level %s', (kind, level) => {
     expect(levelOf(kind)).toBe(level);
+  });
+});
+
+describe('LOT_2_INCIDENT_KINDS', () => {
+  it('[TRV-45] holds exactly the five kinds that only the press sources and Telegram open', () => {
+    expect(LOT_2_INCIDENT_KINDS).toStrictEqual(
+      new Set([
+        'press_source_down',
+        'collection_impossible',
+        'press_source_silent',
+        'feed_too_short',
+        'telegram_link_broken',
+      ]),
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, incidents } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -89,4 +89,32 @@ describe('the shared reads of the status screen', { timeout: DATABASE_TEST_TIMEO
       runtimeCache: 'normal',
     });
   });
+
+  it.each([
+    ['1', 'without the kinds that only Lot 2 opens', ['export_reminder', 'backup_failed']],
+    ['2', 'of every kind', ['export_reminder', 'telegram_link_broken', 'backup_failed']],
+  ])(
+    '[TRV-45] [TRV-46] gives the open incidents of Lot %s, %s, oldest first, a hidden one included',
+    async (lot, _which, kinds) => {
+      vi.stubEnv('EGOSCOPE_LOT', lot);
+      const hoursBefore = (hours: number): Date => new Date(AT - hours * 60 * MINUTE_MS);
+      await db.insert(incidents).values([
+        { kind: 'backup_failed', causeKey: 'storage', openedAt: hoursBefore(1) },
+        { kind: 'telegram_link_broken', openedAt: hoursBefore(2) },
+        { kind: 'export_reminder', openedAt: hoursBefore(3), hiddenAt: hoursBefore(1) },
+        {
+          kind: 'logins_refused',
+          status: 'closed',
+          openedAt: hoursBefore(5),
+          closedAt: hoursBefore(4),
+        },
+      ]);
+      const { openIncidents } = await load();
+
+      const open = await openIncidents();
+
+      expect(open.map(({ kind }) => kind)).toStrictEqual(kinds);
+      expect(open[0]?.hiddenAt).toBe(AT - 60 * MINUTE_MS);
+    },
+  );
 });

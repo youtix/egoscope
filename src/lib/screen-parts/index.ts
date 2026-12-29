@@ -29,6 +29,9 @@ export { VariantFields } from './players/variant-fields';
 export { NEW_VARIANT, variantErrors, variantField, variantsOf } from './players/variant-form-data';
 export type { VariantRow } from './players/variant-form-data';
 
+// --- incidents: the name of an incident ---
+export { incidentName } from './incidents/incident-name';
+
 // --- sensitivity: the verdicts chance alone would produce and the last parameter change ---
 export { ChanceVerdicts } from './sensitivity/chance-verdicts';
 export { ParameterChange } from './sensitivity/parameter-change';

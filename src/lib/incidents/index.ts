@@ -1,6 +1,6 @@
 export { hide } from './hide';
 export type { HideError } from './hide';
-export { INCIDENT_KINDS } from './kinds';
+export { INCIDENT_KINDS, LOT_2_INCIDENT_KINDS } from './kinds';
 export type {
   IncidentCause,
   IncidentKind,

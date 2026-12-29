@@ -1,4 +1,4 @@
-import { listOpen } from '@/lib/incidents';
+import { listOpen, LOT_2_INCIDENT_KINDS } from '@/lib/incidents';
 import { sentence } from '@/lib/wording';
 
 import type { Database, Transaction } from '@/lib/db';
@@ -53,14 +53,6 @@ const CONSEQUENCES: ReadonlyMap<IncidentKind, () => string> = new Map<IncidentKi
   ['export_reminder', () => sentence('interface.incidentConsequenceExportReminder')],
 ]);
 
-// The kinds that only Lot 2 opens: they appear in the list only when Lot 2 is active (IHM-20).
-const LOT_2_KINDS: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
-  'press_source_down',
-  'collection_impossible',
-  'press_source_silent',
-  'feed_too_short',
-  'telegram_link_broken',
-]);
 const LOT_2: Lot = 2;
 
 function consequenceOf(kind: IncidentKind): string {
@@ -89,7 +81,9 @@ function toItem(incident: OpenIncident): IncidentTodoItem {
  */
 export async function incidentsSection(db: Reader, lot: Lot): Promise<IncidentsSection> {
   const opened = await listOpen(db);
-  const open = opened.filter((incident) => lot === LOT_2 || !LOT_2_KINDS.has(incident.kind));
+  const open = opened.filter(
+    (incident) => lot === LOT_2 || !LOT_2_INCIDENT_KINDS.has(incident.kind),
+  );
   return {
     items: open
       .filter((incident) => incident.hiddenAt === null)
