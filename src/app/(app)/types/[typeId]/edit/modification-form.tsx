@@ -38,7 +38,7 @@ export type ModificationFormProps = Readonly<{
  * calendar" mark, which no form offers (CL-TAX-20). A first submit asks for the preset
  * qualification and writes nothing; the form then shows the qualification, the scope and
  * the reason, which the second submit saves with the sheet. Then the result of the save,
- * or the sheet as it now stands beside the kept input when it changed elsewhere. The state
+ * above the form since it may hold the forms that accept supplements (TAX-24, BKT-05), or the sheet as it now stands beside the kept input when it changed elsewhere. The state
  * of the action holds the version that a save sends, so that a screen rendered again around
  * the kept input never passes it off as current (CL-IHM-18, IHM-04). Its submits need the
  * server (IHM-58).
@@ -53,29 +53,31 @@ export function ModificationForm({
 }: ModificationFormProps): ReactNode {
   const [state, dispatch] = useActionState(action, { version });
   return (
-    <Form
-      action={dispatch}
-      errors={state.errors}
-      message={state.message}
-      errorSummaryTitle={sentence('taxonomy.changeNotSaved')}
-    >
+    <>
       <ModificationResult result={state.result} links={links} />
-      <ChangedSheetNotice current={state.current} />
-      <SheetFields
-        prefix=""
-        defaults={defaults}
-        bounds={bounds}
-        isComplete
-        showsKnownInAdvance={showsKnownInAdvance}
-      />
-      {state.preset !== undefined && <QualificationField preset={state.preset} />}
-      <div>
-        <OnlineOnlySubmit
-          label={sentence(
-            state.preset === undefined ? 'taxonomy.qualifyChange' : 'taxonomy.saveChange',
-          )}
+      <Form
+        action={dispatch}
+        errors={state.errors}
+        message={state.message}
+        errorSummaryTitle={sentence('taxonomy.changeNotSaved')}
+      >
+        <ChangedSheetNotice current={state.current} />
+        <SheetFields
+          prefix=""
+          defaults={defaults}
+          bounds={bounds}
+          isComplete
+          showsKnownInAdvance={showsKnownInAdvance}
         />
-      </div>
-    </Form>
+        {state.preset !== undefined && <QualificationField preset={state.preset} />}
+        <div>
+          <OnlineOnlySubmit
+            label={sentence(
+              state.preset === undefined ? 'taxonomy.qualifyChange' : 'taxonomy.saveChange',
+            )}
+          />
+        </div>
+      </Form>
+    </>
   );
 }

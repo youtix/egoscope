@@ -1,5 +1,6 @@
 import { err, ok } from '@/lib/result';
 
+import type { CoverageWarningKind, SupplementOffer } from '@/lib/backtests';
 import type { Result } from '@/lib/result';
 import type { ModificationKind, Qualification, SubstantiveChangeScope } from '@/lib/taxonomy';
 import type { FieldErrors } from '@/lib/ui';
@@ -31,14 +32,31 @@ export const SUBSTANTIVE_CHANGE_SCOPES: readonly SubstantiveChangeScope[] = [
  */
 export type CurrentSheet = readonly (readonly [term: string, details: string])[];
 
+/** A request to do, by its address, which the server writes, and its reference. */
+export type RequestLink = Readonly<{ href: Route<`/backtests/${string}`>; reference: string }>;
+
+/**
+ * A supplement proposed after a broadening, for one player, as plain data: what the line
+ * offers, and the warning on the coverage of that player (TAX-24, BKT-05, SEN-46, CL-BKT-26).
+ */
+export type SupplementLine = Readonly<{
+  playerId: string;
+  player: string;
+  offer:
+    | Readonly<{ action: 'create' }>
+    | Readonly<{ action: Exclude<SupplementOffer['action'], 'create'>; request: RequestLink }>;
+  warning: CoverageWarningKind | null;
+}>;
+
 /**
  * What a substantive change of a research type did besides its version: the supplementary
- * requests that a broadening proposed, by count (TAX-24, BKT-05), and the events that a
- * narrowing marked to requalify (TAX-25); none for the side that the scope leaves out.
+ * requests that a broadening proposed, by the count recorded in the save, and by line, read
+ * once the save has committed (TAX-24, BKT-05); and the events that a narrowing marked to
+ * requalify (TAX-25); none for the side that the scope leaves out.
  */
 export type ResearchEffects = Readonly<{
   kind: 'research';
-  broadening: Readonly<{ supplementsProposed: number }> | null;
+  broadening: Readonly<{ supplementsProposed: number; lines?: readonly SupplementLine[] }> | null;
   narrowing: Readonly<{ markedToRequalify: number }> | null;
 }>;
 

@@ -19,10 +19,11 @@ import {
   withDatabase,
 } from './save-answers';
 import { parseQualification, REASON_FIELD } from './schema';
+import { supplementLines } from './supplement-lines';
 
 import type { QualifiedStep } from './modification-composition';
 import type { SaveTarget } from './save-answers';
-import type { EditState } from './schema';
+import type { EditState, SaveResult } from './schema';
 import type { Database } from '@/lib/db';
 import type { ModificationKind, ModifiedSheet } from '@/lib/taxonomy';
 
@@ -44,10 +45,27 @@ async function presetStep(
 }
 
 /**
+ * `result` with the lines of the supplements that a broadening proposed, which nothing else
+ * reads; the count stays the one that the save recorded (TAX-24, BKT-05).
+ */
+async function withSupplementLines(db: Database, result: SaveResult): Promise<SaveResult> {
+  if (result.kind !== 'substantive_change' || result.effects.kind !== 'research') {
+    return result;
+  }
+  const { typeId, effects } = result;
+  if (effects.broadening === null) {
+    return result;
+  }
+  const broadening = { ...effects.broadening, lines: await supplementLines(db, typeId) };
+  return { ...result, effects: { ...effects, broadening } };
+}
+
+/**
  * The second step of a modification of `target`: `step` through the composition, in one
  * transaction that is rolled back whole when a step refuses or throws; once it is
  * committed, and only then, a substantive change of a calendar-derived type asks for a run
- * of the calendar derivation, whose answer the result does not read (C-38, CL-TAX-20).
+ * of the calendar derivation, whose answer the result does not read (C-38, CL-TAX-20), and
+ * the lines of the supplements that a broadening proposes are read (TAX-24).
  */
 async function saveStep(db: Database, target: SaveTarget, step: QualifiedStep): Promise<EditState> {
   const saved = await transaction(async (tx) => judgedModification(tx, step));
@@ -63,7 +81,7 @@ async function saveStep(db: Database, target: SaveTarget, step: QualifiedStep): 
   refresh();
   return {
     version: saved.value.type.rowVersion,
-    result: resultOf(step, saved.value),
+    result: await withSupplementLines(db, resultOf(step, saved.value)),
   };
 }
 

@@ -62,5 +62,12 @@ export const taxonomyTypeEditSentences = {
   criterionSaved: 'Criterion saved.',
   criterionInForce: 'This value is already in force, so nothing changed.',
 
+  // The supplements after a broadening (TAX-24, BKT-05, CL-BKT-25): the introduction of the
+  // list, true of a backtest that lacks the type and of one that covers it only under an
+  // earlier version of its sheet, and the success of an acceptance
+  broadeningSupplementsIntro:
+    'The imported backtest of these players does not cover this type as its sheet now defines it: each line says how to research it.',
+  supplementCreated: 'Supplement accepted: the supplementary request is ready to do.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
