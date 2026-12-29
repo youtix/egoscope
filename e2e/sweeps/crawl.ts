@@ -26,18 +26,23 @@ export const WATCHED_ASSERTION_MS = 20_000;
 // What a screen, or a block of it, says until it arrives.
 const LOADING = 'Loading the screen';
 
-/** What `<main>` holds on the page of a missing item, and nothing else (CL-IHM-19). */
+/**
+ * What `<main>` holds on the page of a missing item, and nothing else (CL-IHM-19). The template
+ * starts at `main`, since one without a root also matches a part of the screen.
+ */
 export const MISSING_ITEM = `
-- /children: deep-equal
-- heading "This item no longer exists" [level=1]
-- link "Go to Home":
-  - /url: /
+- main:
+  - /children: deep-equal
+  - heading "This item no longer exists" [level=1]
+  - link "Go to Home":
+    - /url: /
 `;
 
 /** What `<main>` holds on the placeholder of a screen: its title, and nothing else. */
 const titleAlone = (heading: string): string => `
-- /children: deep-equal
-- heading "${heading}" [level=1]
+- main:
+  - /children: deep-equal
+  - heading "${heading}" [level=1]
 `;
 
 /**

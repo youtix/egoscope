@@ -225,6 +225,25 @@ test.describe('the visit', () => {
     await expect(page.getByRole('separator')).toBeVisible();
   });
 
+  // What holds the place of a block: a sentence, or the mark that React leaves without one.
+  for (const pending of ['<p>Loading the screen</p>', '<template></template>']) {
+    test(`takes a screen whose ${pending} leaves its title alone for a placeholder`, async ({
+      page,
+      instance,
+    }) => {
+      await serve(
+        page,
+        `${TITLE}${pending}`,
+        "setTimeout(() => document.querySelector('main').lastElementChild.remove(), 1000);",
+      );
+
+      expect(await visit(page, instance.seed, HELP)).toStrictEqual({
+        address: '/help',
+        kind: 'placeholder',
+      });
+    });
+  }
+
   for (const title of ['This item no longer exists', 'Something went wrong']) {
     test(`fails on a screen that shows "${title}"`, async ({ page, instance }) => {
       await serve(page, `<header><h1>${title}</h1><a href="/">Go to Home</a></header>`);
