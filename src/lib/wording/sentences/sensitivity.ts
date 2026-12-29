@@ -219,5 +219,37 @@ export const sensitivitySentences = {
   topContributorShare: 'Largest share from one player',
   incompleteProfiles: 'Players with an incomplete profile',
 
+  // The case decisions, on the case detail (SEN-16, SEN-17, IHM-25, CL-IHM-18, CL-SEN-11):
+  // the form that excludes a measured case or reinstates an excluded one, its reminder that
+  // no reason concerns performance, {reason} being the label of the one that requires a
+  // comment; what each decision answers, and each refusal with what to put right, {status}
+  // being the label of the case's status; and "Keep as it is" on a review flag not looked at
+  yourDecision: 'Your decision',
+  decisionReminder:
+    'No reason concerns his performance: a case is never excluded or reinstated because of how he played.',
+  decisionCommentHint: 'Required for the reason "{reason}": say in a few words why.',
+  excludeTheCase: 'Exclude the case',
+  reinstateTheCase: 'Reinstate the case',
+  caseExcluded: 'Case excluded: your decision is recorded, and his profile is calculated again.',
+  caseReinstated:
+    'Case reinstated: your decision is recorded, and his profile is calculated again.',
+  caseNotExcluded: 'The case was not excluded',
+  caseNotReinstated: 'The case was not reinstated',
+  decisionReasonMissing: 'Choose a reason for the decision from the list.',
+  decisionCommentMissing: 'Write a comment: this reason requires one.',
+  decisionCommentTooLong:
+    'The comment of the decision has {length} characters, more than the maximum of {max}: shorten it.',
+  decisionCommentQuotationMark:
+    'The comment of the decision contains a quotation mark ({character}): remove it.',
+  decisionNotPossible:
+    'The status of this case is now "{status}", which does not allow this decision: reload the screen to see it.',
+  decisionUnavailable: 'The app cannot save this decision right now: try again in a few minutes.',
+  flagsToReview: 'Flags to look at',
+  keepFlagHint:
+    'Once you have looked at a flag, you can keep the case as it is: the flag stays on the case, and its item leaves the to-do list.',
+  keepAsItIs: 'Keep as it is',
+  flagKept: 'Case kept as it is: the flag stays on it, and its item has left the to-do list.',
+  flagNotKept: 'The case was not kept as it is',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
