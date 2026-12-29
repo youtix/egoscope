@@ -59,7 +59,41 @@ describe('ProfileChecks', () => {
     await expectSoundChecks();
   });
 
-  it('[SEN-38] [IHM-45] gives the control no verdict, which would show without its valid cases and its profile confidence', () => {
+  it.each<
+    Readonly<{ name: string; verdict: CalculationValues['control']['verdict']; says: string }>
+  >([
+    { name: 'a probable increase', verdict: CONTROL.verdict, says: 'probable, increase' },
+    {
+      name: 'a possible decrease',
+      verdict: { level: 'possible', direction: 'decrease' },
+      says: 'possible, decrease',
+    },
+    {
+      name: 'no direction',
+      verdict: { level: 'inconclusive', direction: null },
+      says: 'inconclusive',
+    },
+  ])(
+    '[SEN-27] [CL-SEN-32] says what the verdict of a control with $name would be, after its gap, its range and its cases',
+    async ({ verdict, says }) => {
+      render(
+        <ProfileChecks
+          values={{ control: { ...CONTROL, verdict }, dependsOnManualExclusions: false }}
+          isRangeShownBefore
+        />,
+      );
+
+      expect(screen.getByRole('definition')).toHaveTextContent(
+        new RegExp(
+          String.raw`^\+0\.52Rangefrom −0\.04 to \+1\.089 cases with a gapThe verdict would be ${says}\.$`,
+          'u',
+        ),
+      );
+      await expectSoundChecks();
+    },
+  );
+
+  it('[SEN-38] [IHM-45] [CL-SEN-32] shows neither the label of a verdict nor a profile confidence for a control that would give one', () => {
     render(
       <ProfileChecks
         values={{ control: CONTROL, dependsOnManualExclusions: false }}
@@ -67,9 +101,9 @@ describe('ProfileChecks', () => {
       />,
     );
 
-    expect(
-      screen.queryByText(/probable|possible|inconclusive|increase|verdict/iu),
-    ).not.toBeInTheDocument();
+    expect(screen.queryAllByText(/^(Verdict|Profile confidence|Low|Medium|High)$/u)).toStrictEqual(
+      [],
+    );
   });
 
   it('[SEN-27] [CA-SEN-16] [H-SEN-12] warns of a verdict that depends on manual exclusions, and writes the label of the range shown before as plain text', async () => {
@@ -97,7 +131,7 @@ describe('ProfileChecks', () => {
     expect(screen.queryByText(DEPENDS)).not.toBeInTheDocument();
   });
 
-  it('[SEN-27] [CL-SEN-15] gives the cases of a control without a gap, without a mean or a range', async () => {
+  it('[SEN-27] [CL-SEN-15] [CL-SEN-32] gives the cases of a control without a gap and the verdict it would give, without a mean or a range', async () => {
     const control: CalculationValues['control'] = {
       caseCount: 0,
       meanGap: null,
@@ -109,7 +143,9 @@ describe('ProfileChecks', () => {
       <ProfileChecks values={{ control, dependsOnManualExclusions: false }} isRangeShownBefore />,
     );
 
-    expect(screen.getByRole('definition')).toHaveTextContent(/^0 cases with a gap$/u);
+    expect(screen.getByRole('definition')).toHaveTextContent(
+      /^0 cases with a gapThe verdict would be inconclusive\.$/u,
+    );
     await expectSoundChecks();
   });
 });
