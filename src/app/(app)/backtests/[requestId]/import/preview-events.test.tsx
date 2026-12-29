@@ -3,7 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 
-import { toIsoDate } from '@/lib/time';
+import { toEpochMs, toIsoDate } from '@/lib/time';
 import { definition, formatCount } from '@/lib/wording';
 
 import { PreviewEvents } from './preview-events';
@@ -83,7 +83,20 @@ function saved(playerEventId: number, description: string): SavedEvent {
     eventTypeId: 'public-feud',
     referenceDate: { on: toIsoDate('2021-01-14'), at: null },
     description,
-    sources: [],
+    sources: [
+      {
+        ...source(1),
+        sourceId: playerEventId,
+        outlet: null,
+        title: null,
+        publicationDate: { on: toIsoDate('2021-01-14'), at: null },
+        addedByImportId: null,
+        addedAt: toEpochMs(0),
+        linkStatus: null,
+        linkCheckedAt: null,
+        spotCheckVerdict: null,
+      },
+    ],
   };
 }
 
@@ -483,12 +496,12 @@ describe('PreviewEvents', () => {
   });
 
   it('[IMP-22] leaves nothing in the place of the choices and the answers when they are absent', async () => {
-    await opened(EVERY_OUTCOME);
+    const { container } = await opened(EVERY_OUTCOME);
 
     expect(screen.queryByRole('group', { name: /Choice|Answer/u })).not.toBeInTheDocument();
-    for (const { position } of EVERY_OUTCOME) {
-      expect(item(position).getHTML()).not.toMatch(/<(?<tag>div|li|p|span|ul)[^>]*><\/\k<tag>>/u);
-    }
+    const written = new XMLSerializer().serializeToString(container);
+    expect(written).toContain('</li>');
+    expect(written).not.toMatch(/<(?<tag>div|li|p|span|ul)[^>]*><\/\k<tag>>/u);
   });
 
   it.each([
