@@ -1,17 +1,15 @@
 // The guard of the seeds (issue #993): what every followed player's screens show, and the
 // scheduled tasks run until none is due, so that the tests fixed-point*.test.ts prove that no
 // pass changes what a seed wrote about a mapped player. Internal to the module.
-import { asc, gt } from 'drizzle-orm';
+import { asc } from 'drizzle-orm';
 
-import { requestDerivation } from '@/lib/calendar-events';
-import { fetchQueueItems, followedPlayers } from '@/lib/db';
+import { followedPlayers, taskRuns } from '@/lib/db';
 import { eventsOfPlayer, getEvent } from '@/lib/events';
 import {
-  competitionDayOf,
   establishedMappings,
+  fetchProgress,
   indicators,
   nextGame,
-  planDailyUpdate,
   seasonBaseline,
   teamHistory,
 } from '@/lib/games';
@@ -28,7 +26,6 @@ import {
   reviewFlags,
   verdictHistory,
 } from '@/lib/sensitivity';
-import { statsSource } from '@/lib/stats-source';
 import { registry } from '@/lib/tasks';
 import { now } from '@/lib/time';
 
@@ -40,8 +37,6 @@ import type { Registry } from '@/lib/scheduler';
 import type { SeasonBaseline } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 
-// The levels of the queue: the daily needs come at 3 at most, a player's history past it (STA-40).
-const DAILY_LEVEL = 3;
 const VIEWS = ['all_cases', 'historical_only', 'tracked_only'] as const;
 
 // What a pass writes again without changing what a screen shows.
@@ -193,51 +188,48 @@ export async function runDueTasks(db: Database, tasks: Registry): Promise<void> 
   throw new Error(`A task is still due after ${String(MOST_PASSES)} passes.`);
 }
 
-/**
- * Drives the daily statistics update by hand, which the registry does not run yet: its plan
- * and a pass that drains the queue, until the plan asks for no season of a history any
- * more, then the regular derivation that the update chains and a full recalculation. Fails
- * when the plan still asks for a history after `MOST_PASSES` runs.
- * #978, which registers the update, deletes this function and its one call.
- */
-async function driveStatisticsUpdate(db: Database, tasks: Registry): Promise<void> {
-  const access = statsSource();
-  if (!access.ok) {
-    throw new Error('The statistics source is not configured.');
+/** Whether the installation read and the career of every mapped player are finished (STA-41): no later update asks for one of their seasons. */
+async function isHistoryRead(db: Database): Promise<boolean> {
+  const mappings = await establishedMappings(db);
+  const reads = [await fetchProgress(db)];
+  for (const playerId of mappings.keys()) {
+    reads.push(await fetchProgress(db, playerId));
   }
+  return reads.every((read) => read.ok && read.value.isFinished);
+}
+
+/**
+ * Runs the daily statistics update that the application registers, on demand (TRV-33), with
+ * the tasks chained to it, until the whole history is read: one run asks for the
+ * installation read and a later one for the careers (STA-42, CL-STA-29). Fails when it is
+ * not read after `MOST_PASSES` runs.
+ */
+async function runStatisticsUpdates(db: Database, tasks: Registry): Promise<void> {
   for (let run = 0; run < MOST_PASSES; run += 1) {
-    const at = now();
-    const planned = await planDailyUpdate(db, access.source, {
-      at,
-      trigger: 'on_demand',
-      competitionDay: competitionDayOf(at),
-      recentRuns: [],
-      pendingCaseDays: new Map(),
-    });
-    if (!planned.ok) {
-      throw new Error('The statistics update was not planned.');
-    }
-    const ofHistory = await db.$count(fetchQueueItems, gt(fetchQueueItems.priority, DAILY_LEVEL));
+    // The row of `requestRun`, which also starts a pass after a response: there is none here.
+    await db
+      .insert(taskRuns)
+      .values({ taskKey: 'statistics-update', trigger: 'on_demand', dueAt: new Date(now()) });
     await runDueTasks(db, tasks);
-    if (ofHistory === 0) {
-      await db.transaction(async (tx) => {
-        await requestDerivation(tx, { kind: 'regular', cause: 'statistics_update' });
-        await requestFullRecalculation(tx, 'recalculation');
-      });
+    if (await isHistoryRead(db)) {
       return;
     }
   }
-  throw new Error(`The update still asks for a history after ${String(MOST_PASSES)} runs.`);
+  throw new Error(`A season is still to read after ${String(MOST_PASSES)} updates.`);
 }
 
 /**
  * Runs every registered task of `lot` as the scheduler does, the daily statistics update
- * first, until none is due (TRV-25, TRV-26): what a pass that any journey starts does to a
+ * first, until none is due (TRV-25, TRV-26), then again after a full recalculation is asked,
+ * as a change of a parameter asks it: what the passes that any journey starts do to a
  * seeded database.
  */
 export async function settle(db: Database, lot: Lot): Promise<void> {
   const tasks = registry(lot);
-  await driveStatisticsUpdate(db, tasks);
+  await runStatisticsUpdates(db, tasks);
+  await db.transaction(async (tx) => {
+    await requestFullRecalculation(tx, 'recalculation');
+  });
   await runDueTasks(db, tasks);
 }
 

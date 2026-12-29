@@ -1,9 +1,10 @@
+import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, serveTestDatabase } from '@/lib/db';
+import { createTestDatabase, serveTestDatabase, taskRuns } from '@/lib/db';
 import { now, toEpochMs } from '@/lib/time';
 
-import { readsAroundPasses, runDueTasks } from './fixed-point';
+import { readsAroundPasses, runDueTasks, settle } from './fixed-point';
 import { COVERED, LOT_1, PASSES_TIMEOUT_MS, seed } from './fixed-point-test-support';
 import { DATABASE_TEST_TIMEOUT_MS } from './timeouts';
 
@@ -49,6 +50,24 @@ describe('the seeds as a fixed point of the tasks', { timeout: PASSES_TIMEOUT_MS
 });
 
 describe('the passes of the guard', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('run the statistics update that the application registers to its end, the one asked and the one due that day', async () => {
+    const db = await openDatabase();
+    await seed(db, ['profiled-player']);
+
+    await settle(db, LOT_1);
+
+    await expect(
+      db
+        .select({ trigger: taskRuns.trigger, result: taskRuns.result })
+        .from(taskRuns)
+        .where(eq(taskRuns.taskKey, 'statistics-update'))
+        .orderBy(asc(taskRuns.id)),
+    ).resolves.toStrictEqual([
+      { trigger: 'on_demand', result: 'succeeded' },
+      { trigger: 'scheduled', result: 'succeeded' },
+    ]);
+  });
+
   it('fails, once it has run its most passes, on a task that is due for one pass more', async () => {
     const db = await openDatabase();
     const run = vi.fn<ScheduledTask['run']>();
