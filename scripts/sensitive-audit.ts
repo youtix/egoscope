@@ -151,7 +151,7 @@ const namesIn = (written: string): readonly string[] =>
 function sectionsOf(document: string): readonly Section[] {
   return document
     .split(SECTION_START)
-    .slice(1)
+    .filter((written) => written.startsWith('##'))
     .map((written) => ({
       tables: namesIn(written.slice(0, written.indexOf('\n'))),
       text: written,
