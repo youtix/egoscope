@@ -202,9 +202,9 @@ function EraseForm({
         confirmLabel={sentence('taxonomy.reviewEraseContinue')}
         cancelLabel={sentence('imports.keepEvent')}
         secondStep={{
-          title: sentence('taxonomy.reviewEraseSecondTitle'),
+          title: sentence('sensitiveData.withdrawalSecondTitle'),
           description: sentence('taxonomy.reviewEraseSecondDescription'),
-          confirmLabel: sentence('taxonomy.reviewEraseForGood'),
+          confirmLabel: sentence('sensitiveData.withdrawalForGood'),
         }}
         {...(isOffline ? { disabledReason: sentence('interface.unavailableOffline') } : {})}
       />

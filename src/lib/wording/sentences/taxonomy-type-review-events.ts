@@ -3,7 +3,9 @@
  * screen of the events to review reads, by name, in commented groups, one per screen or
  * task, each naming the requirements it serves. They are read under the keys of
  * taxonomy.ts (`taxonomy.<name>`), whose cap of lines they would pass. The link to the type
- * sheet is not here: the screen reads `taxonomy.validationOpenTypeSheet`.
+ * sheet is not here: the screen reads `taxonomy.validationOpenTypeSheet`. Neither are the
+ * title and the button of the second question of an erasure: the screen reads those of the
+ * withdrawal, `sensitiveData.withdrawalSecondTitle` and `sensitiveData.withdrawalForGood`.
  */
 export const taxonomyTypeReviewEventsSentences = {
   // The events to review, /types/[typeId]/review-events (TAX-25, TAX-26, TAX-29, CL-TAX-07,
@@ -35,10 +37,8 @@ export const taxonomyTypeReviewEventsSentences = {
   reviewEraseDescription:
     'The event is erased for good, with its case unless another event shares it, and the erasure is counted on the type sheet of this version.',
   reviewEraseContinue: 'Continue erasing',
-  reviewEraseSecondTitle: 'Erase this event for good?',
   reviewEraseSecondDescription:
     'An erased event cannot be brought back. The other events of the player stay as they are.',
-  reviewEraseForGood: 'Erase the event for good',
   reviewNotSaved: 'The choice was not saved',
   reviewChoiceSaved: 'The choice is saved.',
   reviewChoiceMissing: 'Choose whether the event conforms or goes to another validated type.',
