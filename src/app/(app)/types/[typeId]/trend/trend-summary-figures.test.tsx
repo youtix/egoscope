@@ -227,6 +227,26 @@ describe('TrendFigures', () => {
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
   });
 
+  it('[SEN-28] [SEN-30] orders its figures: the reminder, the verdict, why its confidence is lower, its fragility, the mean gap, the origins, then the players', async () => {
+    const text = await checkFigures(
+      shownOf(
+        { isFragile: true, confidenceStepDownReasons: ['dominant_player'] },
+        { casesWithoutWhichVerdictChanges: [41] },
+      ),
+    );
+
+    const figures = [
+      REMINDER,
+      'possible, increase',
+      'One player brings most cases',
+      'The verdict no longer holds without case 41.',
+      '+0.31',
+      '19 valid cases: 14 historical, 5 tracked',
+      SHARE,
+    ];
+    expect(figures.toSorted((a, b) => text.indexOf(a) - text.indexOf(b))).toStrictEqual(figures);
+  });
+
   it('[SEN-26] says nothing of the fragility of a verdict that is not fragile', async () => {
     await checkFigures(shownOf({}, { casesWithoutWhichVerdictChanges: [41] }));
 
@@ -243,14 +263,20 @@ describe('TrendFigures', () => {
         { notices: ['below_threshold'], topContributorValidCount: 1 },
       ),
     ],
-    ['the archived trend of a withdrawn type', shownOf({}, { notices: ['archived'] })],
+    // The coverage of a withdrawn type is not read, so its trend has no count of incomplete profiles.
+    [
+      'the archived trend of a withdrawn type',
+      shownOf({}, { notices: ['archived'] }, { incompleteProfileCount: null }),
+    ],
     ['a trend being recalculated', shownOf({}, { notices: ['recalculating'] })],
+    ['a trend awaiting statistics', shownOf({}, { notices: ['awaiting_statistics'] })],
   ])(
-    "[SEN-30] [SEN-31] accompanies %s with the reminder, and never presents it as a player's verdict",
+    "[SEN-30] [SEN-31] accompanies %s with the reminder, ahead of its verdict, and never presents it as a player's verdict",
     async (_state, shown) => {
       const text = await checkFigures(shown);
 
       expect(screen.getByText(REMINDER)).toBeVisible();
+      expect(text.startsWith(REMINDER)).toBe(true);
       expect(screen.getByText('possible, increase')).toBeVisible();
       expect(text).not.toMatch(/this player|Ansel Varga/u);
     },

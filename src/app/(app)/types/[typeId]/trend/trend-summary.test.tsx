@@ -9,7 +9,7 @@ import { assertNoBettingWords, definition } from '@/lib/wording';
 import { screenContext, trendScreen } from './queries';
 import { TrendSummary, TrendSummaryView } from './trend-summary';
 
-import type { TrendScreen } from './queries';
+import type { ShownTrend, TrendScreen } from './queries';
 import type { CalculationValues, TrendDetail } from '@/lib/sensitivity';
 import type { TypeDetail } from '@/lib/taxonomy';
 
@@ -118,8 +118,8 @@ function typeOf(overrides: Partial<TypeDetail> = {}): TypeDetail {
   };
 }
 
-/** The screen of the media storm, whose trend holds `trend` over its defaults. */
-function screenOf(trend: Partial<TrendDetail> = {}): TrendScreen {
+/** The screen of the media storm, whose trend holds `trend` over its defaults, with `more` beside it. */
+function screenOf(trend: Partial<TrendDetail> = {}, more: Partial<ShownTrend> = {}): TrendScreen {
   return {
     type: typeOf(),
     shown: {
@@ -139,15 +139,17 @@ function screenOf(trend: Partial<TrendDetail> = {}): TrendScreen {
       playerNames: new Map(),
       incompleteProfileCount: 2,
       countsBelowCases: 20,
+      ...more,
     },
   };
 }
 
-/** Renders the summary of `shown`, and checks it against axe and the banned words. */
-async function renderSummary(shown: TrendScreen, zone = PARIS): Promise<void> {
+/** Renders the summary of `shown`, checks it against axe and the banned words, and gives its text. */
+async function checkSummary(shown: TrendScreen, zone = PARIS): Promise<string> {
   const { container } = render(<TrendSummaryView screen={shown} zone={zone} />);
   assertNoBettingWords(container.textContent);
   await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  return container.textContent;
 }
 
 /** The label of a fact: its term's button when it opens a definition, its text otherwise. */
@@ -162,7 +164,7 @@ function factOf(label: string): HTMLElement | undefined {
 
 describe('TrendSummaryView', () => {
   it('[SEN-28] [IHM-48] shows the type, its figures, the tally with the reasons of its cases, and what left it', async () => {
-    await renderSummary(screenOf());
+    await checkSummary(screenOf());
 
     expect(screen.getByText('possible, increase')).toBeVisible();
     expect(screen.getByRole('heading', { level: 2, name: 'Tally' })).toBeVisible();
@@ -185,19 +187,34 @@ describe('TrendSummaryView', () => {
     ]);
   });
 
-  it('[SEN-30] [SEN-19] shows the reminder with the trend of a withdrawn type, marked archived', async () => {
-    await renderSummary({
-      ...screenOf({ notices: ['archived'] }),
+  it('[SEN-28] orders the screen: the type, the state of the trend, its figures, its tally, its calculation, then the method notice', async () => {
+    const text = await checkSummary(screenOf({ notices: ['recalculating'] }));
+
+    const parts = [
+      'Media storm',
+      'Recalculation in progress',
+      REMINDER,
+      'Left the tally',
+      'Last calculation',
+      'Method and limits',
+    ];
+    expect(parts.toSorted((a, b) => text.indexOf(a) - text.indexOf(b))).toStrictEqual(parts);
+  });
+
+  it('[SEN-30] [SEN-19] shows the reminder with the trend of a withdrawn type, marked archived and without a count of incomplete profiles', async () => {
+    await checkSummary({
+      ...screenOf({ notices: ['archived'] }, { incompleteProfileCount: null }),
       type: typeOf({ status: 'withdrawn' }),
     });
 
     expect(screen.getByText('Archived')).toBeVisible();
     expect(screen.getByText(REMINDER)).toBeVisible();
     expect(screen.getByText('possible, increase')).toBeVisible();
+    expect(factOf('Players with an incomplete profile')).toBeUndefined();
   });
 
   it("[SEN-20] [IHM-51] gives the case threshold that the calculation applied, and its date and that of the last parameter change in the owner's zone, linked to its journal entry", async () => {
-    await renderSummary(
+    await checkSummary(
       screenOf({
         notices: ['recalculating'],
         lastCalculationChange: { changedAt: CHANGED_AT, journalEntryId: 31 },
@@ -214,14 +231,14 @@ describe('TrendSummaryView', () => {
   });
 
   it('[IHM-51] writes no date of a parameter change before any change', async () => {
-    await renderSummary(screenOf());
+    await checkSummary(screenOf());
 
     expect(factOf('Last calculation')).toHaveTextContent(/^Fri 20 Nov 2026, 09:15$/u);
     expect(factOf('Last parameter change')).toBeUndefined();
   });
 
   it('[IHM-50] closes with the method notice, which opens the method and its limits', async () => {
-    await renderSummary(screenOf());
+    await checkSummary(screenOf());
 
     expect(screen.getByRole('link', { name: 'Method and limits' })).toHaveAttribute(
       'href',
@@ -230,14 +247,14 @@ describe('TrendSummaryView', () => {
   });
 
   it('[IHM-15] opens the definition of an event type from its first label', async () => {
-    await renderSummary(screenOf());
+    await checkSummary(screenOf());
 
     expect(screen.getByRole('button', { name: 'Type' })).toBeVisible();
     expect(screen.getByText(definition('eventType').text)).toBeInTheDocument();
   });
 
   it('[IHM-56] says why a validated research type has no trend, and offers the backtest that finds its cases', async () => {
-    await renderSummary({ type: typeOf(), shown: null });
+    await checkSummary({ type: typeOf(), shown: null });
 
     expect(factOf('Type')).toHaveTextContent(/^Media storm$/u);
     expect(
@@ -256,7 +273,7 @@ describe('TrendSummaryView', () => {
   });
 
   it('[IHM-56] [SEN-19] offers no backtest to a proposed type, which has no trend until it is validated', async () => {
-    await renderSummary({ type: typeOf({ status: 'proposed' }), shown: null });
+    await checkSummary({ type: typeOf({ status: 'proposed' }), shown: null });
 
     expect(screen.getByRole('heading', { level: 2, name: 'No trend for this type' })).toBeVisible();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();

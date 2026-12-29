@@ -168,6 +168,30 @@ describe('TrendCases', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.queryByRole('link', { name: 'Clear the filters' })).not.toBeInTheDocument();
   });
 
+  it("[SEN-40] [CL-TRV-02] [CL-IHM-07] dates the event and the game of a case in the owner's zone, with the US day of the game when it differs", async () => {
+    const { db } = await trendDatabase();
+    await setOwnerParam(db, 'display.timeZone', 'Asia/Tokyo');
+
+    render(await blockOf());
+
+    expect(
+      countsIn(groupNamed('Excluded cases'), [
+        'Tue 12 Nov 2024, 17:00',
+        'Wed 13 Nov 2024, 09:30 — Tuesday evening in the US',
+      ]),
+    ).toStrictEqual([1, 1]);
+  });
+
+  it('[SEN-28] [SEN-37] shows the cases, then the verdict history', async () => {
+    await trendDatabase();
+
+    render(await blockOf());
+
+    expect(
+      screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
+    ).toStrictEqual([expect.stringMatching(/^Cases/u), 'Verdict history']);
+  });
+
   it("[SEN-37] [CL-TRV-02] lists the changes of the trend's own verdict, dated in the owner's zone, with their cause", async () => {
     const { db } = await trendDatabase();
     await setOwnerParam(db, 'display.timeZone', 'Asia/Tokyo');
