@@ -251,9 +251,7 @@ function EventBody({
 function Reminders(): ReactNode {
   return (
     <div className="flex flex-col gap-2">
-      <p>
-        {sentence('imports.previewEventReadingRules')} {sentence('imports.previewEventReadingFix')}
-      </p>
+      <p>{sentence('imports.previewEventReadingRules')}</p>
       <p>{sentence('imports.previewEventPressOnly')}</p>
       <p>{sentence('imports.previewEventChecksLimit')}</p>
     </div>

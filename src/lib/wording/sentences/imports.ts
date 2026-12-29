@@ -101,8 +101,7 @@ export const importsSentences = {
   // kept, and its flag (IMP-14, IMP-17, IMP-19, IMP-22, IMP-25, IMP-26, DSN-24, CL-IMP-28)
   previewEventsTitle: 'Events of the result',
   previewEventReadingRules:
-    'Only reading can check the descriptions: each names nobody but the player, gives no private, health or legal detail, and holds no quotation and no judgment.',
-  previewEventReadingFix: 'If one does not comply, have the AI correct it before you save.',
+    'Only reading can check the descriptions: each names nobody but the player, gives no private, health or legal detail, and holds no quotation and no judgment. If one does not comply, have the AI correct it before you save.',
   previewEventPressOnly:
     'Only published press articles are admitted as sources, which the app cannot always check.',
   previewEventChecksLimit:
