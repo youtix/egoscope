@@ -28,7 +28,10 @@ import type { EpochMs } from '@/lib/time';
 
 type Executor = Database | Transaction;
 
-/** What refreshIndicators did: the players whose row it wrote, and those whose season the stored spans cannot tell (CL-STA-28). */
+/**
+ * What refreshIndicators did: the players whose row it wrote, and those whose season the stored
+ * spans cannot tell (CL-STA-28). A player whose box scores are awaited is in neither (CL-STA-12).
+ */
 export type RefreshedIndicators = Readonly<{
   refreshed: readonly PlayerId[];
   seasonNotRead: readonly PlayerId[];
