@@ -350,6 +350,21 @@ describe(
       expect(await tracesOf(shared.id)).toStrictEqual(before);
     });
 
+    it('[CL-VUE-03] [IMP-29] deletes the case that a replacement at import empties, and rebuilds none that keeps another event', async () => {
+      const { row: emptied, event: alone } = await profiledCase(0);
+      const { row: shared, event: replaced } = await profiledCase(1);
+      await detectedIn(shared.id, at(20));
+      await traceOf(shared, at(10), 'ejection');
+      const before = await tracesOf(shared.id);
+
+      await erase(alone, 'replaced_at_import');
+      await erase(replaced, 'replaced_at_import');
+
+      expect(await caseOf(emptied.id)).toBeUndefined();
+      expect(await caseOf(shared.id)).toStrictEqual(shared);
+      expect(await tracesOf(shared.id)).toStrictEqual(before);
+    });
+
     it('[DSN-27] leaves every case as it was for an event that had no case', async () => {
       const before = await db.select().from(cases).orderBy(asc(cases.id));
       const loose = await historicalIn(null, at(5));
