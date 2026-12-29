@@ -41,7 +41,7 @@ export async function TriggerSection(): Promise<ReactNode> {
   const [reading, plan] = await Promise.all([triggerReading(), readPlan(context.at)]);
   const { trigger, lastAcceptedAt, callers, runtimeCache } = reading;
   const noCall = sentence(
-    runtimeCache === 'normal' ? 'crossCutting.statusNoCallYet' : 'interface.unknownValue',
+    runtimeCache === 'normal' ? 'crossCutting.statusNoCall' : 'interface.unknownValue',
   );
   return (
     <Card title={valueLabel('ServiceRole', 'trigger_service')}>

@@ -276,6 +276,12 @@ describe('TasksSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(factOf('Recalculation', 'Next run')).toBe(text);
   });
 
+  it('[TRV-26] [TRV-46] shows a task that never ran as due since its latest time at the instant of the screen', async () => {
+    await renderTasks(task('purge', daily('10:30', '11:30')));
+
+    expect(factOf('Data purge', 'Next run')).toBe('Due since Wed 25 Nov 2026, 10:30');
+  });
+
   it('[TRV-26] shows a missed and a postponed run as no run at all, since each is a journal entry and not a result', async () => {
     await db.transaction(async (tx) => {
       await record(tx, {
@@ -347,7 +353,11 @@ describe('TasksSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[CL-TRV-02] writes its instants in the zone that the owner set', async () => {
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
-    await insertRuns(run('purge', nov(24, 9)));
+    await insertRuns(run('purge', nov(24, 9)), {
+      taskKey: 'purge',
+      trigger: 'on_demand',
+      dueAt: new Date(nov(25, 9, 59)),
+    });
 
     await renderTasks(task('purge', daily('04:00')));
 
@@ -357,6 +367,7 @@ describe('TasksSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'SucceededScheduled, started Tue 24 Nov 2026, 04:00, ended Tue 24 Nov 2026, 04:05',
       ],
       ['Last success', 'Tue 24 Nov 2026, 04:0524 h 55 ago'],
+      ['Requested run', 'Waiting since Wed 25 Nov 2026, 04:59'],
       ['Next run', 'Due since Wed 25 Nov 2026, 04:00'],
     ]);
   });

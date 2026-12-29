@@ -159,11 +159,11 @@ export const crossCuttingSentences = {
   statusServiceStatus: 'Service status',
   statusLastCall: 'Last accepted call',
   statusCallers: 'Last call of each caller',
-  statusNoCallYet: 'No call yet',
+  statusNoCall: 'No call on record',
   statusRuntimeCache: 'Runtime cache',
   statusNextWake: 'Next wake-up',
   statusNothingDue: 'None planned: no task is due',
-  statusPlanMissing: 'No wake plan yet: the next call of the trigger checks the database.',
+  statusPlanMissing: 'No wake plan: the next call of the trigger checks the database.',
   statusPlanUnreadable:
     'The wake plan is damaged: the next call of the trigger checks the database.',
   statusPlanForeign:

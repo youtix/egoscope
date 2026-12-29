@@ -9,9 +9,12 @@ import type { DatabaseResult } from '@/lib/db';
 import type { NoQueryDatabase } from '@/lib/testing';
 import type { EpochMs } from '@/lib/time';
 
-// The section reads the screen's context, whose parameters are the defaults here, then the
-// runtime cache alone: its database refuses every query.
-const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
+// The section reads the screen's context, whose parameters are the defaults here but for the
+// zone that a test sets, then the runtime cache alone: its database refuses every query.
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<() => Promise<DatabaseResult>>(),
+  zone: vi.fn<() => string | undefined>(),
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
@@ -20,13 +23,16 @@ vi.mock(import('@/lib/params'), async (importOriginal) => ({
   ...(await importOriginal()),
   getParams: async () => {
     await Promise.resolve();
-    return { get: (key) => storedValueOf(key, undefined) };
+    return {
+      get: (key) => storedValueOf(key, key === 'display.timeZone' ? harness.zone() : undefined),
+    };
   },
 }));
 
-// Wednesday 25 November 2026, 10:00 UTC: 11:00 in Paris.
+// Wednesday 25 November 2026, 10:00 UTC: 11:00 in Paris, 05:00 in New York.
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 10));
-const MINUTE_MS = 60_000;
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
 const HOUR_MS = 60 * MINUTE_MS;
 const DEPLOYMENT = 'dpl_test';
 const A_DAY_IN_SECONDS = 86_400;
@@ -68,6 +74,7 @@ describe('TriggerSection', () => {
     // Every query fails the test that makes it: the section stays off the database.
     database = noQueryDatabase();
     harness.getDb.mockResolvedValue({ ok: true, db: database.db });
+    harness.zone.mockReturnValue(undefined);
   });
 
   it('[TRV-46] names its facts, in order, under the name of the service, without a query', async () => {
@@ -115,14 +122,47 @@ describe('TriggerSection', () => {
     expect(within(fact('Runtime cache')).getByText('Normal')).toBeVisible();
   });
 
-  it('[TRV-32] [TRV-46] shows the trigger degraded and says that no call came yet when none ever did', async () => {
+  it('[TRV-32] [TRV-46] shows the trigger degraded and says that no call is on record when none is', async () => {
     const { TriggerSection } = await load();
 
     render(await TriggerSection());
 
     expect(within(fact('Service status')).getByText('Degraded')).toBeVisible();
-    expect(fact('Last accepted call')).toHaveTextContent(/^No call yet$/u);
-    expect(fact('Last call of each caller')).toHaveTextContent(/^No call yet$/u);
+    expect(fact('Last accepted call')).toHaveTextContent(/^No call on record$/u);
+    expect(fact('Last call of each caller')).toHaveTextContent(/^No call on record$/u);
+  });
+
+  it('[TRV-46] shows a call accepted between the instant of the screen and the read as one that has just come', async () => {
+    const { recordTick, TriggerSection } = await load();
+    await recordTick('external-trigger', toEpochMs(AT + SECOND_MS));
+
+    render(await TriggerSection());
+
+    expect(fact('Last accepted call')).toHaveTextContent(
+      /^Wed 25 Nov 2026, 11:00less than 1 min ago$/u,
+    );
+  });
+
+  it('[CL-TRV-02] writes the last accepted call, the last call of each caller and the next wake-up in the zone that the owner set', async () => {
+    harness.zone.mockReturnValue('America/New_York');
+    const { recordTick, TriggerSection, writePlan } = await load();
+    await recordTick('vercel-cron/1.0', before(3 * 24 * HOUR_MS));
+    await recordTick('external-trigger', before(10 * MINUTE_MS));
+    await writePlan({
+      computedAt: before(MINUTE_MS),
+      entries: [{ task: 'purge', dueAt: toEpochMs(AT + HOUR_MS) }],
+      probes: [],
+    });
+
+    render(await TriggerSection());
+
+    expect(fact('Last accepted call')).toHaveTextContent(/^Wed 25 Nov 2026, 04:5010 min ago$/u);
+    const callers = within(fact('Last call of each caller')).getAllByRole('listitem');
+    expect(callers.map((caller) => caller.textContent)).toStrictEqual([
+      'external-triggerWed 25 Nov 2026, 04:5010 min ago',
+      'vercel-cron/1.0Sun 22 Nov 2026, 05:003 days ago',
+    ]);
+    expect(nextWakeText()).toBe('Wed 25 Nov 2026, 06:00');
   });
 
   it('[TRV-46] shows the runtime cache degraded while it fails, and as unknown what only it can say', async () => {
@@ -162,14 +202,12 @@ describe('TriggerSection', () => {
     expect(nextWakeText()).toBe(text);
   });
 
-  it('[TRV-46] says why the wake plan cannot be used when there is none yet', async () => {
+  it('[TRV-46] says why the wake plan cannot be used when there is none', async () => {
     const { TriggerSection } = await load();
 
     render(await TriggerSection());
 
-    expect(nextWakeText()).toBe(
-      'No wake plan yet: the next call of the trigger checks the database.',
-    );
+    expect(nextWakeText()).toBe('No wake plan: the next call of the trigger checks the database.');
   });
 
   it.each([

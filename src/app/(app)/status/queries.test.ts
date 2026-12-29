@@ -6,7 +6,14 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { Database, DatabaseResult } from '@/lib/db';
 
-const harness = vi.hoisted(() => ({ getDb: vi.fn<() => Promise<DatabaseResult>>() }));
+const harness = vi.hoisted(() => ({
+  getDb: vi.fn<() => Promise<DatabaseResult>>(),
+  io: vi.fn<() => Promise<void>>(),
+}));
+vi.mock(import('next/cache'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  io: harness.io,
+}));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
@@ -33,6 +40,7 @@ describe('the shared reads of the status screen', { timeout: DATABASE_TEST_TIMEO
     onTestFinished(database.close);
     db = database.db;
     harness.getDb.mockResolvedValue({ ok: true, db });
+    harness.io.mockResolvedValue();
   }, DATABASE_TEST_TIMEOUT_MS);
 
   it('[CL-TRV-02] [TRV-46] gives the database, the zone and the parameters that the owner set, and the instant of the clock', async () => {
@@ -46,6 +54,15 @@ describe('the shared reads of the status screen', { timeout: DATABASE_TEST_TIMEO
     expect(context.zone).toBe('America/New_York');
     expect(context.params.get('scheduler.expectedTickIntervalMinutes')).toBe(10);
     expect(context.at).toBe(AT);
+  });
+
+  it('[TRV-46] reads nothing before the request comes, which a prerender never sees', async () => {
+    harness.io.mockRejectedValue(new Error('This is a prerender.'));
+    const { statusContext } = await load();
+
+    await expect(statusContext()).rejects.toThrow('This is a prerender.');
+
+    expect(harness.getDb).not.toHaveBeenCalled();
   });
 
   it('[TRV-46] fails, for the error screen to show, on a server without a database', async () => {

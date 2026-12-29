@@ -49,7 +49,7 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     harness.getDb.mockResolvedValue({ ok: true, db: database.db });
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[TRV-46] [CL-TRV-02] guards its address, then names the owner’s zone, in which it writes its instants', async () => {
+  it('[TRV-46] [CL-TRV-02] guards its address, then names the owner’s zone', async () => {
     render(await AppStatusPage());
 
     expect(harness.guardScreen).toHaveBeenCalledExactlyOnceWith('/status');
