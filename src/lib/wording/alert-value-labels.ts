@@ -48,4 +48,9 @@ export const ALERT_VALUE_LABELS = {
     ['current', 'Expected game'],
     ['unknown', 'Expected game unknown'],
   ],
+  AlertSheetCancellationReason: [
+    ['all_events_dismissed', 'All events dismissed'],
+    ['attachment_corrected', 'Attachment corrected'],
+    ['event_no_longer_applies', 'Event no longer applies'],
+  ],
 } as const;

@@ -27,7 +27,7 @@ import { expectedGameOf, instant, oncePerCase, snapshotOf } from './sheet-values
 import type { ExpectedGameEntry, SheetSnapshot, SheetState } from './sheet-values';
 import type { AlertSheetSnapshotRow } from './types';
 import type { Database, Transaction } from '@/lib/db';
-import type { EpochMs } from '@/lib/time';
+import type { EpochMs, InstantPeriod } from '@/lib/time';
 import type { SQL } from 'drizzle-orm';
 
 /** A connection or the caller's transaction, to read through. */
@@ -37,13 +37,13 @@ type Reader = Database | Transaction;
  * The filters of the alert history (ALE-28, IHM-33), each optional: the player; a type
  * that one of the sheet's sections holds; the verdict level of its frozen initial profile,
  * the verdict at issue; the period, from its first instant included to its end excluded,
- * that the production instant falls in; the late sheets only.
+ * that the production instant falls in, each bound open when null; the late sheets only.
  */
 export type AlertSheetFilters = Readonly<{
   playerId?: string;
   eventTypeId?: string;
   verdict?: AlertSheetSnapshotRow['verdictLevel'];
-  period?: Readonly<{ from: EpochMs; to: EpochMs }>;
+  period?: InstantPeriod;
   lateOnly?: boolean;
 }>;
 
@@ -62,9 +62,11 @@ export type OutcomeSummary = Readonly<{
 /**
  * One line of the alert history (IHM-33): the sheet number, the player, the types of its
  * sections in the order they were added, the frozen profile of its initial section with
- * the verdict and the valid cases at issue (null while it is being computed), its live
+ * the verdict and the valid cases at issue, or null when the section holds none, its live
  * expected game, its state and late mark and, for a closed sheet only, its outcomes, one
- * per case.
+ * per case. `isProfilePending` says whether the initial section still waits for its
+ * profile, which is being computed (CL-ALE-27): a section that is frozen without a
+ * profile is that of a type with no measured case yet.
  */
 export type AlertSheetLine = SheetState &
   Readonly<{
@@ -73,6 +75,7 @@ export type AlertSheetLine = SheetState &
     producedAt: EpochMs;
     eventTypes: readonly Readonly<{ id: string; name: string }>[];
     issuedProfile: SheetSnapshot | null;
+    isProfilePending: boolean;
     expectedGame: ExpectedGameEntry | null;
     isLate: boolean;
     outcomes: readonly OutcomeSummary[];
@@ -91,6 +94,7 @@ export type AlertHistory = Readonly<{
 /** The sheet an event is on (IHM-32): its number, state and late mark. */
 export type SheetOfEvent = SheetState & Readonly<{ number: number; isLate: boolean }>;
 
+const OPEN_PERIOD: InstantPeriod = { from: null, to: null };
 const LIVE_STATES = ['current', 'unknown'] as const;
 const live = alias(alertSheetExpectedGames, 'live_expected_game');
 const opponent = alias(teams, 'opponent');
@@ -165,6 +169,7 @@ async function readLines(db: Reader, where: SQL | undefined): Promise<AlertSheet
       displayName: followedPlayers.displayName,
       live,
       opponent,
+      profileState: initialSection.profileState,
       issued: issuedProfile,
     })
     .from(alertSheets)
@@ -191,12 +196,13 @@ async function readLines(db: Reader, where: SQL | undefined): Promise<AlertSheet
     db,
     rows.filter(({ sheet }) => sheet.status === 'closed').map(({ sheet }) => sheet.id),
   );
-  return rows.map(({ sheet, displayName, issued, ...game }) => ({
+  return rows.map(({ sheet, displayName, profileState, issued, ...game }) => ({
     number: sheet.id,
     player: { id: sheet.playerId, displayName },
     producedAt: instant(sheet.producedAt),
     eventTypes: types.get(sheet.id) ?? [],
     issuedProfile: issued === null ? null : snapshotOf(issued),
+    isProfilePending: profileState === 'pending',
     expectedGame: game.live === null ? null : expectedGameOf(game.live, game.opponent),
     status: sheet.status,
     cancellationReason: sheet.cancellationReason,
@@ -239,14 +245,15 @@ function sheetsWithType(db: Reader, eventTypeId: string) {
 /** The SQL of the history's filters (ALE-28, IHM-33). */
 function filtersOf(db: Reader, filters: AlertSheetFilters): SQL | undefined {
   const { playerId, eventTypeId, verdict, period, lateOnly } = filters;
+  const { from, to } = period ?? OPEN_PERIOD;
   return and(
     playerId === undefined ? undefined : eq(alertSheets.playerId, playerId),
     eventTypeId === undefined
       ? undefined
       : inArray(alertSheets.id, sheetsWithType(db, eventTypeId)),
     verdict === undefined ? undefined : eq(issuedProfile.verdictLevel, verdict),
-    period === undefined ? undefined : gte(alertSheets.producedAt, new Date(period.from)),
-    period === undefined ? undefined : lt(alertSheets.producedAt, new Date(period.to)),
+    from === null ? undefined : gte(alertSheets.producedAt, new Date(from)),
+    to === null ? undefined : lt(alertSheets.producedAt, new Date(to)),
     lateOnly === true ? eq(alertSheets.isLate, true) : undefined,
   );
 }

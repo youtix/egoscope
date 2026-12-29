@@ -17,6 +17,7 @@ describe('the value labels of the alert sheets', () => {
       'ProfileSnapshotState',
       'AlertSheetTiming',
       'ExpectedGameState',
+      'AlertSheetCancellationReason',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -69,5 +70,13 @@ describe('the value labels of the alert sheets', () => {
     expect(
       (['current', 'unknown'] as const).map((value) => valueLabel('ExpectedGameState', value)),
     ).toStrictEqual(['Expected game', 'Expected game unknown']);
+  });
+
+  it('[ALE-22] [ALE-31] [CL-ALE-13] labels why a sheet is canceled', () => {
+    expect(
+      (['all_events_dismissed', 'attachment_corrected', 'event_no_longer_applies'] as const).map(
+        (value) => valueLabel('AlertSheetCancellationReason', value),
+      ),
+    ).toStrictEqual(['All events dismissed', 'Attachment corrected', 'Event no longer applies']);
   });
 });
