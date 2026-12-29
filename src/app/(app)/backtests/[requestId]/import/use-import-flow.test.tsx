@@ -182,10 +182,10 @@ function decisions(): FormData {
   return form;
 }
 
-/** The error through which Next.js carries out a redirect, as its `redirect()` throws it. */
-function redirectError(path: string): unknown {
+/** The error through which Next.js carries out a redirect to the summary, as its `redirect()` throws it. */
+function redirectError(): unknown {
   try {
-    redirect(path);
+    redirect('/backtests/7/import?import=41');
   } catch (error) {
     return error;
   }
@@ -429,9 +429,9 @@ describe('the flow of an import', () => {
 
     it.each([
       { action: 'check', title: 'an ordinary error', error: OFFLINE, number: 1 },
-      { action: 'check', title: 'a redirect', error: redirectError('/log-in'), number: 1 },
+      { action: 'check', title: 'a redirect', error: redirectError(), number: 1 },
       { action: 'update', title: 'an ordinary error', error: OFFLINE, number: 0 },
-      { action: 'update', title: 'a redirect', error: redirectError('/log-in'), number: 0 },
+      { action: 'update', title: 'a redirect', error: redirectError(), number: 0 },
     ] as const)(
       'lets $title of the $action go on, and keeps what it shows',
       async ({ action, error, number }) => {
@@ -574,7 +574,7 @@ describe('the flow of an import', () => {
       sessionStorage.setItem('kept', 'before');
       const before = browserState();
       const { save, flow } = await openWith(FIRST);
-      const error = redirectError('/backtests/7/import?import=41');
+      const error = redirectError();
 
       const raised = errorOf(flow().save(decisions()));
       await save.fail(error);
