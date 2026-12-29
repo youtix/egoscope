@@ -4,6 +4,7 @@ import { io } from 'next/cache';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 
+import { proposedSupplements } from '@/lib/backtests';
 import { eventTypes, getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
@@ -17,6 +18,8 @@ import { reactivateTypeAction } from './reactivation-actions';
 import { ReactivateDecision } from './reactivation-form';
 import { rejectType, reopenType } from './sheet-block-actions';
 import { IllustrationSources, SheetFacts } from './sheet-facts';
+import { acceptSheetSupplement } from './supplement-actions';
+import { SupplementsSection } from './supplements-section';
 import { withdrawTypeAction } from './withdrawal-actions';
 
 import type { Database } from '@/lib/db';
@@ -175,7 +178,9 @@ function Decisions({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
  * and links that its status allows: reject and the links to validate and edit for a
  * proposal; reopen for a rejected type; withdraw and the links to edit, review the events,
  * the trend and split, never split for a calendar-derived type, for a validated type;
- * reactivate for a withdrawn type (TAX-32, CL-TAX-20). An unknown type is a missing page (CL-IHM-19).
+ * reactivate for a withdrawn type (TAX-32, CL-TAX-20). Under them, for a validated research
+ * type alone, the supplements proposed for it (BKT-05, CL-BKT-25), which are read for no
+ * other type. An unknown type is a missing page (CL-IHM-19).
  */
 export async function SheetBlock({ typeId }: Readonly<{ typeId: string }>): Promise<ReactNode> {
   // The sheet is read at the time of the request, never in a prerender.
@@ -185,6 +190,10 @@ export async function SheetBlock({ typeId }: Readonly<{ typeId: string }>): Prom
   if (type === null) {
     notFound();
   }
+  const proposals =
+    type.status === 'validated' && type.calendarDerivation === null
+      ? await proposedSupplements(db, { eventTypeId: type.id })
+      : null;
   return (
     <>
       <Card title={<GlossaryTerm term="typeSheet" />}>
@@ -197,6 +206,9 @@ export async function SheetBlock({ typeId }: Readonly<{ typeId: string }>): Prom
         </Card>
       )}
       <Decisions type={type} />
+      {proposals !== null && (
+        <SupplementsSection typeId={type.id} proposals={proposals} action={acceptSheetSupplement} />
+      )}
     </>
   );
 }
