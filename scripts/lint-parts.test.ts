@@ -16,6 +16,7 @@ import { LINT_PARTS, lintParts, partArguments, runProgram } from './lint-parts';
 import type { Run } from './lint-parts';
 
 const ROOT = path.join(import.meta.dirname, '..');
+const SCRIPT = path.join(import.meta.dirname, 'lint-parts.ts');
 const OPTIONS = ['--max-warnings', '0'];
 const IGNORE_FLAG = '--ignore-pattern';
 // The exit codes of a failed lint, of ESLint's own error, and of a process that SIGTERM ended.
@@ -281,11 +282,10 @@ describe('the shards of the parts', () => {
   });
 
   it('says on the error output of the script what is wrong, with exit code 2', () => {
-    const { status, stdout, stderr } = spawnSync(
-      'bun',
-      ['scripts/lint-parts.ts', '--shard=4/3', ...OPTIONS],
-      { cwd: ROOT, encoding: 'utf8' },
-    );
+    const { status, stdout, stderr } = spawnSync('bun', [SCRIPT, '--shard=4/3', ...OPTIONS], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
 
     expect({ status, stdout }).toStrictEqual({ status: ESLINT_ERROR, stdout: '' });
     expect(stderr).toContain('--shard=4/3 is not one of the shards 1 to 3.');
