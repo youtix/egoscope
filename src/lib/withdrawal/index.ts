@@ -3,9 +3,10 @@
 // its own file's slot only (section 9).
 
 // preview.ts: previewWithdrawal, previewPlayerDeletion
-export { previewWithdrawal } from './preview';
+export { previewPlayerDeletion, previewWithdrawal } from './preview';
 export type {
   HeldCase,
+  PlayerDeletionPreview,
   PreviewEntry,
   PreviewLine,
   PreviewTarget,

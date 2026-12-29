@@ -1,12 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { requestsOfPlayer } from '@/lib/backtests';
 import { createTestDatabase, events } from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
-import { get as getPlayer } from '@/lib/players';
+import { get as getPlayer, withdraw } from '@/lib/players';
 import {
   applySeed,
   DATABASE_TEST_TIMEOUT_MS,
+  insertAwaitingCase,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -16,7 +18,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { previewWithdrawal } from './preview';
+import { previewPlayerDeletion, previewWithdrawal } from './preview';
 
 import type { PreviewEntry, PreviewLine } from './preview';
 import type { Database } from '@/lib/db';
@@ -37,6 +39,7 @@ const INSTANCE = '4b7d02e9c1';
 const DEFAULT_HORIZON_DAYS = 56;
 const DESCRIPTION = 'Every outlet covered the player on the same day.';
 const UNKNOWN_EVENT = 999;
+const UNKNOWN_PLAYER = '7c0f6a52-3b1d-4e8a-9f64-2d5b8c1e0a37';
 
 /** A database of the test's own, on the clock `AT`. */
 async function database(): Promise<Database> {
@@ -223,5 +226,154 @@ describe('the preview of a withdrawal', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     });
     const target = { kind: 'event', eventId: event.id };
     expect(targets).toStrictEqual([target, target, target]);
+  });
+});
+
+// The version of the player of `own-player-to-delete`: added, then paused.
+const PAUSED_VERSION = 2;
+
+/** Withdraws the player `playerId`, whose row is at the version `expectedVersion`. */
+async function withdrawn(db: Database, playerId: string, expectedVersion: number): Promise<void> {
+  const result = await db.transaction(async (tx) => withdraw(tx, playerId, { expectedVersion }));
+  expect(result).toStrictEqual({ ok: true, value: undefined });
+}
+
+describe('the preview of the deletion of a player', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[JOU-24] [CL-JOU-06] [CL-DSN-07] gives the name and the version of a withdrawn player, the numbers of their events, cases and requests, and the horizon in days', async () => {
+    const db = await database();
+    const { historical } = await seeded(db);
+    await withdrawn(db, historical.playerId, PAUSED_VERSION);
+
+    await expect(previewPlayerDeletion(db, historical.playerId)).resolves.toStrictEqual({
+      ok: true,
+      value: {
+        displayName: `Corwin Tallis ${INSTANCE}`,
+        rowVersion: PAUSED_VERSION + 1,
+        eventCount: 2,
+        caseCount: 2,
+        requestCount: 2,
+        horizonDays: DEFAULT_HORIZON_DAYS,
+        lines: [],
+      },
+    });
+  });
+
+  it('[JOU-24] counts a case that holds two events once, and an event in no case for none', async () => {
+    const db = await database();
+    await insertEventType(db);
+    const { player, event } = await importedEvent(db, 'p01');
+    const shared = await insertAwaitingCase(db, { playerId: player.id });
+    const inShared = {
+      playerId: player.id,
+      originImportId: event.originImportId ?? 0,
+      overrides: { caseId: shared.id },
+    };
+    await insertHistoricalEvent(db, inShared);
+    await insertHistoricalEvent(db, inShared);
+    await withdrawn(db, player.id, player.rowVersion);
+
+    await expect(previewPlayerDeletion(db, player.id)).resolves.toMatchObject({
+      ok: true,
+      value: { eventCount: 3, caseCount: 1 },
+    });
+  });
+
+  it('[JOU-24] counts nothing for a withdrawn player with no event, case or request, whatever another player has', async () => {
+    const db = await database();
+    await seeded(db);
+    const player = await insertPlayer(db, { source: 'p02' });
+    await withdrawn(db, player.id, player.rowVersion);
+
+    await expect(previewPlayerDeletion(db, player.id)).resolves.toMatchObject({
+      ok: true,
+      value: {
+        displayName: player.displayName,
+        eventCount: 0,
+        caseCount: 0,
+        requestCount: 0,
+      },
+    });
+  });
+
+  it('[JOU-24] [CL-JOU-06] counts the requests of every status: to do, imported and canceled', async () => {
+    const db = await database();
+    await insertEventType(db);
+    const { player } = await importedEvent(db, 'p01');
+    await insertRequest(db, { playerId: player.id });
+    await insertRequest(db, {
+      playerId: player.id,
+      overrides: { status: 'canceled', canceledAt: new Date(AT) },
+    });
+    const requests = await requestsOfPlayer(db, player.id);
+    expect(requests.map(({ status }) => status)).toStrictEqual(['canceled', 'to_do', 'imported']);
+    await withdrawn(db, player.id, player.rowVersion);
+
+    await expect(previewPlayerDeletion(db, player.id)).resolves.toMatchObject({
+      ok: true,
+      value: { requestCount: 3 },
+    });
+  });
+
+  it('[JOU-24] [CA-JOU-15] refuses an active and a paused player with their own status, and invites the owner to withdraw them first', async () => {
+    const db = await database();
+    const active = await insertPlayer(db, { source: 'p01' });
+    const paused = await insertPlayer(db, { source: 'p02', overrides: { status: 'paused' } });
+
+    await expect(previewPlayerDeletion(db, active.id)).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'not_withdrawn', status: 'active', wayOut: 'withdraw_player' },
+    });
+    await expect(previewPlayerDeletion(db, paused.id)).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'not_withdrawn', status: 'paused', wayOut: 'withdraw_player' },
+    });
+  });
+
+  it('[CL-IHM-19] refuses a player gone and a malformed identifier as no longer existing', async () => {
+    const db = await database();
+    const gone = { ok: false, error: { kind: 'no_longer_exists' } };
+
+    await expect(previewPlayerDeletion(db, UNKNOWN_PLAYER)).resolves.toStrictEqual(gone);
+    await expect(previewPlayerDeletion(db, 'not-an-identifier')).resolves.toStrictEqual(gone);
+  });
+
+  it('[JOU-24] [CL-DSN-23] asks each entry of the list once about a withdrawn player when Lot 2 is active, gives their numbers in its order, and asks none at lot 1 nor for a player refused', async () => {
+    const db = await database();
+    const player = await insertPlayer(db, { source: 'p01' });
+    const active = await insertPlayer(db, { source: 'p02' });
+    await withdrawn(db, player.id, player.rowVersion);
+    const given: readonly PreviewLine[] = [
+      { kind: 'messages', sentCount: 2 },
+      { kind: 'alertSheets', erasedCount: 1, keptCount: 3 },
+      { kind: 'articles', erasedCount: 4, keptCount: 5 },
+    ];
+    const asked: unknown[] = [];
+    const entries = given.map((line): PreviewEntry => async (_db, target) => {
+      asked.push([line.kind, target]);
+      await Promise.resolve();
+      return line;
+    });
+
+    const first = await atLot('1');
+    await expect(first.previewPlayerWith(db, player.id, entries)).resolves.toMatchObject({
+      ok: true,
+      value: { lines: [] },
+    });
+    const second = await atLot('2');
+    await expect(second.previewPlayerWith(db, active.id, entries)).resolves.toMatchObject({
+      ok: false,
+    });
+    expect(asked).toStrictEqual([]);
+
+    await expect(second.previewPlayerWith(db, player.id, entries)).resolves.toMatchObject({
+      ok: true,
+      value: { lines: given },
+    });
+    const target = { kind: 'player', playerId: player.id };
+    expect(asked).toStrictEqual([
+      ['messages', target],
+      ['alertSheets', target],
+      ['articles', target],
+    ]);
   });
 });
