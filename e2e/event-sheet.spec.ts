@@ -19,11 +19,12 @@ test.describe('the event page', () => {
     await page.goto(`/players/${PLAYER_ID}`);
     await expect(page.getByRole('heading', { name: 'Events' })).toBeVisible();
     // Other journeys may add events to him on the shared server: check the seven measured
-    // media storms that this journey seeded, never his whole list.
+    // media storms that this journey seeded, never his whole list. The status is read from its
+    // own definition, since the glossary text of the first item names a measured game too.
     const listed = page
       .getByRole('listitem')
       .filter({ hasText: 'Reference date' })
-      .filter({ hasText: 'Measured' })
+      .filter({ has: page.getByRole('definition').filter({ hasText: /^Measured$/u }) })
       .filter({ has: page.getByRole('link', { name: 'Media storm' }) });
     await expect(listed.nth(6)).toBeVisible();
 

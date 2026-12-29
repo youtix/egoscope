@@ -186,7 +186,7 @@ export function acrossDatabases(reads: ReadonlyMap<string, unknown>): unknown {
 }
 
 /** The most passes that `settle` runs before it fails: a seed that never settles is no fixed point. */
-export const MOST_PASSES = 20;
+const MOST_PASSES = 20;
 
 /** Runs passes of `tasks` until none of them is due, and fails past `MOST_PASSES`. */
 export async function runDueTasks(db: Database, tasks: Registry): Promise<void> {
