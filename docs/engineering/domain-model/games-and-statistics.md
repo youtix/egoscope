@@ -454,11 +454,6 @@ player, so it says nothing about whom the owner follows.
 | `search_names`      | text[]      | no   | —        | the names the source gives (display and short), folded as CL-JOU-13 does, accents off | —     | JOU-10         |
 | `fetched_at`        | timestamptz | no   | —        | —                                                                                     | —     | STA-42         |
 
-`player_directory_teams`: `entry_id integer NOT NULL REFERENCES player_directory_entries(id) ON
-DELETE CASCADE`, `team_id integer NOT NULL REFERENCES teams(id) ON DELETE RESTRICT`,
-`first_game_on date NOT NULL` and `last_game_on date NOT NULL` (US dates of his first and last line
-with that team that season), primary key `(entry_id, team_id)`.
-
 Unique: `player_directory_entries_key (stats_source, season, source_player_ref)`.
 
 Indexes: `player_directory_entries_ref_idx (stats_source, source_player_ref)` — a candidate's
@@ -477,6 +472,17 @@ interface DirectoryEntry {
   teams: { teamId: TeamId; firstGameOn: IsoDate; lastGameOn: IsoDate }[];
 }
 ```
+
+#### `player_directory_teams` — the teams of an entry's lines
+
+| column          | type    | null | default | constraint or reference                                     | class | spec IDs |
+| --------------- | ------- | ---- | ------- | ----------------------------------------------------------- | ----- | -------- |
+| `entry_id`      | integer | no   | —       | `REFERENCES player_directory_entries(id) ON DELETE CASCADE` | —     | JOU-10   |
+| `team_id`       | integer | no   | —       | `REFERENCES teams(id) ON DELETE RESTRICT`                   | —     | JOU-10   |
+| `first_game_on` | date    | no   | —       | US date of his first line with that team that season        | —     | JOU-10   |
+| `last_game_on`  | date    | no   | —       | US date of his last line with that team that season         | —     | JOU-10   |
+
+Primary key: `(entry_id, team_id)`.
 
 ### 1.13 `stats_source_mappings` — `StatsSourceMapping`
 
