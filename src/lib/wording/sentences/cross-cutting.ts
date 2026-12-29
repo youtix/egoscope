@@ -251,5 +251,27 @@ export const crossCuttingSentences = {
   statusNoIncidentReason:
     'The app opens an incident by itself when it meets a problem, such as a failed backup: you have nothing to do.',
 
+  // The status screen, its pending work: the backtest requests to do, the progress of the
+  // installation's statistics, and the daily update while it waits for its source or after a
+  // late day, each with a form for when no refresh was seen yet; "tomorrow" is said only of
+  // the day after the owner's day (TRV-46, STA-41, CL-TRV-23)
+  statusPendingWork: 'Pending work',
+  statusPendingRequests: '{n} {n|request|requests} to do',
+  statusPendingFetch: 'Statistics fetch',
+  statusPendingNoSource:
+    'The stats source is not set up, so no statistics are read: set up its access first.',
+  statusUpdateWaiting:
+    "Statistics: waiting for the source's daily refresh (last refresh {refresh}, {n} {n|probe|probes}); next probe about {next}; cut-off at {cutoff}",
+  statusUpdateWaitingUnseen:
+    "Statistics: waiting for the source's daily refresh (no refresh seen yet, {n} {n|probe|probes}); next probe about {next}; cut-off at {cutoff}",
+  statusUpdateLate:
+    "Last night's games not yet published by the source (last refresh {refresh}); next attempt tomorrow at {start}",
+  statusUpdateLateUnseen:
+    "Last night's games not yet published by the source (no refresh seen yet); next attempt tomorrow at {start}",
+  statusUpdateLateDated:
+    'The last statistics update found its games not yet published by the source (last refresh {refresh}); next attempt due {next}',
+  statusUpdateLateDatedUnseen:
+    'The last statistics update found its games not yet published by the source (no refresh seen yet); next attempt due {next}',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
