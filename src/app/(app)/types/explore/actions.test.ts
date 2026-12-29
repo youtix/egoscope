@@ -1,10 +1,12 @@
-import { eq, sql, TransactionRollbackError } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+
+import { eq, sql } from 'drizzle-orm';
 import { redirect } from 'next/navigation';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ZodError } from 'zod';
 
-import { requireSession } from '@/lib/auth';
-import { createTestDatabase, drafts, eventTypes } from '@/lib/db';
+import { createTestDatabase, drafts, eventTypes, getDb, serveTestDatabase } from '@/lib/db';
+import { discardDraft } from '@/lib/drafts';
 import { paths } from '@/lib/navigation';
 import { generateExplorationPrompt, seedCandidateTypes } from '@/lib/taxonomy';
 import {
@@ -22,21 +24,25 @@ import { generatePrompt, submitResponse } from './actions';
 import { FIELD, IDEA_AIM, pickField, tickField } from './schema';
 
 import type { PromptState, ResponseState } from './actions';
-import type { Database, Transaction } from '@/lib/db';
-import type { Result } from '@/lib/result';
+import type { Database } from '@/lib/db';
 
-vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
+const { requireSession } = vi.hoisted(() => ({ requireSession: vi.fn() }));
+vi.mock(import('@/lib/auth'), () => ({ requireSession }));
 vi.mock(import('next/navigation'), () => ({
   redirect: vi.fn(() => {
     throw new Error('NEXT_REDIRECT');
   }),
 }));
-const { getDb, transaction } = vi.hoisted(() => ({ getDb: vi.fn(), transaction: vi.fn() }));
-vi.mock(import('@/lib/db'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getDb,
-  transaction,
-}));
+// The real functions, watched: a test sees whether an action asked for the database, and
+// makes the discard, the last step of a confirmation, fail.
+vi.mock(import('@/lib/db'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, getDb: vi.fn(original.getDb) };
+});
+vi.mock(import('@/lib/drafts'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, discardDraft: vi.fn(original.discardDraft) };
+});
 
 const START = toEpochMs(Date.UTC(2026, 10, 26, 9, 0));
 const SEEDED_PROPOSAL = 'public-humiliation';
@@ -52,6 +58,8 @@ const SESSION = {
 const UNAVAILABLE = 'The app cannot reach its database right now: try again in a few minutes.';
 const GONE = 'This proposal no longer exists: choose another one, or deepen an idea.';
 const NOT_PROPOSED = 'This type is no longer a proposal: choose another one, or deepen an idea.';
+const CUT =
+  'The text stops before the end of the response: proposed type 3 is cut off. Copy the whole answer again, or ask the AI for fewer types.';
 const CHOOSING: PromptState = { kind: 'choosing' };
 
 const formOf = (fields: Readonly<Record<string, string>>): FormData => {
@@ -69,6 +77,48 @@ const start = (target: string | null): ResponseState => ({
   step: { kind: 'paste' },
 });
 
+/**
+ * A database of the test's own at a fixed instant, with the seeded proposals, served by
+ * `serveTestDatabase` as the process database, so that the actions run in a real
+ * transaction.
+ */
+async function servedDatabase(): Promise<Database> {
+  onTestFinished(installFakeClock(fixedClock(START)));
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  onTestFinished(serveTestDatabase(database));
+  await seedCandidateTypes(database.db, START);
+  return database.db;
+}
+
+const saveDraft = async (db: Database, eventTypeId: string | null) =>
+  db.insert(drafts).values({
+    kind: 'exploration_response',
+    explorationEventTypeId: eventTypeId,
+    text: THREE_TYPES,
+    originDevice: 'Phone',
+  });
+
+/** The target of each exploration draft that the server keeps. */
+async function draftTargets(db: Database) {
+  const rows = await db.select({ id: drafts.explorationEventTypeId }).from(drafts);
+  return rows.map(({ id }) => id);
+}
+
+async function typeCount(db: Database) {
+  const rows = await db.select({ id: eventTypes.id }).from(eventTypes);
+  return rows.length;
+}
+
+/** The types that an exploration created, by name. */
+async function explored(db: Database) {
+  return db
+    .select({ name: eventTypes.name, status: eventTypes.status })
+    .from(eventTypes)
+    .where(eq(eventTypes.origin, 'exploration'))
+    .orderBy(eventTypes.name);
+}
+
 /** Checks `text`, then sends it again with the boxes given, as the preview's form does. */
 async function confirm(target: string | null, text: string, ...boxes: readonly string[]) {
   const previewed = await submitResponse(start(target), pasteOf(text));
@@ -80,70 +130,14 @@ const aimAt = async (aim: string) =>
   generatePrompt(CHOOSING, formOf({ [FIELD.mode]: 'targeted', [FIELD.aim]: aim }));
 
 describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  let db: Database;
-
-  /** `transaction()` of `@/lib/db` on the test database: rolled back when its work fails. */
-  async function onTestDatabase(
-    work: (tx: Transaction) => Promise<Result<unknown, unknown>>,
-  ): Promise<Result<unknown, unknown>> {
-    let failure: Result<unknown, unknown> | undefined;
-    try {
-      return await db.transaction(async (tx) => {
-        const result = await work(tx);
-        if (!result.ok) {
-          failure = result;
-          tx.rollback();
-        }
-        return result;
-      });
-    } catch (error) {
-      if (failure !== undefined && error instanceof TransactionRollbackError) {
-        return failure;
-      }
-      throw error;
-    }
-  }
-
-  beforeEach(async () => {
-    const database = await createTestDatabase();
-    db = database.db;
-    await seedCandidateTypes(db, START);
-    const restoreClock = installFakeClock(fixedClock(START));
-    vi.mocked(requireSession).mockResolvedValue({ ok: true, value: SESSION });
-    getDb.mockResolvedValue({ ok: true, db });
-    transaction.mockImplementation(onTestDatabase);
-    return async () => {
-      restoreClock();
-      await database.close();
-    };
-  }, DATABASE_TEST_TIMEOUT_MS);
-
-  const saveDraft = async (eventTypeId: string | null) =>
-    db.insert(drafts).values({
-      kind: 'exploration_response',
-      explorationEventTypeId: eventTypeId,
-      text: THREE_TYPES,
-      originDevice: 'Phone',
-    });
-  async function draftTargets() {
-    const rows = await db.select({ id: drafts.explorationEventTypeId }).from(drafts);
-    return rows.map(({ id }) => id);
-  }
-  async function typeCount() {
-    const rows = await db.select({ id: eventTypes.id }).from(eventTypes);
-    return rows.length;
-  }
-  async function explored() {
-    const rows = await db
-      .select({ name: eventTypes.name, status: eventTypes.status })
-      .from(eventTypes)
-      .where(eq(eventTypes.origin, 'exploration'))
-      .orderBy(eventTypes.name);
-    return rows;
-  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    requireSession.mockResolvedValue({ ok: true, value: SESSION });
+  });
 
   describe('generatePrompt', () => {
     it('[IHM-31] [TAX-16] writes the general prompt, for the general draft', async () => {
+      const db = await servedDatabase();
       const prompt = await generateExplorationPrompt(db, { mode: 'general' });
 
       const state = await generatePrompt(CHOOSING, formOf({ [FIELD.mode]: 'general' }));
@@ -158,6 +152,7 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[TAX-16] [CL-DSN-17] writes the prompt targeted on a proposal, for the draft of that proposal', async () => {
+      const db = await servedDatabase();
       const aim = { kind: 'proposal', typeId: SEEDED_PROPOSAL } as const;
       const prompt = await generateExplorationPrompt(db, { mode: 'targeted', aim });
 
@@ -174,6 +169,7 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[TAX-16] [CL-DSN-17] writes the prompt targeted on an idea, which shares the general draft', async () => {
+      const db = await servedDatabase();
       const aim = { kind: 'idea', idea: 'A player skips the media day.' } as const;
       const prompt = await generateExplorationPrompt(db, { mode: 'targeted', aim });
 
@@ -190,6 +186,7 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[TAX-16] refuses a blank idea on its field, before reaching the database, keeping the choice', async () => {
+      await servedDatabase();
       const blank = ' '.repeat(3);
       const input = { mode: 'targeted', aim: IDEA_AIM, idea: blank } as const;
 
@@ -204,6 +201,7 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[TAX-16] refuses a proposal that is gone or no longer proposed, on the field of the aim', async () => {
+      const db = await servedDatabase();
       await insertEventType(db);
 
       expect(await aimAt('vanished')).toMatchObject({ message: GONE, errors: { aim: GONE } });
@@ -214,7 +212,8 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[IHM-10] sends a device without a session to the login page, and answers without a database', async () => {
-      vi.mocked(requireSession).mockResolvedValueOnce({
+      await servedDatabase();
+      requireSession.mockResolvedValueOnce({
         ok: false,
         error: { kind: 'log-in', redirect: '/log-in?next=%2Ftypes%2Fexplore', ended: 'expired' },
       });
@@ -224,19 +223,23 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       expect(redirect).toHaveBeenCalledWith('/log-in?next=%2Ftypes%2Fexplore');
       expect(getDb).not.toHaveBeenCalled();
 
-      vi.mocked(requireSession).mockResolvedValueOnce({
+      requireSession.mockResolvedValueOnce({
         ok: false,
         error: { kind: 'database-not-configured' },
       });
       expect(await generatePrompt(CHOOSING, general)).toMatchObject({ message: UNAVAILABLE });
-      getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
+      vi.mocked(getDb).mockResolvedValueOnce({
+        ok: false,
+        error: { kind: 'database-not-configured' },
+      });
       expect(await generatePrompt(CHOOSING, general)).toMatchObject({ message: UNAVAILABLE });
     });
   });
 
   describe('submitResponse', () => {
     it('[TAX-17] [CL-TAX-04] checks a pasted response and previews its types, creating nothing', async () => {
-      await saveDraft(null);
+      const db = await servedDatabase();
+      await saveDraft(db, null);
 
       const state = await submitResponse(start(null), pasteOf(THREE_TYPES));
 
@@ -250,11 +253,12 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
         step?.preview.proposedTypes.map(({ proposedType }) => proposedType.name),
       ).toStrictEqual(['Locker room feud', 'Contract standoff', 'Public benching']);
       expect([step?.proposal, step?.chosen, step?.failure]).toStrictEqual([null, [], null]);
-      expect([await explored(), await draftTargets()]).toStrictEqual([[], [null]]);
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[CA-TAX-17] refuses a backtest result as not an exploration response, creating nothing and keeping the draft', async () => {
-      await saveDraft(null);
+      const db = await servedDatabase();
+      await saveDraft(db, null);
 
       const state = await confirm(null, RESEARCH_RESULT, tickField(1));
 
@@ -263,10 +267,11 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
         previewed: null,
         step: { kind: 'refused', message: 'This text is not an exploration response.' },
       });
-      expect([await explored(), await draftTargets()]).toStrictEqual([[], [null]]);
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[CA-TAX-07] refuses an out-of-format response with what is wrong, creating nothing', async () => {
+      const db = await servedDatabase();
       const faulty = THREE_TYPES.replace('"Contract standoff",', '"Contract standoff",,');
 
       const state = await confirm(null, faulty, tickField(1));
@@ -276,25 +281,23 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
         message:
           'The JSON is not valid around proposed type 2. Ask the AI to send the whole response again as strict JSON: straight quotation marks, no comment, no citation marker and no comma after the last item of a list.',
       });
-      expect(await explored()).toStrictEqual([]);
+      expect(await explored(db)).toStrictEqual([]);
     });
 
     it('[CA-TAX-07] [TAX-17] refuses a cut answer with what is wrong, writing no type at all', async () => {
-      const before = await typeCount();
+      const db = await servedDatabase();
+      const before = await typeCount(db);
 
       const state = await confirm(null, cutAnswer.pasted.join('\n'), tickField(1));
 
-      expect([state.step, await typeCount()]).toStrictEqual([
-        {
-          kind: 'refused',
-          message:
-            'The text stops before the end of the response: proposed type 3 is cut off. Copy the whole answer again, or ask the AI for fewer types.',
-        },
+      expect([state.step, await typeCount(db)]).toStrictEqual([
+        { kind: 'refused', message: CUT },
         before,
       ]);
     });
 
     it('[IMP-02] [CL-IMP-27] refuses a response over the size limit, creating nothing', async () => {
+      const db = await servedDatabase();
       await setOwnerParam(db, 'imports.maxPastedTextMegabytes', 0.5);
       const large =
         ' '.repeat(500_001 - new TextEncoder().encode(THREE_TYPES).length) + THREE_TYPES;
@@ -308,8 +311,10 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[TAX-15] [TAX-17] [CA-TAX-08] creates only the ticked types, as exploration proposals, and discards the general draft in the same transaction', async () => {
-      await saveDraft(null);
-      await saveDraft(SEEDED_PROPOSAL);
+      const db = await servedDatabase();
+      await saveDraft(db, null);
+      await saveDraft(db, SEEDED_PROPOSAL);
+      const begun = vi.spyOn(db, 'transaction');
 
       const state = await confirm(null, THREE_TYPES, tickField(1), tickField(3));
 
@@ -327,15 +332,29 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
           copied: false,
         },
       });
-      expect(await explored()).toStrictEqual([
+      expect(await explored(db)).toStrictEqual([
         { name: 'Locker room feud', status: 'proposed' },
         { name: 'Public benching', status: 'proposed' },
       ]);
-      expect(await draftTargets()).toStrictEqual([SEEDED_PROPOSAL]);
-      expect(transaction).toHaveBeenCalledOnce();
+      expect(await draftTargets(db)).toStrictEqual([SEEDED_PROPOSAL]);
+      expect(begun).toHaveBeenCalledOnce();
+    });
+
+    it('[TAX-17] [CA-TAX-08] creates nothing when the draft cannot be discarded, the last step of the same transaction', async () => {
+      const db = await servedDatabase();
+      await saveDraft(db, null);
+      vi.mocked(discardDraft).mockRejectedValueOnce(new Error('No discard.'));
+
+      await expect(confirm(null, THREE_TYPES, tickField(1))).rejects.toThrow('No discard.');
+
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[TAX-17] creates nothing when nothing is ticked, and says what to do', async () => {
+      const db = await servedDatabase();
+      await saveDraft(db, null);
+      const begun = vi.spyOn(db, 'transaction');
+
       const state = await confirm(null, THREE_TYPES);
 
       expect(state.step).toMatchObject({
@@ -343,24 +362,28 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
         chosen: [],
         failure: 'Tick at least one type to create, or abandon the preview.',
       });
-      expect(transaction).not.toHaveBeenCalled();
-      expect(await explored()).toStrictEqual([]);
+      expect(begun).not.toHaveBeenCalled();
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[TAX-17] checks again, never creates, a text changed since its preview', async () => {
+      const db = await servedDatabase();
+      await saveDraft(db, null);
       const previewed = await submitResponse(start(null), pasteOf(THREE_TYPES));
       const changed = THREE_TYPES.replace('Public benching', 'Public demotion');
+      const begun = vi.spyOn(db, 'transaction');
 
       const state = await submitResponse(previewed, pasteOf(changed, tickField(1)));
 
       expect(state.step.kind).toBe('preview');
       expect(state.previewed?.digest).not.toBe(previewed.previewed?.digest);
-      expect(transaction).not.toHaveBeenCalled();
-      expect(await explored()).toStrictEqual([]);
+      expect(begun).not.toHaveBeenCalled();
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[TAX-17] [CA-TAX-08] rolls back every type when one ticked position is not in the response, keeping the boxes', async () => {
-      await saveDraft(null);
+      const db = await servedDatabase();
+      await saveDraft(db, null);
 
       const state = await confirm(null, THREE_TYPES, tickField(1), tickField(4));
 
@@ -371,10 +394,11 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
           'Proposed type 4 cannot be saved from this response: check the response again, then tick again.',
         isChangedElsewhere: false,
       });
-      expect([await explored(), await draftTargets()]).toStrictEqual([[], [null]]);
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[TAX-15] refuses a ticked type whose name cannot become a proposal', async () => {
+      await servedDatabase();
       const nameless = THREE_TYPES.replace('"Contract standoff"', '"!!!"');
 
       const state = await confirm(null, nameless, tickField(2));
@@ -387,8 +411,9 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[TAX-17] [CL-DSN-17] previews beside the targeted proposal, copies the picked elements and discards that proposal draft only', async () => {
-      await saveDraft(null);
-      await saveDraft(SEEDED_PROPOSAL);
+      const db = await servedDatabase();
+      await saveDraft(db, null);
+      await saveDraft(db, SEEDED_PROPOSAL);
       const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
 
       const state = await submitResponse(
@@ -407,10 +432,11 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
         .from(eventTypes)
         .where(eq(eventTypes.id, SEEDED_PROPOSAL));
       expect(target?.definition).toBe(STANDOFF.definition);
-      expect(await draftTargets()).toStrictEqual([null]);
+      expect(await draftTargets(db)).toStrictEqual([null]);
     });
 
     it('[TAX-17] asks for a tick or a pick on the targeted screen, ignoring picks on the general one', async () => {
+      await servedDatabase();
       const targeted = await confirm(SEEDED_PROPOSAL, THREE_TYPES);
       const general = await confirm(null, THREE_TYPES, pickField(1, 'name'));
 
@@ -424,6 +450,7 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
     });
 
     it('[CL-IHM-18] shows a proposal changed since the preview as it now stands, creating nothing, and saves with its new version', async () => {
+      const db = await servedDatabase();
       const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
       await db
         .update(eventTypes)
@@ -443,10 +470,11 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       });
       expect(stale.previewed?.expectedVersion).toBe(2);
       expect(saved.step).toMatchObject({ kind: 'created', copied: true });
-      expect(await explored()).toStrictEqual([{ name: 'Locker room feud', status: 'proposed' }]);
+      expect(await explored(db)).toStrictEqual([{ name: 'Locker room feud', status: 'proposed' }]);
     });
 
     it('[CL-IHM-18] sends a targeted confirmation that carries no version as stale, creating nothing', async () => {
+      const db = await servedDatabase();
       const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
       const digest = previewed.previewed?.digest ?? '';
       const unseen = { ...previewed, previewed: { digest, expectedVersion: null } };
@@ -454,10 +482,11 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       const state = await submitResponse(unseen, pasteOf(THREE_TYPES, pickField(1, 'name')));
 
       expect(state.step).toMatchObject({ kind: 'preview', isChangedElsewhere: true });
-      expect(await explored()).toStrictEqual([]);
+      expect(await explored(db)).toStrictEqual([]);
     });
 
     it('[TAX-16] [TAX-17] refuses a targeted proposal that is gone or no longer proposed, at the check and at the confirmation', async () => {
+      const db = await servedDatabase();
       await insertEventType(db);
       const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
       const picked = pasteOf(THREE_TYPES, pickField(1, 'name'));
@@ -484,56 +513,83 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
           message,
         })),
       );
-      expect(await explored()).toStrictEqual([]);
+      expect(await explored(db)).toStrictEqual([]);
     });
 
-    it('[TAX-17] keeps the preview with the reason when the targeted proposal refuses the picked elements', async () => {
-      const previewed = await submitResponse(start(SEEDED_PROPOSAL), pasteOf(THREE_TYPES));
-      transaction.mockResolvedValueOnce({
-        ok: false,
-        error: { kind: 'invalid_fields', fields: { name: 'required' } },
-      });
+    it('[TAX-17] keeps the preview with the reason when the targeted proposal refuses the picked elements, creating nothing', async () => {
+      const db = await servedDatabase();
+      await saveDraft(db, SEEDED_PROPOSAL);
+      // A name of the one white space that the reader keeps: a sheet refuses it as blank.
+      const blankName = THREE_TYPES.replace('"Contract standoff"', '"\u{85}"');
+      const boxes = [tickField(1), pickField(2, 'name')];
 
-      const state = await submitResponse(previewed, pasteOf(THREE_TYPES, pickField(2, 'name')));
+      const state = await confirm(SEEDED_PROPOSAL, blankName, ...boxes);
 
       expect(state.step).toMatchObject({
         kind: 'preview',
-        chosen: [pickField(2, 'name')],
+        proposal: { version: 1, sheet: { name: 'Public humiliation' } },
+        chosen: boxes,
         failure:
           'The proposal cannot take these elements as they stand: untick them, then try again.',
       });
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [SEEDED_PROPOSAL]]);
     });
 
-    it('[TAX-17] goes back to the paste with the reader message when the confirmation refuses the response whole', async () => {
-      const previewed = await submitResponse(start(null), pasteOf(THREE_TYPES));
-      const message = 'The response is cut and cannot be read.';
-      transaction.mockResolvedValueOnce({
-        ok: false,
-        error: { kind: 'cut_not_recoverable', message },
-      });
+    it('[TAX-17] goes back to the paste with the reader message when the confirmation refuses the response whole, creating nothing', async () => {
+      const db = await servedDatabase();
+      await saveDraft(db, null);
+      const before = await typeCount(db);
+      // No check previews a cut answer: a device that sends its digest confirms it unseen.
+      const cut = cutAnswer.pasted.join('\n');
+      const digest = createHash('sha256').update(cut).digest('hex');
+      const unseen = { ...start(null), previewed: { digest, expectedVersion: null } };
+      const begun = vi.spyOn(db, 'transaction');
 
-      const state = await submitResponse(previewed, pasteOf(THREE_TYPES, tickField(1)));
+      const state = await submitResponse(unseen, pasteOf(cut, tickField(1)));
 
       expect(state).toStrictEqual({
         target: null,
         previewed: null,
-        step: { kind: 'refused', message },
+        step: { kind: 'refused', message: CUT },
       });
+      expect(begun).toHaveBeenCalledOnce();
+      expect([await typeCount(db), await draftTargets(db)]).toStrictEqual([before, [null]]);
     });
 
     it('[TRV-14] answers without a database, at the check and at the confirmation', async () => {
-      const previewed = await submitResponse(start(null), pasteOf(THREE_TYPES));
-      getDb.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
-      const checked = await submitResponse(start(null), pasteOf(THREE_TYPES));
-      transaction.mockResolvedValueOnce({ ok: false, error: { kind: 'database-not-configured' } });
-      const confirmed = await submitResponse(previewed, pasteOf(THREE_TYPES, tickField(1)));
+      const { db, close } = await createTestDatabase();
+      onTestFinished(close);
+      await saveDraft(db, null);
+      // A preview with the fakes switch, the one valid Vercel configuration without a
+      // database URL, on a server that has opened no database: `transaction()` itself finds
+      // none. The action alone is given one twice, to reach the confirmation. The mock is
+      // registered again, since a reset keeps the module that its factory gave.
+      vi.resetModules();
+      vi.stubGlobal(Symbol.for('egoscope.db.opened-databases'), undefined);
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      vi.stubEnv('EGOSCOPE_FAKES', 'all');
+      vi.doMock(import('@/lib/db'), async (importOriginal) => {
+        const original = await importOriginal();
+        const given = { ok: true, db } as const;
+        const serverDb = vi.fn(original.getDb);
+        serverDb.mockResolvedValueOnce(given).mockResolvedValueOnce(given);
+        return { ...original, getDb: serverDb };
+      });
+      const server = await import('./actions');
 
+      const previewed = await server.submitResponse(start(null), pasteOf(THREE_TYPES));
+      const confirmed = await server.submitResponse(previewed, pasteOf(THREE_TYPES, tickField(1)));
+      const checked = await server.submitResponse(start(null), pasteOf(THREE_TYPES));
+
+      expect(previewed.step.kind).toBe('preview');
       expect(checked.step).toStrictEqual({ kind: 'refused', message: UNAVAILABLE });
       expect(confirmed.step).toStrictEqual({ kind: 'refused', message: UNAVAILABLE });
+      expect([await explored(db), await draftTargets(db)]).toStrictEqual([[], [null]]);
     });
 
     it('[IHM-10] sends a device without a session to the login page, and refuses a forged state', async () => {
-      vi.mocked(requireSession).mockResolvedValueOnce({
+      const db = await servedDatabase();
+      requireSession.mockResolvedValueOnce({
         ok: false,
         error: { kind: 'choose-password', redirect: '/choose-password' },
       });
@@ -545,7 +601,7 @@ describe('the exploration screen actions', { timeout: DATABASE_TEST_TIMEOUT_MS }
       await expect(
         submitResponse({ ...start(null), target: '' }, pasteOf(THREE_TYPES)),
       ).rejects.toThrow(ZodError);
-      expect(await explored()).toStrictEqual([]);
+      expect(await explored(db)).toStrictEqual([]);
     });
   });
 });

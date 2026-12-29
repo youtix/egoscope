@@ -1,13 +1,13 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { eq, TransactionRollbackError } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { IDBFactory } from 'fake-indexeddb';
 import { redirect } from 'next/navigation';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireSession } from '@/lib/auth';
-import { createTestDatabase, eventTypes } from '@/lib/db';
+import { createTestDatabase, eventTypes, getDb, serveTestDatabase } from '@/lib/db';
 import { draftKey } from '@/lib/device-drafts';
 import { guardScreen } from '@/lib/navigation';
 import { reject, seedCandidateTypes } from '@/lib/taxonomy';
@@ -19,9 +19,8 @@ import fixture from '@data/fixtures/taxonomy/exploration-types.json';
 
 import ExploreNewTypesPage from './page';
 
-import type { Database, Transaction } from '@/lib/db';
+import type { Database } from '@/lib/db';
 import type { DraftUpload } from '@/lib/device-drafts';
-import type { Result } from '@/lib/result';
 
 // The guard proves itself on a database of its own (screen-guard.test.ts): the page owns
 // the path it passes, and a redirect of the guard stops it.
@@ -36,12 +35,11 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
   }),
 }));
 vi.mock(import('@/lib/auth'), () => ({ requireSession: vi.fn() }));
-const { getDb, transaction } = vi.hoisted(() => ({ getDb: vi.fn(), transaction: vi.fn() }));
-vi.mock(import('@/lib/db'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  getDb,
-  transaction,
-}));
+// The real function, watched: a test sees whether the page asked for the database.
+vi.mock(import('@/lib/db'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, getDb: vi.fn(original.getDb) };
+});
 
 // The route's draft actions, over a map, each taking a turn of the event loop as a call
 // over the network does; draft-actions.test.ts proves the real ones.
@@ -119,6 +117,20 @@ async function workEnded(): Promise<void> {
   } while (network.underWay > 0);
 }
 
+/**
+ * A database of the test's own at a fixed instant, with the seeded proposals, served by
+ * `serveTestDatabase` as the process database, so that the page reads it and its actions
+ * run in a real transaction.
+ */
+async function servedDatabase(): Promise<Database> {
+  onTestFinished(installFakeClock(fixedClock(START)));
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  onTestFinished(serveTestDatabase(database));
+  await seedCandidateTypes(database.db, START);
+  return database.db;
+}
+
 type User = ReturnType<typeof userEvent.setup>;
 
 /** Opens the screen, chooses `mode` and generates the prompt. */
@@ -137,40 +149,12 @@ async function pasteAndCheck(user: User, text: string): Promise<void> {
 }
 
 describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  let db: Database;
   let isOnline = true;
 
-  /** `transaction()` of `@/lib/db` on the test database: rolled back when its work fails. */
-  async function onTestDatabase(
-    work: (tx: Transaction) => Promise<Result<unknown, unknown>>,
-  ): Promise<Result<unknown, unknown>> {
-    let failure: Result<unknown, unknown> | undefined;
-    try {
-      return await db.transaction(async (tx) => {
-        const result = await work(tx);
-        if (!result.ok) {
-          failure = result;
-          tx.rollback();
-        }
-        return result;
-      });
-    } catch (error) {
-      if (failure !== undefined && error instanceof TransactionRollbackError) {
-        return failure;
-      }
-      throw error;
-    }
-  }
-
-  beforeEach(async () => {
-    const database = await createTestDatabase();
-    db = database.db;
-    await seedCandidateTypes(db, START);
-    const restoreClock = installFakeClock(fixedClock(START));
+  beforeEach(() => {
+    vi.clearAllMocks();
     vi.mocked(guardScreen).mockResolvedValue(SESSION);
     vi.mocked(requireSession).mockResolvedValue({ ok: true, value: SESSION });
-    getDb.mockResolvedValue({ ok: true, db });
-    transaction.mockImplementation(onTestDatabase);
     network.held.clear();
     vi.stubGlobal('indexedDB', new IDBFactory());
     isOnline = true;
@@ -178,12 +162,11 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return async () => {
       await workEnded();
       vi.unstubAllGlobals();
-      restoreClock();
-      await database.close();
     };
-  }, DATABASE_TEST_TIMEOUT_MS);
+  });
 
   it('[IHM-31] [TAX-16] [IHM-39] passes its path to the guard and gives the general prompt, its copy button and the four steps', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
 
     await generate(user);
@@ -202,6 +185,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-15] gives the exploration prompt its definition at the title of the screen', async () => {
+    await servedDatabase();
     render(await ExploreNewTypesPage());
 
     const heading = screen.getByRole('heading', { level: 1 });
@@ -220,6 +204,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-16] refuses a blank idea on its field and keeps the choice', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
 
     await generate(user, async () => {
@@ -238,6 +223,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-16] answers a refused targeted choice with that choice, the values that its form returns to', async () => {
+    const db = await servedDatabase();
     const user = userEvent.setup();
     const idea = 'A rival mocks the player in the press.';
 
@@ -270,6 +256,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-16] [IHM-31] [CL-DSN-17] gives a prompt without betting words in each targeted mode, with the draft and the response form of its target', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
     await generate(user);
     await user.click(await screen.findByRole('textbox', { name: 'Pasted text' }));
@@ -311,6 +298,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-17] [CA-TAX-08] [IHM-42] keeps the pasted response as the draft, previews it and creates only the ticked type', async () => {
+    const db = await servedDatabase();
     const user = userEvent.setup();
     await generate(user);
 
@@ -341,6 +329,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-17] asks to tick a type before creating, keeping the preview', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
     await generate(user);
     await pasteAndCheck(user, TWO_TYPES);
@@ -355,6 +344,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CA-TAX-17] refuses a backtest result with what is wrong, showing no preview', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
     await generate(user);
 
@@ -366,6 +356,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-17] [CL-DSN-17] previews the response beside the targeted proposal and copies the picked element', async () => {
+    const db = await servedDatabase();
     const user = userEvent.setup();
     await generate(user, async () => {
       await user.click(screen.getByRole('radio', { name: 'Targeted' }));
@@ -397,6 +388,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-58] offline, keeps the draft and waits with the reason', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
     await generate(user);
     await pasteAndCheck(user, TWO_TYPES);
@@ -418,6 +410,7 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[TAX-17] [DSN-32] abandons the preview after two confirmations, discarding the draft', async () => {
+    await servedDatabase();
     const user = userEvent.setup();
     await generate(user);
     await pasteAndCheck(user, TWO_TYPES);
