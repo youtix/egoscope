@@ -106,6 +106,17 @@ export async function recordTransition(
     .values({ eventTypeId: typeId, changedAt: new Date(now()), ...transition });
 }
 
+/**
+ * Writes what every rejection of the proposal `typeId` leaves beside its row, saved by the
+ * caller in `tx` (TAX-10, TAX-13, CL-TAX-16): the dated transition from proposed to
+ * rejected, the erasure of its illustration sources and the journal entry.
+ */
+export async function recordRejection(tx: Transaction, typeId: string): Promise<void> {
+  await recordTransition(tx, typeId, { fromStatus: 'proposed', toStatus: 'rejected' });
+  await tx.delete(typeIllustrationSources).where(eq(typeIllustrationSources.eventTypeId, typeId));
+  await record(tx, { messageKey: 'type_rejected', eventTypeId: typeId });
+}
+
 /** Why the proposal `type` is not rejected with `rejection`, if it is not (TAX-13, CL-IHM-18). */
 async function rejectionRefusal(
   tx: Transaction,
@@ -157,9 +168,7 @@ export async function reject(
     },
   });
   if (saved.ok) {
-    await recordTransition(tx, typeId, { fromStatus: 'proposed', toStatus: 'rejected' });
-    await tx.delete(typeIllustrationSources).where(eq(typeIllustrationSources.eventTypeId, typeId));
-    await record(tx, { messageKey: 'type_rejected', eventTypeId: typeId });
+    await recordRejection(tx, typeId);
   }
   return saved;
 }

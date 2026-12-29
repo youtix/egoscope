@@ -179,7 +179,7 @@ describe('the decisions on a detection proposal', { timeout: DATABASE_TEST_TIMEO
   /** Attaches the proposal to the entry as an occurrence, then moves its facts, as the type page's composed action does. */
   const attachAndMove = async (entryId: string) =>
     db.transaction(async (tx) => {
-      const attached = await attachAsOccurrence(tx, PROPOSAL, entryId);
+      const attached = await attachAsOccurrence(tx, PROPOSAL, { entryId, expectedVersion: 1 });
       return attached.ok ? moveProposalFacts(tx, PROPOSAL, entryId) : attached;
     });
 

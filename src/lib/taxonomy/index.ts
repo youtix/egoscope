@@ -130,7 +130,6 @@ export type {
 // detection-proposals.ts (Lot 2)
 export {
   addOccurrence,
-  attachAsOccurrence,
   detachOccurrence,
   eraseOccurrencesOf,
   proposalArticleReferences,
@@ -138,13 +137,20 @@ export {
 } from './detection-proposals';
 export type {
   ArticleReference,
-  AttachRefusal,
   DetachRefusal,
   DetectedFact,
   DetectionProposal,
   EntryRefusal,
   ReceivedFact,
 } from './detection-proposals';
+
+// attach.ts (Lot 2)
+export { attachAsOccurrence } from './attach';
+export type { AttachRefusal, ProposalAttachment } from './attach';
+
+// occurrences.ts (Lot 2)
+export { occurrencesOf } from './occurrences';
+export type { TypeOccurrence } from './occurrences';
 
 // queries.ts, with type-detail.ts and duplicates.ts beside it for the size limits
 export {
