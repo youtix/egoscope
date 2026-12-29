@@ -175,6 +175,10 @@ export function formatMegabytes(bytes: number): string {
   return formatDecimal(Math.ceil(bytes / BYTES_PER_HUNDREDTH_MEGABYTE) / HUNDREDTHS, SIZE_DECIMALS);
 }
 
+/** 100 × part ÷ whole rounded half up, in integers: ⌊(200 × part + whole) ÷ (2 × whole)⌋. */
+const wholePercent = (part: number, whole: number): number =>
+  Math.floor((2 * PERCENT * part + whole) / (2 * whole));
+
 /**
  * The share that `part` is of `whole`, as a whole percentage rounded half away from
  * zero: "71%" for 15 of 21 (IHM-13, SEN-39, CL-SEN-21). The proportion is exact, taken
@@ -187,9 +191,19 @@ export function formatShare(part: number, whole: number): string {
   if (!isShare || whole === 0) {
     throw new RangeError(`${String(part)} of ${String(whole)} is not a share.`);
   }
-  // 100 × part ÷ whole rounded half up, in integers: ⌊(200 × part + whole) ÷ (2 × whole)⌋.
-  const percent = Math.floor((2 * PERCENT * part + whole) / (2 * whole));
-  return `${String(percent)}%`;
+  return `${String(wholePercent(part, whole))}%`;
+}
+
+/**
+ * The share of a limit that a use has taken, as a whole percentage rounded half up: "85%"
+ * for 85 MB of 100 (IHM-13, TRV-07). Unlike a share of a whole (`formatShare`), a use can
+ * pass its limit: "120%", "1,250%".
+ */
+export function formatUsageShare(used: number, limit: number): string {
+  if (!Number.isSafeInteger(used) || !Number.isSafeInteger(limit) || used < 0 || limit <= 0) {
+    throw new RangeError(`${String(used)} of ${String(limit)} is not a use of a limit.`);
+  }
+  return `${groupThousands(String(wholePercent(used, limit)))}%`;
 }
 
 /**
