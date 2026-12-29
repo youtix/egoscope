@@ -3,7 +3,7 @@
 // settings, and it holds every declaration that reaches past its own file in the program of
 // the whole copy of src/, those of the packages that src/ imports included. So a probe sees
 // the same global types as a real file at its path.
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import ts from 'typescript';
@@ -73,12 +73,17 @@ function withoutPaths(options: ts.CompilerOptions = {}): ts.CompilerOptions {
   return Object.fromEntries(Object.entries(options).filter(([key]) => !PATH_OPTIONS.has(key)));
 }
 
-/** The paths, relative to `folder` and with forward slashes, of the files below it. */
+/**
+ * The paths, relative to `folder` and with forward slashes, of the files below it. A symbolic
+ * link is neither listed nor entered: what it points to may change while the folder is read.
+ */
 function filesBelow(folder: string): readonly string[] {
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)))
-    .map((file) => file.split(path.sep).join('/'));
+  const entries = readdirSync(folder, { withFileTypes: true });
+  const own = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+  const deeper = entries
+    .filter((entry) => entry.isDirectory())
+    .flatMap(({ name }) => filesBelow(path.join(folder, name)).map((file) => `${name}/${file}`));
+  return [...own, ...deeper];
 }
 
 /**
@@ -173,8 +178,7 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
     "roots the program in the files that the probe project writes and the caller's own files, nothing else, with %s",
     (_setup, folder, ownFiles) => {
       const written = filesBelow(folder).filter(
-        (file) =>
-          !file.startsWith('node_modules/') && !SETTINGS.has(file) && wasWritten(folder, file),
+        (file) => !SETTINGS.has(file) && wasWritten(folder, file),
       );
       const roots = rootsOf(parse(path.join(folder, 'tsconfig.json')), folder);
 
@@ -183,6 +187,11 @@ describe('the program of the probe project', { timeout: PROBE_TIMEOUT_MS }, () =
       expect(new Set(roots)).toStrictEqual(new Set([...written, ...ownFiles]));
     },
   );
+
+  it('lists the files of the probe project without entering its link to node_modules', () => {
+    expect(lstatSync(path.join(project, 'node_modules')).isSymbolicLink()).toBe(true);
+    expect(filesBelow(project).find((file) => file.startsWith('node_modules/'))).toBeUndefined();
+  });
 
   it('lists an own file that is also a probe file once', () => {
     const both = createProbes([PROBE_AND_OWN_FILE]);
