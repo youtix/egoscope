@@ -5,14 +5,14 @@ import { lastTicks } from '@/lib/wake-plan';
 
 import { scheduledDue, TIME_ZONE_KEY } from './due';
 import { MINUTE_MS } from './limits';
-import { epochOf, isRunning, loadStates } from './runs';
+import { epochOf, epochOrNull, isRunning, loadStates } from './runs';
 
 import type { Registry, TaskRunResult, TaskRunTrigger } from './types';
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 import type { TaskKey } from '@/lib/wake-plan';
 
-/** One task on the status screen: its last run, whether it runs, a requested run, its next run. */
+/** One task on the status screen: its last run and last success, whether it runs, a requested run, its next run. */
 export type TaskLine = Readonly<{
   task: TaskKey;
   lastRun: Readonly<{
@@ -20,7 +20,11 @@ export type TaskLine = Readonly<{
     startedAt: EpochMs;
     finishedAt: EpochMs | null;
     result: TaskRunResult | null;
+    /** The pass of the run, which the runs chained to it share (TRV-26). */
+    passId: string | null;
   }> | null;
+  /** When the last run that succeeded ended, which makes a complete outage visible (TRV-32). */
+  lastSuccessAt: EpochMs | null;
   isRunning: boolean;
   /** When an on-demand run was asked that waits for the running one to end (CL-COL-20). */
   requestedAt: EpochMs | null;
@@ -30,8 +34,9 @@ export type TaskLine = Readonly<{
 
 /**
  * Each task of `registry` at `at`, as the status screen lists it (TRV-26, TRV-32, TRV-46):
- * its last run with its trigger and result, none while it runs, whether a run runs,
- * a requested run that waits, and its next scheduled run.
+ * its last run with its trigger, its pass and its result, none while it runs, the end of
+ * its last success, whether a run runs, a requested run that waits, and its next scheduled
+ * run.
  */
 export async function taskOverview(
   db: Database,
@@ -44,7 +49,7 @@ export async function taskOverview(
   return Promise.all(
     registry.map(async (task): Promise<TaskLine> => {
       const state = stateOf(task.key);
-      const { latest, requested } = state;
+      const { latest, lastSuccess, requested } = state;
       const startedAt = latest?.startedAt ?? null;
       const next = await scheduledDue(task, state, context);
       return {
@@ -55,11 +60,13 @@ export async function taskOverview(
             : {
                 trigger: latest.trigger,
                 startedAt: epochOf(startedAt),
-                finishedAt: latest.finishedAt === null ? null : epochOf(latest.finishedAt),
+                finishedAt: epochOrNull(latest.finishedAt),
                 result: latest.result,
+                passId: latest.passId,
               },
+        lastSuccessAt: epochOrNull(lastSuccess?.finishedAt),
         isRunning: isRunning(latest),
-        requestedAt: requested === null ? null : epochOf(requested.dueAt),
+        requestedAt: epochOrNull(requested?.dueAt),
         nextRunAt: next?.dueAt ?? null,
       };
     }),

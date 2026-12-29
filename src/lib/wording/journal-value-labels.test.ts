@@ -11,8 +11,10 @@ describe('the value labels of the journal', () => {
     expect(sets.map(([set]) => set)).toStrictEqual([
       'JournalLevel',
       'JournalEntryCategory',
+      'TaskRunTrigger',
       'TaskRunResult',
       'ParameterOrigin',
+      'BackupDay',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -52,6 +54,28 @@ describe('the value labels of the journal', () => {
       'source_late: Source late',
     ]);
     expect(valueLabel('TaskRunResult', 'source_late')).toBe('Source late');
+  });
+
+  it('[TRV-26] [TRV-33] labels each trigger of a run as glossary section 4.1 does', () => {
+    expect(VALUE_LABELS.TaskRunTrigger.map(([value, label]) => `${value}: ${label}`)).toStrictEqual(
+      ['scheduled: Scheduled', 'on_demand: On demand'],
+    );
+    expect(valueLabel('TaskRunTrigger', 'on_demand')).toBe('On demand');
+  });
+
+  it('[TRV-26] labels each day of a weekly schedule as glossary section 4.1 does', () => {
+    expect(
+      JOURNAL_VALUE_LABELS.BackupDay.map(([day]) => valueLabel('BackupDay', day)),
+    ).toStrictEqual([
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+      'every day',
+    ]);
   });
 
   it('[TRV-26] names every scheduled task as glossary section 9.1 does', () => {
