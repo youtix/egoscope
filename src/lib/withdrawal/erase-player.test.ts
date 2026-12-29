@@ -35,6 +35,7 @@ import {
 } from '@/lib/db';
 import { isDeletedPlayer, withdrawnEventCount } from '@/lib/events';
 import { record } from '@/lib/journal';
+import { reactivate, withdraw } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 import {
   applySeed,
@@ -50,16 +51,15 @@ import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 import { erasePlayerWith } from './erase-player';
 import { deletePlayerData, erasePlayer } from './player-data';
 import {
+  changedBy,
   contentOf,
   foreignKeysOf,
   linesOf,
-  reactivated,
   rowsBeyond,
   rowsNaming,
   shown,
   tablesOf,
   valuesOf,
-  withdrawn,
 } from './player-test-support';
 import { eraseEventWithScope } from './withdraw';
 
@@ -398,7 +398,7 @@ describe('the erasure of a player', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     const db = await database();
     const players = await twoPlayers(db);
     const playerId = players.erased.player.id;
-    const { expectedVersion } = await withdrawn(db, playerId);
+    const { expectedVersion } = await changedBy(db, playerId, withdraw);
 
     const scan = await scanned(db, players, async () =>
       deletePlayerData(db, playerId, expectedVersion),
@@ -427,7 +427,7 @@ describe('the erasure of a player', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
   it('[JOU-24] [CL-JOU-07] deletes a withdrawn player with no event, and leaves the counter as it was', async () => {
     const db = await database();
     const { id } = await insertUnmappedPlayer(db, { displayName: 'Corwin Tallis' });
-    const { expectedVersion } = await withdrawn(db, id);
+    const { expectedVersion } = await changedBy(db, id, withdraw);
 
     await expect(deletePlayerData(db, id, expectedVersion)).resolves.toStrictEqual(NOTHING_DELETED);
 
@@ -441,9 +441,9 @@ describe('the erasure of a player', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
   // How the paused player of the instance comes to the status that a backup held.
   const RESTORED = [
-    { status: 'active', bring: reactivated },
+    { status: 'active', bring: async (db: Database, id: string) => changedBy(db, id, reactivate) },
     { status: 'paused', bring: shown },
-    { status: 'withdrawn', bring: withdrawn },
+    { status: 'withdrawn', bring: async (db: Database, id: string) => changedBy(db, id, withdraw) },
   ] as const;
 
   it.each(RESTORED)(
@@ -529,7 +529,7 @@ describe('the order of the erasure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
   it('[CA-JOU-16] [CL-TRV-10] locks the player, then their events in ascending id, then runs the journal step, the first case lock and the other steps in their order', async () => {
     const db = await database();
     const { player } = await seeded(db, ERASED_KEY);
-    const { expectedVersion } = await withdrawn(db, player.id);
+    const { expectedVersion } = await changedBy(db, player.id, withdraw);
     const statements: string[] = [];
 
     await db.transaction(async (tx) => {

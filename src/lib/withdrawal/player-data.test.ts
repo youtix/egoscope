@@ -18,6 +18,7 @@ import {
 import { withdrawnEventCount } from '@/lib/events';
 import { processFetchQueue } from '@/lib/games';
 import { snapshotCalculationParams } from '@/lib/params';
+import { reactivate, withdraw } from '@/lib/players';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import { processRecalculationJobs } from '@/lib/sensitivity';
 import { createFakeStatsSource } from '@/lib/stats-source';
@@ -26,15 +27,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { eraseWithScope } from './erase-scope';
 import { deletePlayerData, deletePlayerDataWith } from './player-data';
-import {
-  contentOf,
-  eventsLeft,
-  hasEnded,
-  linesOf,
-  reactivated,
-  shown,
-  withdrawn,
-} from './player-test-support';
+import { changedBy, contentOf, eventsLeft, hasEnded, linesOf, shown } from './player-test-support';
 import { eraseEventWithScope } from './withdraw';
 
 import type { EventErasure, PlayerEraser } from './erase-player';
@@ -177,7 +170,7 @@ describe('the refusals of the deletion of a player’s data', () => {
     {
       who: '[CA-JOU-15] an active player at a stale version, with the same invitation,',
       bring: async (db, playerId) => {
-        await reactivated(db, playerId);
+        await changedBy(db, playerId, reactivate);
         return from(db, playerId, 1);
       },
       refusal: () => notWithdrawn('active'),
@@ -185,7 +178,7 @@ describe('the refusals of the deletion of a player’s data', () => {
     {
       who: '[CL-IHM-18] a withdrawn player at a stale version, given as they stand,',
       bring: async (db, playerId) => {
-        await withdrawn(db, playerId);
+        await changedBy(db, playerId, withdraw);
         return from(db, playerId, 1);
       },
       refusal: (player) => changedElsewhere(player),
@@ -232,10 +225,10 @@ const deletingThePlayer: PlayerEraser = async (tx, playerId) => {
 describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[JOU-24] [CA-JOU-15] refuses on the locked row a player whom the Telegram step’s time saw reactivated or changed, and erases nothing', async () => {
     const db = await database();
-    const target = await withdrawn(db, await pausedPlayer(db));
+    const target = await changedBy(db, await pausedPlayer(db), withdraw);
     const { playerId } = target;
     const between: (readonly string[])[] = [];
-    const meanwhile = (change: (tx: Transaction) => Promise<void>): PlayerTelegramDeletion => ({
+    const meanwhile = (change: (tx: Transaction) => Promise<unknown>): PlayerTelegramDeletion => ({
       discardPending: async (tx) => {
         await change(tx);
         return [];
@@ -248,9 +241,9 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 
     const reactivatedMeanwhile = await deletePlayerDataWith(db, target, {
       ...NO_LISTS,
-      telegramDeletions: [meanwhile(async (tx) => reactivated(tx, playerId))],
+      telegramDeletions: [meanwhile(async (tx) => changedBy(tx, playerId, reactivate))],
     });
-    const again = await withdrawn(db, playerId);
+    const again = await changedBy(db, playerId, withdraw);
     const changedMeanwhile = await deletePlayerDataWith(db, again, {
       ...NO_LISTS,
       telegramDeletions: [
@@ -273,7 +266,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[JOU-24] [CL-JOU-07] refuses a second deletion of the same player as one who is gone, and the counter does not move', async () => {
     const db = await database();
-    const { playerId, expectedVersion } = await withdrawn(db, await pausedPlayer(db));
+    const { playerId, expectedVersion } = await changedBy(db, await pausedPlayer(db), withdraw);
 
     const first = await deletePlayerData(db, playerId, expectedVersion);
     const after = await linesIn(db);
@@ -289,7 +282,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[CA-JOU-16] [CL-TEL-09] runs each Telegram deletion, committed step then requests outside it, before the erasure, whose erasers run in order with every sent message read', async () => {
     const db = await database();
-    const target = await withdrawn(db, await pausedPlayer(db));
+    const target = await changedBy(db, await pausedPlayer(db), withdraw);
     const calls: unknown[] = [];
     const eraser =
       (name: string): PlayerEraser =>
@@ -333,7 +326,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[CA-JOU-16] leaves everything as it was when an eraser throws once the player’s events are erased', async () => {
     const db = await database();
-    const target = await withdrawn(db, await pausedPlayer(db));
+    const target = await changedBy(db, await pausedPlayer(db), withdraw);
     const before = await linesIn(db);
     const seen: number[] = [];
     const throwing: PlayerEraser = async (tx, playerId) => {
@@ -351,7 +344,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[CA-JOU-16] throws, and writes nothing, when an eraser deletes a row that the erasure has locked', async () => {
     const db = await database();
-    const target = await withdrawn(db, await pausedPlayer(db));
+    const target = await changedBy(db, await pausedPlayer(db), withdraw);
     const before = await linesIn(db);
     await expect(
       deletePlayerDataWith(db, target, { ...NO_LISTS, eraseEvent: deletingFirst }),
@@ -371,7 +364,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
     '[CL-TEL-09] [CA-JOU-16] rolls the whole erasure back when %s finds an unread sent message, then starts again at the committed step, and the counter grows once',
     async (refusing) => {
       const db = await database();
-      const target = await withdrawn(db, await pausedPlayer(db));
+      const target = await changedBy(db, await pausedPlayer(db), withdraw);
       const before = await linesIn(db);
       const states: (readonly string[])[] = [];
       const given: (readonly number[] | null)[] = [];
@@ -417,7 +410,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 
   it('[CA-JOU-16] throws the driver’s error, not the refusal, when the rollback of a refused erasure ends in another error', async () => {
     const db = await database();
-    const target = await withdrawn(db, await pausedPlayer(db));
+    const target = await changedBy(db, await pausedPlayer(db), withdraw);
     let round = 0;
     const refusing: PlayerEraser = async (tx) => {
       round += 1;
@@ -461,7 +454,7 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
 async function twoPlayers(db: Database) {
   const ids = [await pausedPlayer(db), await pausedPlayer(db, OTHER_KEY)];
   const [lower = '', higher = ''] = ids.toSorted((a, b) => Number(a > b) - Number(a < b));
-  await reactivated(db, higher);
+  await changedBy(db, higher, reactivate);
   await db
     .update(statsSourceMappings)
     .set({ sourcePlayerRef: 'p01' })
@@ -470,7 +463,7 @@ async function twoPlayers(db: Database) {
     .select({ ref: statsSourceMappings.sourcePlayerRef })
     .from(statsSourceMappings)
     .where(eq(statsSourceMappings.playerId, lower));
-  return { target: await withdrawn(db, lower), other: higher, ref: mapping?.ref ?? '' };
+  return { target: await changedBy(db, lower, withdraw), other: higher, ref: mapping?.ref ?? '' };
 }
 
 /** The three jobs in progress whose resume place names the player `playerId`, of source reference `ref`. */

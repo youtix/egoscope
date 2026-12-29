@@ -9,10 +9,11 @@ import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { events } from '@/lib/db';
-import { get, reactivate, withdraw } from '@/lib/players';
+import { get } from '@/lib/players';
 
 import type { Database, Transaction } from '@/lib/db';
-import type { PlayerDetail } from '@/lib/players';
+import type { PlayerDetail, StatusChange } from '@/lib/players';
+import type { Result } from '@/lib/result';
 
 /** A row of any table: its table, its content as JSON text, and its values by column. */
 type TableRow = Readonly<{
@@ -20,6 +21,13 @@ type TableRow = Readonly<{
   text: string;
   values: Readonly<Record<string, unknown>>;
 }>;
+
+/** An operation of `@/lib/players` that changes the status of a player. */
+type StatusOperation = (
+  tx: Transaction,
+  playerId: string,
+  change: StatusChange,
+) => Promise<Result<undefined, unknown>>;
 
 const nameRow = z.object({ name: z.string() });
 const nameRows = z.object({ rows: z.array(nameRow) });
@@ -149,25 +157,22 @@ export async function shown(db: Database | Transaction, playerId: string): Promi
   return player;
 }
 
-/** Withdraws the player `playerId` (JOU-22), and gives what identifies their deletion. */
-export async function withdrawn(
-  db: Database,
+/**
+ * Changes the status of the player `playerId` by `operation`, the owner's one that the test
+ * hands in, since no module of `src/lib` calls one itself (JOU-22, JOU-23). It runs in a
+ * savepoint when `db` is a transaction, and gives what identifies the player's deletion.
+ */
+export async function changedBy(
+  db: Database | Transaction,
   playerId: string,
+  operation: StatusOperation,
 ): Promise<Readonly<{ playerId: string; expectedVersion: number }>> {
   const before = await shown(db, playerId);
   const change = { expectedVersion: before.rowVersion };
-  const answer = await db.transaction(async (tx) => withdraw(tx, playerId, change));
-  assert.ok(answer.ok, 'the withdrawal of the player');
+  const answer = await db.transaction(async (tx) => operation(tx, playerId, change));
+  assert.ok(answer.ok, 'the change of the status of the player');
   const after = await shown(db, playerId);
   return { playerId, expectedVersion: after.rowVersion };
-}
-
-/** Reactivates the player `playerId` (JOU-15), in a savepoint when `db` is a transaction. */
-export async function reactivated(db: Database | Transaction, playerId: string): Promise<void> {
-  const { rowVersion } = await shown(db, playerId);
-  const change = { expectedVersion: rowVersion };
-  const answer = await db.transaction(async (tx) => reactivate(tx, playerId, change));
-  assert.ok(answer.ok, 'the reactivation of the player');
 }
 
 /** How many events of the player `playerId` are left. */
