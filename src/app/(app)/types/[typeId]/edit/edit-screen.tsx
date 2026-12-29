@@ -8,6 +8,8 @@ import { coverageThresholdBounds, getType } from '@/lib/taxonomy';
 import { Card, DefinitionList, EmptyState, GlossaryTerm, LinkButton } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { switchCriterion } from './criterion-actions';
+import { CriterionForm } from './criterion-form';
 import { modifyType } from './modification-actions';
 import { ModificationForm } from './modification-form';
 import { saveProposal } from './proposal-actions';
@@ -77,10 +79,12 @@ function NoEdit({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
 }
 
 /**
- * The form of `type`: the free edit of a proposal, with its switched-off criterion (TAX-20,
- * ADR 0016), or the qualified modification of a validated sheet (TAX-21, TAX-22); each starts
- * from the version that fills its fields (CL-IHM-18), and neither shows the known-in-advance mark
- * of a calendar-derived type, which stays known in advance (CL-TAX-20).
+ * The forms of `type`: the free edit of a proposal, with its switched-off criterion (TAX-20,
+ * ADR 0016), or the qualified modification of a validated sheet (TAX-21, TAX-22) and, below it,
+ * the switch of its criterion (CL-TAX-17); each starts from the version that fills its fields
+ * (CL-IHM-18), and neither form of a sheet shows the known-in-advance mark of a
+ * calendar-derived type, which stays known in advance (CL-TAX-20). An accepted switch mounts
+ * the modification again, by its key, so that it saves from the new version.
  */
 function SheetForm({
   type,
@@ -102,21 +106,30 @@ function SheetForm({
       showsKnownInAdvance={isKnownInAdvanceShown}
     />
   ) : (
-    <ModificationForm
-      action={modifyType.bind(null, type.id)}
-      version={type.rowVersion}
-      defaults={defaultsOf(type)}
-      links={links}
-      bounds={coverageThresholdBounds}
-      showsKnownInAdvance={isKnownInAdvanceShown}
-    />
+    <>
+      <ModificationForm
+        key={type.switchedOffCriterion ?? ''}
+        action={modifyType.bind(null, type.id)}
+        version={type.rowVersion}
+        defaults={defaultsOf(type)}
+        links={links}
+        bounds={coverageThresholdBounds}
+        showsKnownInAdvance={isKnownInAdvanceShown}
+      />
+      <CriterionForm
+        action={switchCriterion.bind(null, type.id)}
+        version={type.rowVersion}
+        criterion={type.switchedOffCriterion}
+        offersCoOccurring={isCoOccurringShown}
+      />
+    </>
   );
 }
 
 /**
  * The edit screen of the type `typeId`, read at the time of the request (TAX-01, TAX-20,
  * TAX-21, TAX-22): a proposal or a validated sheet under its name, with the lead and its
- * form; a rejected or withdrawn type says why it offers no edit; an unknown type is the
+ * forms; a rejected or withdrawn type says why it offers no edit; an unknown type is the
  * screen of an item that no longer exists (CL-IHM-19). A server without a database is a
  * deployment fault, which the error screen shows.
  */

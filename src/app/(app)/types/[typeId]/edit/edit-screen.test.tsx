@@ -36,6 +36,11 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
   getDb: harness.getDb,
 }));
+// The run that an accepted switch asks for uses `after()`, which needs a request.
+vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requestRun: vi.fn().mockResolvedValue({ ok: false, error: { kind: 'inactive_task' } }),
+}));
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -49,6 +54,8 @@ const TYPED = 'A player and his coach argue in front of the bench during a game.
 const ELSEWHERE = 'A player and an assistant coach argue on the bench.';
 const SHEET_LINK = 'Open the type sheet';
 const SHEET = '/types/bench-dispute';
+const SWITCH_FORM = 'Switch off a doubtful-case criterion';
+const SAVE_CRITERION = 'Save the criterion';
 
 /** The screen of `typeId`, rendered as the page renders it. */
 async function renderScreen(typeId: string = TYPE_ID): Promise<void> {
@@ -88,6 +95,13 @@ async function saveElsewhere(db: Database): Promise<void> {
     .update(eventTypes)
     .set({ definition: ELSEWHERE, documentationDifficulty: 'hard', rowVersion: 2 })
     .where(eq(eventTypes.id, TYPE_ID));
+}
+
+/** Switches unusual stakes off through the confirmation. */
+async function switchOff(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.selectOptions(screen.getByRole('combobox', { name: CRITERION }), 'unusual_stakes');
+  await user.click(screen.getByRole('button', { name: SAVE_CRITERION }));
+  await user.click(await screen.findByRole('button', { name: 'Save and recalculate' }));
 }
 
 /** The text field named `name`. */
@@ -191,7 +205,7 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
     expect(screen.getByRole('combobox', { name: CRITERION })).toHaveValue('co_occurring');
   });
 
-  it('[TAX-21] [TAX-22] shows a validated sheet whole, without the criterion, and asks to qualify the change', async () => {
+  it('[TAX-21] [TAX-22] shows a validated sheet whole, the criterion apart, and asks to qualify the change', async () => {
     await insertEventType(db);
 
     await renderScreen('media-storm');
@@ -208,9 +222,47 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       screen.queryAllByRole('checkbox', { name: KNOWN_IN_ADVANCE }).length,
       screen.queryAllByRole('combobox', { name: CRITERION }).length,
       screen.queryAllByRole('button', { name: QUALIFY }).length,
-    ]).toStrictEqual([1, 0, 1]);
+    ]).toStrictEqual([1, 1, 1]);
     await expect(violations()).resolves.toStrictEqual([]);
   });
+
+  it('[CL-TAX-17] puts the switch below the sheet of a validated type, the value in force chosen, co-occurring cases not offered', async () => {
+    await insertEventType(db);
+
+    await renderScreen('media-storm');
+
+    const form = screen.getByRole('region', { name: SWITCH_FORM });
+    expect(within(form).getByRole('combobox', { name: CRITERION })).toHaveValue('');
+    expect(screen.getByRole('button', { name: QUALIFY }).compareDocumentPosition(form)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(criterionOptions()).not.toContain('Co-occurring');
+  });
+
+  it.each([
+    { state: 'the parameter is on', isDoubtful: true, held: null, chosen: '' },
+    {
+      state: 'the type holds them',
+      isDoubtful: false,
+      held: 'co_occurring',
+      chosen: 'co_occurring',
+    } as const,
+  ])(
+    '[CL-TAX-17] offers co-occurring cases to a validated type while $state',
+    async ({ isDoubtful, held, chosen }) => {
+      await insertEventType(db, {
+        id: TYPE_ID,
+        name: 'Bench dispute',
+        switchedOffCriterion: held,
+      });
+      await setOwnerParam(db, 'sensitivity.coOccurringCasesDoubtful', isDoubtful);
+
+      await renderScreen();
+
+      expect(criterionOptions()).toContain('Co-occurring');
+      expect(screen.getByRole('combobox', { name: CRITERION })).toHaveValue(chosen);
+    },
+  );
 
   it.each(['proposed', 'validated'] as const)(
     '[CL-TAX-14] names the bounds of the coverage threshold in the form of a %s type',
@@ -257,6 +309,7 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       await renderScreen();
 
       expect(screen.getByRole('heading', { name: 'This type cannot be edited' })).toBeVisible();
+      expect(screen.queryByRole('combobox', { name: CRITERION })).not.toBeInTheDocument();
       expect(screen.getByText(reason)).toBeInTheDocument();
       expect(screen.getByRole('link', { name: SHEET_LINK })).toHaveAttribute('href', SHEET);
       await expect(violations()).resolves.toStrictEqual([]);
@@ -318,6 +371,50 @@ describe('the edit screen of a type', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
         });
       },
     );
+
+    it('[CL-IHM-18] modifies the sheet from the new version after a switch, which mounts that form again', async () => {
+      const user = userEvent.setup();
+      await insertEventType(db, { id: TYPE_ID, name: 'Bench dispute' });
+      const { rerender } = render(await EditScreen({ typeId: TYPE_ID }));
+      await switchOff(user);
+      await screen.findByText('Criterion saved.');
+      // The refresh of the action renders the screen again.
+      rerender(await EditScreen({ typeId: TYPE_ID }));
+
+      await retype(user, /^Example/u, 'A player shouts at his coach.');
+      await user.click(screen.getByRole('button', { name: QUALIFY }));
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Reason for the change/u }),
+        'A clearer sheet.',
+      );
+      await user.click(screen.getByRole('button', { name: SAVE_CHANGE }));
+
+      expect(await screen.findByText('Formal change saved, without a new version.')).toBeVisible();
+      expect(screen.queryByRole('heading', { name: 'Changed elsewhere' })).not.toBeInTheDocument();
+      expect(screen.getByText('Criterion saved.')).toBeVisible();
+      await expect(stored(db)).resolves.toMatchObject({ rowVersion: 3 });
+    });
+
+    it('[CL-IHM-18] switches the criterion at once after a modification saved above', async () => {
+      const user = userEvent.setup();
+      await insertEventType(db, { id: TYPE_ID, name: 'Bench dispute' });
+      const { rerender } = render(await EditScreen({ typeId: TYPE_ID }));
+      await retype(user, /^Example/u, 'A player shouts at his coach.');
+      await user.click(screen.getByRole('button', { name: QUALIFY }));
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Reason for the change/u }),
+        'A clearer sheet.',
+      );
+      await user.click(screen.getByRole('button', { name: SAVE_CHANGE }));
+      await screen.findByText('Formal change saved, without a new version.');
+      rerender(await EditScreen({ typeId: TYPE_ID }));
+
+      await switchOff(user);
+
+      expect(await screen.findByText('Criterion saved.')).toBeVisible();
+      expect(screen.queryByRole('heading', { name: 'Changed elsewhere' })).not.toBeInTheDocument();
+      await expect(stored(db)).resolves.toMatchObject({ rowVersion: 3 });
+    });
 
     it('[CL-IHM-18] [IHM-56] saves a proposal from the version that the screen read, and leads to its sheet', async () => {
       const user = userEvent.setup();

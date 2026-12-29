@@ -50,5 +50,17 @@ export const taxonomyTypeEditSentences = {
   derivationRunsAgain:
     'The derivation from the calendar runs again, giving every event of the type the new version.',
 
+  // The switched-off criterion of a validated type (TAX-01, IHM-37, CL-TAX-17, CL-IHM-12,
+  // CL-IHM-18): the second form of the edit screen, its confirmation, which also says what
+  // becomes of the sheet typed above, and what an accepted save says
+  switchCriterionTitle: 'Switch off a doubtful-case criterion',
+  switchCriterionHint:
+    'A criterion switched off excludes no case of this type, whose profiles then carry a permanent warning.',
+  saveCriterion: 'Save the criterion',
+  switchCriterionConfirmTitle: 'Change the criterion switched off?',
+  switchCriterionLosesSheet: 'What you typed in the sheet above and did not save will be lost.',
+  criterionSaved: 'Criterion saved.',
+  criterionInForce: 'This value is already in force, so nothing changed.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
