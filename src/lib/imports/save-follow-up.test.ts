@@ -235,6 +235,16 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     ]);
   });
 
+  it("[IMP-34] [STA-42] queues at level 4 the seasons of every new event's day, when no one day holds them all", async () => {
+    // No schedule being stored, the first day lies in 2024-25 or 2025-26, the second in
+    // 2025-26 or 2026-27.
+    const newEventDates = ['2025-03-10', '2026-03-10'].map((text) => exchangeDate(text));
+
+    await follow({ newEventDates, sourcesWritten: 2 });
+
+    await expect(units()).resolves.toStrictEqual(CAREER.toReversed().map((s) => unit(s, 4)));
+  });
+
   it.each([
     {
       day: 'the US Eastern date of an instant',
