@@ -9,6 +9,7 @@ import { checklistFor, getType, missingSheetElements } from '@/lib/taxonomy';
 import { Card, LinkButton, Notice, PageHeader } from '@/lib/ui';
 import { label, sentence } from '@/lib/wording';
 
+import { acceptAllTypeSupplements } from './accept-all-actions';
 import { acceptTypeSupplement, validateType } from './actions';
 import { ChecklistForm, SheetElements } from './checklist-form';
 import { incompleteSheetSentence } from './schema';
@@ -60,7 +61,12 @@ function Validated({
     <>
       <Notice tone="success" message={sentence('taxonomy.typeValidated')} />
       {type.calendarDerivation === null ? (
-        <SupplementsStep action={acceptTypeSupplement} typeId={type.id} proposals={proposals} />
+        <SupplementsStep
+          action={acceptTypeSupplement}
+          acceptAllAction={acceptAllTypeSupplements}
+          typeId={type.id}
+          proposals={proposals}
+        />
       ) : (
         <Notice tone="info" message={sentence('taxonomy.validationDerivationStarted')} />
       )}

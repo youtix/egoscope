@@ -33,6 +33,8 @@ export type SupplementProposalsProps = Readonly<{
   heading: string | ReactElement;
   /** What the list is about, above its lines. */
   intro: string;
+  /** The control that accepts every supplement at once, between the intro and the lines. */
+  acceptAll?: ReactNode;
   /** What shows instead of the lines when none is proposed, such as an `EmptyState`. */
   empty: ReactNode;
   lines: readonly SupplementProposalLine[];
@@ -54,12 +56,14 @@ function Offer({ offer }: Readonly<{ offer: SupplementLineOffer }>): ReactNode {
  * The supplementary requests proposed for one type (TAX-20, TAX-26, TAX-32, BKT-05,
  * CL-BKT-25, CL-BKT-26, CL-IHM-31): one line per player, his name, then the control that
  * accepts the supplement, or his request to do to update, or to wait for, and the route's
- * note; the empty state when no player is proposed one. Every text, the heading and the
- * control come from the route, which keeps its own form and action.
+ * note; above the lines, the control that accepts them all, if the route passes one; the
+ * empty state when no player is proposed one. Every text, the heading and the controls come
+ * from the route, which keeps its own forms and actions.
  */
 export function SupplementProposals({
   heading,
   intro,
+  acceptAll,
   empty,
   lines,
 }: SupplementProposalsProps): ReactNode {
@@ -70,6 +74,7 @@ export function SupplementProposals({
       ) : (
         <div className="flex flex-col gap-4">
           <p>{intro}</p>
+          {acceptAll}
           <ul className="flex flex-col gap-4">
             {lines.map((line) => (
               <li key={line.playerId} className="flex flex-col gap-2">

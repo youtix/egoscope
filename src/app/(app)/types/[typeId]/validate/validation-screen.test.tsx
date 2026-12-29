@@ -3,6 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { acceptSupplement } from '@/lib/backtests';
 import { createTestDatabase } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -16,20 +17,25 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { ValidationScreen } from './validation-screen';
 
+import type { acceptAllTypeSupplements } from './accept-all-actions';
 import type { acceptTypeSupplement, validateType } from './actions';
 import type { Database, DatabaseResult } from '@/lib/db';
 import type { LeaguePlayer } from '@/lib/testing';
 
 // The database that `getDb()` serves the screen: each test's own. The Server Actions that the
-// screen hands its forms: actions.test.ts proves them.
+// screen hands its forms: actions.test.ts and accept-all-actions.test.ts prove them.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   validateType: vi.fn<typeof validateType>(),
   acceptTypeSupplement: vi.fn<typeof acceptTypeSupplement>(),
+  acceptAllTypeSupplements: vi.fn<typeof acceptAllTypeSupplements>(),
 }));
 vi.mock(import('./actions'), () => ({
   validateType: harness.validateType,
   acceptTypeSupplement: harness.acceptTypeSupplement,
+}));
+vi.mock(import('./accept-all-actions'), () => ({
+  acceptAllTypeSupplements: harness.acceptAllTypeSupplements,
 }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -44,6 +50,8 @@ const PROPOSAL = 'contract-dispute';
 const CHECKLIST = 'Clean and datable checklist';
 const VALIDATE = 'Validate this type';
 const ACCEPT = 'Accept the supplement';
+const ACCEPT_ALL = 'Accept all the supplements';
+const WAITS = 'Available once the current request is imported or canceled.';
 const OPEN_SHEET = 'Open the type sheet';
 const INCOMPLETE = 'This proposal cannot be validated until its sheet is complete. Missing:';
 const TO_FILL = 'Edit the type sheet to complete it.';
@@ -88,6 +96,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     harness.getDb.mockReset().mockResolvedValue({ ok: true, db });
     harness.validateType.mockReset().mockResolvedValue({ status: 'succeeded' });
     harness.acceptTypeSupplement.mockReset().mockResolvedValue({ status: 'succeeded' });
+    harness.acceptAllTypeSupplements.mockReset().mockResolvedValue({ status: 'succeeded' });
     await insertEventType(db);
   }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -186,7 +195,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const { container } = await renderScreen();
 
-    expect(screen.getByRole('status')).toHaveTextContent('This type is validated.');
+    expect(screen.getByText('This type is validated.')).toBeVisible();
     const lines = screen.getAllByRole('listitem').map((line) => line.textContent);
     expect(lines.toSorted(byName)).toStrictEqual(
       names.map((name) => `${name}${ACCEPT}`).toSorted(byName),
@@ -212,6 +221,37 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         { typeId: PROPOSAL, playerId: player.id },
       ]);
     });
+  });
+
+  it('[BKT-05] [CL-BKT-25] hands the control for all the validated type, and shows in each line served its request once the screen is read again', async () => {
+    for (const source of ['p01', 'p02'] satisfies LeaguePlayer[]) {
+      const player = await insertPlayer(db, { source });
+      await insertImport(db, { request: await insertRequest(db, { playerId: player.id }) });
+    }
+    await proposal({ status: 'validated' });
+    harness.acceptAllTypeSupplements.mockImplementation(async (typeId) => {
+      await db.transaction(async (tx) =>
+        acceptSupplement(tx, { proposal: 'type_for_all', eventTypeId: typeId }),
+      );
+      return { status: 'succeeded' };
+    });
+    const { rerender } = await renderScreen();
+
+    await userEvent.setup().click(screen.getByRole('button', { name: ACCEPT_ALL }));
+    await screen.findByText(/^The first NBA game of the players left/u);
+    rerender(await ValidationScreen({ typeId: PROPOSAL }));
+
+    expect(harness.acceptAllTypeSupplements).toHaveBeenCalledExactlyOnceWith(PROPOSAL);
+    const lines = screen.getAllByRole('listitem');
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(within(line).getByRole('link')).toHaveAttribute(
+        'href',
+        expect.stringMatching(/^\/backtests\/\d+$/u),
+      );
+      expect(line).toHaveTextContent(WAITS);
+    }
+    expect(screen.queryByRole('button', { name: /^Accept/u })).not.toBeInTheDocument();
   });
 
   it('[CL-TAX-20] [CL-TAX-19] says that a validated calendar-derived type started its derivation, proposes no supplement, and leads to its sheet', async () => {
