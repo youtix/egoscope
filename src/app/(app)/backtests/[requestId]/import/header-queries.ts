@@ -14,8 +14,8 @@ export type ImportHeader = Readonly<{
   reference: string;
   status: BacktestRequestStatus;
   /** The address of the request. */
-  path: Route;
-  player: Readonly<{ displayName: string; path: Route }>;
+  path: Route<`/backtests/${string}`>;
+  player: Readonly<{ displayName: string; path: Route<`/players/${string}`> }>;
   /** The `imports.maxPastedTextMegabytes` parameter (CL-IMP-27). */
   maxMegabytes: number;
   /** The `display.timeZone` setting. */

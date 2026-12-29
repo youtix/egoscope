@@ -24,6 +24,7 @@ const PLAYER_ID = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f77';
 
 const TABLE = z.object({ name: z.string() });
 const LISTED_TABLES = z.object({ rows: z.array(TABLE) });
+const READ_ROWS = z.object({ rows: z.array(z.unknown()) });
 
 /** The query of every row of the table `name`, as text. */
 function rowsOf(name: string): SQL {
@@ -32,7 +33,7 @@ function rowsOf(name: string): SQL {
 }
 
 /** Every row of every table, as text. */
-async function everyRow(db: Database): Promise<unknown> {
+async function everyRow(db: Database): Promise<readonly unknown[]> {
   const listed = await db.execute(
     sql`select table_name as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1`,
   );
@@ -40,7 +41,7 @@ async function everyRow(db: Database): Promise<unknown> {
   const queries = rows.map(({ name }) => rowsOf(name));
   const union = sql.join(queries, sql` union all `);
   const read = await db.execute(sql`${union} order by 1, 2`);
-  return read.rows;
+  return READ_ROWS.parse(read).rows;
 }
 
 describe('importHeader', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {

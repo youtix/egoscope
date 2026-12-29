@@ -43,7 +43,10 @@ export const paths = {
   importResult: (requestId: number): Route<`/backtests/${string}/import`> =>
     `/backtests/${segment(requestId)}/import`,
   /** The import screen of a request on the summary of one of its saved imports, a state of that screen. */
-  importSummary: (requestId: number, importId: number): Route =>
+  importSummary: (
+    requestId: number,
+    importId: number,
+  ): Route<`/backtests/${string}/import?${string}`> =>
     `/backtests/${segment(requestId)}/import?${query({ import: String(importId) })}`,
   types: (): Route => '/types',
   typeSheet: (typeId: string): Route<`/types/${string}`> => `/types/${segment(typeId)}`,
