@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { accounts, createTestDatabase, journalEntries, loginFailures, sessions } from '@/lib/db';
@@ -286,6 +286,65 @@ describe('the single account', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const written = JSON.stringify([refused, await db.select().from(journalEntries)]);
     expect(written).not.toMatch(/cove|lamp|9/u);
   });
+
+  // What the restore's lock gives, read in its transaction, and whether it holds the account's row.
+  const lockOrCreate = async (initialPassword: string) => {
+    const { lockOrCreateAccount } = await instance(initialPassword);
+    return db.transaction(async (tx) => {
+      const answer = await lockOrCreateAccount(tx);
+      const [row] = await tx
+        .select({ locked: sql<boolean>`xmax::text::bigint = txid_current()` })
+        .from(accounts);
+      return { answer, holdsRow: row?.locked ?? false };
+    });
+  };
+
+  it.each([
+    ['another initial password configured', SECOND_INITIAL],
+    ['no initial password configured', ''],
+  ])(
+    '[CL-TRV-05] keeps for a restore the account that started from another initial password, its sessions and lockout, with %s',
+    async (_configured, initialPassword) => {
+      await ensure(FIRST_INITIAL);
+      await db
+        .update(accounts)
+        .set({ passwordStatus: 'chosen', loginLockedUntil: new Date(START + HOUR) })
+        .where(eq(accounts.id, 1));
+      await openSessions(2);
+      await db.insert(loginFailures).values({ occurredAt: new Date(START - HOUR) });
+      const before = await everything();
+
+      const { answer, holdsRow } = await lockOrCreate(initialPassword);
+
+      expect(answer).toStrictEqual({ ok: true, value: { created: false } });
+      expect(holdsRow).toBe(true);
+      await expect(everything()).resolves.toStrictEqual(before);
+      await expect(keys()).resolves.toStrictEqual([]);
+    },
+  );
+
+  it('[CL-TRV-05] [TRV-57] creates for a restore the account that the target lacks, from the configured initial password', async () => {
+    const { answer } = await lockOrCreate(FIRST_INITIAL);
+    const created = await account();
+
+    expect(answer).toStrictEqual({ ok: true, value: { created: true } });
+    expect(created).toMatchObject({ id: 1, passwordStatus: 'initial', loginLockedUntil: null });
+    await expect(isSamePassword(FIRST_INITIAL, created?.passwordHash ?? '')).resolves.toBe(true);
+  });
+
+  it.each([
+    ['no initial password', '', { kind: 'initial-password-missing' }],
+    ['a too-short initial password', ELEVEN, { kind: 'initial-password-too-short', minLength: 12 }],
+  ])(
+    '[CL-TRV-05] refuses a restore a target without an account and with %s, writing nothing',
+    async (_configured, initialPassword, error) => {
+      const { answer } = await lockOrCreate(initialPassword);
+
+      expect(answer).toStrictEqual({ ok: false, error });
+      await expect(everything()).resolves.toStrictEqual([[], [], []]);
+      await expect(keys()).resolves.toStrictEqual([]);
+    },
+  );
 
   it('treats reading the account before it exists as a bug', async () => {
     const { lockedAccount } = await instance(FIRST_INITIAL);

@@ -113,6 +113,7 @@ describe('parseServerEnv, the deployment values', () => {
       'APP_BASE_URL',
       'DATABASE_URL',
       'DATABASE_URL_UNPOOLED',
+      'PREVIOUS_DATABASE_URL_UNPOOLED',
       'CRON_SECRET',
       'INITIAL_PASSWORD',
       'FINGERPRINT_KEY',

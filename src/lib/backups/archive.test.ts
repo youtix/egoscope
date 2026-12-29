@@ -18,7 +18,7 @@ import {
 import { DATABASE_TEST_TIMEOUT_MS, profiledPlayer } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { archiveEntries } from './archive';
+import { archiveEntries, rowLine } from './archive';
 
 import type { BackupKind } from './archive';
 import type { ZipEntry } from './zip';
@@ -346,5 +346,42 @@ describe('the archive', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(files.get('readme.txt')).toContain(
       "It never holds the deployment configuration, the secrets, the account's password data, the\nsessions, the login failures, the drafts, the Telegram link codes or the withdrawal ledger.",
     );
+  });
+});
+
+/** The line of a row whose one column, the digest of a link, holds `bytes`. */
+const digestLine = (bytes: Uint8Array) =>
+  rowLine(Object.fromEntries<Uint8Array>([['link_sha256', bytes]]));
+
+describe('rowLine', () => {
+  // The digest of a link, as dedup_traces.link_sha256 holds it: bytes 0x00, 0x0f, 0xa0 and 0xff.
+  const DIGEST = [0x00, 0x0f, 0xa0, 0xff];
+
+  it('[TRV-52] writes a row as one JSON line keyed by column name, an instant in ISO 8601 UTC with milliseconds', () => {
+    const seenAt = new Date(EXPORTED_AT);
+    const row = Object.fromEntries<unknown>([
+      ['id', 7],
+      ['seen_at', seenAt],
+      ['note', null],
+      ['tags', ['a']],
+    ]);
+
+    expect(rowLine(row)).toBe(
+      '{"id":7,"seen_at":"2026-11-25T09:30:12.345Z","note":null,"tags":["a"]}\n',
+    );
+  });
+
+  it('[TRV-52] writes bytes as \\x and lowercase hexadecimal, the same text from a Buffer as from a Uint8Array', () => {
+    const fromBuffer = digestLine(Buffer.from(DIGEST));
+    const fromArray = digestLine(new Uint8Array(DIGEST));
+    const window = new Uint8Array([0xee, ...DIGEST, 0xee]).subarray(1, 1 + DIGEST.length);
+
+    expect(fromBuffer).toBe('{"link_sha256":"\\\\x000fa0ff"}\n');
+    expect(fromArray).toBe(fromBuffer);
+    expect(digestLine(window)).toBe(fromBuffer);
+  });
+
+  it('[TRV-52] writes a JSON column as it is, its arrays of numbers not taken for bytes', () => {
+    expect(rowLine({ detail: { values: [1, 2] } })).toBe('{"detail":{"values":[1,2]}}\n');
   });
 });

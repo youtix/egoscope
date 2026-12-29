@@ -59,8 +59,12 @@ export async function migrateDatabase(): Promise<MigrationResult> {
   }
 }
 
-/** How many migrations of the journal a database has recorded as applied, and how many it has not. */
-export type MigrationCounts = Readonly<{ applied: number; pending: number }>;
+/**
+ * How many migrations a database has recorded as applied, how many of the journal it has not,
+ * and how many of those applied are later than the journal's last one, which only a later
+ * version of the application has.
+ */
+export type MigrationCounts = Readonly<{ applied: number; pending: number; later: number }>;
 
 // Where Drizzle's migrators record the migrations they applied, in a schema of their own.
 const MIGRATIONS_SCHEMA = 'drizzle';
@@ -70,7 +74,9 @@ const MIGRATIONS_TABLE = '__drizzle_migrations';
  * The migrations that `db`, a database or a transaction, has applied and those that the deploy
  * step would apply (TRV-55, TRV-76), by the rule of Drizzle's migrators: applied, the rows of
  * `drizzle.__drizzle_migrations`; pending, the migrations of the journal later than the
- * greatest `created_at` there, or all of them without a row or without the table. It looks for
+ * greatest `created_at` there, or all of them without a row or without the table. Later than
+ * this version, the rows past the last migration of the journal: a later version migrated the
+ * database, whose structure this one does not know (TRV-53). It looks for
  * the table in the catalog and never creates it, nor its schema, and never compares the
  * migrations' hashes nor counts the differences.
  */
@@ -81,7 +87,7 @@ export async function migrationCounts(db: Database | Transaction): Promise<Migra
     .from(sql`pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace`)
     .where(sql`n.nspname = ${MIGRATIONS_SCHEMA} and c.relname = ${MIGRATIONS_TABLE}`);
   if (table === undefined) {
-    return { applied: 0, pending: journal.length };
+    return { applied: 0, pending: journal.length, later: 0 };
   }
   // created_at is a bigint, which node-postgres gives as a string and PGlite as a number;
   // without a row, the greatest is -Infinity, below every migration.
@@ -90,5 +96,7 @@ export async function migrationCounts(db: Database | Transaction): Promise<Migra
     .from(sql`${sql.identifier(MIGRATIONS_SCHEMA)}.${sql.identifier(MIGRATIONS_TABLE)}`);
   const last = Math.max(...rows.map((row) => row.createdAt));
   const pending = journal.filter((migration) => migration.folderMillis > last);
-  return { applied: rows.length, pending: pending.length };
+  const newest = Math.max(...journal.map((migration) => migration.folderMillis));
+  const later = rows.filter((row) => row.createdAt > newest);
+  return { applied: rows.length, pending: pending.length, later: later.length };
 }

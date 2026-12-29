@@ -63,7 +63,7 @@ keywords = ["initial_password"]
 #   regexes = ['''^<the secret that the finding reports, regex-escaped>$''']
 
 [[allowlists]]
-description = "The password of the two commented example connection strings of .env.example, DATABASE_URL and DATABASE_URL_UNPOOLED: the word placeholder, for hosts under example.invalid, which resolve nowhere."
+description = "The password of the three commented example connection strings of .env.example, DATABASE_URL, DATABASE_URL_UNPOOLED and PREVIOUS_DATABASE_URL_UNPOOLED: the word placeholder, for hosts under example.invalid, which resolve nowhere."
 targetRules = ["postgres-connection-string"]
 regexes = ['''^placeholder$''']
 

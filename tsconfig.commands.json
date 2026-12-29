@@ -1,0 +1,17 @@
+{
+  // The commands that a developer runs by hand with Bun, such as scripts/restore.ts,
+  // resolve the server modules as the unit tests do (vitest.config.ts): with the default
+  // conditions, so that a barrel that also exports a client hook, as device-drafts does,
+  // loads with the whole of React, and with the `server-only` marker aliased to its empty
+  // module, since a command has no client bundle to keep server code out of.
+  //   bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/<command>.ts
+  // The first two paths repeat those of tsconfig.json, which this one replaces.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@data/*": ["./data/*"],
+      "server-only": ["./node_modules/server-only/empty.js"]
+    }
+  }
+}

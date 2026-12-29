@@ -143,6 +143,34 @@ describe('getDb and getDirectDb', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect([pooled.connections(), direct.connections()]).toStrictEqual([0, 1]);
   });
 
+  it('[CL-TRV-06] open the database that the installation leaves through its own URL, on its first query', async () => {
+    const current = await serverWithoutTls();
+    const previous = await serverWithoutTls();
+    vi.stubEnv('DATABASE_URL', current.url);
+    vi.stubEnv('DATABASE_URL_UNPOOLED', current.url);
+    vi.stubEnv('PREVIOUS_DATABASE_URL_UNPOOLED', previous.url);
+    const { getDirectDb, getPreviousDirectDb } = await import('.');
+
+    const [left, direct] = await Promise.all([getPreviousDirectDb(), getDirectDb()]);
+    const before = previous.connections();
+
+    expect([before, created.pools]).toStrictEqual([0, 2]);
+    expect(dbOf(left)).not.toBe(dbOf(direct));
+    await expect(dbOf(left)?.execute(sql`select 1`)).rejects.toThrow('Failed query: select 1');
+    expect([previous.connections(), current.connections()]).toStrictEqual([1, 0]);
+  });
+
+  it('[CL-TRV-06] report "database not configured" for the previous database without its URL, and start no PGlite', async () => {
+    vi.stubEnv('NODE_ENV', 'test');
+    const { getPreviousDirectDb } = await import('.');
+
+    await expect(getPreviousDirectDb()).resolves.toStrictEqual({
+      ok: false,
+      error: { kind: 'database-not-configured' },
+    });
+    expect(created).toStrictEqual({ pools: 0, pglites: 0 });
+  });
+
   it('report "database not configured" on Vercel without a URL, and start no PGlite', async () => {
     // A preview with the fakes switch: the one valid Vercel configuration without a URL.
     vi.stubEnv('VERCEL_ENV', 'preview');

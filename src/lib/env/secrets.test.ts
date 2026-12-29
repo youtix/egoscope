@@ -36,6 +36,7 @@ describe('isSecret', () => {
       APP_BASE_URL: false,
       DATABASE_URL: true,
       DATABASE_URL_UNPOOLED: true,
+      PREVIOUS_DATABASE_URL_UNPOOLED: true,
       CRON_SECRET: true,
       INITIAL_PASSWORD: true,
       FINGERPRINT_KEY: true,
@@ -80,14 +81,18 @@ describe('redact, examples', () => {
   it('[TRV-64] masks the password of each connection string on its own, as written and decoded', async () => {
     const pooled = 'p'.repeat(12);
     const direct = 'd'.repeat(12);
+    const previous = 'v'.repeat(12);
     const redact = await redactOf({
       DATABASE_URL: `postgresql://app:pooled%2F${pooled}@pooled.example.invalid/egoscope?sslmode=verify-full`,
       DATABASE_URL_UNPOOLED: `postgresql://app:direct%2F${direct}@direct.example.invalid/egoscope?sslmode=verify-full`,
+      PREVIOUS_DATABASE_URL_UNPOOLED: `postgresql://app:previous%2F${previous}@previous.example.invalid/egoscope?sslmode=verify-full`,
     });
 
     expect(
-      redact(`refused pooled%2F${pooled}, pooled/${pooled}, direct%2F${direct}, direct/${direct}.`),
-    ).toBe('refused [secret], [secret], [secret], [secret].');
+      redact(
+        `refused pooled%2F${pooled}, pooled/${pooled}, direct%2F${direct}, direct/${direct}, previous%2F${previous}, previous/${previous}.`,
+      ),
+    ).toBe('refused [secret], [secret], [secret], [secret], [secret], [secret].');
   });
 
   it('[TRV-64] masks as written the password of a connection string whose percent signs encode no text', async () => {

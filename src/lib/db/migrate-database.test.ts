@@ -193,6 +193,7 @@ describe('migrationCounts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(migrationCounts(database.db)).resolves.toStrictEqual({
       applied: JOURNAL.length,
       pending: 0,
+      later: 0,
     });
   });
 
@@ -201,7 +202,7 @@ describe('migrationCounts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const { migrationCounts } = await import('./migrate-database');
     const database = await createTestDatabaseAt(EARLIER);
     onTestFinished(database.close);
-    const expected = { applied: EARLIER, pending: JOURNAL.length - EARLIER };
+    const expected = { applied: EARLIER, pending: JOURNAL.length - EARLIER, later: 0 };
 
     await expect(migrationCounts(database.db)).resolves.toStrictEqual(expected);
     await expect(database.db.transaction(async (tx) => migrationCounts(tx))).resolves.toStrictEqual(
@@ -219,6 +220,7 @@ describe('migrationCounts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(migrationCounts(database.db)).resolves.toStrictEqual({
       applied: 0,
       pending: JOURNAL.length,
+      later: 0,
     });
   });
 
@@ -232,8 +234,27 @@ describe('migrationCounts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(migrationCounts(database.db)).resolves.toStrictEqual({
       applied: 0,
       pending: JOURNAL.length,
+      later: 0,
     });
     await expect(migrationSchemas(database.db)).resolves.toBe(0);
+  });
+
+  it('[TRV-53] [TRV-55] counts the migrations that a later version applied after the last one of the journal, and none pending', async () => {
+    const { createTestDatabase } = await import('./test-database');
+    const { migrationCounts } = await import('./migrate-database');
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    const last = JOURNAL.at(-1)?.folderMillis ?? 0;
+    await database.db.execute(
+      sql`insert into drizzle.__drizzle_migrations (hash, created_at)
+        values ('later', ${last + 1}), ('latest', ${last + 2})`,
+    );
+
+    await expect(migrationCounts(database.db)).resolves.toStrictEqual({
+      applied: JOURNAL.length + 2,
+      pending: 0,
+      later: 2,
+    });
   });
 
   it('[TRV-55] counts pending only a migration later than the last one applied, as Drizzle applies them', async () => {
@@ -257,6 +278,7 @@ describe('migrationCounts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(migrationCounts(database.db)).resolves.toStrictEqual({
       applied: JOURNAL.length,
       pending: 1,
+      later: 0,
     });
   });
 });

@@ -152,6 +152,9 @@ const serverEnvShape = {
   // for migrations and long reads. Previews carry neither.
   DATABASE_URL: databaseUrl.optional().register(realCredentials),
   DATABASE_URL_UNPOOLED: databaseUrl.optional().register(realCredentials),
+  // The direct connection string of the database that the installation leaves, which
+  // the restore command alone reads, to carry its withdrawal ledger over (CL-TRV-06).
+  PREVIOUS_DATABASE_URL_UNPOOLED: databaseUrl.optional().register(realCredentials),
   CRON_SECRET: generatedKey.optional(),
   INITIAL_PASSWORD: secret(z.string()).optional(),
   FINGERPRINT_KEY: generatedKey.optional(),
@@ -193,6 +196,7 @@ const NEEDS = {
   APP_BASE_URL: NEEDED_BY_LOT_1,
   DATABASE_URL: NEEDED_BY_LOT_1,
   DATABASE_URL_UNPOOLED: NEEDED_BY_LOT_1,
+  PREVIOUS_DATABASE_URL_UNPOOLED: OPTIONAL_IN_LOT_1,
   CRON_SECRET: NEEDED_BY_LOT_1,
   INITIAL_PASSWORD: NEEDED_BY_LOT_1,
   FINGERPRINT_KEY: NEEDED_BY_LOT_1,

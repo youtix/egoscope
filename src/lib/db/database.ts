@@ -135,3 +135,14 @@ export async function getDb(): Promise<DatabaseResult> {
 export async function getDirectDb(): Promise<DatabaseResult> {
   return databaseFor('direct');
 }
+
+/**
+ * The database that the installation leaves, through its direct connection string,
+ * `PREVIOUS_DATABASE_URL_UNPOOLED`, which the restore command alone reads to copy its
+ * withdrawal ledger and the values of its sequences into a new database (CL-TRV-06,
+ * TRV-77): "not configured" without that string, wherever it runs, never PGlite. Like
+ * `getDirectDb()`, it opens no connection before its first query.
+ */
+export async function getPreviousDirectDb(): Promise<DatabaseResult> {
+  return databaseFor('previous');
+}

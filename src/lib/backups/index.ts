@@ -37,3 +37,16 @@ export type { StorageCheck, StorageCheckFailure, StorageCheckStep } from './stor
 export type { BackupFailureCause, StorageAccess } from './storage-calls';
 
 // F-restore: restoreSummary, purgeRestoreReports
+export type { ArchiveManifest, ArchiveRefusal } from './archive-read';
+export { purgeRestoreReports, restore, restoreSummary } from './restore';
+export type {
+  LedgerReapplied,
+  Restored,
+  RestoredCounts,
+  RestoreRefusal,
+  RestoreSteps,
+  RestoreSummary,
+} from './restore';
+export type { FailedCheck } from './restore-check';
+export { archiveOf, downloadBackup } from './restore-source';
+export type { SourceRefusal } from './restore-source';

@@ -118,6 +118,24 @@ export async function ensureAccount(tx: Transaction): Promise<Result<void, Accou
   return ok(undefined);
 }
 
+/**
+ * The single account locked in the caller's transaction `tx` for a restore, until `tx` ends
+ * (CL-TRV-05, operations.md §2.5 step 3): a target that has one keeps it exactly as it is,
+ * its password, status, lockout and sessions included, and the configured initial password
+ * is not read; a target without one gets it as at a first use (`ensureAccount`), from that
+ * password, which the owner must then replace, with its refusals. `created` says which.
+ */
+export async function lockOrCreateAccount(
+  tx: Transaction,
+): Promise<Result<Readonly<{ created: boolean }>, AccountError>> {
+  const [account] = await tx.select({ id: accounts.id }).from(accounts).for('update');
+  if (account !== undefined) {
+    return ok({ created: false });
+  }
+  const ensured = await ensureAccount(tx);
+  return ensured.ok ? ok({ created: true }) : ensured;
+}
+
 /** The database once its account is in line with the configuration, in a transaction of its own. */
 async function prepare(): Promise<Result<Database, ReadyError>> {
   const database = await getDb();
