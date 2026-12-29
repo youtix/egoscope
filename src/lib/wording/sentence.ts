@@ -8,6 +8,7 @@ import { collectionSentences } from './sentences/collection';
 import { crossCuttingSentences } from './sentences/cross-cutting';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
+import { importsPreviewSentences } from './sentences/imports-preview';
 import { interfaceSentences } from './sentences/interface';
 import { interfaceSettingsSentences } from './sentences/interface-settings';
 import { notificationsSentences } from './sentences/notifications';
@@ -38,7 +39,7 @@ const SENTENCES = {
   collection: collectionSentences,
   detection: detectionSentences,
   backtests: backtestsSentences,
-  imports: importsSentences,
+  imports: { ...importsSentences, ...importsPreviewSentences },
   statistics: statisticsSentences,
   sensitivity: sensitivitySentences,
   alerts: alertsSentences,
