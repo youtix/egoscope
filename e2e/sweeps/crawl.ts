@@ -17,6 +17,14 @@ export type Visit = Readonly<{ address: string; kind: 'placeholder' | 'built' }>
 // How long a screen that shows its title alone may take to show a block before the visit
 // calls it a placeholder.
 const LATE_BLOCK_MS = 2000;
+/**
+ * How long an assertion on a screen that has just changed may take: the accessibility watch
+ * reads the whole document before it, for several seconds on a long screen such as the
+ * parameters.
+ */
+export const WATCHED_ASSERTION_MS = 20_000;
+// What a screen, or a block of it, says until it arrives.
+const LOADING = 'Loading the screen';
 
 /** What `<main>` holds on the page of a missing item, and nothing else (CL-IHM-19). */
 export const MISSING_ITEM = `
@@ -33,11 +41,16 @@ const titleAlone = (heading: string): string => `
 `;
 
 /**
- * Whether a block of the page's `<main>` is still to come: React leaves a `<template>` in the
- * place of a block that has not arrived, or whose failure the browser has yet to show, even
- * where nothing else says that the screen is loading. Runs in the page.
+ * Whether every block of `<main>` has arrived: none says that it is loading, and React has
+ * left no `<template>`, which holds the place of a block that has not arrived, or whose failure
+ * the browser has yet to show, even where nothing says so. Runs in the page.
  */
-const isIncomplete = (): boolean => globalThis.document.querySelector('main template') !== null;
+const isWhole = (loading: string): boolean => {
+  const main = globalThis.document.querySelector('main');
+  return (
+    main !== null && main.querySelector('template') === null && !main.textContent.includes(loading)
+  );
+};
 
 /** Whether `<main>` holds more than a header with the title alone in it. Runs in the page. */
 const hasMoreThanItsTitle = (): boolean => {
@@ -72,14 +85,16 @@ export async function visit(
 ): Promise<Visit> {
   const address = 'seededAddress' in route ? await route.seededAddress(seed) : route.address;
   await page.goto(address);
-  const main = page.getByRole('main');
-  await expect(main.getByText('Loading the screen')).toHaveCount(0);
   await expect
-    .poll(async () => page.evaluate(isIncomplete), `A block of ${address} never arrived`)
-    .toBe(false);
+    .poll(async () => page.evaluate(isWhole, LOADING), `A block of ${address} never arrived`)
+    .toBe(true);
   const kind = (await isBuilt(page)) ? 'built' : 'placeholder';
-  // Last, since the page of a missing item may take the place of a header already shown.
-  await expect(main.getByRole('heading', { level: 1 })).toHaveText(route.heading);
+  // Last, since the page of a missing item may take the place of a header already shown. By its
+  // name, which leaves out the definition that the button of a glossary term keeps hidden.
+  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveAccessibleName(
+    route.heading,
+    { timeout: WATCHED_ASSERTION_MS },
+  );
   if (kind === 'placeholder') {
     test.info().annotations.push({ type: 'placeholder', description: address });
   }

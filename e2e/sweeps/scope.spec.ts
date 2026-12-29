@@ -1,5 +1,5 @@
 import { expect, test } from '../fixtures/test';
-import { MISSING_ITEM, openUnknown, visit } from './crawl';
+import { MISSING_ITEM, openUnknown, visit, WATCHED_ASSERTION_MS } from './crawl';
 import { LOT_1_ROUTES, LOT_2_ROUTES, OBJECT_ROUTES } from './routes';
 
 import type { Lot1Route } from './routes';
@@ -8,20 +8,19 @@ import type { Page, Request } from '@playwright/test';
 const NOT_FOUND = 404;
 // Ten minutes of the page's own clock, during which no screen asks the server anything.
 const TEN_MINUTES = '10:00';
+// A hermetic control that changes nothing, whose request closes the ten minutes.
+const PING = '/api/test/ping';
+// The accessibility watch reads the parameters screen, the longest, several times in its test:
+// three times Playwright's thirty seconds.
+const ROUTE_TEST_MS = 90_000;
 // The headers that mark the router's prefetch of a linked screen, or of one of its segments,
 // which no timer starts.
 const PREFETCH_HEADERS = ['next-router-prefetch', 'next-router-segment-prefetch'];
 // The entries of the Lot 1 navigation bar; Home also carries the number of items to do (IHM-20).
 const BAR = [/^Home\b/u, 'Players', 'Types', 'More'];
-// The sections that the to-do list of Home may hold in Lot 1 (IHM-20).
-const TO_DO_SECTIONS = new Set([
-  'Backtest requests to do',
-  'Proposed supplementary requests',
-  'Incidents',
-  'Players',
-  'Proposed types',
-  'Events and cases to review',
-]);
+// The six sections that the to-do list of Home may hold in Lot 1 (IHM-20).
+const TO_DO_SECTION =
+  /^(?:Backtest requests to do|Proposed supplementary requests|Incidents|Players|Proposed types|Events and cases to review)$/u;
 
 const HOME: Lot1Route = { name: 'home', heading: 'Home', address: '/' };
 // The route whose address the documents of the visit's own tests take.
@@ -31,6 +30,25 @@ const isPrefetch = (request: Request): boolean => {
   const names = new Set(Object.keys(request.headers()));
   return PREFETCH_HEADERS.some((name) => names.has(name));
 };
+
+/**
+ * The paths that the page asks the server for while `time` of its clock passes, prefetches left
+ * out, then that of a request of the test's own: the browser reports a request some time after
+ * the page sends it, in their order, so once this one is answered none before it is missing.
+ */
+async function askedDuring(page: Page, time: string): Promise<readonly string[]> {
+  const asked: Request[] = [];
+  page.on('request', (request) => {
+    asked.push(request);
+  });
+  await page.clock.runFor(time);
+  await page.evaluate(async (address) => {
+    await fetch(address);
+  }, PING);
+  return asked
+    .filter((request) => !isPrefetch(request))
+    .map((request) => new URL(request.url()).pathname);
+}
 
 const barLinks = (page: Page) => page.getByRole('navigation').getByRole('link');
 
@@ -45,6 +63,8 @@ async function serve(page: Page, main: string, script = ''): Promise<void> {
 }
 
 test.describe('the Lot 1 routes', () => {
+  test.describe.configure({ timeout: ROUTE_TEST_MS });
+
   for (const route of LOT_1_ROUTES) {
     test(`[IHM-64] [IHM-04] shows "${route.heading}" at ${route.address}, inside the Lot 1 navigation, and asks the server nothing for ten minutes`, async ({
       page,
@@ -56,18 +76,10 @@ test.describe('the Lot 1 routes', () => {
         (response) => new URL(response.url()).pathname === '/api/health',
       );
       await visit(page, instance.seed, route);
-      await expect(barLinks(page)).toHaveText(BAR);
       await contacted;
-      const asked: Request[] = [];
-      page.on('request', (request) => {
-        asked.push(request);
-      });
+      await expect(barLinks(page)).toHaveText(BAR, { timeout: WATCHED_ASSERTION_MS });
 
-      await page.clock.runFor(TEN_MINUTES);
-
-      expect(
-        asked.filter((request) => !isPrefetch(request)).map((request) => request.url()),
-      ).toStrictEqual([]);
+      expect(await askedDuring(page, TEN_MINUTES)).toStrictEqual([PING]);
     });
   }
 });
@@ -133,8 +145,10 @@ test.describe('the Lot 2 parts, which Lot 1 does not show', () => {
       .getByRole('main')
       .getByRole('region')
       .getByRole('heading', { level: 3 })
-      .allTextContents();
-    expect(sections.filter((section) => !TO_DO_SECTIONS.has(section))).toStrictEqual([]);
+      .all();
+    for (const section of sections) {
+      await expect(section).toHaveAccessibleName(TO_DO_SECTION);
+    }
   });
 
   for (const { address } of LOT_2_ROUTES) {
