@@ -1,7 +1,7 @@
 /**
  * Runs the whole-project lint in parts, one ESLint process each, one after another:
  *
- *   bun scripts/lint-parts.ts [ESLint options...]
+ *   bun scripts/lint-parts.ts [--shard=<n>/<total>] [ESLint options...]
  *
  * - The type-aware rules make each ESLint process hold the types of every file it lints and
  *   of what they import: one process over the whole project peaked at 5.7 to 6.3 GiB on a GitHub
@@ -16,6 +16,12 @@
  *   the options given here, and prints its peak (lint-peak.ts). Every part runs, even after
  *   one fails, so that one run shows every problem; the exit code is that of the first part
  *   that failed.
+ * - `--shard=<n>/<total>` runs the parts of one shard alone, a run of consecutive parts, so that
+ *   the shards 1 to `total` together run every part once. The `eslint` job of CI
+ *   (.github/workflows/ci.yml) gives each of its runners one shard; the package scripts give
+ *   none, and so lint every part. A shard that is malformed, out of range or empty starts no
+ *   ESLint and ends with SHARD_REFUSED. No environment variable chooses the shard: one that a
+ *   shell exports would make a local lint skip files without a word.
  */
 import { spawnSync } from 'node:child_process';
 import { constants } from 'node:os';
@@ -37,6 +43,11 @@ export const LINT_PARTS: readonly string[] = [
 const SIGNAL_EXIT_BASE = 128;
 // The exit code of a program that could not start, as a shell gives it.
 const NOT_STARTED = 127;
+// The exit code of a refused shard: that of ESLint for a wrong call.
+const SHARD_REFUSED = 2;
+const SHARD_OPTION = '--shard';
+const SHARD_FORM = `${SHARD_OPTION}=<n>/<total>`;
+const SHARD_VALUE = /^(?<index>\d+)\/(?<total>\d+)$/u;
 
 /** Starts a program with its arguments, its output inherited, and gives its exit code. */
 export type Run = (program: string, programArguments: readonly string[]) => number;
@@ -49,10 +60,70 @@ export function partArguments(options: readonly string[]): readonly (readonly st
   ];
 }
 
-/** Lints every part through the heap script with `options`, and gives the lint's exit code. */
-export function lintParts(options: readonly string[], run: Run): number {
+type Parts = ReturnType<typeof partArguments>;
+type ShardChoice = Readonly<{ ok: true; parts: Parts } | { ok: false; error: string }>;
+
+function isShardOption(option: string): boolean {
+  return option === SHARD_OPTION || option.startsWith(`${SHARD_OPTION}=`);
+}
+
+/** The parts of the shard that `shardOption` names: consecutive ones, in their order. */
+function partsOfShard(shardOption: string, parts: Parts): ShardChoice {
+  const value = SHARD_VALUE.exec(shardOption.slice(SHARD_OPTION.length + 1))?.groups;
+  if (value === undefined) {
+    return { ok: false, error: `${shardOption} is not of the form ${SHARD_FORM}` };
+  }
+  const index = Number(value['index']);
+  const total = Number(value['total']);
+  if (total > parts.length) {
+    return {
+      ok: false,
+      error: `${shardOption} has more shards than the ${String(parts.length)} parts of the lint`,
+    };
+  }
+  if (index < 1 || index > total) {
+    return { ok: false, error: `${shardOption} is not one of the shards 1 to ${String(total)}` };
+  }
+  const start = Math.ceil(((index - 1) * parts.length) / total);
+  const end = Math.ceil((index * parts.length) / total);
+  return { ok: true, parts: parts.slice(start, end) };
+}
+
+/** The parts that `options` ask for: all of them, or those of the one shard that they name. */
+function chosenParts(options: readonly string[]): ShardChoice {
+  const [shardOption, ...others] = options.filter((option) => isShardOption(option));
+  const parts = partArguments(options.filter((option) => !isShardOption(option)));
+  if (shardOption === undefined) {
+    return { ok: true, parts };
+  }
+  return others.length === 0
+    ? partsOfShard(shardOption, parts)
+    : { ok: false, error: `${SHARD_OPTION} is given more than once` };
+}
+
+function writeError(message: string): void {
+  process.stderr.write(message);
+}
+
+/**
+ * Lints every part, or those of the shard that `options` name, through the heap script with
+ * the other options, and gives the lint's exit code. A refused shard runs nothing, and says
+ * why through `complain`.
+ */
+export function lintParts(
+  options: readonly string[],
+  run: Run,
+  complain: (message: string) => void = writeError,
+): number {
+  const chosen = chosenParts(options);
+  if (!chosen.ok) {
+    complain(
+      `${chosen.error}. Give it once, as ${SHARD_FORM}: two whole numbers, n from 1 to total.\n`,
+    );
+    return SHARD_REFUSED;
+  }
   let exitCode = 0;
-  for (const eslintArguments of partArguments(options)) {
+  for (const eslintArguments of chosen.parts) {
     const partCode = run('bun', ['run', HEAP_SCRIPT, ...eslintArguments]);
     if (exitCode === 0) {
       exitCode = partCode;

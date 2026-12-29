@@ -160,11 +160,12 @@ function ciJobs(): z.infer<typeof CI_JOBS>['jobs'] {
 }
 
 describe('the jobs of ci.yml', () => {
-  it('are lint, typecheck-migrations-build, the test shards and coverage, every one of which ci-ok needs', () => {
+  it('are lint, the eslint shards, typecheck-migrations-build, the test shards and coverage, every one of which ci-ok needs', () => {
     const jobs = ciJobs();
 
     expect(Object.keys(jobs)).toStrictEqual([
       'lint',
+      'eslint',
       'typecheck-migrations-build',
       'test',
       'coverage',
@@ -172,18 +173,20 @@ describe('the jobs of ci.yml', () => {
     ]);
     expect(jobs['ci-ok']?.needs).toStrictEqual([
       'lint',
+      'eslint',
       'typecheck-migrations-build',
       'test',
       'coverage',
     ]);
   });
 
-  it('run in lint Prettier, ESLint, knip and actionlint, each whatever the others found, actionlint after the checkout alone', () => {
+  it('run in lint Prettier, markdownlint, the structure check, knip and actionlint, each whatever the others found, actionlint after the checkout alone', () => {
     expect(ciJobs()['lint']?.steps).toStrictEqual([
       { id: 'checkout', uses: CHECKOUT },
       { id: 'setup', uses: SETUP },
       { if: AFTER_SETUP, run: 'bun run format:check' },
-      { if: AFTER_SETUP, run: 'bun run lint' },
+      { if: AFTER_SETUP, run: 'bun run lint:md' },
+      { if: AFTER_SETUP, run: 'bun run lint:structure' },
       { if: AFTER_SETUP, run: 'bun run knip' },
       {
         id: 'actionlint',
@@ -193,6 +196,16 @@ describe('the jobs of ci.yml', () => {
       {
         if: `\${{ !cancelled() && steps.actionlint.outcome == 'success' }}`,
         run: '"$RUNNER_TEMP/actionlint" -color',
+      },
+    ]);
+  });
+
+  it('run in eslint one shard of the parts of the lint, with no warning allowed', () => {
+    expect(ciJobs()['eslint']?.steps).toStrictEqual([
+      { uses: CHECKOUT },
+      { uses: SETUP },
+      {
+        run: 'bun x --no-install next typegen && bun scripts/lint-parts.ts --shard="$SHARD" --max-warnings 0',
       },
     ]);
   });

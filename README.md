@@ -77,16 +77,16 @@ adds nothing once the pull request is open.
 `lint` and `lint:fix` lint the whole project in parts, one ESLint process after another
 (`scripts/lint-parts.ts`): the modules of `src/lib` in four ranges of the first letter of their
 name, then the rest of the project without them. An ESLint process holds the types of the files it
-lints and of what they import, so the peak of the lint is that of its largest part, which grows
-with that part rather than with the whole project: 4.3 to 4.5 GiB of resident memory on GitHub
-runners on 19 December 2026, against 5.7 to 6.3 GiB for one process over the whole project, for
-about a fifth more time. Each part runs through `lint:eslint`, which gives ESLint a Node heap of 8
-GiB, a ceiling above the 4 GiB or so that Node gives a process by itself (`scripts/lint-heap.ts`),
-and prints the part's peak on a line that starts with `Lint peak memory:`, in the log of CI's
-`lint` job as on a development machine, with a GitHub warning annotation past three quarters of
-the heap. `lint:eslint` is called only through the whole-project lint scripts, which hold the
-lock: a hand run of `bun run lint:eslint .` lints the whole project outside it, so run
-`bun run lint`.
+lints and of what they import, so the peak of the lint is that of its largest part, which grows with
+that part rather than with the whole project: 4.3 to 4.5 GiB of resident memory on GitHub runners on
+19 December 2026, against 5.7 to 6.3 GiB for one process over the whole project, for about a fifth
+more time. Each part runs through `lint:eslint`, which gives ESLint a Node heap of 8 GiB, a ceiling
+above the 4 GiB or so that Node gives a process by itself (`scripts/lint-heap.ts`), and prints the
+part's peak on a line that starts with `Lint peak memory:`, with a GitHub warning annotation past
+three quarters of the heap. CI runs the same parts on three runners at once, each with
+`--shard=<n>/3`: the peak lines are in the logs of its `eslint` job. `lint:eslint` is called only
+through the whole-project lint scripts, which hold the lock: a hand run of `bun run lint:eslint .`
+lints the whole project outside it, so run `bun run lint`.
 
 The other whole-project commands of CI, measured on a GitHub runner (4 cores, 15.6 GiB) on 18 and
 19 December 2026, by the peak resident memory of their largest process: the type check 2.5 GiB,
@@ -163,21 +163,21 @@ e2e/                     End-to-end specs and their fixtures, run by Playwright.
 ## Quality gate
 
 Every pull request runs the CI workflow, whose ordinary checks all feed one final job, `ci-ok`,
-which passes only when each of them succeeded: the `lint` job runs Prettier, ESLint with
-markdownlint and the structure check, knip and actionlint; `typecheck-migrations-build` runs the
-type check, the migration check and the production build; the unit tests run on three runners, and
-`coverage` judges the thresholds on their merged reports and fails when a test ended skipped or to
-do. Each check of a job is a step of its own, which runs whatever the other checks of the job found
-and fails the job when it fails. A concern with its own triggers, permissions or runtime gets its
-own workflow instead: end-to-end tests, mutation testing, requirement traceability and security
-scanning, with the final jobs `e2e`, `mutation`, `trace` and `security`. Such a final job always
-starts and always reports a result, even when nothing relevant changed: no path filter ever skips
-it. `ci-ok` and those final jobs are the required checks of `main`. The title of a pull request is
-checked by the trace workflow (`pr-title`), the only one that runs again when the title or the
-description is edited. Lint rules have no warnings, coverage is enforced per file (100% on the
-statistics core, 90% elsewhere), and pull requests are squash-merged with a Conventional Commits
-title. The rules that every contributor, human or agent, must follow are in
-[`CLAUDE.md`](CLAUDE.md).
+which passes only when each of them succeeded: the `lint` job runs Prettier, markdownlint, the
+structure check, knip and actionlint; `eslint` runs ESLint over the whole project, its parts shared
+by three runners; `typecheck-migrations-build` runs the type check, the migration check and the
+production build; the unit tests run on six runners, and `coverage` judges the thresholds on their
+merged reports and fails when a test ended skipped or to do. Each check of a job is a step of its
+own, which runs whatever the other checks of the job found and fails the job when it fails. A
+concern with its own triggers, permissions or runtime gets its own workflow instead: end-to-end
+tests, mutation testing, requirement traceability and security scanning, with the final jobs `e2e`,
+`mutation`, `trace` and `security`. Such a final job always starts and always reports a result, even
+when nothing relevant changed: no path filter ever skips it. `ci-ok` and those final jobs are the
+required checks of `main`. The title of a pull request is checked by the trace workflow
+(`pr-title`), the only one that runs again when the title or the description is edited. Lint rules
+have no warnings, coverage is enforced per file (100% on the statistics core, 90% elsewhere), and
+pull requests are squash-merged with a Conventional Commits title. The rules that every contributor,
+human or agent, must follow are in [`CLAUDE.md`](CLAUDE.md).
 
 ## Security
 
