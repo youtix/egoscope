@@ -307,6 +307,21 @@ describe('a row of the events to review', () => {
     connection(true);
   });
 
+  it('[IHM-57] [IHM-58] offline, the distribution of an event is unavailable and says why, and nothing is sent', async () => {
+    const user = userEvent.setup();
+    const { sent } = shown({ mark: 'to_distribute', targets: [LOCAL] });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'New type' }), LOCAL.value);
+
+    connection(false);
+    const give = screen.getByRole('button', { name: 'Give the event this type' });
+
+    expect(give).toBeDisabled();
+    expect(give).toHaveAccessibleDescription(OFFLINE_REASON);
+    await user.click(give);
+    expect(sent).toStrictEqual([]);
+    connection(true);
+  });
+
   it('[CL-IHM-18] shows the event as it now stands after a choice refused as stale, and settles that version next, a failure between them included', async () => {
     const user = userEvent.setup();
     const { sent } = shown({}, changedTo({}), {

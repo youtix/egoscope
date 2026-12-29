@@ -7,6 +7,7 @@ import {
   events,
   eventTypes,
   recalculationJobs,
+  serveTestDatabase,
   tallyExits,
   typeSheetVersions,
 } from '@/lib/db';
@@ -84,9 +85,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
   },
 }));
 
-// The key under which `@/lib/db` keeps the process database, which `transaction()` opens:
-// each test puts its own database there, and Vitest takes it away before the next test.
-const OPENED_DATABASES = Symbol.for('egoscope.db.opened-databases');
 // Thursday 26 November 2026, 11:00 Paris time.
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 10, 0));
 const SESSION = {
@@ -165,9 +163,8 @@ describe('the choice on an event to review', { timeout: DATABASE_TEST_TIMEOUT_MS
     onTestFinished(installFakeClock(fixedClock(AT)));
     const database = await createTestDatabase();
     onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
-    // `getDb()` and `transaction()` read the database alone from an opened entry.
-    vi.stubGlobal(OPENED_DATABASES, new Map([['pglite', Promise.resolve({ db })]]));
     eraseEventWithScope.mockClear();
     requireSession.mockReset();
     requireSession.mockResolvedValue(SESSION);
