@@ -99,6 +99,12 @@ describe('the audit of the columns', () => {
     expect(auditClasses(modelWith(''), COLUMNS)).toContain('events.note: no class');
   });
 
+  it('[DSN-18] fails on a row that lacks its class cell, and reads no other cell for it', () => {
+    const core = CORE.replace(' EV TX |', '');
+    const model = parseModel({ readme: README, core, lot2: '' });
+    expect(auditClasses(model, COLUMNS)).toContain('events.note: no class');
+  });
+
   it.each(['XX', 'EX', 'OW', 'EV OW'])('[DSN-18] fails on the class %s of a core table', (one) => {
     expect(auditClasses(modelWith(one), COLUMNS)).toContain(
       `events.note: ${one.replace('EV ', '')} is not a class of the core tables`,
@@ -144,20 +150,47 @@ describe('the audit of the columns', () => {
     ['private_source', 'a content that is not public (DSN-18)'],
     ['salary', 'money (DSN-14)'],
     ['birth_year', 'a birth (DSN-14)'],
+    ['known_injuries', 'health (DSN-15)'],
+    ['illnesses', 'health (DSN-15)'],
+    ['therapies', 'health (DSN-15)'],
+    ['surgeries', 'health (DSN-15)'],
+    ['injured_knee', 'health (DSN-15)'],
+    ['sick_days', 'health (DSN-15)'],
+    ['ill_since', 'health (DSN-15)'],
+    ['sex', 'an origin, a belief or a love life (DSN-18)'],
+    ['nationalities', 'an origin, a belief or a love life (DSN-18)'],
+    ['addresses', 'an address or a private trip (DSN-18)'],
+    ['cities', 'an address or a private trip (DSN-18)'],
+    ['families', 'a private person (DSN-18)'],
+    ['wives', 'a private person (DSN-18)'],
+    ['article_bodies', 'the body of an article (DSN-18)'],
+    ['salaries', 'money (DSN-14)'],
   ])('[DSN-18] [DSN-15] [DSN-14] refuses a column named %s', (own, meaning) => {
     expect(auditMeanings([column(`events.${own}`)], new Map())).toStrictEqual([
       `events.${own}: a column meant for ${meaning}`,
     ]);
   });
 
-  it('[DSN-14] refuses a table of relatives, and reads whole words only', () => {
-    const columns = ['player_relatives.id', 'events.offensive', 'events.homely', 'events.verdict'];
+  it.each([
+    ['player_relatives', 'a private person (DSN-18)'],
+    ['player_families', 'a private person (DSN-18)'],
+    ['player_injuries', 'health (DSN-15)'],
+    ['player_addresses', 'an address or a private trip (DSN-18)'],
+    ['player_salaries', 'money (DSN-14)'],
+  ])('[DSN-18] [DSN-15] [DSN-14] refuses a table named %s', (table, meaning) => {
+    expect(auditMeanings([column(`${table}.id`)], new Map())).toStrictEqual([
+      `${table}: a table meant for ${meaning}`,
+    ]);
+  });
+
+  it('[DSN-18] reads whole words only', () => {
+    const columns = ['events.offensive', 'events.homely', 'events.verdict', 'events.series'];
     expect(
       auditMeanings(
         columns.map((name) => column(name)),
         new Map(),
       ),
-    ).toStrictEqual(['player_relatives: a table meant for a private person (DSN-18)']);
+    ).toStrictEqual([]);
   });
 
   it('[DSN-18] allows a named column only, and fails on an exception for no refused column', () => {

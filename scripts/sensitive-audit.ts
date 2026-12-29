@@ -52,7 +52,8 @@ const catalog = pgSchema('information_schema').table('columns', {
 const SECTION_START = /^(?=#{2,4} )/mu;
 const CODE_NAME = /`([a-z][a-z0-9_]*)`/gu;
 const CELL_BORDER = /(?<!\\)\|/u;
-// The place of the classes in the row of a column.
+// The cells of the row of a column, and the place of its classes among them.
+const COLUMN_CELLS = 7;
 const CLASS_CELL = 5;
 const SHARED_COLUMNS = /every\s+column\s+of\s+`(\w+)`\s+from\s+`(\w+)`\s+to\s+`(\w+)`/u;
 const LOT2_CLASSES: ReadonlySet<string> = new Set(['EX', 'OW']);
@@ -99,14 +100,14 @@ const FORBIDDEN: readonly Meaning[] = [
     'DSN-18',
     'an origin, a belief or a love life',
     `ethnicity ethnic race racial skin nationality citizenship religion religious faith belief
-    opinion politics political sexuality orientation gender relationship marriage marital divorce
-    romance`,
+    opinion politics political sex sexual sexuality orientation gender relationship marriage
+    marital divorce romance`,
   ),
   meaning(
     'DSN-15',
     'health',
-    `health injury illness sickness disease diagnosis diagnoses treatment therapy medication
-    medical surgery symptom mental concussion absence dnp death`,
+    `health injury injured ill illness sick sickness disease diagnosis diagnoses treatment
+    therapy medication medical surgery symptom mental concussion absence dnp death`,
   ),
   meaning(
     'DSN-18',
@@ -129,6 +130,10 @@ const FORBIDDEN: readonly Meaning[] = [
   ),
   meaning('DSN-14', 'a birth', 'birth birthday birthdate birthyear born dob'),
 ];
+
+// The endings of a plural, each with that of its singular. A plural that follows none of them,
+// such as children or diagnoses, is a word of the list.
+const PLURALS = Object.entries({ s: '', es: '', ies: 'y', ves: 'fe' });
 
 /** The columns whose name holds a word of the list without its meaning, each with the reason. */
 const EXCEPTIONS: ReadonlyMap<string, string> = new Map([
@@ -174,13 +179,18 @@ function tableRows(written: string, title: string): readonly (readonly string[])
   return rows.slice(0, end === -1 ? rows.length : end).map((line) => cellsOf(line));
 }
 
-/** The columns that a section describes, of the first table that its heading names. */
+/**
+ * The columns that a section describes, of the first table that its heading names. A row that
+ * lacks a cell has no class, since the place of its classes is then unknown.
+ */
 function columnsOf({ tables, text: written }: Section): readonly ModelColumn[] {
   const [table = 'no table'] = tables;
   return tableRows(written, 'column').map((cells) => ({
     table,
     column: cells[0]?.replaceAll('`', '') ?? '',
-    classes: (cells[CLASS_CELL] ?? '').split(' ').filter((one) => one !== ''),
+    classes: ((cells.length === COLUMN_CELLS ? cells[CLASS_CELL] : undefined) ?? '')
+      .split(' ')
+      .filter((one) => one !== ''),
   }));
 }
 
@@ -285,9 +295,17 @@ export function auditClasses(
   ];
 }
 
+/** `word` and each singular of which it could be the plural: injuries gives injury, wives wife. */
+const singularsOf = (word: string): readonly string[] => [
+  word,
+  ...PLURALS.filter(([plural]) => word.endsWith(plural)).map(
+    ([plural, singular]) => word.slice(0, -plural.length) + singular,
+  ),
+];
+
 /** The forbidden meanings of a snake_case name, by its whole words, singular or plural. */
 function meaningsOf(name: string): readonly string[] {
-  const words = name.split('_').flatMap((word) => [word, word.replace(/s$/u, '')]);
+  const words = name.split('_').flatMap((word) => singularsOf(word));
   return FORBIDDEN.filter((one) => words.some((word) => one.words.has(word))).map(
     (one) => one.meaning,
   );

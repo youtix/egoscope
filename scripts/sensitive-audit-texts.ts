@@ -180,7 +180,7 @@ const SHEET_TEXT = 'a text of a type sheet, which CL-DSN-03 leaves out of the ch
 const LOT_2 = 'a text of Lot 2, proven under DSN-25 and by the detected events';
 
 /** The free texts that no writer above stores, each with the reason. */
-export const NOT_DRIVEN: ReadonlyMap<string, string> = new Map([
+const NOT_DRIVEN: ReadonlyMap<string, string> = new Map([
   ['event_types.name', SHEET_TEXT],
   ['event_types.definition', SHEET_TEXT],
   ['event_types.inclusion_criteria', SHEET_TEXT],

@@ -53,6 +53,13 @@ describe('the prompts that leave the application', { timeout: DATABASE_TEST_TIME
       rejectionReason: 'not_datable',
       rejectionComment: `${MARKER} comment`,
     });
+    await insertEventType(db, {
+      id: 'late-return',
+      name: 'Late return',
+      status: 'withdrawn',
+      withdrawalReasonKind: 'entered',
+      withdrawalReason: `${MARKER} withdrawal`,
+    });
     player = await insertPlayer(db, { overrides: BIRTHDAY });
     const imported = await insertImport(db, {
       request: await insertRequest(db, { playerId: player.id }),
