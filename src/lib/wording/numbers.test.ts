@@ -11,6 +11,7 @@ import {
   formatIndex,
   formatMegabytes,
   formatShare,
+  formatUsageShare,
 } from './numbers';
 
 // The minus sign, U+2212, that `numbers.ts` writes.
@@ -311,6 +312,26 @@ describe('number formats', () => {
       expect(() => formatShare(3, 2)).toThrow(RangeError);
       expect(() => formatShare(-1, 5)).toThrow(RangeError);
       expect(() => formatShare(1.5, 3)).toThrow(RangeError);
+    });
+  });
+
+  describe('the share of a limit that a use has taken', () => {
+    it('[TRV-07] writes a whole percentage, past the limit too, with a comma between thousands', () => {
+      expect([
+        formatUsageShare(0, 500),
+        formatUsageShare(425, 500),
+        formatUsageShare(1, 8),
+        formatUsageShare(500, 500),
+        formatUsageShare(600, 500),
+        formatUsageShare(25, 2),
+      ]).toStrictEqual(['0%', '85%', '13%', '100%', '120%', '1,250%']);
+    });
+
+    it('[TRV-07] refuses what is not a use of a limit', () => {
+      expect(() => formatUsageShare(1, 0)).toThrow('1 of 0 is not a use of a limit');
+      expect(() => formatUsageShare(-1, 5)).toThrow(RangeError);
+      expect(() => formatUsageShare(1.5, 3)).toThrow(RangeError);
+      expect(() => formatUsageShare(1, 2.5)).toThrow(RangeError);
     });
   });
 

@@ -6,7 +6,9 @@ import { sentence } from '@/lib/wording';
 
 import { IncidentsSection } from './incidents-section';
 import { statusContext } from './queries';
+import { QuotasSection } from './quotas-section';
 import { ServicesSection } from './services-section';
+import { StorageSection } from './storage-section';
 import { TasksSection } from './tasks-section';
 import { TriggerSection } from './trigger-section';
 
@@ -39,9 +41,9 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       {/* --- Slot: installation check, which SX-status-installation-check adds --- */}
 
-      {/* --- Slot: quotas, which SX-status-resources adds --- */}
+      <QuotasSection />
 
-      {/* --- Slot: storage, which SX-status-resources adds --- */}
+      <StorageSection />
 
       {/* --- Slot: backups, which SX-status-backups adds --- */}
 

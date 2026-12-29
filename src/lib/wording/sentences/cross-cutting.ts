@@ -40,6 +40,28 @@ export const crossCuttingSentences = {
   quotaServiceTelegram: 'Telegram',
   quotaServiceDatabase: 'Database',
 
+  // The status screen, its quotas and its storage: the limits not entered yet with the link
+  // that enters them, the values the app does not enforce, the volume of the database and its
+  // compute of the month, each against its limit, and what the app keeps while the volume
+  // warns (TRV-07, TRV-46, CL-TRV-12)
+  statusQuotas: 'Quotas',
+  statusNoLimitEntered:
+    'No limit is entered yet, so the app cannot show how much of each quota is used.',
+  statusLimitsNotEntered: 'Limits not entered yet',
+  statusEnterLimits: 'Enter the limits',
+  statusReferenceValues: 'For reference, not enforced by the app',
+  statusStorage: 'Storage',
+  statusDatabaseVolume: 'Database volume',
+  statusVolumeOfCapacity: '{used} MB of {capacity} MB ({share})',
+  statusVolumeUsed: '{used} MB used; capacity not entered yet',
+  statusNothingDeleted:
+    'The app deletes none of your players, types, research results, events, cases, statistics or settings to free space.',
+  statusDatabaseCompute: 'Database compute this month',
+  statusComputeOfLimit: '{used} of {limit} hours, renews on {date}',
+  statusComputeUsed: '{used} hours used; limit not entered yet',
+  statusOwnEstimate:
+    "This is the app's own estimate: the console of the database service has the exact figure.",
+
   // The installable app: its name under the icon on the phone's home screen, and the
   // offline page that the service worker shows when nothing is cached on the device yet
   // (TRV-21, TRV-22, IHM-02)

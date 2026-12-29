@@ -11,6 +11,7 @@ export {
   formatIndex,
   formatMegabytes,
   formatShare,
+  formatUsageShare,
 } from './numbers';
 export type { GapStatistic } from './numbers';
 export { periodErrorSentence } from './period-errors';

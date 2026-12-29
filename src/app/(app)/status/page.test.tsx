@@ -9,7 +9,9 @@ import { toEpochMs } from '@/lib/time';
 
 import { IncidentsSection } from './incidents-section';
 import AppStatusPage from './page';
+import { QuotasSection } from './quotas-section';
 import { ServicesSection } from './services-section';
+import { StorageSection } from './storage-section';
 import { TasksSection } from './tasks-section';
 import { TriggerSection } from './trigger-section';
 
@@ -37,9 +39,18 @@ vi.mock(import('./services-section'), () => ({ ServicesSection: vi.fn<typeof Ser
 vi.mock(import('./incidents-section'), () => ({
   IncidentsSection: vi.fn<typeof IncidentsSection>(),
 }));
+vi.mock(import('./quotas-section'), () => ({ QuotasSection: vi.fn<typeof QuotasSection>() }));
+vi.mock(import('./storage-section'), () => ({ StorageSection: vi.fn<typeof StorageSection>() }));
 
 // The sections of the page, in its order.
-const SECTIONS = [TasksSection, TriggerSection, ServicesSection, IncidentsSection];
+const SECTIONS = [
+  TasksSection,
+  TriggerSection,
+  ServicesSection,
+  IncidentsSection,
+  QuotasSection,
+  StorageSection,
+];
 
 describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(async () => {
@@ -63,7 +74,7 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByText('Times in New York time')).toBeVisible();
   });
 
-  it('[TRV-46] [TRV-26] shows the scheduled tasks of the registry of the app, then the trigger, the services and the open incidents', async () => {
+  it('[TRV-46] [TRV-26] shows the scheduled tasks of the registry of the app, then every other section in the order of the page', async () => {
     render(await AppStatusPage());
 
     const orders = SECTIONS.map((section) => vi.mocked(section).mock.invocationCallOrder[0] ?? 0);
