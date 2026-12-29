@@ -133,8 +133,8 @@ const IMPORT: ImportHistoryEntry = {
   requestReference: 'REQ-2026-0003',
   mode: 'first_import',
   tally: {
-    added: 4,
-    addedWithWarning: 1,
+    added: 5,
+    addedWithWarning: 2,
     duplicatesNotAdded: 2,
     sourcesAttached: 1,
     ignored: 3,
@@ -414,6 +414,17 @@ describe('the backtest block', () => {
           .slice(1)
           .map((item) => item.textContent),
       ).toStrictEqual(['Event 4: media-storm, 2024-02-30', 'Event 9: not provided, not provided']);
+    });
+
+    it('[IMP-31] counts once the events added with a warning in each import', async () => {
+      const tally = { ...IMPORT.tally, added: 4, addedWithWarning: 0 };
+      await shown({ imports: [IMPORT, { ...IMPORT, importId: 8, tally }] });
+      const region = screen.getByRole('region', { name: 'Import history' });
+      const rest =
+        'added, 2 recognized as duplicates, 3 ignored, 2 refused, 6 deleted by replacement';
+
+      expect(region).toHaveTextContent(`REQ-2026-00035 ${rest}`);
+      expect(region).toHaveTextContent(`REQ-2026-00034 ${rest}`);
     });
 
     it('[IMP-24] shows no remaining refusals when the last import refused nothing', async () => {
