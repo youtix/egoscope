@@ -29,8 +29,10 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
-  # Prettier, ESLint, knip and actionlint, each reported whatever the others found.
-  # actionlint needs the checkout alone, and its run needs its install.
+  # The short checks of the files: Prettier, markdownlint, the structure check, knip and
+  # actionlint, each reported whatever the others found. actionlint needs the checkout
+  # alone, and its run needs its install. ESLint, which takes ten times as long as all of
+  # them, has the eslint job.
   lint:
     name: lint
     runs-on: ubuntu-24.04
@@ -47,9 +49,12 @@ jobs:
       - name: Prettier
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run format:check
-      - name: ESLint, markdownlint and structure check
+      - name: markdownlint
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun run lint
+        run: bun run lint:md
+      - name: Structure check
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bun run lint:structure
       - name: knip
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run knip
@@ -68,6 +73,34 @@ jobs:
       - name: Lint the workflows
         if: ${{ !cancelled() && steps.actionlint.outcome == 'success' }}
         run: '"$RUNNER_TEMP/actionlint" -color'
+
+  # ESLint over the whole project, as `bun run lint:code` runs it, on three runners at
+  # once: its five parts (scripts/lint-parts.ts), one after another on one runner, came
+  # near the limit of the job, and passed it on a slow runner. Each runner lints one shard
+  # of the parts, the first two of two parts and the third of one, and every file is in one
+  # shard alone (scripts/lint-parts.test.ts). When the slowest leg passes half of its
+  # limit, run five shards, of one part each; when that is no longer enough, add a pattern
+  # to LINT_PARTS and a shard; never raise the limit. Four shards would not help: the first
+  # would still hold two parts.
+  eslint:
+    name: eslint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-project
+      - name: ESLint on the parts of one shard
+        env:
+          SHARD: ${{ matrix.shard }}/3
+        run: bun x --no-install next typegen && bun scripts/lint-parts.ts --shard="$SHARD" --max-warnings 0
 
   # The type check, the migrations and the production build, each reported whatever the
   # others found. The build is the only one of CI made as production makes it, without
@@ -163,7 +196,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [lint, typecheck-migrations-build, test, coverage]
+    needs: [lint, eslint, typecheck-migrations-build, test, coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

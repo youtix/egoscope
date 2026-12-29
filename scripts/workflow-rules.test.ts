@@ -366,6 +366,19 @@ describe('workflowViolations', () => {
     );
   });
 
+  it('gives the real ci.yml a lint job of 15 minutes and three shards of eslint, 15 minutes each, which ci-ok needs', () => {
+    expect(parse(read(CI))).toMatchObject({
+      jobs: {
+        lint: { 'timeout-minutes': 15 },
+        eslint: {
+          'timeout-minutes': 15,
+          strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3] } },
+        },
+        'ci-ok': { needs: expect.arrayContaining(['lint', 'eslint']) as unknown },
+      },
+    });
+  });
+
   it('gives the real ci.yml three shards of test, 15 minutes each, and the coverage job, which ci-ok needs', () => {
     expect(parse(read(CI))).toMatchObject({
       jobs: {
