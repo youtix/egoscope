@@ -507,6 +507,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(
       within(view)
         .getAllByRole('button')
+        .filter((button) => button.hasAttribute('popovertarget'))
         .map((button) => button.textContent),
     ).toStrictEqual([
       'Reference instant',

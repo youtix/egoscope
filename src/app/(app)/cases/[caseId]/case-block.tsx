@@ -4,17 +4,19 @@ import { z } from 'zod';
 
 import { getDb } from '@/lib/db';
 import { getParam } from '@/lib/params';
-import { getCase } from '@/lib/sensitivity';
+import { getCase, isRecalculating } from '@/lib/sensitivity';
 import { getType } from '@/lib/taxonomy';
 import { formatGameTime, formatInstant, formatZoneStatement } from '@/lib/time';
 import { Badge, Card, GlossaryTerm, StatusPill } from '@/lib/ui';
 import { definition, label, sentence, valueLabel } from '@/lib/wording';
 
+import { decideCase, keepFlaggedCase } from './case-block-actions';
 import { CaseCalculation } from './case-block-calculation';
 import { CaseCriteria, CaseFlags } from './case-block-criteria';
 import { CaseEvents } from './case-block-events';
-import { factOf, Facts, Part } from './case-block-facts';
+import { factOf, Facts, NamedCard, Part } from './case-block-facts';
 import { CaseDecisions, CaseHistory } from './case-block-records';
+import { CaseDecisionForm, ReviewFlagForms } from './case-decision-form';
 
 import type { CoOccurringTypes } from './case-block-criteria';
 import type { Fact } from './case-block-facts';
@@ -129,12 +131,49 @@ function summaryOf(detail: CaseDetail, zone: string): readonly Fact[] {
 }
 
 /**
+ * What the owner can do on the case (SEN-16, SEN-17, IHM-25): each review flag he has not
+ * looked at yet; the notice of a recalculation that covers its profile, on a case that takes
+ * no decision too, since its status above may wait for the same job (CL-SEN-16); and the
+ * decision that the case can take now, or why it takes none.
+ */
+async function decisionPartOf(db: Database, detail: CaseDetail): Promise<ReactElement> {
+  const { id, playerId, eventTypeId, possibleDecision, reviewFlags, rowVersion } = detail;
+  return (
+    <>
+      <ReviewFlagForms
+        action={keepFlaggedCase}
+        caseId={id}
+        flags={reviewFlags
+          .filter(({ acknowledgedAt }) => acknowledgedAt === null)
+          .map(({ id: flagId, flag }) => ({ id: flagId, label: valueLabel('ReviewFlag', flag) }))}
+      />
+      {(await isRecalculating(db, playerId, eventTypeId)) && (
+        <StatusPill label={sentence('sensitivity.recalculationInProgress')} tone="info" />
+      )}
+      <NamedCard title={sentence('sensitivity.yourDecision')}>
+        {possibleDecision === null ? (
+          <p>{sentence('sensitivity.caseTakesNoDecision')}</p>
+        ) : (
+          <CaseDecisionForm
+            action={decideCase}
+            caseId={id}
+            kind={possibleDecision}
+            version={rowVersion}
+          />
+        )}
+      </NamedCard>
+    </>
+  );
+}
+
+/**
  * The case block of the case detail (IHM-25, IHM-46, IHM-52, SEN-06, SEN-10, SEN-16 to
  * SEN-18, CL-SEN-11, CL-VUE-15): the case's origin, status and reference instant; its
  * events with their sources or derived game and their context indications with their
  * origin; the three numbers of its gap with the minutes behind them; its criteria with
- * their triggering values; its review flags and mentions; its manual decisions; its
- * history. An address that names no case shows "This item no longer exists" (CL-IHM-19).
+ * their triggering values; its review flags and mentions; its manual decisions, with the
+ * form that excludes or reinstates it, or why it takes no decision; its history. An address
+ * that names no case shows "This item no longer exists" (CL-IHM-19).
  */
 export async function CaseBlock({ caseId }: Readonly<{ caseId: string }>): Promise<ReactNode> {
   const { db, zone } = await screenContext();
@@ -155,8 +194,7 @@ export async function CaseBlock({ caseId }: Readonly<{ caseId: string }>): Promi
       <CaseCriteria detail={detail} coOccurringTypes={coOccurringTypes.recorded} />
       <CaseFlags detail={detail} coOccurringTypes={coOccurringTypes.current} />
       <CaseDecisions decisions={detail.decisions} zone={zone} />
-      {/* --- Slot: the decision form, to exclude or reinstate the case with a reason of the
-          closed list and its comment (SEN-17, IHM-25), which its own task adds --- */}
+      {await decisionPartOf(db, detail)}
       <CaseHistory history={detail.history} measuredGame={detail.measuredGame} zone={zone} />
     </div>
   );
