@@ -1,0 +1,2 @@
+ALTER TABLE "event_import_warnings" DROP CONSTRAINT "event_import_warnings_source_position_check";--> statement-breakpoint
+ALTER TABLE "event_import_warnings" ADD CONSTRAINT "event_import_warnings_source_position_check" CHECK (CASE WHEN "event_import_warnings"."kind" IN ('source_dropped', 'source_outlet_or_title_missing') THEN "event_import_warnings"."related_position" IS NOT NULL WHEN "event_import_warnings"."kind" IN ('possible_citation_marker', 'non_standard_date', 'time_ignored') THEN true ELSE "event_import_warnings"."related_position" IS NULL END);

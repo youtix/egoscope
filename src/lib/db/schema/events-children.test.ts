@@ -240,9 +240,12 @@ describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_M
       { ...WARNING, kind: 'shared_link', relatedPlayerEventId: OTHER_EVENT_ID },
       ...plain.map((kind) => ({ ...WARNING, kind })),
       ...texts.map((kind) => ({ ...WARNING, kind, field: 'unverified_note' })),
+      { ...WARNING, kind: 'non_standard_date', relatedPosition: 2 },
+      { ...WARNING, kind: 'time_ignored', relatedPosition: 2 },
+      { ...WARNING, kind: 'possible_citation_marker', field: 'title', relatedPosition: 2 },
     ]);
 
-    await expect(db.$count(eventImportWarnings)).resolves.toBe(19);
+    await expect(db.$count(eventImportWarnings)).resolves.toBe(22);
   });
 
   it.each([
@@ -279,7 +282,7 @@ describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_M
     ],
     [
       'of another kind with a position',
-      { kind: 'time_ignored', relatedPosition: 1 },
+      { kind: 'confidence_defaulted', relatedPosition: 1 },
       'source_position',
     ],
     ['of a shared link without the other event', { kind: 'shared_link' }, 'shared_link'],
