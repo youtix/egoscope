@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { choiceFromForm, SURVIVOR_FIELD, typeFieldName } from './merge-fields';
+import {
+  choiceFromForm,
+  COVERS_MORE_FIELD,
+  COVERS_UNION_FIELD,
+  SURVIVOR_FIELD,
+  typeFieldName,
+} from './merge-fields';
 
 /** A form with these fields, in this order, a name given twice sent twice. */
 function form(fields: readonly (readonly [string, string])[]): FormData {
@@ -48,5 +54,11 @@ describe('the fields of the merge choice', () => {
       typeIds: ['public-feud'],
       survivor: undefined,
     });
+  });
+});
+
+describe('the fields of the merge save', () => {
+  it('[TAX-27] [CL-TAX-08] names the two questions on the merged sheet apart', () => {
+    expect([COVERS_UNION_FIELD, COVERS_MORE_FIELD]).toStrictEqual(['covers-union', 'covers-more']);
   });
 });

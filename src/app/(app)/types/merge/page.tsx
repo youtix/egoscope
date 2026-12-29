@@ -1,7 +1,7 @@
 import { getDb } from '@/lib/db';
 import { guardScreen, paths } from '@/lib/navigation';
 
-import { mergeScreen } from './merge-choice';
+import { addressChoice, mergeScreen } from './merge-choice';
 import { MergeScreen } from './merge-screen';
 
 import type { ReactNode } from 'react';
@@ -21,5 +21,11 @@ export default async function MergePage({
   if (!database.ok) {
     throw new Error(`The server cannot read the types to merge: ${database.error.kind}.`);
   }
-  return <MergeScreen screen={await mergeScreen(database.db, await searchParams)} />;
+  const params = await searchParams;
+  return (
+    <MergeScreen
+      screen={await mergeScreen(database.db, params)}
+      addressChoice={addressChoice(params)}
+    />
+  );
 }

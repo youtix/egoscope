@@ -8,11 +8,12 @@ import { toEpochMs } from '@/lib/time';
 
 import MergePage from './page';
 
-import type { DatabaseResult } from '@/lib/db';
+import type { Database, DatabaseResult } from '@/lib/db';
 
 // The guard proves itself on a database of its own (screen-guard.test.ts): the page owns the
 // path it passes, that it calls the guard first, and that a refusal of the guard stops it.
-// The Server Action stands in for the real one, which actions.test.ts proves.
+// The Server Actions stand in for the real ones, which actions.test.ts and
+// save-actions.test.ts prove.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   guardScreen: vi.fn(),
@@ -26,10 +27,18 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   guardScreen: harness.guardScreen,
 }));
 vi.mock(import('./actions'), () => ({ chooseTypes: vi.fn() }));
+vi.mock(import('./save-actions'), () => ({ saveMerge: vi.fn() }));
 
 const NO_PARAMS = Promise.resolve({});
 const RIFT = { id: 'locker-room-rift', name: 'Locker room rift' };
 const FEUD = { id: 'public-feud', name: 'Public feud' };
+
+/** A database of the test's own, without a validated type. */
+async function emptyDatabase(): Promise<Database> {
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  return database.db;
+}
 
 /** A device with an open session, and a database of its own with two validated types. */
 async function signedIn(): Promise<void> {
@@ -39,11 +48,10 @@ async function signedIn(): Promise<void> {
     openedAt: toEpochMs(Date.UTC(2026, 11, 23, 9)),
     passwordStatus: 'chosen',
   });
-  const database = await createTestDatabase();
-  onTestFinished(database.close);
-  harness.getDb.mockResolvedValue({ ok: true, db: database.db });
-  await insertEventType(database.db, RIFT);
-  await insertEventType(database.db, FEUD);
+  const db = await emptyDatabase();
+  harness.getDb.mockResolvedValue({ ok: true, db });
+  await insertEventType(db, RIFT);
+  await insertEventType(db, FEUD);
 }
 
 /** The page rendered with the address's `searchParams`. */
@@ -77,7 +85,26 @@ describe('MergePage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       '/types/locker-room-rift',
       '/types/merge',
     ]);
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    for (const { name } of [FEUD, RIFT]) {
+      expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('[TAX-27] keeps the chosen types while the address names the same choice, and shows the first step once it names none', async () => {
+    await signedIn();
+    const choice = { type: [FEUD.id, RIFT.id], survivor: FEUD.id };
+    const { rerender } = render(
+      await MergePage({ params: NO_PARAMS, searchParams: Promise.resolve(choice) }),
+    );
+    harness.getDb.mockResolvedValue({ ok: true, db: await emptyDatabase() });
+
+    rerender(await MergePage({ params: NO_PARAMS, searchParams: Promise.resolve(choice) }));
+    expect(screen.getByRole('heading', { level: 2, name: 'Chosen types' })).toBeInTheDocument();
+
+    rerender(await MergePage({ params: NO_PARAMS, searchParams: NO_PARAMS }));
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'No types to merge' }),
+    ).toBeInTheDocument();
   });
 
   it('[TAX-27] shows the first step again, with its reason, for search parameters that do not hold', async () => {

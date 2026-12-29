@@ -5,7 +5,13 @@ import { getType } from '@/lib/taxonomy';
 import { DATABASE_TEST_TIMEOUT_MS, insertCalendarType, insertEventType } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
-import { checkChoice, chosenAddress, mergeScreen, refusalSentence } from './merge-choice';
+import {
+  addressChoice,
+  checkChoice,
+  chosenAddress,
+  mergeScreen,
+  refusalSentence,
+} from './merge-choice';
 
 import type { ChoiceRefusal } from './merge-choice';
 import type { Database } from '@/lib/db';
@@ -44,6 +50,34 @@ async function writeTypes(db: Database): Promise<void> {
   await insertEventType(db, { ...CLASH, status: 'proposed', createdAt: createdOn(5) });
   await insertCalendarType(db);
 }
+
+describe('addressChoice', () => {
+  it('[TAX-27] tells apart the choices of two addresses by their types and their surviving type', () => {
+    const choices = [
+      { type: [RIFT.id, FEUD.id], survivor: RIFT.id },
+      { type: [RIFT.id, FEUD.id], survivor: FEUD.id },
+      { type: [RIFT.id, STANDOFF.id], survivor: RIFT.id },
+      { type: [RIFT.id, FEUD.id, STANDOFF.id], survivor: RIFT.id },
+      { type: [RIFT.id, FEUD.id] },
+      { survivor: RIFT.id },
+    ].map((params) => addressChoice(params));
+
+    expect(new Set(choices).size).toBe(choices.length);
+    expect(choices).not.toContain(undefined);
+  });
+
+  it('[TAX-27] gives one choice for the same types, wherever the surviving one stands and however often one is named', () => {
+    const choice = addressChoice({ type: [RIFT.id, FEUD.id], survivor: RIFT.id });
+
+    expect(addressChoice({ type: [FEUD.id, RIFT.id, FEUD.id], survivor: RIFT.id })).toBe(choice);
+    expect(addressChoice({ type: FEUD.id, survivor: RIFT.id })).toBe(choice);
+  });
+
+  it('[TAX-27] gives none for an address that names no type', () => {
+    expect(addressChoice({})).toBeUndefined();
+    expect(addressChoice({ other: 'value' })).toBeUndefined();
+  });
+});
 
 describe('the choice of the types to merge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;

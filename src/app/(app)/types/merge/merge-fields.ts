@@ -7,6 +7,12 @@ export const SURVIVOR_FIELD = 'survivor';
 // What starts the name of the box of a type to merge, which its identifier, a slug, ends.
 const TYPE_FIELD_PREFIX = 'merge-type-';
 
+/** The field of the question whether the merged sheet covers at least the union of the sheets (TAX-27, CL-TAX-08). */
+export const COVERS_UNION_FIELD = 'covers-union';
+
+/** The field of the question whether the merged sheet covers more than the sheets did (TAX-24, CL-TAX-08). */
+export const COVERS_MORE_FIELD = 'covers-more';
+
 /** The search parameter of a chosen type in the address of a choice, once per type. */
 export const TYPE_PARAMETER = 'type';
 
