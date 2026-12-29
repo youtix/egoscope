@@ -92,7 +92,7 @@ export function ModificationResult({
           <div>
             <LinkButton
               href={links.typeSheet}
-              label={sentence('taxonomy.openTypeSheet')}
+              label={sentence('taxonomy.validationOpenTypeSheet')}
               variant="secondary"
             />
           </div>

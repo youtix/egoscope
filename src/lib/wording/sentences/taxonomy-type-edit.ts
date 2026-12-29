@@ -2,7 +2,8 @@
  * The fixed sentences of 02 Event taxonomy in English (glossary section 7) that only the
  * edit screen of a type, /types/[typeId]/edit, reads, by name, in commented groups, one per
  * screen or task, each naming the requirements it serves. They are read under the keys of
- * taxonomy.ts (`taxonomy.<name>`), whose cap of lines they would pass.
+ * taxonomy.ts (`taxonomy.<name>`), whose cap of lines they would pass. The link to the type's
+ * sheet is not here: the screen reads `taxonomy.validationOpenTypeSheet`.
  */
 export const taxonomyTypeEditSentences = {
   // The edit screen of a type (TAX-01, TAX-20, TAX-21, TAX-22, TAX-24, TAX-25, CL-TAX-20,
@@ -18,7 +19,6 @@ export const taxonomyTypeEditSentences = {
   noEditTitle: 'This type cannot be edited',
   noEditRejected: 'A rejected proposal keeps its sheet: reopen it to edit it again.',
   noEditWithdrawn: 'A withdrawn type keeps its sheet: reactivate it to modify it again.',
-  openTypeSheet: 'Open the type sheet',
   saveProposal: 'Save the proposal',
   proposalNotSaved: 'The proposal was not saved',
   qualifyChange: 'Qualify the change',

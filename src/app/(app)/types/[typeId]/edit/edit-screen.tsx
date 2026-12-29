@@ -67,7 +67,10 @@ function NoEdit({ type }: Readonly<{ type: TypeDetail }>): ReactNode {
         type.status === 'rejected' ? 'taxonomy.noEditRejected' : 'taxonomy.noEditWithdrawn',
       )}
       action={
-        <LinkButton href={paths.typeSheet(type.id)} label={sentence('taxonomy.openTypeSheet')} />
+        <LinkButton
+          href={paths.typeSheet(type.id)}
+          label={sentence('taxonomy.validationOpenTypeSheet')}
+        />
       }
     />
   );
