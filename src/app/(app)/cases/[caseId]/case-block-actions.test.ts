@@ -97,6 +97,9 @@ const OTHER_FACTOR = 'other_confounding_factor';
 const COMMENT = 'A family matter that week.';
 // The default of `events.maxDescriptionLength` (DSN-20).
 const MAX_LENGTH = 200;
+// The step of a run request. No assertion compares the calls of the mock whole: they hold the
+// database, which a failure would print until the worker runs out of memory.
+const RUN_REQUESTED = 'run requested';
 const RUN_ASKED: RunRequest = { ok: true, deferred: false };
 const RECORDED = 'your decision is recorded, and his profile is calculated again.';
 const EXCLUDED = { status: 'succeeded', message: `Case excluded: ${RECORDED}` } as const;
@@ -223,7 +226,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     vi.mocked(requestRun)
       .mockReset()
       .mockImplementation(async () => {
-        steps.push('run requested');
+        steps.push(RUN_REQUESTED);
         await Promise.resolve();
         return RUN_ASKED;
       });
@@ -242,7 +245,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         fieldErrors: { reason: [REASON_MISSING] },
       });
       await expect(traces(db, row.id)).resolves.toStrictEqual(before);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
     });
 
     it('[CA-SEN-10] [SEN-17] excludes a case for another confounding factor with its comment, traces the decision, and keeps the case excluded through a full recalculation', async () => {
@@ -278,8 +281,9 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
       await expect(excludeForPlayingTime(row)).resolves.toStrictEqual(EXCLUDED);
 
-      expect(steps).toStrictEqual(['committed', 'run requested', 'refreshed']);
-      expect(vi.mocked(requestRun).mock.calls).toStrictEqual([[db, registry(), 'recalculation']]);
+      expect(steps).toStrictEqual(['committed', RUN_REQUESTED, 'refreshed']);
+      const [from, tasks, key] = present(vi.mocked(requestRun).mock.calls[0]);
+      expect([from === db, tasks, key]).toStrictEqual([true, registry(), 'recalculation']);
       await expect(traces(db, row.id)).resolves.toMatchObject({
         version: [{ version: row.rowVersion + 1 }],
         decisions: [{ kind: 'exclude', exclusionReason: 'playing_time', comment: null }],
@@ -360,7 +364,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         });
 
         await expect(traces(db, row.id)).resolves.toStrictEqual(before);
-        expect(requestRun).not.toHaveBeenCalled();
+        expect(steps).not.toContain(RUN_REQUESTED);
         expect(refresh).not.toHaveBeenCalled();
       },
     );
@@ -375,7 +379,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         formOf({ reason, comment: 'He started that game.' }),
       );
       const before = await traces(db, row.id);
-      vi.mocked(requestRun).mockClear();
+      steps.length = 0;
       refresh.mockClear();
       const form = formOf({ reason: 'no_such_reason', comment: 'a'.repeat(MAX_LENGTH + 1) });
 
@@ -396,7 +400,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       });
 
       await expect(traces(db, row.id)).resolves.toStrictEqual(before);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
       expect(refresh).not.toHaveBeenCalled();
     });
 
@@ -459,7 +463,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       });
 
       await expect(traces(db, row.id)).resolves.toStrictEqual(before);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
     });
 
     it('[CL-IHM-19] says that a case erased meanwhile no longer exists', async () => {
@@ -468,7 +472,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       await expect(
         decideCase(targetOf('exclude', 999_999, 1), formOf({ reason: 'playing_time' })),
       ).resolves.toStrictEqual(GONE);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
     });
 
     it.each<[string, Readonly<Record<string, unknown>>]>([
@@ -483,7 +487,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         GONE,
       );
       expect(requireSession).not.toHaveBeenCalled();
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
     });
 
     it('[TRV-58] sends a device without a session to the login page, which comes back to the case, and decides nothing', async () => {
@@ -496,7 +500,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
       expect(requireSession).toHaveBeenCalledExactlyOnceWith(`/cases/${String(row.id)}`);
       await expect(traces(db, row.id)).resolves.toStrictEqual(before);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
     });
 
     it('[TRV-58] cannot save a decision while the server cannot check the session', async () => {
@@ -516,7 +520,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       await expect(
         decideCase(targetOf('exclude', 1, 1), formOf({ reason: 'playing_time' })),
       ).resolves.toStrictEqual(UNAVAILABLE);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
     });
 
     it('[TRV-14] [SEN-17] leaves no trace of a decision whose transaction fails before its end, and runs nothing', async () => {
@@ -527,7 +531,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       await expect(excludeForPlayingTime(row)).rejects.toThrow('The wake failed.');
 
       await expect(traces(db, row.id)).resolves.toStrictEqual(before);
-      expect(requestRun).not.toHaveBeenCalled();
+      expect(steps).not.toContain(RUN_REQUESTED);
       expect(refresh).not.toHaveBeenCalled();
     });
   });
