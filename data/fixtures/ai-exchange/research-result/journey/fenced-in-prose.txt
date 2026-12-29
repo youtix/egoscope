@@ -1,0 +1,78 @@
+Here is the result of the research for request {{reference}}, as one JSON object.
+
+```json
+{
+  "format": "egoscope-backtest",
+  "format_version": "1.0",
+  "request_reference": "{{reference}}",
+  "player": { "id": "{{playerId}}", "name": "{{playerName}}" },
+  "covered_types": ["media-storm"],
+  "covered_period": { "start": "2023-10-24", "end": "2026-11-08" },
+  "events": [
+    {
+      "event_type": "media-storm",
+      "public_date": "2024-03-12",
+      "description": "Every national outlet covers the player after a public dispute with the coach during practice.",
+      "sources": [
+        {
+          "url": "https://www.national-sports.example/news/dispute-at-practice",
+          "outlet": "A national sports outlet (fictitious)",
+          "title": "A dispute at practice becomes the story of the day",
+          "publication_date": "2024-03-12"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "high"
+    },
+    {
+      "event_type": "media-storm",
+      "public_date": "2025-02-30",
+      "description": "A trade rumor about the player leads the evening shows of every sports channel.",
+      "sources": [
+        {
+          "url": "https://www.sports-channel.example/evening/trade-rumor",
+          "outlet": "A sports channel (fictitious)",
+          "title": "A trade rumor leads the evening",
+          "publication_date": "2025-03-01"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "medium"
+    },
+    {
+      "event_type": "media-storm",
+      "public_date": "2025-04-22",
+      "description": "The national press questions the commitment of the player after a tense media session.",
+      "sources": [
+        {
+          "url": "https://www.regional-daily.example/sports/tense-media-session",
+          "outlet": "A regional daily (fictitious)",
+          "title": "A tense media session raises questions",
+          "publication_date": "2025-04-22"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "high" },
+      "confidence": "high"
+    },
+    {
+      "event_type": "media-storm",
+      "public_date": "2025-11-18",
+      "description": "Several outlets report a disagreement between the player and the front office for two days.",
+      "sources": [
+        {
+          "url": "https://www.city-gazette.example/basketball/front-office-disagreement",
+          "outlet": "A city gazette (fictitious)",
+          "title": "A disagreement with the front office comes to light",
+          "publication_date": "2025-11-18"
+        }
+      ],
+      "context": { "injury_return": "no", "game_stakes": "normal" },
+      "confidence": "high"
+    }
+  ],
+  "unverified_leads": [],
+  "limitations": ["Subscriber-only articles were not consulted."]
+}
+```
+
+Tell me if you want me to search another period.
