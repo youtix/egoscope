@@ -45,15 +45,20 @@ function countedIndexedDb(): IDBFactory {
   return factory;
 }
 
-/** Waits until every save, restore and contact that the test started has ended, and is shown. */
-async function workEnded(): Promise<void> {
-  await act(async () => {
-    do {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-      });
-    } while (underWay.count > 0);
+async function nextTurn(): Promise<void> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
   });
+}
+
+/**
+ * Waits until every save, restore and contact that the test started has ended, and is shown.
+ * React runs the effects of a turn as its `act` ends, and the work that they start counts too.
+ */
+async function workEnded(): Promise<void> {
+  do {
+    await act(nextTurn);
+  } while (underWay.count > 0);
 }
 
 /** The answer of the server comes in the same turn of the event loop. */

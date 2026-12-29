@@ -235,7 +235,8 @@ describe('the draft actions of the import screen', { timeout: DATABASE_TEST_TIME
   });
 
   it('[IHM-42] discards the draft of its request alone', async () => {
-    const other = await insertRequest(db, { playerId: request.playerId });
+    const otherPlayer = await insertPlayer(db, { source: 'p02' });
+    const other = await insertRequest(db, { playerId: otherPlayer.id });
     const kept = { ...IMPORT, requestId: other.id };
     await actions.save(UPLOAD);
     await actions.save({ ...UPLOAD, target: kept });
