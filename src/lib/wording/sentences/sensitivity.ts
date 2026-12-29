@@ -151,8 +151,9 @@ export const sensitivitySentences = {
   // the labels of its tally and of the events that left it; the valid cases above and below
   // zero; its dispersion, expected noise and a figure that the cases do not define, written
   // as a dash; each case without which a fragile verdict no longer holds, by its number; its
-  // checks; the date of the last parameter change; and the warning of a profile whose every
-  // case is excluded for unusual stakes
+  // checks, with the sentence that says what the verdict of the control would be
+  // (CL-SEN-32); the date of the last parameter change; and the warning of a profile whose
+  // every case is excluded for unusual stakes
   tally: 'Tally',
   tallyEvents: 'Events',
   tallyCases: 'Cases',
@@ -168,6 +169,7 @@ export const sensitivitySentences = {
   verdictHoldsWithoutCase: 'The verdict no longer holds without case {case}.',
   checks: 'Checks',
   includingExcludedCases: 'Including excluded cases',
+  controlVerdict: 'The verdict would be {verdict}.',
   dependsOnManualExclusions: 'Verdict depends on manual exclusions',
   lastParameterChange: 'Last parameter change',
   allExcludedForUnusualStakes: 'all cases are excluded for unusual stakes',

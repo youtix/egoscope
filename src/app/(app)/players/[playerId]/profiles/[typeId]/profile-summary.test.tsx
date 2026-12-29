@@ -290,7 +290,7 @@ describe('ProfileSummaryView', () => {
     expect(screen.queryByText(/inconclusive for this player/u)).not.toBeInTheDocument();
   });
 
-  it('[SEN-31] [SEN-38] [IHM-45] puts no verdict on a profile below the threshold, not even the one its checks would give with the excluded cases', async () => {
+  it('[SEN-27] [SEN-31] [SEN-38] [IHM-45] [CL-SEN-32] puts no verdict on a profile below the threshold, and only says in its checks what verdict the control would give', async () => {
     // Four valid cases and three excluded ones: the control counts seven, past the threshold.
     const values = valuesOf(
       {
@@ -314,7 +314,10 @@ describe('ProfileSummaryView', () => {
     const shown = screen.queryAllByText(/probable|possible/u, {
       ignore: 'script, style, [popover], [popover] *',
     });
-    expect(shown).toStrictEqual([]);
+    expect(shown.map((element) => element.textContent)).toStrictEqual([
+      'The verdict would be probable, increase.',
+    ]);
+    expect(valueOf('Including excluded cases')).toContainElement(shown[0] ?? null);
     expect(screen.queryByRole('button', { name: 'Verdict' })).not.toBeInTheDocument();
     await expectSoundScreen();
   });

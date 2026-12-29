@@ -2,7 +2,21 @@ import { Card, DefinitionList, GlossaryTerm } from '@/lib/ui';
 import { formatCount, formatGap, sentence } from '@/lib/wording';
 
 import type { CalculationValues } from '@/lib/sensitivity';
+import type { SentenceKey } from '@/lib/wording';
 import type { ReactNode } from 'react';
+
+type ControlVerdict = CalculationValues['control']['verdict'];
+
+// The words of each level and direction of the verdict that the control would give.
+const LEVEL_WORDS = {
+  inconclusive: 'sensitivity.inconclusive',
+  possible: 'sensitivity.possible',
+  probable: 'sensitivity.probable',
+} as const satisfies Record<ControlVerdict['level'], SentenceKey>;
+const DIRECTION_WORDS = {
+  increase: 'sensitivity.increase',
+  decrease: 'sensitivity.decrease',
+} as const satisfies Record<NonNullable<ControlVerdict['direction']>, SentenceKey>;
 
 /**
  * The checks of a profile's values, and whether the label of the plausible range was shown
@@ -15,10 +29,27 @@ type ProfileChecksProps = Readonly<{
 }>;
 
 /**
- * The control mean gap with its plausible range, none while no case has a gap, then its
- * cases (SEN-27, SEN-38). The verdict that the control would give is not shown: it has no
- * profile confidence and rests on cases that are not all valid, and no verdict shows
- * without its valid cases and its profile confidence (SEN-38, IHM-45).
+ * The sentence that says what the verdict of the control would be, such as "The verdict
+ * would be probable, increase." (SEN-27, CL-SEN-32).
+ */
+function controlVerdictOf({ level, direction }: ControlVerdict): string {
+  const levelWord = sentence(LEVEL_WORDS[level]);
+  return sentence('sensitivity.controlVerdict', {
+    verdict:
+      direction === null
+        ? levelWord
+        : sentence('sensitivity.levelAndDirection', {
+            level: levelWord,
+            direction: sentence(DIRECTION_WORDS[direction]),
+          }),
+  });
+}
+
+/**
+ * The control mean gap with its plausible range, none while no case has a gap, its cases,
+ * then the sentence of the verdict that it would give, in every state (SEN-27, SEN-38,
+ * CL-SEN-32). That verdict is no verdict of the profile: it is plain text, without the
+ * verdict figure and without a profile confidence, which the control does not have.
  */
 function controlOf(
   { control }: ProfileChecksProps['values'],
@@ -44,6 +75,7 @@ function controlOf(
       <span className="text-sm">
         {sentence('tracking.gapCaseCount', { k: formatCount(caseCount) })}
       </span>
+      <span className="text-sm">{controlVerdictOf(control.verdict)}</span>
     </div>
   );
 }
@@ -51,8 +83,9 @@ function controlOf(
 /**
  * The two checks of a profile, neither of which replaces its verdict (SEN-27, SEN-38,
  * H-SEN-12): the control mean gap, of the valid cases and of the excluded ones whose gap
- * is known, with its range and its cases, under "Including excluded cases"; and the
- * warning of a verdict that depends on manual exclusions, while it does.
+ * is known, with its range, its cases and the sentence of the verdict that it would give
+ * (CL-SEN-32), under "Including excluded cases"; and the warning of a verdict that depends
+ * on manual exclusions, while it does.
  */
 export function ProfileChecks({ values, isRangeShownBefore }: ProfileChecksProps): ReactNode {
   return (
