@@ -9,6 +9,7 @@ import {
   followedPlayers,
   getDb,
   journalEntries,
+  playerNameVariants,
   serveTestDatabase,
   statsSourceMappings,
 } from '@/lib/db';
@@ -386,18 +387,23 @@ describe('the actions of the add-a-player screen', { timeout: DATABASE_TEST_TIME
     expect(runsRequested()).toStrictEqual([]);
   });
 
-  it('[JOU-09] [CL-JOU-04] addPlayer flags a shared display name or variant before it writes anything, without a search, and never twice', async () => {
+  it('[JOU-09] [CL-JOU-04] addPlayer flags a shared display name or variant before it writes anything, without a search, once per name and player', async () => {
     await insertLeagueSeason(db, SEASON);
     const zeno = await insertUnmappedPlayer(db, { displayName: SHARED });
     const orrin = await insertUnmappedPlayer(db, { displayName: 'Orrin Thistlewood' });
+    await db
+      .insert(playerNameVariants)
+      .values({ playerId: zeno.id, kind: 'nickname', text: 'Zen', normalizedText: 'zen' });
     const team = await teamSent(db);
     const before = await written(db);
     const byVariant = formOf({ team, variants: [{ kind: 'nickname', text: 'orrin thistlewood' }] });
 
     const byName = await submit(addPlayer, formOf({ name: SHARED, team }));
     const other = await submit(addPlayer, byVariant, byName.state);
+    // Another name of a player whom this form has already shown for the first one.
+    const second = await submit(addPlayer, formOf({ name: 'Zen', team }), other.state);
 
-    expect([byName.state, other.state]).toMatchObject([
+    expect([byName.state, other.state, second.state]).toMatchObject([
       {
         message: CHECK_NAMES,
         sharedNames: [{ text: SHARED, displayName: SHARED, page: `/players/${zeno.id}` }],
@@ -412,12 +418,16 @@ describe('the actions of the add-a-player screen', { timeout: DATABASE_TEST_TIME
           },
         ],
       },
+      {
+        message: CHECK_NAMES,
+        sharedNames: [{ text: 'Zen', displayName: SHARED, page: `/players/${zeno.id}` }],
+      },
     ]);
     expect(await written(db)).toStrictEqual(before);
     expect(hasFollowedUp()).toBe(false);
 
     // The first name again, in another case: this form has shown it already.
-    const saved = await submit(addPlayer, formOf({ name: 'ZENO QUARRY', team }), other.state);
+    const saved = await submit(addPlayer, formOf({ name: 'ZENO QUARRY', team }), second.state);
 
     const { id } = await followed(db, 'ZENO QUARRY');
     expect(saved.redirectedTo).toBe(`/players/${id}`);

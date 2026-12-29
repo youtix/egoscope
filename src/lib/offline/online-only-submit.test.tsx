@@ -77,6 +77,36 @@ describe('OnlineOnlySubmit', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('A pasted research text');
   });
 
+  it('[IHM-58] tells its own press before the form is sent, and tells none offline', async () => {
+    const user = userEvent.setup();
+    const told: string[] = [];
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    render(
+      <Form
+        action={() => {
+          told.push('sent');
+        }}
+        errorSummaryTitle="The import was not saved"
+      >
+        <OnlineOnlySubmit
+          label="Save the import"
+          onClick={() => {
+            told.push('pressed');
+          }}
+        />
+      </Form>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Save the import' }));
+
+    expect(told).toStrictEqual(['pressed', 'sent']);
+
+    connection(false);
+    await user.click(screen.getByRole('button', { name: 'Save the import' }));
+
+    expect(told).toStrictEqual(['pressed', 'sent']);
+  });
+
   it('says the reason of its own online, and the offline one in its place offline', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     render(<OnlineOnlySubmit label="Request a backtest" disabledReason={NO_TYPE} />);
