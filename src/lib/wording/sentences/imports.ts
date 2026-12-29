@@ -140,5 +140,27 @@ export const importsSentences = {
   correctionUnavailable:
     'The app cannot save this correction right now: try again in a few minutes.',
 
+  // The coverage, the leads and the limitations of the import preview: the retained coverage
+  // and its gaps, the events to add by type and season, and what the AI declared, with what
+  // each says when it is empty (IMP-22, IHM-56, CL-IMP-09, CL-IMP-36)
+  previewCoverageCovered: 'Covered',
+  previewCoverageGaps: 'Gaps',
+  previewCoverageNothingCovered:
+    'Nothing requested is covered: paste a result whose research covers a requested type and period.',
+  previewCoverageNoGap: 'No gap: everything requested is covered.',
+  previewCoverageDistribution: 'Events to add by type and season',
+  previewCoverageSeasonToConfirm: 'season to confirm: {earlier} or {later}',
+  previewCoverageSeasonsUnknown: 'No event to add, and its seasons are not known yet.',
+  previewCoverageNothingToAdd:
+    'There is nothing to add: paste a result with new events to see them by type and season.',
+  previewCoverageLeadsAndLimitations: 'Leads and limitations',
+  previewCoverageUnverifiedLeads: 'Unverified leads',
+  previewCoverageTypeAsWritten: 'Type as written',
+  previewCoveragePeriod: 'Approximate period',
+  previewCoverageLeadReason: 'Reason',
+  previewCoverageNoLead: 'No unverified lead: the AI declared none that can be shown.',
+  previewCoverageLimitations: 'Limitations',
+  previewCoverageNoLimitation: 'No limitation: the AI declared none that can be shown.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
