@@ -15,6 +15,7 @@ describe('the value labels of the import and its historical events', () => {
       'ImportWarningKind',
       'SourceDropCause',
       'SpotCheckVerdict',
+      'PossibleDuplicateAnswer',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -47,5 +48,13 @@ describe('the value labels of the import and its historical events', () => {
     );
     expect(valueLabel('ImportWarningKind', 'time_ignored')).toBe('Time ignored');
     expect(valueLabel('SpotCheckVerdict', 'inconsistent')).toBe('Inconsistent');
+  });
+
+  it('[IMP-25] [IMP-26] labels the two answers on a possible duplicate and the duplicate kept as distinct', () => {
+    expect(
+      (['same_fact', 'distinct_facts', 'keep_as_distinct'] as const).map((value) =>
+        valueLabel('PossibleDuplicateAnswer', value),
+      ),
+    ).toStrictEqual(['Same fact', 'Distinct facts', 'Distinct events']);
   });
 });
