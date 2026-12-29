@@ -8,6 +8,7 @@ import { alertsSentences } from './sentences/alerts';
 import { backtestsSentences } from './sentences/backtests';
 import { collectionSentences } from './sentences/collection';
 import { crossCuttingSentences } from './sentences/cross-cutting';
+import { crossCuttingStatusSentences } from './sentences/cross-cutting-status';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
 import { importsPreviewSentences } from './sentences/imports-preview';
@@ -36,6 +37,7 @@ const SPEC_FILES = [
   'alerts.ts',
   'backtests.ts',
   'collection.ts',
+  'cross-cutting-status.ts',
   'cross-cutting.ts',
   'detection.ts',
   'imports-preview.ts',
@@ -85,7 +87,7 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
   notifications: notificationsSentences,
   interface: { ...interfaceSentences, ...interfaceSettingsSentences },
   sensitiveData: sensitiveDataSentences,
-  crossCutting: crossCuttingSentences,
+  crossCutting: { ...crossCuttingSentences, ...crossCuttingStatusSentences },
 };
 // The files of each area that more than one file holds, spread into one table of names by
 // `sentence`, so that a name in two of them would replace one sentence with another.
@@ -101,6 +103,7 @@ const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, strin
   ],
   imports: [importsSentences, importsPreviewSentences],
   interface: [interfaceSentences, interfaceSettingsSentences],
+  crossCutting: [crossCuttingSentences, crossCuttingStatusSentences],
 };
 // Every fixed sentence, by its key: `sensitivity.possible`.
 const TEMPLATES: readonly (readonly [string, string])[] = Object.entries(SENTENCE_FILES).flatMap(

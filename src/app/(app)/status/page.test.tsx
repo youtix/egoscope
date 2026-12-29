@@ -7,6 +7,8 @@ import { registry } from '@/lib/tasks';
 import { DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
+import { BackupsSection } from './backups-section';
+import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
 import AppStatusPage from './page';
 import { PendingSection } from './pending-section';
@@ -48,6 +50,8 @@ vi.mock(import('./incidents-section'), () => ({
 vi.mock(import('./pending-section'), () => ({ PendingSection: vi.fn<typeof PendingSection>() }));
 vi.mock(import('./quotas-section'), () => ({ QuotasSection: vi.fn<typeof QuotasSection>() }));
 vi.mock(import('./storage-section'), () => ({ StorageSection: vi.fn<typeof StorageSection>() }));
+vi.mock(import('./backups-section'), () => ({ BackupsSection: vi.fn<typeof BackupsSection>() }));
+vi.mock(import('./exports-section'), () => ({ ExportsSection: vi.fn<typeof ExportsSection>() }));
 
 // The sections of the page, in its order.
 const SECTIONS = [
@@ -58,6 +62,8 @@ const SECTIONS = [
   PendingSection,
   QuotasSection,
   StorageSection,
+  BackupsSection,
+  ExportsSection,
 ];
 
 describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
