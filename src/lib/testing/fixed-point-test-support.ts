@@ -5,6 +5,7 @@
 // fixed-point-lot2.test.ts the names that wait.
 import assert from 'node:assert/strict';
 
+import { LOT_2_WAITING } from './fixed-point-lot2';
 import { scenarios } from './scenarios';
 import { applySeed, instanceScenarios } from './seed';
 import { DATABASE_TEST_TIMEOUT_MS } from './timeouts';
@@ -17,21 +18,6 @@ const KEY = '188785e9f1';
 
 /** Every name of the two registries. */
 export const NAMES: readonly string[] = [...scenarios.keys(), ...instanceScenarios.keys()];
-
-/**
- * The scenarios of Lot 2 that a pass still changes, until F-followups-coherent-seeds-lot2
- * settles them: a name leaves this list with its scenario.
- */
-export const LOT_2_WAITING: readonly string[] = [
-  'classification-queue-with-incident',
-  'detected-events-with-every-mark',
-  'player-with-exposure-counts',
-  'open-alert-sheet',
-  'below-threshold-and-not-covered',
-  'closed-sheet-with-outcome',
-  'late-and-canceled-sheets',
-  'validation-table',
-];
 
 /** Every other name, a new one included, which the guard covers without a line of its own. */
 export const COVERED: readonly string[] = NAMES.filter((name) => !LOT_2_WAITING.includes(name));

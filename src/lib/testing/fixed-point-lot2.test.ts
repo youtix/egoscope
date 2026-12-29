@@ -3,7 +3,8 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createTestDatabase } from '@/lib/db';
 
 import { readsAroundPasses } from './fixed-point';
-import { LOT_1, LOT_2_WAITING, NAMES, PASSES_TIMEOUT_MS, seed } from './fixed-point-test-support';
+import { LOT_2_WAITING } from './fixed-point-lot2';
+import { LOT_1, NAMES, PASSES_TIMEOUT_MS, seed } from './fixed-point-test-support';
 
 import type { Database } from '@/lib/db';
 import type { StatsSourceAccess } from '@/lib/stats-source';

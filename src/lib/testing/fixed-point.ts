@@ -54,7 +54,7 @@ const VERSION = ['rowVersion'];
 const DROPPED: ReadonlySet<string> = new Set([...INSTANTS, ...SNAPSHOT, ...VERSION]);
 
 /** `value` without the keys that `isDropped` picks, at any depth, a map as the list of its entries. */
-function pruned(value: unknown, isDropped: (key: string) => boolean): unknown {
+export function pruned(value: unknown, isDropped: (key: string) => boolean): unknown {
   if (Array.isArray(value) || value instanceof Map) {
     return Array.from(value, (item: unknown) => pruned(item, isDropped));
   }
@@ -175,15 +175,6 @@ export async function readsOf(db: Database): Promise<ReadonlyMap<string, unknown
     reads.set(name, shown(await readsOfPlayer(db, row, at)));
   }
   return reads;
-}
-
-// What two databases that show the same differ by: an identifier follows the order of the
-// seeds, and the database itself stamps the writing of a row, by a clock that no test stops.
-const OF_ONE_DATABASE = /(?:^id|Ids?|^createdAt|^updatedAt)$/u;
-
-/** `reads` without the identifiers and the stamps of the rows, at any depth: what two databases that were seeded in another order have in common. */
-export function acrossDatabases(reads: ReadonlyMap<string, unknown>): unknown {
-  return pruned(reads, (key) => OF_ONE_DATABASE.test(key));
 }
 
 /** The most passes that `settle` runs before it fails: a seed that never settles is no fixed point. */

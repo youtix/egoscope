@@ -4,7 +4,8 @@ import { createTestDatabase } from '@/lib/db';
 import { establishedMappings } from '@/lib/games';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { acrossDatabases, readsOf, settle } from './fixed-point';
+import { readsOf, settle } from './fixed-point';
+import { acrossDatabases } from './fixed-point-order';
 import { COVERED, LOT_1, PASSES_TIMEOUT_MS, seed } from './fixed-point-test-support';
 
 import type { Database } from '@/lib/db';
