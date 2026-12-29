@@ -2607,6 +2607,13 @@ On the event page, `{event}` in the label of `shared_link` is the other event, w
 | cas            | `cases`    | Cases       |
 | profils        | `profiles` | Profiles    |
 
+`RestoreSourceKind` — TRV-53, CL-TRV-06 (`restore_reports.source_kind`)
+
+| French         | Code value    | UI label    |
+| -------------- | ------------- | ----------- |
+| sauvegarde     | `backup`      | Backup      |
+| export complet | `full_export` | Full export |
+
 `InstallationCheckResult` — TRV-47
 
 | French                                         | Code value | UI label |
@@ -4597,7 +4604,7 @@ Points the specs, the decisions and the rulings leave open, each with its provis
 
 Stored sets still to add. The data model defines these sets, which this file does not list yet; until a task adds one here with its labels, its values are the data model's (section 1, ownership). The core chapters list theirs in the data model README, section 6; the Lot 2 chapters in their own modeling choices:
 
-- core chapters (data model README, section 6): `birthday_origin`; the statistics-source key, `FetchUnitKind`, `stats_source_versions.resource`, `series.round`, `failed_checks`, `stat_corrections.element` and `Participation`; `CalendarDerivation`; `reference_date_rule`, `DerivationRequestKind` and `DerivationCause`; the coverage `origin`; the recalculation `scope` and job status; the restore `source_kind`, `lot2_object_kind` and the export format;
+- core chapters (data model README, section 6): `birthday_origin`; the statistics-source key, `FetchUnitKind`, `stats_source_versions.resource`, `series.round`, `failed_checks`, `stat_corrections.element` and `Participation`; `CalendarDerivation`; `reference_date_rule`, `DerivationRequestKind` and `DerivationCause`; the coverage `origin`; the recalculation `scope` and job status; `lot2_object_kind` and the export format;
 - detection: `ArticlePartStatus`, `QueueEntryKind`, `UserClassificationAction`, `FactKind` (`detection.md`, choice 12; `FactNovelty` has its row in section 3.9);
 - alert sheets: `AlertSheetSectionKind`, `SnapshotKind`, `AlertSheetUpdateKind` (`alert-sheets.md`, choice 4; `ExpectedGameUnknownReason`, `ExpectedGameChangeReason` and `KnownContextReason` have their sets in section 4.1);
 - notifications: `NotificationDiscardReason` (`notifications.md`, choice 8).

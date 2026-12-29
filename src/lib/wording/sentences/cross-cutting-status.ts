@@ -40,5 +40,33 @@ export const crossCuttingStatusSentences = {
   statusDownloadCases: 'Download the cases',
   statusDownloadProfiles: 'Download the profiles',
 
+  // The status screen, its last restore: the file, what the restore loaded and applied again,
+  // its consistency, its warnings, and what shows one when none is on record (TRV-53,
+  // CL-TRV-06). The number of players restored takes the label of the followed players,
+  // `interface.players`
+  statusLastRestore: 'Last restore',
+  statusRestoredAt: 'Restored',
+  statusRestoredFile: 'File restored',
+  statusRestoredFileOf: '{kind} of {date}',
+  statusRestoredEvents: 'Events',
+  statusRestoredCases: 'Cases',
+  statusRestoredResults: 'Research results',
+  statusPlayersDeletedAgain: 'Players deleted again',
+  statusEventsWithdrawnAgain: 'Events withdrawn again',
+  statusConsistencyCheck: 'Consistency check',
+  statusConsistencyPassed: 'Passed',
+  statusConsistencyFailed: 'Failed: the restore is kept, but its data does not match the file.',
+  statusRestoreChangesLost:
+    'Changes made after {date} — imports, corrections, dismissals, requalifications, settings — are lost.',
+  statusRestoreLedgerLost:
+    'The withdrawal ledger could not be carried over: events withdrawn after {date} may be back and must be withdrawn again.',
+  statusRestoreBeyondHorizon:
+    'This file is older than the fingerprint horizon: events withdrawn between {date} and {start} may be back.',
+  statusRestoreEventsToCheck:
+    'Events to check: several events, or none on the day but some close to it, match a withdrawal.',
+  statusNoRestore: 'No restore on record',
+  statusNoRestoreReason:
+    "A restore made with the restore command shows here until the journal's retention ends.",
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

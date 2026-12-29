@@ -18,6 +18,7 @@ describe('the value labels of the journal', () => {
       'BackupKind',
       'BackupFailureCause',
       'ExportKind',
+      'RestoreSourceKind',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -97,10 +98,13 @@ describe('the value labels of the journal', () => {
     ]);
   });
 
-  it('[TRV-52] labels each kind of an export as glossary section 4.1 does', () => {
+  it('[TRV-52] [TRV-53] labels each kind of an export and of a restored file as glossary section 4.1 does', () => {
     expect(
       JOURNAL_VALUE_LABELS.ExportKind.map(([kind]) => valueLabel('ExportKind', kind)),
     ).toStrictEqual(['Full export', 'Players', 'Events', 'Cases', 'Profiles']);
+    expect(
+      VALUE_LABELS.RestoreSourceKind.map(([kind, label]) => `${kind}: ${label}`),
+    ).toStrictEqual(['backup: Backup', 'full_export: Full export']);
   });
 
   it('[TRV-26] names every scheduled task as glossary section 9.1 does', () => {
