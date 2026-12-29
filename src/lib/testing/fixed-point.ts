@@ -148,6 +148,9 @@ async function readsOfPlayer(
   return { player: await get(db, playerId), statistics, events, sheets, listing, types };
 }
 
+/** What the screens show by the name of a player, one item for each player of that name, and of the review flags. */
+export type PlayerReads = ReadonlyMap<string, readonly unknown[]>;
+
 /**
  * What the screens show of every followed player, by his name (issue #993), through the
  * reads that the screens use: the player with his current team; his team history,
@@ -155,7 +158,7 @@ async function readsOfPlayer(
  * their types, their verdict histories and his cases; and the review flags. Leaves out
  * only what `DROPPED` names, which says why.
  */
-export async function readsOf(db: Database): Promise<ReadonlyMap<string, unknown>> {
+export async function readsOf(db: Database): Promise<PlayerReads> {
   const at = now();
   const players = await db
     .select({
@@ -164,10 +167,13 @@ export async function readsOf(db: Database): Promise<ReadonlyMap<string, unknown
       currentTeamId: followedPlayers.currentTeamId,
     })
     .from(followedPlayers)
-    .orderBy(asc(followedPlayers.displayName));
-  const reads = new Map<string, unknown>([['review flags', shown(await reviewFlags(db))]]);
+    .orderBy(asc(followedPlayers.displayName), asc(followedPlayers.id));
+  const reads = new Map<string, readonly unknown[]>([
+    ['review flags', [shown(await reviewFlags(db))]],
+  ]);
   for (const { name, ...row } of players) {
-    reads.set(name, shown(await readsOfPlayer(db, row, at)));
+    const homonyms = reads.get(name) ?? [];
+    reads.set(name, [...homonyms, shown(await readsOfPlayer(db, row, at))]);
   }
   return reads;
 }
@@ -236,8 +242,8 @@ export async function settle(db: Database, lot: Lot): Promise<void> {
 /** Whether the seeded database maps a player to the source, and what the screens show before and after the passes of `settle`. */
 type ReadsAround = Readonly<{
   isMapped: boolean;
-  before: ReadonlyMap<string, unknown>;
-  after: ReadonlyMap<string, unknown>;
+  before: PlayerReads;
+  after: PlayerReads;
 }>;
 
 /**

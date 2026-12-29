@@ -4,7 +4,8 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createTestDatabase, serveTestDatabase, taskRuns } from '@/lib/db';
 import { now, toEpochMs } from '@/lib/time';
 
-import { readsAroundPasses, runDueTasks, settle } from './fixed-point';
+import { insertUnmappedPlayer } from './factories/players';
+import { readsAroundPasses, readsOf, runDueTasks, settle } from './fixed-point';
 import { COVERED, LOT_1, PASSES_TIMEOUT_MS, seed } from './fixed-point-test-support';
 import { DATABASE_TEST_TIMEOUT_MS } from './timeouts';
 
@@ -66,6 +67,16 @@ describe('the passes of the guard', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       { trigger: 'on_demand', result: 'succeeded' },
       { trigger: 'scheduled', result: 'succeeded' },
     ]);
+  });
+
+  it('compare every player of one name, not the last one read alone', async () => {
+    const db = await openDatabase();
+    await insertUnmappedPlayer(db, { displayName: 'Corvin Ashdale' });
+    await insertUnmappedPlayer(db, { displayName: 'Corvin Ashdale' });
+
+    const reads = await readsOf(db);
+
+    expect(reads.get('Corvin Ashdale')).toHaveLength(2);
   });
 
   it('fails, once it has run its most passes, on a task that is due for one pass more', async () => {
