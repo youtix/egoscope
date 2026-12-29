@@ -12,6 +12,8 @@ export { requestDeadlineText } from './backtests/request-deadline';
 export type { RequestDeadlineText, ShownDeadline } from './backtests/request-deadline';
 
 // --- backtests: the supplementary requests proposed for one type ---
+export { allSupplementsRefusal, SupplementAcceptAll } from './backtests/supplement-accept-all';
+export type { SupplementAcceptAllProps } from './backtests/supplement-accept-all';
 export { SupplementProposals } from './backtests/supplement-proposals';
 export type {
   SupplementLineOffer,

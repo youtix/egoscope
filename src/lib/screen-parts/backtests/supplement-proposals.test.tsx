@@ -17,6 +17,7 @@ const INTRO = 'These players have an imported backtest that lacks this type.';
 const UPDATE = 'Open his request to do and update it: the update adds this type.';
 const WAITS = 'Available once the current request is imported or canceled.';
 const ACCEPT = 'Accept the supplement';
+const ACCEPT_ALL = 'Accept all the supplements';
 const NOTE = 'His coverage of this type ends before his last season.';
 
 /** The three lines of CL-BKT-26: a creation to accept with a note, an update, a wait. */
@@ -92,11 +93,29 @@ describe('SupplementProposals', () => {
     expect(accept).toHaveBeenCalledOnce();
   });
 
-  it('[IHM-56] shows the empty state that the route passes when no supplement is proposed, without the intro', async () => {
+  it('[BKT-05] shows the control for all that the route passes between the intro and the lines', () => {
+    render(
+      <SupplementProposals
+        heading={HEADING}
+        intro={INTRO}
+        acceptAll={<Button label={ACCEPT_ALL} />}
+        empty={<EmptyState title="None" reason="Nothing lacks this type." />}
+        lines={lines(vi.fn())}
+      />,
+    );
+
+    const control = screen.getByRole('button', { name: ACCEPT_ALL });
+    const { DOCUMENT_POSITION_PRECEDING: before, DOCUMENT_POSITION_FOLLOWING: after } = Node;
+    expect(control.compareDocumentPosition(screen.getByText(INTRO))).toBe(before);
+    expect(control.compareDocumentPosition(screen.getByRole('list'))).toBe(after);
+  });
+
+  it('[IHM-56] shows the empty state that the route passes when no supplement is proposed, without the intro nor the control for all', async () => {
     const { container } = render(
       <SupplementProposals
         heading={HEADING}
         intro={INTRO}
+        acceptAll={<Button label={ACCEPT_ALL} />}
         empty={
           <EmptyState title="None proposed" reason="Nothing lacks this type." headingLevel="h3" />
         }
@@ -106,7 +125,11 @@ describe('SupplementProposals', () => {
 
     expect(screen.getByRole('heading', { level: 2, name: HEADING })).toBeVisible();
     expect(screen.getByRole('heading', { level: 3, name: 'None proposed' })).toBeVisible();
-    expect([screen.queryByText(INTRO), screen.queryByRole('list')]).toStrictEqual([null, null]);
+    expect([
+      screen.queryByText(INTRO),
+      screen.queryByRole('button', { name: ACCEPT_ALL }),
+      screen.queryByRole('list'),
+    ]).toStrictEqual([null, null, null]);
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
 });

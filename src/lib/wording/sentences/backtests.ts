@@ -178,5 +178,17 @@ export const backtestsSentences = {
   bannerHiddenSince: 'Hidden since {instant}',
   bannerShown: 'Not hidden',
 
+  // The acceptance of all the supplements of a type at once: its button, the title of a
+  // refusal and the two refusals, and why players are left after it (BKT-05, CL-BKT-10,
+  // CL-BKT-25)
+  acceptAllSupplements: 'Accept all the supplements',
+  allSupplementsNotAccepted: 'No supplement was accepted',
+  allSupplementsNotProposed:
+    'These supplements are no longer proposed. Reload the page to see what is proposed now.',
+  allCareersNotStarted:
+    'The first NBA game of each of these players comes after today, so there is nothing to research yet.',
+  playersLeftOut:
+    'The first NBA game of the players left comes after today, so there is nothing to research for them yet.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
