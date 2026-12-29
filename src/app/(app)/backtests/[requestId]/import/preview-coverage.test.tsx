@@ -122,7 +122,7 @@ async function violations(container: HTMLElement): Promise<readonly string[]> {
 }
 
 describe('PreviewCoverage', () => {
-  it('[IMP-22] [IHM-61] shows the retained coverage and folds the distribution until its summary is opened', async () => {
+  it('[IMP-22] shows the retained coverage and folds the distribution until its summary is opened', async () => {
     renderCoverage();
 
     expect(factsUnder('Covered')).toStrictEqual([
@@ -233,7 +233,7 @@ describe('PreviewCoverage', () => {
       [],
     ] as const,
   ])(
-    '[IHM-60] [IHM-61] passes axe with %s, folded and open',
+    '[IHM-61] passes axe with %s, folded and open',
     async (_, shownCoverage, shownDistribution) => {
       const { container } = renderCoverage({
         coverage: shownCoverage,
@@ -248,7 +248,7 @@ describe('PreviewCoverage', () => {
 });
 
 describe('LeadsAndLimitations', () => {
-  it('[IMP-22] [IHM-61] folds the leads and the limitations until their summary is opened', async () => {
+  it('[IMP-22] folds the leads and the limitations until their summary is opened', async () => {
     renderLeads([lead()], checks(['Only the English press was read.']));
 
     expect(screen.getByRole('group')).not.toHaveAttribute('open');
@@ -285,7 +285,7 @@ describe('LeadsAndLimitations', () => {
     ]);
   });
 
-  it('[CL-IMP-09] [IHM-56] does not list an ignored lead, and keeps the position of the next', async () => {
+  it('[IMP-22] does not list an ignored lead, and keeps the position of the next', async () => {
     const read: Preview['leadsAndLimitations'] = {
       leadCounts: {},
       limitations: [],
@@ -375,14 +375,11 @@ describe('LeadsAndLimitations', () => {
   it.each([
     ['leads and limitations', [lead(), lead({ eventType: undefined })], ['A limit.']],
     ['empty lists', [], []],
-  ] as const)(
-    '[IHM-60] [IHM-61] passes axe with %s, folded and open',
-    async (_, leads, limitations) => {
-      const { container } = renderLeads(leads, checks(limitations));
+  ] as const)('[IHM-61] passes axe with %s, folded and open', async (_, leads, limitations) => {
+    const { container } = renderLeads(leads, checks(limitations));
 
-      await expect(violations(container)).resolves.toStrictEqual([]);
-      await open(LEADS_SUMMARY);
-      await expect(violations(container)).resolves.toStrictEqual([]);
-    },
-  );
+    await expect(violations(container)).resolves.toStrictEqual([]);
+    await open(LEADS_SUMMARY);
+    await expect(violations(container)).resolves.toStrictEqual([]);
+  });
 });
