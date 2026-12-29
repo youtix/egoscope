@@ -2,7 +2,8 @@
  * The fixed sentences of 02 Event taxonomy in English (glossary section 7) that only the
  * screen of the events to review reads, by name, in commented groups, one per screen or
  * task, each naming the requirements it serves. They are read under the keys of
- * taxonomy.ts (`taxonomy.<name>`), whose cap of lines they would pass.
+ * taxonomy.ts (`taxonomy.<name>`), whose cap of lines they would pass. The link to the type
+ * sheet is not here: the screen reads `taxonomy.validationOpenTypeSheet`.
  */
 export const taxonomyTypeReviewEventsSentences = {
   // The events to review, /types/[typeId]/review-events (TAX-25, TAX-26, TAX-29, CL-TAX-07,
@@ -59,7 +60,6 @@ export const taxonomyTypeReviewEventsSentences = {
   reviewEmptyTitle: 'No events to review',
   reviewEmptyReason:
     'No change of this type left an event to requalify or to distribute: the type sheet shows its versions and their counts.',
-  reviewOpenTypeSheet: 'Open the type sheet',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

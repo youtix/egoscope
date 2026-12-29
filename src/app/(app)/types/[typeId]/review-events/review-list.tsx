@@ -107,7 +107,7 @@ export async function ReviewList({ typeId }: Readonly<{ typeId: string }>): Prom
         action={
           <LinkButton
             href={paths.typeSheet(typeId)}
-            label={sentence('taxonomy.reviewOpenTypeSheet')}
+            label={sentence('taxonomy.validationOpenTypeSheet')}
           />
         }
       />
