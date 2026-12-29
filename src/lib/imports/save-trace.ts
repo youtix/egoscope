@@ -195,7 +195,11 @@ export async function writeOutcomes(
     recorded: Recorded;
   }>,
 ): Promise<void> {
-  const outcomes = outcomeRows(computed, recorded);
+  // The events set aside, which keep their rank, are written first: the identifiers then never
+  // show, between two of these ranks, that a rank left no row (IMP-37, DSN-29).
+  const outcomes = outcomeRows(computed, recorded).toSorted(
+    (first, second) => Number('position' in second) - Number('position' in first),
+  );
   const duplicates = computed.preview.events.flatMap((event) =>
     'eventTypeId' in event ? distinctRows(event, recorded) : sameFactRows(event, answers),
   );

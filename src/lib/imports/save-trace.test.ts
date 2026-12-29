@@ -96,8 +96,6 @@ function fact(on: string, members: Members = {}): Members {
   };
 }
 
-const byPosition = [asc(importEventOutcomes.position), asc(importEventOutcomes.id)] as const;
-
 describe('the trace of a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
   let requestId: number;
@@ -207,6 +205,7 @@ describe('the trace of a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     return row;
   }
 
+  /** The outcome rows in the order of their identifiers, the one they were written in. */
   const outcomeRows = async () =>
     db
       .select({
@@ -218,7 +217,7 @@ describe('the trace of a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
         reason: importEventOutcomes.reason,
       })
       .from(importEventOutcomes)
-      .orderBy(...byPosition);
+      .orderBy(asc(importEventOutcomes.id));
 
   const answerRows = async () =>
     db
@@ -240,11 +239,13 @@ describe('the trace of a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
           fact(SAVED_DAY),
           fact(BEFORE_PERIOD),
           fact(DAY_3, { description: undefined }),
-          fact(DAY_4, { [EVENT_TYPE]: UNKNOWN_TYPE }),
+          fact(DAY_4, { [EVENT_TYPE]: UNKNOWN_TYPE, description: undefined }),
         ],
       }),
     );
 
+    // The last event is refused twice, and the trace keeps the first of its refusals alone.
+    expect(computed.preview.events[5]).toHaveProperty('refusals[1].reason', 'description_missing');
     const { importId, importNumber } = await importOf(computed);
     const first = await event(DAY_1, MEDIA_STORM, importId);
     const second = await event(DAY_2, MEDIA_STORM, importId);
