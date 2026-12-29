@@ -51,6 +51,26 @@ export const importsSentences = {
   discardFailedTitle: 'The draft was not discarded',
   loadingDraft: 'Loading the draft',
 
+  // The owner's choices on a preview: the mode, the type of an event whose type was split,
+  // the answers on duplicates, the event not recorded as sensitive data, and the spot check
+  // of the sources with the mark of an inconsistent one (IMP-11, IMP-23, IMP-25, IMP-26,
+  // IMP-28, IMP-37, TAX-30, CL-IMP-28)
+  choiceMode: 'How do you want to import this result?',
+  choiceSplitType: 'The type of this event was split: which new type does it take?',
+  choiceSplitIgnore: 'Ignore this event',
+  choiceSplitAgain: 'Choose again',
+  choiceDuplicate: 'Do these two events report the same fact?',
+  choiceDistinctHint: 'Adds this event all the same, beside the saved one.',
+  choiceDecline: "Don't record — sensitive data",
+  choiceSpotCheckHint:
+    'Optional: open these sources and say whether each is consistent with its event. You can save without it.',
+  choiceOpenSource: 'Open source {k} of event {n}',
+  choiceSourceUnreadable: 'This address cannot be opened: {url}',
+  choiceSourceVerdict: 'Event {n}, source {k}',
+  choiceCorrectFirst:
+    'A source is inconsistent with its event: correct the result before you save it.',
+  choiceInconsistentSource: 'Inconsistent source',
+
   // The historical block of the event page: its title and labels, the words of the {field}
   // of a text warning, the marks of its sources, and the deletion with its reason, its
   // precision, the reminder about the game that followed, its two questions and its

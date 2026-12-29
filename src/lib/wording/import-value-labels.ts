@@ -81,4 +81,9 @@ export const IMPORT_VALUE_LABELS = {
     ['inconsistent', 'Inconsistent'],
     ['inaccessible', 'Inaccessible'],
   ],
+  PossibleDuplicateAnswer: [
+    ['same_fact', 'Same fact'],
+    ['distinct_facts', 'Distinct facts'],
+    ['keep_as_distinct', 'Distinct events'],
+  ],
 } as const;
