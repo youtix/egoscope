@@ -2,7 +2,7 @@
  * The fixed sentences of 02 Event taxonomy in English (glossary section 7) that only the
  * validation screen reads, by name, in commented groups, each naming the requirements it
  * serves. They are read under the keys of taxonomy.ts (`taxonomy.<name>`), beside the
- * sentences of the other type screens.
+ * sentences of the other type screens. The edit screen reads `validationOpenTypeSheet` too.
  */
 export const taxonomyTypeValidateSentences = {
   // The validation of a proposal, /types/[typeId]/validate (TAX-01, TAX-12, TAX-19, CL-IHM-18,

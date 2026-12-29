@@ -18,6 +18,7 @@ import { sensitiveDataSentences } from './sentences/sensitive-data';
 import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
+import { taxonomyTypeEditSentences } from './sentences/taxonomy-type-edit';
 import { taxonomyTypeSheetSentences } from './sentences/taxonomy-type-sheet';
 import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
 import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
@@ -32,6 +33,7 @@ const SENTENCES = {
   players: playersSentences,
   taxonomy: {
     ...taxonomySentences,
+    ...taxonomyTypeEditSentences,
     ...taxonomyTypesMergeSentences,
     ...taxonomyTypeSheetSentences,
     ...taxonomyTypeValidateSentences,
