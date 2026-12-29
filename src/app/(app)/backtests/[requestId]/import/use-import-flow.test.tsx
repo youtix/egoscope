@@ -34,6 +34,8 @@ const REFUSED: Refused = {
   errors: { mode: 'Choose a mode.' },
 };
 const OFFLINE = new TypeError('Failed to fetch');
+// The address of the import screen, where every test starts.
+const SCREEN_PATH = '/backtests/7/import';
 const REPLACEMENT = { deletedCount: 4, correctedCount: 1 };
 
 /** The preview of a result of the request, two of its events refused, one flagged and three not recorded. */
@@ -164,8 +166,16 @@ function browserState() {
     local: Object.entries(localStorage),
     session: Object.entries(sessionStorage),
     cookie: document.cookie,
-    address: location.href,
+    address: `${location.pathname}${location.search}${location.hash}`,
+    historyState: history.state as unknown,
   };
+}
+
+/** Empties the storages and sets the address, so that no test reads what an earlier one left there. */
+function resetBrowser(): void {
+  localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState(null, '', SCREEN_PATH);
 }
 
 /** The form of the paste area, with `text` in its field. */
@@ -225,6 +235,7 @@ const showing = (shown: string) => ({ shown, isOutOfDate: false, refusal: null }
 describe('the flow of an import', () => {
   beforeEach(() => {
     forgetSave();
+    resetBrowser();
   });
 
   describe('the three actions', () => {
@@ -241,11 +252,11 @@ describe('the flow of an import', () => {
       expect(screen()).toStrictEqual(showing('first'));
     });
 
-    it('checks nothing without a text: no field, or a file in it', async () => {
+    it('checks nothing without a text: no field, or a file in it', () => {
       const { actions, flow } = open();
 
-      await flow().check(new FormData());
-      await flow().check(pasteForm(new File([PASTED], 'result.json')));
+      void flow().check(new FormData());
+      void flow().check(pasteForm(new File([PASTED], 'result.json')));
 
       expect(actions.check).not.toHaveBeenCalled();
     });
@@ -305,11 +316,11 @@ describe('the flow of an import', () => {
       },
     );
 
-    it('[IMP-03] sends no update and no save with nothing shown', async () => {
+    it('[IMP-03] sends no update and no save with nothing shown', () => {
       const { actions, flow } = open();
 
-      await flow().update(decisions());
-      await flow().save(decisions());
+      void flow().update(decisions());
+      void flow().save(decisions());
 
       expect(actions.update).not.toHaveBeenCalled();
       expect(actions.save).not.toHaveBeenCalled();
@@ -319,7 +330,7 @@ describe('the flow of an import', () => {
     it('[IMP-03] updates a result refused whole, but neither saves nor remembers it', async () => {
       const { actions, flow } = await openWith(REFUSED_WHOLE);
 
-      await flow().save(decisions());
+      void flow().save(decisions());
       void flow().update(decisions());
 
       expect(actions.save).not.toHaveBeenCalled();
@@ -570,9 +581,8 @@ describe('the flow of an import', () => {
     });
 
     it('[CL-IMP-04] [IMP-37] is kept after the redirect of the save, which goes on, and nowhere else in the browser', async () => {
-      localStorage.setItem('kept', 'before');
-      sessionStorage.setItem('kept', 'before');
-      const before = browserState();
+      localStorage.setItem('other', 'local');
+      sessionStorage.setItem('other', 'session');
       const { save, flow } = await openWith(FIRST);
       const error = redirectError();
 
@@ -580,7 +590,14 @@ describe('the flow of an import', () => {
       await save.fail(error);
 
       expect(await raised).toBe(error);
-      expect(browserState()).toStrictEqual(before);
+      // Written out, and not read before the save: an earlier test may have left the same values.
+      expect(browserState()).toStrictEqual({
+        local: [['other', 'local']],
+        session: [['other', 'session']],
+        cookie: '',
+        address: '/backtests/7/import',
+        historyState: null,
+      });
       expect(savedResult(SUMMARY)).toStrictEqual({
         correctionText: 'Correct events 2 and 6.',
         notRecordedCount: 3,
