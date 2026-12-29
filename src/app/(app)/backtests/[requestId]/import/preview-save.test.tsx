@@ -172,7 +172,7 @@ describe('the reason that holds the save back', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('[IHM-29] [IMP-09] keeps the save of a result refused whole unavailable, in a form or not', async () => {
+  it('[IHM-29] [IMP-09] keeps the save of a result refused whole unavailable', async () => {
     const { container, sent, user } = shown(null);
 
     expect(heldBack('Save', REFUSED_WHOLE)).toBeDisabled();
@@ -230,7 +230,7 @@ describe('the reason that holds the save back', () => {
     await expectAccessible(container);
   });
 
-  it('[IHM-58] offline, says so before any other reason, and saves again once online', async () => {
+  it('[IHM-58] offline, says so before any other reason, which shows again once online', async () => {
     const { sent, user } = shown(previewWith({ tally: { awaitingSplitChoice: 2 } }));
 
     connection(false);
@@ -260,20 +260,12 @@ describe('the reason that holds the save back', () => {
 });
 
 describe('the label of the save', () => {
-  it.each<readonly [string, string, Changes]>([
-    ['[IMP-24]', 'Save accepted events', { tally: { refused: 2 } }],
-    [
-      '[IMP-05] [CL-IMP-18]',
-      'Save 37 recovered events',
-      { tally: { refused: 2 }, recovery: recoveryOf(37) },
-    ],
-    ['[IMP-05] [CL-IMP-18]', 'Save 1 recovered event', { recovery: recoveryOf(1) }],
-    [
-      '[IMP-05] [CL-IMP-18]',
-      'Save the recovered result',
-      { tally: { refused: 2 }, recovery: recoveryOf(0) },
-    ],
-  ])('%s reads "%s"', (_, label, changes) => {
+  it.each<readonly [string, Changes]>([
+    ['Save accepted events', { tally: { refused: 2 } }],
+    ['Save 37 recovered events', { tally: { refused: 2 }, recovery: recoveryOf(37) }],
+    ['Save 1 recovered event', { recovery: recoveryOf(1) }],
+    ['Save the recovered result', { tally: { refused: 2 }, recovery: recoveryOf(0) }],
+  ])('[IMP-05] [CL-IMP-18] [IMP-24] reads "%s"', (label, changes) => {
     shown(previewWith(changes));
 
     expect(screen.getAllByRole('button').map(({ textContent }) => textContent)).toStrictEqual([
@@ -286,14 +278,14 @@ describe('the boxes of the save', () => {
   it.each<Readonly<{ title: string; changes: Changes; label: string; name: string; save: string }>>(
     [
       {
-        title: '[IMP-24] the partial import',
+        title: 'the partial import',
         changes: { tally: { refused: 2 }, confirmations: ['partial_import'] },
         label: PARTIAL,
         name: 'box-a',
         save: 'Save accepted events',
       },
       {
-        title: '[IMP-24] the partial import of one refused event',
+        title: 'the partial import of one refused event',
         changes: { tally: { refused: 1 }, confirmations: ['partial_import'] },
         label:
           '1 refused event will be missing from the backtest until it is corrected and imported again',
@@ -301,35 +293,38 @@ describe('the boxes of the save', () => {
         save: 'Save accepted events',
       },
       {
-        title: '[IMP-08] the canceled request, dated in the zone given,',
+        title: 'the canceled request, dated in the zone given,',
         changes: { ...THREE_BOXES, tally: {}, confirmations: ['canceled_request'] },
         label: CANCELED,
         name: 'box-b',
         save: 'Save',
       },
       {
-        title: '[IMP-07] [CL-IMP-32] the attachment',
+        title: 'the attachment',
         changes: { ...THREE_BOXES, tally: {}, confirmations: ['attachment'] },
         label: ATTACH,
         name: 'box-c',
         save: 'Save',
       },
     ],
-  )('$title is confirmed by one box, sent under its name', async ({ changes, ...expected }) => {
-    const { label, name, save } = expected;
-    const { container, sent, user } = shown(previewWith(changes));
+  )(
+    '[IMP-24] [IMP-08] [IMP-07] [CL-IMP-32] $title is confirmed by one box, sent under its name',
+    async ({ changes, ...expected }) => {
+      const { label, name, save } = expected;
+      const { container, sent, user } = shown(previewWith(changes));
 
-    expect(screen.getAllByRole('checkbox')).toStrictEqual([box(label)]);
-    expect(box(label)).not.toBeChecked();
-    expect(heldBack(save, UNCONFIRMED)).toBeDisabled();
-    await expectAccessible(container);
+      expect(screen.getAllByRole('checkbox')).toStrictEqual([box(label)]);
+      expect(box(label)).not.toBeChecked();
+      expect(heldBack(save, UNCONFIRMED)).toBeDisabled();
+      await expectAccessible(container);
 
-    await user.click(box(label));
-    await expectAccessible(container);
-    await user.click(button(save));
+      await user.click(box(label));
+      await expectAccessible(container);
+      await user.click(button(save));
 
-    expect(sent).toStrictEqual([[[name, 'on']]]);
-  });
+      expect(sent).toStrictEqual([[[name, 'on']]]);
+    },
+  );
 
   it('[IMP-24] [IMP-08] [IMP-07] waits for the last of three boxes, and again once one is unchecked', async () => {
     const { container, sent, user } = shown(previewWith(THREE_BOXES));
