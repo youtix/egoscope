@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, serveTestDatabase } from '@/lib/db';
 
 import { readsAroundPasses } from './fixed-point';
 import { LOT_2_WAITING } from './fixed-point-lot2';
@@ -21,11 +21,12 @@ vi.mock(import('@/lib/link-check'), async (importOriginal) => {
   return { ...original, linkCheck: vi.fn(() => original.fakeLinkCheck()) };
 });
 
-/** A database of its own, closed with the test. */
+/** A database of its own, closed with the test, which the backup of a pass reads through `getDirectDb()`. */
 async function openDatabase(): Promise<Database> {
-  const { db, close } = await createTestDatabase();
-  onTestFinished(close);
-  return db;
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  onTestFinished(serveTestDatabase(database));
+  return database.db;
 }
 
 describe('the seeds of Lot 2 that wait', { timeout: PASSES_TIMEOUT_MS }, () => {

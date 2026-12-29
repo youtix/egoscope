@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, serveTestDatabase } from '@/lib/db';
 import { establishedMappings } from '@/lib/games';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -28,11 +28,27 @@ const AFTER_THE_LEAGUE = toEpochMs(Date.UTC(2027, 0, 11, 14));
 const DAY_MS = 86_400_000;
 const TWO_MONTHS_MS = 60 * DAY_MS;
 
-/** A database of its own, closed with the test. */
+/** A database of its own, closed with the test, which the backup of a pass reads through `getDirectDb()`. */
 async function openDatabase(): Promise<Database> {
-  const { db, close } = await createTestDatabase();
-  onTestFinished(close);
-  return db;
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  onTestFinished(serveTestDatabase(database));
+  return database.db;
+}
+
+/** What the screens show after `write` on a database of its own, which its passes also reach through `getDirectDb()`. */
+async function readsAfter(
+  write: (db: Database) => Promise<void>,
+): Promise<ReadonlyMap<string, unknown>> {
+  const database = await createTestDatabase();
+  const stopServing = serveTestDatabase(database);
+  try {
+    await write(database.db);
+    return await readsOf(database.db);
+  } finally {
+    stopServing();
+    await database.close();
+  }
 }
 
 /** The covered names that map a player to the source, each found by its own seed in a database of its own. */
@@ -64,19 +80,19 @@ describe('several seeds as a fixed point of the tasks', { timeout: PASSES_TIMEOU
   it('shows the same after a seed that a pass came before as after one seed of every name', async () => {
     stopClock();
     const others = COVERED.filter((name) => name !== 'profiled-player');
-    const inTwo = await openDatabase();
-    await seed(inTwo, ['profiled-player']);
-    await settle(inTwo, LOT_1);
-    await seed(inTwo, others);
-    await settle(inTwo, LOT_1);
-    const atOnce = await openDatabase();
+    const inTwo = await readsAfter(async (db) => {
+      await seed(db, ['profiled-player']);
+      await settle(db, LOT_1);
+      await seed(db, others);
+      await settle(db, LOT_1);
+    });
 
-    await seed(atOnce, ['profiled-player', ...others]);
-    await settle(atOnce, LOT_1);
+    const atOnce = await readsAfter(async (db) => {
+      await seed(db, ['profiled-player', ...others]);
+      await settle(db, LOT_1);
+    });
 
-    expect(acrossDatabases(await readsOf(inTwo))).toStrictEqual(
-      acrossDatabases(await readsOf(atOnce)),
-    );
+    expect(acrossDatabases(inTwo)).toStrictEqual(acrossDatabases(atOnce));
   });
 
   it('shows the same after a pass over every mapped player at once, and after a pass two months later', async () => {

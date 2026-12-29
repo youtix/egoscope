@@ -14,6 +14,7 @@ import {
   playerTeamChanges,
   profileValueVersions,
   sensitivityProfiles,
+  serveTestDatabase,
   statsSourceMappings,
   teams,
 } from '@/lib/db';
@@ -85,7 +86,10 @@ describe('the settled statistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const database = await createTestDatabase();
     db = database.db;
     const restoreClock = installFakeClock(fixedClock(AT));
+    // The backup of a pass reads it through `getDirectDb()`.
+    const stopServing = serveTestDatabase(database);
     return async () => {
+      stopServing();
       restoreClock();
       await database.close();
     };

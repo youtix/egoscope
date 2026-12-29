@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, serveTestDatabase } from '@/lib/db';
 import { now, toEpochMs } from '@/lib/time';
 
 import { readsAroundPasses, runDueTasks } from './fixed-point';
@@ -26,11 +26,12 @@ vi.mock(import('@/lib/link-check'), async (importOriginal) => {
 
 const YEAR_MS = 31_536_000_000;
 
-/** A database of its own, closed with the test. */
+/** A database of its own, closed with the test, which the backup of a pass reads through `getDirectDb()`. */
 async function openDatabase(): Promise<Database> {
-  const { db, close } = await createTestDatabase();
-  onTestFinished(close);
-  return db;
+  const database = await createTestDatabase();
+  onTestFinished(database.close);
+  onTestFinished(serveTestDatabase(database));
+  return database.db;
 }
 
 describe('the seeds as a fixed point of the tasks', { timeout: PASSES_TIMEOUT_MS }, () => {
