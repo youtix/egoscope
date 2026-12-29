@@ -403,6 +403,22 @@ describe('ValidationRowBlock', () => {
     expect(screen.queryAllByRole('button')).toStrictEqual([]);
   });
 
+  it('[IHM-35] shows what the screen adds to a row once it is open, after its separate parts', async () => {
+    render(
+      <ValidationRowBlock row={REFUTED_ROW} name={NAME} plain {...DISPLAY}>
+        <p>Added by the screen</p>
+      </ValidationRowBlock>,
+    );
+    const added = screen.getByText('Added by the screen');
+
+    expect(added).not.toBeVisible();
+    await userEvent.setup().click(screen.getByText('Overall, assessment: refuted'));
+
+    expect(added).toBeVisible();
+    const separateParts = screen.getByRole('region', { name: 'Counted apart' });
+    expect(separateParts.compareDocumentPosition(added)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it('[IHM-35] [IHM-50] passes the WCAG 2.2 AA rules, closed and open, and holds no betting word', async () => {
     const user = userEvent.setup();
     const { container } = render(

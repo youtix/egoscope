@@ -67,5 +67,29 @@ export const trackingSentences = {
   noTrackedCaseReason:
     'a case is tracked when an event of the player is detected, or derived from the calendar before its game',
   trackedOnlyProfiles: 'Profiles from tracked cases only',
+
+  // The validation table screen (IHM-35, IHM-51, IHM-56, SUI-23, SUI-28, CL-SUI-04,
+  // CL-SUI-11, CL-SUI-20): what stands for the date of the last parameter change before any;
+  // the heading of the reading rules and the three rules; the button of the filter; the
+  // active filter with the rows it shows of all of them, and what stands for the row of a
+  // player and a type that have none together; the title and the reason of a table without a
+  // measured tracked case; the heading of the rows that are not archived; the name of the row
+  // of a player and a type; and the heading of the late sheets of a row
+  noParameterChange: 'No change yet',
+  readingRules: 'How to read this table',
+  ruleSmallerGap:
+    'Even if the effect is real, the gap of tracked cases will usually be smaller than the announced gap, because the profiles kept are partly those chance favored.',
+  ruleManyRows: 'With many rows, some will look confirmed by chance.',
+  ruleOverallRowFirst: 'The overall row is the first to gather enough cases to say anything.',
+  showRows: 'Show the rows',
+  filteredRows: 'Filtered by {filter}: {k} of {total} rows, the overall rows included',
+  noPairRow:
+    '{player} and {type} have no row together yet: one appears with their first tracked case.',
+  noMeasuredCaseYet: 'No measured tracked case yet',
+  noMeasuredCaseReason:
+    'The table fills by itself: detection or the calendar gives a followed player a new event, and his next game measures its case.',
+  currentRows: 'Current rows',
+  pairName: '{player}, {type}',
+  lateSheets: 'Late sheets',
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
