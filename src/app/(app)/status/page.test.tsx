@@ -10,6 +10,7 @@ import { toEpochMs } from '@/lib/time';
 import { IncidentsSection } from './incidents-section';
 import AppStatusPage from './page';
 import { QuotasSection } from './quotas-section';
+import { RefetchSection } from './refetch-section';
 import { ServicesSection } from './services-section';
 import { StorageSection } from './storage-section';
 import { TasksSection } from './tasks-section';
@@ -35,6 +36,7 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 // Each section proves itself in its own test: the page owns their order and their props.
 vi.mock(import('./tasks-section'), () => ({ TasksSection: vi.fn<typeof TasksSection>() }));
 vi.mock(import('./trigger-section'), () => ({ TriggerSection: vi.fn<typeof TriggerSection>() }));
+vi.mock(import('./refetch-section'), () => ({ RefetchSection: vi.fn<typeof RefetchSection>() }));
 vi.mock(import('./services-section'), () => ({ ServicesSection: vi.fn<typeof ServicesSection>() }));
 vi.mock(import('./incidents-section'), () => ({
   IncidentsSection: vi.fn<typeof IncidentsSection>(),
@@ -99,5 +101,16 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     for (const section of SECTIONS) {
       expect(section).not.toHaveBeenCalled();
     }
+  });
+
+  it('[IHM-70] [STA-44] offers the refetch of statistics after the open incidents and before the quotas', async () => {
+    render(await AppStatusPage());
+
+    expect(RefetchSection).toHaveBeenCalledExactlyOnceWith({}, undefined);
+    const orders = [IncidentsSection, RefetchSection, QuotasSection].map(
+      (section) => vi.mocked(section).mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(orders.every((order) => order > 0)).toBe(true);
+    expect(orders).toStrictEqual(orders.toSorted((left, right) => left - right));
   });
 });
