@@ -9,4 +9,6 @@ export type { HandlerTable, TaskHandlers } from './registry';
 // run-check.ts: runCheckAtOpening
 export { runCheckAtOpening } from './run-check';
 
-// installation-check.ts: checkInstallation, which the sensitive-crosscutting area writes (TRV-47)
+// installation-check.ts: checkInstallation (TRV-47)
+export { checkInstallation } from './installation-check';
+export type { InstallationCheck, ServiceCheck } from './installation-check';
