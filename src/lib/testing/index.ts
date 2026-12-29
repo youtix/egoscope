@@ -114,10 +114,10 @@ export type {
   ByView,
   PlayerWithEveryStatus,
   TrendWithHistory,
+  WorldBase,
 } from './worlds/statistics-sensitivity-lot1';
 // worlds/statistics-sensitivity-lot1-settled.ts
 export { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1-settled';
-export type { WorldBase } from './worlds/statistics-sensitivity-lot1-settled';
 
 // --- collection-detection --------------------------------------------------------
 

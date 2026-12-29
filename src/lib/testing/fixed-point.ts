@@ -216,7 +216,7 @@ async function driveStatisticsUpdate(db: Database, tasks: Registry): Promise<voi
     const at = now();
     const planned = await planDailyUpdate(db, access.source, {
       at,
-      trigger: 'manual',
+      trigger: 'on_demand',
       competitionDay: competitionDayOf(at),
       recentRuns: [],
       pendingCaseDays: new Map(),

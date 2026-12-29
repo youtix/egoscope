@@ -273,7 +273,7 @@ describe('the settled calculations', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     expect(versions).toHaveLength(3);
   });
 
-  it('[DON-05] cites an event for one article of its day, which its import brought and whose link was checked', async () => {
+  it('[IMP-18] cites an event for one article of its day, which its import brought and whose link was checked', async () => {
     const { player, imported } = await profiledPlayer(db);
     const event = await insertHistoricalEvent(db, {
       playerId: player.id,

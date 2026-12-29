@@ -72,6 +72,11 @@ export const PARAMS_BEFORE: EngineParams = {
   },
 };
 
+/** The scenarios of the testing module that this world builds on. */
+export type WorldBase = Readonly<{
+  profiledPlayer: (db: Database) => Promise<ProfiledPlayer>;
+}>;
+
 /** What `birthdayOnNextGameDay` wrote. */
 export type BirthdayGame = Readonly<{
   player: PlayerRow;

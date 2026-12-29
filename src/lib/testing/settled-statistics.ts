@@ -157,7 +157,7 @@ export function withSettledStatistics(
   };
 }
 
-/** The one source of `event`, a press article published on its day, brought by its import, whose link was checked now (DON-05, IMP-17): without a source, a recalculation finds its precedence not established. */
+/** The one source of `event`, a press article published on its day, brought by its import, whose link was checked now (IMP-17, IMP-18): without a source, a recalculation finds its precedence not established. */
 export async function citeEvent(db: Database, event: EventRow): Promise<void> {
   const publicationDateOn = present(event.referenceDateOn, 'the day of the event');
   const url = `https://news.example.com/${event.eventTypeId}/${publicationDateOn}`;

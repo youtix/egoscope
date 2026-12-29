@@ -22,6 +22,7 @@ import {
 
 import type { CalculationSubject } from '../factories/profiles';
 import type { ProfiledPlayer, World } from '../scenarios';
+import type { WorldBase } from './statistics-sensitivity-lot1';
 import type { Database } from '@/lib/db';
 
 // A media storm of the eve of his team's game of 10 November 2026, which the fake source
@@ -94,11 +95,6 @@ async function everyStatus(db: Database, profiled: ProfiledPlayer): Promise<void
   const { profileId } = await settleCalculations(db, scope);
   await changeVerdict(db, { profileId });
 }
-
-/** The scenarios of the testing module that this world builds on. */
-export type WorldBase = Readonly<{
-  profiledPlayer: (db: Database) => Promise<ProfiledPlayer>;
-}>;
 
 /**
  * The world of statistics and sensitivity, Lot 1, built on `base`, the profiled player of
