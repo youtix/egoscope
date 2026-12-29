@@ -36,6 +36,8 @@ const KEEP = 'Keep as it is';
 const RECALCULATING = 'Recalculation in progress';
 const NO_PERFORMANCE =
   'No reason concerns his performance: a case is never excluded or reinstated because of how he played.';
+const NO_DECISION =
+  'No decision is possible on this case as it stands: only a measured case can be excluded, and only an excluded one reinstated.';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
 const COMMENT_MISSING = 'Write a comment: this reason requires one.';
 const EXCLUDED: CaseDecisionState = { status: 'succeeded', message: 'The case is excluded.' };
@@ -402,6 +404,7 @@ describe('the decisions of the case block', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
     const card = screen.getByRole('region', { name: 'Your decision' });
     expect(within(card).getByRole('button', { name: EXCLUDE })).toBeVisible();
+    expect(within(card).queryByText(NO_DECISION)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: REINSTATE })).not.toBeInTheDocument();
     expect(screen.queryByText(RECALCULATING)).not.toBeInTheDocument();
     await expectSound(container);
@@ -422,7 +425,7 @@ describe('the decisions of the case block', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(screen.queryByText(RECALCULATING)).not.toBeInTheDocument();
   });
 
-  it('[CL-SEN-16] shows the notice for a job of its player or a full one, not for one of another player and another type', async () => {
+  it('[CL-SEN-16] shows the notice for a job of its player, not for one of another player and another type', async () => {
     const { db, row } = await servedCase();
     const job = { cause: 'recalculation', recordedAt: new Date(AT) } as const;
     const change = { ...job, scope: 'event_or_case_change' } as const;
@@ -440,19 +443,26 @@ describe('the decisions of the case block', { timeout: DATABASE_TEST_TIMEOUT_MS 
     expect(screen.getByText(RECALCULATING)).toBeVisible();
   });
 
-  it('[SEN-17] [CL-SEN-16] offers no decision on a case that takes none, and still says that its profile is recalculated', async () => {
-    const { db, row } = await servedCase();
-    await db
-      .update(cases)
-      .set({ status: 'not_measurable', statusReason: 'box_score_incomplete' })
-      .where(eq(cases.id, row.id));
-    await db.insert(recalculationJobs).values({ scope: 'full', cause: 'recalculation' });
+  it.each([
+    ['not measurable', { status: 'not_measurable', statusReason: 'box_score_incomplete' }],
+    ['awaiting its game', { status: 'awaiting_game', statusReason: 'game_not_played_yet' }],
+  ] as const)(
+    '[SEN-17] [IHM-25] [CL-SEN-16] offers no decision on a case %s, says why, and still says that its profile is recalculated',
+    async (_name, state) => {
+      const { db, row } = await servedCase();
+      await db.update(cases).set(state).where(eq(cases.id, row.id));
+      await db.insert(recalculationJobs).values({ scope: 'full', cause: 'recalculation' });
 
-    await openCase(row.id);
+      const container = await openCase(row.id);
 
-    expect(screen.queryByRole('region', { name: 'Your decision' })).not.toBeInTheDocument();
-    expect(screen.getByText(RECALCULATING)).toBeVisible();
-  });
+      const card = screen.getByRole('region', { name: 'Your decision' });
+      expect(within(card).getByText(NO_DECISION)).toBeVisible();
+      expect(within(card).queryAllByRole('button')).toStrictEqual([]);
+      expect(within(card).queryAllByRole('radio')).toStrictEqual([]);
+      expect(screen.getByText(RECALCULATING)).toBeVisible();
+      await expectSound(container);
+    },
+  );
 
   it('[SEN-16] [CL-SEN-11] offers to keep the case as it is on a flag not looked at yet, and keeps the flag on the case once it is', async () => {
     const { db, row } = await servedCase();

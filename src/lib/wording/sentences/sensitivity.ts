@@ -220,11 +220,14 @@ export const sensitivitySentences = {
   incompleteProfiles: 'Players with an incomplete profile',
 
   // The case decisions, on the case detail (SEN-16, SEN-17, IHM-25, CL-IHM-18, CL-SEN-11):
-  // the form that excludes a measured case or reinstates an excluded one, its reminder that
-  // no reason concerns performance, {reason} being the label of the one that requires a
-  // comment; what each decision answers, and each refusal with what to put right, {status}
-  // being the label of the case's status; and "Keep as it is" on a review flag not looked at
+  // the form that excludes a measured case or reinstates an excluded one, or why a case in
+  // another state takes no decision; its reminder that no reason concerns performance,
+  // {reason} being the label of the one that requires a comment; what each decision answers,
+  // and each refusal with what to put right, {status} being the label of the case's status;
+  // and "Keep as it is" on a review flag not looked at
   yourDecision: 'Your decision',
+  caseTakesNoDecision:
+    'No decision is possible on this case as it stands: only a measured case can be excluded, and only an excluded one reinstated.',
   decisionReminder:
     'No reason concerns his performance: a case is never excluded or reinstated because of how he played.',
   decisionCommentHint: 'Required for the reason "{reason}": say in a few words why.',

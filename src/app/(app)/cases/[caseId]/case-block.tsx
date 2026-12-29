@@ -134,7 +134,7 @@ function summaryOf(detail: CaseDetail, zone: string): readonly Fact[] {
  * What the owner can do on the case (SEN-16, SEN-17, IHM-25): each review flag he has not
  * looked at yet; the notice of a recalculation that covers its profile, on a case that takes
  * no decision too, since its status above may wait for the same job (CL-SEN-16); and the
- * decision that the case can take now, when it takes one.
+ * decision that the case can take now, or why it takes none.
  */
 async function decisionPartOf(db: Database, detail: CaseDetail): Promise<ReactElement> {
   const { id, playerId, eventTypeId, possibleDecision, reviewFlags, rowVersion } = detail;
@@ -150,16 +150,18 @@ async function decisionPartOf(db: Database, detail: CaseDetail): Promise<ReactEl
       {(await isRecalculating(db, playerId, eventTypeId)) && (
         <StatusPill label={sentence('sensitivity.recalculationInProgress')} tone="info" />
       )}
-      {possibleDecision !== null && (
-        <NamedCard title={sentence('sensitivity.yourDecision')}>
+      <NamedCard title={sentence('sensitivity.yourDecision')}>
+        {possibleDecision === null ? (
+          <p>{sentence('sensitivity.caseTakesNoDecision')}</p>
+        ) : (
           <CaseDecisionForm
             action={decideCase}
             caseId={id}
             kind={possibleDecision}
             version={rowVersion}
           />
-        </NamedCard>
-      )}
+        )}
+      </NamedCard>
     </>
   );
 }
@@ -170,7 +172,8 @@ async function decisionPartOf(db: Database, detail: CaseDetail): Promise<ReactEl
  * events with their sources or derived game and their context indications with their
  * origin; the three numbers of its gap with the minutes behind them; its criteria with
  * their triggering values; its review flags and mentions; its manual decisions, with the
- * form that excludes or reinstates it; its history. An address that names no case shows "This item no longer exists" (CL-IHM-19).
+ * form that excludes or reinstates it, or why it takes no decision; its history. An address
+ * that names no case shows "This item no longer exists" (CL-IHM-19).
  */
 export async function CaseBlock({ caseId }: Readonly<{ caseId: string }>): Promise<ReactNode> {
   const { db, zone } = await screenContext();

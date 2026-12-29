@@ -369,7 +369,7 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       },
     );
 
-    it('[CL-IHM-18] [CL-IHM-34] answers a stale form with the case as it now stands, before any remark on its reason and comment, and runs nothing', async () => {
+    it('[CL-IHM-18] [CL-IHM-34] answers a stale form, one without a reason too, with the case as it now stands, before any remark on its reason and comment, and runs nothing', async () => {
       const { db, row } = await servedCase();
       const reason = 'criterion_unsuited_to_case';
       // The other device excluded the case, then reinstated it: it is measured again.
@@ -381,23 +381,25 @@ describe('the actions of the case', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
       const before = await traces(db, row.id);
       steps.length = 0;
       refresh.mockClear();
-      const form = formOf({ reason: 'no_such_reason', comment: 'a'.repeat(MAX_LENGTH + 1) });
+      const invalid = { reason: 'no_such_reason', comment: 'a'.repeat(MAX_LENGTH + 1) };
 
-      await expect(
-        decideCase(targetOf('exclude', row.id, row.rowVersion), form),
-      ).resolves.toStrictEqual({
-        status: 'changed_elsewhere',
-        message: CHANGED_MESSAGE,
-        current: {
-          version: row.rowVersion + 2,
-          facts: [
-            ['Status', 'Measured'],
-            ['Manual decision', 'Reinstate'],
-            ['Reason', 'Criterion unsuited to this case'],
-            ['Comment', 'He started that game.'],
-          ],
-        },
-      });
+      for (const fields of [invalid, {}]) {
+        await expect(
+          decideCase(targetOf('exclude', row.id, row.rowVersion), formOf(fields)),
+        ).resolves.toStrictEqual({
+          status: 'changed_elsewhere',
+          message: CHANGED_MESSAGE,
+          current: {
+            version: row.rowVersion + 2,
+            facts: [
+              ['Status', 'Measured'],
+              ['Manual decision', 'Reinstate'],
+              ['Reason', 'Criterion unsuited to this case'],
+              ['Comment', 'He started that game.'],
+            ],
+          },
+        });
+      }
 
       await expect(traces(db, row.id)).resolves.toStrictEqual(before);
       expect(steps).not.toContain(RUN_REQUESTED);
