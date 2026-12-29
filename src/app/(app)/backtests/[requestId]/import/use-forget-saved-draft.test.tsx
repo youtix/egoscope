@@ -159,6 +159,7 @@ describe('the paste area once its import is saved', () => {
     return async () => {
       await workEnded();
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     };
   });
 
@@ -196,13 +197,15 @@ describe('the paste area once its import is saved', () => {
     expect(field()).toHaveValue(CORRECTED);
   });
 
-  it('[IHM-42] keeps a text pasted afterwards when Next.js hides the screen and shows it again', async () => {
+  it('[IHM-42] keeps a text pasted offline afterwards when Next.js hides the screen and shows it again', async () => {
     const { server } = fakeServer();
     const screenIn = (mode: 'visible' | 'hidden') => (
       <Activity mode={mode}>{area(server, { isJustSaved: true })}</Activity>
     );
     const { rerender } = render(screenIn('visible'));
     await workEnded();
+    // Offline, the device holds the only copy: no contact can bring a forgotten one back.
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     await paste(CORRECTED);
 
     rerender(screenIn('hidden'));
