@@ -90,10 +90,18 @@ async function seedEvent(
   return id;
 }
 
+/** The bounds of a call that the audit makes to the backup storage itself. */
+const storageCall = () => ({
+  deadline: toEpochMs(now() + HOUR_MS),
+  signal: new AbortController().signal,
+});
+
 /**
  * Writes the world of the audit in `db`: the invented player with a season of games, the two
  * events of the fixtures, and a finished run of the daily statistics update and of the weekly
  * backup, so that neither comes due during the audit, whether or not it is in the registry.
+ * The fake backup storage has its container, as once a first backup has run (TRV-50): the
+ * purge lists the stored backups there, and a container that is missing opens an incident.
  */
 export async function seedAuditWorld(db: Database, clock: FixedClock): Promise<AuditWorld> {
   await insertEventType(db);
@@ -110,6 +118,7 @@ export async function seedAuditWorld(db: Database, clock: FixedClock): Promise<A
     { ...run, taskKey: 'statistics-update' },
     { ...run, taskKey: 'backup' },
   ]);
+  await fakeBackupStorage().ensureContainer(storageCall());
   return {
     db,
     clock,
@@ -132,8 +141,8 @@ export async function requestSeasonGames({ db }: AuditWorld): Promise<void> {
 
 /** Asks for a backup by hand, and says whether the storage failed it. */
 export async function isBackupFailed({ db }: AuditWorld): Promise<boolean> {
-  const context = { deadline: toEpochMs(now() + HOUR_MS), signal: new AbortController().signal };
-  const backup = await runBackup(db, { kind: 'manual', storage: backupStorage(), context });
+  const access = { storage: backupStorage(), context: storageCall() };
+  const backup = await runBackup(db, { kind: 'manual', ...access });
   return !backup.ok;
 }
 

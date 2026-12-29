@@ -75,7 +75,8 @@ export function secretMarkers(names: readonly string[]): readonly SecretMarker[]
 /**
  * Fails, over `world`, a call of the statistics source and one of the backup storage for each
  * status of `statuses`, which `answerWith` makes the network answer: says whether every pass
- * ran and every backup failed. No operation of it reads the process database.
+ * ran and every backup failed. The purge of the first pass calls the storage too, and fails
+ * there. No operation of it reads the process database.
  */
 export async function isEveryServiceFailed(
   world: AuditWorld,

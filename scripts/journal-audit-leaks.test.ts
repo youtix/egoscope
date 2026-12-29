@@ -204,17 +204,25 @@ describe('the texts that the journal never holds', () => {
         .from(journalEntries)
         .where(eq(journalEntries.messageKey, 'service_call_failed'))
         .orderBy(journalEntries.id);
+      // The first pass also runs the purge of the day, which lists the stored backups.
       expect(failures.map(({ params }) => params)).toStrictEqual([
         { service: 'stats_source' },
+        { service: 'backup_storage' },
         { service: 'backup_storage' },
         { service: 'stats_source' },
         { service: 'backup_storage' },
       ]);
       const token = secrets.find(({ name }) => name === 'BACKUP_GITHUB_TOKEN')?.value ?? '';
-      // Both services failed by the answers of this network, once for each status.
+      // Both services failed by the answers of this network, for each status.
       const sourceCall = { host: 'github.com', authorization: null };
       const storageCall = { host: 'api.github.com', authorization: `Bearer ${token}` };
-      expect(received).toStrictEqual([sourceCall, storageCall, sourceCall, storageCall]);
+      expect(received).toStrictEqual([
+        sourceCall,
+        storageCall,
+        storageCall,
+        sourceCall,
+        storageCall,
+      ]);
     },
   );
 });

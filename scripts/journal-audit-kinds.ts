@@ -96,6 +96,7 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ),
   ...provenBy('collection/sources', 'press_source_added', 'press_source_edited'),
   ...provenBy('games/ingest', 'stats_status_unknown'),
+  ...provenBy('games/mapping', 'mapping_confirmed', 'mapping_changed'),
   ...provenBy('incidents/hide', 'incident_hidden'),
   ...provenBy('incidents/lifecycle', 'warning_opened', 'reminder_opened', 'incident_closed'),
   ...provenBy(
@@ -157,7 +158,6 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...toCome('#242', 'import_saved'),
   ...toCome('#235', 'player_data_deleted'),
   ...toCome('#251', 'installation_check_passed', 'installation_check_failed'),
-  ...toCome('#873', 'mapping_confirmed', 'mapping_changed'),
   ...toCome('#254', 'statistics_refetch_requested'),
   // Lot 2, still to come: the audits of its areas prove them (TEL-34).
   ...toCome(
