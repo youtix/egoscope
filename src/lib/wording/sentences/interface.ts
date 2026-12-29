@@ -358,5 +358,12 @@ export const interfaceSentences = {
   helpDataSource: 'Data source',
   helpGlossaryTitle: 'Glossary',
 
+  // The last updates of Home (IHM-19, CL-TRV-23): the source's refresh that the last statistics
+  // update fetched, or that none was made, and the button that reads Home again
+  lastStatisticsUpdate: 'Last statistics update',
+  sourceDataOf: 'Source data of {date}',
+  neverUpdated: 'Never',
+  refreshHome: 'Refresh Home',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

@@ -183,7 +183,7 @@ describe('a proposed supplement in the to-do list', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent)
         .slice(1),
-    ).toStrictEqual(['Media storm, uncovered from Tuesday 3 March 2026', 'Public feud']);
+    ).toStrictEqual(['Media storm, uncovered from Tue 3 Mar 2026', 'Public feud']);
     expect(screen.getByText('Accepting it updates the request BKT-2026-0012.')).toBeVisible();
     expect(screen.queryByText(/does not cover/u)).not.toBeInTheDocument();
     await expect(violations(container)).resolves.toStrictEqual([]);

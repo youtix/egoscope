@@ -43,7 +43,7 @@ function IncidentItem({ item, context }: ItemProps<IncidentTodoItem>): ReactNode
       <ItemLink href={paths.status()} text={incidentName(item)} />
       <p>
         {sentence('interface.todoIncidentSince', {
-          date: formatInstant(item.startedAt, context.zone, 'full'),
+          date: formatInstant(item.startedAt, context.zone, 'short'),
         })}
       </p>
       <p>{item.consequence}</p>
@@ -60,7 +60,7 @@ function TypeProposalItem({ item, context }: ItemProps<TypeProposalTodoItem>): R
       <p>{valueLabel('EventTypeOrigin', item.origin)}</p>
       <p>
         {sentence('interface.typeProposedOn', {
-          date: formatInstant(item.proposedAt, context.zone, 'full'),
+          date: formatInstant(item.proposedAt, context.zone, 'short'),
         })}
       </p>
     </>
@@ -70,9 +70,9 @@ function TypeProposalItem({ item, context }: ItemProps<TypeProposalTodoItem>): R
 /** The reference date of an event to review: its day, or its instant in the owner's zone. */
 function referenceDateOf(item: EventReviewTodoItem, zone: string): string | null {
   if (item.referenceDateOn !== null) {
-    return formatDate(item.referenceDateOn, 'full');
+    return formatDate(item.referenceDateOn, 'short');
   }
-  return item.referenceAt === null ? null : formatInstant(item.referenceAt, zone, 'full');
+  return item.referenceAt === null ? null : formatInstant(item.referenceAt, zone, 'short');
 }
 
 /** An event to requalify or to distribute (TAX-25, TAX-29), on the review screen of its type. */
@@ -107,7 +107,7 @@ function CaseReviewItem({ item }: ItemProps<CaseReviewTodoItem>): ReactNode {
           type: item.type.name,
         })}
       />
-      <p>{sentence('interface.caseGameDay', { date: formatDate(item.gameDay, 'full') })}</p>
+      <p>{sentence('interface.caseGameDay', { date: formatDate(item.gameDay, 'short') })}</p>
     </>
   );
 }
@@ -202,7 +202,7 @@ async function teamNamesFor(db: Database, list: TodoList): Promise<ReadonlyMap<n
  * The to-do list of Home (IHM-20): the sections of `todo.todoList` in their fixed order,
  * an empty one left out, "Nothing to do right now" when no item is left, the count of the
  * hidden incidents shown even then (CL-IHM-20); each item a link to its
- * screen, its instants written in full in the owner's zone (CL-IHM-04), "Hide" on an
+ * screen, its dates in the short form under the zone that Home states (CL-IHM-04), "Hide" on an
  * incident with the count of the hidden ones (CL-IHM-20) and "Not now" on a pause
  * suggestion (JOU-22). Read at the time of the request; a server without a database is a
  * deployment fault, which the error screen shows.

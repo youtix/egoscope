@@ -73,7 +73,7 @@ export function SupplementItem({ item }: ItemProps<SupplementTodoItem>): ReactNo
                   ? eventType.name
                   : sentence('interface.uncoveredFrom', {
                       type: eventType.name,
-                      date: formatDate(toIsoDate(firstUncoveredOn), 'full'),
+                      date: formatDate(toIsoDate(firstUncoveredOn), 'short'),
                     })}
               </li>
             ))}

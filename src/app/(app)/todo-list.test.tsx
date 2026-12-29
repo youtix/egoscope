@@ -237,7 +237,7 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await expect(violations(container)).resolves.toStrictEqual([]);
   });
 
-  it('[IHM-20] [CL-IHM-04] writes each item with its facts, its dates in full in the zone of the owner', async () => {
+  it('[IHM-20] [CL-IHM-04] writes each item with its facts, its dates in the short form in the zone of the owner', async () => {
     const db = await servedDatabase();
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
     await everySection(db);
@@ -246,7 +246,7 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
     // One item and no hidden incident: no count of hidden incidents.
     expect(sectionOf('Incidents')).toHaveTextContent(
-      /^IncidentsBackup failedSince Sunday 22 November 2026, 20:00 New York timeYour data has no recent backup\.Hide$/u,
+      /^IncidentsBackup failedSince Sun 22 Nov 2026, 20:00Your data has no recent backup\.Hide$/u,
     );
     expect(itemsOf('Players')).toStrictEqual([
       'You follow 3 active players, fewer than the indicative minimum of 20. Up to 30 can be active.Add a player',
@@ -254,11 +254,11 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       'Suggest pausing Soren VailNot now',
     ]);
     expect(itemsOf('Proposed types')).toStrictEqual([
-      'Tattoo revealExplorationProposed on Monday 23 November 2026, 23:00 New York time',
+      'Tattoo revealExplorationProposed on Mon 23 Nov 2026, 23:00',
     ]);
     expect(itemsOf('Events and cases to review')).toStrictEqual([
-      'To requalify: an event of Ansel Varga (Media storm)Reference dateWednesday 20 November 2024',
-      'Ejected during the game: a case of Ansel Varga (Media storm)Game of Tuesday 22 October 2024',
+      'To requalify: an event of Ansel Varga (Media storm)Reference dateWed 20 Nov 2024',
+      'Ejected during the game: a case of Ansel Varga (Media storm)Game of Tue 22 Oct 2024',
     ]);
     expect(itemsOf('Backtest requests to do')[0]).toContain('Prompt copied');
   });
@@ -437,20 +437,18 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
 
     expect(linksOf('Incidents')[0]).toStrictEqual(['Quota warning — Database', '/status']);
     expect(itemsOf('Events and cases to review')).toStrictEqual([
-      `To requalify: an event of ${player.displayName} (Media storm)Reference dateTuesday 24 November 2026, 06:00 Paris time`,
+      `To requalify: an event of ${player.displayName} (Media storm)Reference dateTue 24 Nov 2026, 06:00`,
     ]);
     const review = within(sectionOf('Events and cases to review'));
     expect(review.getByRole('term')).toHaveTextContent(/^Reference date$/u);
-    expect(review.getByRole('definition')).toHaveTextContent(
-      /^Tuesday 24 November 2026, 06:00 Paris time$/u,
-    );
+    expect(review.getByRole('definition')).toHaveTextContent(/^Tue 24 Nov 2026, 06:00$/u);
 
     view.unmount();
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
     await shown();
 
     expect(itemsOf('Events and cases to review')).toStrictEqual([
-      `To requalify: an event of ${player.displayName} (Media storm)Reference dateTuesday 24 November 2026, 00:00 New York time`,
+      `To requalify: an event of ${player.displayName} (Media storm)Reference dateTue 24 Nov 2026, 00:00`,
     ]);
   });
 

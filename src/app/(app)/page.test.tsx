@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { redirect } from 'next/navigation';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { guardScreen } from '@/lib/navigation';
 import { toEpochMs } from '@/lib/time';
 
 import HomePage from './page';
+import { zoneStatement } from './zone-statement';
 
 // The guard proves itself on a database of its own (screen-guard.test.ts): the page owns
 // the path it passes, and that a redirect of the guard stops it.
@@ -16,9 +17,20 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
   guardScreen: vi.fn(),
 }));
 
-// The blocks read the database and have their own tests (todo-list.test.tsx,
-// first-launch.test.tsx): the page owns that it shows them, in their order. The stand-ins
-// answer at once, since a component that awaits cannot render in jsdom.
+// The statement of the zone reads the setting, and proves itself in zone-statement.test.ts.
+vi.mock(import('./zone-statement'), () => ({ zoneStatement: vi.fn() }));
+
+// The blocks read the database, and each has its own test file beside it: the page owns that
+// it shows them, in their order. The stand-ins answer at once, since a component that awaits
+// cannot render in jsdom.
+// @ts-expect-error -- the real component is async, its stand-in is not
+vi.mock(import('./system-banners'), () => ({
+  SystemBanners: () => <p>The system banners block</p>,
+}));
+// @ts-expect-error -- the real component is async, its stand-in is not
+vi.mock(import('./last-updates'), () => ({
+  LastUpdates: () => <p>The last-updates block</p>,
+}));
 // @ts-expect-error -- the real component is async, its stand-in is not
 vi.mock(import('./todo-list'), () => ({
   TodoListBlock: () => <p>The to-do list block</p>,
@@ -55,7 +67,11 @@ function redirection(): Error {
 }
 
 describe('HomePage', () => {
-  it('[IHM-16] shows the placeholder of Home, with its title, to a signed-in owner', async () => {
+  beforeEach(() => {
+    vi.mocked(zoneStatement).mockResolvedValue('Times in Tokyo time');
+  });
+
+  it('[IHM-16] shows Home, with its title, to a signed-in owner', async () => {
     vi.mocked(guardScreen).mockResolvedValue(SESSION);
 
     render(await HomePage());
@@ -99,6 +115,33 @@ describe('HomePage', () => {
     expect(title.compareDocumentPosition(banner)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(banner.compareDocumentPosition(todoList)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(banner.compareDocumentPosition(firstLaunch)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('[CL-IHM-04] states the zone of its times once, in its header', async () => {
+    vi.mocked(guardScreen).mockResolvedValue(SESSION);
+
+    render(await HomePage());
+
+    expect(within(screen.getByRole('banner')).getByText('Times in Tokyo time')).toBeVisible();
+    expect(screen.getAllByText(/Times in/u)).toHaveLength(1);
+  });
+
+  it('[IHM-19] shows its blocks in the order of Home', async () => {
+    vi.mocked(guardScreen).mockResolvedValue(SESSION);
+
+    render(await HomePage());
+
+    expect(
+      screen
+        .getAllByText(/^The .* block$|^Backtest in progress/u)
+        .map((block) => block.textContent),
+    ).toStrictEqual([
+      'Backtest in progress: a stand-in',
+      'The system banners block',
+      'The to-do list block',
+      'The last-updates block',
+      'The first-launch block',
+    ]);
   });
 
   it('[IHM-10] sends a device without a session to the login page, which returns to Home', async () => {
