@@ -4,11 +4,13 @@ import { useState } from 'react';
 
 import { checkPastedTextSize } from '@/lib/ai-exchange';
 import { usePasteDraft } from '@/lib/device-drafts';
+import { OnlineOnlySubmit } from '@/lib/offline';
 import { formatInstant } from '@/lib/time';
 import { Button, ConfirmDialog, Form, FormField, Notice, PasteArea, Skeleton } from '@/lib/ui';
 import { formatMegabytes, label, sentence } from '@/lib/wording';
 
 import { TextReceived } from './text-received';
+import { useForgetSavedDraft } from './use-forget-saved-draft';
 
 import type { DraftServer, PasteDraft } from '@/lib/device-drafts';
 import type { FieldErrors } from '@/lib/ui';
@@ -36,6 +38,8 @@ export type ResearchResultPasteAreaProps = Readonly<{
   /** What the last check refused, by field (CL-IHM-18). */
   errors?: FieldErrors | undefined;
   message?: string | undefined;
+  /** Whether this tab has just saved the import: the device then forgets its copy of the draft. */
+  isJustSaved?: boolean;
 }>;
 
 /** The words that tell the state of the draft, if the screen holds one (IHM-28, IHM-42). */
@@ -85,7 +89,7 @@ function DiscardDraft({ draft }: Readonly<{ draft: PasteDraft }>): ReactNode {
  * each change and on the server when online (IHM-42), the button that pastes the clipboard,
  * the picker of a text file, the characters received and the end of the text, and the
  * check, which waits while the text is empty or over the size limit in UTF-8 bytes
- * (CL-IMP-27). The text goes nowhere but into its draft and the check action. Render it
+ * (CL-IMP-27), and while the device is offline (IHM-58). The text goes nowhere but into its draft and the check action. Render it
  * where the screen has no Form of its own: it holds the form of the check and that of the
  * discard.
  */
@@ -97,8 +101,10 @@ export function ResearchResultPasteArea({
   checkAction,
   errors,
   message,
+  isJustSaved,
 }: ResearchResultPasteAreaProps): ReactNode {
   const draft = usePasteDraft({ kind: 'research_result', requestId }, server);
+  useForgetSavedDraft(draft, isJustSaved === true);
   if (!draft.ready) {
     return <Skeleton label={sentence('imports.loadingDraft')} lines={SKELETON_LINES} />;
   }
@@ -142,9 +148,7 @@ export function ResearchResultPasteArea({
         <Notice tone="warning" message={offlineDiscarded} />
         <p className="text-sm text-ink-muted">{draftStatus(draft, timeZone)}</p>
         <div className="flex flex-wrap gap-2">
-          <Button
-            type="submit"
-            variant="primary"
+          <OnlineOnlySubmit
             label={sentence('imports.checkButton')}
             {...(checkWaits === undefined ? {} : { disabledReason: checkWaits })}
           />
