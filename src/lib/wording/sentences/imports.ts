@@ -20,6 +20,38 @@ export const importsSentences = {
   saveRecoveredEvents: 'Save {k} recovered {k|event|events}',
   saveRecoveredResult: 'Save the recovered result',
 
+  // The save of an import preview: its label, why it is unavailable, the boxes that it asks
+  // for, and the dialog of the events once withdrawn and of a replacement (IHM-29, IMP-07 to
+  // IMP-09, IMP-24, IMP-29, CL-IMP-28, CL-IMP-32)
+  saveGateSave: 'Save',
+  saveGateAccepted: 'Save accepted events',
+  saveGateRefused:
+    'The whole result is refused, so nothing can be saved: do what its error message says first.',
+  saveGateAwaitingTypes:
+    '{n} {n|event awaits its type|events await their type}: choose {n|it|each} first.',
+  saveGateAwaitingAnswers:
+    '{n} {n|event awaits|events await} your answer on a possible duplicate: give {n|it|each} first.',
+  saveGateUnconfirmed: 'Check each box above to confirm, then save.',
+  saveGatePartialImport:
+    '{n} refused {n|event|events} will be missing from the backtest until {n|it is|they are} corrected and imported again',
+  saveGateCanceledRequest: 'This request was canceled on {date}: import anyway?',
+  saveGateNotNamed: 'This result does not clearly name this request and its player.',
+  saveGateFormerIdentifier:
+    'This result carries the identifier of a player whose data were deleted.',
+  saveGateAttach: 'Attach this result to request {reference}',
+  saveGateTitle: 'Save this import?',
+  saveGateAdds: 'This save adds {n} {n|event|events}.',
+  saveGateWithdrawals:
+    '{n} of the events to record {n|matches|match} an event you withdrew. Recording {n|it takes that withdrawal|them takes those withdrawals} back.',
+  saveGateBack: 'Back to the preview',
+  saveGateReplaceContinue: 'Continue to the replacement',
+  saveGateReplaceTitle: 'Replace the recorded events?',
+  saveGateReplace:
+    'This replacement deletes {n} historical {n|event|events}. None was corrected by hand. This cannot be undone.',
+  saveGateReplaceCorrected:
+    'This replacement deletes {n} historical {n|event|events}. {k} {k|was|were} corrected by hand: {k|its|their} corrections are lost. This cannot be undone.',
+  saveGateReplaceConfirm: 'Replace and save',
+
   // The paste area of the import screen: its labels, what it says of the clipboard, the file
   // and the text received, and the confirmation of discarding the draft (IMP-02, IHM-28,
   // IHM-42, IHM-58, CL-IMP-27)
