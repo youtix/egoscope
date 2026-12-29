@@ -163,6 +163,14 @@ async function listedSeasons(
   return bySeason;
 }
 
+/**
+ * Whether the directory of `season` lists the player while its box scores are not stored for
+ * them (CL-STA-12): stored data alone cannot yet tell a player who played no game of that
+ * season from one whose games are still to read (STA-46).
+ */
+const isAwaitingBoxScores = (listed: CareerSeasons['listedSeasons'], season: string): boolean =>
+  listed.some((one) => one.season === season && !one.areBoxScoresStored);
+
 /** The instant from which his team games may be games missed: his last game played, or the start of his first stint when he has played none. */
 function missedFrom({ lines, stints }: MappedPlayer): number {
   return lines.length > 0
@@ -200,13 +208,17 @@ const EXCLUDED = {
  * Stores, for every player that `mappedPlayers` gives, the indicators of the player page:
  * games played and average minutes of the season covered, last game played and consecutive
  * team games missed since (STA-46, CL-STA-21); and his first NBA game, null for "date
- * unknown" while the box scores of a season listing him are not stored or when his earliest
- * listed season is `firstCoveredSeason`, the stats-source port's constant (STA-47,
- * CL-STA-12); from stored data only (STA-43). A player whose season the stored spans cannot
- * tell keeps his row as it is (CL-STA-28). The rows that `mappedPlayers` locks stay locked
- * until the caller's transaction ends, so that no reader takes the values of a former
- * identity (STA-46, STA-47, CL-JOU-11, CL-STA-12): it states the rule, the players left out
- * and the lock order.
+ * unknown" while the box scores of a season listing him are not stored or when his
+ * earliest listed season is `firstCoveredSeason`, the stats-source port's constant
+ * (STA-47, CL-STA-12); from stored data only (STA-43). A player whose season the stored
+ * spans cannot tell keeps his row as it is (CL-STA-28). So does a player whom the
+ * directory of the season covered lists while its box scores are not stored for them, read
+ * since their mapping was established (STA-46, CL-STA-12): a player without a row gets
+ * none, so that no reader takes lines still to read for games missed, and neither list
+ * names that player. The rows that `mappedPlayers` locks stay locked until the caller's
+ * transaction ends, so that no reader takes the values of a former identity (STA-46,
+ * STA-47, CL-JOU-11, CL-STA-12): it states the rule, the players left out and the lock
+ * order.
  */
 export async function refreshIndicators(
   tx: Transaction,
@@ -227,6 +239,9 @@ export async function refreshIndicators(
     const first = firstNbaGameOf(player.lines, career, seasons);
     if (!indicators.ok || !first.ok) {
       seasonNotRead.push(player.playerId);
+      return [];
+    }
+    if (isAwaitingBoxScores(career.listedSeasons, indicators.indicators.indicatorSeason)) {
       return [];
     }
     const { firstNbaGame } = first;
