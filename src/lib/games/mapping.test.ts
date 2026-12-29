@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -113,11 +113,12 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
     return pending.map((mapping) => refsOf(mapping.candidates));
   }
 
-  /** The entries of the activity journal, oldest first, each with its key and its player. */
+  /** The journal's entries, oldest first, each with its key and its player, but the one that covering the season leaves. */
   async function journal() {
     const entries = await db
       .select({ messageKey: journalEntries.messageKey, playerId: journalEntries.playerId })
       .from(journalEntries)
+      .where(ne(journalEntries.messageKey, 'calculation_parameter_changed'))
       .orderBy(asc(journalEntries.id));
     return entries.map((entry) => [entry.messageKey, entry.playerId]);
   }
@@ -539,21 +540,15 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
     await isDirectoryUpdated();
     const playerId = await follow('p02');
     await mark(playerId);
-    const toEstablish = await mappingOf(playerId);
     const { id } = await insertPlayer(db, { source: 'p09' });
-    const established = await mappingOf(id);
-    expect([toEstablish?.status, established?.status]).toStrictEqual([
-      'to_establish',
-      'established',
-    ]);
+    const mappings = async () => [await mappingOf(playerId), await mappingOf(id)];
+    const before = await mappings();
+    expect(before).toMatchObject([{ status: 'to_establish' }, { status: 'established' }]);
 
     await rollBackAfter(async (tx) => confirmMapping(tx, { playerId, sourcePlayerRef: 'p02' }));
     await rollBackAfter(async (tx) => changeMapping(tx, { playerId: id }));
 
     expect(await journal()).toStrictEqual([]);
-    expect([await mappingOf(playerId), await mappingOf(id)]).toStrictEqual([
-      toEstablish,
-      established,
-    ]);
+    expect(await mappings()).toStrictEqual(before);
   });
 });
