@@ -83,5 +83,25 @@ export const playersSentences = {
   sharedWith: 'Shared with {player}',
   openPlayerPage: 'Open the player page',
 
+  // The add-a-player screen: the criteria recalled with their reasons, the active players
+  // against the maximum, and the candidates of the stats source (IHM-66, JOU-01, JOU-04,
+  // JOU-10, CL-JOU-04, CL-STA-29)
+  criteriaTitle: 'Selection criteria',
+  criterionLeague: 'He plays in the NBA.',
+  criterionTalent:
+    'He is a leading player with large, regular playing time: the effect sought supposes talent, and reduced playing time gives mostly doubtful cases.',
+  criterionExposure:
+    'The English and French press cover him widely: little exposure gives few events that the press reports and dates.',
+  egoNotCriterion: 'Ego sensitivity is not an entry criterion: the backtest is there to reveal it.',
+  activeAgainstMaximum: '{n} of {max} active {max|player|players}',
+  candidatesInSource: 'Candidates in the stats source',
+  candidatesFound: '{n} {n|candidate|candidates} found',
+  noCandidateFits: 'None of them: establish the mapping later',
+  noCandidateFound:
+    'No player of the stats source has a name close to these: check the spelling, or add him now and confirm his identity later.',
+  candidatesFollowed: 'Already among your players',
+  directoryLoading:
+    "The stats source's player directory is still loading. Candidates appear once it is ready.",
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
