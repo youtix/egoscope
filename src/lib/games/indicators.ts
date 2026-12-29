@@ -103,12 +103,15 @@ async function lockedMappings(tx: Transaction): Promise<ReadonlyMap<PlayerId, So
  * and the refresh then writes the indicators row. `changeMapping` takes the mapping, then
  * the indicators row, so both take the mapping first. `players.deleteRows` takes the
  * player's row, then by its cascades the indicators row before the mapping. The player file
- * takes the mapping, then the player's row. No one order suits them all, which is why
- * neither lock here is waited for: whoever wants a row locked here waits for this
- * transaction's end, and this transaction waits for none of them at these two reads. A later
- * write of it can still wait for another unit: one that marks unavailable a line which a
- * unit beside it is inserting deadlocks with it when that unit then locks the player for
- * update; the scheduler's single pass runs one unit at a time.
+ * takes the mapping, then the player's row. The journal entry that `changeMapping` and
+ * `confirmMapping` write last takes a key share lock on the player's row, after the mapping
+ * as the player file does, while the deletion, which takes the other order, is one action of
+ * the same owner. No one order suits them all, which is why neither lock here is waited for:
+ * whoever wants a row locked here waits for this transaction's end, and this transaction
+ * waits for none of them at these two reads. A later write of it can still wait for another
+ * unit: one that marks unavailable a line which a unit beside it is inserting deadlocks with
+ * it when that unit then locks the player for update; the scheduler's single pass runs one
+ * unit at a time.
  */
 export async function mappedPlayers(tx: Transaction): Promise<readonly MappedPlayer[]> {
   const mappings = await lockedMappings(tx);

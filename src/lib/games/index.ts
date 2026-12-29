@@ -46,7 +46,6 @@ export {
   confirmMapping,
   establishedMappings,
   markMappingToEstablish,
-  pendingMappings,
   refreshPendingCandidates,
 } from './mapping';
 export type {
@@ -57,11 +56,12 @@ export type {
   MappingNotFound,
   MappingToEstablish,
   NewCandidates,
-  PendingMapping,
   PlayerNotFound,
-  StoredCandidate,
   UnknownIdentity,
 } from './mapping';
+//   pending-mappings.ts, split from mapping.ts for its size: pendingMappings
+export { pendingMappings } from './pending-mappings';
+export type { PendingMapping, StoredCandidate } from './pending-mappings';
 
 // directory.ts: searchCandidates, refreshPendingCandidates
 export { searchCandidates, storeDirectory } from './directory';

@@ -1,10 +1,11 @@
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   boxScores,
   createTestDatabase,
   followedPlayers,
+  journalEntries,
   mappingCandidates,
   playerNameVariants,
   statsSourceMappings,
@@ -26,11 +27,11 @@ import {
   confirmMapping,
   establishedMappings,
   markMappingToEstablish,
-  pendingMappings,
   refreshPendingCandidates,
 } from './mapping';
+import { pendingMappings } from './pending-mappings';
 
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { FakeStatsSource } from '@/lib/stats-source';
 
 const START = toEpochMs(Date.UTC(2026, 10, 10, 12));
@@ -110,6 +111,25 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
   async function pendingRefs() {
     const pending = await pendingMappings(db);
     return pending.map((mapping) => refsOf(mapping.candidates));
+  }
+
+  /** The journal's entries, oldest first, each with its key and its player, but the one that covering the season leaves. */
+  async function journal() {
+    const entries = await db
+      .select({ messageKey: journalEntries.messageKey, playerId: journalEntries.playerId })
+      .from(journalEntries)
+      .where(ne(journalEntries.messageKey, 'calculation_parameter_changed'))
+      .orderBy(asc(journalEntries.id));
+    return entries.map((entry) => [entry.messageKey, entry.playerId]);
+  }
+
+  /** Runs `operation`, which must succeed, in a transaction that then rolls back. */
+  async function rollBackAfter(operation: (tx: Transaction) => Promise<{ ok: boolean }>) {
+    const rolledBack = db.transaction(async (tx) => {
+      expect(await operation(tx)).toMatchObject({ ok: true });
+      tx.rollback();
+    });
+    await expect(rolledBack).rejects.toThrow('Rollback');
   }
 
   it('[STA-03] [JOU-10] [CA-STA-15] asks to choose between two namesakes and fetches nothing for him before the choice', async () => {
@@ -447,5 +467,88 @@ describe('the statistics-source mapping', { timeout: DATABASE_TEST_TIMEOUT_MS },
         candidates: [],
       },
     ]);
+  });
+
+  it('[TRV-41] [JOU-10] journals every accepted confirmation, one of the identity he already has included', async () => {
+    await isDirectoryUpdated();
+    const playerId = await follow('p02');
+    await mark(playerId);
+
+    await confirm(playerId, 'p02');
+    expect(await journal()).toStrictEqual([['mapping_confirmed', playerId]]);
+
+    await confirm(playerId, 'p02');
+    expect(await journal()).toStrictEqual([
+      ['mapping_confirmed', playerId],
+      ['mapping_confirmed', playerId],
+    ]);
+  });
+
+  it.each([
+    ['his namesake', 'p03'],
+    ['his former identity', 'p02'],
+  ])(
+    '[TRV-41] [JOU-12] [CL-JOU-11] journals the change of an established mapping, then the confirmation of %s',
+    async (_, confirmedRef) => {
+      await isDirectoryUpdated();
+      const { id } = await insertPlayer(db, { source: 'p02' });
+
+      await change(id);
+      expect(await journal()).toStrictEqual([['mapping_changed', id]]);
+
+      await confirm(id, confirmedRef);
+      expect(await journal()).toStrictEqual([
+        ['mapping_changed', id],
+        ['mapping_confirmed', id],
+      ]);
+    },
+  );
+
+  it('[TRV-41] [JOU-12] journals no change of a mapping to establish, whose candidates it only searches again', async () => {
+    const playerId = await follow('p02');
+    await mark(playerId);
+    expect(await pendingRefs()).toStrictEqual([[]]);
+    await isDirectoryUpdated();
+
+    const changed = await change(playerId);
+
+    expect(changed.ok && refsOf(changed.value.candidates)).toStrictEqual(NAMESAKES);
+    expect(await pendingRefs()).toStrictEqual([NAMESAKES]);
+    expect(await journal()).toStrictEqual([]);
+  });
+
+  it('[TRV-41] journals no refusal of a confirmation or of a change', async () => {
+    await isDirectoryUpdated();
+    await insertPlayer(db, { source: 'p03' });
+    const playerId = await follow('p02');
+
+    expect([
+      await confirm(UNKNOWN_PLAYER, 'p02'),
+      await confirm(playerId, 'p99'),
+      await confirm(playerId, 'p03'),
+      await change(playerId),
+    ]).toMatchObject([
+      { ok: false, error: { kind: 'player_not_found' } },
+      { ok: false, error: { kind: 'unknown_identity' } },
+      { ok: false, error: { kind: 'already_followed' } },
+      { ok: false, error: { kind: 'mapping_not_found' } },
+    ]);
+    expect(await journal()).toStrictEqual([]);
+  });
+
+  it('[TRV-41] leaves no entry and the mapping as it was when the transaction of a confirmation or of a change rolls back', async () => {
+    await isDirectoryUpdated();
+    const playerId = await follow('p02');
+    await mark(playerId);
+    const { id } = await insertPlayer(db, { source: 'p09' });
+    const mappings = async () => [await mappingOf(playerId), await mappingOf(id)];
+    const before = await mappings();
+    expect(before).toMatchObject([{ status: 'to_establish' }, { status: 'established' }]);
+
+    await rollBackAfter(async (tx) => confirmMapping(tx, { playerId, sourcePlayerRef: 'p02' }));
+    await rollBackAfter(async (tx) => changeMapping(tx, { playerId: id }));
+
+    expect(await journal()).toStrictEqual([]);
+    expect(await mappings()).toStrictEqual(before);
   });
 });

@@ -120,8 +120,8 @@ export const OWNER_ACTION_MESSAGES = [
     category: 'user_action',
     subject: 'player',
     happened: 'You changed the stats-source mapping of {subject}.',
-    consequence: 'His statistics are fetched again, and his profiles are recalculated.',
-    whatToDo: 'nothing.',
+    consequence: 'No statistics are fetched for him until you confirm an identity.',
+    whatToDo: 'choose his identity among the candidates on his edit screen.',
   },
   {
     key: 'statistics_refetch_requested',
