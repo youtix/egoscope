@@ -12,6 +12,8 @@ import type { BlockingError, ResultWarning } from './result-messages';
 const CONTEXT: MessageContext = { writeCount: String, maxSourceLeadDays: 1 };
 const REQUESTED = ['public-humiliation', 'player-conflict'];
 const FORMAT_VERSION_KEY = 'format_version';
+// The longest identifier of an event type (CL-IMP-02).
+const MAX_TYPE_LENGTH = 50;
 const WHOLE_RESULT = 'the whole result';
 const NOTHING = 'Nothing to correct.';
 const SEND_CORRECTION = 'Copy the correction message and send it to the AI.';
@@ -194,10 +196,25 @@ const RESULT_WARNINGS = [
     NOTHING,
   ],
   [
-    { kind: 'declared_type_not_requested' },
+    { kind: 'declared_type_not_requested', detail: ['trade-rumor'] },
     WHOLE_RESULT,
-    'The result declares as covered a type that the request does not hold.',
+    'The result declares as covered a type that the request does not hold: trade-rumor.',
     'Nothing to correct: that type is ignored.',
+  ],
+  [
+    { kind: 'declared_type_not_requested', detail: ['trade-rumor', 'summer-camp'] },
+    WHOLE_RESULT,
+    'The result declares as covered 2 types that the request does not hold: trade-rumor, summer-camp.',
+    'Nothing to correct: those types are ignored.',
+  ],
+  [
+    {
+      kind: 'declared_type_not_requested',
+      detail: [' trade-rumor ', 'a'.repeat(MAX_TYPE_LENGTH + 1), 'He argued with his coach.'],
+    },
+    WHOLE_RESULT,
+    'The result declares as covered 3 types that the request does not hold: trade-rumor, (no type), (no type).',
+    'Nothing to correct: those types are ignored.',
   ],
   [
     { kind: 'covered_period_clamped' },
@@ -286,7 +303,7 @@ describe('blockingErrorMessage', () => {
 });
 
 describe('resultWarningMessage', () => {
-  it('[IMP-20] [CL-IMP-02] gives every warning on the whole result its location, a lead or a limitation by its position, what is wrong and what to do', () => {
+  it('[IMP-10] [IMP-20] [CL-IMP-02] gives every warning on the whole result its location, a lead or a limitation by its position, what is wrong, naming the declared types outside the request, and what to do', () => {
     expectTypeOf<
       Exclude<ResultWarning['kind'], (typeof RESULT_WARNINGS)[number][0]['kind']>
     >().toBeNever();
@@ -299,7 +316,7 @@ describe('resultWarningMessage', () => {
     }
   });
 
-  it("[IMP-20] [IHM-13] writes counts and positions with the caller's count writer", () => {
+  it("[IMP-10] [IMP-20] [CL-IMP-02] [IHM-13] writes counts and positions with the caller's count writer", () => {
     const marked: MessageContext = {
       writeCount: (count) => `#${String(count)}`,
       maxSourceLeadDays: 1,
@@ -308,11 +325,13 @@ describe('resultWarningMessage', () => {
       { kind: 'lead_ignored', detail: 2 },
       { kind: 'unknown_fields', detail: 1 },
       { kind: 'events_not_sorted', detail: 1234 },
+      { kind: 'declared_type_not_requested', detail: ['trade-rumor', 'summer-camp'] },
     ];
     expect(warnings.map((warning) => resultWarningMessage(warning, marked).text)).toStrictEqual([
       'Lead #2: this lead is incomplete or too long, and is ignored. Nothing to correct.',
       'The result holds #1 field that the format does not define. Nothing to correct: such fields are ignored and never saved.',
       'The events are not sorted by public date from event #1234. Nothing to correct: the order matters only to recover a cut result.',
+      'The result declares as covered #2 types that the request does not hold: trade-rumor, summer-camp. Nothing to correct: those types are ignored.',
     ]);
   });
 });

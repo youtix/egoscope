@@ -2,14 +2,18 @@
 // event once its checks, its correspondences, its withdrawal flag and the owner's answers
 // are known; the precedence of each event to add when already computable (IMP-18,
 // CL-IMP-17); the tally; and the distribution of the events to add by type and season
-// (CL-STA-28, CL-IMP-36), which `preview-distribution.ts` builds.
+// (CL-STA-28, CL-IMP-36), which `preview-distribution.ts` builds. The sources that join
+// saved events are those of `joined-sources.ts` (IMP-26).
 import 'server-only';
 
+import { eventsOfPlayer } from '@/lib/events';
 import { gameLog, seasonSpans } from '@/lib/games';
+import { getParam } from '@/lib/params';
 import { classifyPrecedence } from '@/lib/stats-engine';
 import { endOfDayPacific, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { findDuplicates } from './duplicates';
+import { joinedSources } from './joined-sources';
 import { distributionOf, seasonOf } from './preview-distribution';
 
 import type { ReplacementScope, ResultEvent, ResultMatch } from './duplicates';
@@ -89,14 +93,17 @@ export type EventToAdd = Extract<PreviewEvent, Readonly<{ eventTypeId: string }>
 /**
  * The tally of the preview (IMP-22, CA-IMP-11): the events to add, those with a warning
  * among them, the flagged ones among them; the duplicates, the ignored and the refused
- * events; those awaiting a split choice, those not recorded as sensitive data; and the
- * events to add whose possible duplicates still await an answer, on which saving waits.
+ * events; the sources of the result that the save attaches to saved historical events
+ * (IMP-26, CL-IMP-16); those awaiting a split choice, those not recorded as sensitive
+ * data; and the events to add whose possible duplicates still await an answer, on which
+ * saving waits.
  */
 export type PreviewTally = Readonly<{
   added: number;
   addedWithWarning: number;
   flagged: number;
   duplicates: number;
+  sourcesAttached: number;
   ignored: number;
   refused: number;
   awaitingSplitChoice: number;
@@ -248,12 +255,34 @@ function count(
   return events.filter(({ outcome }) => outcomes.includes(outcome)).length;
 }
 
-function tallyOf(events: readonly PreviewEvent[], toAdd: readonly EventToAdd[]): PreviewTally {
+/**
+ * How many sources of the result join his saved historical events (IMP-22, IMP-26,
+ * CL-IMP-16), as the save attaches them: those of `joinedSources`, for the saved events
+ * and the maximum `backtests.maxSourcesPerEvent`, each read once.
+ */
+async function countAttached(
+  db: Database,
+  playerId: string,
+  events: readonly PreviewEvent[],
+): Promise<number> {
+  const savedEvents = await eventsOfPlayer(db, playerId);
+  const maxSources = await getParam(db, 'backtests.maxSourcesPerEvent');
+  const duplicates = events.filter((event) => event.outcome === 'duplicate_not_added');
+  return joinedSources(savedEvents, duplicates, maxSources).flatMap(({ sources }) => sources)
+    .length;
+}
+
+function tallyOf(
+  events: readonly PreviewEvent[],
+  toAdd: readonly EventToAdd[],
+  sourcesAttached: number,
+): PreviewTally {
   return {
     added: toAdd.length,
     addedWithWarning: count(events, 'added_with_warning'),
     flagged: toAdd.filter(({ flagged }) => flagged).length,
     duplicates: count(events, 'duplicate_not_added'),
+    sourcesAttached,
     ignored: count(events, 'ignored'),
     refused: count(events, 'refused'),
     awaitingSplitChoice: count(events, 'awaiting_split_choice'),
@@ -273,7 +302,8 @@ function tallyOf(events: readonly PreviewEvent[], toAdd: readonly EventToAdd[]):
  * same fact makes the event its duplicate, and an event he declines as sensitive data is
  * not recorded. Each event to add gets its withdrawal flag, its precedence against the
  * first game of his teams after its reference instant, and its season, known or to
- * confirm; the tally counts each outcome, and the distribution gives, per type of the
+ * confirm; the tally counts each outcome and the sources that join his saved events
+ * (IMP-26, CL-IMP-16), and the distribution gives, per type of the
  * retained coverage and per other type of the events to add, their count by season, every
  * stored season of the type's retained period included. Nothing is written.
  */
@@ -320,7 +350,7 @@ export async function previewEvents(db: Database, input: EventsInput): Promise<P
   const toAdd = events.filter((event): event is EventToAdd => 'eventTypeId' in event);
   return {
     events,
-    tally: tallyOf(events, toAdd),
+    tally: tallyOf(events, toAdd, await countAttached(db, input.playerId, events)),
     distribution: distributionOf(toAdd, input.retainedPeriods, spans),
   };
 }
