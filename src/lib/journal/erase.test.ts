@@ -1,16 +1,11 @@
 import { asc } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  createTestDatabase,
-  incidents,
-  journalEntries,
-  journalTechnicalDetails,
-  taskRuns,
-} from '@/lib/db';
+import { createTestDatabase, incidents, journalEntries, journalTechnicalDetails } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAwaitingCase,
+  insertCollectionRun,
   insertDetectedEvent,
   insertEventType,
   insertImport,
@@ -287,6 +282,11 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[CL-TRV-10] removes with a deleted player his requests, imports and cases from every entry, with the technical details, and none of another player’s', async () => {
     const theirs = await insertObjectsOf(OTHER_PLAYER_ID);
+    // One more request and two more cases, so that his request, import and case have
+    // different identifiers.
+    await insertRequest(db, { playerId: OTHER_PLAYER_ID });
+    await insertAwaitingCase(db, { playerId: OTHER_PLAYER_ID });
+    await insertAwaitingCase(db, { playerId: OTHER_PLAYER_ID });
     const his = await insertObjectsOf(PLAYER_ID);
     const entriesOf = (
       playerId: string,
@@ -297,6 +297,7 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { messageKey: 'import_saved', importId, technicalDetails: DETAILS },
       { messageKey: 'case_excluded', caseId, technicalDetails: DETAILS },
     ];
+    expect(his).toStrictEqual({ backtestRequestId: 3, importId: 2, caseId: 4 });
     await write([...entriesOf(PLAYER_ID, his), ...entriesOf(OTHER_PLAYER_ID, theirs)]);
 
     await erase({ playerId: PLAYER_ID });
@@ -351,15 +352,7 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[CL-TRV-10] [TRV-44] keeps the technical details of an entry that names an incident or a task run beside a deleted player', async () => {
-    const [run] = await db
-      .insert(taskRuns)
-      .values({
-        taskKey: 'statistics-update',
-        trigger: 'scheduled',
-        dueAt: new Date(REPORTED_AT),
-        startedAt: new Date(REPORTED_AT),
-      })
-      .returning({ id: taskRuns.id });
+    const run = await insertCollectionRun(db);
     const aboutHim = {
       messageKey: 'player_paused',
       playerId: PLAYER_ID,
@@ -367,7 +360,7 @@ describe('eraseDetailsAbout', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     } as const;
     await write([
       { ...aboutHim, incidentId },
-      { ...aboutHim, taskRunId: run?.id ?? 0 },
+      { ...aboutHim, taskRunId: run.id },
     ]);
 
     await erase({ playerId: PLAYER_ID });
