@@ -241,7 +241,7 @@ describe('the tables that hang off an event', { timeout: DATABASE_TEST_TIMEOUT_M
       { ...WARNING, kind: 'source_outlet_or_title_missing', relatedPosition: 1 },
       { ...WARNING, kind: 'shared_link', relatedPlayerEventId: OTHER_EVENT_ID },
       ...plain.map((kind) => ({ ...WARNING, kind })),
-      ...texts.map((kind) => ({ ...WARNING, kind, field: 'unverified_note' })),
+      ...texts.map((kind) => ({ ...WARNING, kind, field: 'unverified_note' }) as const),
       { ...WARNING, kind: 'non_standard_date', relatedPosition: 2 },
       { ...WARNING, kind: 'time_ignored', relatedPosition: 2 },
       { ...WARNING, kind: 'possible_citation_marker', field: 'title', relatedPosition: 2 },
