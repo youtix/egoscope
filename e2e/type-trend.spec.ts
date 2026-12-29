@@ -21,7 +21,8 @@ test.describe('the general trend of a type', () => {
     expect(seeded.ok()).toBe(true);
     await page.goto('/types/media-storm');
     await expect(page).toHaveURL(SHEET);
-    await page.getByRole('link', { name: 'Open the general trend' }).click();
+    // The decisions of the sheet and its trend block each link to the trend, at one address.
+    await page.getByRole('link', { name: 'Open the general trend' }).first().click();
     await expect(page).toHaveURL(SCREEN);
 
     // The router keeps the pages it came from, hidden, beside the trend.
