@@ -26,7 +26,6 @@ import type { CaseDecisionState, CaseDecisionTarget, ReviewFlagTarget } from './
 import type { DecisionKind } from './case-decision-fields';
 import type { ActionState } from '@/lib/result';
 import type { FieldErrors, SelectOption } from '@/lib/ui';
-import type { SentenceKey } from '@/lib/wording';
 import type { ReactNode } from 'react';
 
 export type CaseDecisionFormProps = Readonly<{
@@ -44,8 +43,10 @@ type DecisionTexts = Readonly<{
   reasons: readonly SelectOption[];
   /** The label of the reason that requires a comment (SEN-17). */
   commentedReason: string;
-  submit: SentenceKey;
-  refused: SentenceKey;
+  /** The text of the button that takes the decision. */
+  submit: string;
+  /** The title of the summary of a refusal. */
+  refused: string;
 }>;
 
 const DECISIONS: Readonly<Record<DecisionKind, DecisionTexts>> = {
@@ -55,8 +56,8 @@ const DECISIONS: Readonly<Record<DecisionKind, DecisionTexts>> = {
       label: valueLabel('ManualExclusionReason', reason),
     })),
     commentedReason: valueLabel('ManualExclusionReason', 'other_confounding_factor'),
-    submit: 'sensitivity.excludeTheCase',
-    refused: 'sensitivity.caseNotExcluded',
+    submit: sentence('sensitivity.excludeTheCase'),
+    refused: sentence('sensitivity.caseNotExcluded'),
   },
   reinstate: {
     reasons: REINSTATEMENT_REASONS.map((reason) => ({
@@ -64,8 +65,8 @@ const DECISIONS: Readonly<Record<DecisionKind, DecisionTexts>> = {
       label: valueLabel('ManualReinstatementReason', reason),
     })),
     commentedReason: valueLabel('ManualReinstatementReason', 'criterion_unsuited_to_case'),
-    submit: 'sensitivity.reinstateTheCase',
-    refused: 'sensitivity.caseNotReinstated',
+    submit: sentence('sensitivity.reinstateTheCase'),
+    refused: sentence('sensitivity.caseNotReinstated'),
   },
 };
 const NO_ERRORS: FieldErrors = {};
@@ -143,7 +144,7 @@ export function CaseDecisionForm({
       action={dispatch}
       errors={errors}
       message={isWholeForm ? answer.message : undefined}
-      errorSummaryTitle={sentence(refused)}
+      errorSummaryTitle={refused}
     >
       <Answer answer={answer} />
       {/* The fields are new after each decision taken, so that what it sent leaves them. */}
@@ -163,7 +164,7 @@ export function CaseDecisionForm({
           <Textarea />
         </FormField>
       </div>
-      <OnlineOnlySubmit label={sentence(submit)} />
+      <OnlineOnlySubmit label={submit} />
     </Form>
   );
 }

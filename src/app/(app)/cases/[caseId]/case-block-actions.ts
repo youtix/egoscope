@@ -268,10 +268,9 @@ export async function keepFlaggedCase(target: ReviewFlagTarget): Promise<ActionS
   }
   const result = await transaction(async (tx) => acknowledgeReviewFlag(tx, flagId));
   if (!result.ok) {
-    return toActionState(
-      err(result.error.kind === 'database-not-configured' ? UNAVAILABLE : result.error),
-      FLAG_KEPT,
-    );
+    const refusal: Refusal =
+      result.error.kind === 'database-not-configured' ? UNAVAILABLE : result.error;
+    return toActionState(err(refusal), FLAG_KEPT);
   }
   refresh();
   return toActionState(result, FLAG_KEPT);
