@@ -110,10 +110,28 @@ const shown = () => ({
 /** The screen in `state`. */
 const renderScreen = (state: MergeScreenState) => render(<MergeScreen screen={state} />);
 
+// The rift and the feud differ by all that the form takes from one of them: the row version and
+// the sheet. The rift has a threshold, which `validatedSheets` would write at the end of its
+// dating rule (CL-TAX-14).
+const FEUD_ROW_VERSION = 5;
+const RIFT_READ: TypeDetail = {
+  ...detail(RIFT),
+  sheet: { ...detail(RIFT).sheet, coverageThresholdOutlets: 3, coverageThresholdDays: 2 },
+};
+const FEUD_READ: TypeDetail = {
+  ...detail(FEUD),
+  rowVersion: FEUD_ROW_VERSION,
+  sheet: {
+    ...detail(FEUD).sheet,
+    definition: 'A feud that lasts.',
+    datingRule: 'The day of the first insult.',
+  },
+};
+
 /** The rift, which survives, and the feud, as one read of the address finds them. */
 const chosenState = (rift: Partial<TypeDetail> = {}): MergeScreenState => ({
   kind: 'chosen',
-  chosen: { survivor: { ...detail(RIFT), ...rift }, absorbed: [detail(FEUD)] },
+  chosen: { survivor: { ...RIFT_READ, ...rift }, absorbed: [FEUD_READ] },
 });
 
 const MERGE = 'Merge these types';
@@ -122,8 +140,10 @@ const TYPED = 'Any quarrel.';
 // The types as the first render read them.
 const TYPES_READ = {
   survivor: { typeId: RIFT.id, name: RIFT.name, expectedVersion: ROW_VERSION },
-  absorbed: [{ typeId: FEUD.id, name: FEUD.name, expectedVersion: ROW_VERSION }],
+  absorbed: [{ typeId: FEUD.id, name: FEUD.name, expectedVersion: FEUD_ROW_VERSION }],
 };
+
+const EVENTS_TO_REVIEW = 3;
 
 const definitionField = () => screen.getByRole('textbox', { name: /^Definition/u });
 
@@ -133,8 +153,11 @@ async function typeDefinition(user: UserEvent): Promise<void> {
   await user.type(definitionField(), TYPED);
 }
 
-/** Sends the form of the merge, which the save answers as done, and waits for the result. */
-async function save(user: UserEvent): Promise<void> {
+/**
+ * Sends the form of the merge, which the save answers as done, with `eventsToReview`, and waits
+ * for the result.
+ */
+async function save(user: UserEvent, eventsToReview: number | null = null): Promise<void> {
   harness.saveMerge.mockReset().mockImplementation(async ({ types }) => {
     await Promise.resolve();
     return {
@@ -142,7 +165,7 @@ async function save(user: UserEvent): Promise<void> {
       status: 'saved',
       survivorName: 'Public rift',
       versionNumber: VERSION + 1,
-      eventsToReview: null,
+      eventsToReview,
     };
   });
   await user.click(screen.getByRole('button', { name: MERGE }));
@@ -314,23 +337,34 @@ describe('MergeScreen', () => {
     expect(screen.getAllByText(definition('eventType').text)).toHaveLength(1);
   });
 
-  it('[TAX-27] [CL-IHM-18] [CL-TAX-14] sends the types at the versions read with the sheet of the surviving type, then shows the card and the result together', async () => {
+  it('[TAX-27] [CL-TAX-14] starts the merged sheet from the sheet of the surviving type, its dating rule as stored, without the sentence of its threshold', () => {
+    render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
+
+    expect(definitionField()).toHaveValue('A public quarrel of the player.');
+    expect(screen.getByRole('textbox', { name: /^Dating rule/u })).toHaveValue(
+      'The day of the first article.',
+    );
+  });
+
+  it('[TAX-27] [CL-IHM-18] sends each type at its own version, then shows the card and the result together, which leads to the surviving type', async () => {
     const user = userEvent.setup();
     const { container } = render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
-    expect(definitionField()).toHaveValue('A public quarrel of the player.');
     expect(screen.getAllByRole('checkbox', { name: /\.$/u })).toHaveLength(RESEARCH_POINTS);
 
-    await save(user);
+    await save(user, EVENTS_TO_REVIEW);
 
     expect(harness.saveMerge.mock.calls[0]?.[0]).toStrictEqual({
       types: TYPES_READ,
       status: 'idle',
     });
-    expect(screen.getAllByRole('link').map((link) => link.textContent)).toStrictEqual([
-      'Locker room rift',
-      'Public feud',
-      'Change the choice',
-      'Type sheet',
+    expect(
+      screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toStrictEqual([
+      ['Locker room rift', '/types/locker-room-rift'],
+      ['Public feud', '/types/public-feud'],
+      ['Change the choice', '/types/merge'],
+      ['Type sheet', '/types/locker-room-rift'],
+      ['Events to review', '/types/locker-room-rift/review-events'],
     ]);
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
@@ -342,7 +376,7 @@ describe('MergeScreen', () => {
     const { rerender } = render(<MergeScreen screen={chosenState()} addressChoice={CHOICE} />);
     await typeDefinition(user);
 
-    const { sheet } = detail(RIFT);
+    const { sheet } = RIFT_READ;
     const changed = chosenState({
       rowVersion: ROW_VERSION + 1,
       sheet: { ...sheet, definition: 'Changed elsewhere.' },

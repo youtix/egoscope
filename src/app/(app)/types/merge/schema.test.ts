@@ -71,6 +71,10 @@ describe('parseTypes', () => {
     ['no list of absorbed types', { survivor: TYPES.survivor }],
     ['an empty identifier', { ...TYPES, survivor: { ...TYPES.survivor, typeId: '' } }],
     [
+      'an identifier that the database cannot read',
+      { ...TYPES, absorbed: [{ ...TYPES.survivor, typeId: 'public\0feud' }] },
+    ],
+    [
       'a version that is no whole number',
       { ...TYPES, absorbed: [{ ...TYPES.survivor, expectedVersion: 1.5 }] },
     ],

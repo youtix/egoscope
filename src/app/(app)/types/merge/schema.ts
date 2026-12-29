@@ -46,9 +46,14 @@ export type SavedMerge = Readonly<{
 export type MergeContent = Pick<TypeMerge, 'confirmed' | 'coverage' | 'sheet'>;
 
 // The types that the state of the form carries: an `event_types` identifier each, the name
-// that the screen showed and a row version. `merge` judges them on the database.
+// that the screen showed and a row version. `merge` judges them on the database, which refuses
+// to compare a text that holds a NUL character.
+const NUL = '\0';
 const TYPE_TO_MERGE = z.object({
-  typeId: z.string().min(1),
+  typeId: z
+    .string()
+    .min(1)
+    .refine((typeId) => !typeId.includes(NUL)),
   name: z.string(),
   expectedVersion: z.number().int(),
 });
