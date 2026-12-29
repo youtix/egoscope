@@ -216,6 +216,9 @@ export { alertsTrackingTelegramLot2Validation } from './worlds/alerts-tracking-t
 
 // --- interface -------------------------------------------------------------------
 
+// worlds/interface-lot1.ts
+export { interfaceLot1 } from './worlds/interface-lot1';
+
 // --- sensitive-crosscutting ------------------------------------------------------
 
 // factories/withdrawal-ledger.ts

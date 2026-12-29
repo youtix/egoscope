@@ -68,6 +68,7 @@ const WORLD_SCENARIO_NAMES = [
   'telegram-awaiting-confirmation',
   'telegram-not-linked',
   'validation-table',
+  'interface-lot1-world',
 ];
 const MEDIA_STORM = 'media-storm';
 // The import's checks as the request of the request-to-do scenario calls them, with the

@@ -22,6 +22,7 @@ import { firstRow, present } from './rows';
 import { alertsTrackingTelegramLot2 } from './worlds/alerts-tracking-telegram-lot2';
 import { alertsTrackingTelegramLot2Validation } from './worlds/alerts-tracking-telegram-lot2-validation';
 import { collectionDetectionLot2 } from './worlds/collection-detection-lot2';
+import { interfaceLot1 } from './worlds/interface-lot1';
 import { sensitiveCrosscuttingLot1 } from './worlds/sensitive-crosscutting-lot1';
 import { sensitiveCrosscuttingLot2 } from './worlds/sensitive-crosscutting-lot2';
 import { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1';
@@ -222,7 +223,7 @@ const WORLDS: readonly World[] = [
   collectionDetectionLot2,
   alertsTrackingTelegramLot2({ profiledPlayer }),
   alertsTrackingTelegramLot2Validation,
-  // interface, Lot 1: worlds/interface-lot1.ts
+  interfaceLot1,
   // interface, Lot 2: worlds/interface-lot2.ts
   sensitiveCrosscuttingLot1,
   sensitiveCrosscuttingLot2,
