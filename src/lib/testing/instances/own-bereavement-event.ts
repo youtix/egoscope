@@ -75,8 +75,8 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
 
 /**
  * The paused player of the instance `key`, without the journal entry of the pause that the
- * factory writes: it names him, and only the entries about his events may, so that a journey
- * that reads the journal of the day after their withdrawal finds his name nowhere.
+ * factory writes: it names that player, and only the entries about their events may, so that
+ * a journey that reads the journal of the day after their withdrawal finds the name nowhere.
  */
 async function insertQuietPlayer(db: Database, key: InstanceKey) {
   const player = await insertUnmappedPlayer(db, { displayName: playerName(key), status: 'paused' });
@@ -157,11 +157,11 @@ async function writeEvent(db: Database, owner: Owner, content: Content): Promise
 
 /**
  * Writes the instance `key`: the shared validated bereavement type, the paused player
- * `Merrick Oldroyd <key>`, his request imported with two historical events of that type,
- * each with its source, its case awaiting his statistics mapping and the journal entry
- * that names it, the entry of the import and his profile of the type. It loads no league
- * season, which sets `games.minBaselineGames`, a parameter that a journey reads. Answers
- * what it wrote.
+ * `Merrick Oldroyd <key>`, the request of that player imported with two historical events of
+ * that type, each with its source, its case awaiting their statistics mapping and the journal
+ * entry that names it, the entry of the import and their profile of the type. It loads no
+ * league season, which sets `games.minBaselineGames`, a parameter that a journey reads.
+ * Answers what it wrote.
  */
 async function write(db: Database, key: InstanceKey): Promise<OwnBereavementEvent> {
   const eventType = await validatedBereavementType(db);
@@ -191,8 +191,8 @@ async function write(db: Database, key: InstanceKey): Promise<OwnBereavementEven
 /**
  * A per-caller scenario (TRV-76, DSN-26): a paused player with two imported events of the
  * validated bereavement type, which a journey withdraws one after the other without
- * touching any other journey or device, and then looks for on every screen. His player is
- * paused, so that an instance takes no place under `players.maxActive`, and his mapping
+ * touching any other journey or device, and then looks for on every screen. The player is
+ * paused, so that an instance takes no place under `players.maxActive`, and their mapping
  * is still to establish, so that no statistics are needed.
  */
 export const ownBereavementEvent: InstanceScenario<OwnBereavementEvent> = {

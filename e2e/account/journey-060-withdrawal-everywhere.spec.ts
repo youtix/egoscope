@@ -26,6 +26,9 @@ const MAX_PAGES = 30;
 const GONE = 'This item no longer exists';
 const WITHDRAWN = 'An event was withdrawn.';
 const SCREEN = 'Withdraw and erase this event';
+// The technical detail of the entry that names an event of the instance, which no other
+// writer of this server records.
+const DETAIL = 'historical-event-correction';
 
 /** The places where the owner sees `text`: the router keeps the pages left, hidden. */
 function shown(page: Page, text: string): Locator {
@@ -83,7 +86,8 @@ async function openEntry(page: Page, event: OwnEvent): Promise<void> {
 
 /** The text of every page of the journal of `day`, with its technical details shown. */
 async function journalOfDay(page: Page, day: string): Promise<string> {
-  await page.goto(`/journal?from=${day}&to=${day}&details=1`);
+  // The screen reads its details mark as the filter form sends it, `on`; the export, as `1`.
+  await page.goto(`/journal?from=${day}&to=${day}&details=on`);
   const list = page.getByRole('list', { name: 'Journal entries' });
   const nextLink = page
     .getByRole('navigation', { name: 'Pages of the journal' })
@@ -153,10 +157,13 @@ test.describe('the withdrawal of an event, everywhere', () => {
     await expect(shown(page, first.sourceTitle).first()).toBeVisible();
     await openEntry(page, first);
     await expect(shown(page, eventName(written, first))).toBeVisible();
-    await expect(page.getByRole('definition')).toHaveText(['historical-event-correction']);
-    expect(await journalOfDay(page, day)).toContain(player.name);
+    await expect(page.getByRole('definition')).toHaveText([DETAIL]);
+    const journalBefore = await journalOfDay(page, day);
+    expect(journalBefore).toContain(player.name);
+    expect(journalBefore).toContain(DETAIL);
     const exported = await exportOfDay(page, day);
     expect(exported).toContain(eventName(written, first));
+    expect(exported).toContain(DETAIL);
     await page.goto(playerPage);
     await expect(listed(page, first)).toHaveCount(1);
     await expect(listedEvents(page)).toHaveCount(2);
@@ -208,8 +215,9 @@ test.describe('the withdrawal of an event, everywhere', () => {
         expect(text).not.toContain(event.sourceTitle);
       }
       expect(text).not.toContain(player.name);
-      expect(text).not.toContain('historical-event-correction');
+      expect(text).not.toContain(DETAIL);
     }
+    expect(withdrawals(journal)).toBe(withdrawals(journalBefore) + 2);
     expect(withdrawals(exportedAfter)).toBe(withdrawals(exported) + 2);
   });
 });
