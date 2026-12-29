@@ -22,9 +22,6 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 
-// The one script of a form that the server renders.
-const INLINE_SCRIPT = /<script[^>]*>(.*?)<\/script>/su;
-
 const OTHER_PAGE = paths.player('0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f02');
 const SEARCH = 'Find the candidates';
 const SAVE = 'Add this player';
@@ -92,12 +89,13 @@ function serveForm() {
       isDirectoryRead
     />
   );
-  const view = renderToString(form);
   const container = document.createElement('div');
-  container.innerHTML = view.replace(INLINE_SCRIPT, '');
-  // A script that comes from innerHTML never runs: a new one with its text does.
+  container.innerHTML = renderToString(form);
+  // A script that comes from innerHTML never runs: a new one that takes its content does.
+  const inert = within(container).getByText(/./u, { selector: 'script', ignore: false });
   const script = document.createElement('script');
-  script.textContent = INLINE_SCRIPT.exec(view)?.[1] ?? '';
+  script.append(...inert.childNodes);
+  inert.remove();
   document.body.append(container, script);
   onTestFinished(() => {
     container.remove();
