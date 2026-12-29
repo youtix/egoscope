@@ -397,21 +397,21 @@ describe('the save of an untouched preview', { timeout: WHOLE_PREVIEW_TIMEOUT_MS
 describe('a changed choice', { timeout: WHOLE_PREVIEW_TIMEOUT_MS }, () => {
   it.each([
     {
-      ids: '[IMP-28] [IMP-29]',
+      ids: '[IHM-29] [IMP-28] [IMP-29]',
       what: 'the mode',
       change: () => choice(MODE_QUESTION, REPLACE),
       putBack: () => choice(MODE_QUESTION, ADD),
       sent: { mode: 'replacement' },
     },
     {
-      ids: '[IMP-25]',
+      ids: '[IHM-29] [IMP-25]',
       what: 'an answer',
       change: () => choice(DUPLICATE_QUESTION, 'Same fact'),
       putBack: () => choice(DUPLICATE_QUESTION, 'Distinct facts'),
       sent: { answers: [{ position: 4, playerEventId: 42, answer: 'same_fact' }] },
     },
     {
-      ids: '[IMP-26]',
+      ids: '[IHM-29] [IMP-26]',
       what: 'a box checked',
       change: () => box('Distinct events'),
       putBack: () => box('Distinct events'),
@@ -423,28 +423,28 @@ describe('a changed choice', { timeout: WHOLE_PREVIEW_TIMEOUT_MS }, () => {
       },
     },
     {
-      ids: '[IMP-37]',
+      ids: '[IHM-29] [IMP-37]',
       what: 'a box unchecked',
       change: declineOfSeven,
       putBack: declineOfSeven,
       sent: { declined: [] },
     },
     {
-      ids: '[IMP-11]',
+      ids: '[IHM-29] [IMP-11]',
       what: '"Choose again"',
       change: () => choice(SPLIT_QUESTION, 'Choose again'),
       putBack: () => choice(SPLIT_QUESTION, 'Ignore this event'),
       sent: { splitChoices: [] },
     },
     {
-      ids: '[IMP-23]',
+      ids: '[IHM-29] [IMP-23]',
       what: 'a verdict',
       change: () => choice('Event 5, source 1', 'Inaccessible'),
       putBack: () => choice('Event 5, source 1', 'Consistent'),
       sent: { verdicts: [{ position: 5, sourcePosition: 1, verdict: 'inaccessible' }] },
     },
   ])(
-    '$ids [IHM-29] puts the update in the place of the save for $what, until it is put back',
+    '$ids puts the update in the place of the save for $what, until it is put back',
     async ({ change, putBack, sent }) => {
       const { updates, saves, user } = shown();
       await openBlocks(user);
