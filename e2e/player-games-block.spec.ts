@@ -5,7 +5,7 @@ import { expect, test } from './fixtures/test';
 import type { Page } from '@playwright/test';
 
 // The scenario of the shared world that writes an invented profiled player, Ansel Varga,
-// with his box scores of 2024-25 and no stored indicators, which Lot 1 never writes.
+// with his statistics as a finished statistics update leaves them.
 const PROFILED_PLAYER = 'profiled-player';
 const ANSEL = 'Ansel Varga';
 const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
@@ -26,7 +26,7 @@ async function openAnsel(page: Page): Promise<void> {
 // refetch, which would queue reads of the stats source on the shared server. It asserts
 // nothing that depends on the date, since the server's clock is the whole server's.
 test.describe('the games block of the player page', () => {
-  test('[STA-44] [IHM-58] shows his next game or why there is none, his statistics or why there are none yet, and the refetch with his whole history checked', async ({
+  test('[STA-44] [IHM-58] shows his next game or why there is none, his statistics with the baseline of his season, and the refetch with his whole history checked', async ({
     page,
   }) => {
     const seeded = await page.request.post('/api/test/seed', {
@@ -39,8 +39,15 @@ test.describe('the games block of the player page', () => {
     await expect(block.getByRole('heading', { level: 2, name: 'Statistics' })).toBeVisible();
     // The next game is a game or the reason why there is none, whatever the server's date.
     await expect(block.getByRole('term').filter({ hasText: /^Next game$/u })).toBeVisible();
-    // Lot 1 stores no indicators: the block says why it shows no statistics yet.
-    await expect(block.getByRole('heading', { level: 3, name: 'No statistics yet' })).toBeVisible();
+    // What his statistics are named, never a value: those that depend on the date move.
+    await expect(block.getByRole('term').filter({ hasText: /^Games played$/u })).toBeVisible();
+    await expect(block.getByRole('term').filter({ hasText: /^Last game played$/u })).toBeVisible();
+    await expect(
+      block
+        .getByRole('term')
+        .filter({ hasText: /^Baseline$/u })
+        .first(),
+    ).toBeVisible();
     const scopes = block.getByRole('radiogroup', { name: 'What to refetch' });
     await expect(scopes.getByRole('radio', { name: 'His whole history' })).toBeChecked();
     const submit = block.getByRole('button', { name: 'Refetch the statistics' });

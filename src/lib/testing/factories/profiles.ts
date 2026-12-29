@@ -209,7 +209,9 @@ async function calculationColumns(
  * of `caseIds`, with their events and criteria, none co-occurring and no manual decision
  * ruling them, the events that left the tally given by `exits` (SEN-19 to SEN-27): its
  * tally, verdict, robustness, confidence and controls, and the snapshot of the parameters
- * in force, whose sensitivity values `params` must match when it is given (SEN-36).
+ * in force, whose sensitivity values `params` must match when it is given (SEN-36). The
+ * profile that the view already has takes those values and keeps its identifier, as a
+ * recalculation does.
  */
 export async function insertProfile(
   db: Database,
@@ -217,16 +219,19 @@ export async function insertProfile(
 ): Promise<SensitivityProfileRow> {
   const { counted, historicalValidCount } = await casesOf(db, scope);
   const values = profileValues(counted, scope.exits ?? [], scope.params ?? DEFAULT_PARAMS);
+  const columns = {
+    ...(await calculationColumns(db, scope, { values, historicalValidCount })),
+    playerId: scope.playerId,
+    // A profile's confidence never steps down for a dominant player, a trend's step (SEN-29).
+    confidenceStepDownReasons: values.confidenceStepDownReasons.filter(
+      (reason) => reason !== 'dominant_player',
+    ),
+  };
+  const { playerId, eventTypeId, view } = sensitivityProfiles;
   const rows = await db
     .insert(sensitivityProfiles)
-    .values({
-      ...(await calculationColumns(db, scope, { values, historicalValidCount })),
-      playerId: scope.playerId,
-      // A profile's confidence never steps down for a dominant player, a trend's step (SEN-29).
-      confidenceStepDownReasons: values.confidenceStepDownReasons.filter(
-        (reason) => reason !== 'dominant_player',
-      ),
-    })
+    .values(columns)
+    .onConflictDoUpdate({ target: [playerId, eventTypeId, view], set: columns })
     .returning();
   return firstRow(rows, 'the profile written');
 }
@@ -234,7 +239,8 @@ export async function insertProfile(
 /**
  * Writes a type's general trend in a view, the media storm and all cases by default,
  * whose values the engine computes from every player's stored cases of that view, or
- * those of `caseIds`, as `insertProfile` does, under the trend's rules (SEN-28 to SEN-30).
+ * those of `caseIds`, as `insertProfile` does, under the trend's rules (SEN-28 to SEN-30),
+ * in the trend that the view already has or in a new one.
  */
 export async function insertTrend(
   db: Database,
@@ -242,14 +248,17 @@ export async function insertTrend(
 ): Promise<GeneralTrendRow> {
   const { counted, historicalValidCount } = await casesOf(db, scope);
   const values = trendValues(counted, scope.exits ?? [], scope.params ?? DEFAULT_PARAMS);
+  const columns = {
+    ...(await calculationColumns(db, scope, { values, historicalValidCount })),
+    confidenceStepDownReasons: [...values.confidenceStepDownReasons],
+    distinctPlayerCount: values.distinctPlayerCount,
+    topContributorValidCount: values.topContributorValidCount,
+  };
+  const { eventTypeId, view } = generalTrends;
   const rows = await db
     .insert(generalTrends)
-    .values({
-      ...(await calculationColumns(db, scope, { values, historicalValidCount })),
-      confidenceStepDownReasons: [...values.confidenceStepDownReasons],
-      distinctPlayerCount: values.distinctPlayerCount,
-      topContributorValidCount: values.topContributorValidCount,
-    })
+    .values(columns)
+    .onConflictDoUpdate({ target: [eventTypeId, view], set: columns })
     .returning();
   return firstRow(rows, 'the trend written');
 }

@@ -107,7 +107,6 @@ export type { CalculationScope, ProfileValues } from './factories/profile-cases'
 export {
   birthdayOnNextGameDay,
   playerWithEveryStatus,
-  statisticsSensitivityLot1,
   trendWithHistory,
 } from './worlds/statistics-sensitivity-lot1';
 export type {
@@ -115,8 +114,10 @@ export type {
   ByView,
   PlayerWithEveryStatus,
   TrendWithHistory,
-  WorldBase,
 } from './worlds/statistics-sensitivity-lot1';
+// worlds/statistics-sensitivity-lot1-settled.ts
+export { statisticsSensitivityLot1 } from './worlds/statistics-sensitivity-lot1-settled';
+export type { WorldBase } from './worlds/statistics-sensitivity-lot1-settled';
 
 // --- collection-detection --------------------------------------------------------
 

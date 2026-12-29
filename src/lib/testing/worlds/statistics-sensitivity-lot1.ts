@@ -3,16 +3,7 @@
 // with its verdict history, and a player whose birthday falls on his next game day.
 import { and, asc, eq, inArray, or } from 'drizzle-orm';
 
-import {
-  boxScores,
-  cases,
-  caseTriggeredCriteria,
-  events,
-  games,
-  generalTrends,
-  sensitivityProfiles,
-  teamSourceRefs,
-} from '@/lib/db';
+import { boxScores, cases, caseTriggeredCriteria, events, games, teamSourceRefs } from '@/lib/db';
 import { endOfDayPacific, gameDay, gameDayStart, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { insertHistoricalEvent } from '../factories/events';
@@ -28,12 +19,13 @@ import {
 import { insertValidCase } from '../factories/sensitivity';
 import { BIRTHDAY, insertCalendarType, MEDIA_STORM } from '../factories/taxonomy';
 import { firstRow, present } from '../rows';
+import { citeEvent } from '../settled-statistics';
 
 import type { EventRow } from '../factories/events';
 import type { PlayerRow } from '../factories/players';
 import type { CaseRow } from '../factories/sensitivity';
 import type { EventTypeRow } from '../factories/taxonomy';
-import type { ProfiledPlayer, World } from '../scenarios';
+import type { ProfiledPlayer } from '../scenarios';
 import type { Database } from '@/lib/db';
 import type {
   GeneralTrendRow,
@@ -60,18 +52,18 @@ const VALID_CASES = 7;
 const DAY_MS = 86_400_000;
 // A media storm of the season that the source does not cover, and one whose precedence
 // over his game of that day is to verify.
-const UNCOVERED_DAY = toIsoDate('2024-01-15');
+export const UNCOVERED_DAY = toIsoDate('2024-01-15');
 const PRECEDENCE_TO_VERIFY_DAY = toIsoDate('2024-11-15');
 // How many of his first valid cases his historical-only values held at the import.
 const EARLIER_CASES = 4;
 // When his cases were imported, and when the last came and the parameters changed.
 const IMPORTED_AT = gameDayStart(toIsoDate('2025-06-03'));
-const COMPLETED_AT = gameDayStart(toIsoDate('2025-07-01'));
+export const COMPLETED_AT = gameDayStart(toIsoDate('2025-07-01'));
 // The parameters in force until then, under which his seven valid cases, of a ratio of
 // about 0.55 and a mean gap of about 0.254, gave his default profile and the type's
 // default trend, from one player, a possible increase, inconclusive since.
 const POSSIBLE_SIGNAL_TO_NOISE_BEFORE = 0.5;
-const PARAMS_BEFORE: EngineParams = {
+export const PARAMS_BEFORE: EngineParams = {
   ...DEFAULT_PARAMS,
   sensitivity: {
     ...DEFAULT_PARAMS.sensitivity,
@@ -89,8 +81,8 @@ export type BirthdayGame = Readonly<{
   tracked: CaseRow;
 }>;
 
-/** The game of the first invented player's team on his birthday in 2026-27. */
-async function birthdayGameId(db: Database): Promise<number> {
+/** The game of the first invented player's team on the US date `day` of 2026-27. */
+export async function teamGameId(db: Database, day: IsoDate): Promise<number> {
   const team = db
     .select({ id: teamSourceRefs.teamId })
     .from(teamSourceRefs)
@@ -99,8 +91,8 @@ async function birthdayGameId(db: Database): Promise<number> {
   const rows = await db
     .select({ id: games.id })
     .from(games)
-    .where(and(eq(games.gameDayOn, BIRTHDAY_GAME_DAY), playsIn));
-  return firstRow(rows, 'the birthday game').id;
+    .where(and(eq(games.gameDayOn, day), playsIn));
+  return firstRow(rows, `his team's game of ${day}`).id;
 }
 
 /**
@@ -117,12 +109,18 @@ export async function birthdayOnNextGameDay(db: Database): Promise<BirthdayGame>
   const type = await insertCalendarType(db);
   await insertLeagueSeason(db, BIRTHDAY_SEASON);
   const player = await insertPlayer(db, { source: 'p01' });
-  const gameId = await birthdayGameId(db);
+  const gameId = await teamGameId(db, BIRTHDAY_GAME_DAY);
   const [held] = await db
     .select({ event: events, tracked: cases })
     .from(events)
     .innerJoin(cases, eq(cases.id, events.caseId))
-    .where(and(eq(events.eventTypeId, BIRTHDAY), eq(events.derivedGameId, gameId)));
+    .where(
+      and(
+        eq(events.playerId, player.id),
+        eq(events.eventTypeId, BIRTHDAY),
+        eq(events.derivedGameId, gameId),
+      ),
+    );
   if (held !== undefined) {
     return { player, type, gameId, ...held };
   }
@@ -156,6 +154,12 @@ export async function birthdayOnNextGameDay(db: Database): Promise<BirthdayGame>
       createdAt: BIRTHDAY_RECORDED_AT,
       updatedAt: BIRTHDAY_RECORDED_AT,
     })
+    // A derivation of a pass may have recorded the event, and no recalculation its case yet.
+    .onConflictDoUpdate({
+      target: [events.playerId, events.eventTypeId, events.derivedGameId],
+      targetWhere: eq(events.origin, 'calendar'),
+      set: { caseId: tracked.id },
+    })
     .returning();
   return { player, type, gameId, event: firstRow(eventRows, 'the birthday event'), tracked };
 }
@@ -177,7 +181,7 @@ export type PlayerWithEveryStatus = Readonly<{
 }>;
 
 /** The case excluded for the unusual stakes of his game after his seven valid ones, with its criterion and its event of the day before (SEN-12, SEN-18). */
-async function insertExcludedCase(db: Database, profiled: ProfiledPlayer): Promise<CaseRow> {
+export async function insertExcludedCase(db: Database, profiled: ProfiledPlayer): Promise<CaseRow> {
   const { player, imported } = profiled;
   const after = await db
     .select({ id: games.id, tipOff: games.scheduledStartAt })
@@ -193,7 +197,7 @@ async function insertExcludedCase(db: Database, profiled: ProfiledPlayer): Promi
     playerId: player.id,
     measuredGameId: measured.id,
     eventOn,
-    overrides: { status: 'excluded' },
+    overrides: { status: 'excluded', teamGamesMissedBefore: 0 },
   });
   await db.insert(caseTriggeredCriteria).values({
     caseId: excluded.id,
@@ -201,7 +205,7 @@ async function insertExcludedCase(db: Database, profiled: ProfiledPlayer): Promi
     condition: 'flagged',
     triggeringValues: { gameStakes: 'high' },
   });
-  await insertHistoricalEvent(db, {
+  const event = await insertHistoricalEvent(db, {
     playerId: player.id,
     originImportId: imported.id,
     overrides: {
@@ -211,14 +215,17 @@ async function insertExcludedCase(db: Database, profiled: ProfiledPlayer): Promi
       gameStakesOrigin: 'research',
     },
   });
+  await citeEvent(db, event);
   return excluded;
 }
 
 /** A historical case of the profiled player that reached no game, for `statusReason`, with its event of `day`, computed on 1 July 2025 (SEN-07, CL-SEN-05). */
-async function insertGamelessCase(
+export async function insertGamelessCase(
   db: Database,
   profiled: ProfiledPlayer,
-  of: Readonly<{ day: IsoDate } & Pick<CaseRow, 'status' | 'statusReason'>>,
+  of: Readonly<
+    { day: IsoDate; measuredGameId?: number } & Pick<CaseRow, 'status' | 'statusReason'>
+  >,
 ): Promise<CaseRow> {
   const { player, imported } = profiled;
   const rows = await db
@@ -229,6 +236,7 @@ async function insertGamelessCase(
       origin: 'historical',
       status: of.status,
       statusReason: of.statusReason,
+      measuredGameId: of.measuredGameId,
       referenceInstantOrigin: 'date_only',
       referenceInstantAt: new Date(endOfDayPacific(of.day)),
       computedAt: new Date(COMPLETED_AT),
@@ -236,11 +244,12 @@ async function insertGamelessCase(
     .returning();
   const written = firstRow(rows, 'the case written');
   const precedence = of.statusReason === 'precedence_to_verify' ? 'to_verify' : 'established';
-  await insertHistoricalEvent(db, {
+  const event = await insertHistoricalEvent(db, {
     playerId: player.id,
     originImportId: imported.id,
     overrides: { referenceDateOn: of.day, caseId: written.id, precedence },
   });
+  await citeEvent(db, event);
   return written;
 }
 
@@ -346,34 +355,4 @@ export async function trendWithHistory(db: Database): Promise<TrendWithHistory> 
     effectiveAt: COMPLETED_AT,
   });
   return { trends, history, version };
-}
-
-/** The scenarios of the testing module that this world builds on. */
-export type WorldBase = Readonly<{
-  profiledPlayer: (db: Database) => Promise<ProfiledPlayer>;
-}>;
-
-/**
- * The world of statistics and sensitivity, Lot 1, built on `base`, the profiled player of
- * the testing module, which `scenarios.ts` passes it (SEN-05, SEN-19, SEN-28, SEN-37):
- * `birthday-on-next-game-day`, `player-with-cases-of-every-status`, which applies it, and
- * `general-trend-with-history`, which applies the latter. A scenario already applied
- * leaves its rows as they are, so that scenarios combine.
- */
-export function statisticsSensitivityLot1(base: WorldBase): World {
-  const everyStatus = async (db: Database) => {
-    const profiled = await base.profiledPlayer(db);
-    const { id } = profiled.player;
-    const profiles = await db.$count(sensitivityProfiles, eq(sensitivityProfiles.playerId, id));
-    return profiles > 0 ? null : playerWithEveryStatus(db, profiled);
-  };
-  return {
-    'birthday-on-next-game-day': birthdayOnNextGameDay,
-    'player-with-cases-of-every-status': everyStatus,
-    'general-trend-with-history': async (db) => {
-      await everyStatus(db);
-      const trends = await db.$count(generalTrends, eq(generalTrends.eventTypeId, MEDIA_STORM));
-      return trends > 0 ? null : trendWithHistory(db);
-    },
-  };
 }

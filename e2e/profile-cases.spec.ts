@@ -65,7 +65,7 @@ test.describe('the cases of a profile', () => {
       region('Cases not measurable').getByText('Season not covered by the source', { exact: true }),
     ).toBeVisible();
     await expect(
-      region('Cases awaiting their game').getByText('Precedence to verify', { exact: true }),
+      region('Cases awaiting their game').getByText('Statistics pending', { exact: true }),
     ).toBeVisible();
     await expect(main.getByRole('link', { name: 'Open the case' })).toHaveCount(10);
     const history = main.getByRole('list', { name: 'Verdict history' });
