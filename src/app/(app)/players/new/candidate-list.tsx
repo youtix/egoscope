@@ -6,7 +6,7 @@ import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 /** An identity that a followed player already has: its line, and the address of his page (CL-JOU-04). */
-type FollowedIdentity = Readonly<{ line: string; page: Route }>;
+type FollowedIdentity = Readonly<{ line: string; page: Route<`/players/${string}`> }>;
 
 /**
  * What the search for the candidates gave (JOU-10): nothing yet; nothing while the player
