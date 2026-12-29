@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { incidents, journalEntries, taskRuns } from '@/lib/db';
+import { incidents, journalEntries, notificationMessages, taskRuns } from '@/lib/db';
 import { valueLabel } from '@/lib/wording';
 
 import {
@@ -11,6 +11,7 @@ import {
   CAUSE_WORDS,
   codesOf,
   NOTIFICATION_CATEGORY_WORDS,
+  SERVICE_MESSAGE_WORDS,
   SERVICE_WORDS,
   TRIGGER_WORDS,
   wordsFor,
@@ -26,6 +27,21 @@ const GLOSSARY = readFileSync(
 const CODE_CELL = /^`(?<code>[a-z_-]+)`$/u;
 // What follows the name of the two quota incidents: "Quota reached — {service function}".
 const SERVICE_FUNCTION = ' — {service function}';
+// The kinds of Telegram messages that have a category (notifications domain model §4). The
+// journal comes before `notifications` in the module order, so it cannot ask that module.
+const KINDS_WITH_A_CATEGORY = [
+  'backtest_request_to_do',
+  'deadline_changed',
+  'deadline_reminder',
+  'alert',
+  'alert_update',
+  'tracked_game_result',
+  'new_type_proposal',
+  'incident_start',
+  'incident_reminder',
+  'incident_end',
+  'export_reminder',
+];
 
 /** The cells of the table rows of `text`, trimmed. */
 const rows = (text: string): readonly (readonly string[])[] =>
@@ -104,6 +120,16 @@ describe('the words of the journal', () => {
     expect(CAUSE_WORDS).toStrictEqual(lowered(setLabels('VerdictChangeCause')));
     expect(NOTIFICATION_CATEGORY_WORDS).toStrictEqual(lowered(setLabels('NotificationCategory')));
     expect(wordsFor(BLOCKING_ERROR_WORDS, 'syntax_error')).toBe('JSON syntax error');
+  });
+
+  it('[TEL-34] names the messages without a category by their glossary labels', () => {
+    expect(SERVICE_MESSAGE_WORDS).toStrictEqual(lowered(setLabels('ServiceMessageKind')));
+  });
+
+  it('[TEL-34] gives every kind of Telegram message either a category or words of its own, never both', () => {
+    expect(inOrder([...KINDS_WITH_A_CATEGORY, ...SERVICE_MESSAGE_WORDS.keys()])).toStrictEqual(
+      inOrder(notificationMessages.kind.enumValues),
+    );
   });
 
   it('refuses, as bugs, a code that its table lacks and a table without codes', () => {

@@ -1,12 +1,12 @@
 // The English words of the journal's entries. From the glossary, as it writes them, with
-// their first letter in lower case: the labels of the refusals, causes and notification
-// categories that a message names inside a sentence. The service-role, category and level
-// labels (section 4.1), the task names (section 9.1) and the incident names (section 9.2)
-// are those of `valueLabel` of `@/lib/wording`, the sets `ServiceRole`,
-// `JournalEntryCategory`, `JournalLevel`, `TaskKey` and `IncidentKind`. The journal's own
-// words name the run triggers, the services and the Telegram conversations inside a
-// sentence. Each table lists the codes of its stored set as pairs, code then words; the
-// tests compare them with the glossary.
+// their first letter in lower case: the labels of the refusals, causes, notification
+// categories and messages without a category that a message names inside a sentence. The
+// service-role, category and level labels (section 4.1), the task names (section 9.1) and
+// the incident names (section 9.2) are those of `valueLabel` of `@/lib/wording`, the sets
+// `ServiceRole`, `JournalEntryCategory`, `JournalLevel`, `TaskKey` and `IncidentKind`. The
+// journal's own words name the run triggers, the services and the Telegram conversations
+// inside a sentence. Each table lists the codes of its stored set as pairs, code then words;
+// the tests compare them with the glossary.
 import type { ServiceRole, TaskRunTrigger } from './entries';
 
 /** How a stranger's Telegram update reached the bot: the kind of its conversation (CL-TRV-21). */
@@ -98,4 +98,16 @@ export const NOTIFICATION_CATEGORY_WORDS = words([
   ['tracked_results', 'tracked results'],
   ['type_proposals', 'type proposals'],
   ['incidents', 'incidents'],
+]);
+
+// The kinds of Telegram messages that have no category, each named with its article
+// (`ServiceMessageKind`, TEL-16, TEL-34).
+export const SERVICE_MESSAGE_WORDS = words([
+  ['link_confirmation', 'the link confirmation'],
+  ['test_message', 'the test message'],
+  ['pass_digest', 'the digest of a pass'],
+  ['quiet_hours_digest', 'the digest of the quiet hours'],
+  ['catch_up', 'the catch-up message'],
+  ['daily_cap_reached', 'the daily cap message'],
+  ['chat_unlinked_notice', 'the notice to a chat that is no longer linked'],
 ]);
