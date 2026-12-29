@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { getDb } from '@/lib/db';
+import { paths } from '@/lib/navigation';
 import { UpdateBanner } from '@/lib/offline';
 import { getParam } from '@/lib/params';
 
@@ -25,7 +26,7 @@ export async function SystemBanners(): Promise<ReactNode> {
   return (
     <>
       <UpdateBanner />
-      <TimeZoneOffer setting={setting} />
+      <TimeZoneOffer setting={setting} displayPath={paths.display()} />
 
       {/* --- Slot: the Telegram banners (Lot 2), a broken link and messages that failed --- */}
     </>

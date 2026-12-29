@@ -15,6 +15,7 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
     push: vi.fn(),
     replace: vi.fn(),
     prefetch: vi.fn(),
+    bfcacheId: 'home',
   }),
 }));
 

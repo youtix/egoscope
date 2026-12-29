@@ -2,11 +2,11 @@
 
 import { useState, useSyncExternalStore } from 'react';
 
-import { paths } from '@/lib/navigation';
 import { deviceTimeZone, formatZoneName, isSameTimeZone, isTimeZone } from '@/lib/time';
 import { Banner, Button, LinkButton } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 /**
@@ -60,6 +60,11 @@ const offerNone = (): null => null;
 export type TimeZoneOfferProps = Readonly<{
   /** The owner's zone, the `display.timeZone` setting. */
   setting: string;
+  /**
+   * The address of the display settings, `paths.display()`: the server gives it, since the
+   * barrel of `navigation` holds the session guard, which no client component can load.
+   */
+  displayPath: Route;
 }>;
 
 /**
@@ -69,20 +74,21 @@ export type TimeZoneOfferProps = Readonly<{
  * this device only, until the device's zone becomes yet another one. Nothing of the offer
  * reaches the server: the device's zone is read on the device, after hydration.
  */
-export function TimeZoneOffer({ setting }: TimeZoneOfferProps): ReactNode {
+export function TimeZoneOffer({ setting, displayPath }: TimeZoneOfferProps): ReactNode {
   const offered = useSyncExternalStore(subscribe, () => offeredZone(setting), offerNone);
   const [declinedHere, setDeclinedHere] = useState<string | null>(null);
   if (offered === null || offered === declinedHere) {
     return null;
   }
   const zone = formatZoneName(offered);
+  const chosen = new URLSearchParams({ zone: offered });
   return (
     <Banner
       message={sentence('interface.timeZoneOffer', { zone, setting: formatZoneName(setting) })}
       actions={
         <>
           <LinkButton
-            href={paths.display(offered)}
+            href={`${displayPath}?${chosen.toString()}`}
             label={sentence('interface.switchToZone', { zone })}
             variant="primary"
           />

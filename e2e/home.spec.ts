@@ -15,6 +15,22 @@ const LAST_UPDATE = /^(?:Never|Source data of \w{3} \d{1,2} \w{3} \d{4}, \d{2}:\
 const NEW_YORK_OFFER =
   'This device is set to New York time, and the app shows times in Paris time.';
 
+// The title of Home, its zone and its blocks, by words that each shows first (IHM-19).
+const HOME_IN_ORDER = new RegExp(
+  [
+    '^Home',
+    'Times in Paris time',
+    'Backtest in progress: ',
+    'New version available',
+    'This device is set to New York time',
+    'To do',
+    'Last statistics update',
+    'Refresh Home',
+    'Getting started',
+  ].join('.*'),
+  'su',
+);
+
 const pathOf = (response: Response): string => new URL(response.url()).pathname;
 
 /** Whether `request` is the router's prefetch of a linked screen. */
@@ -41,13 +57,6 @@ async function openHome(page: Page, open: () => Promise<unknown>): Promise<void>
 
 const banner = (page: Page, text: RegExp | string): Locator =>
   page.getByRole('status').filter({ hasText: text });
-
-/** How far `block` starts from the top of the screen shown, in pixels. */
-async function topOf(block: Locator): Promise<number> {
-  await expect(block).toBeVisible();
-  const box = await block.boundingBox();
-  return box?.y ?? NaN;
-}
 
 /** Seeds a request to do with its prompt copied, which makes the banner of the request in progress show. */
 async function seedRequestInProgress(request: APIRequestContext): Promise<void> {
@@ -170,18 +179,7 @@ test.describe('Home on a device in New York time', () => {
       await page.context().setOffline(false);
       await expect(newVersion).toBeVisible();
 
-      const tops = await Promise.all(
-        [
-          page.getByRole('heading', { level: 1, name: 'Home' }),
-          banner(page, /^Backtest in progress: /u),
-          newVersion,
-          banner(page, NEW_YORK_OFFER),
-          page.getByRole('heading', { level: 2, name: 'To do' }),
-          page.getByText('Last statistics update', { exact: true }),
-          page.getByRole('heading', { level: 2, name: 'Getting started' }),
-        ].map(async (block) => topOf(block)),
-      );
-      expect(tops).toStrictEqual(tops.toSorted((left, right) => left - right));
+      await expect(page.getByRole('main')).toContainText(HOME_IN_ORDER);
 
       const loaded = page.waitForEvent('load');
       await newVersion.getByRole('button', { name: 'Reload the app' }).click();

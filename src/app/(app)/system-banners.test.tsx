@@ -85,6 +85,10 @@ describe('SystemBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await shown();
 
     expect(banners()).toStrictEqual([OFFER]);
+    expect(screen.getByRole('link', { name: 'Switch to New York time' })).toHaveAttribute(
+      'href',
+      '/settings/display?zone=America%2FNew_York',
+    );
   });
 
   it('[IHM-19] shows the new version before the time-zone offer when both hold', async () => {
