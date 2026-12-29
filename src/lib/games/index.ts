@@ -63,8 +63,8 @@ export type {
   UnknownIdentity,
 } from './mapping';
 
-// directory.ts: searchCandidates, refreshPendingCandidates
-export { searchCandidates, storeDirectory } from './directory';
+// directory.ts: namesToSearch, searchCandidates, storeDirectory
+export { namesToSearch, searchCandidates, storeDirectory } from './directory';
 export type { Candidate, FollowedAs, UnknownTeams } from './directory';
 
 // teams.ts: team, teams, teamHistory
