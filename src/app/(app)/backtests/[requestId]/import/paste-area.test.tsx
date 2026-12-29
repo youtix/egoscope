@@ -449,7 +449,7 @@ describe('the research-result paste area', () => {
     });
   });
 
-  it('[IHM-42] keeps the text typed offline, and sends it when the network returns', async () => {
+  it('[IHM-42] [IHM-58] keeps the text typed offline, with Check unavailable, and sends it when the network returns', async () => {
     const user = userEvent.setup();
     isOnline = false;
     await open(setup);
@@ -458,9 +458,14 @@ describe('the research-result paste area', () => {
 
     expect(await screen.findByText(SAVED_AT_TEXT)).toBeVisible();
     expect(setup.save).not.toHaveBeenCalled();
+    const description = 'Unavailable offline: connect to the internet to do this.';
+    expect(screen.getByRole('button', { name: 'Check', description })).toBeDisabled();
     goOnline();
     await waitFor(() => {
       expect(setup.save).toHaveBeenCalledWith(expect.objectContaining({ text: RESULT }));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Check' })).toBeEnabled();
     });
   });
 

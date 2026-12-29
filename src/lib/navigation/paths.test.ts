@@ -107,6 +107,10 @@ describe('paths', () => {
     expect(paths.journal(1042)).toBe('/journal?entry=1042');
   });
 
+  it('[IHM-17] opens the import screen of a request on the summary of a saved import', () => {
+    expect(paths.importSummary(7, 42)).toBe('/backtests/7/import?import=42');
+  });
+
   it('[IHM-32] opens the detected events filtered by a player, the key player holding his id', () => {
     expect(paths.detectedEvents('5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f')).toBe(
       '/detected-events?player=5f0c6a3e-9b1d-4c2a-8e7f-1a2b3c4d5e6f',
