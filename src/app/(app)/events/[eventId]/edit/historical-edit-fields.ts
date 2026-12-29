@@ -93,14 +93,3 @@ export type CurrentFacts = readonly (readonly [string, string])[];
 
 /** What the action answers to the form, with the version of the event that the next save carries. */
 export type EditState = ActionState<CurrentFacts> & Readonly<{ version: number }>;
-
-// An identifier of an `events` row: a whole number of at least 1, which its integer
-// identity column holds up to 2^31 - 1; any other text names no event.
-const EVENT_ID = /^[1-9]\d{0,9}$/u;
-const MAX_EVENT_ID = 2_147_483_647;
-
-/** The event that the route's segment names, if it can name one (CL-IHM-19). */
-export function eventIdOf(segment: string): number | null {
-  const id = EVENT_ID.test(segment) ? Number(segment) : null;
-  return id !== null && id <= MAX_EVENT_ID ? id : null;
-}

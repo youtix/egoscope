@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { DELETION_REASONS, getDb } from '@/lib/db';
-import { getEvent } from '@/lib/events';
+import { eventIdOf, getEvent } from '@/lib/events';
 import { eventTrace } from '@/lib/imports';
 import { getType } from '@/lib/taxonomy';
 import { Card, DefinitionList } from '@/lib/ui';
@@ -16,22 +16,11 @@ import type { HistoricalEvent } from '@/lib/events';
 import type { SelectOption } from '@/lib/ui';
 import type { ReactNode } from 'react';
 
-// An identifier of an `events` row: a whole number of at least 1, which its integer
-// identity column holds up to 2^31 - 1; any other text names no event.
-const EVENT_ID = /^[1-9]\d{0,9}$/u;
-const MAX_EVENT_ID = 2_147_483_647;
-
 // The reasons of a deletion, in the order of the closed list of IMP-33.
 const REASONS: readonly SelectOption[] = DELETION_REASONS.map((reason) => ({
   value: reason,
   label: valueLabel('HistoricalEventDeletionReason', reason),
 }));
-
-/** The event that `eventId`, the route's parameter, names, if it can name one. */
-function eventIdOf(eventId: string): number | null {
-  const id = EVENT_ID.test(eventId) ? Number(eventId) : null;
-  return id !== null && id <= MAX_EVENT_ID ? id : null;
-}
 
 /** The event's own type, read only when a warning names it: the surviving type of a merge. */
 async function namedType(db: Database, event: HistoricalEvent) {

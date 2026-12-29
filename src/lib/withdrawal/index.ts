@@ -3,6 +3,14 @@
 // its own file's slot only (section 9).
 
 // preview.ts: previewWithdrawal, previewPlayerDeletion
+export { previewWithdrawal } from './preview';
+export type {
+  HeldCase,
+  PreviewEntry,
+  PreviewLine,
+  PreviewTarget,
+  WithdrawalPreview,
+} from './preview';
 
 // withdraw.ts: withdrawEvent, deleteSentMessagesAbout, eraseEventWithScope, with
 // erase-scope.ts beside it for the erasure step and its variants
