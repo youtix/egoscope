@@ -1,11 +1,13 @@
 // Proves what the end-to-end run is: the production build in the hermetic mode, one
 // server per lot with its lot set explicitly, on a port that the system picks when the
 // server starts, and two projects, a desktop and a phone, that run the Lot 1 specs
-// against the Lot 1 server; beside them, a second start of that build for the journeys
-// that change the account, in a project of their own, and another for the journeys of a
-// first start, which only read, in two projects, a desktop and a phone; then the Lot 2
-// server, from a build of its own, and two projects that run the specs of e2e/lot2/ alone
-// against it. It also guards that the first-start journeys only read.
+// against the Lot 1 server; beside them, four more starts of that build: for the journeys
+// that change the account, in a project of their own, for the journeys of a first start,
+// which only read, and for the sweeps of the interface, in two projects each, a desktop
+// and a phone, and for the Lot 1 journey, on a phone alone, whose server alone holds a
+// secret of the tick; then the Lot 2 server, from a build of its own, and two projects
+// that run the specs of e2e/lot2/ alone against it. It also guards that the first-start
+// journeys only read.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -55,6 +57,17 @@ const HERMETIC_ENV = {
 };
 // The same for the Lot 2 server, whose build goes to a folder of its own.
 const LOT_2_ENV = { ...HERMETIC_ENV, EGOSCOPE_LOT: '2', EGOSCOPE_E2E_LOT2_BUILD: 'true' };
+// The same for the server of the Lot 1 journey, which alone holds a dummy secret of the tick.
+const LOT_1_JOURNEY_ENV = {
+  ...HERMETIC_ENV,
+  CRON_SECRET: Buffer.alloc(32, 2).toString('base64url'),
+};
+// What every start of the Lot 1 build after the first shares, in the table of the servers.
+const SECOND_START = {
+  command: 'next start --hostname 127.0.0.1 --port 0',
+  stdout: 'pipe',
+  timeout: 60_000,
+};
 
 // The journeys of a first start, the fixtures they take, and the one control they call.
 const FIRST_START_DIR = 'e2e/first-start';
@@ -182,6 +195,21 @@ const ON_A_DESKTOP = {
   colorScheme: 'light',
 };
 const ON_A_PHONE = { browser: 'chromium', isMobile: true, hasTouch: true, colorScheme: 'dark' };
+// What most projects leave to Playwright's defaults, as the projects table reads it.
+const BY_DEFAULT = {
+  testMatch: undefined,
+  workers: undefined,
+  testIgnore: undefined,
+  dependencies: undefined,
+  signedIn: undefined,
+};
+// The specs and the server of the two projects, a desktop and a phone, of each such folder.
+const FIRST_START_RUN = {
+  testMatch: 'first-start/**/*.spec.ts',
+  baseURL: 'http://127.0.0.1:43126',
+};
+const LOT_2_RUN = { testMatch: 'lot2/**/*.spec.ts', baseURL: 'http://127.0.0.1:43125' };
+const SWEEPS_RUN = { testMatch: 'sweeps/**/*.spec.ts', baseURL: 'http://127.0.0.1:43127' };
 
 /** The configuration, as Playwright loads it in a process whose environment is stubbed. */
 async function loadConfig(): Promise<PlaywrightTestConfig<SessionOptions>> {
@@ -196,11 +224,13 @@ describe('playwright.config.ts', () => {
     vi.stubEnv('EGOSCOPE_E2E_LOT1_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_ACCOUNT_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_FIRST_START_PORT', '');
+    vi.stubEnv('EGOSCOPE_E2E_SWEEPS_PORT', '');
+    vi.stubEnv('EGOSCOPE_E2E_LOT1_JOURNEY_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_LOT2_PORT', '');
     vi.stubEnv('EGOSCOPE_E2E_GROUP', '');
   });
 
-  it('builds and starts the hermetic server of Lot 1, with EGOSCOPE_LOT=1 set explicitly and no credential, then starts that build again for the account journeys and again for the first-start journeys, then builds and starts the one of Lot 2, with EGOSCOPE_LOT=2, into a folder of its own', async () => {
+  it('[TRV-64] builds and starts the hermetic server of Lot 1, with EGOSCOPE_LOT=1 set explicitly and no credential, then starts that build again for the account journeys, the first-start journeys, the sweeps and the Lot 1 journey, whose server alone holds a dummy CRON_SECRET, then builds and starts the one of Lot 2, with EGOSCOPE_LOT=2, into a folder of its own', async () => {
     const { webServer } = await loadConfig();
     const servers = Array.isArray(webServer) ? webServer : [];
 
@@ -220,20 +250,10 @@ describe('playwright.config.ts', () => {
         stdout: 'pipe',
         timeout: 300_000,
       },
-      {
-        name: 'account journeys',
-        command: 'next start --hostname 127.0.0.1 --port 0',
-        env: HERMETIC_ENV,
-        stdout: 'pipe',
-        timeout: 60_000,
-      },
-      {
-        name: 'first start',
-        command: 'next start --hostname 127.0.0.1 --port 0',
-        env: HERMETIC_ENV,
-        stdout: 'pipe',
-        timeout: 60_000,
-      },
+      { ...SECOND_START, name: 'account journeys', env: HERMETIC_ENV },
+      { ...SECOND_START, name: 'first start', env: HERMETIC_ENV },
+      { ...SECOND_START, name: 'sweeps', env: HERMETIC_ENV },
+      { ...SECOND_START, name: 'lot 1 journey', env: LOT_1_JOURNEY_ENV },
       {
         name: 'lot 2',
         command: 'bun scripts/next-build.ts && next start --hostname 127.0.0.1 --port 0',
@@ -256,6 +276,8 @@ describe('playwright.config.ts', () => {
       schemaVariables(),
       schemaVariables(),
       schemaVariables(),
+      schemaVariables(),
+      schemaVariables(),
     ]);
   });
 
@@ -270,15 +292,19 @@ describe('playwright.config.ts', () => {
       [['egoscope_e2e_lot1_port', '43123']],
       [['egoscope_e2e_account_port', '43123']],
       [['egoscope_e2e_first_start_port', '43123']],
+      [['egoscope_e2e_sweeps_port', '43123']],
+      [['egoscope_e2e_lot1_journey_port', '43123']],
       [['egoscope_e2e_lot2_port', '43123']],
     ]);
   });
 
-  it('runs every spec but those of Lot 2, of the account journeys and of the first start on a desktop and on a phone, in Chromium, against the Lot 1 server, signed in, those of the first start alone on both against their server, signed in, and those of Lot 2 alone on both against the Lot 2 server', async () => {
+  it('runs every spec but those of Lot 2, of the account journeys, of the first start, of the sweeps and of the Lot 1 journey on a desktop and on a phone, in Chromium, against the Lot 1 server, signed in, those of the first start and those of the sweeps alone on both against their server, signed in, those of Lot 2 alone on both against the Lot 2 server, and those of the Lot 1 journey alone on a phone against its server, signed in', async () => {
     vi.stubEnv('EGOSCOPE_E2E_LOT1_PORT', '43123');
     vi.stubEnv('EGOSCOPE_E2E_ACCOUNT_PORT', '43124');
     vi.stubEnv('EGOSCOPE_E2E_LOT2_PORT', '43125');
     vi.stubEnv('EGOSCOPE_E2E_FIRST_START_PORT', '43126');
+    vi.stubEnv('EGOSCOPE_E2E_SWEEPS_PORT', '43127');
+    vi.stubEnv('EGOSCOPE_E2E_LOT1_JOURNEY_PORT', '43128');
     const { projects = [] } = await loadConfig();
 
     expect(
@@ -297,73 +323,46 @@ describe('playwright.config.ts', () => {
       })),
     ).toStrictEqual([
       {
+        ...BY_DEFAULT,
         name: 'desktop',
-        testMatch: undefined,
-        workers: undefined,
-        testIgnore: ['lot2/**', 'account/**', 'first-start/**'],
-        dependencies: undefined,
-        signedIn: undefined,
+        testIgnore: ['lot2/**', 'account/**', 'first-start/**', 'sweeps/**', 'lot1-journey/**'],
         baseURL: 'http://127.0.0.1:43123',
         ...ON_A_DESKTOP,
       },
       {
+        ...BY_DEFAULT,
         name: 'phone',
-        testMatch: undefined,
-        workers: undefined,
-        testIgnore: ['lot2/**', 'account/**', 'first-start/**', 'hermetic-guard.spec.ts'],
-        dependencies: undefined,
-        signedIn: undefined,
+        testIgnore: [
+          'lot2/**',
+          'account/**',
+          'first-start/**',
+          'sweeps/**',
+          'lot1-journey/**',
+          'hermetic-guard.spec.ts',
+        ],
         baseURL: 'http://127.0.0.1:43123',
         ...ON_A_PHONE,
       },
       {
+        ...BY_DEFAULT,
         name: 'account',
         testMatch: 'account/*.spec.ts',
         workers: 1,
-        testIgnore: undefined,
-        dependencies: undefined,
         signedIn: false,
         baseURL: 'http://127.0.0.1:43124',
         ...ON_A_DESKTOP,
       },
+      { ...BY_DEFAULT, ...ON_A_DESKTOP, ...FIRST_START_RUN, name: 'desktop-first-start' },
+      { ...BY_DEFAULT, ...ON_A_PHONE, ...FIRST_START_RUN, name: 'phone-first-start' },
+      { ...BY_DEFAULT, ...ON_A_DESKTOP, ...LOT_2_RUN, name: 'desktop-lot2' },
+      { ...BY_DEFAULT, ...ON_A_PHONE, ...LOT_2_RUN, name: 'phone-lot2' },
+      { ...BY_DEFAULT, ...ON_A_DESKTOP, ...SWEEPS_RUN, name: 'desktop-sweeps' },
+      { ...BY_DEFAULT, ...ON_A_PHONE, ...SWEEPS_RUN, name: 'phone-sweeps' },
       {
-        name: 'desktop-first-start',
-        testMatch: 'first-start/**/*.spec.ts',
-        workers: undefined,
-        testIgnore: undefined,
-        dependencies: undefined,
-        signedIn: undefined,
-        baseURL: 'http://127.0.0.1:43126',
-        ...ON_A_DESKTOP,
-      },
-      {
-        name: 'phone-first-start',
-        testMatch: 'first-start/**/*.spec.ts',
-        workers: undefined,
-        testIgnore: undefined,
-        dependencies: undefined,
-        signedIn: undefined,
-        baseURL: 'http://127.0.0.1:43126',
-        ...ON_A_PHONE,
-      },
-      {
-        name: 'desktop-lot2',
-        testMatch: 'lot2/**/*.spec.ts',
-        workers: undefined,
-        testIgnore: undefined,
-        dependencies: undefined,
-        signedIn: undefined,
-        baseURL: 'http://127.0.0.1:43125',
-        ...ON_A_DESKTOP,
-      },
-      {
-        name: 'phone-lot2',
-        testMatch: 'lot2/**/*.spec.ts',
-        workers: undefined,
-        testIgnore: undefined,
-        dependencies: undefined,
-        signedIn: undefined,
-        baseURL: 'http://127.0.0.1:43125',
+        ...BY_DEFAULT,
+        name: 'phone-lot1-journey',
+        testMatch: 'lot1-journey/**/*.spec.ts',
+        baseURL: 'http://127.0.0.1:43128',
         ...ON_A_PHONE,
       },
     ]);
@@ -376,7 +375,7 @@ describe('playwright.config.ts', () => {
     ).toStrictEqual(['name', 'testIgnore', 'testMatch', 'use', 'workers']);
   });
 
-  it('gives the three phone projects a phone-sized viewport', async () => {
+  it('gives the five phone projects a phone-sized viewport', async () => {
     const { projects = [] } = await loadConfig();
     const phones = projects.filter(({ name }) => name?.startsWith('phone') === true);
 
@@ -384,6 +383,8 @@ describe('playwright.config.ts', () => {
       ['phone', { width: 412, height: 839 }],
       ['phone-first-start', { width: 412, height: 839 }],
       ['phone-lot2', { width: 412, height: 839 }],
+      ['phone-sweeps', { width: 412, height: 839 }],
+      ['phone-lot1-journey', { width: 412, height: 839 }],
     ]);
   });
 
