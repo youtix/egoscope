@@ -14,7 +14,6 @@ import {
   GlossaryTerm,
   LinkButton,
   MeanGap,
-  MethodNotice,
   OriginBreakdown,
   StatusPill,
   Verdict,
@@ -22,6 +21,7 @@ import {
 import { formatCount, sentence } from '@/lib/wording';
 
 import { lineWarnings } from './line-warnings';
+import { ProfilesBlockNotice } from './profiles-block-notice';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
@@ -355,7 +355,7 @@ export async function ProfilesBlock({
           </ul>
         </>
       )}
-      {lines.length + archived.length > 0 && <MethodNotice href={paths.method()} />}
+      <ProfilesBlockNotice lineCount={lines.length + archived.length} />
     </Card>
   );
 }
