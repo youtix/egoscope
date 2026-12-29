@@ -114,6 +114,9 @@ export type { HistoryRequest, RequestedSeason, SeasonCounts, SourceNotConfigured
 //   refetch.ts, split from fetch-queue.ts: requestRefetch
 export { requestRefetch } from './refetch';
 export type { RefetchNeed, RefetchRefusal, RefetchScope } from './refetch';
+//   refetch-choices.ts, for the refetch of the status screen: refetchChoices
+export { refetchChoices } from './refetch-choices';
+export type { RefetchChoices } from './refetch-choices';
 //   fetch-progress.ts, split from fetch-queue.ts: fetchProgress
 export { fetchProgress } from './fetch-progress';
 export type { FetchProgress } from './fetch-progress';
