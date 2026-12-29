@@ -246,9 +246,9 @@ function calculationFacts(profile: ProfileDetail, zone: string): readonly Defini
 }
 
 /**
- * The summary of a profile, as the profile detail shows it (IHM-24, IHM-45, IHM-46,
+ * The summary of a profile, as the profile detail shows it (IHM-17, IHM-24, IHM-45, IHM-46,
  * IHM-48, IHM-50, IHM-51, SEN-20, SEN-26, SEN-27, SEN-31, SEN-33, SEN-38, SEN-39, SEN-42,
- * SEN-46): the player and the type; the notices and warnings; the player's verdict or
+ * SEN-46): the player and the type, each leading to its screen; the notices and warnings; the player's verdict or
  * his presentation below the case threshold, his mean gap, valid cases by origin and
  * figures; the type's general trend; the tally; the checks; the case threshold and the
  * dates of the last calculation and of the last parameter change; and the method notice.
@@ -264,8 +264,16 @@ export function ProfileSummaryView({
   const player = playerPart(screen, isShownBefore);
   const trend = trendPart(profile, isShownBefore);
   const identity: readonly DefinitionItem[] = [
-    { key: 'player', term: <GlossaryTerm term="followedPlayer" />, details: screen.playerName },
-    { key: 'type', term: <GlossaryTerm term="eventType" />, details: screen.typeName },
+    {
+      key: 'player',
+      term: <GlossaryTerm term="followedPlayer" />,
+      details: <TextLink href={paths.player(profile.playerId)} label={screen.playerName} />,
+    },
+    {
+      key: 'type',
+      term: <GlossaryTerm term="eventType" />,
+      details: <TextLink href={paths.typeSheet(profile.eventTypeId)} label={screen.typeName} />,
+    },
   ];
   return (
     <div className="flex flex-col gap-6">

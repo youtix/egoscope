@@ -161,7 +161,7 @@ async function factsOf(
   ];
 }
 
-/** The requested types with their periods, flagged when the prompt used an earlier sheet version (IHM-27, TAX-23). */
+/** The requested types, each leading to its sheet, with their periods, flagged when the prompt used an earlier sheet version (IHM-17, IHM-27, TAX-23). */
 function RequestedTypes({ types }: Readonly<{ types: readonly RequestType[] }>): ReactNode {
   return (
     <Card title={sentence('backtests.requestedTypes')}>
@@ -169,7 +169,10 @@ function RequestedTypes({ types }: Readonly<{ types: readonly RequestType[] }>):
         {types.map((type) => (
           <li key={type.eventTypeId} className="flex flex-col gap-1">
             <span className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">{type.name}</span>
+              {/* The link sets a weight of its own, which this one replaces. */}
+              <span className="[&>a]:font-semibold">
+                <TextLink href={paths.typeSheet(type.eventTypeId)} label={type.name} />
+              </span>
               {type.isSheetOutdated && <Badge label={sentence('backtests.requestOutdatedSheet')} />}
             </span>
             <span>{periodText(type.periodStartOn, type.periodEndOn)}</span>

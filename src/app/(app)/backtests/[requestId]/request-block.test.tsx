@@ -323,6 +323,31 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toBeVisible();
   });
 
+  it('[IHM-17] leads from the name of each requested type to its sheet', async () => {
+    const db = await served();
+    const player = await insertPlayer(db);
+    await insertEventType(db, { id: 'public-feud', name: 'Public feud' });
+    const period = { startOn: '2023-10-24', endOn: '2026-11-08' };
+    const request = await insertRequest(db, {
+      playerId: player.id,
+      types: [
+        { eventTypeId: MEDIA_STORM, ...period },
+        { eventTypeId: 'public-feud', ...period },
+      ],
+    });
+
+    await shown(request.id);
+
+    expect(screen.getByRole('link', { name: 'Media storm' })).toHaveAttribute(
+      'href',
+      '/types/media-storm',
+    );
+    expect(screen.getByRole('link', { name: 'Public feud' })).toHaveAttribute(
+      'href',
+      '/types/public-feud',
+    );
+  });
+
   it('[IHM-27] gives the four steps of the research, and Paste result', async () => {
     const db = await served();
     const player = await insertPlayer(db);
@@ -440,10 +465,10 @@ describe('the request block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await shown(request.id);
 
     expect(facts()[2]).toStrictEqual(['Trigger', 'Type validatedMedia storm']);
-    expect(screen.getByRole('link', { name: 'Media storm' })).toHaveAttribute(
-      'href',
-      '/types/media-storm',
-    );
+    // The trigger's link first, then that of the requested type of the same name.
+    expect(
+      screen.getAllByRole('link', { name: 'Media storm' }).map((link) => link.getAttribute('href')),
+    ).toStrictEqual(['/types/media-storm', '/types/media-storm']);
   });
 
   it('[IHM-27] links the trigger to the request whose incomplete import created the request', async () => {

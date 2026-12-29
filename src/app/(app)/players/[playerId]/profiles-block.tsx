@@ -14,6 +14,7 @@ import {
   GlossaryTerm,
   LinkButton,
   MeanGap,
+  MethodNotice,
   OriginBreakdown,
   StatusPill,
   Verdict,
@@ -308,7 +309,7 @@ async function blockData(db: Database, playerId: string) {
 }
 
 /**
- * The profiles block of the player page (IHM-23, IHM-45, IHM-46, SEN-19, SEN-31,
+ * The profiles block of the player page (IHM-23, IHM-45, IHM-46, IHM-50, SEN-19, SEN-31,
  * SEN-46, CL-JOU-23, CL-SEN-03, CL-SEN-13, CL-SEN-22): a summary line, even when every
  * profile is archived, or the empty state while no type is validated; then one line per
  * validated type in the order of the taxonomy, whatever its verdict, with the verdict, the mean
@@ -316,7 +317,8 @@ async function blockData(db: Database, playerId: string) {
  * below the case threshold, "inconclusive for this player" and the type's general trend
  * under its own title; the coverage warnings of a research type, the mentions of a
  * calendar-derived one and the switched-off criterion of either; and the archived profiles
- * apart, each marked archived, under a heading one level lower.
+ * apart, each marked archived, under a heading one level lower. Once it has a line, it
+ * closes with the method notice.
  */
 export async function ProfilesBlock({
   playerId,
@@ -353,6 +355,7 @@ export async function ProfilesBlock({
           </ul>
         </>
       )}
+      {lines.length + archived.length > 0 && <MethodNotice href={paths.method()} />}
     </Card>
   );
 }

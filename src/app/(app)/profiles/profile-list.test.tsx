@@ -402,6 +402,26 @@ describe('ProfileList', () => {
     expect(screen.queryByText('Last parameter change')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['two profiles', [lineOf({ id: 1 }), lineOf({ id: 2, player: OREN })]],
+    ['no profile', []],
+  ])(
+    '[IHM-50] closes the list of %s with the short notice and its link to the method, once',
+    (_name, listed) => {
+      renderList(screenOf(listed));
+
+      const notice = screen.getByText(
+        'A measure of the past, an unproven hypothesis, no betting recommendation',
+      );
+      const last = lines().at(-1) ?? screen.getByRole('heading', { name: 'No profile to show' });
+      expect(last.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(screen.getByRole('link', { name: 'Method and limits' })).toHaveAttribute(
+        'href',
+        '/method',
+      );
+    },
+  );
+
   it('[IHM-56] [IHM-49] says why the list is empty: no profile yet, or none that the filters keep', async () => {
     const { unmount } = renderList(screenOf([], { players: [], types: [] }));
     expect(screen.getByRole('heading', { level: 2, name: 'No profile to show' })).toBeVisible();

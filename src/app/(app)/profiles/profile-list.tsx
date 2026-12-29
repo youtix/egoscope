@@ -6,6 +6,7 @@ import {
   FilterSummary,
   GlossaryTerm,
   LinkButton,
+  MethodNotice,
   PagedList,
   PageHeader,
   Pagination,
@@ -257,11 +258,11 @@ function ProfilePages({ screen }: ScreenProps): ReactNode {
 }
 
 /**
- * /profiles, the profile list (IHM-49, SEN-37, SEN-41, CA-IHM-12, CL-IHM-25): the evaluated
+ * /profiles, the profile list (IHM-49, IHM-50, SEN-37, SEN-41, CA-IHM-12, CL-IHM-25): the evaluated
  * pairs and the verdicts chance alone would produce, the last parameter change, the active
  * filter with the total, then the profiles that the filter keeps, a page at a time
  * (IHM-18), by player then type, whatever their verdict, each linked to its detail. An
- * empty list says why and how to fill it (IHM-56).
+ * empty list says why and how to fill it (IHM-56). The method notice closes the screen.
  */
 export function ProfileList({ screen }: ScreenProps): ReactNode {
   const { query } = screen;
@@ -295,6 +296,7 @@ export function ProfileList({ screen }: ScreenProps): ReactNode {
           (query.page > FIRST_PAGE || screen.hasNextPage) && <ProfilePages screen={screen} />
         }
       />
+      <MethodNotice href={paths.method()} />
     </>
   );
 }

@@ -221,6 +221,19 @@ describe('ProfileSummaryView', () => {
     await expectSoundScreen();
   });
 
+  it("[IHM-17] leads from the player's name to their page and from the type's name to its sheet", () => {
+    renderProfile();
+
+    expect(screen.getByRole('link', { name: 'Darnell Quayle' })).toHaveAttribute(
+      'href',
+      `/players/${PLAYER_ID}`,
+    );
+    expect(screen.getByRole('link', { name: 'Media storm' })).toHaveAttribute(
+      'href',
+      `/types/${TYPE_ID}`,
+    );
+  });
+
   it('[SEN-20] [SEN-39] [CA-SEN-20] [CL-SEN-21] writes the proportions as counts while the valid cases stay one below the parameter in force, and the figures of the gaps', async () => {
     renderProfile(profileOf(), { countsBelowCases: 8 });
 
