@@ -24,8 +24,9 @@ export function present<T>(value: T | null, what: string): T {
 }
 
 /**
- * What a first read of the statistics-source fake gives: a fresh fake, asked with no
- * version known, always reads, so anything else is a bug of the factory, named by `what`.
+ * What a read of the statistics-source fake gives the factories: a fake without a fault,
+ * asked with no version known, always reads, so anything else is a bug of the factory,
+ * named by `what`.
  */
 export function readData<T>(outcome: StatsSourceOutcome<ConditionalRead<T>>, what: string): T {
   if (!outcome.ok || outcome.value.kind !== 'read') {

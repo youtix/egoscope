@@ -1,6 +1,6 @@
 // The guard of the seeds (issue #993): what every followed player's screens show, and the
-// scheduled tasks run until none is due, so that fixed-point.test.ts proves that no pass
-// changes what a seed wrote. Internal to the module.
+// scheduled tasks run until none is due, so that the tests fixed-point*.test.ts prove that no
+// pass changes what a seed wrote about a mapped player. Internal to the module.
 import { asc, gt } from 'drizzle-orm';
 
 import { requestDerivation } from '@/lib/calendar-events';
@@ -8,6 +8,7 @@ import { fetchQueueItems, followedPlayers } from '@/lib/db';
 import { eventsOfPlayer, getEvent } from '@/lib/events';
 import {
   competitionDayOf,
+  establishedMappings,
   indicators,
   nextGame,
   planDailyUpdate,
@@ -204,7 +205,8 @@ export async function runDueTasks(db: Database, tasks: Registry): Promise<void> 
 /**
  * Drives the daily statistics update by hand, which the registry does not run yet: its plan
  * and a pass that drains the queue, until the plan asks for no season of a history any
- * more, then the regular derivation that the update chains and a full recalculation.
+ * more, then the regular derivation that the update chains and a full recalculation. Fails
+ * when the plan still asks for a history after `MOST_PASSES` runs.
  * #978, which registers the update, deletes this function and its one call.
  */
 async function driveStatisticsUpdate(db: Database, tasks: Registry): Promise<void> {
@@ -227,13 +229,14 @@ async function driveStatisticsUpdate(db: Database, tasks: Registry): Promise<voi
     const ofHistory = await db.$count(fetchQueueItems, gt(fetchQueueItems.priority, DAILY_LEVEL));
     await runDueTasks(db, tasks);
     if (ofHistory === 0) {
-      break;
+      await db.transaction(async (tx) => {
+        await requestDerivation(tx, { kind: 'regular', cause: 'statistics_update' });
+        await requestFullRecalculation(tx, 'recalculation');
+      });
+      return;
     }
   }
-  await db.transaction(async (tx) => {
-    await requestDerivation(tx, { kind: 'regular', cause: 'statistics_update' });
-    await requestFullRecalculation(tx, 'recalculation');
-  });
+  throw new Error(`The update still asks for a history after ${String(MOST_PASSES)} runs.`);
 }
 
 /**
@@ -245,4 +248,26 @@ export async function settle(db: Database, lot: Lot): Promise<void> {
   const tasks = registry(lot);
   await driveStatisticsUpdate(db, tasks);
   await runDueTasks(db, tasks);
+}
+
+/** Whether the seeded database maps a player to the source, and what the screens show before and after the passes of `settle`. */
+type ReadsAround = Readonly<{
+  isMapped: boolean;
+  before: ReadonlyMap<string, unknown>;
+  after: ReadonlyMap<string, unknown>;
+}>;
+
+/**
+ * What the screens show of a seeded database before and after `settle` when it maps a
+ * player to the source, which a fixed point leaves equal. A database that maps none is
+ * outside the proof (issue #993): nothing is read and no pass is run.
+ */
+export async function readsAroundPasses(db: Database, lot: Lot): Promise<ReadsAround> {
+  const mappings = await establishedMappings(db);
+  if (mappings.size === 0) {
+    return { isMapped: false, before: new Map(), after: new Map() };
+  }
+  const before = await readsOf(db);
+  await settle(db, lot);
+  return { isMapped: true, before, after: await readsOf(db) };
 }

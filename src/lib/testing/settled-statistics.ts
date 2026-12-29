@@ -118,7 +118,8 @@ async function applyRecords(tx: Transaction): Promise<void> {
  * source never published marked unavailable, and the indicators of each. The player of an
  * instance, whose source reference the league does not know, keeps the lines that his
  * instance wrote. Runs in the seed's transaction `db`, calls the fake alone, and queues
- * nothing: applied twice, or after a real update, it changes nothing. A registered
+ * nothing: applied twice, or after a real update, it changes nothing. It leaves to the
+ * update the playoff series, which no screen that the guard reads shows. A registered
  * scenario that maps a player to the source ends with it, so that a pass which any
  * journey starts leaves what the others read as it is.
  */

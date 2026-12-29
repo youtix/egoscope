@@ -19,12 +19,12 @@ import type { LeaguePlayer } from './players';
 import type { Database } from '@/lib/db';
 import type {
   CallContext,
-  FakeStatsSource,
   PlayingTime,
   SeasonGames,
   SourceGame,
   SourceGameId,
   SourceTeamId,
+  StatsSource,
 } from '@/lib/stats-source';
 
 const STATS_SOURCE = 'sportsdataverse_espn';
@@ -36,10 +36,15 @@ const DAY_MS = 86_400_000;
 const LEAGUE_BASELINE_GAMES = 9;
 const MIN_BASELINE_KEY = 'games.minBaselineGames';
 
-/** A fresh fake of the statistics source, which serves the invented league without fault, and the context of a call to it. */
-export function league(): Readonly<{ source: FakeStatsSource; ctx: CallContext }> {
+// The one fake that the factories read, built at the first call: a fake generates its whole
+// league, three seasons with every box score, which a seed reads a dozen times.
+const leagueFake: { source: StatsSource | null } = { source: null };
+
+/** The invented league as the statistics-source fake serves it, for reads alone, so that no fault is ever set on it, and the context of a call to it. */
+export function league(): Readonly<{ source: StatsSource; ctx: CallContext }> {
+  leagueFake.source ??= createFakeStatsSource();
   return {
-    source: createFakeStatsSource(),
+    source: leagueFake.source,
     ctx: { deadline: toEpochMs(now() + CALL_WINDOW_MS), signal: new AbortController().signal },
   };
 }

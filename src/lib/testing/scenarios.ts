@@ -42,9 +42,12 @@ import type { Result } from '@/lib/result';
  * hold others. It writes only through the database it is given, which is the seed's
  * transaction, opened with `pg_advisory_xact_lock(hashtext('egoscope.testing.seed'))`:
  * production code that opened its own `getDb()` inside a scenario would wait behind that
- * open transaction on the hermetic PGlite. What it writes is a fixed point of every
- * registered task: a pass that any journey starts leaves what the others read as it is.
- * The guard `fixed-point.test.ts` covers a new name without a line of its own.
+ * open transaction on the hermetic PGlite. A scenario that maps a player to the statistics
+ * source writes a fixed point of every registered task: a pass that any journey starts
+ * leaves what the others read as it is. The guard `fixed-point.test.ts` finds out which
+ * names map one and proves each of them, a new name without a line of its own, but for the
+ * Lot 2 names that `LOT_2_WAITING` lists. A scenario that maps none is outside that proof:
+ * a full recalculation may still change what it wrote.
  */
 export type Scenario = (db: Database) => Promise<unknown>;
 

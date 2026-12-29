@@ -33,7 +33,9 @@ const AWAITED_GAME_DAY = toIsoDate('2026-11-10');
 const PLAYING_TIME_THRESHOLD_MINUTES = 15;
 // What a recalculation measures at his birthday game once its box score is stored: a
 // complete line, and six other games of the season, fewer than the nine of the minimum
-// baseline size, since he played seven when the fake league stops (STA-19, CL-SEN-05).
+// baseline size, since he played seven when the fake league stops (STA-19, CL-SEN-05). The
+// baseline is insufficient, no longer building up: the regular season is over once the day
+// of the play-in game, 19 November 2026, has come (STA-22).
 const MEASURED_BIRTHDAY = {
   status: 'not_measurable',
   statusReason: 'insufficient_baseline',
