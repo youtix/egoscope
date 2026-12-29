@@ -68,6 +68,12 @@ const VERSION = 4;
 // The buttons of the facts of every sheet: the terms that open their definitions (IHM-15).
 const TERMS = ['Type sheet', 'Dating rule'];
 const REACTIVATE = 'Reactivate this type';
+const VALIDATED = [{ fromStatus: 'proposed', toStatus: 'validated' }] as const;
+const REACTIVATED = [
+  ...VALIDATED,
+  { fromStatus: 'validated', toStatus: 'withdrawn' },
+  { fromStatus: 'withdrawn', toStatus: 'validated' },
+] as const;
 const DERIVATION_STARTED =
   'Its full calendar derivation started when it was reactivated: it adds the events missed while the type was withdrawn.';
 
@@ -428,27 +434,27 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     {
       shows: 'says that the full derivation started for a reactivated calendar-derived type',
       insert: insertCalendarType,
-      lastFrom: 'withdrawn',
+      history: REACTIVATED,
       notices: 1,
     },
     {
       shows: 'says nothing of a derivation for a calendar-derived type never withdrawn',
       insert: insertCalendarType,
-      lastFrom: 'proposed',
+      history: VALIDATED,
       notices: 0,
     },
     {
       shows: 'says nothing of a derivation for a reactivated research type',
       insert: insertEventType,
-      lastFrom: 'withdrawn',
+      history: REACTIVATED,
       notices: 0,
     },
-  ] as const)('[TAX-32] [CL-TAX-20] $shows', async ({ insert, lastFrom, notices }) => {
+  ] as const)('[TAX-32] [CL-TAX-20] $shows', async ({ insert, history, notices }) => {
     const db = await served();
     const { id } = await insert(db);
     await db
       .insert(eventTypeStatusChanges)
-      .values({ eventTypeId: id, fromStatus: lastFrom, toStatus: 'validated' });
+      .values(history.map((transition) => ({ eventTypeId: id, ...transition })));
 
     const { container } = await shown(id);
 

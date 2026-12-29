@@ -38,8 +38,13 @@ const { requireSession, refresh } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
 }));
-// The real reads and writes, watched, so that one test finds no database after the commit
-// and another has the record of the count fail.
+// The real reads and writes, watched, so that one test finds no database after the commit,
+// another has the record of the count fail, and a refusal is seen to read no supplement. What
+// must not be called is counted: `not.toHaveBeenCalled()` would print its database.
+vi.mock(import('@/lib/backtests'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, proposedSupplements: vi.fn(actual.proposedSupplements) };
+});
 vi.mock(import('@/lib/db'), async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, getDb: vi.fn(actual.getDb) };
@@ -281,7 +286,7 @@ describe('reactivateTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       derivations: [{ kind: 'full', cause: 'type_reactivated', typeId: BIRTHDAY }],
       versions: [{ number: 1, proposed: 0 }],
     });
-    expect(recordProposedSupplements).not.toHaveBeenCalled();
+    expect(recordProposedSupplements).toHaveBeenCalledTimes(0);
     expect(runRequests(db)).toStrictEqual([
       { served: true, tasks: registry(), task: 'calendar-derivation' },
       { served: true, tasks: registry(), task: 'recalculation' },
@@ -340,7 +345,7 @@ describe('reactivateTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         checked(RESEARCH_POINTS),
       ),
     ).resolves.toStrictEqual(REACTIVATED);
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(traces(db)).resolves.toMatchObject({ type: [{ status: 'validated' }] });
   });
 
@@ -359,17 +364,18 @@ describe('reactivateTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(recordProposedSupplements).toHaveBeenCalledOnce();
     expect(refresh).not.toHaveBeenCalled();
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(traces(db)).resolves.toStrictEqual(before);
   });
 
-  /** Tries a reactivation that must be refused: gives its answer, and proves that it wrote and asked for nothing. */
+  /** Tries a reactivation that must be refused: gives its answer, and proves that it wrote nothing, read no supplement and asked for no run. */
   async function refused(typeId: string, expectedVersion: number, points = RESEARCH_POINTS) {
     const before = await traces(db, typeId);
     const state = await reactivateTypeAction({ typeId, expectedVersion }, checked(points));
     await expect(traces(db, typeId)).resolves.toStrictEqual(before);
     expect(refresh).not.toHaveBeenCalled();
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(proposedSupplements).toHaveBeenCalledTimes(0);
+    expect(requestRun).toHaveBeenCalledTimes(0);
     return state;
   }
 
@@ -497,7 +503,7 @@ describe('reactivateTypeAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ),
     ).rejects.toStrictEqual(new Redirected(LOGIN));
 
-    expect(requestRun).not.toHaveBeenCalled();
+    expect(requestRun).toHaveBeenCalledTimes(0);
     await expect(traces(db)).resolves.toStrictEqual(before);
   });
 });
