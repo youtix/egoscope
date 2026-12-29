@@ -11,7 +11,7 @@ import { getParam } from '@/lib/params';
 import { err, ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
-import { formatInstant, now } from '@/lib/time';
+import { formatInstant, now, toEpochMs } from '@/lib/time';
 import { sentence } from '@/lib/wording';
 
 import { GAME_FIELD, PLAYER_FIELD, SCOPE_FIELD, SCOPES, SEASON_FIELD } from './refetch-fields';
@@ -87,7 +87,8 @@ function chosenNeed(
  * Queues `need`, then asks for a run of the `statistics-fetch` task once the need is
  * committed, whose answer is ignored: deferred or refused, the need waits in the queue
  * (CL-TRV-35). Gives the message of the request, with the instant of its next read in the
- * owner's zone, or why nothing was queued.
+ * owner's zone, or why nothing was queued. A unit that was pending already keeps its next
+ * attempt, which has passed when it was due and not read yet: it is read from now on.
  */
 async function requested(db: Database, need: RefetchNeed): Promise<Result<string, FailureMessage>> {
   const queued = await requestRefetch(db, need);
@@ -99,7 +100,8 @@ async function requested(db: Database, need: RefetchNeed): Promise<Result<string
   }
   await requestRun(db, registry(), 'statistics-fetch');
   const zone = await getParam(db, 'display.timeZone');
-  const date = formatInstant(queued.value, zone, 'short');
+  const nextRead = toEpochMs(Math.max(queued.value, now()));
+  const date = formatInstant(nextRead, zone, 'short');
   return ok(sentence('crossCutting.statusRefetchRequested', { date }));
 }
 

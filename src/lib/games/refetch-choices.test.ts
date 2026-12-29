@@ -226,11 +226,13 @@ describe('refetchChoices', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[STA-44] [CL-STA-28] takes the later stored candidate for the current season while no span tells it', async () => {
-    // Of the two seasons that a day of March 2028 may belong to, 2027-28 and 2028-29, only the
-    // first is stored, and no game is.
+    // A day of March 2028 may belong to 2027-28 or to 2028-29, and no game of either is stored:
+    // first the earlier season alone is stored, then both are.
+    const inMarch2028 = toEpochMs(Date.UTC(2028, 2, 15, 16));
     await season('2027-28');
-
-    const stored = await refetchChoices(db, toEpochMs(Date.UTC(2028, 2, 15, 16)));
+    const stored = await refetchChoices(db, inMarch2028);
+    await season('2028-29');
+    const bothStored = await refetchChoices(db, inMarch2028);
     // Neither candidate of a day of March 2031 is stored: every season is an earlier one.
     const later = await refetchChoices(db, toEpochMs(Date.UTC(2031, 2, 15, 16)));
 
@@ -240,7 +242,14 @@ describe('refetchChoices', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { season: '2025-26', priority: 5 },
       { season: '2024-25', priority: 5 },
     ]);
-    expect(later.seasons.map(({ priority }) => priority)).toStrictEqual([5, 5, 5, 5]);
+    expect(bothStored.seasons).toStrictEqual([
+      { season: '2028-29', priority: 3 },
+      { season: '2027-28', priority: 5 },
+      { season: CURRENT, priority: 5 },
+      { season: '2025-26', priority: 5 },
+      { season: '2024-25', priority: 5 },
+    ]);
+    expect(later.seasons.map(({ priority }) => priority)).toStrictEqual([5, 5, 5, 5, 5]);
   });
 
   it('[STA-44] offers no season while the stats source is not configured, and keeps the games and the players', async () => {

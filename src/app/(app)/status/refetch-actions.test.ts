@@ -54,6 +54,7 @@ vi.mock(import('next/cache'), async (importOriginal) => ({
 // The owner refetches on 8 November 2026 at noon in New York, 18:00 in Paris: the league has
 // played 2026-27 up to 7 November.
 const AT = toEpochMs(Date.UTC(2026, 10, 8, 17));
+const TWO_HOURS_MS = 2 * 3_600_000;
 const THREE_HOURS_MS = 3 * 3_600_000;
 const CURRENT = '2026-27';
 const EARLIER = '2025-26';
@@ -252,6 +253,18 @@ describe('refetchFromStatus', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(sent({ scope: 'season', season: EARLIER })).resolves.toStrictEqual(
       succeeded('Sun 8 Nov 2026, 15:00'),
+    );
+  });
+
+  it('[STA-44] answers the present instant for a unit that was due before the request and is not read yet', async () => {
+    await sent({ scope: 'season', season: EARLIER });
+    await db
+      .update(fetchQueueItems)
+      .set({ nextAttemptAt: new Date(AT - TWO_HOURS_MS) })
+      .where(eq(fetchQueueItems.season, EARLIER));
+
+    await expect(sent({ scope: 'season', season: EARLIER })).resolves.toStrictEqual(
+      succeeded('Sun 8 Nov 2026, 12:00'),
     );
   });
 

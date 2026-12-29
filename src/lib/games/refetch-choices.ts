@@ -60,7 +60,8 @@ const RECENT_GAME_DAYS = 14;
 const homeTeams = alias(teamSeasons, 'home_teams');
 const awayTeams = alias(teamSeasons, 'away_teams');
 
-// A followed player's mapping to the source in use, established: he is read from it (STA-03).
+// A followed player's mapping to the source in use, established: that player is read
+// from it (STA-03).
 const establishedMapping = and(
   eq(statsSourceMappings.playerId, followedPlayers.id),
   eq(statsSourceMappings.statsSource, STATS_SOURCE),
