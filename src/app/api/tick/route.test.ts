@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, journalEntries } from '@/lib/db';
+import { createTestDatabase, journalEntries, serveTestDatabase } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, noQueryDatabase } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
@@ -200,6 +200,8 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-25] answers 202 at once to the bearer secret, then records the tick and its caller and opens the database only for a pass', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
+    // The pass runs the weekly backup of that Monday, which reads through the direct connection.
+    onTestFinished(serveTestDatabase(database));
     getDb.mockResolvedValue({ ok: true, db: database.db });
     const { route, wakePlan } = await load();
 
@@ -303,6 +305,8 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[TRV-25] [TRV-31] goes on as not a duplicate while the cache fails, still answering 202, and opens the database at most once an hour', async () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
+    // The pass runs the weekly backup of that Monday, which reads through the direct connection.
+    onTestFinished(serveTestDatabase(database));
     getDb.mockResolvedValue({ ok: true, db: database.db });
     const { fake, route } = await load();
     fake.setAvailable(false);
