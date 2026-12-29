@@ -4,7 +4,7 @@ import axe from 'axe-core';
 import { Activity } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { assertNoBettingWords } from '@/lib/wording';
+import { assertNoBettingWords, definition } from '@/lib/wording';
 
 import { DeleteView, PlayerDeletion, PlayerNotWithdrawn } from './delete-view';
 
@@ -195,11 +195,15 @@ describe('what the owner reads before a deletion', () => {
     ]);
   });
 
-  it('[IHM-15] [CL-IHM-26] opens the definition of a glossary term from its first label', () => {
+  it('[IHM-15] [CL-IHM-26] gives each glossary term, at its first label, the button that opens its definition', () => {
     shown();
 
-    for (const name of ['Event', 'Case', 'Backtest request']) {
-      expect(screen.getByRole('button', { name })).toBeVisible();
+    for (const term of ['event', 'case', 'backtestRequest'] as const) {
+      const { label, text } = definition(term);
+      expect(screen.getByRole('button', { name: label })).toHaveAttribute(
+        'popovertarget',
+        screen.getByText(text).id,
+      );
     }
   });
 });
@@ -269,7 +273,7 @@ describe('the confirmation of a deletion', () => {
 });
 
 describe('an attempt that deleted nothing', () => {
-  it('[JOU-24] [IHM-55] says that the app cannot delete now, keeps the screen, and lets the owner try again', async () => {
+  it('[JOU-24] says that the app cannot delete now, keeps the screen, and lets the owner try again', async () => {
     const user = userEvent.setup();
     const { action } = shown(FAILED, DELETED);
 
