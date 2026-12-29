@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { variantField } from '@/lib/screen-parts';
+
 import {
   BIRTHDAYS,
   birthdayValue,
@@ -7,7 +9,6 @@ import {
   isPossibleBirthday,
   isSameBirthday,
   stateInputOf,
-  variantField,
 } from './schema';
 
 const PLAYER = '0f6c2a4e-8b1d-4c3f-9a7e-5d2b1c0e9f01';

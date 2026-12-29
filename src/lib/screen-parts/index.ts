@@ -19,6 +19,13 @@ export type {
   SupplementProposalsProps,
 } from './backtests/supplement-proposals';
 
+// --- players: the fields of the name variants and the names shared with other players (JOU-08, JOU-09) ---
+export { SharedNames } from './players/shared-names';
+export type { PlayerPage, SharedName } from './players/shared-names';
+export { VariantFields } from './players/variant-fields';
+export { NEW_VARIANT, variantErrors, variantField, variantsOf } from './players/variant-form-data';
+export type { VariantRow } from './players/variant-form-data';
+
 // --- sensitivity: the verdicts chance alone would produce and the last parameter change ---
 export { ChanceVerdicts } from './sensitivity/chance-verdicts';
 export { ParameterChange } from './sensitivity/parameter-change';
