@@ -214,7 +214,7 @@ describe('acceptSheetSupplement', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await expect(acceptSheetSupplement({ typeId: TYPE_ID, playerId: abel })).resolves.toStrictEqual(
       failed(
-        "This player is withdrawn: no backtest request can be made for them. Put them back on the list from the player's page to request one.",
+        'This player is withdrawn, so nothing can be requested for him. Reactivate him first.',
       ),
     );
 
