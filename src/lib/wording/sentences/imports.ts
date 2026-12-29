@@ -147,6 +147,25 @@ export const importsSentences = {
     "This event no longer exists: it was deleted or withdrawn elsewhere. Open the player's page to see his events.",
   deletionUnavailable: 'The event cannot be deleted right now: try again in a few minutes.',
 
+  // The events of the import preview: the title, the reminders of what only reading can
+  // check, {title} and count of a block, the heading of an event, alone or in a pair with
+  // the event it resembles, the types it may take, its context detail, which is never
+  // kept, and its flag (IMP-14, IMP-17, IMP-19, IMP-22, IMP-25, IMP-26, DSN-24, CL-IMP-28)
+  previewEventsTitle: 'Events of the result',
+  previewEventReadingRules:
+    'Only reading can check the descriptions: each names nobody but the player, gives no private, health or legal detail, and holds no quotation and no judgment. If one does not comply, have the AI correct it before you save.',
+  previewEventPressOnly:
+    'Only published press articles are admitted as sources, which the app cannot always check.',
+  previewEventChecksLimit:
+    'These checks do not show that an article exists or says what the result claims.',
+  previewEventBlock: '{title}: {n} {n|event|events}',
+  previewEventNumber: 'Event {n}',
+  previewEventInResult: 'Event {n} in this result',
+  previewEventSaved: 'Already saved',
+  previewEventTypeToChoose: 'Awaiting your choice: {types}',
+  previewEventContextDetail: 'Context detail, not kept',
+  previewEventFlagged: 'Matches an event you withdrew',
+
   // The event correction, /events/[eventId]/edit (IMP-32, CL-IMP-31, CL-IMP-37, ADR 0015,
   // CL-IHM-21): the fields of a historical event and of its sources, and the save; a refused
   // change, in the import's own words for what is wrong followed by the fix of the
