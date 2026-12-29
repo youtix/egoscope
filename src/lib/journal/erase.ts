@@ -1,6 +1,12 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 
-import { journalEntries, journalTechnicalDetails } from '@/lib/db';
+import {
+  backtestRequests,
+  cases,
+  imports,
+  journalEntries,
+  journalTechnicalDetails,
+} from '@/lib/db';
 
 import type { Lot2ObjectKind } from './entries';
 import type { Transaction } from '@/lib/db';
@@ -19,8 +25,31 @@ type Nulled = Partial<typeof journalEntries.$inferInsert>;
 
 const NO_LOT2_OBJECT = { lot2ObjectKind: null, lot2ObjectId: null } as const satisfies Nulled;
 
+// What an entry names of a player: him, or one of his requests, imports or cases.
+const NOTHING_OF_A_PLAYER = {
+  playerId: null,
+  backtestRequestId: null,
+  importId: null,
+  caseId: null,
+} as const satisfies Nulled;
+
+/** The entries that name the player `playerId`, or one of his requests, imports or cases. */
+function namingPlayer(tx: Transaction, playerId: string): SQL | undefined {
+  const idsOfHis = (table: typeof backtestRequests | typeof cases | typeof imports) =>
+    tx.select({ id: table.id }).from(table).where(eq(table.playerId, playerId));
+  return or(
+    eq(journalEntries.playerId, playerId),
+    inArray(journalEntries.backtestRequestId, idsOfHis(backtestRequests)),
+    inArray(journalEntries.importId, idsOfHis(imports)),
+    inArray(journalEntries.caseId, idsOfHis(cases)),
+  );
+}
+
 /** The entries that name `item`, and the references an erasure of it nulls in them. */
-function scrubbing(item: ErasedItem): Readonly<{ naming: SQL | undefined; nulled: Nulled }> {
+function scrubbing(
+  tx: Transaction,
+  item: ErasedItem,
+): Readonly<{ naming: SQL | undefined; nulled: Nulled }> {
   if ('playerEventId' in item) {
     // An entry about an event names it alone, or beside a Lot 2 object, such as an
     // alert sheet that keeps other events: both go (sensitive-data.md section 2.1 step 7).
@@ -30,7 +59,7 @@ function scrubbing(item: ErasedItem): Readonly<{ naming: SQL | undefined; nulled
     };
   }
   if ('playerId' in item) {
-    return { naming: eq(journalEntries.playerId, item.playerId), nulled: { playerId: null } };
+    return { naming: namingPlayer(tx, item.playerId), nulled: NOTHING_OF_A_PLAYER };
   }
   return {
     naming: and(
@@ -64,9 +93,15 @@ const hasNoReferenceLeft = (entry: typeof journalEntries.$inferSelect): boolean 
  * section 2.2 step 5). Every kind of erasure calls it: a withdrawal, a deletion, a
  * requalification, a dropped derivation, a player's data, a Lot 2 object. The entries
  * stay, with their messages.
+ *
+ * For a player, it takes the entries that name him or one of his requests, imports or
+ * cases, which it reads in their tables: it runs while those rows still exist, so before
+ * the first event of the player is erased. The erasure of his last event in a case deletes
+ * the case, whose key then nulls the reference of its entries: they name nobody, and their
+ * details would stay. An entry about one of his events is left to the erasure of that event.
  */
 export async function eraseDetailsAbout(tx: Transaction, item: ErasedItem): Promise<void> {
-  const { naming, nulled } = scrubbing(item);
+  const { naming, nulled } = scrubbing(tx, item);
   const scrubbed = await tx.update(journalEntries).set(nulled).where(naming).returning();
   const concernedOnlyIt = scrubbed
     .filter((entry) => hasNoReferenceLeft(entry))

@@ -10,7 +10,7 @@ import { staleRefusal } from './status';
 
 import type { PlayerStatus } from './queries';
 import type { StaleRefusal } from './status';
-import type { Transaction } from '@/lib/db';
+import type { NoLongerExists, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 
 /** The deletion of an active or paused player's data, refused: withdraw him first (JOU-24, CA-JOU-15). */
@@ -62,4 +62,27 @@ export async function deleteRows(
       ? staleRefusal(player)
       : { kind: 'not_withdrawn', status: player.status, wayOut: 'withdraw_player' },
   );
+}
+
+/**
+ * Deletes the `followed_players` row of `playerId` in the caller's transaction `tx`,
+ * whatever his status and his version, with the cascades of `deleteRows`. It judges
+ * nothing: a restore brings a deleted player back as the backup held him, active or paused
+ * as well as withdrawn. So only the re-application of the withdrawal ledger after a restore
+ * may call it, once every event of his is erased; while one remains, its restrict key makes
+ * the delete fail. The owner's deletion goes through `deleteRows` (CL-TRV-06, JOU-24). Its
+ * one refusal is for a player gone.
+ */
+export async function deleteRestoredRows(
+  tx: Transaction,
+  playerId: string,
+): Promise<Result<undefined, NoLongerExists>> {
+  // A malformed identifier names no player, and would make Postgres throw.
+  const deleted = isUuid(playerId)
+    ? await tx
+        .delete(followedPlayers)
+        .where(eq(followedPlayers.id, playerId))
+        .returning({ id: followedPlayers.id })
+    : [];
+  return deleted.length > 0 ? ok(undefined) : err({ kind: 'no_longer_exists' });
 }
