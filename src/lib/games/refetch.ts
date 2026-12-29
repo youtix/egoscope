@@ -2,10 +2,12 @@
 // game, one season or a player's whole history, read again from the source whatever is
 // stored, consolidated games included, every difference traced as a manual refetch
 // (STA-34). A whole season refetched this way is the step of a source replacement
-// (CL-TRV-14, CL-STA-23). Every request is a need of the fetch queue.
+// (CL-TRV-14, CL-STA-23). Every request is a need of the fetch queue, and an entry of the
+// activity journal (TRV-41).
 import { eq } from 'drizzle-orm';
 
 import { games } from '@/lib/db';
+import { record } from '@/lib/journal';
 import { err, ok } from '@/lib/result';
 
 import { enqueue, enqueueAll } from './fetch-queue';
@@ -43,16 +45,16 @@ const seasonNeeds = (season: Season, priority: FetchPriority): readonly FetchNee
 
 /** Queues a manual refetch of one game's box scores (STA-44), or refuses a game that is gone. */
 async function refetchGame(
-  db: Database | Transaction,
+  tx: Transaction,
   { gameId, priority }: Readonly<{ gameId: GameId; priority: FetchPriority }>,
 ): Promise<Result<EpochMs, RefetchRefusal>> {
-  const [game] = await db.select({ season: games.season }).from(games).where(eq(games.id, gameId));
+  const [game] = await tx.select({ season: games.season }).from(games).where(eq(games.id, gameId));
   if (game === undefined) {
     return err({ kind: 'game_not_found' });
   }
   const { season } = game;
   return ok(
-    await enqueue(db, {
+    await enqueue(tx, {
       kind: 'season_box_scores',
       season,
       gameId,
@@ -64,20 +66,38 @@ async function refetchGame(
 
 /** Queues a manual refetch of every season where the directory lists the player, stored or not (STA-44). */
 async function refetchHistory(
-  db: Database | Transaction,
+  tx: Transaction,
   { playerId, priority }: Readonly<{ playerId: PlayerId; priority: FetchPriority }>,
 ): Promise<Result<EpochMs | null, RefetchRefusal>> {
   const first = firstCoveredSeason();
   if (!first.ok) {
     return first;
   }
-  const career = await careerSeasons(db, { playerId, firstCovered: first.value });
+  const career = await careerSeasons(tx, { playerId, firstCovered: first.value });
   return ok(
     await enqueueAll(
-      db,
+      tx,
       career.flatMap(({ season }) => seasonNeeds(season, priority)),
     ),
   );
+}
+
+/** Queues the units of `need`, whatever its scope: the answer of `requestRefetch`. */
+async function queueRefetch(
+  tx: Transaction,
+  need: RefetchNeed,
+): Promise<Result<EpochMs | null, RefetchRefusal>> {
+  switch (need.kind) {
+    case 'game': {
+      return refetchGame(tx, need);
+    }
+    case 'season': {
+      return ok(await enqueueAll(tx, seasonNeeds(need.season, need.priority)));
+    }
+    case 'history': {
+      return refetchHistory(tx, need);
+    }
+  }
 }
 
 /**
@@ -85,21 +105,20 @@ async function refetchHistory(
  * its need (STA-44, STA-40): each read sends no stored version and reads consolidated games
  * again, consuming quota, and every difference is traced as a manual refetch (STA-34). A
  * whole season is the primitive of a source replacement (CL-TRV-14, CL-STA-23). Gives the
- * earliest next attempt of its units, null for a history with no season to read.
+ * earliest next attempt of its units, null for a history with no season to read. The
+ * transaction that queues the units, a savepoint of the caller's when it passes its own,
+ * writes the owner's request in the activity journal (TRV-41): one entry a request, even
+ * when its units were pending already, and none when nothing is queued.
  */
 export async function requestRefetch(
   db: Database | Transaction,
   need: RefetchNeed,
 ): Promise<Result<EpochMs | null, RefetchRefusal>> {
-  switch (need.kind) {
-    case 'game': {
-      return refetchGame(db, need);
+  return db.transaction(async (tx) => {
+    const queued = await queueRefetch(tx, need);
+    if (queued.ok && queued.value !== null) {
+      await record(tx, { messageKey: 'statistics_refetch_requested' });
     }
-    case 'season': {
-      return ok(await enqueueAll(db, seasonNeeds(need.season, need.priority)));
-    }
-    case 'history': {
-      return refetchHistory(db, need);
-    }
-  }
+    return queued;
+  });
 }

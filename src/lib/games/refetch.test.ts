@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -6,6 +6,7 @@ import {
   createTestDatabase,
   fetchQueueItems,
   games,
+  journalEntries,
   statCorrections,
   taskRuns,
 } from '@/lib/db';
@@ -65,6 +66,24 @@ const refetched = (season: string) =>
     priority: 5,
   }));
 
+/** The entry of one request of the owner, whole: it names no game, season or player (TRV-41). */
+const REQUESTED = {
+  category: 'user_action',
+  level: 'info',
+  messageKey: 'statistics_refetch_requested',
+  messageParams: {},
+  playerId: null,
+  playerEventId: null,
+  eventTypeId: null,
+  backtestRequestId: null,
+  importId: null,
+  caseId: null,
+  incidentId: null,
+  taskRunId: null,
+  lot2ObjectKind: null,
+  lot2ObjectId: null,
+};
+
 /** One season read that the source was asked: its operation, season and the version it was sent. */
 type Call = Readonly<{ operation: string; season: string; knownVersion: string | null }>;
 
@@ -86,15 +105,14 @@ function recorded(fake: StatsSource, calls: Call[]): StatsSource {
   };
 }
 
-/** Records every statement sent through `db`. */
+/** Records every statement sent through `db`, those of its transactions included, whose sessions take its options. */
 function recordStatements(db: Database, statements: string[]): void {
-  Object.assign(db._.session, {
-    logger: {
-      logQuery: (query: string) => {
-        statements.push(query);
-      },
+  const logger = {
+    logQuery: (query: string) => {
+      statements.push(query);
     },
-  });
+  };
+  Object.assign(db._.session, { logger, options: { logger } });
 }
 
 /** The refetch, the history requests and the fetch queue of a server configured by `variables`. */
@@ -172,6 +190,15 @@ describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       })
       .from(fetchQueueItems)
       .orderBy(asc(fetchQueueItems.id));
+  /** The journal's entries of the owner's refetches, whole but for their identifiers. */
+  const ownerRequests = async () => {
+    const { id, ...columns } = getTableColumns(journalEntries);
+    return db
+      .select(columns)
+      .from(journalEntries)
+      .where(eq(journalEntries.messageKey, 'statistics_refetch_requested'))
+      .orderBy(asc(id));
+  };
   /** The requests that the quota of the source counted today. */
   const requestsUsed = async () => {
     const use = await periodUse(db, 'statsSource');
@@ -212,6 +239,10 @@ describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     statements.length = 0;
     await loaded.refetch.requestRefetch(db, { kind: 'history', playerId: P01, priority: 5 });
     expect(statements).toHaveLength(forTwoSeasons);
+    // Its four or six units go into the queue in one of those statements.
+    expect(
+      statements.filter((query) => query.startsWith('insert into "fetch_queue_items"')),
+    ).toHaveLength(1);
     await expect(units()).resolves.toStrictEqual([
       ...refetched('2024-25').map((unit) => ({ ...unit, priority: 3 })),
       ...refetched('2026-27'),
@@ -325,6 +356,57 @@ describe('requestRefetch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(
       broken.refetch.requestRefetch(db, { kind: 'history', playerId: P01, priority: 5 }),
     ).resolves.toStrictEqual({ ok: false, error: { kind: 'not_configured' } });
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-41] writes one journal entry for each request of a game, a season or a history, even when its units wait already', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p08' });
+    const [game] = await db.select({ id: games.id }).from(games).limit(1);
+    const gameId = game?.id ?? 0;
+    const entry = { occurredAt: new Date(clock.now()), ...REQUESTED };
+
+    await loaded.refetch.requestRefetch(db, { kind: 'game', gameId, priority: 3 });
+    await expect(ownerRequests()).resolves.toStrictEqual([entry]);
+    await loaded.refetch.requestRefetch(db, { kind: 'season', season: '2026-27', priority: 3 });
+    await expect(ownerRequests()).resolves.toStrictEqual([entry, entry]);
+    await loaded.refetch.requestRefetch(db, { kind: 'history', playerId: P08, priority: 5 });
+    await expect(ownerRequests()).resolves.toStrictEqual([entry, entry, entry]);
+    const queued = await units();
+    await loaded.refetch.requestRefetch(db, { kind: 'history', playerId: P08, priority: 5 });
+
+    await expect(units()).resolves.toStrictEqual(queued);
+    await expect(ownerRequests()).resolves.toStrictEqual([entry, entry, entry, entry]);
+  });
+
+  it('[TRV-41] writes no journal entry for a game that is gone, a source not configured or a history with no season', async () => {
+    const unmapped = await insertUnmappedPlayer(db, { displayName: 'Orrin Tamsby' });
+    const ofUnmapped = { kind: 'history', playerId: unmapped.id, priority: 5 } as const;
+
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'game', gameId: GONE_GAME, priority: 3 }),
+    ).resolves.toStrictEqual(err({ kind: 'game_not_found' }));
+    await expect(loaded.refetch.requestRefetch(db, ofUnmapped)).resolves.toStrictEqual(ok(null));
+    const broken = await load({ LOG_LEVEL: 'INFO' });
+    await expect(broken.refetch.requestRefetch(db, ofUnmapped)).resolves.toStrictEqual(
+      err({ kind: 'not_configured' }),
+    );
+
+    await expect(ownerRequests()).resolves.toStrictEqual([]);
+  });
+
+  it('[TRV-41] queues no unit when the journal refuses the entry', async () => {
+    await db.execute(sql`
+      create function refuse_entry() returns trigger language plpgsql as $$
+      begin raise exception 'The test refuses this entry.'; end $$`);
+    await db.execute(sql`
+      create trigger refuse_entry before insert on journal_entries
+      for each row execute function refuse_entry()`);
+
+    await expect(
+      loaded.refetch.requestRefetch(db, { kind: 'season', season: '2025-26', priority: 5 }),
+    ).rejects.toThrow('journal_entries');
+
     await expect(units()).resolves.toStrictEqual([]);
   });
 });

@@ -183,5 +183,18 @@ export const crossCuttingSentences = {
   statusNoIncidentReason:
     'The app opens an incident by itself when it meets a problem, such as a failed backup: you have nothing to do.',
 
+  // The refetch of the status screen: the request made, with the instant of its next read,
+  // and its refusals; those that name no player are the ones of the player page's refetch
+  // (STA-44, STA-40, IHM-70)
+  statusRefetchRequested:
+    'Refetch requested: the data will be read again from {date}, in the order of the other requests, as the quota allows.',
+  statusRefetchChooseScope:
+    'Choose what to refetch: one game, one season or the whole history of one player.',
+  statusRefetchChooseGame: 'Choose one of the games of the list.',
+  statusRefetchChooseSeason: 'Choose one of the seasons of the list.',
+  statusRefetchChoosePlayer: 'Choose one of the players of the list.',
+  statusRefetchNothingToRead:
+    'Nothing to refetch yet: the stats source lists no season of this player. Try again after the next statistics update.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
