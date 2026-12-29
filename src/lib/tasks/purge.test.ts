@@ -2,19 +2,23 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  backups,
   createTestDatabase,
   databaseActivityMinutes,
   databaseSizeSamples,
   drafts,
   incidents,
+  installation,
   journalEntries,
   loginFailures,
   outboxFacts,
   parameterOverrides,
   profileValueVersions,
   quotaUsage,
+  restoreReports,
   sessions,
   taskRuns,
+  withdrawalFingerprints,
 } from '@/lib/db';
 import { record } from '@/lib/journal';
 import {
@@ -32,10 +36,12 @@ import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { purge } from './purge';
 
+import type { FakeBackupStorage } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
 import type { TaskContext } from '@/lib/scheduler';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+const SHARED_STORAGE = Symbol.for('egoscope.backup-storage.fake');
 const DAY = 86_400_000;
 // Wednesday 2 December 2026, 03:00 UTC: 04:00 in Paris, but still 1 December, 19:00, in Los
 // Angeles, the owner's zone of these tests.
@@ -44,16 +50,22 @@ const daysBefore = (days: number) => new Date(AT - days * DAY);
 const RETENTION_DAYS = 30;
 const PASS = '00000000-0000-4000-8000-000000000003';
 const SEASON = '2024-25';
+// The one backup in the storage, made 60 days before the purge.
+const LISTED_BACKUP = 'egoscope-backup-20261003T030000Z-weekly.bin';
 
-/** A pass of the scheduler over the registry of the application, on the process's fake cache. */
+/** A pass of the scheduler over the purge of the application, on the process's fake cache and storage. */
 async function load() {
   vi.resetModules();
-  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache,backup-storage');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
   vi.stubGlobal(PROCESS_FAKE, undefined);
+  vi.stubGlobal(SHARED_STORAGE, undefined);
   const { execute } = await import('@/lib/scheduler');
+  const { fakeBackupStorage } = await import('@/lib/backup-storage');
   const { registry } = await import('./registry');
-  return { execute, registry };
+  // The pass runs the purge alone: the backup task, due in this world, has tests of its own.
+  const tasks = registry(1).filter(({ key }) => key === 'purge');
+  return { execute, tasks, storage: fakeBackupStorage() };
 }
 
 describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
@@ -102,11 +114,18 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const draftRows = await db.select().from(drafts);
     const sessionRows = await db.select().from(sessions);
     const facts = await db.select().from(outboxFacts);
-    const backups = await db
+    const backupRuns = await db
       .select({ finishedAt: taskRuns.finishedAt })
       .from(taskRuns)
       .where(eq(taskRuns.taskKey, 'backup'));
     const usage = await db.select().from(quotaUsage);
+    const reports = await db.select({ at: restoreReports.restoredAt }).from(restoreReports);
+    const fingerprints = await db
+      .select({ createdAt: withdrawalFingerprints.createdAt })
+      .from(withdrawalFingerprints);
+    const register = await db
+      .select({ name: backups.objectName, deletedAt: backups.deletedAt })
+      .from(backups);
     const versions = await db
       .select({ effectiveAt: profileValueVersions.effectiveAt })
       .from(profileValueVersions);
@@ -117,9 +136,12 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       sessions: sessionRows.map(({ device }) => device),
       loginFailures: await db.$count(loginFailures),
       outbox: facts.map(({ lot2SubjectId }) => lot2SubjectId),
-      runs: backups.map(({ finishedAt }) => finishedAt),
+      runs: backupRuns.map(({ finishedAt }) => finishedAt),
       usage: usage.map(({ periodStartAt }) => periodStartAt),
       versions: versions.map(({ effectiveAt }) => effectiveAt),
+      restoreReports: reports.map(({ at }) => at),
+      fingerprints: fingerprints.map(({ createdAt }) => createdAt),
+      register,
       samples: await sampledDays(),
       oldMinutes: await db.$count(
         databaseActivityMinutes,
@@ -128,8 +150,37 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     };
   }
 
+  /**
+   * The rows of the backups and of the ledger: a restore report past the retention and one
+   * kept, a listed backup that the register lacks, a fingerprint made before it and one made
+   * after it, both past the horizon of 56 days, and a first start past the reminder's 30 days.
+   */
+  async function seedBackupsAndLedger(storage: FakeBackupStorage): Promise<void> {
+    const report = (days: number) => ({
+      restoredAt: daysBefore(days),
+      backupCreatedAt: daysBefore(days + 1),
+      sourceKind: 'full_export' as const,
+      tableCounts: {},
+      playersDeletedAgain: 0,
+      eventsWithdrawnAgain: 0,
+      ledgerCarriedOver: true,
+      olderThanHorizon: false,
+      consistencyCheckPassed: true,
+    });
+    await db.insert(restoreReports).values([report(31), report(29)]);
+    const call = { deadline: toEpochMs(AT + DAY), signal: new AbortController().signal };
+    await storage.ensureContainer(call);
+    await storage.upload(LISTED_BACKUP, new Uint8Array([1, 2, 3]), call);
+    await db.insert(withdrawalFingerprints).values([
+      { fingerprint: Buffer.alloc(32, 1), createdAt: daysBefore(61) },
+      { fingerprint: Buffer.alloc(32, 2), createdAt: daysBefore(58) },
+    ]);
+    await db.insert(installation).values({ id: 1, firstStartedAt: daysBefore(61) });
+  }
+
   /** One row of each area past its retention, and one row of each kept. */
-  async function seedEveryArea(): Promise<void> {
+  async function seedEveryArea(storage: FakeBackupStorage): Promise<void> {
+    await seedBackupsAndLedger(storage);
     await db.transaction(async (tx) => {
       await record(tx, { messageKey: 'trigger_refused', occurredAt: toEpochMs(AT - 31 * DAY) });
       await record(tx, { messageKey: 'trigger_refused', occurredAt: toEpochMs(AT - 29 * DAY) });
@@ -222,18 +273,19 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   }
 
-  it("[TRV-48] [TRV-25] [CL-SEN-18] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {
-    await seedEveryArea();
-    const { execute, registry } = await load();
+  it("[TRV-48] [TRV-25] [CL-SEN-18] [CL-DSN-07] [TRV-54] deletes in each area what it keeps past journal.retentionDays, samples the day in the owner's zone, and journals the sum in one entry of the run", async () => {
+    const { execute, tasks, storage } = await load();
+    await seedEveryArea(storage);
 
-    await execute(db, registry(1));
+    await execute(db, tasks);
 
     const runs = await purgeRuns();
     expect(runs).toStrictEqual([{ id: runs[0]?.id, result: 'succeeded' }]);
-    expect(await purgeEntries()).toStrictEqual([{ taskRunId: runs[0]?.id, params: { count: 11 } }]);
+    expect(await purgeEntries()).toStrictEqual([{ taskRunId: runs[0]?.id, params: { count: 12 } }]);
     expect(await kept()).toStrictEqual({
       journal: [daysBefore(29)],
-      incidents: ['purge'],
+      // The closed incident kept, and the export reminder, which has one cause.
+      incidents: ['purge', ''],
       drafts: [],
       sessions: ['Laptop'],
       loginFailures: 0,
@@ -241,15 +293,19 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       runs: [daysBefore(29)],
       usage: [daysBefore(29)],
       versions: [daysBefore(1)],
+      restoreReports: [daysBefore(29)],
+      // The prune put the listed backup in the register, which then holds back the later one.
+      fingerprints: [daysBefore(58)],
+      register: [{ name: LISTED_BACKUP, deletedAt: null }],
       samples: ['2026-11-01', '2026-12-01'],
       oldMinutes: 0,
     });
   });
 
   it('[TRV-25] writes no data_purged entry when nothing was past its retention, the run still succeeding', async () => {
-    const { execute, registry } = await load();
+    const { execute, tasks } = await load();
 
-    await execute(db, registry(1));
+    await execute(db, tasks);
 
     const runs = await purgeRuns();
     expect(runs.map(({ result }) => result)).toStrictEqual(['succeeded']);
@@ -286,7 +342,7 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       entries: [],
     });
     expect({
-      chunk: await purge(contextOf('{"step":8,"deleted":1}')),
+      chunk: await purge(contextOf('{"step":12,"deleted":1}')),
       entries: await purgeEntries(),
       samples: await sampledDays(),
     }).toStrictEqual({
@@ -294,8 +350,8 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       entries: [{ taskRunId: runId, params: { count: 1 } }],
       samples: ['2026-12-01'],
     });
-    await expect(purge(contextOf('{"step":9,"deleted":0}'))).rejects.toThrow(
-      'The purge has no step 9 to resume from.',
+    await expect(purge(contextOf('{"step":13,"deleted":0}'))).rejects.toThrow(
+      'The purge has no step 13 to resume from.',
     );
   });
 });

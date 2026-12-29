@@ -8,6 +8,7 @@ import { nextDueAt as linkCheckDueAt } from '@/lib/imports';
 import { nextDueAt as recalculationDueAt } from '@/lib/sensitivity';
 import { localOccurrenceInstant, userDay } from '@/lib/time';
 
+import { runBackupTask } from './backup';
 import { runCalendarDerivation } from './calendar-derivation';
 import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
@@ -201,7 +202,7 @@ export const PRODUCTION_HANDLERS: HandlerTable = {
   recalculation: { run: runRecalculation, nextDueAt: recalculationDueAt },
   'link-check': { run: runLinkCheck, nextDueAt: linkCheckDueAt },
   purge: { run: purge },
-  backup: NOT_BUILT,
+  backup: { run: runBackupTask },
   'game-tracking': NOT_BUILT,
   'notification-dispatch': NOT_BUILT,
 };

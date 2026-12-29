@@ -11,6 +11,7 @@ import {
   incidents,
   journalEntries,
   recalculationJobs,
+  serveTestDatabase,
   taskRuns,
 } from '@/lib/db';
 import { enqueue } from '@/lib/games';
@@ -150,6 +151,8 @@ async function database(): Promise<{ db: Database; clock: FixedClock }> {
   onTestFinished(installFakeClock(clock));
   const created = await createTestDatabase();
   onTestFinished(created.close);
+  // The backup of an on-demand pass reads it through `getDirectDb()`.
+  onTestFinished(serveTestDatabase(created));
   return { db: created.db, clock };
 }
 
