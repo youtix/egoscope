@@ -3,8 +3,8 @@ import { expect, test } from './fixtures/test';
 import type { Page } from '@playwright/test';
 
 // These journeys only read, on the shared server: they assert the shape of the screen and
-// nothing of the whole installation, no count or list of its tasks, no result of a run and no
-// status of the trigger.
+// nothing of the whole installation, no count or list of its tasks or of its incidents, no
+// result of a run and no status of the trigger or of a service.
 
 /** Opens the app status from the More menu, as the owner does. */
 async function openStatus(page: Page): Promise<void> {
@@ -39,5 +39,29 @@ test.describe('the app status', () => {
     await expect(main.getByRole('heading', { level: 2, name: 'Task trigger' })).toBeVisible();
     await expect(main.getByRole('term').filter({ hasText: /^Runtime cache$/u })).toBeVisible();
     await expect(main.getByRole('term').filter({ hasText: /^Next wake-up$/u })).toBeVisible();
+  });
+
+  test('[TRV-46] lists the services, the database among them, with a status in words', async ({
+    page,
+  }) => {
+    await openStatus(page);
+
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 2, name: 'Services' })).toBeVisible();
+    await expect(
+      main
+        .getByRole('listitem')
+        .filter({ hasText: /^Database\s*(?:Normal|Degraded|Unavailable)$/u }),
+    ).toBeVisible();
+  });
+
+  test('[TRV-45] shows the open incidents without a button that closes or hides one', async ({
+    page,
+  }) => {
+    await openStatus(page);
+
+    const main = page.getByRole('main');
+    await expect(main.getByRole('heading', { level: 2, name: 'Open incidents' })).toBeVisible();
+    await expect(main.getByRole('button', { name: /^(?:close|hide)/iu })).toHaveCount(0);
   });
 });

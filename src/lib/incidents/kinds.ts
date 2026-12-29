@@ -13,6 +13,18 @@ export const INCIDENT_KINDS = incidents.kind.enumValues;
 /** A kind of incident (TRV-45). */
 export type IncidentKind = (typeof INCIDENT_KINDS)[number];
 
+/**
+ * The kinds that only Lot 2 opens: they appear on Home and on the status screen only when
+ * Lot 2 is active (IHM-20, TRV-45).
+ */
+export const LOT_2_INCIDENT_KINDS: ReadonlySet<IncidentKind> = new Set<IncidentKind>([
+  'press_source_down',
+  'collection_impossible',
+  'press_source_silent',
+  'feed_too_short',
+  'telegram_link_broken',
+]);
+
 /** The "{service function}" of a quota incident, the glossary's `ServiceRole` (TRV-05, TRV-09). */
 export type ServiceRole = (typeof incidents.serviceRole.enumValues)[number];
 

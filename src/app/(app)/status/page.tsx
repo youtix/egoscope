@@ -4,7 +4,9 @@ import { formatZoneStatement } from '@/lib/time';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { IncidentsSection } from './incidents-section';
 import { statusContext } from './queries';
+import { ServicesSection } from './services-section';
 import { TasksSection } from './tasks-section';
 import { TriggerSection } from './trigger-section';
 
@@ -25,9 +27,9 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <TriggerSection />
 
-      {/* --- Slot: services, which SX-status-sections adds --- */}
+      <ServicesSection />
 
-      {/* --- Slot: incidents, which SX-status-sections adds --- */}
+      <IncidentsSection />
 
       {/* --- Slot: pending work, which SX-status-sections adds --- */}
 

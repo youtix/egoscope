@@ -4,6 +4,7 @@ import { getDb } from '@/lib/db';
 import { teams } from '@/lib/games';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
+import { incidentName } from '@/lib/screen-parts';
 import { formatDate, formatInstant, now } from '@/lib/time';
 import { todoList } from '@/lib/todo';
 import { Card, DefinitionList, GlossaryTerm } from '@/lib/ui';
@@ -28,19 +29,14 @@ import type {
 } from '@/lib/todo';
 import type { ReactNode } from 'react';
 
-/** The name of an incident, a quota incident ending with its service (glossary 9.2). */
-function incidentName(item: IncidentTodoItem): string {
-  const name = valueLabel('IncidentKind', item.incidentKind);
-  return item.serviceRole === null
-    ? name
-    : `${name} — ${valueLabel('ServiceRole', item.serviceRole)}`;
-}
-
 /** An open incident (IHM-20, CL-IHM-20): its name, its start, its consequence, and "Hide". */
 function IncidentItem({ item, context }: ItemProps<IncidentTodoItem>): ReactNode {
   return (
     <>
-      <ItemLink href={paths.status()} text={incidentName(item)} />
+      <ItemLink
+        href={paths.status()}
+        text={incidentName({ kind: item.incidentKind, serviceRole: item.serviceRole })}
+      />
       <p>
         {sentence('interface.todoIncidentSince', {
           date: formatInstant(item.startedAt, context.zone, 'full'),

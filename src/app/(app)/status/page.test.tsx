@@ -7,7 +7,9 @@ import { registry } from '@/lib/tasks';
 import { DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
 import { toEpochMs } from '@/lib/time';
 
+import { IncidentsSection } from './incidents-section';
 import AppStatusPage from './page';
+import { ServicesSection } from './services-section';
 import { TasksSection } from './tasks-section';
 import { TriggerSection } from './trigger-section';
 
@@ -31,9 +33,13 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 // Each section proves itself in its own test: the page owns their order and their props.
 vi.mock(import('./tasks-section'), () => ({ TasksSection: vi.fn<typeof TasksSection>() }));
 vi.mock(import('./trigger-section'), () => ({ TriggerSection: vi.fn<typeof TriggerSection>() }));
+vi.mock(import('./services-section'), () => ({ ServicesSection: vi.fn<typeof ServicesSection>() }));
+vi.mock(import('./incidents-section'), () => ({
+  IncidentsSection: vi.fn<typeof IncidentsSection>(),
+}));
 
 // The sections of the page, in its order.
-const SECTIONS = [TasksSection, TriggerSection];
+const SECTIONS = [TasksSection, TriggerSection, ServicesSection, IncidentsSection];
 
 describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(async () => {
@@ -57,7 +63,7 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByText('Times in New York time')).toBeVisible();
   });
 
-  it('[TRV-46] [TRV-26] shows the scheduled tasks of the registry of the app, then the trigger', async () => {
+  it('[TRV-46] [TRV-26] shows the scheduled tasks of the registry of the app, then the trigger, the services and the open incidents', async () => {
     render(await AppStatusPage());
 
     const orders = SECTIONS.map((section) => vi.mocked(section).mock.invocationCallOrder[0] ?? 0);
