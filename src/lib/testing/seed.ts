@@ -14,6 +14,7 @@ import { ownPlayerDetectedBlock } from './instances/own-player-detected-block';
 import { ownPlayerToDelete } from './instances/own-player-to-delete';
 import { ownPlayerWithCases } from './instances/own-player-with-cases';
 import { ownProfiledPlayer } from './instances/own-profiled-player';
+import { ownRemappablePlayer } from './instances/own-remappable-player';
 import { ownRequestToDo } from './instances/own-request-to-do';
 import { ownRequestToEdit } from './instances/own-request-to-edit';
 import { ownTypeToEdit } from './instances/own-type-to-edit';
@@ -54,6 +55,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-player-to-delete', ownPlayerToDelete],
   ['own-player-with-cases', ownPlayerWithCases],
   ['own-profiled-player', ownProfiledPlayer],
+  ['own-remappable-player', ownRemappablePlayer],
   ['own-request-to-do', ownRequestToDo],
   ['own-request-to-edit', ownRequestToEdit],
   ['own-type-to-edit', ownTypeToEdit],

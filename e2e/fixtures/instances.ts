@@ -68,6 +68,13 @@ const COPIED_REQUEST = z.strictObject({
 const OWN_TYPE = z.strictObject({ id: z.string(), name: z.string() });
 const OWN_EVENTS = z.array(z.strictObject({ id: z.int(), description: z.string() }));
 
+// An identity that own-remappable-player offers for its player, which it answers in a list.
+const REMAPPABLE_IDENTITY = z.strictObject({
+  sourcePlayerRef: z.string(),
+  season: z.string(),
+  team: z.strictObject({ id: z.int(), name: z.string() }),
+});
+
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario, which a task that adds a scenario adds here.
 const INSTANCE_SCHEMAS = {
@@ -203,6 +210,10 @@ const INSTANCE_SCHEMAS = {
     eventType: z.strictObject({ id: z.string(), name: z.string() }),
     event: z.strictObject({ id: z.int(), description: z.string(), referenceDateOn: z.string() }),
     source: z.strictObject({ id: z.int(), url: z.string(), outlet: z.string(), title: z.string() }),
+  }),
+  'own-remappable-player': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    identities: z.array(REMAPPABLE_IDENTITY),
   }),
   'own-request-to-do': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),

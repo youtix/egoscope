@@ -25,6 +25,14 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
   useRouter: vi.fn(),
 }));
 vi.mock(import('./actions'), () => ({ saveIdentity: vi.fn() }));
+// The section reads the database and proves itself in its own test: the page owns where it
+// stands and the identifier that it gets.
+// @ts-expect-error -- the stand-in returns an element, where the async section returns a promise of one
+vi.mock(import('./mapping-section'), () => ({
+  MappingSection: ({ playerId }: Readonly<{ playerId: string }>) => (
+    <p>The mapping of {playerId}</p>
+  ),
+}));
 
 // What `notFound()` throws, which Next.js answers with "This item no longer exists" (CL-IHM-19).
 const NOT_FOUND = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' };
@@ -76,6 +84,17 @@ describe('EditIdentityPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect.objectContaining({ value: '10-26' }),
     ]);
     expect(screen.getByRole('button', { name: 'Save the identity' })).toBeVisible();
+  });
+
+  it('[JOU-12] [JOU-10] shows the stats-source mapping of the player below the identity form', async () => {
+    const db = await signedIn();
+    const player = await insertPlayer(db, { source: 'p01' });
+
+    render(await EditIdentityPage(argsOf(player.id)));
+
+    const save = screen.getByRole('button', { name: 'Save the identity' });
+    const section = screen.getByText(`The mapping of ${player.id}`);
+    expect(save.compareDocumentPosition(section)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('[CL-IHM-19] answers not found for a player who is not followed', async () => {
