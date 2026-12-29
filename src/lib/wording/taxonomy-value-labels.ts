@@ -36,4 +36,8 @@ export const TAXONOMY_VALUE_LABELS = {
     ['substantive', 'Substantive change'],
     ['criterion_switch', 'Criterion switch changed'],
   ],
+  ExplorationMode: [
+    ['general', 'General'],
+    ['targeted', 'Targeted'],
+  ],
 } as const;

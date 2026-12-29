@@ -15,6 +15,7 @@ describe('the value labels of the event types', () => {
       'TypeWithdrawalReasonKind',
       'SubstantiveChangeScope',
       'TypeSheetChangeKind',
+      'ExplorationMode',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -71,5 +72,11 @@ describe('the value labels of the event types', () => {
         valueLabel('TypeSheetChangeKind', value),
       ),
     ).toStrictEqual(['Formal change', 'Substantive change', 'Criterion switch changed']);
+  });
+
+  it('[TAX-16] labels the two modes of an exploration', () => {
+    expect(
+      (['general', 'targeted'] as const).map((mode) => valueLabel('ExplorationMode', mode)),
+    ).toStrictEqual(['General', 'Targeted']);
   });
 });
