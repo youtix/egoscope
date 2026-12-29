@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -229,6 +229,29 @@ describe('the correction message on the screen', () => {
       ),
     ).toBeVisible();
     expect(globalThis.getSelection()?.toString()).toBe(CORRECTION);
+  });
+
+  it('[IHM-43] gives two messages of one page their own text to select', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(
+      new DOMException('Refused', 'NotAllowedError'),
+    );
+    render(
+      <>
+        <CorrectionMessage text="Correct event 3." />
+        <CorrectionMessage text="Correct event 8." />
+      </>,
+    );
+    const [first, second] = screen.getAllByRole('button', { name: 'Copy the correction message' });
+
+    await user.click(second ?? document.body);
+    await waitFor(() => {
+      expect(globalThis.getSelection()?.toString()).toBe('Correct event 8.');
+    });
+    await user.click(first ?? document.body);
+    await waitFor(() => {
+      expect(globalThis.getSelection()?.toString()).toBe('Correct event 3.');
+    });
   });
 
   it('[IHM-43] shows the message as written, folded until the owner asks for it all', async () => {

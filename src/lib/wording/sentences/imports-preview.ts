@@ -1,10 +1,29 @@
 /**
  * The fixed sentences of 06 Research-result import in English (glossary section 7) that only
- * the preview of the import screen, /backtests/[requestId]/import, reads, by name, in
- * commented groups, one per screen or task, each naming the requirements it serves. They are
- * read under the keys of imports.ts (`imports.<name>`), whose cap of lines they would pass.
+ * the preview and the summary of the import screen, /backtests/[requestId]/import, read, by
+ * name, in commented groups, one per screen or task, each naming the requirements it serves.
+ * They are read under the keys of imports.ts (`imports.<name>`), whose cap of lines they
+ * would pass.
  */
 export const importsPreviewSentences = {
+  // The import summary: its title, the correction message that the tab no longer holds, what
+  // this import covers of each type, the request to do that the supplement would update, and
+  // the statistics that a quota holds back, that no source gives or whose seasons are not
+  // known yet (IMP-10, IMP-21, IMP-35, BKT-07, STA-41, IHM-30, CL-IMP-04, CL-BKT-26)
+  importSummaryTitle: 'Summary',
+  importSummaryMessageNotKept:
+    'The app keeps no copy of the correction message: paste the result and check it again to get it.',
+  importSummaryCovered: 'Covered by this import from {start} to {end}',
+  importSummaryNotCovered: 'Not covered by this import',
+  importSummaryUpdateRequest:
+    'The player already has a request to do: update it to take in this supplement.',
+  importSummaryResumption:
+    'The quota of the stats source holds the career fetch back: it resumes on {at}.',
+  importSummaryNoStatsSource:
+    'The stats source is not set up, so no statistics are fetched: set up its access first.',
+  importSummaryNoSeasonKnown:
+    'No season of this player is known yet: open this summary again after the next statistics update.',
+
   // The preview: the advice to correct first, the correction message with its button and its
   // confirmation, a result refused whole with the requests to open instead, the summary with
   // its tally, a result without any event, and the warnings on the whole result (IMP-07,
