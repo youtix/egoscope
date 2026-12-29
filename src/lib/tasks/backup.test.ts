@@ -323,7 +323,12 @@ describe('the backup task', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     const refused = await requestRun(db, placeholder, 'backup');
     const passesAfterRefusal = scheduled.after.mock.calls.length;
-    const asked = await requestRun(db, registry(1), 'backup');
+    // Without the statistics update, never run and so due in the same pass.
+    const tasks = registry(1, {
+      ...PRODUCTION_HANDLERS,
+      'statistics-update': { run: notYetImplemented },
+    });
+    const asked = await requestRun(db, tasks, 'backup');
     const task = scheduled.after.mock.calls[0]?.[0];
     await (typeof task === 'function' ? task() : task);
 
