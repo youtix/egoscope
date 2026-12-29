@@ -17,6 +17,7 @@ import { withQuota } from '@/lib/quotas';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertEventType,
   insertImport,
   insertPlayer,
   insertRequest,
@@ -168,6 +169,7 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     db = database.db;
     onTestFinished(database.close);
     await loaded.wakePlan.writePlan(PLAN);
+    await insertEventType(db);
     ({ id: playerId } = await insertPlayer(db, { source: 'p01' }));
     for (const season of CAREER) {
       await db.insert(seasons).values({ season, statsSource: SOURCE });
