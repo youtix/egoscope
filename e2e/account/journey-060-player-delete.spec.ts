@@ -1,7 +1,9 @@
 // The deletion of a withdrawn player's data, which grows the count of withdrawn events and
 // records a full recalculation for the whole installation, and so runs on the account server.
-// It withdraws then deletes the player of its own `own-player-to-delete` instance, and leaves
-// the account and its clock as they are.
+// On each device, it withdraws then deletes the player of an `own-player-to-delete` instance of
+// its own, and leaves the account and its clock as they are.
+import { devices } from '@playwright/test';
+
 import { expect, test } from '../fixtures/test';
 import { logInAsOwner } from './account-state';
 
@@ -10,6 +12,12 @@ import type { Locator, Page } from '@playwright/test';
 // A withdrawal and a deletion on pages that the accessibility watch checks: three times
 // Playwright's thirty seconds.
 const WITHDRAWAL_AND_DELETION_MS = 90_000;
+// The account project runs on the desktop alone, so each test opens its device itself: the two
+// of the other journeys, each in its theme (IHM-63).
+const DEVICES = [
+  { device: 'desktop', options: { ...devices['Desktop Chrome'], colorScheme: 'light' } },
+  { device: 'phone', options: { ...devices['Pixel 7'], colorScheme: 'dark' } },
+] as const;
 const SCREEN = 'Delete player data';
 const GONE = 'This item no longer exists';
 const DELETED = "The player's data were deleted.";
@@ -61,48 +69,58 @@ async function agreeOnce(page: Page): Promise<Locator> {
 }
 
 test.describe("the deletion of a player's data", () => {
-  test('[JOU-24] [CA-JOU-15] [CA-JOU-16] [CL-IHM-19] refuses to delete the data of a paused player, then, once they are withdrawn, shows what disappears, asks twice, tells the result, and neither address shows them again', async ({
-    page,
-    instance,
-  }) => {
-    test.setTimeout(WITHDRAWAL_AND_DELETION_MS);
-    await logInAsOwner(page);
-    const { player } = await instance.seed('own-player-to-delete');
-    const playerPage = `/players/${player.id}`;
-    const deletionScreen = `${playerPage}/delete`;
+  for (const { device, options } of DEVICES) {
+    test(`[JOU-24] [CA-JOU-15] [CA-JOU-16] [CL-IHM-19] refuses to delete the data of a paused player, then, once they are withdrawn, shows what disappears, asks twice, tells the result, and neither address shows them again, on the ${device}`, async ({
+      browser,
+      baseURL,
+      accessibility,
+      instance,
+    }) => {
+      test.setTimeout(WITHDRAWAL_AND_DELETION_MS);
+      const context = await browser.newContext({
+        ...options,
+        ...(baseURL !== undefined && { baseURL }),
+      });
+      const page = await context.newPage();
+      await accessibility.watch(page);
+      await logInAsOwner(page);
+      const { player } = await instance.seed('own-player-to-delete');
+      const playerPage = `/players/${player.id}`;
+      const deletionScreen = `${playerPage}/delete`;
 
-    await page.goto(deletionScreen);
-    await expect(page.getByRole('heading', { level: 1, name: SCREEN })).toBeVisible();
-    await expect(shown(page, REFUSED)).toBeVisible();
-    await expect(page.getByRole('button', { name: SCREEN })).toHaveCount(0);
+      await page.goto(deletionScreen);
+      await expect(page.getByRole('heading', { level: 1, name: SCREEN })).toBeVisible();
+      await expect(shown(page, REFUSED)).toBeVisible();
+      await expect(page.getByRole('button', { name: SCREEN })).toHaveCount(0);
 
-    await page.getByRole('link', { name: "Go to the player's page" }).click();
-    await expect(page).toHaveURL(playerPage);
-    await expect(page.getByRole('heading', { level: 2, name: player.name })).toBeVisible();
-    await withdrawPlayer(page, player.name);
-    await page.getByRole('link', { name: SCREEN }).click();
-    await expect(page).toHaveURL(deletionScreen);
+      await page.getByRole('link', { name: "Go to the player's page" }).click();
+      await expect(page).toHaveURL(playerPage);
+      await expect(page.getByRole('heading', { level: 2, name: player.name })).toBeVisible();
+      await withdrawPlayer(page, player.name);
+      await page.getByRole('link', { name: SCREEN }).click();
+      await expect(page).toHaveURL(deletionScreen);
 
-    await expectDeletion(page, player.name);
-    const canceled = await agreeOnce(page);
-    await canceled.getByRole('button', { name: 'Keep his data' }).click();
-    await expect(canceled).toBeHidden();
-    await expectDeletion(page, player.name);
+      await expectDeletion(page, player.name);
+      const canceled = await agreeOnce(page);
+      await canceled.getByRole('button', { name: 'Keep his data' }).click();
+      await expect(canceled).toBeHidden();
+      await expectDeletion(page, player.name);
 
-    const confirmed = await agreeOnce(page);
-    await confirmed.getByRole('button', { name: 'Delete the data for good' }).click();
-    await expect(shown(page, DELETED)).toBeVisible();
-    await expect(page).toHaveURL(deletionScreen);
-    await expect(shown(page, player.name)).toHaveCount(0);
-
-    await page.getByRole('link', { name: 'Go to the player list' }).click();
-    await expect(page).toHaveURL('/players');
-    await expect(page.getByRole('heading', { level: 1, name: 'Players' })).toBeVisible();
-
-    for (const address of [playerPage, deletionScreen]) {
-      await page.goto(address);
-      await expect(page.getByRole('heading', { level: 1, name: GONE })).toBeVisible();
+      const confirmed = await agreeOnce(page);
+      await confirmed.getByRole('button', { name: 'Delete the data for good' }).click();
+      await expect(shown(page, DELETED)).toBeVisible();
+      await expect(page).toHaveURL(deletionScreen);
       await expect(shown(page, player.name)).toHaveCount(0);
-    }
-  });
+
+      await page.getByRole('link', { name: 'Go to the player list' }).click();
+      await expect(page).toHaveURL('/players');
+      await expect(page.getByRole('heading', { level: 1, name: 'Players' })).toBeVisible();
+
+      for (const address of [playerPage, deletionScreen]) {
+        await page.goto(address);
+        await expect(page.getByRole('heading', { level: 1, name: GONE })).toBeVisible();
+        await expect(shown(page, player.name)).toHaveCount(0);
+      }
+    });
+  }
 });
