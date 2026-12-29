@@ -291,6 +291,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-article-fate',
       'own-backtest-block',
       'own-bereavement-request-to-do',
+      'own-copied-requests',
       'own-detection-journal',
       OWN_JOURNAL_ENTRIES,
       'own-lot2-event-everywhere',
