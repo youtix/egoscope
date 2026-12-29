@@ -16,6 +16,7 @@ import { ownRequestToEdit } from './instances/own-request-to-edit';
 import { ownTypeToEdit } from './instances/own-type-to-edit';
 import { ownTypeToModify } from './instances/own-type-to-modify';
 import { ownTypeToReject } from './instances/own-type-to-reject';
+import { ownTypeToSplit } from './instances/own-type-to-split';
 import { ownTypeToWithdraw } from './instances/own-type-to-withdraw';
 import { ownTypesToMerge } from './instances/own-types-to-merge';
 import { ownTypesToValidate } from './instances/own-types-to-validate';
@@ -52,6 +53,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-type-to-edit', ownTypeToEdit],
   ['own-type-to-modify', ownTypeToModify],
   ['own-type-to-reject', ownTypeToReject],
+  ['own-type-to-split', ownTypeToSplit],
   ['own-type-to-withdraw', ownTypeToWithdraw],
   ['own-types-to-merge', ownTypesToMerge],
   ['own-types-to-validate', ownTypesToValidate],

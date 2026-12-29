@@ -190,6 +190,11 @@ const INSTANCE_SCHEMAS = {
     type: z.strictObject({ id: z.string(), name: z.string() }),
     sources: z.tuple([SOURCE, SOURCE]),
   }),
+  'own-type-to-split': z.strictObject({
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    eventCount: z.int(),
+  }),
   'own-type-to-withdraw': z.strictObject({
     type: z.strictObject({ id: z.string(), name: z.string() }),
   }),

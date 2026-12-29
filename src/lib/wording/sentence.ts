@@ -20,6 +20,7 @@ import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
 import { taxonomyTypeEditSentences } from './sentences/taxonomy-type-edit';
 import { taxonomyTypeSheetSentences } from './sentences/taxonomy-type-sheet';
+import { taxonomyTypeSplitSentences } from './sentences/taxonomy-type-split';
 import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
 import { taxonomyTypesMergeSentences } from './sentences/taxonomy-types-merge';
 import { trackingSentences } from './sentences/tracking';
@@ -37,6 +38,7 @@ const SENTENCES = {
     ...taxonomyTypesMergeSentences,
     ...taxonomyTypeSheetSentences,
     ...taxonomyTypeValidateSentences,
+    ...taxonomyTypeSplitSentences,
   },
   collection: collectionSentences,
   detection: detectionSentences,
