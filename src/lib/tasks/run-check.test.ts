@@ -76,7 +76,7 @@ describe('the run check at app opening', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     return database.close;
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  const insertSuccess = async (taskKey: 'news-collection' | 'purge', dueAt: EpochMs) =>
+  const insertSuccess = async (taskKey: 'news-collection' | 'purge' | 'backup', dueAt: EpochMs) =>
     db.insert(taskRuns).values({
       taskKey,
       trigger: 'scheduled',
@@ -171,6 +171,8 @@ describe('the run check at app opening', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const { runCheckAtOpening } = await load();
     // The purge of Saturday at 04:00 in Paris ran; those of Sunday and Monday did not.
     await insertSuccess('purge', toEpochMs(nov30(3) - 2 * 24 * HOUR));
+    // The backup of Monday at 05:00 ran.
+    await insertSuccess('backup', nov30(4));
     const opening = nov30(18);
     onTestFinished(installFakeClock(fixedClock(opening)));
 
@@ -179,7 +181,7 @@ describe('the run check at app opening', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       { task: 'purge', dueAt: nov30(3) - 24 * HOUR },
       { task: 'purge', dueAt: nov30(3) },
     ]);
-    expect(await runsStartedSince(nov30(0))).toStrictEqual([
+    expect(await runsStartedSince(opening)).toStrictEqual([
       {
         taskKey: 'purge',
         trigger: 'scheduled',

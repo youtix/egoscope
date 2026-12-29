@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { processDerivations } from '@/lib/calendar-events';
-import { calendarDerivationRequests, createTestDatabase, taskRuns } from '@/lib/db';
+import {
+  calendarDerivationRequests,
+  createTestDatabase,
+  serveTestDatabase,
+  taskRuns,
+} from '@/lib/db';
 import { err, ok } from '@/lib/result';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -69,7 +74,10 @@ describe('the calendar derivation task', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
     const database = await createTestDatabase();
     db = database.db;
     const restoreClock = installFakeClock(fixedClock(AT));
+    // The backup of an on-demand pass reads it through `getDirectDb()`.
+    const restoreRegistry = serveTestDatabase(database);
     return async () => {
+      restoreRegistry();
       restoreClock();
       await database.close();
     };

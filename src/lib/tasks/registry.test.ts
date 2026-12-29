@@ -7,6 +7,7 @@ import { storedValueOf } from '@/lib/params';
 import { nextDueAt as recalculationDueAt } from '@/lib/sensitivity';
 import { toEpochMs } from '@/lib/time';
 
+import { runBackupTask } from './backup';
 import { runCalendarDerivation } from './calendar-derivation';
 import { runLinkCheck } from './link-check';
 import { notYetImplemented } from './not-yet-implemented';
@@ -354,6 +355,7 @@ describe('the task registry', () => {
       { key: 'recalculation', run: runRecalculation, dueInstants: [recalculationDueAt] },
       { key: 'link-check', run: runLinkCheck, dueInstants: [linkCheckDueAt] },
       { key: 'purge', run: purge, dueInstants: [] },
+      { key: 'backup', run: runBackupTask, dueInstants: [] },
     ];
     expect(
       Object.entries(PRODUCTION_HANDLERS)

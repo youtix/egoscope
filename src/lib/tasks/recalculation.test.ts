@@ -7,6 +7,7 @@ import {
   games,
   journalEntries,
   recalculationJobs,
+  serveTestDatabase,
   taskRuns,
 } from '@/lib/db';
 import { nextDueAt, requestFullRecalculation } from '@/lib/sensitivity';
@@ -69,6 +70,8 @@ async function world(): Promise<Database> {
   onTestFinished(installFakeClock(fixedClock(T)));
   const created = await createTestDatabase();
   onTestFinished(created.close);
+  // An on-demand pass whose budget lasts until the backup would read it through `getDirectDb()`.
+  onTestFinished(serveTestDatabase(created));
   const { db } = created;
   await insertEventType(db);
   await insertLeagueSeason(db, SEASON);
