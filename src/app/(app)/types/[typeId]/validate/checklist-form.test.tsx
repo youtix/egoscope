@@ -45,12 +45,13 @@ type Action = (
   formData: FormData,
 ) => Promise<ValidationState>;
 
+/** The form of the proposal `contract-dispute` as a page that read it at `version` shows it, over `action`. */
+const formAt = (action: Action, version: number) => (
+  <ChecklistForm action={action} typeId="contract-dispute" version={version} points={POINTS} />
+);
+
 /** The form of the proposal `contract-dispute` at version 3, over `action`. */
-function renderForm(action: Action) {
-  return render(
-    <ChecklistForm action={action} typeId="contract-dispute" version={3} points={POINTS} />,
-  );
-}
+const renderForm = (action: Action) => render(formAt(action, 3));
 
 /** The terms of `element` and their values, in order. */
 function facts(element: HTMLElement): readonly (readonly [string | null, string | null])[] {
@@ -187,6 +188,27 @@ describe('ChecklistForm', () => {
     await user.click(screen.getByRole('button', { name: VALIDATE }));
     await waitFor(() => {
       expect(action.mock.calls.map(([target]) => target.expectedVersion)).toStrictEqual([3, 5, 5]);
+    });
+  });
+
+  it('[CL-IHM-18] validates the version that the page read again shows, once it is newer than the one of the notice', async () => {
+    const action = vi
+      .fn<Action>()
+      .mockResolvedValueOnce({
+        status: 'changed_elsewhere',
+        current: { version: 5, sheet: SHEET },
+      })
+      .mockResolvedValue({ status: 'succeeded' });
+    const { rerender } = renderForm(action);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: VALIDATE }));
+    await screen.findByRole('heading', { name: 'Changed elsewhere' });
+
+    rerender(formAt(action, 6));
+    await user.click(screen.getByRole('button', { name: VALIDATE }));
+
+    await waitFor(() => {
+      expect(action.mock.calls.map(([target]) => target.expectedVersion)).toStrictEqual([3, 6]);
     });
   });
 });
