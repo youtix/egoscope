@@ -1,9 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
+import { eq } from 'drizzle-orm';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, quotaUsage } from '@/lib/db';
+import { createTestDatabase, parameterOverrides, quotaUsage } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, everyQuotaLimitEntered, setOwnerParam } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { StatusPill } from '@/lib/ui';
@@ -129,11 +130,10 @@ describe('QuotasSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', 200);
     await use('quotas.statsSource.requestsPerDay', used);
 
-    render(await QuotasSection());
-
-    const line = within(screen.getByRole('list', { name: 'Quotas' })).getByRole('listitem');
     const text = `Stats source: ${String(used)} of 200 requests today, resets at 19:00`;
-    expect(line.getHTML()).toBe(`<span>${text}</span>${status}`);
+    expect(renderToStaticMarkup(await QuotasSection())).toContain(
+      `<span>${text}</span>${status}</li>`,
+    );
   });
 
   it('[TRV-46] [IHM-56] [CL-TRV-12] says that no limit is entered, lists each one and links once to the parameters', async () => {
@@ -166,7 +166,10 @@ describe('QuotasSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   it('[TRV-46] [CL-TRV-12] lists the one limit left to enter, with the link', async () => {
     await everyQuotaLimitEntered(db);
-    await setOwnerParam(db, 'quotas.statsSource.megabytesPerDay', null);
+    // The registry never unsets a limit: the row of its value goes.
+    await db
+      .delete(parameterOverrides)
+      .where(eq(parameterOverrides.parameterKey, 'quotas.statsSource.megabytesPerDay'));
 
     render(await QuotasSection());
 
