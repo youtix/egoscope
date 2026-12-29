@@ -481,7 +481,8 @@ describe('the trace of a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     expect(
       rows.map(({ position, outcome, playerEventId }) => [position, outcome, playerEventId]),
     ).toStrictEqual([
-      [null, 'added', kept],
+      // Added with the warning that its duplicate cites the same link.
+      [null, 'added_with_warning', kept],
       [null, 'duplicate_not_added', kept],
     ]);
     expect(await answerRows()).toStrictEqual([]);
