@@ -151,6 +151,17 @@ describe('PendingSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ).toStrictEqual([`/backtests/${String(first.id)}`, `/backtests/${String(second.id)}`]);
   });
 
+  it('[TRV-46] writes the number of a single request to do in the singular', async () => {
+    await insertEventType(db);
+    const player = await insertPlayer(db);
+    await insertRequest(db, { playerId: player.id });
+
+    await show();
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('1 request to do')).toBeVisible();
+  });
+
   it('[IHM-15] opens the definition of a backtest request from the heading of the requests', async () => {
     await show();
 

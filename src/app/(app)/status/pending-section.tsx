@@ -2,7 +2,7 @@ import { requestsToDo } from '@/lib/backtests';
 import { dailyUpdateState, fetchProgress } from '@/lib/games';
 import { paths } from '@/lib/navigation';
 import { requestDeadlineText } from '@/lib/screen-parts';
-import { formatDate, userDay } from '@/lib/time';
+import { formatDate, toEpochMs, userDay } from '@/lib/time';
 import { Card, DefinitionList, EmptyState, GlossaryTerm, TextLink } from '@/lib/ui';
 import { formatCount, sentence, valueLabel } from '@/lib/wording';
 
@@ -20,7 +20,15 @@ function requestFacts(
   { reference, deadline }: RequestSummary,
   { at, zone }: StatusContext,
 ): readonly DefinitionItem[] {
-  const text = requestDeadlineText(deadline, at, zone);
+  const shown =
+    deadline.kind === 'game'
+      ? {
+          kind: deadline.kind,
+          scheduledStartAt: toEpochMs(deadline.scheduledStartAt),
+          isStartTimeTbd: deadline.isStartTimeTbd,
+        }
+      : deadline;
+  const text = requestDeadlineText(shown, at, zone);
   return [
     { term: sentence('backtests.requestReference'), details: reference },
     { term: sentence('backtests.requestDeadline'), details: text.deadline },
