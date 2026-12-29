@@ -1,33 +1,40 @@
-import { asc, desc } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { parseExchangeDate } from '@/lib/ai-exchange';
+import { get } from '@/lib/backtests';
 import {
+  cases,
   createTestDatabase,
   drafts,
   fetchQueueItems,
+  games,
   journalEntries,
   playerDirectoryEntries,
+  playerTeamChanges,
   recalculationJobs,
   seasons,
   taskRuns,
 } from '@/lib/db';
 import { saveDraft } from '@/lib/drafts';
 import { withQuota } from '@/lib/quotas';
-import { createFakeStatsSource } from '@/lib/stats-source';
+import { createFakeStatsSource, fakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertEventType,
   insertImport,
+  insertLeagueSeason,
   insertPlayer,
   insertRequest,
   setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, now, toEpochMs } from '@/lib/time';
+import everyOutcome from '@data/fixtures/imports/save/every-outcome.json';
 
 import type { ExchangeDate } from '@/lib/ai-exchange';
 import type { Database } from '@/lib/db';
 import type { DraftTarget } from '@/lib/device-drafts';
+import type { RequestRow } from '@/lib/testing';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
@@ -37,6 +44,17 @@ const PLAN = { computedAt: AT, entries: [{ task: 'purge', dueAt: LATER }], probe
 const SOURCE = 'sportsdataverse_espn' as const;
 const CAREER = ['2024-25', '2025-26', '2026-27'] as const;
 const REQUESTS_PER_DAY = 5;
+// The day of the storm that a whole save adds, and that of the first game after it: the storm,
+// dated without a time, is public at the end of its day in Pacific time.
+const STORM_DAY = '2025-10-28';
+const STORM_SEASON = '2025-26';
+const NEXT_GAME_DAY = '2025-10-30';
+const BEFORE_SEASON = new Date(Date.UTC(2025, 8, 1));
+// The keys of format 1.0 that object literals cannot spell.
+const REQUEST_REFERENCE = 'request_reference';
+const COVERED_PERIOD = 'covered_period';
+const PUBLIC_DATE = 'public_date';
+const PUBLICATION_DATE = 'publication_date';
 
 /** A date as a pasted result gives it. */
 function exchangeDate(text: string): ExchangeDate {
@@ -52,7 +70,26 @@ function unit(season: string, priority: number) {
   return { kind: 'season_box_scores', season, priority };
 }
 
-/** The follow-up of a save and the wake plan, over a fresh fake of the runtime cache. */
+/** The pasted result of `request`: one media storm of `STORM_DAY`, with one source of that day. */
+function stormResult({ reference, playerId }: RequestRow): string {
+  const events = everyOutcome.events.slice(0, 1).map((event) => ({
+    ...event,
+    [PUBLIC_DATE]: STORM_DAY,
+    sources: event.sources.slice(0, 1).map((source) => ({
+      ...source,
+      [PUBLICATION_DATE]: STORM_DAY,
+    })),
+  }));
+  return JSON.stringify({
+    ...everyOutcome,
+    [REQUEST_REFERENCE]: reference,
+    player: { id: playerId },
+    [COVERED_PERIOD]: { start: '2025-10-01', end: '2025-11-30' },
+    events,
+  });
+}
+
+/** The save, its follow-up and what they leave work to, over a fresh fake of the runtime cache. */
 async function load(variables: Readonly<Record<string, string>> = {}) {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache,stats-source');
@@ -62,6 +99,9 @@ async function load(variables: Readonly<Record<string, string>> = {}) {
   }
   return {
     followUp: await import('./save-follow-up'),
+    preview: await import('./preview'),
+    save: await import('./save'),
+    sensitivity: await import('@/lib/sensitivity'),
     wakePlan: await import('@/lib/wake-plan'),
   };
 }
@@ -74,6 +114,7 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
   let loaded: Awaited<ReturnType<typeof load>>;
   let playerId: string;
   let requestId: number;
+  let otherRequest: RequestRow;
   let otherRequestId: number;
   let importId: number;
 
@@ -166,6 +207,92 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     ]);
   }
 
+  /** Uses up the day's quota of the statistics source, through a fake of its own. */
+  async function useUpQuota(): Promise<void> {
+    await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
+    const source = createFakeStatsSource();
+    const call = { deadline: LATER, signal: new AbortController().signal };
+    const ask = async () =>
+      withQuota(
+        db,
+        { service: 'statsSource', estimate: { requests: 1 }, priority: true },
+        async () => source.getPublication(call, { knownVersion: null }),
+      );
+    for (let used = 0; used < REQUESTS_PER_DAY; used += 1) {
+      await ask();
+    }
+    await expect(ask()).resolves.toMatchObject({ ok: false });
+  }
+
+  /** Saves, in a transaction of its own, the storm pasted for the request still to do, and gives its import. */
+  async function saveStorm(): Promise<number> {
+    const input = {
+      requestId: otherRequestId,
+      text: stormResult(otherRequest),
+      decisions: { mode: undefined, splitChoices: [], answers: [], declined: [], verdicts: [] },
+    };
+    const checked = await loaded.preview.check(db, input);
+    if (!checked.ok) {
+      throw new Error(`The result is refused: ${checked.error.kind}`);
+    }
+    const confirmations = {
+      canceledRequest: false,
+      attachment: false,
+      replacement: null,
+      refusedEvents: null,
+      flaggedEvents: null,
+    };
+    const { digest: shownDigest } = checked.value;
+    const answer = await db.transaction(async (tx) =>
+      loaded.save.save(tx, { ...input, shownDigest, confirmations }),
+    );
+    if (!answer.ok) {
+      throw new Error(`The save is refused: ${answer.error.kind}`);
+    }
+    return answer.value.importId;
+  }
+
+  /** Runs the recorded recalculations, then gives the state of each case. */
+  async function casesOnceCalculated() {
+    await loaded.sensitivity.processRecalculationJobs({ db, budget: { endsAt: LATER } }, []);
+    return db
+      .select({
+        status: cases.status,
+        reason: cases.statusReason,
+        measuredGameId: cases.measuredGameId,
+      })
+      .from(cases);
+  }
+
+  /**
+   * Stores the schedule of the storm's season, as read but without its box scores, and puts
+   * the player in the home team of a game of `NEXT_GAME_DAY`: gives that game.
+   */
+  async function storeSchedule(): Promise<number> {
+    await insertLeagueSeason(db, STORM_SEASON);
+    await db
+      .update(seasons)
+      .set({ coverageFetchedAt: new Date(AT) })
+      .where(eq(seasons.season, STORM_SEASON));
+    await db
+      .update(games)
+      .set({ homeLinesPublished: false, awayLinesPublished: false, consolidatedAt: null })
+      .where(eq(games.season, STORM_SEASON));
+    const [game] = await db
+      .select({ id: games.id, newTeamId: games.homeTeamId })
+      .from(games)
+      .where(eq(games.gameDayOn, NEXT_GAME_DAY))
+      .orderBy(asc(games.id));
+    if (game === undefined) {
+      throw new Error(`The league plays no game on ${NEXT_GAME_DAY}.`);
+    }
+    const { id, newTeamId } = game;
+    await db
+      .insert(playerTeamChanges)
+      .values({ playerId, changedAt: BEFORE_SEASON, newTeamId, origin: 'observed' });
+    return id;
+  }
+
   beforeEach(async () => {
     vi.stubGlobal(PROCESS_FAKE, undefined);
     onTestFinished(installFakeClock(fixedClock(AT)));
@@ -190,7 +317,8 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
     const request = await insertRequest(db, { playerId });
     requestId = request.id;
     ({ id: importId } = await insertImport(db, { request }));
-    ({ id: otherRequestId } = await insertRequest(db, { playerId }));
+    otherRequest = await insertRequest(db, { playerId });
+    otherRequestId = otherRequest.id;
     await draft({ kind: 'research_result', requestId });
     await draft({ kind: 'research_result', requestId: otherRequestId });
     await draft({ kind: 'exploration_response', eventTypeId: null });
@@ -282,19 +410,7 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
   });
 
   it("[IMP-34] [CA-IMP-21] queues the seasons and records the recalculation with the day's quota of the statistics source used up", async () => {
-    await setOwnerParam(db, 'quotas.statsSource.requestsPerDay', REQUESTS_PER_DAY);
-    const source = createFakeStatsSource();
-    const call = { deadline: LATER, signal: new AbortController().signal };
-    const ask = async () =>
-      withQuota(
-        db,
-        { service: 'statsSource', estimate: { requests: 1 }, priority: true },
-        async () => source.getPublication(call, { knownVersion: null }),
-      );
-    for (let used = 0; used < REQUESTS_PER_DAY; used += 1) {
-      await ask();
-    }
-    await expect(ask()).resolves.toMatchObject({ ok: false });
+    await useUpQuota();
     // The parameter's change and the quota's warnings.
     const earlier = await journaled();
 
@@ -305,6 +421,80 @@ describe('what follows a saved import', { timeout: DATABASE_TEST_TIMEOUT_MS }, (
       unit('2026-27', 5),
       unit('2025-26', 4),
       unit('2024-25', 4),
+    ]);
+  });
+
+  it("[IMP-34] [CA-IMP-21] [IMP-03] saves a whole result with the day's quota used up: its request imported, its draft gone, what follows recorded, and no call to the statistics source", async () => {
+    await useUpQuota();
+    await loaded.wakePlan.writePlan(PLAN);
+    const earlier = await journaled();
+    const shared = fakeStatsSource();
+    onTestFinished(shared.clearFaults);
+    shared.inject({ kind: 'outage', times: 1 });
+
+    const savedId = await saveStorm();
+
+    await expect(get(db, otherRequestId, now())).resolves.toMatchObject({
+      status: 'imported',
+      importedAt: AT,
+    });
+    expect({
+      drafts: await draftTargets(),
+      journal: await journaled(),
+      jobs: await jobs(),
+      units: await units(),
+    }).toStrictEqual({
+      drafts: [
+        { kind: 'research_result', requestId },
+        { kind: 'exploration_response', requestId: null },
+      ],
+      journal: [
+        ...earlier,
+        {
+          messageKey: 'import_saved',
+          importId: savedId,
+          backtestRequestId: null,
+          messageParams: {},
+        },
+      ],
+      jobs: [{ scope: 'import', playerIds: [playerId], eventTypeIds: null, cause: 'new_cases' }],
+      units: [unit('2026-27', 5), unit('2025-26', 4), unit('2024-25', 4)],
+    });
+    await expect(loaded.wakePlan.readPlan(AT)).resolves.toMatchObject({
+      plan: {
+        entries: [
+          { task: 'purge', dueAt: LATER },
+          { task: 'link-check', dueAt: AT },
+        ],
+      },
+    });
+    // The outage still waits for its first call, which is this one.
+    const call = { deadline: LATER, signal: new AbortController().signal };
+    await expect(shared.getPublication(call, { knownVersion: null })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'unavailable' },
+    });
+  });
+
+  it('[IMP-34] [CA-IMP-21] [CL-SEN-05] leaves the new case waiting, its precedence to verify until the schedule of its season is stored, then for the statistics of its game', async () => {
+    await useUpQuota();
+    await saveStorm();
+
+    await expect(casesOnceCalculated()).resolves.toStrictEqual([
+      { status: 'awaiting_game', reason: 'precedence_to_verify', measuredGameId: null },
+    ]);
+
+    const nextGameId = await storeSchedule();
+    await db.transaction(async (tx) =>
+      loaded.sensitivity.requestRecalculation(
+        tx,
+        { kind: 'import', playerIds: [playerId] },
+        'new_cases',
+      ),
+    );
+
+    await expect(casesOnceCalculated()).resolves.toStrictEqual([
+      { status: 'awaiting_game', reason: 'statistics_pending', measuredGameId: nextGameId },
     ]);
   });
 
