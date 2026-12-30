@@ -22,7 +22,7 @@ export type OwnRequestToEdit = Readonly<{
 const LATER_SEASON = '2026-27';
 
 /** The name of the player of the instance `key`, an invented one. */
-const playerName = (key: InstanceKey): string => `Corvin Ashdale ${key}`;
+const playerName = (key: InstanceKey): string => `Lucan Merrowby ${key}`;
 
 /** Whether a followed player of the instance `key` is in `db`. */
 async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
@@ -36,7 +36,7 @@ async function isWritten(db: Database, key: InstanceKey): Promise<boolean> {
 /**
  * Writes the instance `key`: the 2026-27 season of the invented league, unless it is
  * stored already, the shared validated media storm, the paused player
- * `Corvin Ashdale <key>`, whose first NBA game is unknown, and one request to do for him,
+ * `Lucan Merrowby <key>`, whose first NBA game is unknown, and one request to do for him,
  * an initial manual one over the media storm from 24 October 2023 to 8 November 2026.
  * Answers what it wrote.
  */
