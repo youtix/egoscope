@@ -47,6 +47,14 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
 // An illustration source of a proposal, as `own-type-to-reject` answers it.
 const SOURCE = z.strictObject({ url: z.string(), outlet: z.string(), title: z.string() });
 
+// An event of own-bereavement-event, which it answers in a list.
+const OWN_BEREAVEMENT_EVENT = z.strictObject({
+  id: z.int(),
+  referenceDateOn: z.iso.date(),
+  description: z.string(),
+  sourceTitle: z.string(),
+  entryId: z.int(),
+});
 // A case of own-player-with-cases, which it answers in a list.
 const OWN_CASE = z.strictObject({ id: z.int(), gameDay: z.iso.date() });
 
@@ -86,6 +94,14 @@ const INSTANCE_SCHEMAS = {
     firstUncoveredOn: z.iso.date(),
   }),
   'own-copied-requests': z.strictObject({ first: COPIED_REQUEST, second: COPIED_REQUEST }),
+  'own-bereavement-event': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    eventType: z.strictObject({ id: z.string(), name: z.string() }),
+    request: z.strictObject({ id: z.int(), reference: z.string() }),
+    imported: z.strictObject({ id: z.int(), sequenceNumber: z.int() }),
+    day: z.iso.date(),
+    events: z.tuple([OWN_BEREAVEMENT_EVENT, OWN_BEREAVEMENT_EVENT]),
+  }),
   'own-bereavement-request-to-do': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
     request: z.strictObject({
