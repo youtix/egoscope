@@ -42,3 +42,8 @@ reason = "qs 6.15.1, moderate: qs.stringify with the comma array format throws o
 id = "GHSA-67mh-4wv8-2f99"
 ignoreUntil = 2027-02-18
 reason = "esbuild 0.18.20, moderate: its development server lets any website send it requests and read the answers. Development only and never run: drizzle-kit 0.31.11, its latest stable release, declares @esbuild-kit/esm-loader ^2.5.5 but never loads it, and that loader's @esbuild-kit/core-utils 3.3.2, its last release, pins esbuild ~0.18.20 and would only call its transform functions, never its server. drizzle-kit itself runs esbuild 0.25.12. The fix exists only in esbuild 0.25.0, outside that ~0.18.20 range; a drizzle-kit release without @esbuild-kit/esm-loader removes it."
+
+[[IgnoredVulns]]
+id = "GHSA-p9q2-3w37-w9wr"
+ignoreUntil = 2027-01-09
+reason = "minimatch 11.0.10, moderate: a crafted glob pattern takes superlinear time to compile and blocks the process that compiles it (denial of service). Development only: ESLint 10.15.0, its @eslint/config-array, eslint-plugin-import-x 4.18.1 and typescript-estree 8.73.0 compile with it only this repository's own patterns, from eslint.config.ts and the lint scripts (typescript-estree only those of allowDefaultProject, which the configuration does not set); a pull request could at worst slow down its own lint or test jobs. The fix is minimatch 11.0.25, published on 25 December 2026, which the release-age guard accepts from 1 January 2027: this entry goes with that upgrade."
