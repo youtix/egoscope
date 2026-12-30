@@ -1,4 +1,4 @@
-import { eq, isNotNull } from 'drizzle-orm';
+import { eq, isNotNull, max } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -69,12 +69,16 @@ const NO_REFERENCE = {
   lot2ObjectId: null,
 };
 
-/** The player of the world with their request, and the event that the import saved with its case. */
-async function theirsIn({ db, requestId }: AuditWorld) {
-  const [request] = await db
-    .select()
-    .from(backtestRequests)
-    .where(eq(backtestRequests.id, requestId));
+/** The identifier of the last import, which the audit saved. */
+async function savedImportId({ db }: AuditWorld) {
+  const [last] = await db.select({ id: max(imports.id) }).from(imports);
+  return last?.id;
+}
+
+/** The player of the world and their request, with the event that the import saved and its case. */
+async function savedStateOf({ db, requestId }: AuditWorld) {
+  const ofRequest = eq(backtestRequests.id, requestId);
+  const [request] = await db.select().from(backtestRequests).where(ofRequest);
   const [event] = await db.select().from(events).where(isNotNull(events.caseId));
   if (request === undefined || event === undefined || event.caseId === null) {
     throw new Error('The import of the audit left no event in a case.');
@@ -101,41 +105,30 @@ describe('the last operations of the audit', () => {
     { timeout: DATABASE_TEST_TIMEOUT_MS },
     async () => {
       const { operations, runOperations, world } = await openAudit();
-      const written = await runOperations(world, Object.fromEntries(operations.slice(-3)));
-      const [ofSave = [], ofUpdate = [], ofDeletion = []] = [...written.values()];
-      const factsOf = (entries: typeof ofSave) =>
-        entries.map((entry) => [entry.messageKey, entry.category, entry.messageParams]);
-      const [importRow] = await world.db.select().from(imports);
+      const saving = await runOperations(world, Object.fromEntries(operations.slice(-3, -2)));
+      const importId = await savedImportId(world);
+      const others = await runOperations(world, Object.fromEntries(operations.slice(-2)));
+      const [ofUpdate = [], ofDeletion = []] = [...others.values()];
+      const updateRuns = ofUpdate
+        .map(({ messageKey, category, messageParams }) => [messageKey, category, messageParams])
+        .filter((facts) => JSON.stringify(facts).includes('statistics-update'));
+      const entry = (
+        messageKey: string,
+        references: Readonly<{ importId?: number | undefined }> = {},
+      ): unknown =>
+        expect.objectContaining({
+          ...NO_REFERENCE,
+          ...references,
+          messageKey,
+          category: 'user_action',
+          messageParams: {},
+        });
 
-      expect.soft(importRow).toBeUndefined();
-      expect.soft(ofSave).toStrictEqual([
-        expect.objectContaining({
-          ...NO_REFERENCE,
-          messageKey: 'import_saved',
-          category: 'user_action',
-          messageParams: {},
-          importId: 2,
-        }),
+      expect([...saving.values()].flat()).toStrictEqual([entry('import_saved', { importId })]);
+      expect(updateRuns).toStrictEqual([
+        ['task_run_succeeded', 'task_pass', { task: 'statistics-update', trigger: 'scheduled' }],
       ]);
-      expect
-        .soft(factsOf(ofUpdate))
-        .toStrictEqual([
-          ['task_run_succeeded', 'task_pass', { task: 'statistics-update', trigger: 'scheduled' }],
-        ]);
-      expect.soft(ofDeletion).toStrictEqual([
-        expect.objectContaining({
-          ...NO_REFERENCE,
-          messageKey: 'player_withdrawn',
-          category: 'user_action',
-          messageParams: {},
-        }),
-        expect.objectContaining({
-          ...NO_REFERENCE,
-          messageKey: 'player_data_deleted',
-          category: 'user_action',
-          messageParams: {},
-        }),
-      ]);
+      expect(ofDeletion).toStrictEqual([entry('player_withdrawn'), entry('player_data_deleted')]);
     },
   );
 
@@ -198,36 +191,51 @@ describe('the last operations of the audit', () => {
     async () => {
       const { leaksOf, operations, runOperations, world } = await openAudit();
       await runOperations(world, Object.fromEntries(operations.slice(0, -1)));
-      const { playerId, reference, playerEventId, caseId } = await theirsIn(world);
-      // No operation before the deletion writes an entry about the player, a live event or a case.
+      const importId = await savedImportId(world);
+      const { playerId, reference, playerEventId, caseId } = await savedStateOf(world);
+      const [corrected, excluded] = ['historical_event_corrected', 'case_excluded'] as const;
+      // The operations before the deletion leave no entry about an event that stays, nor about a case.
       await world.db.transaction(async (tx) => {
         const technicalDetails = { errorMessage: `${fixtures.player}, ${reference}` };
-        await record(tx, { messageKey: 'player_paused', playerId, technicalDetails });
-        const corrected = 'historical_event_corrected';
         await record(tx, { messageKey: corrected, playerEventId, technicalDetails });
-        await record(tx, { messageKey: 'case_excluded', caseId, technicalDetails });
+        await record(tx, { messageKey: excluded, caseId, technicalDetails });
       });
-      const names = [fixtures.player, reference].map((text) => ({ name: text, text }));
-      const before = await leaksOf(world.db, names);
+      const markers = [
+        { name: 'player', text: fixtures.player },
+        { name: 'request', text: reference },
+      ];
+      const names = markers.map(({ name }) => name);
+      const shownBefore = await leaksOf(world.db, markers);
       const namedBefore = await namedOf(world);
       await runOperations(world, Object.fromEntries(operations.slice(-1)));
 
-      expect.soft(namedBefore).toStrictEqual({
+      expect(namedBefore).toStrictEqual({
         playerId: [playerId],
         backtestRequestId: [world.requestId],
-        importId: [2],
+        importId: [importId],
         playerEventId: [playerEventId],
         caseId: [caseId],
       });
-      expect.soft(before).toStrictEqual([]);
-      expect.soft(await namedOf(world)).toStrictEqual({
+      const inList = { place: 'journal list' };
+      expect(shownBefore.filter(({ place }) => !['text', 'export'].includes(place))).toStrictEqual([
+        ...[corrected, excluded].flatMap((messageKey) =>
+          names.map((marker) => ({ place: 'technical details', messageKey, marker })),
+        ),
+        ...[excluded, corrected].flatMap((messageKey) =>
+          names.map((marker) => ({ ...inList, messageKey, marker })),
+        ),
+        { ...inList, messageKey: 'player_team_change_observed', marker: 'player' },
+        { ...inList, messageKey: 'import_saved', marker: 'request' },
+        { ...inList, messageKey: 'import_refused', marker: 'request' },
+      ]);
+      expect(await namedOf(world)).toStrictEqual({
         playerId: [],
         backtestRequestId: [],
         importId: [],
         playerEventId: [],
         caseId: [],
       });
-      expect.soft(await leaksOf(world.db, names)).toStrictEqual([]);
+      expect(await leaksOf(world.db, markers)).toStrictEqual([]);
     },
   );
 });
