@@ -2,6 +2,7 @@ import { useId } from 'react';
 
 import { definition } from '@/lib/wording';
 
+import { BUTTON_LABEL_CLASSES } from '../button-styles';
 import { DefinitionIcon } from '../icons';
 
 import type { DefinedTerm } from '@/lib/wording';
@@ -81,7 +82,7 @@ export function GlossaryTerm({ term, plain, label: words }: GlossaryTermProps): 
         popoverTarget={definitionId}
         className="inline-flex min-h-6 max-w-full cursor-help items-center text-left underline decoration-dotted underline-offset-4 hover:decoration-solid"
       >
-        {label}
+        <span className={BUTTON_LABEL_CLASSES}>{label}</span>
       </button>
       <DefinitionPopover id={definitionId} text={text} />
     </>

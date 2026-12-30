@@ -75,7 +75,7 @@ export function RadioGroup({
             defaultChecked={option.value === defaultValue}
             className="size-6 shrink-0 cursor-pointer accent-accent"
           />
-          <span className="leading-snug">{option.label}</span>
+          <span className="min-w-0 leading-snug">{option.label}</span>
         </label>
       ))}
     </div>

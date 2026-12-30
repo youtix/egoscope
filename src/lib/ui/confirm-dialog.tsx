@@ -3,7 +3,7 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { use, useEffect, useId, useRef, useState } from 'react';
 
-import { buttonClasses } from './button-styles';
+import { BUTTON_LABEL_CLASSES, buttonClasses } from './button-styles';
 import { ACTIONS_CLASSES, BACKDROP_CLASSES, POPUP_CLASSES, TITLE_CLASSES } from './dialog-styles';
 import { FormContext } from './form-context';
 
@@ -62,7 +62,7 @@ function ConfirmTrigger({ label, variant, disabledReason }: ConfirmTriggerProps)
       disabled={isDisabled}
       aria-describedby={isDisabled ? reasonId : undefined}
     >
-      {label}
+      <span className={BUTTON_LABEL_CLASSES}>{label}</span>
     </AlertDialog.Trigger>
   );
   if (!isDisabled) {
@@ -71,7 +71,7 @@ function ConfirmTrigger({ label, variant, disabledReason }: ConfirmTriggerProps)
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-1">
       {trigger}
-      <span id={reasonId} className="text-sm text-ink-muted">
+      <span id={reasonId} className="max-w-full text-sm text-ink-muted">
         {disabledReason}
       </span>
     </span>
@@ -134,7 +134,7 @@ export function ConfirmDialog({
           {!onSecondStep && children}
           <div className={ACTIONS_CLASSES}>
             <AlertDialog.Close className={buttonClasses('secondary')}>
-              {cancelLabel}
+              <span className={BUTTON_LABEL_CLASSES}>{cancelLabel}</span>
             </AlertDialog.Close>
             {secondStep === undefined || onSecondStep ? (
               <button
@@ -147,7 +147,7 @@ export function ConfirmDialog({
                   changeOpen(false);
                 }}
               >
-                {step.confirmLabel}
+                <span className={BUTTON_LABEL_CLASSES}>{step.confirmLabel}</span>
               </button>
             ) : (
               <button
@@ -156,7 +156,7 @@ export function ConfirmDialog({
                 className={buttonClasses(variant)}
                 onClick={() => setOnSecondStep(true)}
               >
-                {step.confirmLabel}
+                <span className={BUTTON_LABEL_CLASSES}>{step.confirmLabel}</span>
               </button>
             )}
           </div>

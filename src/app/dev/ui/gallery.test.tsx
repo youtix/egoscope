@@ -44,6 +44,7 @@ describe('Gallery', () => {
       'Filters',
       'Figures',
       'Case list and verdict history',
+      'Long words',
     ]);
   });
 

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-import { buttonClasses } from './button-styles';
+import { BUTTON_LABEL_CLASSES, buttonClasses } from './button-styles';
 
 import type { ButtonVariant } from './button-styles';
 import type { Route } from 'next';
@@ -76,7 +76,7 @@ export function LinkButton<T extends string>({
 }: LinkButtonProps<T>): ReactNode {
   return (
     <AppLink href={href} className={buttonClasses(variant)} opensOutsideInNewTab>
-      {label}
+      <span className={BUTTON_LABEL_CLASSES}>{label}</span>
     </AppLink>
   );
 }

@@ -28,7 +28,7 @@ export function Tabs({ label, items, defaultValue }: TabsProps): ReactNode {
           <BaseTabs.Tab
             key={item.value}
             value={item.value}
-            className="-mb-0.5 min-h-touch border-b-4 border-transparent px-4 py-2 font-medium text-ink-muted hover:text-ink data-active:border-accent data-active:font-semibold data-active:text-ink"
+            className="-mb-0.5 min-h-touch min-w-0 border-b-4 border-transparent px-4 py-2 font-medium text-ink-muted hover:text-ink data-active:border-accent data-active:font-semibold data-active:text-ink"
           >
             {item.label}
           </BaseTabs.Tab>

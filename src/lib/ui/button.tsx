@@ -3,7 +3,7 @@
 import { useId } from 'react';
 import { useFormStatus } from 'react-dom';
 
-import { buttonClasses } from './button-styles';
+import { BUTTON_LABEL_CLASSES, buttonClasses } from './button-styles';
 import { SpinnerIcon } from './icons';
 
 import type { ButtonVariant } from './button-styles';
@@ -56,7 +56,7 @@ export function Button({
       }}
     >
       {isPending && <SpinnerIcon />}
-      {label}
+      <span className={BUTTON_LABEL_CLASSES}>{label}</span>
     </button>
   );
   if (disabledReason === undefined) {
@@ -65,7 +65,7 @@ export function Button({
   return (
     <span className="inline-flex max-w-full flex-col items-start gap-1">
       {button}
-      <span id={reasonId} className="text-sm text-ink-muted">
+      <span id={reasonId} className="max-w-full text-sm text-ink-muted">
         {disabledReason}
       </span>
     </span>

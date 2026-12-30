@@ -9,6 +9,7 @@ import { DialogSamples, PasteSample } from './dialog-samples';
 import { FigureSamples } from './figure-samples';
 import { FilterSample, TermFilterSample } from './filter-samples';
 import { ChangedElsewhereSample, FieldsSample } from './form-samples';
+import { LongWordSamples } from './long-word-samples';
 
 import type { ReactNode } from 'react';
 
@@ -81,6 +82,9 @@ export function Gallery(): ReactNode {
       </Section>
       <Section title="Case list and verdict history">
         <CaseSamples />
+      </Section>
+      <Section title="Long words">
+        <LongWordSamples />
       </Section>
     </main>
   );

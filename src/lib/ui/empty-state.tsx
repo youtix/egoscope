@@ -26,10 +26,10 @@ export function EmptyState({
 }: EmptyStateProps): ReactNode {
   return (
     <div className="flex flex-col items-start gap-3 rounded-xl border-2 border-dashed border-line p-6">
-      <Heading level={headingLevel} className="text-lg leading-snug font-semibold">
+      <Heading level={headingLevel} className="max-w-full text-lg leading-snug font-semibold">
         {title}
       </Heading>
-      <p className="text-ink-muted">{reason}</p>
+      <p className="max-w-full text-ink-muted">{reason}</p>
       {action}
     </div>
   );
