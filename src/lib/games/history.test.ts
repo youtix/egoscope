@@ -15,6 +15,8 @@ import { ok } from '@/lib/result';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
+  insertLeagueSeason,
   insertPlayer,
   insertUnmappedPlayer,
   leaguePlayerId,
@@ -23,6 +25,7 @@ import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import type { FetchQueueHooks } from './types';
 import type { Database } from '@/lib/db';
+import type { StatsSource } from '@/lib/stats-source';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const SECOND = 1000;
@@ -61,6 +64,23 @@ const QUIET: FetchQueueHooks = {
   onHistoryStored: async () => accepted(),
 };
 const NOT_CONFIGURED = { ok: false, error: { kind: 'not_configured' } };
+/** The fake source, giving that player a did-not-play line for each game of 2025-26. */
+function withoutAGamePlayed(player: string): StatsSource {
+  const fake = createFakeStatsSource();
+  return {
+    ...fake,
+    getSeasonBoxScores: async (ctx, request) => {
+      const answer = await fake.getSeasonBoxScores(ctx, request);
+      if (!answer.ok || answer.value.kind !== 'read' || request.season !== '2025-26') {
+        return answer;
+      }
+      const data = answer.value.data.map((line) =>
+        line.player === player ? { ...line, didNotPlay: true, playingTime: null } : line,
+      );
+      return { ...answer, value: { ...answer.value, data } };
+    },
+  };
+}
 /** A unit of `season` as a request at level 5 queues it. */
 const level5 = (season: string, kind = 'season_box_scores') => ({
   kind,
@@ -113,7 +133,7 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Drains the queue on a clock that moves a second at each reading, so that a run that spins ends. */
-  const run = async () => {
+  const run = async (source: StatsSource = createFakeStatsSource()) => {
     const restore = installFakeClock({
       now: () => {
         clock.advance(SECOND);
@@ -122,7 +142,7 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
     const ctx = {
       db,
-      source: createFakeStatsSource(),
+      source,
       deadline: toEpochMs(clock.now() + TICKING_RUN_MS),
       signal: new AbortController().signal,
       taskRunId,
@@ -357,6 +377,124 @@ describe('the history requests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       ok(true),
       ok(false),
     ]);
+  });
+
+  it('[STA-41] [STA-42] [CA-STA-18] counts a season without a game played as read, its history then complete and not requested again', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p01' });
+    await history(P01, []);
+
+    await expect(run(withoutAGamePlayed('p01'))).resolves.toStrictEqual(
+      ok({ processed: 3, drained: true }),
+    );
+    // Their one row of 2025-26: the placeholder of the game whose sheet the source lacks.
+    const lines = await db
+      .select({ status: boxScores.status })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(and(eq(boxScores.playerId, P01), eq(games.season, '2025-26')));
+    const listedIn = await db
+      .select({ season: playerDirectoryEntries.season })
+      .from(playerDirectoryEntries)
+      .where(
+        and(
+          eq(playerDirectoryEntries.sourcePlayerRef, 'p01'),
+          eq(playerDirectoryEntries.season, '2025-26'),
+        ),
+      );
+    expect([lines, listedIn]).toStrictEqual([[{ status: 'unavailable' }], [{ season: '2025-26' }]]);
+    await expect(loaded.history.seasonsComplete(db, P01)).resolves.toStrictEqual(ok(true));
+    await expect(history(P01, [])).resolves.toStrictEqual(ok([]));
+    await expect(units()).resolves.toStrictEqual([]);
+  });
+
+  /** The one season, 2025-26, where the directory lists p01, mapped at `NOW`, with no line of it. */
+  const listedOnce = async () => {
+    await insertPlayer(db, { source: 'p01' });
+    await db.insert(seasons).values({ season: '2025-26', statsSource: SOURCE });
+    await db.insert(playerDirectoryEntries).values({
+      statsSource: SOURCE,
+      season: '2025-26',
+      sourcePlayerRef: 'p01',
+      displayName: 'Ansel Varga',
+      searchNames: ['ansel varga'],
+      fetchedAt: new Date(NOW),
+    });
+  };
+
+  it.each([
+    {
+      title: 'its box scores read at the instant of the mapping',
+      resource: 'season_box_scores' as const,
+      season: '2025-26',
+      fetchedAt: NOW,
+      isComplete: true,
+    },
+    {
+      title: 'its box scores read one millisecond before the mapping',
+      resource: 'season_box_scores' as const,
+      season: '2025-26',
+      fetchedAt: NOW - 1,
+      isComplete: false,
+    },
+    {
+      title: 'its directory alone read',
+      resource: 'season_players' as const,
+      season: '2025-26',
+      fetchedAt: NOW,
+      isComplete: false,
+    },
+    {
+      title: 'the box scores of another season read',
+      resource: 'season_box_scores' as const,
+      season: '2024-25',
+      fetchedAt: NOW,
+      isComplete: false,
+    },
+  ])(
+    '[STA-41] [STA-42] [CA-STA-18] counts a listed season without a line as read once its box scores were read since the mapping: $title',
+    async ({ resource, season, fetchedAt, isComplete }) => {
+      await listedOnce();
+      await db.insert(statsSourceVersions).values({
+        statsSource: SOURCE,
+        resource,
+        season,
+        version: 'v1',
+        fetchedAt: new Date(fetchedAt),
+      });
+
+      await expect(loaded.history.seasonsComplete(db, P01)).resolves.toStrictEqual(ok(isComplete));
+      await expect(history(P01, [])).resolves.toStrictEqual(
+        ok(isComplete ? [] : [{ season: '2025-26', priority: 5 }]),
+      );
+    },
+  );
+
+  it('[STA-41] counts a season read without a game played as incomplete while a unit of it is pending', async () => {
+    await listedOnce();
+    await db.insert(statsSourceVersions).values({
+      statsSource: SOURCE,
+      resource: 'season_box_scores',
+      season: '2025-26',
+      version: 'v1',
+      fetchedAt: new Date(NOW),
+    });
+    await loaded.queue.enqueue(db, {
+      kind: 'season_box_scores',
+      season: '2025-26',
+      isManualRefetch: false,
+      priority: 5,
+    });
+
+    await expect(loaded.history.seasonsComplete(db, P01)).resolves.toStrictEqual(ok(false));
+  });
+
+  it('[STA-42] [CL-STA-25] requests no season whose lines of the player hold data, its box scores never recorded as read', async () => {
+    await listedOnce();
+    await insertLeagueSeason(db, '2025-26');
+    await insertBoxScores(db, { playerId: P01, source: 'p01', season: '2025-26' });
+
+    await expect(history(P01, [])).resolves.toStrictEqual(ok([]));
   });
 
   it('[STA-03] requests nothing for a player whose mapping is not established, whose history is then complete', async () => {

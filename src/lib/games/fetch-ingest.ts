@@ -139,8 +139,9 @@ async function ingestDirectory(
 
 /**
  * Whether a box-score line holds data, a placeholder of an unavailable sheet not counted
- * (CL-STA-25): the one test of a season of a player's history stored, for the hook
- * `onHistoryStored` and for `seasonsComplete` (history.ts).
+ * (CL-STA-25): the test of a season of a player's history stored for the hook
+ * `onHistoryStored`, and one of the two tests of history.ts, beside a read of the box scores
+ * since the player's mapping was established (CL-STA-35).
  */
 export const holdsData = (): SQL => ne(boxScores.status, 'unavailable');
 
