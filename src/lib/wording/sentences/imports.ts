@@ -240,5 +240,9 @@ export const importsSentences = {
   previewCoverageLimitations: 'Limitations',
   previewCoverageNoLimitation: 'No limitation: the AI declared none that can be shown.',
 
+  // The import screen: the name of the part that shows the preview of the result just checked
+  // (IHM-29)
+  importScreenPreview: 'Result of the check',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
