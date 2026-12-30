@@ -116,5 +116,15 @@ export const playersSentences = {
   directoryLoading:
     "The stats source's player directory is still loading. Candidates appear once it is ready.",
 
+  // The stats-source mapping of the edit screen: the identity in force, or why none shows
+  // (JOU-10, JOU-12, IHM-56)
+  identityNotListed:
+    'The stored player directory does not list the identity confirmed for him: its name, teams and seasons cannot be shown.',
+  noCandidateReason:
+    'No identity of the stats source has a name close to his yet. The search runs again at each statistics update.',
+  noMappingRecorded: 'No stats-source mapping is recorded for him.',
+  mappingNotRead:
+    'The app cannot read his stats-source mapping right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

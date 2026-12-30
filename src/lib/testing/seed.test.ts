@@ -324,6 +324,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-player-to-delete',
       'own-player-with-cases',
       OWN_PROFILED_PLAYER,
+      'own-remappable-player',
       'own-request-to-do',
       'own-request-to-edit',
       'own-type-to-edit',
