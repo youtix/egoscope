@@ -2,7 +2,7 @@
 
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 
-import { buttonClasses } from './button-styles';
+import { BUTTON_LABEL_CLASSES, buttonClasses } from './button-styles';
 import { ACTIONS_CLASSES, BACKDROP_CLASSES, POPUP_CLASSES, TITLE_CLASSES } from './dialog-styles';
 
 import type { ButtonVariant } from './button-styles';
@@ -37,7 +37,7 @@ export function Dialog({
   return (
     <BaseDialog.Root>
       <BaseDialog.Trigger className={buttonClasses(triggerVariant)}>
-        {triggerLabel}
+        <span className={BUTTON_LABEL_CLASSES}>{triggerLabel}</span>
       </BaseDialog.Trigger>
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className={BACKDROP_CLASSES} />
@@ -50,7 +50,9 @@ export function Dialog({
           )}
           {children}
           <div className={ACTIONS_CLASSES}>
-            <BaseDialog.Close className={buttonClasses('secondary')}>{closeLabel}</BaseDialog.Close>
+            <BaseDialog.Close className={buttonClasses('secondary')}>
+              <span className={BUTTON_LABEL_CLASSES}>{closeLabel}</span>
+            </BaseDialog.Close>
           </div>
         </BaseDialog.Popup>
       </BaseDialog.Portal>

@@ -25,7 +25,7 @@ export function Banner({ tone = 'info', message, actions }: BannerProps): ReactN
     >
       <p className="flex min-w-0 flex-1 basis-60 items-start gap-2 font-medium">
         <ToneIcon tone={tone} />
-        <span>{message}</span>
+        <span className="min-w-0">{message}</span>
       </p>
       {actions !== undefined && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>

@@ -21,7 +21,7 @@ export function StatusPill({ label, tone = 'neutral' }: StatusPillProps): ReactN
       className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm font-medium ${TONE_CLASSES[tone]}`}
     >
       <ToneIcon tone={tone} />
-      <span>{label}</span>
+      <span className="min-w-0">{label}</span>
     </span>
   );
 }

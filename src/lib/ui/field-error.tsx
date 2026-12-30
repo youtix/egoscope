@@ -12,7 +12,7 @@ export function FieldError({ id, message }: FieldErrorProps): ReactNode {
   return (
     <p id={id} className="flex items-start gap-1.5 font-medium text-danger">
       <ToneIcon tone="danger" />
-      <span>{message}</span>
+      <span className="min-w-0">{message}</span>
     </p>
   );
 }

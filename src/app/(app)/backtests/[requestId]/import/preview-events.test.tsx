@@ -524,7 +524,7 @@ describe('PreviewEvents', () => {
         const button = within(item(position)).getByRole('button', { name: label });
         expect(button).toHaveAttribute('popovertarget', screen.getByText(text).id);
         // No label of the term comes before the button, in its item nor above it.
-        expect(screen.getAllByText(label)[0]).toBe(button);
+        expect(button).toContainElement(screen.getAllByText(label)[0] ?? null);
       }
     },
   );

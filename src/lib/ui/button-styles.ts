@@ -16,6 +16,15 @@ const VARIANTS = {
     'border-transparent bg-transparent text-accent underline underline-offset-4 hover:bg-surface-muted',
 } as const satisfies Record<ButtonVariant, string>;
 
+/**
+ * The class of the `span` that holds the label of a button. A bare text in a button is
+ * an item that no class reaches: in a `span` that may shrink below its longest word, the
+ * word breaks inside the button when the button is narrower than it (IHM-60). The width
+ * of the button still counts its whole word, which `overflow-wrap: anywhere` on the
+ * button would not, breaking it in a box sized from its content.
+ */
+export const BUTTON_LABEL_CLASSES = 'min-w-0';
+
 // Disabled and pending actions look unavailable; WCAG exempts them from contrast.
 const UNAVAILABLE =
   'disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60';
