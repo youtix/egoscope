@@ -406,7 +406,7 @@ describe('the import screen', () => {
       await checkText(user);
       actions[action].mockImplementationOnce(async () => {
         await answered();
-        redirect('/login');
+        redirect('/backtests/7/import?import=41');
       });
 
       await press(user, action);
