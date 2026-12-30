@@ -14,6 +14,8 @@ import { QuotasSection } from './quotas-section';
 import { RefetchSection } from './refetch-section';
 import { ServicesSection } from './services-section';
 import { StorageSection } from './storage-section';
+import { runTaskNow } from './task-run-actions';
+import { RunTaskSection } from './task-run-section';
 import { TasksSection } from './tasks-section';
 import { TriggerSection } from './trigger-section';
 
@@ -36,6 +38,7 @@ vi.mock(import('@/lib/navigation'), async (importOriginal) => ({
 }));
 // Each section proves itself in its own test: the page owns their order and their props.
 vi.mock(import('./tasks-section'), () => ({ TasksSection: vi.fn<typeof TasksSection>() }));
+vi.mock(import('./task-run-section'), () => ({ RunTaskSection: vi.fn<typeof RunTaskSection>() }));
 vi.mock(import('./trigger-section'), () => ({ TriggerSection: vi.fn<typeof TriggerSection>() }));
 vi.mock(import('./refetch-section'), () => ({ RefetchSection: vi.fn<typeof RefetchSection>() }));
 vi.mock(import('./services-section'), () => ({ ServicesSection: vi.fn<typeof ServicesSection>() }));
@@ -88,6 +91,22 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const listed = vi.mocked(TasksSection).mock.calls[0]?.[0].registry.map(({ key }) => key);
     expect(listed).toStrictEqual(registry().map(({ key }) => key));
     expect(listed).toContain('purge');
+  });
+
+  it('[TRV-33] [IHM-70] offers to run by hand each task of the registry of the app, in its order, between the open incidents and the quotas', async () => {
+    render(await AppStatusPage());
+
+    const [incidents = 0, runTask = 0, quotas = 0] = [
+      IncidentsSection,
+      RunTaskSection,
+      QuotasSection,
+    ].map((section) => vi.mocked(section).mock.invocationCallOrder[0]);
+    expect(runTask).toBeGreaterThan(incidents);
+    expect(quotas).toBeGreaterThan(runTask);
+    expect(vi.mocked(RunTaskSection).mock.calls[0]?.[0]).toStrictEqual({
+      tasks: registry().map(({ key }) => key),
+      run: runTaskNow,
+    });
   });
 
   it('[TRV-46] reads nothing when the guard sends the visitor to the login page', async () => {

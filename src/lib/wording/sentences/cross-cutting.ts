@@ -269,6 +269,21 @@ export const crossCuttingSentences = {
     'The wake plan is more than an hour old: the next call of the trigger checks the database.',
   statusPlanUnavailable: 'The wake plan cannot be read while the runtime cache fails.',
 
+  // The status screen, a task run by hand: what it does, its form, whether the run starts or
+  // waits for the one in progress, and its refusals (TRV-33, CA-TRV-08, IHM-70)
+  statusRunTask: 'Run a task',
+  statusRunTaskEffect:
+    'A task that you run by hand does the same work at once, and its next scheduled run stays as planned.',
+  statusRunTaskField: 'Task',
+  statusRunTaskNoChoice: 'Choose a task',
+  statusRunTaskNow: 'Run now',
+  statusRunTaskRequested:
+    '{task}: run requested. It starts now, or as soon as the work in progress ends. Open this screen again to see its result.',
+  statusRunTaskWaits: '{task} is already running: your run starts when that one ends.',
+  statusRunTaskChoose: 'Choose one of the tasks of the list.',
+  statusRunTaskNotStarted: 'The task was not started',
+  statusRunTaskUnavailable: 'The app cannot start a task right now: try again in a few minutes.',
+
   // The status screen, its services and its open incidents: the headings of the two sections,
   // the mark of an incident that the owner hid on Home, why the screen closes none, and the
   // list with no incident (TRV-45, TRV-46, CL-TRV-11, IHM-56)

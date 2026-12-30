@@ -11,6 +11,8 @@ import { QuotasSection } from './quotas-section';
 import { RefetchSection } from './refetch-section';
 import { ServicesSection } from './services-section';
 import { StorageSection } from './storage-section';
+import { runTaskNow } from './task-run-actions';
+import { RunTaskSection } from './task-run-section';
 import { TasksSection } from './tasks-section';
 import { TriggerSection } from './trigger-section';
 
@@ -37,7 +39,7 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <PendingSection />
 
-      {/* --- Slot: run a task, which SX-status-run-task adds --- */}
+      <RunTaskSection tasks={registry().map(({ key }) => key)} run={runTaskNow} />
 
       <RefetchSection />
 
