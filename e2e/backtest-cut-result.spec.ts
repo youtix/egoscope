@@ -94,17 +94,18 @@ test.describe('the import of a cut research result', () => {
 
     // Other journeys validate types of their own, which propose supplements to this player
     // too: the journey finds its proposal by its type and its first uncovered day. A proposal
-    // is a list item that holds the list of its lines, so it is also the one with a link.
+    // is a list item that holds the list of its lines, so it is the one with the words that
+    // say to wait. Its line leads to the sheet of the type, its other link to the request.
     const proposal = page
       .getByRole('region', { name: 'Backtest', exact: true })
       .getByRole('region', { name: 'Proposed supplements' })
       .getByRole('listitem')
       .filter({ hasText: UNCOVERED_SINCE_LAST_EVENT })
-      .filter({ has: page.getByRole('link') });
-    await expect(proposal).toContainText(
-      'Available once the current request is imported or canceled.',
-    );
-    await proposal.getByRole('link').click();
+      .filter({
+        has: page.getByText('Available once the current request is imported or canceled.'),
+      });
+    await expect(proposal).toBeVisible();
+    await proposal.getByRole('link').filter({ hasNotText: UNCOVERED_SINCE_LAST_EVENT }).click();
 
     await expect(page).toHaveURL(supplement);
   });
