@@ -2,7 +2,7 @@ import 'server-only';
 
 import { createHmac } from 'node:crypto';
 
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 
 import { deletedPlayerEntries, withdrawalFingerprints, withdrawnEventCounter } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
@@ -122,18 +122,30 @@ function candidatesOf(params: ParamReader, subject: FingerprintSubject): Candida
 }
 
 /**
- * Which of `texts` have a live fingerprint, in one query whose size does not depend on
- * the list: the hashes, end to end, are one `bytea` parameter that SQL cuts at each
- * place and compares as bytes, and the query gives back only the places that match.
+ * Which of `texts` have a live fingerprint, one recorded after `recordedAfter` when it is
+ * given, in one query whose size does not depend on the list: the hashes, end to end, are
+ * one `bytea` parameter that SQL cuts at each place and compares as bytes, and the query
+ * gives back only the places that match.
  */
-async function liveTexts(db: Reader, texts: readonly string[]): Promise<ReadonlySet<string>> {
+async function liveTexts(
+  db: Reader,
+  texts: readonly string[],
+  recordedAfter?: EpochMs,
+): Promise<ReadonlySet<string>> {
   const key = ledgerKey();
   const packed = Buffer.concat(texts.map((text) => keyedHash(key, text)));
   const candidate = sql`substring(${packed}::bytea from candidate.place * ${HASH_BYTES}::integer + 1 for ${HASH_BYTES}::integer)`;
+  const since =
+    recordedAfter === undefined
+      ? undefined
+      : gt(withdrawalFingerprints.createdAt, new Date(recordedAfter));
   const rows = await db
     .select({ place: sql<number>`candidate.place`.mapWith(Number) })
     .from(sql`generate_series(0, ${texts.length - 1}::integer) as candidate(place)`)
-    .innerJoin(withdrawalFingerprints, eq(withdrawalFingerprints.fingerprint, candidate));
+    .innerJoin(
+      withdrawalFingerprints,
+      and(eq(withdrawalFingerprints.fingerprint, candidate), since),
+    );
   const matched = new Set(rows.map(({ place }) => place));
   return new Set(texts.filter((_, index) => matched.has(index)));
 }
@@ -236,11 +248,14 @@ export async function recordFingerprint(
  * How each of `subjects` stands against the live fingerprints, in their order: `exact`
  * on its own day, `window` on another day within `imports.duplicateMaxDateGapDays` of
  * it, `none` otherwise; both parameters read at each call, then one query. The calendar
- * derivation takes only `exact` as a match (CL-DSN-06, CL-IMP-28, CL-TAX-19).
+ * derivation takes only `exact` as a match (CL-DSN-06, CL-IMP-28, CL-TAX-19). With
+ * `recordedAfter`, which a restore alone passes, only the fingerprints whose instant is
+ * strictly later answer (CL-TRV-06).
  */
 export async function matchesWithdrawalFingerprint(
   db: Reader,
   subjects: readonly FingerprintSubject[],
+  recordedAfter?: EpochMs,
 ): Promise<readonly FingerprintMatch[]> {
   if (subjects.length === 0) {
     return [];
@@ -250,6 +265,7 @@ export async function matchesWithdrawalFingerprint(
   const live = await liveTexts(
     db,
     candidates.flatMap(({ windowTexts }) => windowTexts),
+    recordedAfter,
   );
   return candidates.map((each) => matchOf(each, live));
 }

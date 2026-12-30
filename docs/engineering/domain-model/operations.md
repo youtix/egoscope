@@ -696,7 +696,7 @@ result.
    recording them as a backup's does (TRV-53).
 4. In the transaction of step 3, it re-applies the ledger without changing the counter or creating a fingerprint: a restored
    player matching a deleted-player entry is deleted again (JOU-24 scope, no new Telegram
-   deletion); for each live fingerprint, exactly one restored event of that player and type on its
+   deletion); for each live fingerprint recorded since the backup, less the margin of one hour of CL-DSN-07, exactly one restored event of that player and type on its
    day is withdrawn again (DSN-27 scope, no new Telegram deletion); several on that day, or none but
    some within the window, are listed for the owner to check.
 5. The counter keeps the larger of the ledger's value and the backup's, and the full recalculation
