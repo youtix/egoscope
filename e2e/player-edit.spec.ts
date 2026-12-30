@@ -196,4 +196,45 @@ test.describe('the edit-identity screen', () => {
     await expect(page.getByText(stale)).toHaveCount(0);
     await expect(page.getByText(UNSAVED_VARIANT)).toHaveCount(0);
   });
+
+  test('[JOU-12] [JOU-10] [CL-JOU-11] confirms one of two namesakes, changes the mapping, then confirms the other', async ({
+    page,
+    instance,
+  }) => {
+    const { player, identities } = await instance.seed('own-remappable-player');
+    const [bison, herons] = identities.map(
+      ({ season, team }) => `${player.name}, ${team.name}, season ${season}`,
+    );
+    const choices = page.getByRole('radiogroup', { name: 'Candidates in the stats source' });
+    const choice = (line = '') => choices.getByRole('radio', { name: line, exact: true });
+    const confirm = page.getByRole('button', { name: 'Confirm this identity' });
+    const change = page.getByRole('button', { name: 'Change the mapping' });
+    await openEdit(page, player.id);
+
+    await expect(page.getByText('Mapping to establish', { exact: true })).toBeVisible();
+    await expect(choices.getByRole('radio')).toHaveCount(2);
+    await expect(choice(herons)).not.toBeChecked();
+    await choice(bison).check();
+    await confirm.click();
+
+    await expect(page.getByText('Mapping established', { exact: true })).toBeVisible();
+    await expect(page.getByText(bison ?? '', { exact: true })).toBeVisible();
+    await expect(choices).toBeHidden();
+
+    await change.click();
+    await page
+      .getByRole('alertdialog', { name: 'Change his stats-source mapping?' })
+      .getByRole('button', { name: 'Change the mapping' })
+      .click();
+
+    await expect(page.getByText('Mapping to establish', { exact: true })).toBeVisible();
+    await expect(choice(bison)).toBeVisible();
+    await choice(herons).check();
+    await confirm.click();
+
+    await expect(page.getByText('Mapping established', { exact: true })).toBeVisible();
+    await expect(page.getByText(herons ?? '', { exact: true })).toBeVisible();
+    await expect(choices).toBeHidden();
+    await expectNoBettingWords(page);
+  });
 });
