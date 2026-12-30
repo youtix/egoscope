@@ -437,7 +437,7 @@ describe('the backtest block', () => {
   });
 
   describe('its proposed supplements', () => {
-    it("[BKT-05] [BKT-06] [CL-BKT-07] proposes a type over his whole career and the gaps of an import up to the owner's day of the read", async () => {
+    it("[BKT-05] [BKT-06] [CL-BKT-07] [IHM-17] proposes a type over his whole career and the gaps of an import up to the owner's day of the read", async () => {
       const { container } = await shown({
         proposals: [typeProposal({ action: 'create' }), IMPORT_PROPOSAL],
       });
@@ -448,8 +448,8 @@ describe('the backtest block', () => {
           'Public feud over his whole career',
           'Media storm, uncovered from Tue 1 Jul 2025 to Fri 20 Nov 2026',
           'Return from injury, uncovered from his first NBA game to Fri 20 Nov 2026',
-        ].map((line) => within(section).getByText(line).tagName),
-      ).toStrictEqual(['LI', 'LI', 'LI']);
+        ].map((name) => within(section).getByRole('link', { name }).getAttribute('href')),
+      ).toStrictEqual(['/types/public-feud', '/types/media-storm', '/types/injury-return']);
       expect(get).not.toHaveBeenCalled();
       expect(await violations(container)).toStrictEqual([]);
     });

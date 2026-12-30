@@ -7,7 +7,7 @@ import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
 import { getProfile, listProfiles } from '@/lib/sensitivity';
 import { validatedSheets } from '@/lib/taxonomy';
-import { formatDate, formatInstant, userDay } from '@/lib/time';
+import { formatInstant } from '@/lib/time';
 import {
   Card,
   EmptyState,
@@ -16,11 +16,13 @@ import {
   MeanGap,
   OriginBreakdown,
   StatusPill,
+  TextLink,
   Verdict,
 } from '@/lib/ui';
 import { formatCount, sentence } from '@/lib/wording';
 
 import { lineWarnings } from './line-warnings';
+import { NoProfile } from './profiles-block-empty-line';
 import { ProfilesBlockNotice } from './profiles-block-notice';
 
 import type { TypeCoverageEntry } from '@/lib/backtests';
@@ -181,21 +183,6 @@ function noticesOf({ notices, values }: ProfileDetail, timeZone: string): ReactN
   );
 }
 
-/** A type without a profile: no event found by the backtest that last covered it, or no case yet for a type that no backtest covers (IHM-56). */
-function noProfile(entry: TypeCoverageEntry | undefined, timeZone: string): ReactNode {
-  if (entry === undefined) {
-    return <p>{sentence('sensitivity.noCaseForType')}</p>;
-  }
-  const [lastImportAt] = entry.coveredPeriods
-    .map((period) => period.recordedAt)
-    .toSorted((left, right) => right - left);
-  if (lastImportAt === undefined) {
-    return null;
-  }
-  const date = formatDate(userDay(lastImportAt, timeZone));
-  return <p className="first-letter:uppercase">{sentence('interface.noEventOfType', { date })}</p>;
-}
-
 /** The warnings of a line, in a list while there are some (IHM-23, SEN-46). */
 function warningsOf({ profile, coverage: entry, plannedEndOn }: BlockLine): ReactNode {
   const texts = lineWarnings(profile?.warnings ?? [], entry, plannedEndOn);
@@ -255,17 +242,27 @@ function profileParts(line: ProfiledLine, context: LineContext): ReactNode {
   );
 }
 
-/** One line of the block, named by its type: its profile, or why it has none and its warnings (IHM-23). */
+/**
+ * One line of the block, named by its type: its profile, or why it has none and its warnings
+ * (IHM-23). The heading of a line without a profile opens the type's sheet (IHM-17).
+ */
 function lineItem(line: BlockLine, context: LineContext): ReactElement {
   const { profile } = line;
   const id = `profiles-block-${line.typeId}`;
-  const heading = { id, className: 'text-base font-semibold' };
+  // The link sets a weight of its own, which the heading's replaces.
+  const heading = { id, className: 'text-base font-semibold [&>a]:font-semibold' };
+  const name =
+    profile === null ? (
+      <TextLink href={paths.typeSheet(line.typeId)} label={line.typeName} />
+    ) : (
+      line.typeName
+    );
   return (
     <li key={id} aria-labelledby={id} className="flex flex-col gap-2 border-t border-line pt-4">
-      {createElement(context.lineHeading, heading, line.typeName)}
+      {createElement(context.lineHeading, heading, name)}
       {profile === null ? (
         <>
-          {noProfile(line.coverage, context.timeZone)}
+          <NoProfile entry={line.coverage} timeZone={context.timeZone} />
           {warningsOf(line)}
         </>
       ) : (

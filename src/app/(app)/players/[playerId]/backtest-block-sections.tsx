@@ -102,7 +102,7 @@ export function CoverageSection({
       <ul className="flex flex-col gap-3">
         {coverage.map((entry) => (
           <li key={entry.eventTypeId} className="flex flex-col gap-1">
-            <span className="font-medium">{entry.name}</span>
+            <TextLink href={paths.typeSheet(entry.eventTypeId)} label={entry.name} />
             <ul className="flex flex-col gap-1 text-ink-muted">
               {coverageLines(entry).map((line) => (
                 <li key={line}>{line}</li>
@@ -117,8 +117,8 @@ export function CoverageSection({
 
 /**
  * The player's import history, newest first: each saved import with its number, its day,
- * its request and what it added, recognized as duplicates, ignored, refused or deleted
- * (IMP-31, CL-IMP-18).
+ * its request, which the sentence opens (IHM-17), and what it added, recognized as
+ * duplicates, ignored, refused or deleted (IMP-31, CL-IMP-18).
  */
 export function ImportsSection({
   imports,
@@ -132,22 +132,23 @@ export function ImportsSection({
     <section className="flex flex-col gap-2" aria-label={title}>
       <SectionHeading>{title}</SectionHeading>
       <ul className="flex flex-col gap-3">
-        {imports.map(({ importId, sequenceNumber, importedAt, requestReference, tally }) => (
-          <li key={importId} className="flex flex-col gap-1">
-            <span className="font-medium">
-              {sentence('backtests.importOf', {
-                n: formatCount(sequenceNumber),
-                date: formatDate(userDay(importedAt, zone)),
-                reference: requestReference,
+        {imports.map((entry) => (
+          <li key={entry.importId} className="flex flex-col gap-1">
+            <TextLink
+              href={paths.request(entry.backtestRequestId)}
+              label={sentence('backtests.importOf', {
+                n: formatCount(entry.sequenceNumber),
+                date: formatDate(userDay(entry.importedAt, zone)),
+                reference: entry.requestReference,
               })}
-            </span>
+            />
             <span className="text-ink-muted">
               {sentence('backtests.importTally', {
-                added: formatCount(tally.added),
-                duplicates: formatCount(tally.duplicatesNotAdded),
-                ignored: formatCount(tally.ignored),
-                refused: formatCount(tally.refused),
-                deleted: formatCount(tally.deletedByReplacement),
+                added: formatCount(entry.tally.added),
+                duplicates: formatCount(entry.tally.duplicatesNotAdded),
+                ignored: formatCount(entry.tally.ignored),
+                refused: formatCount(entry.tally.refused),
+                deleted: formatCount(entry.tally.deletedByReplacement),
               })}
             </span>
           </li>
@@ -214,11 +215,19 @@ function uncoveredText({ eventType, firstUncoveredOn }: UncoveredType, today: Is
       });
 }
 
+/** A line of a proposal, with the type that it names, whose sheet it opens (IHM-17). */
+type ProposalLine = Readonly<{ typeId: string; text: string }>;
+
 /** What a proposal asks: one type over the whole career, or the types an import left uncovered. */
-function proposalLines(proposal: SupplementProposal, today: IsoDate): readonly string[] {
-  return proposal.proposal === 'type'
-    ? [sentence('backtests.typeSupplement', { type: proposal.eventType.name })]
-    : proposal.types.map((type) => uncoveredText(type, today));
+function proposalLines(proposal: SupplementProposal, today: IsoDate): readonly ProposalLine[] {
+  if (proposal.proposal === 'type') {
+    const { id, name } = proposal.eventType;
+    return [{ typeId: id, text: sentence('backtests.typeSupplement', { type: name }) }];
+  }
+  return proposal.types.map((type) => ({
+    typeId: type.eventType.id,
+    text: uncoveredText(type, today),
+  }));
 }
 
 /** What the block accepts of a proposal. */
@@ -293,8 +302,10 @@ export function SupplementsSection({
             className="flex flex-col gap-2"
           >
             <ul className="flex flex-col gap-1">
-              {proposalLines(proposal, today).map((line) => (
-                <li key={line}>{line}</li>
+              {proposalLines(proposal, today).map(({ typeId, text }) => (
+                <li key={typeId}>
+                  <TextLink href={paths.typeSheet(typeId)} label={text} />
+                </li>
               ))}
             </ul>
             <ProposalAction proposal={proposal} update={update} />

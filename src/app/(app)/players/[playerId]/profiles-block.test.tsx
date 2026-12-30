@@ -422,7 +422,8 @@ describe('ProfilesBlock', () => {
 
     const found = 'no event of this type found by the backtest of Thu 19 Nov 2026';
     expect(missingIn('Fan vote', [found])).toStrictEqual([]);
-    expect(within(lineNamed('Fan vote')).queryByRole('link')).not.toBeInTheDocument();
+    const links = within(lineNamed('Fan vote')).getAllByRole('link');
+    expect(links.map((link) => link.textContent)).toStrictEqual(['Fan vote']);
   });
 
   it('[IHM-23] [IHM-24] sums up the profiles by verdict, those below the threshold and the types not covered, and opens each profile', async () => {
