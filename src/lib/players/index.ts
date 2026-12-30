@@ -48,6 +48,10 @@ export type {
   TransitionNotAllowed,
 } from './status';
 
+// lock.ts: lockPlayer, lockPlayers
+export { lockPlayer, lockPlayers } from './lock';
+export type { PlayerLockStrength } from './lock';
+
 // teams.ts: recordTeamChange, enterTeamChange
 export { enterTeamChange, recordTeamChange } from './teams';
 export type {
