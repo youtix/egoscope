@@ -333,6 +333,46 @@ describe('the data purge', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     });
   });
 
+  it('[TRV-29] [CA-TRV-08] changes nothing when it runs by hand right after its scheduled run: the same rows kept, the same facts, one reminder and no second journal entry', async () => {
+    const { execute, tasks, storage } = await load();
+    await seedEveryArea(storage);
+    const state = async () => ({
+      kept: await kept(),
+      facts: await db.select().from(outboxFacts).orderBy(asc(outboxFacts.id)),
+      openIncidents: await db.select().from(incidents).where(eq(incidents.status, 'open')),
+      entries: await purgeEntries(),
+    });
+    await execute(db, tasks);
+    const afterScheduled = await state();
+
+    // What `requestRun` records: a run asked by hand, not started.
+    await db
+      .insert(taskRuns)
+      .values({ taskKey: 'purge', trigger: 'on_demand', dueAt: new Date(AT) });
+    await execute(db, tasks);
+
+    expect(await state()).toStrictEqual(afterScheduled);
+    const [reminder] = afterScheduled.openIncidents;
+    expect(afterScheduled).toMatchObject({
+      facts: [
+        { kind: 'alert_sheet_produced', lot2SubjectId: 2 },
+        { kind: 'incident_opened', incidentId: reminder?.id },
+      ],
+      openIncidents: [{ kind: 'export_reminder' }],
+      entries: [{ params: { count: 12 } }],
+    });
+    await expect(
+      db
+        .select({ trigger: taskRuns.trigger, result: taskRuns.result })
+        .from(taskRuns)
+        .where(eq(taskRuns.taskKey, 'purge'))
+        .orderBy(asc(taskRuns.id)),
+    ).resolves.toStrictEqual([
+      { trigger: 'scheduled', result: 'succeeded' },
+      { trigger: 'on_demand', result: 'succeeded' },
+    ]);
+  });
+
   it('[TRV-25] writes no data_purged entry when nothing was past its retention, the run still succeeding', async () => {
     const { execute, tasks } = await load();
 

@@ -9,6 +9,7 @@ import {
   fetchQueueItems,
   games,
   incidents,
+  outboxFacts,
   taskRuns,
 } from '@/lib/db';
 import { planDailyUpdate } from '@/lib/games';
@@ -134,13 +135,16 @@ async function world() {
 }
 
 /** The context of a running run of the update, due now, before its first chunk. */
-async function contextOf(db: Database): Promise<TaskContext> {
+async function contextOf(
+  db: Database,
+  trigger: TaskContext['trigger'] = 'scheduled',
+): Promise<TaskContext> {
   const at = now();
   const [run] = await db
     .insert(taskRuns)
     .values({
       taskKey: 'statistics-update',
-      trigger: 'scheduled',
+      trigger,
       dueAt: new Date(at),
       startedAt: new Date(at),
       passId: PASS,
@@ -152,9 +156,21 @@ async function contextOf(db: Database): Promise<TaskContext> {
     budget: { endsAt: toEpochMs(at + DAY_MS) },
     passId: PASS,
     cursor: null,
-    trigger: 'scheduled',
+    trigger,
     runId: run?.id ?? 0,
   };
+}
+
+/** A run of the update from its plan to its end, which its row then holds, as the scheduler ends it. */
+async function runToEnd(db: Database, trigger: TaskContext['trigger']): Promise<void> {
+  const context = await contextOf(db, trigger);
+  const planned = await runStatisticsUpdate(context);
+  const cursor = planned.kind === 'more' ? planned.cursor : null;
+  const ended = await runStatisticsUpdate({ ...context, cursor });
+  await db
+    .update(taskRuns)
+    .set({ finishedAt: new Date(now()), result: ended.kind === 'done' ? ended.result : null })
+    .where(eq(taskRuns.id, context.runId));
 }
 
 const runsOf = async (db: Database) =>
@@ -441,6 +457,42 @@ describe('the chunks of the statistics update', { timeout: DATABASE_TEST_TIMEOUT
     await expect(
       resume({ found: 'refresh', lastRefreshAt: null, day: '2026-11-07' }),
     ).rejects.toThrow('day');
+  });
+
+  it('[TRV-29] [CA-TRV-08] stores each game and each box score once when it runs by hand after its scheduled run, every file read whole again: the same rows, one regular request and no fact', async () => {
+    const { db } = await world();
+    const fake = createFakeStatsSource();
+    // It answers each file whole, even one that the app holds, so that the second run stores it again.
+    const reads = serve({
+      ...fake,
+      getSeasonGames: async (ctx, request) =>
+        fake.getSeasonGames(ctx, { ...request, knownVersion: null }),
+      getSeasonBoxScores: async (ctx, request) =>
+        fake.getSeasonBoxScores(ctx, { ...request, knownVersion: null }),
+    });
+    // Their career starts this season, so that no run after the first has a past season to read.
+    await insertPlayer(db, { source: 'p07' });
+    const state = async () => ({
+      games: await db.select().from(games).orderBy(asc(games.id)),
+      boxScores: await db.select().from(boxScores).orderBy(asc(boxScores.id)),
+      facts: await db.select().from(outboxFacts),
+      requests: await regularRequests(db),
+    });
+    await runToEnd(db, 'scheduled');
+    const afterScheduled = await state();
+    reads.length = 0;
+
+    await runToEnd(db, 'on_demand');
+
+    expect(await state()).toStrictEqual(afterScheduled);
+    expect(afterScheduled).toMatchObject({ facts: [], requests: 1 });
+    expect(afterScheduled.boxScores.length).toBeGreaterThan(0);
+    expect(reads).toStrictEqual(
+      expect.arrayContaining([`games ${SEASON}`, `box scores ${SEASON}`]),
+    );
+    const runs = await runsOf(db);
+    const results = runs.map(({ trigger, result }) => `${trigger} ${String(result)}`);
+    expect(results).toStrictEqual(['scheduled succeeded', 'on_demand succeeded']);
   });
 
   it("[STA-35] counts the days after which box scores missing are unavailable in the owner's zone", async () => {
