@@ -4,11 +4,15 @@ import axe from 'axe-core';
 import { notFound } from 'next/navigation';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { proposedSupplements } from '@/lib/backtests';
 import { createTestDatabase, eventTypeStatusChanges, typeIllustrationSources } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
   insertEventType,
+  insertImport,
+  insertRequest,
+  insertUnmappedPlayer,
   MEDIA_STORM,
   setOwnerParam,
 } from '@/lib/testing';
@@ -26,6 +30,7 @@ const harness = vi.hoisted(() => ({
   getDb: vi.fn<() => Promise<DatabaseResult>>(),
   // Which decision was sent, with what the block and its form gave it.
   sent: [] as (readonly [decision: string, target: DecisionTarget, fields: Sent])[],
+  accept: vi.fn(),
 }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -50,6 +55,12 @@ vi.mock(import('./reactivation-actions'), () => ({
   reactivateTypeAction: actionOf('reactivate'),
 }));
 vi.mock(import('./withdrawal-actions'), () => ({ withdrawTypeAction: actionOf('withdraw') }));
+vi.mock(import('./supplement-actions'), () => ({ acceptSheetSupplement: harness.accept }));
+// The real read of the proposals, watched, so that a test sees which sheets read them.
+vi.mock(import('@/lib/backtests'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, proposedSupplements: vi.fn(original.proposedSupplements) };
+});
 // What `notFound()` throws, so that a test sees the block give up on an address.
 const NOT_FOUND = new Error('not found');
 vi.mock(import('next/navigation'), async (importOriginal) => ({
@@ -68,6 +79,7 @@ const VERSION = 4;
 // The buttons of the facts of every sheet: the terms that open their definitions (IHM-15).
 const TERMS = ['Type sheet', 'Dating rule'];
 const REACTIVATE = 'Reactivate this type';
+const SUPPLEMENTS = 'Supplementary requests';
 const VALIDATED = [{ fromStatus: 'proposed', toStatus: 'validated' }] as const;
 const REACTIVATED = [
   ...VALIDATED,
@@ -134,6 +146,8 @@ async function agreeToReject(user: ReturnType<typeof userEvent.setup>): Promise<
 describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
     harness.sent.length = 0;
+    harness.accept.mockReset().mockResolvedValue({ status: 'succeeded' });
+    vi.mocked(proposedSupplements).mockClear();
   });
 
   it('[CL-IHM-04] states the zone of its times, the owner zone', async () => {
@@ -293,7 +307,7 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     await shown(MEDIA_STORM);
 
-    expect(buttons()).toStrictEqual([...TERMS, 'Withdraw this type']);
+    expect(buttons()).toStrictEqual([...TERMS, 'Withdraw this type', SUPPLEMENTS]);
     expect(decisionLinks()).toStrictEqual([
       ['Edit the type sheet', `/types/${MEDIA_STORM}/edit`],
       ['Review the events of this type', `/types/${MEDIA_STORM}/review-events`],
@@ -462,6 +476,55 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByRole('button', { name: 'Withdraw this type' })).toBeEnabled();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toMatchObject({ violations: [] });
   });
+
+  it('[BKT-05] [IHM-31] lists under a validated research type the players whose coverage lacks it, and sends the acceptance of one', async () => {
+    const db = await served();
+    await insertEventType(db);
+    const { id } = await insertEventType(db, { id: PROPOSAL, name: 'Sideline dispute' });
+    // Both players are profiled on the media storm; the second one covers the type too.
+    const storm = { eventTypeId: MEDIA_STORM, startOn: '2023-10-24', endOn: '2026-11-08' };
+    const lacking = await insertUnmappedPlayer(db, { displayName: 'Abel Quinto' });
+    await insertImport(db, { request: await insertRequest(db, { playerId: lacking.id }) });
+    const covering = await insertUnmappedPlayer(db, { displayName: 'Dario Penn' });
+    const covered = [storm, { ...storm, eventTypeId: id }];
+    const request = await insertRequest(db, { playerId: covering.id, types: covered });
+    await insertImport(db, { request, covered });
+
+    await shown(id);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Accept the supplement' }));
+
+    expect(screen.getAllByRole('listitem').map((line) => line.textContent)).toStrictEqual([
+      'Abel QuintoAccept the supplement',
+    ]);
+    await waitFor(() => {
+      expect(harness.accept).toHaveBeenCalledExactlyOnceWith({
+        typeId: id,
+        playerId: lacking.id,
+      });
+    });
+  });
+
+  it.each([
+    ['a calendar-derived type', insertCalendarType, {}],
+    ['a proposal', insertEventType, { status: 'proposed' }],
+    ['a rejected type', insertEventType, { status: 'rejected', rejectionReason: 'out_of_scope' }],
+    [
+      'a withdrawn type',
+      insertEventType,
+      { status: 'withdrawn', withdrawalReasonKind: 'entered', withdrawalReason: 'Covered.' },
+    ],
+  ] as const)(
+    '[BKT-05] [IHM-31] shows no supplements for %s, and reads none',
+    async (_case, insert, overrides) => {
+      const db = await served();
+      const { id } = await insert(db, overrides);
+
+      await shown(id);
+
+      expect(screen.queryByRole('button', { name: SUPPLEMENTS })).not.toBeInTheDocument();
+      expect(proposedSupplements).not.toHaveBeenCalled();
+    },
+  );
 
   it('fails, for the error screen, when the database cannot be reached', async () => {
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
