@@ -1,24 +1,16 @@
 'use server';
 
-import { eq } from 'drizzle-orm';
 import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
-import { acceptSupplement, proposedSupplements } from '@/lib/backtests';
-import { eventTypes, getDb } from '@/lib/db';
+import { acceptSupplement } from '@/lib/backtests';
+import { getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
-import { ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
-import { parseConfirmedPoints, sheetRefusalErrors } from '@/lib/screen-parts';
+import { sheetRefusalErrors } from '@/lib/screen-parts';
 import { registry } from '@/lib/tasks';
-import {
-  checklistFor,
-  coverageThresholdBounds,
-  recordProposedSupplements,
-  sheetContent,
-  validate,
-} from '@/lib/taxonomy';
+import { coverageThresholdBounds, sheetContent } from '@/lib/taxonomy';
 import { label, sentence } from '@/lib/wording';
 
 import {
@@ -27,6 +19,7 @@ import {
   incompleteSheetSentence,
   VALIDATION_TARGET,
 } from './schema';
+import { validated } from './validation';
 
 import type {
   AcceptanceState,
@@ -35,9 +28,8 @@ import type {
   ValidationTarget,
 } from './schema';
 import type { SupplementRefusal } from '@/lib/backtests';
-import type { Database, Transaction } from '@/lib/db';
-import type { Result } from '@/lib/result';
-import type { EventTypeRow, ValidationRefusal } from '@/lib/taxonomy';
+import type { Database } from '@/lib/db';
+import type { ValidationRefusal } from '@/lib/taxonomy';
 
 /** A refusal written as a message on the whole form, which no box explains. */
 const failed = (message: string): ValidationState => ({ status: 'failed', message, errors: {} });
@@ -84,40 +76,6 @@ function refusalState(refusal: ValidationRefusal): ValidationState {
       };
     }
   }
-}
-
-/** The calendar derivation of the stored type `typeId`, which decides its dating point (CL-TAX-20). */
-async function storedDerivation(
-  tx: Transaction,
-  typeId: string,
-): Promise<Pick<EventTypeRow, 'calendarDerivation'>> {
-  const [stored] = await tx
-    .select({ calendarDerivation: eventTypes.calendarDerivation })
-    .from(eventTypes)
-    .where(eq(eventTypes.id, typeId));
-  return stored ?? { calendarDerivation: null };
-}
-
-/**
- * The composition of a validation (module map section 1.7, TAX-20, CL-BKT-25): the type
- * validated with the points of its stored checklist that the form confirmed, then the
- * supplementary requests proposed for it counted on its version 1, in the transaction
- * `tx`, so that the validation and its count are committed together or not at all.
- */
-async function validated(
-  tx: Transaction,
-  { typeId, expectedVersion }: ValidationTarget,
-  formData: FormData,
-): Promise<Result<EventTypeRow, ValidationRefusal>> {
-  const points = checklistFor(await storedDerivation(tx, typeId));
-  const confirmed = parseConfirmedPoints(formData, points, CHECKLIST_PREFIX);
-  const validation = await validate(tx, typeId, { confirmed, expectedVersion });
-  if (!validation.ok) {
-    return validation;
-  }
-  const proposals = await proposedSupplements(tx, { eventTypeId: typeId });
-  await recordProposedSupplements(tx, validation.value.version.id, proposals.length);
-  return ok(validation.value.type);
 }
 
 /**
