@@ -21,6 +21,7 @@ import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
 import { taxonomyTypeEditSentences } from './sentences/taxonomy-type-edit';
+import { taxonomyTypeReviewEventsSentences } from './sentences/taxonomy-type-review-events';
 import { taxonomyTypeSheetSentences } from './sentences/taxonomy-type-sheet';
 import { taxonomyTypeSplitSentences } from './sentences/taxonomy-type-split';
 import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
@@ -48,6 +49,7 @@ const SPEC_FILES = [
   'sensitivity.ts',
   'statistics.ts',
   'taxonomy-type-edit.ts',
+  'taxonomy-type-review-events.ts',
   'taxonomy-type-sheet.ts',
   'taxonomy-type-split.ts',
   'taxonomy-type-validate.ts',
@@ -70,6 +72,7 @@ const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>>
     ...taxonomyTypeSheetSentences,
     ...taxonomyTypeValidateSentences,
     ...taxonomyTypeSplitSentences,
+    ...taxonomyTypeReviewEventsSentences,
   },
   collection: collectionSentences,
   detection: detectionSentences,
@@ -94,6 +97,7 @@ const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, strin
     taxonomyTypeSheetSentences,
     taxonomyTypeValidateSentences,
     taxonomyTypeSplitSentences,
+    taxonomyTypeReviewEventsSentences,
   ],
   imports: [importsSentences, importsPreviewSentences],
   interface: [interfaceSentences, interfaceSettingsSentences],

@@ -48,7 +48,7 @@ describe('ownRequestToEdit', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const written = await ownRequestToEdit.write(db, A);
 
     expect(written).toStrictEqual({
-      player: { id: A_UUID, name: 'Corvin Ashdale 3f0c2b9e71', status: 'paused' },
+      player: { id: A_UUID, name: 'Lucan Merrowby 3f0c2b9e71', status: 'paused' },
       request: { id: AN_ID, reference: 'REQ-2026-0001' },
     });
     await expect(
