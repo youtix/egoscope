@@ -21,3 +21,7 @@ parameter of the registry, Lot 2 included (CL-TRV-12, module map section 6), whi
 `measured-birthday.json` holds what a recalculation measures at the birthday game of Ansel Varga
 (`p01`), on 26 October 2026, which the `birthday-on-next-game-day` scenario writes. The guard of
 the seeds, `src/lib/testing/fixed-point.test.ts`, fails when a recalculation gives other values.
+
+`classification-contract-request.json` is a classification request (`detection.md`, section 5.1;
+the keys as the module holds them, the publication precision left to the test) through which
+`src/lib/testing/fake-controls-lot2.test.ts` checks each kind of script of the fake language model.

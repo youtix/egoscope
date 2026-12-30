@@ -1,11 +1,20 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import {
+  checkAnswer,
+  CLASSIFICATION_ANSWER_SCHEMA,
+  classificationRequestText,
+} from '@/lib/ai-exchange';
 import { fakeLanguageModel } from '@/lib/language-model';
 import { fakePressFeeds } from '@/lib/press-feeds';
 import { fakeTelegram } from '@/lib/telegram';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import request from '@data/fixtures/testing/classification-contract-request.json';
 
 import { fakeControls, scriptFake } from './fake-controls';
+
+import type { CheckedPart, ClassificationRequest } from '@/lib/ai-exchange';
+import type { ScriptedFact, ScriptedPart } from '@/lib/language-model';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 8));
 const AN_HOUR_MS = 3_600_000;
@@ -39,7 +48,7 @@ const STORY_ITEM = {
 const FACT = {
   player: 'player-7',
   type: 'media-storm',
-  confidence: 0.82,
+  confidence: 82,
   description: 'Questions about a missed practice.',
   justification: 'The article quotes the coach.',
   event: null,
@@ -52,6 +61,134 @@ const REQUEST = {
   ],
   schema: { name: 'classification', schema: {} },
 };
+// The classification request of the contract between the fake and the checks of its answers
+// (detection.md sections 5.1 and 5.2): one article, two players, an event of the first one, a
+// validated type and an entry of the do-not-repropose list.
+const CLASSIFICATION: ClassificationRequest = {
+  ...request,
+  articles: request.articles.map((each) => ({ ...each, publishedPrecision: 'exact' })),
+};
+const PORT_REQUEST = {
+  staticPart: { instructions: 'Classify.', typeSheets: '', doNotRepropose: '' },
+  articles: [{ id: 'article-7', text: classificationRequestText(CLASSIFICATION) }],
+  schema: CLASSIFICATION_ANSWER_SCHEMA,
+};
+
+type Reason = Extract<CheckedPart, { kind: 'unusable' }>['reason'];
+
+// The two players' parts, the second without a fact unless said otherwise.
+const NO_FACT = { kind: 'no_fact' };
+const parts = (first: object, second: object = NO_FACT) => [
+  { articleId: 'article-7', playerId: 'player-7', ...first },
+  { articleId: 'article-7', playerId: 'player-9', ...second },
+];
+const withFact = (fact: object) => parts({ kind: 'facts', facts: [fact] });
+const faulty = (reason: Reason) => parts({ kind: 'unusable', reason });
+const bothFaulty = (reason: Reason) =>
+  parts({ kind: 'unusable', reason }, { kind: 'unusable', reason });
+const atFact = (key: string) => ['results', 0, 'players', 0, 'validated_type_facts', 0, key];
+const unknown = (key: string, value: string) =>
+  faulty({ kind: 'unknown_identifier', path: atFact(key), value });
+const kept = (text: string) => ({ kept: true, text });
+const STORM = {
+  kind: 'validated_type',
+  eventTypeId: 'media-storm',
+  detectionConfidence: 82,
+  description: kept(FACT.description),
+  novelty: 'new_fact',
+  playerEventId: null,
+  timingHintOn: null,
+  context: { injuryReturn: 'unknown', gameStakes: 'unknown' },
+  justification: kept(FACT.justification),
+};
+const KNOWN_EVENT = { ...STORM, novelty: 'known_event', playerEventId: 'event-12' };
+const DROPPED = { ...STORM, description: { kept: false, mark: 'description_to_review' } };
+const LISTED_TYPE = faulty({
+  kind: 'type_not_validated',
+  path: atFact('event_type'),
+  value: 'side-project',
+});
+const UNSENT_PLAYER = bothFaulty({ kind: 'unknown_player', playerId: 'p' });
+const UNREADABLE = bothFaulty({ kind: 'unreadable_answer', cause: 'cut' });
+const PROPOSED = withFact({
+  kind: 'new_type',
+  suggestedTypeName: kept('Podcast'),
+  suggestedTypeDefinition: kept('A venture.'),
+  justification: kept('No validated type covers what the article reports.'),
+});
+const facts = (changes: Partial<ScriptedFact> = {}): ScriptedPart => ({
+  kind: 'facts',
+  facts: [{ ...FACT, ...changes }],
+});
+const described = (description: string) => facts({ description });
+const PROPOSAL: ScriptedPart = {
+  kind: 'proposal',
+  player: 'player-7',
+  name: 'Podcast',
+  definition: 'A venture.',
+};
+
+// What each kind of script gives through the checks. A kind added to `ScriptedPart` without
+// a row fails the type check.
+type Provider = 'primary' | 'fallback';
+type Row = [name: string, part: ScriptedPart, expected: readonly object[], provider?: Provider];
+type ContractRow = readonly ['read' | 'refused', ...Row];
+const MISSING_FIELD = 'missing_field';
+const SCHEMA_BREAKING = 'schema_breaking';
+const missing = (field: keyof typeof FACT, key: string | null): ContractRow => [
+  'refused',
+  `a fact without its ${field}`,
+  { kind: MISSING_FIELD, fact: FACT, field },
+  key === null
+    ? bothFaulty({ kind: 'missing_part' })
+    : faulty({ kind: 'missing_key', path: atFact(key) }),
+];
+const CONTRACT: Readonly<Record<ScriptedPart['kind'], readonly ContractRow[]>> = {
+  facts: [
+    ['read', 'a new fact', facts(), withFact(STORM)],
+    ['read', 'a fact of a sent event', facts({ event: 'event-12' }), withFact(KNOWN_EVENT)],
+    ['read', 'an over-long description', described('A word. '.repeat(40)), withFact(DROPPED)],
+    ['read', 'a quoting description', described('He said "no".'), withFact(DROPPED)],
+    ['refused', 'a listed type', facts({ type: 'side-project' }), LISTED_TYPE],
+    ['refused', 'an unknown type', facts({ type: 'x' }), unknown('event_type', 'x')],
+    ['refused', 'an unsent event', facts({ event: 'e' }), unknown('player_event_id', 'e')],
+    ['refused', 'an unsent player', facts({ player: 'p' }), UNSENT_PLAYER],
+  ],
+  proposal: [['read', 'a proposal, on the fallback', PROPOSAL, PROPOSED, 'fallback']],
+  [MISSING_FIELD]: [
+    missing('type', 'event_type'),
+    missing('confidence', 'detection_confidence'),
+    missing('description', 'description'),
+    missing('justification', 'justification'),
+    missing('event', 'player_event_id'),
+    missing('player', null),
+  ],
+  [SCHEMA_BREAKING]: [['refused', 'a broken schema', { kind: SCHEMA_BREAKING }, UNREADABLE]],
+};
+const rowsOf = (outcome: ContractRow[0]) =>
+  Object.values(CONTRACT)
+    .flat()
+    .filter(([each]) => each === outcome)
+    .map(([, ...row]) => row);
+
+/** What the checks read in the answer of the language model's `provider` to the contract's request. */
+async function checkedBy(provider: Provider) {
+  const outcome = await fakeLanguageModel()[provider].complete(CONTEXT, PORT_REQUEST);
+  if (!outcome.ok) {
+    throw new Error(`The fake refused the call: ${outcome.error.kind}.`);
+  }
+  return checkAnswer(outcome.value, CLASSIFICATION, { maxDescriptionLength: 200 });
+}
+
+/** Scripts `part` by the article's title, then reads that provider's answer and the other's. */
+async function readings(part: ScriptedPart, provider: Provider = 'primary') {
+  const article = CLASSIFICATION.articles[0]?.title;
+  scriptFake({ control: 'language-model.script', provider, article, part });
+
+  const other = provider === 'primary' ? 'fallback' : 'primary';
+  return [await checkedBy(provider), await checkedBy(other)];
+}
+
 const ONE_REQUEST = {
   httpRequests: 1,
   tokens: 0,
@@ -186,69 +323,16 @@ describe('the controls of the Lot 2 fakes', () => {
   });
 
   describe('the language model', () => {
-    it('scripts what each provider answers per article, an article without a script having no fact', async () => {
-      scriptFake({
-        control: 'language-model.script',
-        provider: 'primary',
-        article: 'article-1',
-        part: { kind: 'facts', facts: [FACT] },
-      });
-      scriptFake({
-        control: 'language-model.script',
-        provider: 'fallback',
-        article: 'article-2',
-        part: {
-          kind: 'proposal',
-          player: 'player-9',
-          name: 'Side project',
-          definition: 'A venture.',
-        },
-      });
-
-      await expect(answerOf('primary')).resolves.toStrictEqual({
-        articles: [
-          { article: 'article-1', facts: [FACT], proposals: [] },
-          { article: 'article-2', facts: [], proposals: [] },
-        ],
-      });
-      await expect(answerOf('fallback')).resolves.toStrictEqual({
-        articles: [
-          { article: 'article-1', facts: [], proposals: [] },
-          {
-            article: 'article-2',
-            facts: [],
-            proposals: [{ player: 'player-9', name: 'Side project', definition: 'A venture.' }],
-          },
-        ],
-      });
+    it.each(rowsOf('read'))('[DET-16] reads %s', async (...[, part, to, by]: Row) => {
+      await expect(readings(part, by)).resolves.toStrictEqual([to, parts(NO_FACT)]);
     });
 
-    it('scripts a fact without one of its fields', async () => {
-      scriptFake({
-        control: 'language-model.script',
-        provider: 'primary',
-        article: 'article-2',
-        part: { kind: 'missing_field', fact: FACT, field: 'justification' },
-      });
+    it.each(rowsOf('refused'))('[DET-15] [DET-22] refuses %s', async (...[, part, to, by]: Row) => {
+      await expect(readings(part, by)).resolves.toStrictEqual([to, parts(NO_FACT)]);
+    });
 
-      await expect(answerOf('primary')).resolves.toStrictEqual({
-        articles: [
-          { article: 'article-1', facts: [], proposals: [] },
-          {
-            article: 'article-2',
-            facts: [
-              {
-                player: 'player-7',
-                type: 'media-storm',
-                confidence: 0.82,
-                description: 'Questions about a missed practice.',
-                event: null,
-              },
-            ],
-            proposals: [],
-          },
-        ],
-      });
+    it('[DET-16] reads an article without a script as no fact for each of its players', async () => {
+      await expect(checkedBy('primary')).resolves.toStrictEqual(parts(NO_FACT));
     });
 
     it.each([
@@ -280,7 +364,7 @@ describe('the controls of the Lot 2 fakes', () => {
         error,
         call: ONE_REQUEST,
       });
-      await expect(answerOf(provider)).resolves.toHaveProperty('articles');
+      await expect(answerOf(provider)).resolves.toHaveProperty('results');
     });
 
     it('answers the next call late, a timeout when its deadline comes first', async () => {
@@ -293,7 +377,7 @@ describe('the controls of the Lot 2 fakes', () => {
         call: ONE_REQUEST,
       });
       scriptFake({ control: 'language-model.slow-next', provider: 'primary', delayMs: 5 });
-      await expect(answerOf('primary', deadline)).resolves.toHaveProperty('articles');
+      await expect(answerOf('primary', deadline)).resolves.toHaveProperty('results');
     });
 
     it('configures the fallback, then leaves it out again, as GROQ_API_KEY does', () => {
