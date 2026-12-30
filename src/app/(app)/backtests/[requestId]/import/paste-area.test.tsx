@@ -449,7 +449,7 @@ describe('the research-result paste area', () => {
     });
   });
 
-  it('[IHM-42] [IHM-58] keeps the text typed offline, with Check unavailable, and sends it when the network returns', async () => {
+  it('[IHM-42] [IHM-58] keeps the text typed offline, with Check and Discard draft unavailable, and sends it when the network returns', async () => {
     const user = userEvent.setup();
     isOnline = false;
     await open(setup);
@@ -459,13 +459,17 @@ describe('the research-result paste area', () => {
     expect(await screen.findByText(SAVED_AT_TEXT)).toBeVisible();
     expect(setup.save).not.toHaveBeenCalled();
     const description = 'Unavailable offline: connect to the internet to do this.';
-    expect(screen.getByRole('button', { name: 'Check', description })).toBeDisabled();
+    const disabled = (options: { description?: string } = {}): readonly boolean[] =>
+      ['Check', 'Discard draft'].map((name) =>
+        screen.getByRole('button', { name, ...options }).matches(':disabled'),
+      );
+    expect(disabled({ description })).toStrictEqual([true, true]);
     goOnline();
     await waitFor(() => {
       expect(setup.save).toHaveBeenCalledWith(expect.objectContaining({ text: RESULT }));
     });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Check' })).toBeEnabled();
+      expect(disabled()).toStrictEqual([false, false]);
     });
   });
 
@@ -569,12 +573,12 @@ describe('the research-result paste area', () => {
     expect(screen.queryByText(SAVED_AT_TEXT)).not.toBeInTheDocument();
   });
 
-  it('[IHM-42] [IHM-58] keeps the draft and says why when it cannot be discarded offline', async () => {
+  it('[IHM-42] [IHM-58] keeps the draft and says why when the server does not discard it', async () => {
     const user = userEvent.setup();
+    setup.discard.mockRejectedValueOnce(new Error('No answer.'));
     await open(setup);
     await paste(user, RESULT);
     await screen.findByText(SAVED_AT_TEXT);
-    isOnline = false;
 
     await confirmDiscard(user);
 
@@ -584,7 +588,7 @@ describe('the research-result paste area', () => {
       ),
     ).toBeVisible();
     expect(field()).toHaveValue(RESULT);
-    expect(setup.discard).not.toHaveBeenCalled();
+    expect(setup.discard).toHaveBeenCalledOnce();
   });
 
   it('[IMP-02] [IHM-42] is accessible with a text, over the limit and on both questions of the discard', async () => {

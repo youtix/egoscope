@@ -57,8 +57,16 @@ const REFUSALS: Summary['remainingRefusals'] = [
 ];
 const SUPPLEMENT: NonNullable<Summary['supplement']> = {
   types: [
-    { eventType: { id: 'injury', name: 'Injury' }, firstUncoveredOn: '2022-07-01' },
-    { eventType: { id: 'birth', name: 'Birth of a child' }, firstUncoveredOn: null },
+    {
+      eventType: { id: 'injury', name: 'Injury' },
+      firstUncoveredOn: '2022-07-01',
+      path: '/types/injury',
+    },
+    {
+      eventType: { id: 'birth', name: 'Birth of a child' },
+      firstUncoveredOn: null,
+      path: '/types/birth',
+    },
   ],
   offer: { action: 'create' },
 };
@@ -87,9 +95,10 @@ function summaryWith(changes: Partial<Summary> = {}): Summary {
       {
         eventTypeId: 'injury',
         name: 'Injury',
+        path: '/types/injury',
         covered: { startOn: '2019-10-23', endOn: '2022-06-30' },
       },
-      { eventTypeId: 'birth', name: 'Birth of a child', covered: null },
+      { eventTypeId: 'birth', name: 'Birth of a child', path: '/types/birth', covered: null },
     ],
     supplement: null,
     remainingRefusals: [],
@@ -177,6 +186,21 @@ describe('the parts of the summary', () => {
       'href',
       `/players/${PLAYER_ID}`,
     );
+  });
+
+  it('[IHM-17] leads from the player and from each type of the coverage and of the supplement to its screen', () => {
+    show({ supplement: SUPPLEMENT });
+
+    const cited: readonly (readonly [string, string])[] = [
+      ['Marlon Quist', `/players/${PLAYER_ID}`],
+      ['Injury', '/types/injury'],
+      ['Birth of a child', '/types/birth'],
+      ['Injury, uncovered from Fri 1 Jul 2022 to Wed 11 Nov 2026', '/types/injury'],
+      ['Birth of a child, uncovered from his first NBA game to Wed 11 Nov 2026', '/types/birth'],
+    ];
+    for (const [name, href] of cited) {
+      expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+    }
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of coverage from the first label of the term', () => {
