@@ -4,6 +4,10 @@
  * serves.
  */
 export const importsSentences = {
+  // The import actions: a form of the preview that cannot be read (IMP-03, IMP-22)
+  importActionFormUnreadable:
+    'Your choices could not be read: check the result again, then make them again.',
+
   // The recovery notice of a cut result, by where the cut fell, {lost} naming the lists
   // that it lost, and the label of the save button that accepts the recovery (IMP-05,
   // CL-IMP-18, coordinator decision of 20 November)
