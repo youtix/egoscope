@@ -74,9 +74,10 @@ test.describe('the empty states of a player page', () => {
       ),
     ).toBeVisible();
     await expect(backtest.getByRole('button', { name: 'Request a backtest' })).toBeEnabled();
-    // The check recognizes an empty state: without this one, it would pass on any markup.
+    // The check recognizes this `EmptyState` by its frame: otherwise it would pass on any markup.
+    // The page may also hold the sentence of a type without a case, which proves nothing of it.
     const { met } = await emptyStates(mainOf(page));
-    expect(met).toBeGreaterThan(0);
+    expect(met).toContain('No backtest yet');
 
     await visitWhole(page, instance.seed, playerPage(profiled.id));
 
@@ -110,47 +111,50 @@ test.describe('the checks', () => {
     {
       of: 'a list without items',
       main: '<h2>Requests</h2><ul></ul>',
-      found: { problems: ['A list or a table under "Requests" has no item'], met: 0 },
+      found: { problems: ['A list or a table under "Requests" has no item'], met: [] },
     },
     {
       of: 'a table without rows',
       main: '<h2>Games</h2><table><thead><tr><th>Day</th></tr></thead><tbody></tbody></table>',
-      found: { problems: ['A list or a table under "Games" has no item'], met: 0 },
+      found: { problems: ['A list or a table under "Games" has no item'], met: [] },
     },
     {
       of: 'a block with its heading alone, before another block',
       main: '<div><h2>Requests</h2></div><div><h2>Games</h2><p>2 games</p></div>',
-      found: { problems: ['The block "Requests" holds its heading alone'], met: 0 },
+      found: { problems: ['The block "Requests" holds its heading alone'], met: [] },
     },
     {
       of: 'a last block with its heading and its closed definition alone',
       main: '<h2><button type="button" popovertarget="d">Backtest</button><span id="d" popover>A search.</span></h2>',
-      found: { problems: ['The block "Backtest" holds its heading alone'], met: 0 },
+      found: { problems: ['The block "Backtest" holds its heading alone'], met: [] },
     },
     {
       of: 'an empty state without a title',
       main: framed(`<p>You follow no player.</p>${LINK}`),
-      found: { problems: ['An empty state has no title: "You follow no player."'], met: 1 },
+      found: { problems: ['An empty state has no title: "You follow no player."'], met: [''] },
     },
     {
       of: 'an empty state without a reason',
       main: framed(`<h2>No player</h2>${LINK}`),
-      found: { problems: ['"No player" gives no reason of its own'], met: 1 },
+      found: { problems: ['"No player" gives no reason of its own'], met: ['No player'] },
     },
     {
       of: 'an empty state whose reason repeats its title',
       main: framed(`<h2>No player</h2><p>No player</p>${LINK}`),
-      found: { problems: ['"No player" gives no reason of its own'], met: 1 },
+      found: { problems: ['"No player" gives no reason of its own'], met: ['No player'] },
     },
     {
       of: 'an empty state that nothing says how to fill',
       main: framed('<h2>No player</h2><p>The list is empty.</p>'),
-      found: { problems: ['"No player" does not say what fills it: "The list is empty."'], met: 1 },
+      found: {
+        problems: ['"No player" does not say what fills it: "The list is empty."'],
+        met: ['No player'],
+      },
     },
     {
       of: 'a type without a case and without its reason',
       main: `<h2>Profiles</h2><ul><li><h3>Birthday</h3><p>${NO_CASE_YET}</p></li></ul>`,
-      found: { problems: [`"${NO_CASE_YET}" gives no reason of its own`], met: 1 },
+      found: { problems: [`"${NO_CASE_YET}" gives no reason of its own`], met: [NO_CASE_YET] },
     },
     {
       of: 'nothing on a screen whose empty states are whole',
@@ -162,7 +166,7 @@ test.describe('the checks', () => {
         `<h2>Profiles</h2><ul><li><h3>Birthday</h3><p>${NO_CASE_YET}</p><p>${NO_CALENDAR_CASE_REASON}</p></li></ul>`,
         '<h2>Cases</h2><p>No case in this group.</p>',
       ].join(''),
-      found: { problems: [], met: 3 },
+      found: { problems: [], met: ['No player', 'No request imported', NO_CASE_YET] },
     },
   ];
 
@@ -180,35 +184,35 @@ test.describe('the checks', () => {
     {
       of: 'a form whose button stays active',
       main: '<form><button>Save</button></form>',
-      found: { problems: ['"Save" stays active offline'], met: 1 },
+      found: { problems: ['"Save" stays active offline'], met: ['Save'] },
     },
     {
       of: 'a form whose confirmation still opens',
       main: '<form><button type="button" aria-haspopup="dialog">Delete</button></form>',
-      found: { problems: ['"Delete" stays active offline'], met: 1 },
+      found: { problems: ['"Delete" stays active offline'], met: ['Delete'] },
     },
     {
       of: 'a button disabled without a reason',
       main: '<form><button disabled>Save</button></form>',
-      found: { problems: ['"Save" is disabled without the offline reason'], met: 1 },
+      found: { problems: ['"Save" is disabled without the offline reason'], met: ['Save'] },
     },
     {
       of: 'a button disabled with another reason',
       main: `<form>${DISABLED}<p id="why">Validate a type first.</p></form>`,
-      found: { problems: ['"Save" is disabled without the offline reason'], met: 1 },
+      found: { problems: ['"Save" is disabled without the offline reason'], met: ['Save'] },
     },
     {
       of: 'a form without a button that sends it',
       main: '<form><button type="button">Add a line</button></form>',
       found: {
         problems: ['A form has no button that sends it or asks for its confirmation'],
-        met: 1,
+        met: [],
       },
     },
     {
       of: 'nothing in a form that waits with its reason, nor in a filter',
       main: `<form>${DISABLED}<p id="why">${OFFLINE_REASON}</p></form><form role="search" aria-label="Players"><button>Show</button></form>`,
-      found: { problems: [], met: 1 },
+      found: { problems: [], met: ['Save'] },
     },
   ];
 

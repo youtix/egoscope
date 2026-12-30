@@ -66,7 +66,7 @@ test.describe('a player of the test offline', () => {
       const button = dialog.getByRole('button', { name: confirm, exact: true });
       await expect(button).toBeDisabled();
       await expect(button).toHaveAccessibleDescription(OFFLINE_REASON);
-      expect(await formsOffline(dialog)).toStrictEqual({ problems: [], met: 1 });
+      expect(await formsOffline(dialog)).toStrictEqual({ problems: [], met: [confirm] });
 
       await dialog.getByRole('button', { name: 'Keep his status', exact: true }).click();
       await expect(dialog).toBeHidden();
@@ -99,7 +99,10 @@ test.describe('a player of the test offline', () => {
     await expect(name).toHaveValue(typed);
     await expect(save).toBeDisabled();
     await expect(save).toHaveAccessibleDescription(OFFLINE_REASON);
-    expect(await formsOffline(page.getByRole('main'))).toStrictEqual({ problems: [], met: 1 });
+    // The screen holds other forms, such as that of the stats-source mapping.
+    const { problems, met } = await formsOffline(page.getByRole('main'));
+    expect(problems).toStrictEqual([]);
+    expect(met).toContain('Save the identity');
     // The key that sends a form with an active button.
     await name.press('Enter');
 

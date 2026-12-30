@@ -12,8 +12,11 @@ import type { Visit } from './crawl';
 import type { Lot1Route, ObjectRoute, Seed } from './routes';
 import type { Locator, Page } from '@playwright/test';
 
-/** What a check found: its problems, in the order of the document, and how many occurrences it met. */
-export type Findings = Readonly<{ problems: readonly string[]; met: number }>;
+/**
+ * What a check found: its problems, in the order of the document, and the name of each
+ * occurrence that it met, so that a test proves that the check recognizes the one it expects.
+ */
+export type Findings = Readonly<{ problems: readonly string[]; met: readonly string[] }>;
 
 /** The reason of every form that waits for the connection (IHM-58). */
 export const OFFLINE_REASON = 'Unavailable offline: connect to the internet to do this.';
@@ -167,7 +170,8 @@ function blockProblems(parts: readonly Part[]): readonly string[] {
 /**
  * Checks that every empty state of `main` has a title, a reason of its own and either a link,
  * a button or a reason that says what fills it, and that no list, no table and no block is
- * empty without a word (IHM-56). A sentence or a count in place of a list is no problem.
+ * empty without a word (IHM-56). A sentence or a count in place of a list is no problem. It
+ * meets each empty state by its title.
  */
 export async function emptyStates(main: Locator): Promise<Findings> {
   const states = await main.evaluate(readEmptyStates, NO_CASE_YET);
@@ -177,7 +181,7 @@ export async function emptyStates(main: Locator): Promise<Findings> {
       ...states.map((state) => emptyStateProblem(state)).filter((problem) => isProblem(problem)),
       ...blockProblems(parts),
     ],
-    met: states.length,
+    met: states.map(({ title }) => title),
   };
 }
 
@@ -225,11 +229,15 @@ function formProblems(buttons: readonly SendingButton[]): readonly string[] {
 /**
  * Checks, on a page without a connection, that every form of `root`, a `main` or an open
  * dialog, has each button that sends it or asks for its confirmation disabled and described by
- * the offline reason (IHM-58). A filter only reads, and is left out.
+ * the offline reason (IHM-58). A filter only reads, and is left out. It meets each form by the
+ * labels of those buttons.
  */
 export async function formsOffline(root: Locator): Promise<Findings> {
   const forms = await root.evaluate(readForms);
-  return { problems: forms.flatMap((buttons) => formProblems(buttons)), met: forms.length };
+  return {
+    problems: forms.flatMap((buttons) => formProblems(buttons)),
+    met: forms.flat().map(({ label }) => label),
+  };
 }
 
 // What the screen of the new types and that of an import say until they have read the draft of
