@@ -10,8 +10,9 @@ const NOT_FOUND = 404;
 const TEN_MINUTES = '10:00';
 // A hermetic control that changes nothing, whose request closes the ten minutes.
 const PING = '/api/test/ping';
-// The accessibility watch reads the parameters screen, the longest, several times in its test:
-// three times Playwright's thirty seconds.
+// The accessibility watch reads a long screen several times in its test: the parameters, and Home,
+// whose to-do list proposes every type that the sweeps seed for each player that they seed. Three
+// times Playwright's thirty seconds.
 const ROUTE_TEST_MS = 90_000;
 // The headers that mark the router's prefetch of a linked screen, or of one of its segments,
 // which no timer starts.
@@ -137,17 +138,22 @@ test.describe('the Lot 2 parts, which Lot 1 does not show', () => {
     page,
     instance,
   }) => {
+    test.setTimeout(ROUTE_TEST_MS);
     await visit(page, instance.seed, HOME);
 
-    await expect(page.getByRole('heading', { level: 3, name: 'Proposed types' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Alerts' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 3, name: 'Proposed types' })).toBeVisible({
+      timeout: WATCHED_ASSERTION_MS,
+    });
+    await expect(page.getByRole('heading', { name: 'Alerts' })).toHaveCount(0, {
+      timeout: WATCHED_ASSERTION_MS,
+    });
     const sections = await page
       .getByRole('main')
       .getByRole('region')
       .getByRole('heading', { level: 3 })
       .all();
     for (const section of sections) {
-      await expect(section).toHaveAccessibleName(TO_DO_SECTION);
+      await expect(section).toHaveAccessibleName(TO_DO_SECTION, { timeout: WATCHED_ASSERTION_MS });
     }
   });
 
