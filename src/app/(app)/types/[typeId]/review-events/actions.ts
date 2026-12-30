@@ -31,7 +31,7 @@ import type {
   Result,
 } from '@/lib/result';
 import type { ReviewRefusal } from '@/lib/taxonomy';
-import type { ScopeRefusal } from '@/lib/withdrawal';
+import type { DeletionOutcome, ScopeRefusal } from '@/lib/withdrawal';
 import type { Route } from 'next';
 
 /**
@@ -40,8 +40,18 @@ import type { Route } from 'next';
  */
 export type ReviewTarget = Readonly<{ typeId: string; eventId: number; expectedVersion: number }>;
 
-/** What a review form shows after an attempt; a choice that succeeds leaves the list. */
-export type ReviewState = ActionState<CurrentEvent>;
+/** The answer to a choice that is saved, as every form has it. */
+type Succeeded = Extract<ActionState<CurrentEvent>, Readonly<{ status: 'succeeded' }>>;
+
+/**
+ * What a review form shows after an attempt; a choice that succeeds leaves the list. In Lot 2,
+ * the success of a choice that erased the event carries `telegram`, what the deletion of the
+ * messages sent about it gave, which this answer alone holds and nothing stores (CL-DSN-13,
+ * CL-TEL-09); any other success leaves it out.
+ */
+export type ReviewState =
+  | Exclude<ActionState<CurrentEvent>, Succeeded>
+  | (Succeeded & Readonly<{ telegram?: DeletionOutcome }>);
 
 /** Why a choice is refused, the notice of an event changed elsewhere apart. */
 type Refusal =
@@ -189,13 +199,13 @@ async function settledState(target: ReviewTarget, request: ReviewRequest): Promi
   if (!database.ok) {
     return toActionState(database, MESSAGES);
   }
-  const result = await settled(target, request);
+  const result = await settled(database.db, target, request);
   if (!result.ok) {
     return toActionState(await shownRefusal(database.db, result.error), MESSAGES);
   }
   await requestRun(database.db, registry(), 'recalculation');
   refresh();
-  return toActionState(result, MESSAGES);
+  return { status: 'succeeded', message: MESSAGES.succeeded, ...result.value };
 }
 
 /**
@@ -203,7 +213,10 @@ async function settledState(target: ReviewTarget, request: ReviewRequest): Promi
  * TAX-26, TAX-29, CA-TAX-12): for an open session only (TRV-58), if the event is still at
  * the version that the list showed (CL-IHM-18). Conforms, reassigned or distributed keep
  * the event; does not conform and fits none erase it, with its case, in the same
- * transaction (CL-TAX-09). Once it is committed, the recalculation that the choice recorded
+ * transaction (CL-TAX-09). In Lot 2, the messages sent about an event that the choice erases
+ * are deleted first, before the choice is judged (module map §1.7, CL-TEL-09): a stale choice,
+ * or one on an event settled on another device, may therefore delete the messages about an
+ * event that stays, as a withdrawal stopped after its Telegram step does. Once it is committed, the recalculation that the choice recorded
  * is asked to run in this request (CL-SEN-16) and the list is read again, without the
  * event. A refusal keeps the form and its input, with what to put right, or the event as it
  * now stands.
