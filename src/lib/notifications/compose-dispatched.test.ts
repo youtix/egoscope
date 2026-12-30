@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   backtestRequestEvents,
+  backtestRequests,
   createTestDatabase,
   games,
   journalEntries,
@@ -455,7 +456,27 @@ describe(
       });
     });
 
-    it('[TEL-20] [TEL-19] [TEL-23] [CL-TEL-11] [CL-TEL-31] composes the quiet-hours digest of one subject of each line kind, one line and one link each, in their order', async () => {
+    it('[TEL-23] [CL-TEL-31] drops from a digest the line of a grouped request canceled since it was written', async () => {
+      await onFreshDatabase(async () => {
+        const { second } = await detectionPass();
+        await db
+          .update(backtestRequests)
+          .set({ status: 'canceled', canceledAt: new Date(DAY_RUN) })
+          .where(eq(backtestRequests.id, second.requestId));
+        const [digest] = await waiting();
+        const composed = await composeAt(present(digest).id, DAY_RUN);
+
+        expect(composed.ok && composed.value.facts.map(({ holds }) => holds)).toStrictEqual([
+          true,
+          false,
+          true,
+        ]);
+        expect(composed.ok && composed.value.text).not.toContain('Dario Castell');
+        expect(composed.ok && composed.value.text).toContain('Backtest to do — Ansel Varga');
+      });
+    });
+
+    it('[TEL-20] [TEL-19] [CL-TEL-11] [CL-TEL-31] composes the quiet-hours digest of one subject of each line kind, one line and one link each, in their order', async () => {
       await onFreshDatabase(async () => {
         const subjects = await quietHours();
         const messages = await waiting();
@@ -494,7 +515,7 @@ describe(
       });
     });
 
-    it('[TEL-19] [TEL-20] [TEL-23] [CL-TEL-31] composes every message to send of the thirteen kinds that the dispatch writes, none refused', async () => {
+    it('[TEL-19] [TEL-20] [CL-TEL-31] composes every message to send of the thirteen kinds that the dispatch writes, none refused', async () => {
       const composed = [
         ...(await onFreshDatabase(async () => {
           await detectionPass();
