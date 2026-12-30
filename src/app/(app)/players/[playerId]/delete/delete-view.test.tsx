@@ -4,6 +4,7 @@ import axe from 'axe-core';
 import { Activity } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { toEpochMs } from '@/lib/time';
 import { assertNoBettingWords, definition } from '@/lib/wording';
 
 import { DeleteView, PlayerDeletion, PlayerNotWithdrawn } from './delete-view';
@@ -47,7 +48,18 @@ const DELETION: PlayerDeletionProps = {
 const DELETED: PlayerDeletionState = {
   status: 'deleted',
   outcome: { deletedCount: 0, refused: [], unreachable: [] },
+  zone: 'Europe/Paris',
 };
+// One message deleted, one left: sent on Wednesday 18 November 2026 at 00:30 UTC.
+const WITH_MESSAGES: PlayerDeletionState = {
+  ...DELETED,
+  outcome: {
+    deletedCount: 1,
+    refused: [],
+    unreachable: [{ sentAt: toEpochMs(Date.UTC(2026, 10, 18, 0, 30)), isDigest: false }],
+  },
+};
+const DELETED_COUNT = '1 Telegram message deleted.';
 const FAILED: PlayerDeletionState = { status: 'failed', message: UNAVAILABLE, fieldErrors: {} };
 const STALE: PlayerDeletionState = {
   status: 'changed_elsewhere',
@@ -384,17 +396,33 @@ describe('the result of a deletion', () => {
     ]);
   });
 
-  it('[CL-TEL-09] stays when the route is read again, whose block then finds the player gone, until the owner leaves the screen', async () => {
+  it('[JOU-24] [TEL-38] [CL-TEL-09] shows what became of the Telegram messages above the link to the player list', async () => {
     const user = userEvent.setup();
-    const { refreshedWith, leftAndReopened } = shown(DELETED);
+    const { container } = shown(WITH_MESSAGES);
+
+    await deleteData(user);
+
+    expect(await screen.findByText(DELETED_COUNT)).toBeVisible();
+    expect(screen.getByRole('listitem')).toHaveTextContent(
+      /^Wednesday 18 November 2026, 01:30 Paris time$/u,
+    );
+    expect(container).toHaveTextContent(/Paris timeGo to the player list$/u);
+    expect(await violations(container)).toStrictEqual([]);
+  });
+
+  it('[JOU-24] [CL-TEL-09] stays with its messages when the route is read again, whose block then finds the player gone, until the owner leaves the screen', async () => {
+    const user = userEvent.setup();
+    const { refreshedWith, leftAndReopened } = shown(WITH_MESSAGES);
     await deleteData(user);
     await screen.findByText(DONE);
 
     refreshedWith(<GoneBlock />);
     expect(screen.getByText(DONE)).toBeVisible();
+    expect(screen.getByText(DELETED_COUNT)).toBeVisible();
 
     leftAndReopened();
     expect(screen.queryByText(DONE)).not.toBeInTheDocument();
+    expect(screen.queryByText(DELETED_COUNT)).not.toBeInTheDocument();
   });
 
   it('[JOU-24] keeps the first result of a deletion confirmed again before it answered', async () => {

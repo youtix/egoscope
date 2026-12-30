@@ -71,6 +71,7 @@ describe('DeletePlayerDataPage', () => {
     await confirmTwice({
       status: 'deleted',
       outcome: { deletedCount: 0, refused: [], unreachable: [] },
+      zone: 'Europe/Paris',
     });
 
     expect(await screen.findByText("The player's data were deleted.")).toBeVisible();

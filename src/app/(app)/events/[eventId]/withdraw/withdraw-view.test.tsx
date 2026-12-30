@@ -1,14 +1,17 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
+import { Activity, StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { toEpochMs } from '@/lib/time';
 import { assertNoBettingWords } from '@/lib/wording';
 
 import { EventWithdrawal, WithdrawView } from './withdraw-view';
 
 import type { WithdrawalState } from './schema';
 import type { EventWithdrawalProps } from './withdraw-view';
+import type { RenderOptions } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
@@ -38,8 +41,21 @@ const CALENDAR: EventWithdrawalProps = {
 const WITHDRAWN: WithdrawalState = {
   status: 'withdrawn',
   outcome: { deletedCount: 0, refused: [], unreachable: [] },
+  zone: 'Europe/Paris',
   playerPath: PLAYER_PATH,
 };
+// One message deleted, one left: sent on Wednesday 18 November 2026 at 00:30 UTC.
+const WITH_MESSAGES: WithdrawalState = {
+  ...WITHDRAWN,
+  outcome: {
+    deletedCount: 1,
+    refused: [{ sentAt: toEpochMs(Date.UTC(2026, 10, 18, 0, 30)), isDigest: true }],
+    unreachable: [],
+  },
+};
+const DELETED_COUNT = '1 Telegram message deleted.';
+const LEFT_LINE = 'Wednesday 18 November 2026, 01:30 Paris time, a digest';
+const RESULT_WITHOUT_MESSAGES = /^An event was withdrawn\.Go to the player's page$/u;
 const REFUSED: WithdrawalState = { status: 'failed', message: GONE, fieldErrors: {} };
 // What the limits of every event say, in the order of CL-DSN-19.
 const BACKUPS =
@@ -51,14 +67,22 @@ const RETURN =
 const CALENDAR_RETURN =
   'A later full derivation can bring it back once 56 days have passed; excluding its case is the permanent alternative.';
 
-/** The screen of `props`, its action answering each attempt with the next of `answers`. */
-function shown(props: EventWithdrawalProps, ...answers: readonly WithdrawalState[]) {
+/** The screen of `props`, rendered with `options`, its action answering each attempt with the next of `answers`. */
+function shownWith(
+  options: RenderOptions,
+  props: EventWithdrawalProps,
+  ...answers: readonly WithdrawalState[]
+) {
   const action = vi.fn<() => Promise<WithdrawalState>>();
   for (const answer of answers) {
     action.mockResolvedValueOnce(answer);
   }
-  const at = (block: ReactNode) => <WithdrawView action={action}>{block}</WithdrawView>;
-  const view = render(at(<EventWithdrawal {...props} />));
+  const at = (block: ReactNode, mode: 'visible' | 'hidden' = 'visible') => (
+    <Activity mode={mode}>
+      <WithdrawView action={action}>{block}</WithdrawView>
+    </Activity>
+  );
+  const view = render(at(<EventWithdrawal {...props} />), options);
   return {
     ...view,
     action,
@@ -66,7 +90,17 @@ function shown(props: EventWithdrawalProps, ...answers: readonly WithdrawalState
     refreshedWith: (block: ReactNode) => {
       view.rerender(at(block));
     },
+    /** The screen left, which Next.js keeps hidden, then opened again by Back. */
+    leftAndReopened: () => {
+      view.rerender(at(<EventWithdrawal {...props} />, 'hidden'));
+      view.rerender(at(<EventWithdrawal {...props} />));
+    },
   };
+}
+
+/** The same screen, rendered without options. */
+function shown(props: EventWithdrawalProps, ...answers: readonly WithdrawalState[]) {
+  return shownWith({}, props, ...answers);
 }
 
 /** The block of an event that is gone, as a route read again after its withdrawal gives it. */
@@ -301,7 +335,7 @@ describe('the result of a withdrawal', () => {
     await withdraw(user);
 
     expect(await screen.findByText('An event was withdrawn.')).toBeVisible();
-    expect(container).toHaveTextContent(/^An event was withdrawn\.Go to the player's page$/u);
+    expect(container).toHaveTextContent(RESULT_WITHOUT_MESSAGES);
     expect(screen.getByRole('link', { name: "Go to the player's page" })).toHaveAttribute(
       'href',
       PLAYER_PATH,
@@ -332,6 +366,47 @@ describe('the result of a withdrawal', () => {
     refreshedWith(<GoneBlock />);
 
     expect(screen.getByText('An event was withdrawn.')).toBeVisible();
+  });
+
+  it('[IHM-68] [TEL-38] [CL-TEL-09] [CL-IHM-08] shows what became of the Telegram messages above the link, and still takes the focus', async () => {
+    const user = userEvent.setup();
+    const { container } = shown(HISTORICAL, WITH_MESSAGES);
+
+    await withdraw(user);
+
+    expect(await screen.findByText(DELETED_COUNT)).toBeVisible();
+    expect(screen.getByRole('listitem')).toHaveTextContent(LEFT_LINE);
+    expect(container).toHaveTextContent(/a digestGo to the player's page$/u);
+    await waitFor(() => {
+      expect(resultTarget()).toHaveFocus();
+    });
+    expect(await violations(container)).toStrictEqual([]);
+  });
+
+  it('[IHM-68] [CL-TEL-09] keeps the messages when the route is read again, until the owner leaves the screen, and only the notice and the link on the way back', async () => {
+    const user = userEvent.setup();
+    const { container, refreshedWith, leftAndReopened } = shown(HISTORICAL, WITH_MESSAGES);
+    await withdraw(user);
+    await screen.findByText(DELETED_COUNT);
+
+    refreshedWith(<GoneBlock />);
+    expect(screen.getByText(DELETED_COUNT)).toBeVisible();
+    expect(screen.getByRole('listitem')).toHaveTextContent(LEFT_LINE);
+
+    leftAndReopened();
+    expect(container).toHaveTextContent(RESULT_WITHOUT_MESSAGES);
+    expect(screen.getByRole('link', { name: "Go to the player's page" })).toBeVisible();
+  });
+
+  it('[IHM-68] [CL-TEL-09] shows them to an owner who had left the screen and come back before the withdrawal', async () => {
+    const user = userEvent.setup();
+    const { leftAndReopened } = shownWith({ wrapper: StrictMode }, HISTORICAL, WITH_MESSAGES);
+
+    leftAndReopened();
+    await withdraw(user);
+
+    expect(await screen.findByText(DELETED_COUNT)).toBeVisible();
+    expect(screen.getByRole('listitem')).toHaveTextContent(LEFT_LINE);
   });
 
   it('[IHM-68] keeps the first result of a withdrawal confirmed again before it answered', async () => {

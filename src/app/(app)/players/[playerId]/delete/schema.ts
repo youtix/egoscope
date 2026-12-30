@@ -31,6 +31,8 @@ export type PlayerDeletionState =
   | Readonly<{ status: 'not_withdrawn'; playerStatus: PlayerStatus }>
   | Readonly<{
       status: 'deleted';
-      /** What the Telegram step gave, which Lot 2 shows (CL-TEL-09). */
+      /** What became of the Telegram messages (TEL-38, CL-TEL-09). */
       outcome: DeletionOutcome;
+      /** The owner's time zone, in which the result writes when each message left was sent. */
+      zone: string;
     }>;
