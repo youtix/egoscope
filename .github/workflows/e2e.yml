@@ -17,11 +17,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One runner per group of scripts/e2e-groups.ts, the table of the groups: a group is a set
-  # of whole projects of playwright.config.ts, and starts only the servers they need. A group
-  # that passes 10 minutes on `main`, half of the limit, is split again, as that file says; the
-  # limit is never raised. A matrix gives the final job one result, a success only when every
-  # group succeeded, and a group that fails cancels no other.
+  # One runner per entry of `E2E_RUNNERS` of scripts/e2e-groups.ts, the table of the groups: a
+  # group is a set of whole projects of playwright.config.ts, starts only the servers they need,
+  # and is shared between as many runners as its `runners` says. When the slowest runner of a
+  # group passes 10 minutes on `main`, half of the limit, `runners` goes up there and in this
+  # matrix; the limit is never raised. A matrix gives the final job one result, a success only
+  # when every runner succeeded, and a runner that fails cancels no other.
   playwright:
     name: playwright
     runs-on: ubuntu-24.04
@@ -31,7 +32,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [desktop, phone, other-servers, whole-app]
+        group:
+          - desktop-1
+          - desktop-2
+          - phone-1
+          - phone-2
+          - other-servers
+          - whole-app-1
+          - whole-app-2
+          - whole-app-3
+          - whole-app-4
+          - whole-app-5
+          - whole-app-6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

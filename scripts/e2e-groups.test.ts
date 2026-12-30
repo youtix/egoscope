@@ -1,8 +1,9 @@
 // Proves the split of the end-to-end tests over the runners of CI: each group of
 // scripts/e2e-groups.ts loads whole projects of playwright.config.ts, unchanged, with the
-// servers that they ask; every project is in exactly one group, and every spec file under e2e/
-// runs in some project, so that each pair of a project and a spec file runs in exactly one job;
-// and the matrix of the real workflow is the table of the groups.
+// servers that they ask; every project is in exactly one group, every group has each of its
+// shards on exactly one runner, and every spec file under e2e/ runs in some project, so that
+// each pair of a project and a spec file runs on exactly one runner; the account journeys are
+// never sharded; and the matrix of the real workflow is the table of the runners.
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
-import { E2E_GROUPS } from './e2e-groups';
+import { E2E_GROUPS, E2E_RUNNERS } from './e2e-groups';
 
 import type { SessionOptions } from '../e2e/fixtures/test';
 import type { PlaywrightTestConfig } from '@playwright/test';
@@ -30,6 +31,23 @@ const PORTS = {
 };
 const PORT_OF = new Map(Object.entries(PORTS));
 const GROUP_NAMES = ['desktop', 'phone', 'other-servers', 'whole-app'];
+const RUNNER_NAMES = [
+  'desktop-1',
+  'desktop-2',
+  'phone-1',
+  'phone-2',
+  'other-servers',
+  'whole-app-1',
+  'whole-app-2',
+  'whole-app-3',
+  'whole-app-4',
+  'whole-app-5',
+  'whole-app-6',
+];
+// Every value that EGOSCOPE_E2E_GROUP takes, as the refusal of any other lists them.
+const VALUES =
+  'desktop, desktop-1, desktop-2, phone, phone-1, phone-2, other-servers, whole-app, ' +
+  'whole-app-1, whole-app-2, whole-app-3, whole-app-4, whole-app-5, whole-app-6';
 // The start of Playwright, which compiles and loads every spec file, on a busy machine.
 const LIST_TIMEOUT_MS = 120_000;
 // The list of the tests takes about a third of a megabyte: room for a suite many times larger.
@@ -52,7 +70,7 @@ const FINAL_JOB = z.object({ needs: z.unknown() });
 const JOBS = z.object({ playwright: PLAYWRIGHT_JOB, e2e: FINAL_JOB });
 const E2E_WORKFLOW = z.object({ jobs: JOBS });
 
-/** The configuration as the job of `group` loads it, or as `bun run e2e` does without one. */
+/** The configuration as a runner or a group loads it, or as `bun run e2e` does without one. */
 async function loadConfig(group?: string): Promise<PlaywrightTestConfig<SessionOptions>> {
   vi.stubEnv('EGOSCOPE_E2E_GROUP', group);
   vi.resetModules();
@@ -74,13 +92,16 @@ function realJobs(): z.infer<typeof JOBS> {
 const sorted = (names: readonly string[]): string[] =>
   names.toSorted((left, right) => left.localeCompare(right, 'en'));
 
+/** Loads the configuration as a developer's machine does, on the ports of `PORTS`. */
+function stubEnvironment(): void {
+  vi.stubEnv('CI', '');
+  for (const [variable, port] of PORT_OF) {
+    vi.stubEnv(variable, port);
+  }
+}
+
 describe('the groups of the end-to-end tests', () => {
-  beforeEach(() => {
-    vi.stubEnv('CI', '');
-    for (const [variable, port] of PORT_OF) {
-      vi.stubEnv(variable, port);
-    }
-  });
+  beforeEach(stubEnvironment);
 
   it('puts every project in exactly one group, as the full configuration declares it', async () => {
     const full = await loadConfig();
@@ -153,16 +174,76 @@ describe('the groups of the end-to-end tests', () => {
         'lot 1 journey',
         'lot 2',
       ]);
+      expect(config.shard).toBeNull();
     },
   );
 
-  it('refuses a name that is no group, and names the four groups', async () => {
-    await expect(loadConfig('tablet')).rejects.toThrow(
-      new Error(
-        'EGOSCOPE_E2E_GROUP is "tablet", which is no group: use one of desktop, phone, other-servers, whole-app.',
-      ),
+  it.each(['tablet', 'desktop-0', 'desktop-3', 'other-servers-1'])(
+    'refuses %s, which is no group and no runner, and names every valid value',
+    async (value) => {
+      await expect(loadConfig(value)).rejects.toThrow(
+        new Error(
+          `EGOSCOPE_E2E_GROUP is "${value}", which is no group and no runner: use one of ${VALUES}.`,
+        ),
+      );
+    },
+  );
+});
+
+describe('the runners of the end-to-end tests', () => {
+  beforeEach(stubEnvironment);
+
+  it.each(E2E_GROUPS)(
+    'share the whole of $name: each loads its projects and servers, and each shard has one runner',
+    async ({ name: group, runners, projects, servers }) => {
+      const full = await loadConfig();
+      const wholeProjects = full.projects?.filter(({ name = '' }) => projects.includes(name));
+      const wholeServers = serversOf(full).filter(({ name = '' }) => servers.includes(name));
+      const names = RUNNER_NAMES.filter((name) => name === group || name.startsWith(`${group}-`));
+      const shards: unknown[] = [];
+      for (const name of names) {
+        const config = await loadConfig(name);
+        shards.push(config.shard);
+
+        expect(config.projects).toStrictEqual(wholeProjects);
+        expect(serversOf(config)).toStrictEqual(wholeServers);
+      }
+
+      expect(shards).toStrictEqual(
+        runners === 1
+          ? [null]
+          : Array.from({ length: runners }, (_, index) => ({ current: index + 1, total: runners })),
+      );
+    },
+  );
+
+  it('never shard the account journeys, which one runner alone loads, nor any project that runs in order', async () => {
+    const configs: PlaywrightTestConfig<SessionOptions>[] = [];
+    for (const { name } of E2E_RUNNERS) {
+      configs.push(await loadConfig(name));
+    }
+    const withAccount = configs.filter(({ projects = [] }) =>
+      projects.some(({ name }) => name === 'account'),
     );
+    const inOrder = configs.filter(({ projects = [] }) =>
+      projects.some(({ workers }) => workers === 1),
+    );
+
+    expect(withAccount.map(({ shard }) => shard)).toStrictEqual([null]);
+    expect(inOrder.map(({ shard }) => shard).filter((shard) => shard !== null)).toStrictEqual([]);
   });
+
+  it.each(['desktop', 'phone', 'whole-app'])(
+    'leave the name of %s, a shared group, to the whole group, with no shard',
+    async (group) => {
+      const config = await loadConfig(group);
+
+      expect(config.projects?.map(({ name }) => name)).toStrictEqual(
+        E2E_GROUPS.find(({ name }) => name === group)?.projects,
+      );
+      expect(config.shard).toBeNull();
+    },
+  );
 });
 
 describe('the spec files of the end-to-end tests', () => {
@@ -198,14 +279,17 @@ describe('the spec files of the end-to-end tests', () => {
 });
 
 describe('the workflow of the end-to-end tests', () => {
-  it('runs one job per group of the table, 20 minutes each, none of which a failed one cancels, and judges them all', () => {
+  it('runs one job per runner of the table, 20 minutes each, none of which a failed one cancels, and judges them all', () => {
     const { playwright, e2e } = realJobs();
 
+    const names = E2E_RUNNERS.map(({ name }) => name);
+
     expect(E2E_GROUPS.map(({ name }) => name)).toStrictEqual(GROUP_NAMES);
-    // The whole strategy: an `exclude` would drop a group without a word.
+    expect(names).toStrictEqual(RUNNER_NAMES);
+    // The whole strategy: an `exclude` would drop a runner without a word.
     expect(playwright.strategy).toStrictEqual({
       'fail-fast': false,
-      matrix: { group: GROUP_NAMES },
+      matrix: { group: names },
     });
     expect(playwright['timeout-minutes']).toBe(20);
     expect(e2e.needs).toStrictEqual(['playwright']);
