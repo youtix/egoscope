@@ -1,0 +1,1 @@
+ALTER TABLE "tracked_cases" ADD COLUMN "announces_result" boolean DEFAULT true NOT NULL;

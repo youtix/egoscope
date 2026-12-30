@@ -79,6 +79,8 @@ export const trackedCases = pgTable(
     forecastFrozenAt: timestamptz('forecast_frozen_at'),
     awaitingLateForecast: boolean('awaiting_late_forecast').notNull().default(false),
     category: text('category', { enum: CASE_CATEGORIES }),
+    /** False for a case whose result no message may announce (CL-SUI-17). */
+    announcesResult: boolean('announces_result').notNull().default(true),
   },
   (table) => [
     check('tracked_cases_forecast_state_check', oneOf(table.forecastState, FORECAST_STATES)),
