@@ -42,6 +42,11 @@ const SAYS_WHAT_FILLS: ReadonlySet<string> = new Set([
   'A proposed type serves no calculation until you validate it, so it has no case and no trend.',
   'A rejected proposal was never validated, so it has no version. Reopen it to validate it.',
   'The app opens an incident by itself when it meets a problem, such as a failed backup: you have nothing to do.',
+  'Neither the verdict nor the profile confidence has changed since the first calculation. A later calculation that changes one of them adds a line here.',
+  'No identity of the stats source has a name close to his yet. The search runs again at each statistics update.',
+  'Games, seasons and players show here once the stats source is read for a followed player.',
+  'The scheduled task makes the first one, and so does an update that changes the data structure.',
+  "A restore made with the restore command shows here until the journal's retention ends.",
   NO_CALENDAR_CASE_REASON,
 ]);
 
@@ -227,8 +232,8 @@ export async function formsOffline(root: Locator): Promise<Findings> {
   return { problems: forms.flatMap((buttons) => formProblems(buttons)), met: forms.length };
 }
 
-// What the screen of the new types says until it has read the draft of its response, after
-// the blocks that `visit` waits for.
+// What the screen of the new types and that of an import say until they have read the draft of
+// their answer, after the blocks that `visit` waits for.
 const LOADING_DRAFT = 'Loading the draft';
 
 /** Visits `route`, as `visit` does, and waits for the form that a draft holds back. */
