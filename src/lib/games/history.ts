@@ -55,7 +55,11 @@ export type SeasonCounts = Readonly<{
   isFinished: boolean;
 }>;
 
-/** A season where the directory lists the player: whether his lines of it are stored, and whether a unit of it is pending. */
+/**
+ * A season where the directory lists the player: whether it is stored, a line of that player
+ * in it holding data or its box scores read since the player's mapping was established
+ * (CL-STA-35, CL-STA-12), and whether a unit of it is pending.
+ */
 type CareerSeason = Readonly<{ season: Season; isStored: boolean; isPending: boolean }>;
 
 // The two files of a season that the installation reads: its games, with its teams, and its directory.
@@ -77,10 +81,12 @@ type InstallationRead = Readonly<{
 
 /**
  * The seasons, newest first, where the stored directory lists the player under his
- * established identity, from the first covered season (CL-STA-22): each stored once his
- * lines of it hold data, the test of the hook `onHistoryStored` (CL-STA-25), and pending
- * while a unit of it waits in the queue. None for a player whose mapping is not
- * established, which alone has a source identity (STA-03).
+ * established identity, from the first covered season (CL-STA-22): each stored once a line
+ * of that player in it holds data, the test of the hook `onHistoryStored` (CL-STA-25), or
+ * once its box scores were read since the mapping was established (CL-STA-35, CL-STA-12),
+ * so that a season in which that player played no game is read once, and pending while a
+ * unit of it waits in the queue. None for a player whose mapping is not established, which
+ * alone has a source identity (STA-03).
  */
 export async function careerSeasons(
   db: Database | Transaction,
@@ -92,6 +98,17 @@ export async function careerSeasons(
     .from(boxScores)
     .innerJoin(games, eq(games.id, boxScores.gameId))
     .where(and(eq(boxScores.playerId, playerId), eq(games.season, season), holdsData()));
+  const readSinceMapping = db
+    .select({ one: sql`1` })
+    .from(statsSourceVersions)
+    .where(
+      and(
+        eq(statsSourceVersions.statsSource, playerDirectoryEntries.statsSource),
+        eq(statsSourceVersions.resource, 'season_box_scores'),
+        eq(statsSourceVersions.season, season),
+        gte(statsSourceVersions.fetchedAt, statsSourceMappings.establishedAt),
+      ),
+    );
   const pending = db
     .select({ one: sql`1` })
     .from(fetchQueueItems)
@@ -99,7 +116,7 @@ export async function careerSeasons(
   return db
     .select({
       season,
-      isStored: exists(hisLines).mapWith(Boolean),
+      isStored: sql`${exists(hisLines)} or ${exists(readSinceMapping)}`.mapWith(Boolean),
       isPending: exists(pending).mapWith(Boolean),
     })
     .from(playerDirectoryEntries)
@@ -133,11 +150,13 @@ async function caseSeasons(
 
 /**
  * Requests the player's career (STA-42, IMP-34, CA-STA-18): the box scores, with the
- * directory, of every season where the stored directory lists him and his lines are not
- * stored, newest first, those of his pending historical cases at level 4 and the others at
- * level 5, a unit already queued raised to its level. Idempotent, so that every import save
- * calls it again; a season stored is never requested again, and no season is requested for
- * a case alone (07 « Cas limites »). Gives the seasons requested.
+ * directory, of every season where the stored directory lists that player and that is not
+ * stored, neither a line of theirs in it holding data nor its box scores read since their
+ * mapping was established (CL-STA-35), newest first, those of their pending historical cases
+ * at level 4 and the others at level 5, a unit already queued raised to its level.
+ * Idempotent, so that every import save calls it again; a season stored is never requested
+ * again, and no season is requested for a case alone (07 « Cas limites »). Gives the seasons
+ * requested.
  */
 export async function requestHistory(
   db: Database | Transaction,
@@ -168,8 +187,10 @@ export async function requestHistory(
 
 /**
  * How far the player's history is (STA-41, coordinator decision C-5): the seasons where the
- * directory lists him, from the first covered season, and those read, whose lines of his
- * hold data with no unit of the season pending; finished once every one is read.
+ * directory lists that player, from the first covered season, and those read, which are
+ * stored with no unit of the season pending: a line of that player in it holds data, or its
+ * box scores were read since the mapping was established (CL-STA-35); finished once every
+ * one is read.
  */
 export async function careerProgress(
   db: Database | Transaction,
@@ -186,9 +207,10 @@ export async function careerProgress(
 }
 
 /**
- * Whether every season requested for the player is stored (coordinator decision C-5): every
- * season where the directory lists him, from the first covered season, holds lines of his
- * that hold data, and no unit of it is pending.
+ * Whether every season requested for the player is stored (coordinator decision C-5): in
+ * every season where the directory lists that player, from the first covered season, a line
+ * of theirs holds data or the box scores were read since their mapping was established
+ * (CL-STA-35), and no unit of the season is pending.
  */
 export async function seasonsComplete(
   db: Database | Transaction,

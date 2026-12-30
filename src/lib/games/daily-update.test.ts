@@ -425,7 +425,7 @@ describe('the daily update', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const three = await counted();
     await db.insert(playerDirectoryEntries).values(['p01', 'p02', 'p03'].map((ref) => listed(ref)));
     const named = await counted();
-    // Each day again: his season is asked for at each update while no line of his is stored.
+    // Each day again: the season is asked for at each update while its box scores are not read.
     const again = await counted();
 
     expect([one - none, three - none, named - none, again - none]).toStrictEqual([1, 3, 6, 6]);

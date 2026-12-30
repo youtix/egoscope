@@ -265,6 +265,31 @@ describe('fetchProgress', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
   });
 
+  it('[STA-41] counts a season read without a game of the player as read, the history finished once each is', async () => {
+    await install();
+    await insertPlayer(db, { source: 'p08' });
+    const readBoxScores = async (season: string) =>
+      db.insert(statsSourceVersions).values({
+        statsSource: 'sportsdataverse_espn',
+        resource: 'season_box_scores',
+        season,
+        version: 'v1',
+        fetchedAt: new Date(clock.now()),
+      });
+
+    await expect(loaded.progress.fetchProgress(db, P08)).resolves.toStrictEqual(
+      progress(0, 2, null),
+    );
+    await readBoxScores('2025-26');
+    await expect(loaded.progress.fetchProgress(db, P08)).resolves.toStrictEqual(
+      progress(1, 2, null),
+    );
+    await readBoxScores('2026-27');
+    await expect(loaded.progress.fetchProgress(db, P08)).resolves.toStrictEqual(
+      progress(2, 2, null),
+    );
+  });
+
   it('[CA-STA-13] [STA-39] [STA-41] queues a new career while only the reserve is left, which still serves the schedule, shows the progress and resumes at the renewal', async () => {
     await install();
     await insertPlayer(db, { source: 'p01' });
