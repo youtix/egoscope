@@ -176,16 +176,22 @@ test.describe('without color', () => {
       page,
       instance,
       request,
+      colorScheme,
     }) => {
       await page.goto(await open(instance.seed, request));
       const texts = words(page.getByRole('main'));
 
-      await page.emulateMedia({ forcedColors: 'active' });
+      // On the light theme on both devices. For the color of a text, axe reads
+      // `-webkit-text-fill-color`, which Chromium leaves as the app gives it while it paints the
+      // text in the forced color: on the dark theme axe then compares two colors that are never
+      // painted together, and reports a contrast that no one sees. The forced palette is the
+      // system's own, and what is proven here is that the words stay.
+      await page.emulateMedia({ colorScheme: 'light', forcedColors: 'active' });
       for (const text of texts) {
         await expect(text).toBeVisible({ timeout: WATCHED_ASSERTION_MS });
       }
 
-      await page.emulateMedia({ forcedColors: 'none' });
+      await page.emulateMedia({ colorScheme, forcedColors: 'none' });
       await styleRoot(page, 'filter', GRAYSCALE);
       for (const text of texts) {
         await expect(text).toBeVisible({ timeout: WATCHED_ASSERTION_MS });
