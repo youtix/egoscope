@@ -1,15 +1,11 @@
 // Lot 1 as a whole, on a phone: from a first start to the reading of a profile, on a server of
 // its own whose database is empty when the run starts. Each step, a leg, is a file of its own,
-// which knows no other; this file alone knows their order. Two legs are stand-ins, which seed
-// what a screen that is not built yet will produce, and say so on their first line. The clocks
-// are fixed, so that the journey reads the same season of the invented league on any date.
-//
-// Three requirements wait for the task that replaces the last stand-ins, and the title does not
-// cite them. IHM-30: no import is saved, so no progress shows. JOU-25: the player page read here
-// is that of a seeded player, not of the one the owner added. VUE-06: Lot 1 is not walked from
-// the addition of a player to the reading of that same player's profile.
+// which knows no other; this file alone knows their order. The journey seeds the reference data
+// alone: the owner and the scheduler write everything else. The clocks are fixed, so that it
+// reads the same season of the invented league on any date.
 import { expect, test } from '../fixtures/test';
 import { addPlayer } from './add-player';
+import { setLeagueBaseline } from './baseline-setting';
 import { readFirstStart } from './first-start';
 import { importResult } from './import-result';
 import { readResults } from './read-results';
@@ -20,10 +16,18 @@ import { validateTypes } from './validate-types';
 
 import type { Page } from '@playwright/test';
 
-// The time of the whole journey, every screen of it checked by the accessibility watch: a minute
-// and a half on a busy machine, and eighty seconds more for each of the two works that wait for
-// the scheduler, should one take all of its ticks, so that its own failure comes before this end.
-const WHOLE_JOURNEY_MS = 270_000;
+// The time of the whole journey, every screen of it checked by the accessibility watch.
+const MINUTE_MS = 60_000;
+// The fixed part: its screens but those of the import, a minute and a half on a busy machine.
+const SCREENS_MS = 90_000;
+// What e2e/backtest-import.spec.ts gives one import, whose long preview the watch checks: twice
+// the thirty seconds of a test of Playwright.
+const IMPORT_MS = MINUTE_MS;
+// The most that a wait for the scheduler takes, four ticks of twenty seconds: three legs wait
+// for its work, so that the failure of one comes before the end of the journey's time.
+const SCHEDULED_WORK_MS = 80_000;
+const SCHEDULED_WORKS = 3;
+const WHOLE_JOURNEY_MS = SCREENS_MS + IMPORT_MS + SCHEDULED_WORKS * SCHEDULED_WORK_MS;
 const NOT_FOUND = 404;
 // What Lot 1 shows in its navigation bar, where Home also carries the number of items to do,
 // and in its More menu.
@@ -60,10 +64,8 @@ async function readLot1Scope(page: Page): Promise<void> {
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
 test.describe('the Lot 1 journey', () => {
-  test('[JOU-06] [CA-JOU-04] [IHM-39] [IHM-40] [IHM-41] [TRV-65] goes from a first start to the reading of a profile: the player directory read, a player added, two types, a request, its prompt copied, the way back to paste its result, a tick and the results', async ({
+  test('[CA-VUE-06] [VUE-06] [CA-VUE-05] [CA-JOU-04] [JOU-06] [JOU-25] [IHM-22] [IHM-30] [IHM-39] [IHM-40] [IHM-41] [IHM-42] [STA-41] [TRV-65] goes from a first start to the reading of a calculated profile with Lot 1 alone: a player added, two types validated, a backtest requested, its result pasted and saved, the scheduled work done, and each case opened to its source', async ({
     page,
-    request,
-    instance,
   }) => {
     test.setTimeout(WHOLE_JOURNEY_MS);
     await startClocks(page);
@@ -77,24 +79,34 @@ test.describe('the Lot 1 journey', () => {
 
     await expect(bar).toHaveText(NAVIGATION_BAR);
 
-    await test.step('validates two types', async () => validateTypes(page));
+    await test.step('sets the baseline of the league', async () => setLeagueBaseline(page));
 
     await expect(bar).toHaveText(NAVIGATION_BAR);
 
-    await test.step('requests a backtest and copies its prompt', async () =>
+    const validatedTypes = await test.step('validates two types', async () => validateTypes(page));
+
+    await expect(bar).toHaveText(NAVIGATION_BAR);
+
+    const requestId = await test.step('requests a backtest and copies its prompt', async () =>
       requestBacktest(page, player.name));
 
     await expect(bar).toHaveText(NAVIGATION_BAR);
 
-    const results = await test.step('imports the result', async () => importResult(page, instance));
+    const imported = await test.step('imports the result', async () =>
+      importResult(page, { player, requestId }));
 
     await expect(bar).toHaveText(NAVIGATION_BAR);
 
-    await test.step('lets the scheduled work run', async () => runScheduledWork(request));
+    await test.step('lets the scheduled work run', async () =>
+      runScheduledWork(page, {
+        eventType: imported.eventType,
+        validCaseCount: imported.events.length,
+      }));
 
     await expect(bar).toHaveText(NAVIGATION_BAR);
 
-    await test.step('reads the results', async () => readResults(page, results));
+    await test.step('reads the results', async () =>
+      readResults(page, { ...imported, player: player.name, validatedTypes }));
 
     await expect(bar).toHaveText(NAVIGATION_BAR);
 
