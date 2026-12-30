@@ -355,6 +355,7 @@ describe(
       );
       const impossible = { kind: 'collection_impossible' } as const;
       const ended = await db.transaction(async (tx) => open(tx, impossible, passOf(2)));
+      assert.ok(ended !== null);
       await run(toEpochMs(at - 65 * HOUR));
       await sendAll();
       setClock(closedAt);
@@ -397,6 +398,7 @@ describe(
       const backup = await db.transaction(async (tx) =>
         open(tx, { kind: 'backup_failed', cause: 'disk full' }, passOf(20)),
       );
+      assert.ok(backup !== null);
       await db.transaction(async (tx) => open(tx, { kind: 'export_reminder' }, passOf(21)));
       await run(at);
       return {
