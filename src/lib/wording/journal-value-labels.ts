@@ -3,15 +3,16 @@
 // name, with the label of each value in the order of its table. The levels and categories of
 // the journal, the triggers and results of a task run, the days of a weekly schedule, which
 // are those of the backup, the kinds and failure causes of a backup, the kinds of an export
-// and the origins of the parameters come from glossary section 4.1, the names of the
-// scheduled tasks from section 9.1 and those of the incident kinds from section 9.2; the two
-// quota kinds take the name before " — {service function}", which their writer adds: "Quota
-// reached — Language model".
+// and of a restored file, and the origins of the parameters come from glossary section 4.1,
+// the names of the scheduled tasks from section 9.1 and those of the incident kinds from
+// section 9.2; the two quota kinds take the name before " — {service function}", which their
+// writer adds: "Quota reached — Language model".
 
 /**
  * The sets of glossary sections 4.1 (the journal, the task runs, the parameter origins, the
- * backups and the exports), 9.1 (the scheduled tasks) and 9.2 (the incident kinds), by type
- * name: stored value, English label (TRV-26, TRV-34, TRV-41, TRV-43, TRV-50, TRV-52).
+ * backups, the exports and the restore), 9.1 (the scheduled tasks) and 9.2 (the incident
+ * kinds), by type name: stored value, English label (TRV-26, TRV-34, TRV-41, TRV-43, TRV-50,
+ * TRV-52, TRV-53).
  */
 export const JOURNAL_VALUE_LABELS = {
   // --- Operations (section 4.1) ------------------------------------------------------
@@ -77,6 +78,10 @@ export const JOURNAL_VALUE_LABELS = {
     ['events', 'Events'],
     ['cases', 'Cases'],
     ['profiles', 'Profiles'],
+  ],
+  RestoreSourceKind: [
+    ['backup', 'Backup'],
+    ['full_export', 'Full export'],
   ],
   // --- Scheduled tasks (section 9.1) and incident kinds (section 9.2) ----------------
   TaskKey: [

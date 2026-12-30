@@ -458,6 +458,7 @@ describe('fixed sentences', () => {
         'interface.correctionEntry',
         'interface.correctionWithValues',
         'interface.datedValue',
+        'crossCutting.statusRestoredFileOf',
       ]);
     });
 

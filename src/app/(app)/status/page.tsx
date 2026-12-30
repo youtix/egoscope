@@ -4,6 +4,7 @@ import { formatZoneStatement } from '@/lib/time';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { RestoreSection } from './backups-restore-section';
 import { BackupsSection } from './backups-section';
 import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
@@ -55,7 +56,7 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <ExportsSection />
 
-      {/* --- Slot: restore, which SX-status-backups adds --- */}
+      <RestoreSection />
 
       {/* --- Slot: Lot 2 pending work, which SX-status-lot2 adds --- */}
     </div>
