@@ -19,6 +19,7 @@ import { sensitivitySentences } from './sentences/sensitivity';
 import { statisticsSentences } from './sentences/statistics';
 import { taxonomySentences } from './sentences/taxonomy';
 import { taxonomyTypeEditSentences } from './sentences/taxonomy-type-edit';
+import { taxonomyTypeReviewEventsSentences } from './sentences/taxonomy-type-review-events';
 import { taxonomyTypeSheetSentences } from './sentences/taxonomy-type-sheet';
 import { taxonomyTypeSplitSentences } from './sentences/taxonomy-type-split';
 import { taxonomyTypeValidateSentences } from './sentences/taxonomy-type-validate';
@@ -39,6 +40,7 @@ const SENTENCES = {
     ...taxonomyTypeSheetSentences,
     ...taxonomyTypeValidateSentences,
     ...taxonomyTypeSplitSentences,
+    ...taxonomyTypeReviewEventsSentences,
   },
   collection: collectionSentences,
   detection: detectionSentences,
