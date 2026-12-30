@@ -2,7 +2,7 @@ import { formatGameTime, formatTimeRemaining } from '@/lib/time';
 import { sentence, valueLabel } from '@/lib/wording';
 
 import type { RequestDeadline } from '@/lib/backtests';
-import type { EpochMs, TipOff } from '@/lib/time';
+import type { DisplayForm, EpochMs, TipOff } from '@/lib/time';
 
 /** A deadline that names no game: no game scheduled, or a schedule that cannot tell (STA-26, CL-STA-28). */
 type NoGameDeadline = Exclude<RequestDeadline, Readonly<{ kind: 'game' }>>;
@@ -36,6 +36,24 @@ function noGameText(deadline: NoGameDeadline): string {
   }
 }
 
+/** The instant of a display and the owner's zone, which a deadline is written at. */
+type Moment = Readonly<{ at: EpochMs; zone: string }>;
+
+/** The text of `deadline` at `moment`, its game written in the display form `form`. */
+function deadlineText(
+  deadline: ShownDeadline,
+  form: DisplayForm,
+  { at, zone }: Moment,
+): RequestDeadlineText {
+  if (deadline.kind !== 'game') {
+    return { deadline: noGameText(deadline), timeRemaining: null };
+  }
+  return {
+    deadline: formatGameTime(deadline, zone, form),
+    timeRemaining: formatTimeRemaining(deadline, at, zone),
+  };
+}
+
 /**
  * The deadline of a request to do at the instant `at`, in the owner's zone `zone` (BKT-16,
  * IHM-20, IHM-27, CL-BKT-24, CL-IHM-04): its game in full, "time TBD" for a time to be
@@ -47,11 +65,18 @@ export function requestDeadlineText(
   at: EpochMs,
   zone: string,
 ): RequestDeadlineText {
-  if (deadline.kind !== 'game') {
-    return { deadline: noGameText(deadline), timeRemaining: null };
-  }
-  return {
-    deadline: formatGameTime(deadline, zone, 'full'),
-    timeRemaining: formatTimeRemaining(deadline, at, zone),
-  };
+  return deadlineText(deadline, 'full', { at, zone });
+}
+
+/**
+ * The same as `requestDeadlineText`, its game written in the short form, as a list of games
+ * shows it under the statement of its zone (BKT-18, CL-BKT-24, CL-IHM-04, IHM-14): the
+ * measured game of an event attached to a request.
+ */
+export function requestDeadlineShortText(
+  deadline: ShownDeadline,
+  at: EpochMs,
+  zone: string,
+): RequestDeadlineText {
+  return deadlineText(deadline, 'short', { at, zone });
 }

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { guardScreen } from '@/lib/navigation';
 import { toEpochMs } from '@/lib/time';
 
+import { AttachedEventsBlock } from './attached-events-block';
 import RequestPage from './page';
 import { PromptBlock } from './prompt-block';
 import { RequestBlock, requestZoneStatement } from './request-block';
@@ -57,7 +58,7 @@ function signedIn(): void {
 }
 
 describe('RequestPage', () => {
-  it('[IHM-27] [CL-IHM-04] checks the session with the path of the request, states the zone, then shows its request block and its prompt block', async () => {
+  it('[IHM-27] [CL-IHM-04] checks the session with the path of the request, states the zone, then shows its request block, its prompt block and its attached events block', async () => {
     signedIn();
 
     const elements = elementsOf(await pageOf('12'));
@@ -68,6 +69,11 @@ describe('RequestPage', () => {
     ).toStrictEqual([{ requestId: 12 }]);
     expect(
       elements.filter((element) => element.type === PromptBlock).map((block) => block.props),
+    ).toStrictEqual([{ requestId: 12 }]);
+    expect(
+      elements
+        .filter((element) => element.type === AttachedEventsBlock)
+        .map((block) => block.props),
     ).toStrictEqual([{ requestId: 12 }]);
     expect(elements.flatMap((element) => element.props['description'] ?? [])).toStrictEqual([
       'Times in Paris time',
